@@ -8,6 +8,7 @@ import type {
   TransferBotReview,
   TransferCount,
   TransferCountKind,
+  TransferTakeField,
   TransferTarget,
 } from '@/api/agentTransfer'
 
@@ -52,33 +53,14 @@ export function targetFrom(value: string): TransferTarget {
   return value === 'builtin' ? 'builtin' : 'new'
 }
 
-const FIELD_NAMES: Record<string, string> = {
+export const TAKE_NAMES: Record<TransferTakeField, string> = {
   description: 'job',
   instructions: 'instructions',
-  name: 'name',
-  color: 'look',
-  face_color: 'look',
-  shape: 'look',
-  toolkits: 'tools',
-  connectors: 'connectors',
-}
-const EMPTY_FILLS = new Set(['description', 'instructions'])
-
-function listed(fields: string[]): string {
-  const named = [...new Set(fields.map((field) => FIELD_NAMES[field] ?? field))]
-  return named.length < 2 ? named.join('') : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
 }
 
-/** What a merge brings to the bot's own fields, or null when it keeps them all. */
-export function fillLine(bot: TransferBotReview): string | null {
-  const empty = bot.fills.filter((field) => EMPTY_FILLS.has(field))
-  const asMade = bot.fills.filter((field) => !EMPTY_FILLS.has(field))
-  const lines = []
-  if (empty.length > 0) lines.push(`Fills its empty ${listed(empty)} from the file.`)
-  if (asMade.length > 0) {
-    lines.push(`Takes the file's ${listed(asMade)}, where its own are still as they came.`)
-  }
-  return lines.length > 0 ? lines.join(' ') : null
+/** The fields a merge may take, named: `job and instructions`. */
+export function takeNames(fields: TransferTakeField[]): string {
+  return fields.map((field) => TAKE_NAMES[field]).join(' and ')
 }
 
 /** The file's switches that an import leaves off, for the trader to turn on themselves. */

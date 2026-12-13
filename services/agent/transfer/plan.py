@@ -32,16 +32,10 @@ from services.agent.transfer.package import Connector, FileRefused, SkillPack
 NEW = "new"
 BUILTIN = "builtin"
 Target = int | str
-FILL_FIELDS = ("description", "instructions")
-_LOOK = ("color", "face_color", "shape")
-#: The built-in bot's fields as it came, each of which it takes from the file's built-in bot
-#: while it still has it: a name or look the trader gave, or tools they narrowed, stay.
-BUILTIN_AS_MADE: dict[str, Any] = {
-    "name": agent_db.BUILTIN_BOT_NAME,
-    **agent_db.BUILTIN_BOT_LOOK,
-    "toolkits": None,
-    "connectors": None,
-}
+#: The fields a merge writes into a bot here, and only when the trader ticked them for it
+#: after reading the file's exact text: a job and instructions.
+TAKE_FIELDS = ("description", "instructions")
+_TAKE_NAMES = {"description": "job", "instructions": "instructions"}
 _COUNTED = ("facts", "skills", "routines", "watches", "calls", "chats")
 _NAME_LINE = re.compile(r"(?m)^name:[^\n]*$")
 _SHOWN_PROFILE = ("description", "instructions", "color", "face_color", "shape", "toolkits")
@@ -58,7 +52,9 @@ class BotPlan:
     Attributes:
         target: :data:`NEW`, :data:`BUILTIN` or a bot's id here.
         values: A new bot's fields; None when it merges into one here.
-        fill: The fields a merge sets on the bot here, each one it left empty.
+        offered: The file's job and instructions a merge may write, each different from the
+            bot's here; the review shows them word for word.
+        fill: What the merge writes: ``offered`` when the trader ticked it, else nothing.
         skills: Each learned skill under the name it takes here, with its name in the file.
         skipped: How many of each kind were already here, by kind.
         renamed: ``{"what", "from", "to"}`` for each thing that took a new name.
@@ -68,6 +64,7 @@ class BotPlan:
     target: Target
     target_name: str
     values: dict[str, Any] | None = None
+    offered: dict[str, Any] = field(default_factory=dict)
     fill: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     archive: list[str] = field(default_factory=list)
@@ -79,7 +76,6 @@ class BotPlan:
     skipped: dict[str, int] = field(default_factory=dict)
     renamed: list[dict[str, str]] = field(default_factory=list)
     said: list[str] = field(default_factory=list)
-    own_instructions: str = ""
 
     @property
     def bot_id(self) -> int | None:
@@ -145,25 +141,26 @@ def _bot_named(here: Here, bot_id: int) -> dict[str, Any] | None:
 
 
 def default_target(bot: package.Bot, here: Here) -> Target:
-    """Where a bot goes unless the trader says otherwise: the built-in bot for the built-in
-    bot; else the bot an earlier import of this file made; else one of the same name; else new."""
-    if bot.builtin:
-        return BUILTIN
+    """Where a bot goes unless the trader says otherwise: the bot an earlier import of this file
+    went into; else, for a bot that is not the file's built-in bot, one of the same name; else
+    a new bot, which never trades.
+
+    Security invariant: a file's built-in bot, and a bot named like the built-in bot here,
+    never go into the built-in bot by default, since that bot may place orders.
+    """
     earlier = here.earlier_bots.get(bot.key)
     if earlier == memory.BUILTIN_BOT:
         return BUILTIN
     if earlier is not None and _bot_named(here, earlier) is not None:
         return earlier
+    if bot.builtin:
+        return NEW
     wanted = bot.name.casefold().strip()
-    if wanted == str(here.builtin["name"]).casefold().strip():
-        return BUILTIN
     same = [row["id"] for row in here.bots if str(row["name"]).casefold().strip() == wanted]
     return same[0] if same else NEW
 
 
-def _chosen(raw: Any, bot: package.Bot, here: Here) -> Target:
-    if bot.builtin and raw != BUILTIN:
-        raise ChoiceRefused("The built-in bot of a file merges only into your built-in bot.")
+def _chosen(raw: Any, here: Here) -> Target:
     if raw in (NEW, BUILTIN):
         return str(raw)
     if isinstance(raw, bool) or not isinstance(raw, int) or _bot_named(here, raw) is None:
@@ -187,7 +184,7 @@ def _defaults(pkg: package.Package, chosen: Mapping[str, Target], here: Here) ->
         if bot.key in chosen:
             continue
         target = default_target(bot, here)
-        if target in taken and not bot.builtin:
+        if target in taken:
             target = NEW
         if target != NEW:
             taken.add(target)
@@ -212,10 +209,10 @@ def targets(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Tar
     """Where each bot of the file goes: the trader's choice, else a default no other takes.
 
     Raises:
-        ChoiceRefused: A choice names no bot, or sends the built-in bot elsewhere.
+        ChoiceRefused: A choice names no bot.
     """
     chosen = {
-        bot.key: _chosen(choices[bot.key], bot, here)
+        bot.key: _chosen(choices[bot.key], here)
         for bot in pkg.bots
         if choices.get(bot.key) is not None
     }
@@ -244,57 +241,39 @@ def _new_values(bot: package.Bot, connector_keys: Mapping[str, str]) -> dict[str
     return values
 
 
-def _as_made(bot: package.Bot, row: Mapping[str, Any]) -> dict[str, Any]:
-    """The file's built-in bot's fields where the built-in bot here still has them as it came.
+def _words(text: Any) -> str:
+    return " ".join(str(text or "").split())
 
-    A look moves whole, and only from a file whose built-in bot has one.
-    """
-    if not bot.builtin:
-        return {}
-    found = {
+
+def _offered(bot: package.Bot, row: Mapping[str, Any]) -> dict[str, Any]:
+    """The file's job and instructions that differ from the bot's here."""
+    return {
         name: bot.profile[name]
-        for name in ("name", "toolkits", "connectors")
-        if row.get(name) == BUILTIN_AS_MADE[name]
-        and bot.profile.get(name) not in (None, "", row.get(name))
+        for name in TAKE_FIELDS
+        if _words(bot.profile.get(name)) and _words(bot.profile.get(name)) != _words(row.get(name))
     }
-    look = {name: bot.profile.get(name) for name in _LOOK}
-    as_made = all(row.get(name) == BUILTIN_AS_MADE[name] for name in _LOOK)
-    has_look = look["color"] is not None or look["shape"] is not None
-    if as_made and has_look and any(look[name] != row.get(name) for name in _LOOK):
-        found.update(look)
-    return found
 
 
-def _fill(bot: package.Bot, row: Mapping[str, Any]) -> dict[str, Any]:
-    """What a merge sets: each of the fields the bot here left empty, and for the built-in
-    bot, each field it still has as it came."""
-    filled = {
-        name: bot.profile[name]
-        for name in FILL_FIELDS
-        if bot.profile.get(name) and not (row.get(name) or "").strip()
-    }
-    if row.get("id") is None:
-        filled.update(_as_made(bot, row))
-    return filled
-
-
-def _instruction_lines(plan: BotPlan, today: date) -> list[str]:
-    """The file's instructions as archive entries, for a bot here that keeps its own."""
-    instructions = str(plan.source.profile.get("instructions") or "").strip()
-    if not instructions or plan.values is not None or "instructions" in plan.fill:
+def _profile_lines(plan: BotPlan, today: date) -> list[str]:
+    """The file's job and instructions as archive entries, for a bot here that keeps its own."""
+    kept = [name for name in plan.offered if name not in plan.fill]
+    if not kept:
         return []
-    if " ".join(instructions.split()) == " ".join(plan.own_instructions.split()):
-        return []
-    plan.said.append("It keeps its own instructions; the file's are in its memory archive.")
-    source = memory.imported_source(f"instructions of {plan.source.name}")
-    return [
-        f"- {today.isoformat()} · {source} · {memory.clean(line)}"
-        for line in instructions.splitlines()
-        if line.strip()
-    ]
+    named = " and ".join(_TAKE_NAMES[name] for name in kept)
+    plan.said.append(f"It keeps its own {named}; the file's are in its memory archive.")
+    lines = []
+    for name in kept:
+        source = memory.imported_source(f"{_TAKE_NAMES[name]} of {plan.source.name}")
+        lines += [
+            f"- {today.isoformat()} · {source} · {memory.clean(line)}"
+            for line in str(plan.offered[name]).splitlines()
+            if line.strip()
+        ]
+    return lines
 
 
-def _memory(plan: BotPlan, state: agent_db.MemoryState, today: date) -> None:
+def _memory(plan: BotPlan, state: agent_db.MemoryState, today: date, where: str) -> None:
+    """The file's notes and archive, each line marked as imported from ``where``."""
     phrases = memory.forgotten(state)
     lines = [line for line in (state.notes + "\n" + state.archive).splitlines() if line.strip()]
     known = [memory.fact_of(line) for line in lines]
@@ -304,8 +283,9 @@ def _memory(plan: BotPlan, state: agent_db.MemoryState, today: date) -> None:
             plan.skip("facts")
             continue
         known.append(fact)
-        plan.notes.append(line)
-    for line in [*plan.source.archive, *_instruction_lines(plan, today)]:
+        plan.notes.append(memory.imported_line(line, where, today))
+    archived = [memory.imported_line(line, where, today) for line in plan.source.archive]
+    for line in [*archived, *_profile_lines(plan, today)]:
         fact = memory.fact_of(line)
         if memory.names_forgotten(line, phrases) or any(memory.same_fact(fact, k) for k in known):
             continue
@@ -414,16 +394,23 @@ def _calls_and_chats(plan: BotPlan, user_id: str, merging: bool) -> None:
 
 
 def bot_plan(
-    bot: package.Bot, target: Target, here: Here, connector_keys: Mapping[str, str]
+    bot: package.Bot,
+    target: Target,
+    here: Here,
+    connector_keys: Mapping[str, str],
+    *,
+    where: str,
+    take: bool = False,
 ) -> BotPlan:
-    """What ``bot`` brings to ``target``.
+    """What ``bot`` of the file ``where`` brings to ``target``; ``take`` when the trader ticked
+    the file's job and instructions for the bot it merges into.
 
     Raises:
         SQLAlchemyError: The agent's store could not be read.
     """
     if target == NEW:
         plan = BotPlan(bot, NEW, bot.name, values=_new_values(bot, connector_keys))
-        _memory(plan, agent_db.MemoryState(), here.today)
+        _memory(plan, agent_db.MemoryState(), here.today, where)
         _skills(plan, [])
         _routines(plan, [])
         _watches(plan, [])
@@ -432,12 +419,13 @@ def bot_plan(
     row = here.builtin if target == BUILTIN else _bot_named(here, int(target))
     if row is None:
         raise ChoiceRefused("Choose a bot you have, the built-in bot, or a new bot.")
+    offered = _offered(bot, row)
     plan = BotPlan(
         bot,
         BUILTIN if target == BUILTIN else int(target),
         str(row["name"]),
-        fill=_fill(bot, row),
-        own_instructions=str(row.get("instructions") or ""),
+        offered=offered,
+        fill=dict(offered) if take else {},
     )
     state = agent_db.read_memory(here.user_id, plan.bot_key)
     stored_skills = agent_db.list_learned_skills(here.user_id, plan.bot_key)
@@ -447,7 +435,7 @@ def bot_plan(
         raise FileRefused("The agent's store could not be read. Try again.")
     assert state is not None and stored_skills is not None
     assert stored_routines is not None and stored_watches is not None
-    _memory(plan, state, here.today)
+    _memory(plan, state, here.today, where)
     _skills(plan, stored_skills)
     _routines(plan, stored_routines)
     _watches(plan, stored_watches)
@@ -480,14 +468,30 @@ def _packs(plan: Plan, stored: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _normal_url(url: str) -> str:
-    """An address as a file holds it, so one with its values taken out still finds its own."""
+    """An address as a file holds it, so a file's address still finds the connector here."""
     return (package.portable_address(url).url or url).strip().rstrip("/").lower()
 
 
+def _known(connector: Connector, places: Mapping[str, list[tuple[str, str]]]) -> str | None:
+    """The connector here a file's connector is: on its host, the one of its key or title; and
+    when the file holds its whole address, the first there."""
+    here = places.get(_normal_url(connector.url), []) if connector.url else []
+    title = connector.title.casefold().strip()
+    same = [key for key, named in here if key == connector.key or (title and named == title)]
+    if same:
+        return same[0]
+    return here[0][0] if here and not connector.address_hidden else None
+
+
 def _connectors(plan: Plan, rows: Sequence[store.ConnectorRow]) -> None:
-    by_url = {_normal_url(row.url): row.key for row in rows if row.source == registry.SOURCE_CUSTOM}
+    places: dict[str, list[tuple[str, str]]] = {}
+    for row in rows:
+        if row.source == registry.SOURCE_CUSTOM:
+            places.setdefault(_normal_url(row.url), []).append(
+                (row.key, row.title.casefold().strip())
+            )
     keys = {row.key for row in rows}
-    room = store.MAX_CUSTOM - len(by_url)
+    room = store.MAX_CUSTOM - sum(len(found) for found in places.values())
     for connector in plan.package.connectors:
         if connector.source != registry.SOURCE_CUSTOM:
             if connector.key in keys:
@@ -498,7 +502,7 @@ def _connectors(plan: Plan, rows: Sequence[store.ConnectorRow]) -> None:
                     "this OpenAlgo does not have, so it was left out."
                 )
             continue
-        known = by_url.get(_normal_url(connector.url)) if connector.url else None
+        known = _known(connector, places)
         if known is not None:
             plan.connector_keys[connector.key] = known
             plan.connectors_skipped.append(connector.title or connector.key)
@@ -510,7 +514,9 @@ def _connectors(plan: Plan, rows: Sequence[store.ConnectorRow]) -> None:
             )
             continue
         room -= 1
-        by_url[_normal_url(connector.url)] = connector.key
+        places.setdefault(_normal_url(connector.url), []).append(
+            (connector.key, connector.title.casefold().strip())
+        )
         plan.connectors.append(connector)
         if connector.address_hidden:
             plan.said.append(
@@ -556,6 +562,9 @@ def planned(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Pla
     raw_bots = choices.get("bots") or {}
     if not isinstance(raw_bots, dict):
         raise ChoiceRefused("bots is a choice for each bot of the file.")
+    take = choices.get("take") or {}
+    if not isinstance(take, dict) or any(not isinstance(v, bool) for v in take.values()):
+        raise ChoiceRefused("take is true or false for each bot of the file.")
     apply_settings = choices.get("settings", False)
     if not isinstance(apply_settings, bool):
         raise ChoiceRefused("settings is true or false.")
@@ -569,7 +578,15 @@ def planned(pkg: package.Package, choices: Mapping[str, Any], here: Here) -> Pla
     chosen = targets(pkg, raw_bots, here)
     plan.blocked = chosen.blocked
     plan.bots = [
-        bot_plan(bot, chosen.found[bot.key], here, plan.connector_keys) for bot in pkg.bots
+        bot_plan(
+            bot,
+            chosen.found[bot.key],
+            here,
+            plan.connector_keys,
+            where=pkg.label,
+            take=take.get(bot.key) is True,
+        )
+        for bot in pkg.bots
     ]
     plan.settings = settings_policy.choices(pkg.settings)
     return plan
@@ -588,13 +605,11 @@ def _counts(bot: BotPlan) -> dict[str, dict[str, int]]:
 
 
 def _bot_view(bot: BotPlan, here: Here) -> dict[str, Any]:
-    options: list[dict[str, Any]] = [{"value": BUILTIN, "label": str(here.builtin["name"])}]
-    if not bot.source.builtin:
-        options = [
-            {"value": NEW, "label": "A new bot"},
-            *options,
-            *({"value": row["id"], "label": str(row["name"])} for row in here.bots),
-        ]
+    options: list[dict[str, Any]] = [
+        {"value": NEW, "label": "A new bot"},
+        {"value": BUILTIN, "label": str(here.builtin["name"])},
+        *({"value": row["id"], "label": str(row["name"])} for row in here.bots),
+    ]
     return {
         "key": bot.source.key,
         "name": bot.source.name,
@@ -603,7 +618,8 @@ def _bot_view(bot: BotPlan, here: Here) -> dict[str, Any]:
         "target": bot.target,
         "target_name": bot.target_name,
         "targets": options,
-        "fills": sorted(bot.fill),
+        "offers": [name for name in TAKE_FIELDS if name in bot.offered],
+        "fills": [name for name in TAKE_FIELDS if name in bot.fill],
         "switches": bot.source.switches,
         "counts": _counts(bot),
         "archive_lines": len(bot.archive),

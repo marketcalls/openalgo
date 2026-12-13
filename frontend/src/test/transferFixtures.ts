@@ -29,6 +29,7 @@ export function botReview(overrides: Partial<TransferBotReview> = {}): TransferB
     target: 'new',
     target_name: 'Night watch',
     targets: [{ value: 'new', label: 'A new bot' }],
+    offers: [],
     fills: [],
     switches: {},
     counts: noCounts(),

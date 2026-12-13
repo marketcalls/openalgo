@@ -3474,51 +3474,71 @@ def update_bot(
     if bot_id is None and values.get("archived"):
         return None, BUILTIN_BOT_STAYS
     try:
-        row = bot_row(bot_id, user_id)
-        if row is None:
+        after = stage_bot_update(bot_id, user_id, values, journal=journal, actor=actor)
+        if after is None:
             return None, BOT_NOT_FOUND
-        fields = BOT_FIELDS if bot_id is not None else BUILTIN_BOT_FIELDS
-        before = bot_to_dict(row)
-        for field, value in values.items():
-            if field in fields:
-                setattr(row, field, value)
-        row.updated_at = utcnow()
-        after = bot_to_dict(row)
-        restored = before["archived"] and not after["archived"]
-        if restored or (not before["automations_on"] and after["automations_on"]):
-            db_session.query(AgRoutine).filter(
-                _same_bot(AgRoutine.bot_id, bot_id),
-                AgRoutine.user_id == user_id,
-                AgRoutine.enabled.is_(True),
-            ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
-            _held_check_backs_resumed(
-                _same_bot(AgCheckBack.bot_id, bot_id), AgCheckBack.user_id == user_id
-            )
-        if journal is not None:
-            changes = journal(before, after)
-            for change in changes:
-                db_session.add(
-                    AgBotChange(
-                        user_id=user_id,
-                        bot_id=bot_key(bot_id),
-                        at=row.updated_at,
-                        actor=actor,
-                        field=change.field,
-                        summary=change.summary[:300],
-                        before=change.before,
-                        after=change.after,
-                        restorable=change.restorable,
-                    )
-                )
-            if changes:
-                db_session.flush()
-                _prune_bot_changes(user_id, bot_key(bot_id))
         db_session.commit()
         return after, None
     except Exception:
         db_session.rollback()
         logger.exception("Could not update agent bot %s", bot_id)
         return None, "Could not update the bot"
+
+
+def stage_bot_update(
+    bot_id: int | None,
+    user_id: str,
+    values: Mapping[str, Any],
+    *,
+    journal: BotJournal | None = None,
+    actor: str = "person",
+) -> dict | None:
+    """:func:`update_bot`'s change and its history rows, left for the caller's transaction to
+    commit; None when the bot is not there.
+
+    Raises:
+        SQLAlchemyError: A read or write failed; the caller rolls back.
+    """
+    row = bot_row(bot_id, user_id)
+    if row is None:
+        return None
+    fields = BOT_FIELDS if bot_id is not None else BUILTIN_BOT_FIELDS
+    before = bot_to_dict(row)
+    for field, value in values.items():
+        if field in fields:
+            setattr(row, field, value)
+    row.updated_at = utcnow()
+    after = bot_to_dict(row)
+    restored = before["archived"] and not after["archived"]
+    if restored or (not before["automations_on"] and after["automations_on"]):
+        db_session.query(AgRoutine).filter(
+            _same_bot(AgRoutine.bot_id, bot_id),
+            AgRoutine.user_id == user_id,
+            AgRoutine.enabled.is_(True),
+        ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
+        _held_check_backs_resumed(
+            _same_bot(AgCheckBack.bot_id, bot_id), AgCheckBack.user_id == user_id
+        )
+    if journal is not None:
+        changes = journal(before, after)
+        for change in changes:
+            db_session.add(
+                AgBotChange(
+                    user_id=user_id,
+                    bot_id=bot_key(bot_id),
+                    at=row.updated_at,
+                    actor=actor,
+                    field=change.field,
+                    summary=change.summary[:300],
+                    before=change.before,
+                    after=change.after,
+                    restorable=change.restorable,
+                )
+            )
+        if changes:
+            db_session.flush()
+            _prune_bot_changes(user_id, bot_key(bot_id))
+    return after
 
 
 def _prune_bot_changes(user_id: str, bot_id: int) -> None:

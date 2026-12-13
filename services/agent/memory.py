@@ -148,6 +148,24 @@ def imported_source(where: str) -> str:
     return f'imported from "{clean(where)[:80]}"'
 
 
+def imported_line(line: str, where: str, today: date) -> str:
+    """``line`` marked as brought from ``where``, so it never reads as the trader's own words.
+
+    An entry keeps its date, words and tails and takes that source in place of a chat's, and
+    keeps one it was already imported with; any other line becomes an entry of ``today``.
+    """
+    source = imported_source(where)
+    head = _DATED.match(line)
+    if head is None:
+        return _SEP.join([f"- {today.isoformat()}", source, clean(line)])
+    fields = line[head.end() :].split(_SEP)
+    if fields[0].startswith(_SOURCES[1]):
+        return line
+    if fields[0].startswith(_SOURCES) or fields[0] == NOTICED:
+        fields = fields[1:]
+    return line[: head.end()] + _SEP.join([source, *fields])
+
+
 def _fact(line: str) -> str:
     """The words of an entry, without its date, source and tails."""
     body = line[2:].strip()

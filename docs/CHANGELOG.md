@@ -173,9 +173,9 @@ fix, live in [docs/releases](releases/).
 - **Never in the file:** API keys, the vault, broker sessions, chat app
   pairings, passwords, webhook addresses, or anything that looks like a key.
   Every text is masked for secrets on the way out and again on the way in.
-  A connector's or watched page's address leaves with its values hidden, since
-  any of them may be a token; the import tells you which ones need their real
-  address again before you test or turn them on.
+  A connector's or watched page's address leaves as its scheme and host only,
+  since anything after the host may be a token; the import tells you which ones
+  need their real address again before you test or turn them on.
 - **You read what an import brings before anything is saved.** Choose a file
   and the review shows, for each bot, whether it becomes a new bot or merges
   into one here (you choose), how many facts, skills, routines, watches,
@@ -187,9 +187,16 @@ fix, live in [docs/releases](releases/).
   and the file's own switches are shown, never applied. Settings are applied
   only when you tick them, and only those that keep the agent as safe or
   safer. Importing the same file twice adds nothing the second time.
+- **Nothing in a file changes a bot you have unless you say so.** A bot that
+  merges into one of yours keeps its own name, look, job, instructions, tools
+  and switches; the file's job and instructions go into its memory archive.
+  The review shows them word for word, and only if you tick them for that bot
+  do they replace its own, as a change in its History you can take back.
+  Memories from a file are marked as imported from it.
 - **The built-in bot moves like any bot.** Its name, job, instructions, look,
-  tools and connectors go in the file. Into a built-in bot still as it came,
-  an import brings them all; a name, look or tool list you set yourself stays.
+  tools and connectors go in the file. On import it becomes a new bot that may
+  not trade, unless you choose to merge it into your built-in bot; a bot named
+  like your built-in bot is never merged into it on its own either.
 - **Bring your memory from another assistant.** Copy the prompt from the
   section into the assistant you are moving from, then paste its reply or
   upload it. The reply is cleaned up if the chat window mangled it, refused if

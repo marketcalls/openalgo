@@ -26,8 +26,9 @@ import {
   COUNT_ORDER,
   counted,
   countLine,
-  fillLine,
   switchesLeftOff,
+  TAKE_NAMES,
+  takeNames,
   targetFrom,
   targetValue,
 } from '@/lib/agent/transfer'
@@ -49,6 +50,8 @@ export interface TransferReviewProps {
 export function TransferReviewView({ review, choices, onChoices }: TransferReviewProps) {
   const choose = (key: string, target: TransferTarget) =>
     onChoices({ ...choices, bots: { ...(choices.bots ?? {}), [key]: target } })
+  const take = (key: string, taken: boolean) =>
+    onChoices({ ...choices, take: { ...(choices.take ?? {}), [key]: taken } })
 
   return (
     <div className="space-y-4 text-sm">
@@ -69,7 +72,13 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
       </div>
 
       {review.bots.map((bot) => (
-        <BotReview key={bot.key} bot={bot} onTarget={(target) => choose(bot.key, target)} />
+        <BotReview
+          key={bot.key}
+          bot={bot}
+          onTarget={(target) => choose(bot.key, target)}
+          taken={choices.take?.[bot.key] === true}
+          onTake={(taken) => take(bot.key, taken)}
+        />
       ))}
 
       <PackReview review={review} />
@@ -99,15 +108,18 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
 function BotReview({
   bot,
   onTarget,
+  taken,
+  onTake,
 }: {
   bot: TransferBotReview
   onTarget: (target: TransferTarget) => void
+  taken: boolean
+  onTake: (taken: boolean) => void
 }) {
   const selectId = useId()
   const lines = COUNT_ORDER.map((kind) => countLine(kind, bot.counts[kind])).filter(
     (line): line is string => line !== null
   )
-  const fill = fillLine(bot)
   const leftOff = switchesLeftOff(bot)
   return (
     <section
@@ -137,7 +149,7 @@ function BotReview({
           value={targetValue(bot.target)}
           onValueChange={(value) => onTarget(targetFrom(value))}
         >
-          <SelectTrigger id={selectId} size="sm" className="min-w-44" disabled={bot.builtin}>
+          <SelectTrigger id={selectId} size="sm" className="min-w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -161,7 +173,9 @@ function BotReview({
       ) : (
         <p className="text-xs text-muted-foreground">Nothing new for this bot.</p>
       )}
-      {fill ? <p className="text-xs">{fill}</p> : null}
+      {bot.target !== 'new' && bot.offers.length > 0 ? (
+        <TakeOffer bot={bot} taken={taken} onTake={onTake} />
+      ) : null}
       {bot.renamed.map((rename) => (
         <p key={`${rename.what}-${rename.from}`} className="text-xs">
           The {rename.what} {rename.from} is already taken here, so it comes in as {rename.to}.
@@ -187,6 +201,45 @@ function BotReview({
         </details>
       ) : null}
     </section>
+  )
+}
+
+function TakeOffer({
+  bot,
+  taken,
+  onTake,
+}: {
+  bot: TransferBotReview
+  taken: boolean
+  onTake: (taken: boolean) => void
+}) {
+  const checkboxId = useId()
+  const named = takeNames(bot.offers)
+  return (
+    <div className="space-y-2 text-xs">
+      {bot.offers.map((field) => (
+        <div key={field} className="space-y-1">
+          <p className="text-muted-foreground">The file's {TAKE_NAMES[field]}</p>
+          <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted/60 px-2 py-1.5">
+            {bot.profile[field]}
+          </p>
+        </div>
+      ))}
+      <div className="flex items-start gap-2.5">
+        <Checkbox
+          id={checkboxId}
+          checked={taken}
+          onCheckedChange={(checked) => onTake(checked === true)}
+          className="mt-0.5"
+        />
+        <label htmlFor={checkboxId} className="leading-5">
+          Use the file's {named} in {bot.target_name}
+          <span className="block text-muted-foreground">
+            Its own stay in its History, where you can bring them back.
+          </span>
+        </label>
+      </div>
+    </div>
   )
 }
 

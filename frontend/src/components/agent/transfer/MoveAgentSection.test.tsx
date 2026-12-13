@@ -39,20 +39,24 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
     counts.facts = { added: 4, skipped: 0 }
     counts.routines = { added: 1, skipped: 0 }
     const merged = choices.bots?.['bot-1'] === 7
+    const taken = choices.take?.['bot-1'] === true
     return transferReview({
       bots: [
         botReview({
           key: 'builtin',
           name: 'OpenAlgo',
           builtin: true,
-          target: 'builtin',
-          targets: [{ value: 'builtin', label: 'OpenAlgo' }],
+          targets: [
+            { value: 'new', label: 'A new bot' },
+            { value: 'builtin', label: 'OpenAlgo' },
+          ],
         }),
         botReview({
           counts,
           target: merged ? 7 : 'new',
           target_name: merged ? 'Options desk' : 'Night watch',
-          fills: merged ? ['description'] : [],
+          offers: merged ? ['description'] : [],
+          fills: merged && taken ? ['description'] : [],
           targets: [
             { value: 'new', label: 'A new bot' },
             { value: 7, label: 'Options desk' },
@@ -181,20 +185,31 @@ describe('MoveAgentSection', () => {
       within(dialog).getByText(/trading_enabled is on in the file and stays off here/)
     ).toBeInTheDocument()
     const builtin = within(dialog).getByRole('region', { name: 'Bot OpenAlgo' })
-    expect(within(builtin).getByRole('combobox')).toBeDisabled()
+    expect(within(builtin).getByRole('combobox')).toBeEnabled()
+    expect(within(builtin).queryByRole('checkbox')).not.toBeInTheDocument()
 
     await user.click(within(night).getByRole('combobox'))
     await user.click(await screen.findByRole('option', { name: 'Options desk (merge)' }))
     await waitFor(() => expect(state.checked.at(-1)?.[1]).toEqual({ bots: { 'bot-1': 7 } }))
-    expect(
-      await within(dialog).findByText('Fills its empty job from the file.')
-    ).toBeInTheDocument()
+    const take = await within(dialog).findByRole('checkbox', {
+      name: /Use the file's job in Options desk/,
+    })
+    expect(take).not.toBeChecked()
+    expect(within(dialog).getByText("The file's job")).toBeInTheDocument()
 
+    await user.click(take)
+    await waitFor(() =>
+      expect(state.checked.at(-1)?.[1]).toEqual({ bots: { 'bot-1': 7 }, take: { 'bot-1': true } })
+    )
     await user.click(
       within(dialog).getByRole('checkbox', { name: /keep the agent as safe or safer/ })
     )
     await waitFor(() =>
-      expect(state.checked.at(-1)?.[1]).toEqual({ bots: { 'bot-1': 7 }, settings: true })
+      expect(state.checked.at(-1)?.[1]).toEqual({
+        bots: { 'bot-1': 7 },
+        take: { 'bot-1': true },
+        settings: true,
+      })
     )
     await user.click(within(dialog).getByRole('button', { name: 'Import' }))
 
@@ -212,7 +227,7 @@ describe('MoveAgentSection', () => {
     expect(state.imported).toEqual([
       [
         { kind: 'file', file },
-        { bots: { 'bot-1': 7 }, settings: true },
+        { bots: { 'bot-1': 7 }, take: { 'bot-1': true }, settings: true },
       ],
     ])
   })

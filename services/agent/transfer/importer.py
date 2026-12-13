@@ -20,7 +20,6 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from database import agent_db, agent_transfer_db
 from database.agent_db import (
     AgBot,
-    AgBuiltinBot,
     AgConversation,
     AgImportedCall,
     AgMcpServer,
@@ -33,8 +32,8 @@ from database.agent_db import (
     AgUploadedSkill,
     AgWatch,
 )
+from services.agent import bot_history, memory
 from services.agent import events as agent_events
-from services.agent import memory
 from services.agent import settings as agent_settings
 from services.agent.mcp import registry, store
 from services.agent.safety.audit import redact
@@ -134,24 +133,9 @@ def _connectors(work: plan.Plan, label: str) -> list[str]:
     return added
 
 
-def _fill_builtin(fill: Mapping[str, Any], keys: Mapping[str, str]) -> None:
-    """Set ``fill`` on the built-in bot's row, inside the import's transaction."""
-    values = {name: value for name, value in fill.items() if name in agent_db.BUILTIN_BOT_FIELDS}
-    if not values:
-        return
-    if values.get("connectors") is not None:
-        values["connectors"] = sorted({keys[key] for key in values["connectors"] if key in keys})
-    changed = (
-        agent_db.db_session.query(AgBuiltinBot)
-        .filter(AgBuiltinBot.id == agent_db.BUILTIN_BOT_ROW)
-        .update({getattr(AgBuiltinBot, name): value for name, value in values.items()})
-    )
-    if changed != 1:
-        raise _Moved
-
-
 def _bot_row(user_id: str, bot: plan.BotPlan, keys: Mapping[str, str]) -> int | None:
-    """The bot the plan writes into, made or filled; its id, None for the built-in bot."""
+    """The bot the plan writes into, made, or given the job and instructions the trader ticked
+    through its History; its id, None for the built-in bot."""
     if bot.values is not None:
         values = dict(bot.values)
         allowed = bot.source.profile.get("connectors")
@@ -164,16 +148,11 @@ def _bot_row(user_id: str, bot: plan.BotPlan, keys: Mapping[str, str]) -> int | 
         agent_db.db_session.flush()
         bot.target = int(row.id)
         return int(row.id)
-    if bot.bot_id is None:
-        _fill_builtin(bot.fill, keys)
-        return None
     if bot.fill:
-        changed = (
-            agent_db.db_session.query(AgBot)
-            .filter(AgBot.id == bot.bot_id, AgBot.user_id == user_id)
-            .update({getattr(AgBot, name): value for name, value in bot.fill.items()})
+        written = agent_db.stage_bot_update(
+            bot.bot_id, user_id, bot.fill, journal=bot_history.changes
         )
-        if changed != 1:
+        if written is None:
             raise _Moved
     return bot.bot_id
 

@@ -83,7 +83,10 @@ class TestImport:
         assert (skill.name, skill.enabled) == ("trade-plan", False)
         state = agent_db.read_memory(USER, made["id"])
         assert state is not None
-        assert state.notes == "- 2026-12-04 · prefers weekly expiries" and state.archive == ""
+        assert (
+            state.notes == '- 2026-12-04 · imported from "Options desk" · prefers weekly expiries'
+        )
+        assert state.archive == ""
         (noted,) = agent_db.memory_changes(USER, made["id"]) or []
         assert noted["actor"] == "person" and noted["summary"] == "Imported from Options desk"
 

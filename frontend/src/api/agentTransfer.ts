@@ -83,6 +83,12 @@ export type TransferTarget = 'new' | 'builtin' | number
 export interface TransferChoices {
   /** By the bot's key in the file; one left out goes where the review first shows. */
   bots?: Record<string, TransferTarget>
+  /**
+   * By the bot's key in the file: write the file's job and instructions, as the
+   * review shows them, into the bot it merges into. Without it a merge keeps
+   * the bot's own and puts the file's in its memory archive.
+   */
+  take?: Record<string, boolean>
   /** Apply the file's settings that keep the agent as safe or safer. */
   settings?: boolean
 }
@@ -91,6 +97,9 @@ export interface TransferChoices {
 export type TransferUpload =
   | { kind: 'file'; file: File }
   | { kind: 'folder'; name: string; files: { path: string; text: string }[] }
+
+/** A bot field a merge may take from the file. */
+export type TransferTakeField = 'description' | 'instructions'
 
 export type TransferCountKind = 'facts' | 'skills' | 'routines' | 'watches' | 'calls' | 'chats'
 
@@ -122,8 +131,10 @@ export interface TransferBotReview {
   target: TransferTarget
   target_name: string
   targets: { value: TransferTarget; label: string }[]
-  /** Fields the bot here left empty, which the file fills. */
-  fills: string[]
+  /** The file's job and instructions that differ from the bot's here. */
+  offers: TransferTakeField[]
+  /** What the merge writes: `offers` once the trader ticks them, else none. */
+  fills: TransferTakeField[]
   /** The file's switches, shown as data; an import never applies them. */
   switches: Record<string, unknown>
   counts: Record<TransferCountKind, TransferCount>

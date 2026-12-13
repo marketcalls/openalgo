@@ -3854,7 +3854,7 @@ opens the same review.
 ```
 manifest.json            format, version, OpenAlgo version, export time, scope, counts
 settings.json            the agent settings that hold no secret (a full export only)
-connectors.json          custom connectors: title, address with its values hidden, header
+connectors.json          custom connectors: title, scheme and host of the address, header
                          names, sign-in method; never a value, token or test state
 skills/<name>/<path>     uploaded skills as Agent Skills folders
 bots/<key>/bot.json      profile, look, instructions, tool list, connector list, and as data
@@ -3863,7 +3863,7 @@ bots/<key>/memory.json   live notes with their until dates, and the archive
 bots/<key>/skills.json   learned skills, on or off, with their history
 bots/<key>/journal.json  the journal's calls: time, tool, line, outcome, paper, order ids
 bots/<key>/routines.json routines without webhook address, approved code or report chat;
-                         a watched page's address with its values hidden
+                         a watched page's address as its scheme and host only
 bots/<key>/watches.json  price watches still on
 bots/<key>/chats.json    only when Include the chats is ticked
 ```
@@ -3875,14 +3875,14 @@ vault, broker sessions, chat app pairings (`ag_channel`), passwords, webhook
 addresses, model choices, usage, the Inbox, check-backs and the trade audit
 itself. Every text is masked on the way out by the memory mask, the vault's
 held values and, for tool steps, the audit redactor, and masked again on the
-way in. An address (a custom connector's, a watched page's) leaves without its
-login, its `#` part and any key-named parameter, with every other parameter's
-value and any key-like part of its path as `HIDDEN`, and is left empty when
-what remains still looks like a key (`package.portable_address`): any value in
-an address may be the credential. It is marked `address_hidden`, and an import
-says the connector or routine comes off and needs its real address before it is
-tested or turned on. A connector here whose address reads the same once hidden
-is the one the file's goes to.
+way in. An address (a custom connector's, a watched page's) leaves as its
+scheme, host and port only (`package.portable_address`): any part after the
+host may be the credential, a token in the query or a key as a path segment
+however encoded, and nothing tells which. One that lost anything is marked
+`address_hidden`, and an import says the connector or routine comes off and
+needs its real address before it is tested or turned on. A file's connector is
+the one here on the same host with its key or title; with its whole address
+kept, any one there.
 
 **Reading a file** refuses it whole, with the reason, when it is over 32 MB,
 holds over 2,000 parts or 96 MB unpacked, a part over 48 MB or unpacking to
@@ -3897,27 +3897,35 @@ the most a trader may make; another assistant's reply 50), 20,000 journal calls,
 **An import adds, merges and skips**, and `/check` shows exactly that before
 anything is stored:
 
-- Each bot goes into a new bot or merges into one here, chosen per bot. The
-  built-in bot merges only into the built-in bot. The default is the bot this
-  file made last time (`ag_transfer`), then a bot of the same name, then a new
-  one, and never a bot another bot of the file already goes into. Choices that
-  cannot be imported (two bots of the file into one bot, or past the bot limit)
-  stay in the review with the reason in `blocked`, and Import refuses them. A
-  merged bot keeps its name, look, tools, model and every switch; only an empty
-  job or instructions take the file's.
-- The built-in bot travels as any bot does, from and into its own row
+- Each bot goes into a new bot or merges into one here, the built-in bot
+  included, chosen per bot. The default is the bot this file went into last
+  time (`ag_transfer`), then, for a bot that is not the file's built-in bot, a
+  bot of the same name, then a new one, and never a bot another bot of the file
+  already goes into. A file's built-in bot, and a bot named like the built-in
+  bot here, never go into the built-in bot unless the trader chooses it: by
+  default each becomes a new bot, which may not trade. Choices that cannot be
+  imported (two bots of the file into one bot, or past the bot limit) stay in
+  the review with the reason in `blocked`, and Import refuses them.
+- A file never writes into a bot here by default. A merged bot keeps its name,
+  look, job, instructions, tools, connectors, model and every switch, and the
+  file's job and instructions go into its memory archive. The review shows
+  them word for word (`offers`), and only when the trader ticks them for that
+  bot (`take`) does the merge write them, through `agent_db.stage_bot_update`,
+  so each is a row in the bot's History in the import's own transaction and
+  the earlier instructions can be brought back.
+- The built-in bot travels as any bot does, from its own row
   (`ag_builtin_bot`): its file carries its name, job, instructions, look, tool
-  and connector lists, and its switches as data. Merging the file's built-in bot
-  also gives it each of the file's fields that it still has as it came (the
-  name OpenAlgo, the green hexagon, every tool, every connector); a name, look or
-  list the trader set stays. A look moves whole, and only from a file whose
-  built-in bot has one. It is written in the import's own transaction.
+  and connector lists, and its switches as data, all of which a new bot made
+  from it takes, except that it may not trade.
 - Nothing imported can act until the trader turns it on: a new bot may not
   trade and has no model, learned and uploaded skills arrive off, routines
   arrive paused with trading off and no approved code, watches arrive paused,
   and connectors arrive off and untested, to be set up again. The file's
   switches are shown as data and never applied.
-- A memory fact already there, apart from its date or source, is skipped, and
+- Every memory line from a file is marked `imported from "<file>"`
+  (`memory.imported_line`), its date, words and until date kept, so it never
+  reads as the trader's own words; a line already marked imported keeps its
+  mark. A fact already there, apart from its date or source, is skipped, and
   so is one naming a phrase the bot was told to forget. Facts that do not fit
   the notes go to the archive; the bot's own notes are never pushed out.
 - A learned skill or uploaded skill with the same text is skipped; one whose

@@ -8,11 +8,10 @@ and every field already passed the rule the same thing made here keeps.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
-from urllib.parse import unquote_plus, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from database import agent_vault
 from services.agent import bots, memory
@@ -49,11 +48,6 @@ def masked(text: str) -> str:
     return agent_vault.mask(memory.mask(text))
 
 
-#: What a file holds in place of a value taken out of an address.
-HIDDEN = "HIDDEN"
-_KEY_NAME = re.compile(r"(?i)key|token|secret|pass|auth|sig|session|credential")
-
-
 @dataclass(frozen=True)
 class Address:
     """An address as a file holds it.
@@ -68,34 +62,28 @@ class Address:
 
 
 def portable_address(url: str) -> Address:
-    """``url`` as a file holds it: no login, ``#`` part or key-named parameter, and every
-    other parameter's value and every key-like part of its path as :data:`HIDDEN`.
+    """``url`` as a file holds it: its scheme, host and port, nothing after them.
 
-    Security invariant: a value in an address may be the credential (a token
-    in a watched page's address, say), and nothing tells which, so none leaves.
+    Security invariant: any part of an address after its host may be the
+    credential (a token in its query, a key as a segment of its path, however
+    encoded), and nothing tells which, so none of it leaves.
     """
+    text = url.strip()
     try:
-        parts = urlsplit(url.strip())
+        parts = urlsplit(text)
         port = parts.port
     except ValueError:
-        return Address("", bool(url.strip()))
+        return Address("", bool(text))
     host = parts.hostname or ""
+    if not parts.scheme or not host:
+        return Address("", bool(text))
     if ":" in host:
         host = f"[{host}]"
-    path = parts.path.split("/")
-    kept_path = [HIDDEN if part and masked(part) != part else part for part in path]
-    pairs = [item.split("=", 1) for item in parts.query.split("&") if item]
-    query = "&".join(
-        f"{pair[0]}={HIDDEN}"
-        for pair in pairs
-        if len(pair) == 2 and pair[0] and not _KEY_NAME.search(unquote_plus(pair[0]))
-    )
-    netloc = f"{host}:{port}" if port else host
-    cleaned = urlunsplit((parts.scheme, netloc, "/".join(kept_path), query, ""))
-    if masked(cleaned) != cleaned:
+    kept = f"{parts.scheme}://{host}:{port}" if port else f"{parts.scheme}://{host}"
+    if masked(kept) != kept:
         return Address("", True)
-    hidden = bool(parts.username or parts.password or pairs) or kept_path != path
-    return Address(cleaned, hidden)
+    rest = parts.username or parts.password or parts.query or parts.fragment
+    return Address(kept, bool(rest or parts.path.strip("/")))
 
 
 @dataclass(frozen=True)
