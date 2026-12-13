@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from database import alert_channels_db
-from services.alerts.categories import CATEGORY_IDS, LEGACY_BOT_REPORTS, NEEDS_YOU
+from services.alerts.categories import ALWAYS_SENT, CATEGORY_IDS, LEGACY_BOT_REPORTS, NEEDS_YOU
 from services.alerts.channels.base import AlertChannel
 from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
@@ -54,7 +54,7 @@ class ChannelSettings:
 
     def receives(self, category: str) -> bool:
         """Whether an alert in ``category`` goes to this channel."""
-        return self.enabled and category in self.categories
+        return self.enabled and (category in self.categories or category in ALWAYS_SENT)
 
 
 class UnknownCategory(ValueError):

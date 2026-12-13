@@ -794,8 +794,10 @@ class AgInbox(Base):
 
     ``kind`` is ``approval`` (a call waiting on a decision), ``question`` (a
     bot's question), ``sign_in`` (a connection a run waits on), ``failed`` (a
-    routine or check-back that could not run, one per failure streak) or
-    ``engine`` (an engine a failed re-test switched off). ``state`` is ``open``
+    routine or check-back that could not run, one per failure streak),
+    ``engine`` (an engine a failed re-test switched off), ``offer`` (skills to
+    turn on for a bot, once after an upgrade) or ``channel`` (an alert channel
+    that stopped, such as WhatsApp logged out). ``state`` is ``open``
     until it is settled, once, with a compare-and-set; ``settled_by`` and
     ``outcome`` say how. The database default of ``state`` is ``settled`` so
     the result lines kept before items existed never count as open. ``card`` is
@@ -5171,7 +5173,7 @@ def fire_watch(watch_id: int, price: float | None, now: datetime, words: str) ->
         return None
 
 
-INBOX_KINDS = ("approval", "question", "sign_in", "failed", "engine", "offer")
+INBOX_KINDS = ("approval", "question", "sign_in", "failed", "engine", "offer", "channel")
 INBOX_OPEN = "open"
 INBOX_SETTLED = "settled"
 #: Who or what settled an item: the trader, a routine that trades on its own, an
@@ -5416,6 +5418,39 @@ def refresh_failure_item(
     return open_inbox_item(user_id, bot_id, None, item), True
 
 
+def open_inbox_item_once(
+    user_id: str, item: NewInboxItem, *, since: datetime | None = None
+) -> tuple[int | None, bool]:
+    """Open an item unless one of its kind and ``request_id`` is open for the trader,
+    opened at or after ``since`` when given.
+
+    Returns:
+        ``(id, opened)``: the open item, and whether it is new. ``(None, False)``
+        when it could not be read or stored.
+    """
+    if not item.request_id:
+        raise ValueError("An item opened once is named by its request_id")
+    try:
+        query = db_session.query(AgInbox.id).filter(
+            AgInbox.user_id == user_id,
+            AgInbox.kind == item.kind,
+            AgInbox.request_id == item.request_id,
+            AgInbox.state == INBOX_OPEN,
+        )
+        if since is not None:
+            query = query.filter(AgInbox.created_at >= since)
+        open_id = query.order_by(AgInbox.id.desc()).limit(1).scalar()
+        db_session.rollback()
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the open item %s", item.request_id)
+        return None, False
+    if open_id is not None:
+        return int(open_id), False
+    item_id = open_inbox_item(user_id, None, None, item)
+    return item_id, item_id is not None
+
+
 def get_inbox_item(user_id: str, item_id: int) -> dict | None:
     """One of the trader's items, open or settled; None when it is not theirs.
 
@@ -5512,6 +5547,7 @@ def settle_inbox_items(
     run_id: str | None = None,
     request_id: str | None = None,
     link: str | None = None,
+    created_before: datetime | None = None,
 ) -> list[int]:
     """Settle every open item that matches; the ids settled."""
     if by not in INBOX_SETTLERS:
@@ -5532,6 +5568,8 @@ def settle_inbox_items(
             query = query.filter(AgInbox.request_id == request_id)
         if link is not None:
             query = query.filter(AgInbox.link == link)
+        if created_before is not None:
+            query = query.filter(AgInbox.created_at < created_before)
         ids = [int(item_id) for (item_id,) in query.all()]
         if not ids:
             db_session.rollback()
