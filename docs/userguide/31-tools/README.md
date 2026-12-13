@@ -92,6 +92,7 @@ Simulated intraday ATM straddle P&L with automation.
 - Live-built surface from your broker's option chain data
 - Rotate, zoom, and inspect IV across the entire surface
 - Quickly spot skew, term structure, and volatility arbitrage zones
+- Each expiry is priced off its own forward, the one its ATM call and put imply, so a far expiry's carry does not show up as a bend in the surface
 
 ### 10. GEX Dashboard (`/gex`)
 
@@ -122,6 +123,7 @@ Implied Volatility smile curve with skew analysis.
 - **ATM IV** marker
 - Skew measurement between OTM puts and OTM calls
 - Per-expiry toggle
+- IV is solved off the expiry's forward, the one its ATM call and put imply, so a future trading over spot does not show up as skew
 
 ### 13. OI Profile (`/oiprofile`)
 
