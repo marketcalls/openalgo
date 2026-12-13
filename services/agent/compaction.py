@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from database import agent_db, agent_engines_db
 from services.agent import usage_ledger
@@ -152,7 +152,7 @@ def _meta(row: Mapping[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def is_fresh_start(row: Mapping[str, Any] | None) -> bool:
+def is_fresh_start(row: Mapping[str, Any] | None) -> TypeGuard[Mapping[str, Any]]:
     """Whether ``row`` is a fresh start's divider."""
     return row is not None and row.get("role") == "compaction" and _meta(row).get("by") == BY_FRESH
 

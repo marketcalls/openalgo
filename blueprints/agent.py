@@ -5716,7 +5716,7 @@ FRESH_CLAIM_WAIT_S = 2.0
 @agent_bp.route("/api/conversations/<int:conversation_id>/fresh-start", methods=["POST"])
 @check_session_validity
 @_api_limit
-def start_fresh(conversation_id: int):
+def start_fresh(conversation_id: int) -> ResponseReturnValue:
     """Start the chat on a new session for its model, and answer the divider.
 
     The model no longer reads anything above the divider: an API model replays
