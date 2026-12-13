@@ -57,7 +57,7 @@
  *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, Loader2, Paperclip, Plus, Send } from 'lucide-react'
+import { Camera, Globe, Loader2, Mic, Paperclip, Plus, Send } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -100,6 +100,7 @@ import {
 } from '@/lib/agent/followUp'
 import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
 import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
+import { NO_DICTATION, useDictation } from '@/lib/agent/useDictation'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
@@ -154,6 +155,8 @@ export interface ComposerProps {
    * them, and a control three regions away does not read as part of it.
    */
   controls?: ReactNode
+  /** The context ring, beside the send control on every surface. */
+  contextControl?: ReactNode
   /**
    * Whether a turn sent from here can reach an order tool.
    *
@@ -190,6 +193,7 @@ export function Composer({
   onCommand,
   running,
   controls,
+  contextControl,
   canOrder = true,
   disabled = false,
   modelId = null,
@@ -451,6 +455,8 @@ export function Composer({
     }
   }, [addFiles, onCaptureChart])
 
+  const dictation = useDictation({ box: textareaRef, onWrite: handleInput })
+
   const enterDoes = followUpFor(false)
 
   return (
@@ -564,6 +570,13 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
+          {contextControl}
+          <DictateButton
+            supported={dictation.supported}
+            listening={dictation.listening}
+            disabled={disabled}
+            onToggle={dictation.toggle}
+          />
           <ComposerSend
             running={running}
             followingUp={Boolean(onFollowUp)}
@@ -597,6 +610,11 @@ export function Composer({
       )}
       {commandRefusal && (
         <output className="block px-1 text-[11px] text-muted-foreground">{commandRefusal}</output>
+      )}
+      {dictation.error && (
+        <p className="px-1 text-[11px] text-destructive" role="alert">
+          {dictation.error}
+        </p>
       )}
 
       <p className="px-1 text-[11px] text-muted-foreground">
@@ -633,6 +651,36 @@ function composerPlaceholder(
   enterDoes: FollowUp | null
 ): string {
   return enterDoes ? followUpPlaceholder(botName ?? '', enterDoes) : idle
+}
+
+/** Dictation into the box; it fills the box and never sends. */
+function DictateButton({
+  supported,
+  listening,
+  disabled,
+  onToggle,
+}: {
+  supported: boolean
+  listening: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  const label = listening ? 'Stop dictating' : 'Dictate into the message'
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      onClick={onToggle}
+      disabled={disabled || !supported}
+      aria-label={label}
+      aria-pressed={listening}
+      title={supported ? label : NO_DICTATION}
+      className={cn(listening && 'text-destructive')}
+    >
+      <Mic className={cn('h-4 w-4', listening && 'animate-pulse')} aria-hidden />
+    </Button>
+  )
 }
 
 interface ComposerSendProps {

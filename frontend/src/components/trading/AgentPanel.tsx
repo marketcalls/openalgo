@@ -52,6 +52,7 @@ import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetu
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
@@ -80,6 +81,7 @@ import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useContextControls } from '@/lib/agent/useContextControls'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -467,6 +469,7 @@ export function AgentPanel({
     confirm,
     reset,
     setConversation,
+    appendCompaction,
   } = useAgentStream({
     surface: 'chart',
     modelId,
@@ -481,6 +484,13 @@ export function AgentPanel({
     },
   })
 
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId,
+    onDivider: appendCompaction,
+  })
   const conversationIdRef = useRef<number | null>(conversationId)
   useInsertionEffect(() => {
     conversationIdRef.current = conversationId
@@ -747,6 +757,9 @@ export function AgentPanel({
               botName={botName}
               botColor={BUILTIN_COLOR}
               running={running}
+              disabled={context.compacting || context.startingFresh}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
               placeholder={`Ask ${botName} about this chart`}
               modelId={modelId}
               controls={

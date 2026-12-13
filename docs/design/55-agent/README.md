@@ -1553,12 +1553,18 @@ start of a long chat silently falls out of the model's context.
   summary stays in its session) and a `compaction` notice `by: "engine"`; the
   divider says the chat was condensed instead of showing a summary.
 
-**The chat shows how full the model's context is** (`lib/agent/context.ts`,
-`ContextReadingPill`). Every answer's `usage` carries `context_tokens`, what
-its last model call read and wrote, and `context_window`, the model's input
-window. The pill shows from 50% of the window and warns from 80%, where an API
-chat is condensed after the turn; a summary newer than the answer hides it
-until the next answer measures again.
+**The composer rings how full the model's context is** (`lib/agent/context.ts`,
+`components/agent/ContextRing.tsx`, `lib/agent/useContextControls.ts`), always,
+in the Agent chat and the /trading panel alike. Every answer's `usage` carries
+`context_tokens`, what its last model call read and wrote, and
+`context_window`, the model's input window. The ring fills to the share, turns
+to a warning from 50% and to danger from 80%, where an API chat is condensed
+after the turn. Its popover gives the share and "N of W tokens"; with no
+window known it gives the tokens and says there is no share; a summary or a
+fresh start newer than the answer leaves no reading until the next answer
+measures again. The popover holds Compact context (the compaction above, the
+engine's own for an engine chat; the server's sentence when it cannot, such
+as an engine that has not answered yet) and Start fresh.
 
 - *API models.* The last model call agno reports; the window is the catalog's
   `max_input_tokens` (`catalog.input_window`).
@@ -1568,12 +1574,32 @@ until the next answer measures again.
   `result.usage` is the sum over the turn's calls, never the context.
 - *Codex.* `thread/tokenUsage/updated`: `last` (its `inputTokens` count the
   cached input too) and `modelContextWindow`.
-- *Commands.* A bare `/context` typed in the composer shows the reading below
-  50%, in that chat; a bare `/compact` is Compact now. Neither is sent: anything
+- *Commands.* A bare `/context` typed in the composer opens the ring's
+  popover; a bare `/compact` is Compact context. Neither is sent: anything
   after the word, such as `/compact keep the order ids`, goes to the model as
   typed (`lib/agent/composerCommands.ts`). The engines' own slash commands stay
   off in every answer; only Compact now turns Claude Code's on, for its own
   `/compact`.
+
+**Start fresh** (`compaction.start_fresh`, `POST
+/agent/api/conversations/<id>/fresh-start`, Ctrl+Shift+K or Start fresh in the
+ring) gives the chat a new session for its model, in the same chat. It stores a
+`compaction` row with no text and the notice `by: "fresh"`, which the chat
+shows as a "Fresh start" divider. From it on, an API model replays no run from
+above it and carries no summary written before it, a later summary reads only
+what followed it, a backup model reads the chat from it, and an engine starts a
+new session: its session id is cleared and its generation raised
+(`agent_engines_db.forget_session`) before the divider is stored, so a turn
+that ran across it cannot bring the old session back. Nothing is deleted;
+memory and learned skills stay. It is refused while a turn runs (under
+`live_turns.while_idle`), while an order waits for approval, while a summary
+is being written, in an empty chat and twice in a row.
+
+**Dictation** (`lib/agent/useDictation.ts`) writes what the browser's speech
+recognition hears into the composer box, after what the box held; it never
+sends, and typing in the box stops it. It works while a turn runs, into a
+message that waits for Enter like any other. A browser without speech
+recognition shows the microphone off with a sentence saying so.
 
 **A simple question can go to a quick model** (`services/agent/turn_route.py`,
 `services/agent/quick_model.py`). Off by default; the `quick_model` setting is

@@ -32,6 +32,21 @@ fix, live in [docs/releases](releases/).
   colour of the bot you talk to, with text kept easy to read. Agent settings,
   Behaviour, "Your messages in the bot's colour" turns it off.
 
+### Agent: the composer's context ring, Start fresh and dictation
+
+- **A context ring in the composer.** Always beside Send, in the Agent chat
+  and the /trading Assistant panel: it fills as the model's context fills, and
+  its popover gives the share used and the tokens of the model's real window,
+  on API models, Claude Code and Codex alike. Where a model's window is not
+  known it gives the tokens and says so. Compact context is there too, and
+  `/context` opens it.
+- **Start fresh.** Ctrl+Shift+K, or Start fresh in the ring, gives the chat a
+  new session for its model under a "Fresh start" line: the bot no longer reads
+  what is above it, and nothing is deleted. Memory and learned skills stay.
+- **Dictation.** The microphone in the composer fills the box with what you
+  say, in browsers that take dictation; it never sends on its own, and it works
+  while the bot answers.
+
 ### Agent: send messages while the bot works, on every model
 
 - **Steer the running turn.** A message sent while the bot answers now goes

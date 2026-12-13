@@ -19,6 +19,8 @@ export const COMPACTION_HINT =
 export const ENGINE_COMPACTION_TITLE = 'Chat condensed into a summary'
 export const ENGINE_COMPACTION_HINT =
   'The AI summarized earlier messages to make room. Your full conversation is still here, but the agent may not recall older details exactly.'
+export const FRESH_START_TITLE = 'Fresh start'
+export const FRESH_START_HINT = "Messages above this line aren't sent to the bot"
 
 /**
  * An engine's summary is its own and never reaches OpenAlgo, so its divider
@@ -36,6 +38,7 @@ export function CompactionDivider({
   className?: string
 }) {
   const [open, setOpen] = useState(false)
+  if (by === 'fresh') return <FreshStartDivider id={id} className={className} />
   const engine = by === 'engine'
   return (
     <Collapsible
@@ -65,6 +68,25 @@ export function CompactionDivider({
         </div>
       </CollapsibleContent>
     </Collapsible>
+  )
+}
+
+/** Where the chat started fresh: the model reads nothing above it, and nothing was deleted. */
+function FreshStartDivider({ id, className }: { id: string; className?: string }) {
+  return (
+    <div
+      className={cn('flex items-center gap-3 text-xs text-muted-foreground', className)}
+      data-message-id={id}
+      data-testid="fresh-start-divider"
+    >
+      <span aria-hidden className="h-px flex-1 bg-border" />
+      <p className="px-2 py-1">
+        <span className="font-medium text-foreground/80">{FRESH_START_TITLE}</span>
+        <span aria-hidden> &middot; </span>
+        {FRESH_START_HINT}
+      </p>
+      <span aria-hidden className="h-px flex-1 bg-border" />
+    </div>
   )
 }
 

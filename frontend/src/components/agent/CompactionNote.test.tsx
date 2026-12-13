@@ -1,5 +1,5 @@
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { compactionMessage, createAgentMessage } from '@/lib/agent/useAgentStream'
 import { render, screen } from '@/test/test-utils'
 import {
@@ -7,8 +7,9 @@ import {
   COMPACTION_TITLE,
   ENGINE_COMPACTION_HINT,
   ENGINE_COMPACTION_TITLE,
+  FRESH_START_HINT,
+  FRESH_START_TITLE,
 } from './CompactionNote'
-import { COMPACT_NOW, COMPACTING, ContextReadingPill } from './ContextReading'
 import { Message } from './Message'
 
 const SUMMARY = 'The operator asked for one lot of NIFTY25DECFUT at 24100; order 42 filled.'
@@ -55,36 +56,14 @@ describe('the summary divider', () => {
   })
 })
 
-describe('the context reading', () => {
-  const reading = { tokens: 164_000, window: 200_000, percent: 82 }
+describe('the fresh start divider', () => {
+  it('says the bot no longer reads above it, and opens to nothing', () => {
+    render(<Message message={compactionMessage(9, 'fresh', '')} />)
 
-  it('names the share of the window and compacts on a click', async () => {
-    const user = userEvent.setup()
-    const onCompact = vi.fn()
-    render(
-      <ContextReadingPill reading={reading} busy={false} pending={false} onCompact={onCompact} />
-    )
-
-    expect(screen.getByText('Context 164K (82% of 200K)')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: COMPACT_NOW }))
-
-    expect(onCompact).toHaveBeenCalledOnce()
-  })
-
-  it('waits while a turn runs, and while it compacts', () => {
-    const { rerender } = render(
-      <ContextReadingPill reading={reading} busy pending={false} onCompact={() => {}} />
-    )
-    expect(screen.getByRole('button', { name: COMPACT_NOW })).toBeDisabled()
-
-    rerender(<ContextReadingPill reading={reading} busy={false} pending onCompact={() => {}} />)
-    expect(screen.getByRole('button', { name: COMPACTING })).toBeDisabled()
-  })
-
-  it('offers no button where OpenAlgo cannot compact the chat', () => {
-    render(<ContextReadingPill reading={reading} busy={false} pending={false} />)
-
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    const divider = screen.getByTestId('fresh-start-divider')
+    expect(divider).toHaveTextContent(`${FRESH_START_TITLE} · ${FRESH_START_HINT}`)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByTestId('compaction-divider')).toBeNull()
   })
 })
 

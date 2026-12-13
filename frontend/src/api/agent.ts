@@ -947,9 +947,10 @@ export interface Usage {
 
 /**
  * Who condensed earlier turns: OpenAlgo's own summary after a turn (`auto`) or
- * on Compact now (`manual`), or an engine condensing its own session.
+ * on Compact now (`manual`), or an engine condensing its own session. `fresh`
+ * is a fresh start: no summary, and the model reads nothing above it.
  */
-export type CompactionBy = 'auto' | 'manual' | 'engine'
+export type CompactionBy = 'auto' | 'manual' | 'engine' | 'fresh'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -1768,6 +1769,18 @@ export async function compactConversation(
   const response = await webClient.post<{ data: ChatMessage }>(
     `${AGENT_API_BASE}/conversations/${conversationId}/compact`,
     modelId == null ? {} : { model_id: modelId }
+  )
+  return response.data.data
+}
+
+/**
+ * Start the chat on a new session for its model, in the same chat, and answer
+ * the divider. Nothing is deleted; memory and learned skills stay.
+ */
+export async function startFresh(conversationId: number): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/fresh-start`,
+    {}
   )
   return response.data.data
 }

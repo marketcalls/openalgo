@@ -9,15 +9,17 @@
 
 import type { AgentMessage } from './useAgentStream'
 
-/** From this share of a known window the chat shows the reading and Compact now. */
+/** From this share of a known window the context ring turns to a warning. */
 export const CONTEXT_SHOW_PERCENT = 50
-/** From this share the reading is a warning: the server condenses at this point too. */
+/** From this share the ring turns to danger: the server condenses at this point too. */
 export const CONTEXT_WARNING_PERCENT = 80
 
 export interface ContextReading {
   tokens: number
-  window: number
-  percent: number
+  /** The model's window, as the model kind reported it or the catalogue knows it; null when neither does. */
+  window: number | null
+  /** Null when the window is not known: the tokens are honest, a share would not be. */
+  percent: number | null
 }
 
 /**
@@ -34,13 +36,8 @@ export function contextReading(messages: readonly AgentMessage[]): ContextReadin
     const tokens = message.usage?.context_tokens
     if (typeof tokens !== 'number' || !(tokens > 0)) continue
     const window = message.usage?.context_window
-    if (typeof window !== 'number' || !(window > 0)) return null
+    if (typeof window !== 'number' || !(window > 0)) return { tokens, window: null, percent: null }
     return { tokens, window, percent: Math.min(999, Math.round((tokens / window) * 100)) }
   }
   return null
-}
-
-/** Whether the reading is worth the operator's attention yet. */
-export function showsContext(reading: ContextReading | null): reading is ContextReading {
-  return reading !== null && reading.percent >= CONTEXT_SHOW_PERCENT
 }
