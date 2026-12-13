@@ -213,7 +213,10 @@ def settings_for(
     ``asks`` are ``permissions.ask`` rules. SECURITY: Claude Code 2.1.346 weighs
     deny over ask over allow across every settings file it loads, so an ask
     rule for the shell tools sends each command to the permission prompt
-    whatever allow rules the operator's own settings hold.
+    whatever allow rules the operator's own settings hold. Its
+    ``sandbox.autoAllowBashIfSandboxed`` would run a sandboxed command before
+    that rule is weighed, so with ``asks`` it is pinned off, and the operator's
+    own sandbox, if they turned it on, stays on.
     """
     folders = [procs.user_home(env) / ".claude"]
     config_dir = env.get(spec.home_env) if spec.home_env else None
@@ -234,6 +237,7 @@ def settings_for(
         settings["env"] = {name: env.get(name, "") for name in (*names, *egress.NO_PROXY_VARIABLES)}
     if asks:
         settings["permissions"] = {"ask": list(asks)}
+        settings["sandbox"] = {"autoAllowBashIfSandboxed": False}
     return settings
 
 

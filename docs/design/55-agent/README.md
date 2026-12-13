@@ -4205,15 +4205,24 @@ A bot can run commands on the computer OpenAlgo runs on
   own allow rules never run a command without the card, and every turn has
   `--setting-sources user`, so no project or local settings file (allow
   rules, `env`, `apiKeyHelper`, hooks) a command writes in a folder the turn
-  works in is read. Codex gets its shell feature with the level's approval
+  works in is read. Below Full access the `--settings` file also pins
+  `sandbox.autoAllowBashIfSandboxed` off, which would otherwise run a
+  sandboxed command before the ask rule is weighed; a sandbox the trader
+  turned on stays on. Codex gets its shell feature with the level's approval
   policy and sandbox: `untrusted` and `on-request` with `workspace-write`
   below Full access, which writes only in the work folder, `never` with
   `danger-full-access` at Full access. At `untrusted`, Codex itself runs the
   commands it counts as read-only without asking, which the Ask hint names.
-  Its `config/read` for the work folder asks for the layers, and a turn does
-  not start while a project layer is loaded (a `.codex` folder in a project
-  the trader trusted in Codex, whose config, hooks and exec policy a command
-  could write). A Claude Code or Codex command an API model's could not run
+  Its `config/read` for the work folder, then for the chat's folder that
+  `thread/start` runs in, asks for the layers, and a turn does not start while
+  a project layer is loaded (a `.codex` folder in a project the trader trusted
+  in Codex, whose config, hooks and exec policy a command could write). Nor
+  does it start while a `.rules` file in Codex's home (`$CODEX_HOME/rules`,
+  else `~/.codex/rules`, which codex-cli 0.174.0 loads at every thread start
+  and where it saves "don't ask again") holds a `prefix_rule` or
+  `network_rule` whose decision is not `prompt` or `forbidden` (no decision
+  is `allow`): Codex runs a command such a rule allows without asking, and no
+  setting leaves the rules out for a session. The refusal names the file. A Claude Code or Codex command an API model's could not run
   (over 8,000 characters, a NUL, or a character that reorders how text is
   shown) is refused without a card.
 - **The card.** A command waiting for the trader is an engine request of kind
@@ -4226,13 +4235,35 @@ A bot can run commands on the computer OpenAlgo runs on
   settled however it ends, so the chat, the /trading panel, the Inbox,
   Telegram and WhatsApp show and answer the same card. A turn started without
   the trader waits on it until it expires; Stop denies it.
+- **What a command shows.** Its live output (a line at a time, so a value cut
+  across two pieces is still whole when it is checked), its result, its
+  step, its record and the card hide every value of OpenAlgo's environment
+  whose name names a key, secret, pepper, token or password (eight
+  characters or more), every `name=value`, `name: value` or JSON value so
+  named, and the common key shapes (`audit.redact_secrets`, the one
+  redaction every agent surface shares). A name counts by its whole segments
+  (`api_key`, `*_secret`, `password`, `access_token`, `pepper`, an upper-case
+  `*_KEY`), so `secret_sauce`, `primary_key`, `instrument_token`,
+  `next_page_token` and `fytoken` keep their values, and a token whose value
+  is an instrument's (all digits, `NSE_EQ|INE002A01018`, a symbol) is kept.
+  Every pattern starts where a run of its characters starts and never gives
+  back what it read, so a megabyte of any text is read in well under a tenth
+  of a second; an audited string is cut before it is read. A command holding
+  one cannot be saved, and an Always allow answer on such a card saves
+  nothing. The command still runs as the model wrote it. An API model reads
+  the hidden output; Claude Code's and Codex's models read their shell's
+  output before OpenAlgo sees it.
 - **The work folder.** Each bot has its own in the user's data folder
   (`%LOCALAPPDATA%\OpenAlgo\agent_workspaces` on Windows,
   `~/.local/share/openalgo/agent_workspaces` elsewhere, inside the container
   in Docker), with a `.home` kept between commands; the trader can choose
   another, never inside OpenAlgo's own folder, a folder holding it, or a whole
   drive, so a relative path from it does not reach `.env` or the database. A
-  stored folder inside OpenAlgo's folder runs no command.
+  stored folder inside OpenAlgo's folder runs no command. Folders are
+  compared after links, junctions, short names and case are resolved, and on
+  Windows a `\\?\` or network path, a name ending in a dot or a space, or a
+  colon after the drive is refused, since Windows reads each as another
+  folder than its text says.
 - **What confines an API model's command.** Its environment is an allow list
   (the path, the system's own variables and the locale, with the home and
   temporary folders pointed into the work folder), so none of OpenAlgo's
@@ -4258,8 +4289,12 @@ A bot can run commands on the computer OpenAlgo runs on
   and an engine's own children, that Always allow trusts files the bot can
   change (a saved `git status` runs what `.home/.gitconfig` names; the card
   says so too), that a command that is not boxed can read the vault key
-  (Credential Manager, the Keychain or its file), and that disk use is not
-  capped.
+  (Credential Manager, the Keychain or its file), that Claude Code's and
+  Codex's own settings in the home folder outlive the turn (an `apiKeyHelper`
+  or `env` a command writes there runs at every later start, for every bot
+  and the trader's own use), that disk use is not capped, and off Windows that
+  the memory cap does not count shared memory or files in `/tmp` or
+  `/dev/shm`, and that macOS does not enforce it.
 - **The record.** Every command run or refused is an `ag_command_run` row,
   shown in the bot's details.
 

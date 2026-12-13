@@ -37,7 +37,7 @@ from services.agent.commands import claude_turn as claude_commands
 from services.agent.commands import codex_turn as codex_commands
 from services.agent.commands import engine as command_engine
 from services.agent.commands import rules, sandbox, settings
-from services.agent.engines import approvals, bridge_host, discovery
+from services.agent.engines import approvals, bridge_host, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.tools import TOOLKITS, ToolContext, agno_available
@@ -148,11 +148,15 @@ def after(args: list[str], flag: str) -> str | None:
     return args[args.index(flag) + 1] if flag in args else None
 
 
-def codex_sent(iso: Any, method: str) -> dict:
+def codex_sent_all(iso: Any, method: str) -> list[dict]:
     path = iso.home / ".oa-fake" / "codex-rpc.jsonl"
     lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
-    (sent,) = [line for line in lines if line.get("method") == method][-1:]
-    return sent["params"]
+    return [line["params"] for line in lines if line.get("method") == method]
+
+
+def codex_sent(iso: Any, method: str) -> dict:
+    (sent,) = codex_sent_all(iso, method)[-1:]
+    return sent
 
 
 def claude_turn(iso: Any) -> dict:
@@ -507,6 +511,129 @@ class TestTheTradersOwnSettings:
         frames = stream(app, model, {"decision": "allow"})
 
         assert len(cards(frames)) == 1 and ran(noted) == [COMMAND]
+
+    def test_codex_refuses_a_chat_folder_whose_project_settings_it_would_load(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        chat_folder = procs.conversation_dir(1)
+        (chat_folder / ".codex").mkdir()
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", trusted=[str(chat_folder)])
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert errors == [codex_commands.project_trusted("Codex", str(chat_folder / ".codex"))]
+        assert cards(frames) == [] and ran(noted) == []
+        asked = [
+            (sent["cwd"], sent["includeLayers"]) for sent in codex_sent_all(engines, "config/read")
+        ]
+        assert asked == [(str(work), True), (str(chat_folder), True)]
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            'prefix_rule(pattern=["echo"], decision="allow")',
+            'prefix_rule(\n    pattern = ["echo"],  # what Codex saves\n)',
+        ],
+        ids=["allow", "no-decision"],
+    )
+    def test_codex_refuses_a_turn_while_a_rule_in_its_home_runs_a_command_unasked(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path, rule: str
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        rules_file = engines.home / ".codex" / "rules" / "default.rules"
+        rules_file.parent.mkdir(parents=True)
+        rules_file.write_text(f"# saved by Codex\n{rule}\n", encoding="utf-8")
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert errors == [codex_commands.rules_allow("Codex", rules_file)]
+        assert str(rules_file) in errors[0]
+        assert cards(frames) == [] and ran(noted) == []
+
+    @pytest.mark.parametrize(
+        "rule",
+        [
+            'prefix_rule(pattern=["echo"], decision="prompt")',
+            'prefix_rule(pattern=["rm"], decision="forbidden")',
+            '# prefix_rule(pattern=["echo"], decision="allow")',
+        ],
+        ids=["prompt", "forbidden", "commented-out"],
+    )
+    def test_codex_asks_as_ever_under_rules_that_only_ask_or_refuse(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path, rule: str
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        rules_file = engines.home / ".codex" / "rules" / "default.rules"
+        rules_file.parent.mkdir(parents=True)
+        rules_file.write_text(rule + "\n", encoding="utf-8")
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert len(cards(frames)) == 1 and ran(noted) == [COMMAND]
+
+    def test_claude_code_asks_though_the_trader_s_sandbox_would_allow_sandboxed_commands(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "claude_code")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "claude_code", noted, turn="run-command")
+        sandboxed = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True}}
+        plant(engines.home, "settings.json", sandboxed)
+
+        frames = stream(app, model, {"decision": "deny"})
+
+        assert len(cards(frames)) == 1 and ran(noted) == []
+        assert claude_turn(engines)["settings"]["sandbox"] == {"autoAllowBashIfSandboxed": False}
+
+
+PEPPER = "5f3c" * 16
+#: What ``cat .env`` shows of OpenAlgo's own keys, made up for these tests.
+DOT_ENV = (
+    f"API_KEY_PEPPER = '{PEPPER}'\n"
+    "BROKER_API_KEY=kite1234abcd\n"
+    'BROKER_API_SECRET = "s3cr3tvalue98765"\n'
+    f"copied {PEPPER} again\n"
+)
+HIDDEN = ("kite1234abcd", "s3cr3tvalue98765", PEPPER[:16], PEPPER[-16:])
+
+
+def test_openalgo_s_keys_stay_out_of_every_frame_and_record_of_an_engine_s_command(
+    app: Any, engines: Any, kind: str, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("API_KEY_PEPPER", PEPPER)
+    model = ready(app, kind)
+    commands_at("full", work)
+    command = "echo BROKER_API_SECRET=s3cr3tvalue98765"
+    noted = tmp_path / "ran.txt"
+    set_knobs(
+        engines.home,
+        CLI[kind],
+        command=command,
+        ran_file=str(noted),
+        turn="run-command",
+        output=DOT_ENV,
+    )
+
+    frames = stream(app, model)
+
+    assert ran(noted) == [command]
+    shown = json.dumps(frames)
+    assert claude_commands.SHOWN_COMMAND in steps(frames)
+    assert [secret for secret in HIDDEN if secret in shown] == []
+    (row,) = agent_commands_db.list_runs(USER, None, 5)
+    assert "s3cr3tvalue98765" not in str(row["command"])
 
 
 class TestRefusedWithoutACard:

@@ -354,6 +354,29 @@ class TestTheApiTool:
         assert live and key not in live
         assert key not in said and "Exit code 0." in said
 
+    def test_openalgo_s_keys_a_command_reads_are_hidden_live_in_its_result_and_record(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pepper = "5f3c" * 16
+        monkeypatch.setenv("API_KEY_PEPPER", pepper)
+        (folder / "copy.env").write_text(
+            f"API_KEY_PEPPER = '{pepper}'\nBROKER_API_SECRET=\"s3cr3tvalue98765\"\n"
+            f"APP_KEY=9f8e7d6c5b4a3928\nsaw {pepper}\n",
+            encoding="utf-8",
+        )
+        reading = "Get-Content copy.env" if WINDOWS else "cat copy.env"
+        seen = _Answerer("allow")
+        tools = toolkit("full", folder, _Live(seen))
+
+        said = tools.run_command(f"{reading}; echo BROKER_API_KEY=kite1234abcd")
+
+        live = "".join(frame.text for frame in seen.frames if isinstance(frame, ToolOutput))
+        (row,) = agent_commands_db.list_runs(USER, None, 5)
+        hidden = (pepper[:16], pepper[-16:], "s3cr3tvalue98765", "9f8e7d6c5b4a3928", "kite1234abcd")
+        for shown in (live, said, str(row["command"])):
+            assert [secret for secret in hidden if secret in shown] == []
+        assert "saw" in live and "saw" in said
+
     def test_full_access_runs_at_once_and_records_it(self, folder: Path) -> None:
         seen = _Answerer("allow")
         tools = toolkit("full", folder, _Live(seen))

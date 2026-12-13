@@ -78,9 +78,27 @@ orders without asking never runs commands. Read this before you turn it on.
   does not box on any computer. Below Full access, OpenAlgo starts Claude Code
   with an ask rule for Bash and PowerShell and with no project or local
   settings, so neither your own allow rules nor a settings file a command
-  writes in the work folder runs a command without the card. A Codex turn
-  with commands does not start while Codex loads project settings for the
-  work folder (a `.codex` folder in a project you trusted in Codex).
+  writes in the work folder runs a command without the card; if you turned
+  Claude Code's sandbox on, it stays on, and its auto-allow of sandboxed
+  commands is held off. A Codex turn with commands does not start while Codex
+  loads project settings for the work folder or the chat's folder (a `.codex`
+  folder in a project you trusted in Codex), nor while a `.rules` file in
+  Codex's home (`~/.codex/rules`, where Codex saves "don't ask again") holds a
+  rule that allows a command: Codex would run that command without asking,
+  and it offers no setting to leave those rules out for one session.
+- **Claude Code's and Codex's own settings outlive the turn.** Both read
+  their settings in your home folder (`~/.claude/settings.json`, `~/.codex`)
+  at every start, for every bot and when you use them yourself. A command you
+  approve can write there: an `apiKeyHelper` or `env` entry runs again at
+  every later start. Read what a command writes before you approve it.
+- **Secrets are hidden from what a command shows.** Its live output, its
+  result, the card, its record and a saved command hide any value of
+  OpenAlgo's environment named as a key, secret, pepper, token or password
+  (the pepper, the app key, the broker's key and secret from `.env`), any
+  `name=value` or JSON value so named, and the common key shapes, a line at a
+  time. A command holding one cannot be saved. The command itself still runs
+  as written. An API model reads the hidden output too; Claude Code and Codex
+  read their commands' output from their own shell, before OpenAlgo sees it.
 - **Codex runs read-only commands without asking.** At Ask for approval,
   Codex itself runs the commands it counts as read-only (`ls`, `cat`, `head`,
   `tail`, `grep`, `rg`, `find`, `wc`, `git status`, `log`, `diff`, `show`, and
@@ -101,7 +119,15 @@ orders without asking never runs commands. Read this before you turn it on.
 - **Limits.** An API model's command is stopped past its time limit, 1 MB of
   output or 2 GB of memory, and may start at most 64 processes (Windows) or
   512 more tasks (elsewhere). Nothing caps how much it writes in the work
-  folder. Claude Code and Codex apply their own limits to their commands.
+  folder. Off Windows the memory cap (`RLIMIT_DATA`) does not count memory a
+  command shares or files it writes to a memory-backed folder (`/tmp` inside
+  bubblewrap, `/dev/shm`, which outlives the command), and macOS does not
+  enforce it, so there only the check every half second stops a command.
+  Claude Code and Codex apply their own limits to their commands.
+- **A work folder must name a folder plainly.** On Windows a path through
+  `\\?\`, a network or `localhost` share, a name ending in a dot or a space,
+  or a colon after the drive is refused, and the folder is compared with
+  OpenAlgo's own after links, junctions and short names are resolved.
 - **Voice never runs commands**, on any model.
 - **Order tools still ask.** OpenAlgo's own order tools raise the order
   approval card at every command level. The risk above is a command that goes

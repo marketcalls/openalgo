@@ -12,15 +12,18 @@ sandbox; its own approval request stays declined.
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CodexPolicy
+from services.agent.commands.output import HeldLines
 from services.agent.engines import bridge_calls
 from services.agent.frames import Frame, ToolEnd, ToolOutput, ToolStart
-from services.agent.safety.audit import redact
+from services.agent.safety.audit import redact, redact_secrets
 
 COMMAND_ITEM = "commandExecution"
 FILE_ITEM = "fileChange"
@@ -43,6 +46,19 @@ SHOWN_FILES = "apply_patch"
 #: operator trusts the project, and loads its config, hooks and exec policies
 #: when it does.
 PROJECT_LAYER = "project"
+#: SECURITY: codex-cli 0.174.0 loads every ``.rules`` file in ``$CODEX_HOME/rules``
+#: (``~/.codex/rules``) when a thread starts, and runs a command an exec-policy
+#: rule allows without asking, outside the sandbox too. It saves a "don't ask
+#: again" answer there, a command can write one, and no setting leaves them out
+#: for a session, so a turn with commands does not start while one allows.
+RULES_FOLDER = "rules"
+RULES_SUFFIX = ".rules"
+#: The decisions of a rule that still asks or refuses; any other, and a
+#: ``prefix_rule`` with none (codex-cli 0.174.0 reads it as ``allow``), allows.
+ASKING_DECISIONS = frozenset({"prompt", "forbidden"})
+_RULE_CALL = re.compile(r"\b(prefix_rule|network_rule)\s*\(")
+_DECISION = re.compile(r"""\bdecision\s*=\s*(["'])([^"']*)\1""")
+MAX_RULES_BYTES = 1024 * 1024
 MAX_SHOWN_OUTPUT = 4000
 OUTSIDE_FOLDER = "Commands run only in the bot's work folder."
 
@@ -74,6 +90,103 @@ def project_trusted(title: str, folder: str) -> str:
         f"settings, hooks and rules in {folder}, which a command can write. Take that "
         f"project's trust out of {title}'s config.toml, or choose a work folder outside it, "
         "then try again."
+    )
+
+
+def codex_home(env: Mapping[str, str]) -> Path:
+    """The Codex home a child given ``env`` reads: ``CODEX_HOME``, else ``.codex`` in its home."""
+    if env.get("CODEX_HOME"):
+        return Path(env["CODEX_HOME"])
+    if os.name == "nt":
+        home = env.get("USERPROFILE") or env.get("HOME")
+    else:
+        home = env.get("HOME") or env.get("USERPROFILE")
+    return (Path(home) if home else Path.home()) / ".codex"
+
+
+def _code(text: str) -> str:
+    """``text`` without its comments and with every string's contents kept."""
+    kept: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if quote:
+            kept.append(char)
+            if char == "\\" and index + 1 < len(text):
+                kept.append(text[index + 1])
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+            kept.append(char)
+        elif char == "#":
+            while index < len(text) and text[index] != "\n":
+                index += 1
+            continue
+        else:
+            kept.append(char)
+        index += 1
+    return "".join(kept)
+
+
+def _call_arguments(code: str, start: int) -> str:
+    """The text between the parenthesis at ``start`` and the one that closes it."""
+    depth = 0
+    quote = ""
+    for index in range(start, len(code)):
+        char = code[index]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return code[start + 1 : index]
+    return code[start + 1 :]
+
+
+def _allows(text: str) -> bool:
+    code = _code(text)
+    for call in _RULE_CALL.finditer(code):
+        decision = _DECISION.search(_call_arguments(code, call.end() - 1))
+        if decision is None or decision.group(2) not in ASKING_DECISIONS:
+            return True
+    return False
+
+
+def allowing_rules(home: Path) -> Path | None:
+    """The first rules file in ``home`` that lets a command run without asking, or None.
+
+    A file that cannot be read, or is too large to read, counts as one that allows.
+    """
+    folder = home / RULES_FOLDER
+    try:
+        files = sorted(path for path in folder.rglob(f"*{RULES_SUFFIX}") if path.is_file())
+    except OSError:
+        return None
+    for path in files:
+        try:
+            if path.stat().st_size > MAX_RULES_BYTES:
+                return path
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return path
+        if _allows(text):
+            return path
+    return None
+
+
+def rules_allow(title: str, path: Path) -> str:
+    """Why a turn with commands did not start: ``title`` has an allow rule in ``path``."""
+    return (
+        f"{title} has a rule in {path} that runs commands without asking, so a command could "
+        "skip your approval. Codex saves one there when you choose not to be asked again. "
+        "Take the allow rules out of that file, or delete it, then try again."
     )
 
 
@@ -117,6 +230,7 @@ class CodexCommands:
         self.commands = commands
         self._asks: dict[str, object] = {}
         self._started: dict[str, tuple[str, float]] = {}
+        self._held: dict[str, HeldLines] = {}
 
     def asked(self, request_id: object, params: Mapping[str, Any]) -> str | None:
         """The decision to send now, or None while the trader's card waits."""
@@ -148,7 +262,8 @@ class CodexCommands:
             return []
         if not isinstance(delta, str) or not delta:
             return []
-        return [ToolOutput(id=item_id, text=redact(delta))]
+        shown = self._held.setdefault(item_id, HeldLines()).feed(delta)
+        return [ToolOutput(id=item_id, text=shown)] if shown else []
 
     def started(self, item: Mapping[str, Any]) -> list[Frame] | None:
         """The step a command or patch item opens, or None for an item that breaks confinement."""
@@ -161,7 +276,7 @@ class CodexCommands:
             self._started[item_id] = (SHOWN_FILES, time.monotonic())
             return []
         command = item.get("command")
-        shown = command if isinstance(command, str) else ""
+        shown = redact_secrets(command) if isinstance(command, str) else ""
         self._started[item_id] = (shown, time.monotonic())
         self.commands.started(item_id, shown)
         return [ToolStart(id=item_id, name=bridge_calls.RUN_COMMAND, args={"command": shown})]
@@ -174,6 +289,9 @@ class CodexCommands:
         _shown, began = self._started.pop(item_id)
         if item.get("type") == FILE_ITEM:
             return frames
+        rest = self._held.pop(item_id, HeldLines()).flush()
+        if rest:
+            frames.append(ToolOutput(id=item_id, text=rest))
         exit_code = item.get("exitCode")
         code = exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None
         ok = item.get("status") == "completed" and code in (0, None)

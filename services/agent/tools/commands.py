@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from database import agent_commands_db
 from database.agent_commands_db import CommandRun
 from services.agent.commands import asking, levels, rules, runner
+from services.agent.commands.output import HeldLines
 from services.agent.engines import approvals
 from services.agent.live_frames import live_of
 from services.agent.prompts import wrap_tool_result
@@ -118,13 +119,21 @@ class CommandsToolkit(OpenAlgoToolkit):
     def _run(self, call: asking.CommandCall, approved_by: str, seconds: int) -> str:
         started = time.monotonic()
         live = self.live
+        held = HeldLines()
+
+        def shown(text: str) -> None:
+            if live is not None:
+                live.output(held.feed(text))
+
         result = runner.run(
             call.command,
             call.grant.folder,
             seconds=seconds,
             run_id=self.run_id or "",
-            on_output=live.output if live is not None else None,
+            on_output=shown if live is not None else None,
         )
+        if live is not None:
+            live.output(held.flush())
         outcome = _outcome(result)
         self._record(
             call,
@@ -160,7 +169,7 @@ class CommandsToolkit(OpenAlgoToolkit):
                 conversation_id=int(conversation) if conversation.isdigit() else None,
                 run_id=self.run_id,
                 engine=call.engine,
-                command=call.command,
+                command=redact_secrets(call.command),
                 folder=call.grant.folder,
                 level=call.grant.level,
                 approved_by=approved_by,

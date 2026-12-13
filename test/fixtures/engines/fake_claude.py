@@ -520,6 +520,21 @@ def permission_by_rules(files: list[dict], tool: str, command: str) -> str | Non
     return None
 
 
+def sandbox_allows(files: list[dict]) -> bool:
+    """Whether Claude Code 2.1.346 runs a Bash call in its sandbox without asking: the
+    sandbox on and ``autoAllowBashIfSandboxed`` on, each as the highest precedence file
+    that sets it says, before any ask rule is weighed."""
+
+    def setting(name: str) -> bool:
+        for found in files:
+            sandbox = found.get("sandbox")
+            if isinstance(sandbox, dict) and name in sandbox:
+                return sandbox[name] is True
+        return False
+
+    return setting("enabled") and setting("autoAllowBashIfSandboxed")
+
+
 def hooks_run(settings: dict, files: list[dict]) -> None:
     """Note each ``PreToolUse`` hook command a loaded file holds, unless a file of higher
     precedence sets ``disableAllHooks``, as the hook running would."""
@@ -561,6 +576,8 @@ def run_command(session: str, settings: dict, argv: list[str]) -> None:
     files = settings_files(argv)
     hooks_run(settings, files)
     by_rules = permission_by_rules(files, "Bash", command)
+    if sandbox_allows(files) and by_rules != "deny":
+        by_rules = "allow"
     if arg_after(argv, "--permission-mode") == "bypassPermissions" and by_rules != "deny":
         by_rules = "allow"
     if by_rules == "deny":

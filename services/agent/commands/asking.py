@@ -27,6 +27,7 @@ from services.agent.commands.levels import BUILTIN_REF, CommandGrant
 from services.agent.engines import approvals, bridge_calls
 from services.agent.engines.approvals import Decision, RequestKind, Source
 from services.agent.live_frames import LiveFrames
+from services.agent.safety.audit import redact_secrets
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -53,10 +54,11 @@ def session_of(run_id: str) -> str:
 
 
 def card(call: CommandCall) -> dict[str, Any]:
-    """What the card shows: the command whole, where it runs, and whether it can be saved."""
+    """What the card shows: the command whole but for any secret in it, where it runs, and
+    whether it can be saved; one holding a secret cannot."""
     refusal = rules.save_refusal(call.command)
     return {
-        "command": call.command,
+        "command": redact_secrets(call.command),
         "folder": call.grant.folder,
         "bot": call.grant.bot_name,
         "bot_ref": call.grant.bot_ref,

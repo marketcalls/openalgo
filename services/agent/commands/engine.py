@@ -25,6 +25,7 @@ from services.agent.commands.levels import ASK, AUTO, CLAUDE_CODE, CODEX, Comman
 from services.agent.engines import approvals, discovery
 from services.agent.engines.approvals import Decision, Source
 from services.agent.frames import Frame
+from services.agent.safety.audit import redact_secrets
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -204,7 +205,7 @@ class EngineCommands:
                 conversation_id=int(conversation) if conversation.isdigit() else None,
                 run_id=self._run_id or None,
                 engine=self.engine_kind,
-                command=command,
+                command=redact_secrets(command),
                 folder=self.grant.folder,
                 level=self.grant.level,
                 approved_by=approved_by,

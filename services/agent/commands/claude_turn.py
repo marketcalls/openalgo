@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from services.agent.commands.levels import ASK, AUTO, FULL
 from services.agent.engines import bridge_calls
 from services.agent.frames import ToolStart
+from services.agent.safety.audit import redact_secrets
 
 if TYPE_CHECKING:
     from services.agent.commands.engine import EngineCommands
@@ -147,7 +148,7 @@ class ClaudeCommands:
     def started(self, call_id: str, given: object) -> ToolStart:
         """A shell call starting, shown as the run-a-command step."""
         command = given.get("command") if isinstance(given, dict) else None
-        shown = command if isinstance(command, str) else ""
+        shown = redact_secrets(command) if isinstance(command, str) else ""
         self._ids.add(call_id)
         self.commands.started(call_id, shown)
         return ToolStart(id=call_id, name=SHOWN_COMMAND, args={"command": shown})

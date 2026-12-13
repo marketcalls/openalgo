@@ -667,6 +667,10 @@ class CodexStream:
         self._servers_off: list[str] = []
         self._features_off: list[str] = []
         self._cwd = ""
+        self._codex_home = Path()
+        #: A turn with commands: the folders whose project layers are still to be read.
+        self._unread_folders: list[str] = []
+        self._facts: ConfigFacts | None = None
         self._next_id = 1
         self._waiting: dict[int, tuple[str, float]] = {}
         self._started = False
@@ -711,6 +715,7 @@ class CodexStream:
 
     def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
+        self._codex_home = codex_turn.codex_home(env)
         self._next_id = 1
         self._waiting.clear()
         self._launched_at = time.monotonic()
@@ -921,6 +926,8 @@ class CodexStream:
         result = result if isinstance(result, dict) else {}
         if method == "initialize":
             self._started = True
+            self._facts = None
+            self._unread_folders = self._layer_folders()
             return Step(
                 send=[
                     self._line({"jsonrpc": "2.0", "method": "initialized"}),
@@ -928,12 +935,10 @@ class CodexStream:
                 ]
             )
         if method == "config/read":
-            if self._commands is not None:
-                found = codex_turn.trusted_project(result.get("layers"))
-                if found is not None:
-                    logger.warning(f"{self._spec.title} loads the project settings in {found}")
-                    return self._refuse(codex_turn.project_trusted(self._spec.title, found))
-            return self._configured(ConfigFacts.read(result.get("config"), self._bridge_name))
+            facts = ConfigFacts.read(result.get("config"), self._bridge_name)
+            if self._commands is None:
+                return self._configured(facts)
+            return self._commands_config(facts, result.get("layers"))
         if method in ("thread/start", "thread/resume"):
             return self._thread_ready(result)
         if method == "thread/inject_items":
@@ -951,12 +956,37 @@ class CodexStream:
         self._answer_items = set()
         return Step([Steered(content=text)])
 
-    def _config_query(self) -> dict[str, Any]:
-        """``config/read`` for the folder the turn works in; a turn with commands also asks
-        for the layers, to see whether Codex loads a project's settings there."""
+    def _layer_folders(self) -> list[str]:
+        """The folders a turn with commands runs Codex in: the work folder, then the chat's."""
         if self._commands is None:
+            return []
+        return list(dict.fromkeys([self._commands.commands.grant.folder, self._cwd]))
+
+    def _config_query(self) -> dict[str, Any]:
+        """``config/read`` for the folder the turn works in; a turn with commands asks for the
+        layers of each folder it runs Codex in, to see whether Codex loads a project's
+        settings there."""
+        if not self._unread_folders:
             return {"cwd": self._cwd, "includeLayers": False}
-        return {"cwd": self._commands.commands.grant.folder, "includeLayers": True}
+        return {"cwd": self._unread_folders.pop(0), "includeLayers": True}
+
+    def _commands_config(self, facts: ConfigFacts, layers: object) -> Step:
+        """A turn with commands starts only while no exec-policy rule of Codex's home allows a
+        command and no folder it runs in loads a project's settings."""
+        title = self._spec.title
+        allowing = codex_turn.allowing_rules(self._codex_home)
+        if allowing is not None:
+            logger.warning(f"{title} has exec-policy allow rules in {allowing}")
+            return self._refuse(codex_turn.rules_allow(title, allowing))
+        found = codex_turn.trusted_project(layers)
+        if found is not None:
+            logger.warning(f"{title} loads the project settings in {found}")
+            return self._refuse(codex_turn.project_trusted(title, found))
+        if self._facts is None:
+            self._facts = facts
+        if self._unread_folders:
+            return Step(send=[self._ask("config/read", self._config_query(), START_TIMEOUT_S)])
+        return self._configured(self._facts)
 
     @property
     def _bridge_name(self) -> str | None:

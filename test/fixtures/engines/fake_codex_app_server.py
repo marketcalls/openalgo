@@ -85,6 +85,13 @@ when none were named, and always on ``thread/resume``, as Codex does).
   else the ``cwd``), with a ``disabledReason`` unless that root is trusted, as
   codex-cli 0.174.0 does.
 
+A command's output is ``ran in <cwd>``, or the ``output`` knob, streamed in two
+deltas cut in its middle, as Codex streams output in pieces cut anywhere.
+
+A command runs without asking when a ``prefix_rule`` in a ``.rules`` file of
+``$CODEX_HOME/rules`` (``~/.codex/rules``) allows its first word, as
+codex-cli 0.174.0 lets an exec-policy allow rule do.
+
 A resumed thread reports the usage it carried before the turn, as Codex does.
 Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
 """
@@ -227,6 +234,28 @@ def toml_value(raw: str) -> object:
     if raw.startswith("{"):
         return {match.group(1): json.loads(match.group(2)) for match in BARE_PAIR.finditer(raw)}
     return raw
+
+
+RULE = re.compile(r"prefix_rule\(\s*pattern\s*=\s*\[\s*\"([^\"]+)\"[^)]*\)")
+
+
+def allowed_by_rules(command: str) -> bool:
+    """Whether an exec-policy rule of the Codex home allows ``command`` without asking."""
+    home = os.environ.get("CODEX_HOME") or os.path.join(fake.home(), ".codex")
+    folder = os.path.join(home, "rules")
+    if not os.path.isdir(folder):
+        return False
+    first = command.split()[0] if command.split() else ""
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".rules"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as handle:
+            code = "\n".join(line.split("#")[0] for line in handle.read().splitlines())
+            for rule in RULE.finditer(code):
+                decision = re.search(r'decision\s*=\s*"(\w+)"', rule.group(0))
+                if rule.group(1) == first and (decision is None or decision.group(1) == "allow"):
+                    return True
+    return False
 
 
 def project_layers(cwd: object, trusted: object) -> list[dict]:
@@ -720,7 +749,7 @@ class Session:
         item = {"type": "commandExecution", "id": "cmd-1", "command": command, "cwd": cwd}
         self.item("item/started", {**item, "status": "inProgress"})
         decision = "accept"
-        if turn.get("approvalPolicy") != "never":
+        if turn.get("approvalPolicy") != "never" and not allowed_by_rules(command):
             asked = self.ask(
                 "item/commandExecution/requestApproval",
                 threadId=self.thread,
@@ -746,8 +775,10 @@ class Session:
         if ran_file:
             with open(ran_file, "a", encoding="utf-8") as noted:
                 noted.write(command + "\n")
-        said = f"ran in {cwd}"
-        self.turn_event("item/commandExecution/outputDelta", itemId="cmd-1", delta=said)
+        said = str(self.settings.get("output") or f"ran in {cwd}")
+        cut = len(said) // 2
+        for delta in (said[:cut], said[cut:]):
+            self.turn_event("item/commandExecution/outputDelta", itemId="cmd-1", delta=delta)
         done = {**item, "status": "completed", "exitCode": 0, "aggregatedOutput": said}
         self.item("item/completed", done)
         self.answer()

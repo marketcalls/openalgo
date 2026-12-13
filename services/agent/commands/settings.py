@@ -20,6 +20,7 @@ from __future__ import annotations
 import ntpath
 import os
 import posixpath
+import re
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -143,6 +144,17 @@ DISK_NOT_CAPPED = (
     "OpenAlgo caps a command's time, output, memory and process count, not how much it writes "
     "in the work folder."
 )
+ENGINE_SETTINGS_PERSIST = (
+    "Claude Code and Codex read their own settings in your home folder (.claude/settings.json, "
+    ".codex) every time they start, for every bot and when you use them yourself. A command "
+    "that writes there, such as an apiKeyHelper or env entry, runs again at every later start, "
+    "so read what a command writes before you approve it."
+)
+MEMORY_CAP_PARTIAL = (
+    "The memory cap counts what a command's processes reserve for themselves: memory they share, "
+    "and files they write to /tmp or /dev/shm, are not counted, and on macOS only the check "
+    "every half second stops a command over it."
+)
 CHANGE_FIELDS: Mapping[str, str] = {
     "commands_on": "Commands",
     "command_level": "Command approval",
@@ -169,11 +181,43 @@ def _flavour() -> Any:
     return ntpath if IS_WINDOWS else posixpath
 
 
+def _real(path: str) -> str:
+    """``path`` as the folder it names: links, junctions, short names and case resolved
+    where it exists on this computer."""
+    flavour = _flavour()
+    if flavour is not os.path:
+        return flavour.normcase(flavour.normpath(path))
+    try:
+        resolved = os.path.realpath(path)
+    except (OSError, ValueError):
+        resolved = os.path.abspath(path)
+    return os.path.normcase(resolved).casefold()
+
+
 def _within(path: str, root: str) -> bool:
     flavour = _flavour()
-    child = flavour.normcase(flavour.normpath(path))
-    parent = flavour.normcase(flavour.normpath(root))
+    child, parent = _real(path), _real(root)
     return child == parent or child.startswith(parent.rstrip("\\/") + flavour.sep)
+
+
+def _windows_form_refusal(folder: str) -> str | None:
+    """Why a Windows path names its folder in a form that hides which folder it is.
+
+    SECURITY: Windows reads ``D:\\x.\\y`` as ``D:\\x\\y`` and reaches a drive through
+    ``\\\\?\\`` and ``\\\\localhost\\D$``, so a text comparison would let such a path
+    name OpenAlgo's own folder.
+    """
+    if folder.startswith(("\\\\", "//", "\\/", "/\\")):
+        return (
+            "Write the folder's path from its drive letter, such as D:\\work, not a network path."
+        )
+    rest = ntpath.splitdrive(folder)[1]
+    if ":" in rest:
+        return "A folder path holds no colon after its drive letter."
+    names = [name for name in re.split(r"[\\/]", rest) if name not in ("", ".", "..")]
+    if any(name != name.rstrip(". ") for name in names):
+        return "A folder name cannot end with a dot or a space."
+    return None
 
 
 def _made(folder: str) -> bool:
@@ -192,6 +236,8 @@ def folder_refusal(folder: str) -> str | None:
         return "Write the folder's full path, with no spaces before or after it."
     if len(folder) > MAX_FOLDER_CHARS or any(ord(char) < 32 for char in folder):
         return "That folder path is too long or holds characters a path cannot."
+    if IS_WINDOWS and (refusal := _windows_form_refusal(folder)) is not None:
+        return refusal
     if not flavour.isabs(folder) or (IS_WINDOWS and not ntpath.splitdrive(folder)[0]):
         return "Write the folder's full path, starting from its drive or from /."
     parts = folder.replace("\\", "/").split("/")
@@ -226,10 +272,13 @@ def platform_notes() -> list[str]:
     notes += [
         ENGINES_NOT_BOXED,
         ENGINE_CHILDREN,
+        ENGINE_SETTINGS_PERSIST,
         ALWAYS_ALLOW_TRUSTS_FILES,
         VAULT_READABLE,
         DISK_NOT_CAPPED,
     ]
+    if not IS_WINDOWS:
+        notes.append(MEMORY_CAP_PARTIAL)
     return notes
 
 

@@ -7,6 +7,7 @@ harmless (``echo``, a marker file in a temporary folder).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import types
 from collections.abc import Iterator
@@ -25,6 +26,7 @@ from services.agent import bots, builder, inbox, live_turns, switches
 from services.agent import tools as agent_tools
 from services.agent.commands import asking, levels, rules, sandbox, settings
 from services.agent.commands import engine as command_engine
+from services.agent.commands.output import HeldLines
 from services.agent.engines import approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.tools import ToolContext
@@ -254,6 +256,113 @@ BOX_STATES = [
 ]
 
 
+def link_folder(link: Path, target: Path) -> None:
+    """``link`` made a junction (Windows) or a symbolic link to ``target``."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+class TestTheFolderItNames:
+    @pytest.fixture
+    def root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        made = tmp_path / "openalgo"
+        (made / "db").mkdir(parents=True)
+        monkeypatch.setattr(settings, "PROJECT_ROOT", made)
+        return made
+
+    def test_a_link_or_junction_into_openalgo_is_seen_through(
+        self, root: Path, tmp_path: Path
+    ) -> None:
+        into = tmp_path / "into"
+        link_folder(into, root)
+        holding = tmp_path / "holding"
+        link_folder(holding, tmp_path)
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        away = tmp_path / "away"
+        link_folder(away, elsewhere)
+
+        assert settings.folder_refusal(str(into)) is not None
+        assert settings.folder_refusal(str(into / "work")) is not None
+        assert settings.folder_refusal(str(holding / "openalgo" / "db")) is not None
+        assert settings.folder_refusal(str(away / "work")) is None
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows path forms")
+    @pytest.mark.parametrize(
+        "form",
+        [
+            "{root}.\\work",
+            "{root} \\work",
+            "{root}\\db.\\x",
+            "\\\\?\\{root}\\work",
+            "//?/{root}\\work",
+            "\\\\localhost\\{drive}$\\{rest}\\work",
+            "\\\\.\\{root}\\work",
+            "{root}\\db::$INDEX_ALLOCATION",
+            "{root}\\db:hidden",
+        ],
+        ids=["dot", "space", "inner-dot", "long", "long-slash", "share", "device", "stream", "ads"],
+    )
+    def test_a_windows_path_that_names_a_folder_in_disguise_is_refused(
+        self, root: Path, form: str
+    ) -> None:
+        drive, rest = str(root)[0], str(root)[3:]
+        folder = form.format(root=root, drive=drive, rest=rest)
+
+        assert settings.folder_refusal(folder) is not None
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows path forms")
+    def test_a_plain_windows_path_outside_openalgo_is_kept_in_any_case(
+        self, root: Path, tmp_path: Path
+    ) -> None:
+        plain = str(tmp_path / "Elsewhere" / "Work.v2")
+
+        assert settings.folder_refusal(plain) is None
+        assert settings.folder_refusal(str(root).upper() + "\\WORK") is not None
+
+
+PEPPER = "5f3c" * 16
+
+
+class TestSecretsAreHidden:
+    def test_a_secret_cut_across_two_pieces_of_output_is_hidden_whole(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("API_KEY_PEPPER", PEPPER)
+        output = f"API_KEY_PEPPER = '{PEPPER}'\ncopied {PEPPER}\nlast"
+        held = HeldLines()
+        cut = output.index(PEPPER) + 20
+
+        shown = held.feed(output[:cut]) + held.feed(output[cut:]) + held.flush()
+
+        assert PEPPER[:16] not in shown and PEPPER[-16:] not in shown
+        assert shown.endswith("last")
+
+    def test_a_line_that_never_ends_is_passed_on_past_its_limit(self) -> None:
+        held = HeldLines()
+
+        first = held.feed("x" * 5000)
+
+        assert first == "x" * 5000 and held.flush() == ""
+
+    def test_a_command_holding_openalgo_s_pepper_cannot_be_saved_and_its_card_hides_it(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("API_KEY_PEPPER", PEPPER)
+        command = f"Invoke-RestMethod http://127.0.0.1:5000/x?k={PEPPER}"
+        grant = levels.CommandGrant(level="ask", folder=str(tmp_path), bot_id=None, bot_name="B")
+
+        shown = asking.card(asking.CommandCall(command=command, engine="api", grant=grant))
+
+        assert rules.save_refusal(command) == rules.HOLDS_SECRET
+        assert PEPPER not in shown["command"] and shown["may_save"] is False
+        assert shown["save_refusal"] == rules.HOLDS_SECRET
+
+
 @pytest.mark.usefixtures("store")
 class TestTheWarning:
     @pytest.fixture(params=BOX_STATES, ids=lambda status: f"{status.state}-{status.reason}")
@@ -279,11 +388,13 @@ class TestTheWarning:
         assert settings.ENGINES_NOT_BOXED in notes
         for risk in (
             settings.ENGINE_CHILDREN,
+            settings.ENGINE_SETTINGS_PERSIST,
             settings.ALWAYS_ALLOW_TRUSTS_FILES,
             settings.VAULT_READABLE,
             settings.DISK_NOT_CAPPED,
         ):
             assert risk in notes
+        assert (settings.MEMORY_CAP_PARTIAL in notes) is not settings.IS_WINDOWS
         assert (settings.IN_DOCKER in notes) is docker
         assert (settings.HIDDEN in notes) is (box.state == sandbox.ON)
         unboxed = box.state == sandbox.OFF

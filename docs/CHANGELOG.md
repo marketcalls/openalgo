@@ -27,17 +27,29 @@ fix, live in [docs/releases](releases/).
   permission mode and its questions sent to you as cards. Below Full access it
   asks about every command whatever allow rules your own Claude Code settings
   hold, and it never reads a project or local settings file, so a file a
-  command writes cannot give it allow rules or hooks. Codex gets its shell
-  with a matching sandbox and approval policy, and starts in the bot's work
-  folder; at Ask for approval it runs the commands it counts as read-only
-  without asking, which the level says, and a turn does not start while
-  Codex would load project settings for the work folder. An API model gets a `run_command` tool that runs in PowerShell on
-  Windows and bash or sh elsewhere, streams its output into the step, stops
-  after a time limit, caps its output at 1 MB and its memory at 2 GB, hides
-  secret-shaped values in its output, and kills the whole process tree on
-  Stop. Grok and other ACP engines do not run commands.
+  command writes cannot give it allow rules or hooks; if you turned its
+  sandbox on, the sandbox stays on but no longer approves commands by itself.
+  Codex gets its shell with a matching sandbox and approval policy, and starts
+  in the bot's work folder; at Ask for approval it runs the commands it
+  counts as read-only without asking, which the level says. A Codex turn does
+  not start while Codex would load project settings for the work folder or
+  the chat's folder, or while a rule in Codex's own rules folder
+  (`~/.codex/rules`, where its "don't ask again" answers go) would run a
+  command without asking; it names the file to fix. An API model gets a
+  `run_command` tool that runs in PowerShell on Windows and bash or sh
+  elsewhere, streams its output into the step, stops after a time limit, and
+  caps its output at 1 MB and its memory at 2 GB, and kills the whole process
+  tree on Stop.
+- **Secrets stay hidden.** A command's live output, its result, its step,
+  its record and the card hide OpenAlgo's own keys from `.env` (the pepper,
+  the app key, the broker's key and secret) wherever they appear, any value
+  named as a key, secret, token or password, and the common key shapes, a
+  line at a time on every model kind, while instrument tokens, symbols and
+  order ids stay as they are. A command holding one cannot be saved. Grok and other ACP engines do not run commands.
 - **A work folder per bot**, in your user's data folder, outside OpenAlgo's
-  own folder, and changeable to any folder that is not inside OpenAlgo's. Its `.home`
+  own folder, and changeable to any folder that is not inside OpenAlgo's,
+  however its path is written (links, junctions, short names, a trailing dot,
+  `\\?\` and network paths are all seen through or refused). Its `.home`
   keeps the bot's home between commands; temporary files last one run. A
   command's environment carries none of OpenAlgo's own settings (API keys,
   the pepper, broker keys, database URLs).
