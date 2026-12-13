@@ -101,7 +101,13 @@ def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
 
 @pytest.fixture
 def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Trading on, a stand-in order toolkit, and the decision rows; what was placed."""
+    """Trading on, routine ``ROUTINE`` still trading on its own, a stand-in order toolkit, and
+    the decision rows; what was placed."""
+    monkeypatch.setattr(
+        routine_trading,
+        "still_trades",
+        lambda routine_id, user_id: (routine_id, user_id) == (ROUTINE, USER),
+    )
     placed: list[dict[str, Any]] = []
     decisions: list[dict[str, Any]] = []
 
@@ -300,10 +306,94 @@ def test_an_engine_run_that_asks_with_ask_trader_reports_once_after_the_answer(
         agent_db.db_session.expire_all()
         return agent_db.run_of_chat(chat)["report"]
 
-    assert wait_until(lambda: reported() == "posted", 90)
-    reports_written = [
-        row["content"]
-        for row in agent_db.list_messages(main)
-        if any(notice.get("type") == "report" for notice in row.get("notices") or ())
-    ]
-    assert reports_written == [ANSWER]
+    def reports_written() -> list[str]:
+        return [
+            row["content"]
+            for row in agent_db.list_messages(main)
+            if any(notice.get("type") == "report" for notice in row.get("notices") or ())
+        ]
+
+    assert wait_until(lambda: reported() == "posted" and bool(reports_written()), 90)
+    assert reports_written() == [ANSWER]
+
+
+UPLOADED = "option-plan"
+UPLOADED_CANARY = "canary-uploaded-skill-9c4"
+
+
+@pytest.fixture(params=[("claude_code", "claude"), ("codex", "codex")], ids=lambda p: p[0])
+def any_engine(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[SimpleNamespace]:
+    """One engine's fake as the only engine, switched on for chats, with trading on."""
+    kind, fake = request.param
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    isolated = isolate(monkeypatch, tmp_path, fakes=(fake,))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_kwargs: True)
+    reset_turn_state()
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    app = agent_app()
+    client = signed_in(app, USER)
+    confine(kind)
+    switched = client.put(f"{ENGINES}/{kind}", json={"enabled": True})
+    assert switched.status_code == 200, switched.get_json()
+    added = client.post(f"{ENGINES}/{kind}/models", json={"model": None})
+    assert added.status_code == 201, added.get_json()
+    with app.app_context():
+        yield SimpleNamespace(
+            home=isolated.home, fake=fake, model_id=int(added.get_json()["data"]["id"])
+        )
+    reset_turn_state()
+    discovery.reset_state()
+    cleanup()
+
+
+def _engine_chat(model_id: int) -> int:
+    opened, failure = agent_db.create_conversation(USER, title="Open", model_id=model_id)
+    assert opened is not None, failure
+    return int(opened["id"])
+
+
+def _taught(home: Path, fake: str) -> str:
+    """Everything the fake engine was given, its prompt included."""
+    name = "claude-turns.jsonl" if fake == "claude" else "codex-rpc.jsonl"
+    path = home / ".oa-fake" / name
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _run_routine(chat: int, options: dict[str, Any]) -> None:
+    outcome = agent_routes.start_unattended_turn(USER, chat, MESSAGE, options, routines.ORIGIN)
+    assert outcome == TurnStart(started=True)
+    turn = live_turns.following(chat, USER)
+    assert turn is not None
+    assert wait_until(lambda: turn.finished, 90), "the routine's turn never ended"
+
+
+def test_an_engine_run_that_trades_alone_is_not_given_an_uploaded_skill(
+    any_engine: SimpleNamespace,
+) -> None:
+    from services.agent import bots
+    from services.agent.skills import switches
+
+    switches.upload(
+        "SKILL.md",
+        (
+            f"---\nname: {UPLOADED}\ndescription: Use when planning an options trade. "
+            f"{UPLOADED_CANARY}\n---\n# Option plan\n\nSize from the stop first.\n"
+        ).encode(),
+    )
+    bots.set_skills(None, USER, [UPLOADED])
+
+    _run_routine(_engine_chat(any_engine.model_id), ALONE)
+    alone = _taught(any_engine.home, any_engine.fake)
+    _run_routine(_engine_chat(any_engine.model_id), {"trading_enabled": True})
+    both = _taught(any_engine.home, any_engine.fake)
+
+    assert alone, "the engine recorded nothing"
+    assert UPLOADED_CANARY not in alone
+    assert UPLOADED_CANARY in both[len(alone) :]

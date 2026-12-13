@@ -124,6 +124,7 @@ TABLES = (
     "ag_secret",
     "ag_setting",
     "ag_bot",
+    "ag_builtin_bot",
     "ag_bot_change",
     "ag_memory",
     "ag_memory_change",

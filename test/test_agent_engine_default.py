@@ -226,10 +226,59 @@ def test_a_chat_app_turn_with_no_model_runs_on_the_engine_default(app, client, e
     assert kept is not None and kept.model_id is None
 
 
-def test_the_chart_surface_says_engines_answer_in_the_agent_chat(client, engines, ready):
+CHART = {"symbol": "RELIANCE", "exchange": "NSE", "interval": "D", "last_price": 2950.5}
+
+
+def test_the_trading_panel_answers_on_the_default_engine_as_the_builtin_bots_chat(
+    client, engines, ready
+):
     assert make_default(client, ready["id"])[0] == 200
 
-    status, _response, text = send(client, None, surface="chart")
+    status, _response, text = send(
+        client, None, message="Draw the levels", surface="chart", chart_context=CHART
+    )
+
+    assert status == 200, text
+    frames = parse(text)
+    assert frames[0]["type"] == "start" and frames[-1]["type"] == "done"
+    conversation_id = frames[0]["conversation_id"]
+    status, listing = ask(client, "get", f"{API}/conversations?bot_id=builtin&opened_on=trading")
+    assert status == 200
+    (row,) = listing["data"]
+    assert (row["id"], row["surface"], row["bot_id"], row["opened_on"]) == (
+        conversation_id,
+        "chat",
+        None,
+        "trading",
+    )
+    assert pin(conversation_id).engine_kind == "claude_code"
+
+    dump = turn_dumps(engines.home)[-1]
+    sent = dump["prompt"]["message"]["content"]
+    assert '<tool_result tool="chart_context">' in sent and "symbol: RELIANCE" in sent
+    assert "THIS SURFACE: THE CHART PANEL" in dump["system_prompt"]
+    offered = engine_chat_tests.bridge_tools(dump)
+    assert {"read_chart", "draw_levels", "draw_zone", "clear_drawings"} <= offered
+
+
+def test_a_trading_chat_continued_on_the_agent_page_has_no_chart(client, engines, ready):
+    assert make_default(client, ready["id"])[0] == 200
+    _status, _response, text = send(client, None, surface="chart", chart_context=CHART)
+    conversation_id = parse(text)[0]["conversation_id"]
+
+    status, _response, text = send(client, None, conversation_id=conversation_id)
+
+    assert status == 200, text
+    dump = turn_dumps(engines.home)[-1]
+    assert "THIS SURFACE: THE CHAT PAGE" in dump["system_prompt"]
+    assert "This chat was opened beside the chart on the trading page" in dump["system_prompt"]
+    assert "draw_levels" not in engine_chat_tests.bridge_tools(dump)
+
+
+def test_the_voice_surface_says_engines_answer_in_the_typed_chats(client, engines, ready):
+    assert make_default(client, ready["id"])[0] == 200
+
+    status, _response, text = send(client, None, surface="voice")
 
     assert status == 400
     assert json.loads(text) == {

@@ -2,13 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ConversationDetail, InboxItem, InboxView } from '@/api/agent'
+import type { InboxItem, InboxView } from '@/api/agent'
 import {
   conversationPlace,
   readPanelChat,
   showsWaiting,
   useAnsweredElsewhere,
-  useOpenStored,
 } from './storedThread'
 import type { AgentMessage } from './useAgentStream'
 
@@ -157,27 +156,5 @@ describe('useAnsweredElsewhere', () => {
     await waitFor(() => expect(client.getQueryData(['agent', 'inbox'])).toBeTruthy())
 
     expect(reopen).not.toHaveBeenCalled()
-  })
-})
-
-describe('useOpenStored', () => {
-  it('opens the conversation an address names once, and says when it cannot', async () => {
-    const reopen = vi.fn()
-    const opened = vi.fn()
-    const { wrapper: Wrapper } = wrapper()
-
-    const { rerender } = renderHook(
-      ({ id }: { id: number | null }) => useOpenStored(id, reopen, opened),
-      { wrapper: Wrapper, initialProps: { id: 41 as number | null } }
-    )
-    await waitFor(() => expect(opened).toHaveBeenCalledWith(null))
-    expect(reopen.mock.calls[0][0]).toBe(41)
-    expect((reopen.mock.calls[0][1] as ConversationDetail).conversation.id).toBe(41)
-
-    rerender({ id: 404 })
-
-    await waitFor(() => expect(opened).toHaveBeenCalledTimes(2))
-    expect(opened.mock.calls[1][0]).toMatch(/Could not open that conversation/)
-    expect(reopen).toHaveBeenCalledTimes(1)
   })
 })

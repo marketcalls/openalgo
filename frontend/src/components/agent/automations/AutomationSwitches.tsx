@@ -88,11 +88,11 @@ function pausedMessage(
 ): string | null {
   if (switches.switches?.paused_all) {
     return bot === 'all'
-      ? 'Pause all is on, so no automation of any bot runs. Times passed while paused are skipped. Press Resume all to run them again.'
+      ? "Pause all is on, so no routine, check-back or price watch of any bot runs. A routine's times passed while paused are skipped, and a check-back waits. Press Resume all to run them again."
       : 'Pause all is on, so no automation runs. Open All bots and press Resume all to run them again.'
   }
   if (bot !== 'all' && !switches.botOn(bot)) {
-    return `${name}'s automations are off, so none of them runs, and each keeps its own switch. Turn on ${AUTOMATIONS_ON} to run them again.`
+    return `${name}'s automations are off, so none of its routines, check-backs or price watches runs, and each keeps its own switch. Turn on ${AUTOMATIONS_ON} to run them again.`
   }
   return null
 }

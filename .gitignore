@@ -57,6 +57,9 @@ db/attachments/
 # DB backup files (created by upgrade/rotate_pepper.py and other migrations)
 db/backups/
 
+# The newest release already announced to the alert channels (services/update_check)
+db/update_check.json
+
 # CSV Files (except specific data files)
 *.csv
 !symbols.csv

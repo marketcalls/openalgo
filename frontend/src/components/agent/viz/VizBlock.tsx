@@ -12,6 +12,7 @@
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
+ * | `snapshot` | a card per views registry read; the live quotes card once it goes live | new here |
  * | `backtest` | inline SVG, from the run's own result | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
@@ -38,7 +39,7 @@
 import { lazy, type ReactNode, Suspense } from 'react'
 import { BACKTEST_VIZ } from '@/lib/agent/backtestCard'
 import type { AgentVizItem } from '@/lib/agent/viz'
-import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
+import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
 import { BacktestCard } from './BacktestCard'
 import { CandleViz } from './CandleViz'
 import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
@@ -49,6 +50,7 @@ import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
 import { SavableCard } from './SavableCard'
 import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
+import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
  * The OpenUI runtime, fetched only once a turn actually composes markup.
@@ -79,9 +81,9 @@ export interface VizBlockProps {
    */
   item: AgentVizItem
   /**
-   * True while the turn is still streaming into this message. Only the OpenUI
-   * block cares: a `viz` frame arrives complete, while OpenUI markup is
-   * written a piece at a time and the renderer holds back the unresolved tail.
+   * True while the turn is still streaming into this message. Only the single
+   * view an older server streamed in pieces cares: a `viz` frame and a view
+   * with an id arrive complete.
    */
   streaming?: boolean
   /** Extra classes on the block, for a host that needs to adjust margins. */
@@ -146,6 +148,15 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
           className={className}
         />
       )
+    case 'snapshot':
+      return (
+        <SnapshotCard
+          spec={item.spec}
+          title={item.title}
+          source={item.source}
+          className={className}
+        />
+      )
     case BACKTEST_VIZ:
       return <BacktestCard spec={item.spec} title={item.title} className={className} />
     case 'payoff':
@@ -155,7 +166,15 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
     case OPENUI_VIZ:
       return (
         <Suspense fallback={null}>
-          <OpenUiViz markup={openUiMarkup(item.spec)} streaming={streaming} className={className} />
+          <OpenUiViz
+            markup={openUiMarkup(item.spec)}
+            view={openUiView(item.spec)}
+            state={openUiState(item.spec)}
+            pages={openUiPages(item.spec)}
+            streaming={streaming && !openUiView(item.spec)}
+            writing={streaming}
+            className={className}
+          />
         </Suspense>
       )
     default:

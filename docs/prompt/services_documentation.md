@@ -376,8 +376,16 @@ update_chart_preferences(api_key, data)
 already fetched. It costs no extra broker requests and is not bound by the
 50-symbol cap that `get_multi_option_greeks` enforces, so prefer it over a second
 Greeks call whenever a whole chain is involved. The response also carries
-`expiry_ts`, `server_ts` and `forward_price`; the forward comes from the ATM call
-and put via put-call parity, not from spot.
+`expiry_ts`, `server_ts`, `forward_price` and `forward_source`; the forward comes
+from the ATM call and put via put-call parity, not from spot. The ATM pair is
+checked by `services/parity_forward.py` and replaced only on evidence that it is
+wrong: when it sits more than 2% under the underlying LTP, or more than 2% plus
+10% a year of carry over it, and most of the priced pairs of the two strikes
+either side agree with one another and not with it, their median is the forward.
+An ATM pair with no price is stood in for by two or more of those pairs that
+agree with one another. `forward_source` is
+`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm` or `underlying`.
+`calculate_synthetic_future` applies the same check and reports the same field.
 
 ## Payload rules
 
@@ -735,13 +743,14 @@ Workflow validation belongs before activation/execution; use [Flow import contra
 | `gamma_density_service.py` | Gamma-density calculation. |
 | `gex_service.py` | Gamma-exposure data. |
 | `iv_chart_service.py` | Historical IV chart data. |
-| `iv_smile_service.py` | IV smile data. |
+| `iv_smile_service.py` | IV smile data, solved off the expiry's checked forward; the response carries `forward_price` and `forward_source`. |
 | `multi_strike_oi_service.py` | Multi-strike open-interest series. |
 | `oi_profile_service.py` | Open-interest profile. |
 | `oi_tracker_service.py` | OI tracking and max-pain calculation. |
+| `oi_units.py` | Open interest in the units the price is quoted in: NFO and BFO as published, MCX lots times each contract's price units from `utils/mcx_contracts.py`; CDS, BCD, NCDEX and CRYPTO, whose unit is not known, as each caller reads them (`oi_unit` null). |
 | `straddle_chart_service.py` | Straddle chart series. |
 | `strategy_chart_service.py` | Multi-leg strategy chart series. |
-| `vol_surface_service.py` | Multi-expiry volatility surface. |
+| `vol_surface_service.py` | Multi-expiry volatility surface, each expiry solved off its own checked forward; each row of `expiries` carries `forward_price` and `forward_source`. |
 
 These services are primarily called by authenticated application blueprints,
 not by the `/api/v1` namespace.
@@ -888,9 +897,16 @@ get_option_exchange(underlying_exchange)
 check_opengreeks_availability()
 parse_option_symbol(symbol, exchange, custom_expiry_time=None)
 get_underlying_exchange(base_symbol, options_exchange)
-get_exchange_expiry_time(exchange, custom_expiry_time=None)
-get_expiry_datetime(expiry_date, exchange, custom_expiry_time=None)
+get_exchange_expiry_time(exchange, custom_expiry_time=None, base_symbol=None,
+                         *, expiry_date)
+session_close(exchange, on_date)
+expiry_session_is_over(exchange, expiry)
+get_expiry_datetime(expiry_date, exchange, custom_expiry_time=None,
+                    base_symbol=None)
 calculate_time_to_expiry(expiry)
+option_instrument(base_symbol, exchange)
+exercise_delivers_underlying(base_symbol, exchange)
+delta_after_cutoff(opt_type, underlying_price, strike, delivers_underlying)
 calculate_greeks(option_symbol, exchange, spot_price, option_price,
                  interest_rate=None, expiry_time=None, api_key=None)
 calculate_chain_greeks(strikes, ce_prices, pe_prices, forward_price,
@@ -907,8 +923,21 @@ validate_attachment_path(path)
 the `opengreeks.black76` `*_array` batch functions, rather than calling
 `calculate_greeks` per leg. Use it for anything chain-wide. `get_exchange_expiry_time`
 and `get_expiry_datetime` are the single source of truth for expiry cut-off times
-(NFO and BFO 15:30, CDS 12:30, MCX 23:30) — read them instead of re-deriving the
-policy, so time to expiry stays consistent across services.
+(NFO and BFO 15:30, CDS 12:30, CRYPTO 17:30 and its XAUT 21:30, and for MCX and
+NCO the close of the expiry day's session, which `session_close` reads from the
+market calendar). Read them instead of re-deriving the policy, so time to
+expiry stays consistent across services. The NFO and BFO
+cut-off is when an expiring contract's settlement price is fixed, not when it
+stops trading: a stock option trades to 15:45 on its expiry day and still has
+no time value after 15:30. `calculate_time_to_expiry` returns the real time
+left, with no minimum, and zero at and after the cut-off. From there to the
+close of that day's session `calculate_greeks` and the option chain answer the
+leg's intrinsic value, no time value, no implied volatility, zero gamma, theta,
+vega and rho, and the delta of `delta_after_cutoff`: 1 or -1 for an
+in-the-money leg that `exercise_delivers_underlying` says is settled by
+delivery, 0 otherwise. `OPTION_SETTLEMENT` is the one table of which contracts
+those are. Once `expiry_session_is_over`, the contract has expired:
+`calculate_greeks` refuses it and the chain carries no Greeks.
 
 The following public-named functions are implementation helpers, not stable
 feature contracts: `import_broker_module`, `import_broker_gtt_module`,

@@ -72,7 +72,7 @@ import json
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -80,9 +80,10 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
 from services.agent.engines import bridge_calls, limits, procs
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import Step, TurnRequest, Violation
+from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -336,7 +337,9 @@ def tools_missing(title: str) -> str:
 
 
 def steer_refused(title: str) -> str:
-    return f"{title} did not take the message you sent mid-answer. Send it again once it is done."
+    return (
+        f"{title} did not take the message you sent mid-answer. It is sent once this answer ends."
+    )
 
 
 def not_confined(title: str) -> str:
@@ -546,6 +549,10 @@ def _tool_text(item: Mapping[str, Any]) -> str:
     error = item.get("error")
     if isinstance(error, dict) and isinstance(error.get("message"), str):
         return str(error["message"])
+    return _content_text(item)
+
+
+def _content_text(item: Mapping[str, Any]) -> str:
     result = item.get("result")
     content = result.get("content") if isinstance(result, dict) else None
     if not isinstance(content, list):
@@ -575,6 +582,20 @@ def web_call(item: Mapping[str, Any]) -> tuple[str, dict[str, str]]:
     ]
     query = next((text for text in candidates if isinstance(text, str) and text.strip()), None)
     return bridge_calls.WEB_SEARCH, ({"query": query} if query else {})
+
+
+def web_pages(item: Mapping[str, Any]) -> list[str]:
+    """The pages a finished ``webSearch`` item returned or opened: each result's
+    URL, and a page read's address."""
+    action = item.get("action")
+    opened = action.get("url") if isinstance(action, dict) else None
+    results = item.get("results")
+    found = [
+        result.get("url")
+        for result in (results if isinstance(results, list) else ())
+        if isinstance(result, dict)
+    ]
+    return [url for url in (opened, *found) if isinstance(url, str) and url]
 
 
 def _web_text(item: Mapping[str, Any]) -> str:
@@ -753,8 +774,16 @@ class CodexStream:
             )
         ]
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
-        if self._ended or self._stopping or self._thread_id is None or self._turn_id is None:
+    steers_images = False
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
+        if (
+            images
+            or self._ended
+            or self._stopping
+            or self._thread_id is None
+            or self._turn_id is None
+        ):
             return None
         request_id = self._take_id()
         self._steers[request_id] = text
@@ -1173,6 +1202,8 @@ class CodexStream:
         began = self._searches.pop(call_id)
         name, args = web_call(item)
         ok = not isinstance(item.get("error"), dict)
+        if ok and self._bridge is not None:
+            self._bridge.note_web(web_pages(item))
         return Step(
             [
                 ToolStart(id=call_id, name=name, args=agent_stream._safe_args(args)),
@@ -1240,16 +1271,26 @@ class CodexStream:
             and not isinstance(item.get("error"), dict)
             and call_id not in self._not_offered
         )
+        content = _content_text(item)
+        loaded = not ok and call_id not in self._not_offered and is_details_answer(content)
+        bridged = str(call_id) in self._arguments
+        arguments = self._arguments.pop(str(call_id), None)
+        said = content if loaded else _tool_text(item)
         frames.append(
             ToolEnd(
                 id=str(call_id),
                 name=name,
                 ok=ok,
-                result=redact(_tool_text(item)),
+                result=redact(said),
                 duration=round(time.monotonic() - began, 3),
+                loaded=loaded,
+                declined=not ok
+                and bridged
+                and self._bridge is not None
+                and self._bridge.take_declined(name, arguments),
+                raw=said,
             )
         )
-        arguments = self._arguments.pop(str(call_id), None)
         if ok and self._bridge is not None:
             own = self._bridge.take_frames(name, arguments)
             frames.extend(for_call(own, str(call_id)))

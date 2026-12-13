@@ -87,6 +87,126 @@ describe('useAgentStream usage', () => {
   })
 })
 
+describe('useAgentStream steps', () => {
+  it('keeps a call the trader declined as declined, started or not, and never failed', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'place_order', args: {}, writes: true },
+      {
+        type: 'tool_end',
+        id: 'a',
+        name: 'place_order',
+        ok: false,
+        result: 'x',
+        duration: 61,
+        declined: true,
+        failed: false,
+        reason: null,
+      },
+      {
+        type: 'tool_end',
+        id: 'b',
+        name: 'request_mcp_action',
+        ok: false,
+        result: 'x',
+        duration: 1,
+        declined: true,
+        failed: false,
+        reason: null,
+      },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.declined, tool.failed])).toEqual([
+      ['a', true, undefined],
+      ['b', true, undefined],
+    ])
+  })
+
+  it('keeps whether a call failed and why, as the server said, started or not', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'place_order', args: {}, writes: true },
+      {
+        type: 'tool_end',
+        id: 'a',
+        name: 'place_order',
+        ok: true,
+        result: 'x',
+        duration: 0.1,
+        failed: true,
+        reason: 'Margin is short.',
+      },
+      {
+        type: 'tool_end',
+        id: 'b',
+        name: 'save_flow',
+        ok: false,
+        result: 'x',
+        duration: 0.1,
+        failed: true,
+        reason: null,
+      },
+      {
+        type: 'tool_end',
+        id: 'c',
+        name: 'get_funds',
+        ok: true,
+        result: 'x',
+        duration: 0.1,
+        failed: false,
+        reason: null,
+      },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.failed, tool.reason])).toEqual([
+      ['a', true, 'Margin is short.'],
+      ['b', true, undefined],
+      ['c', undefined, undefined],
+    ])
+  })
+
+  it('keeps whether a call changes something, as the server said', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'routine_delete', args: {}, writes: true },
+      { type: 'tool_start', id: 'b', name: 'get_quote', args: {}, writes: false },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.writes])).toEqual([
+      ['a', true],
+      ['b', undefined],
+    ])
+  })
+
+  it('keeps the mark of a call that ran nothing on its step, started or not', async () => {
+    const answer = await answerWith([
+      { type: 'tool_start', id: 'a', name: 'read_ui_guide', args: { topic: 'openui' } },
+      {
+        type: 'tool_end',
+        id: 'a',
+        name: 'read_ui_guide',
+        ok: false,
+        result: 'Nothing ran.',
+        duration: 0,
+        misnamed: true,
+      },
+      {
+        type: 'tool_end',
+        id: 'b',
+        name: 'get_quote',
+        ok: false,
+        result: 'Nothing ran.',
+        duration: 0,
+        misnamed: true,
+      },
+      { type: 'tool_end', id: 'c', name: 'get_depth', ok: false, result: 'Refused.', duration: 0 },
+    ])
+
+    expect(answer?.tools.map((tool) => [tool.id, tool.misnamed])).toEqual([
+      ['a', true],
+      ['b', true],
+      ['c', undefined],
+    ])
+  })
+})
+
 const START: AgentFrame = {
   type: 'start',
   run_id: 'run-1',
@@ -343,6 +463,12 @@ describe('useAgentStream steer', () => {
       [expect.stringMatching(/^assistant-/), 'assistant', 'BANKNIFTY is up.'],
     ])
     expect(result.current.messages[1].streaming).toBe(false)
+    expect(result.current.messages.map((item) => item.sentMidTurn)).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ])
   })
 
   it('shows only the message when the answer had nothing yet', async () => {

@@ -21,7 +21,8 @@ from database import agent_db
 from limiter import limiter
 from services.agent import check_backs, events, inbox, live_turns, routines
 from services.agent.engines import approvals
-from services.agent.unattended import TurnStart
+from services.agent.switches import Switch
+from services.agent.unattended import ChannelResume, TurnStart
 from utils import stream_registry
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -685,6 +686,45 @@ class TestRoutes:
         assert [turn.keep_unwatched for turn in live] == [True]
         assert items() == []
 
+    @pytest.mark.parametrize("answered", ["app", "inbox"])
+    def test_a_chat_app_turn_with_orders_off_resumes_naming_the_apps_switch(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, answered: str
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        asked = agent_routes.start_channel_turn(USER, chat, "Buy 1 SBIN", False)
+        assert asked.frames is not None
+        list(asked.frames)
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (item,) = items()
+        contexts = built_on(monkeypatch)
+
+        if answered == "app":
+            resume = ChannelResume("r1", "s1", (("call-1", "place_order"),), True)
+            followed = agent_routes.start_channel_resume(USER, chat, resume, False)
+            assert followed.frames is not None
+            list(followed.frames)
+        else:
+            status, body = call(
+                turns, "post", f"/inbox/{item['id']}/answer", {"decision": "approve"}
+            )
+            assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+
+        (resumed,) = contexts
+        assert Switch.CHAT_APP_TRADING.value in resumed.switches_off
+        assert resumed.trading_enabled is False
+
+    def test_only_known_switches_come_back_off_a_stored_turn(self) -> None:
+        notice = {
+            "type": agent_routes.RUN_OPTIONS_NOTICE,
+            "switches_off": ["chat_app_trading", "everything", 3, {"trading": True}],
+        }
+
+        stored = agent_routes._run_options_of({"notices": [notice]})
+
+        assert stored.switches_off == {Switch.CHAT_APP_TRADING.value}
+
     def test_a_question_keeps_the_trading_switch_its_turn_asked_with(self, turns: Any) -> None:
         turns.frames[1:1] = [frame(QUESTION)]
         chat = conversation()
@@ -697,6 +737,52 @@ class TestRoutes:
         (asked,) = items()
 
         assert asked["card"]["trading"] is True
+
+    @pytest.mark.parametrize(
+        ("card", "asked", "runs"),
+        [
+            (None, True, False),
+            ({"trading": False}, True, False),
+            ({"trading": True}, True, True),
+            ({"trading": True}, False, False),
+        ],
+    )
+    def test_an_answer_trades_only_when_its_question_s_turn_did(
+        self,
+        turns: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        card: dict[str, Any] | None,
+        asked: bool,
+        runs: bool,
+    ) -> None:
+        chat = conversation()
+        item_id = agent_db.open_inbox_item(
+            USER,
+            None,
+            chat,
+            agent_db.NewInboxItem(
+                kind="question", origin="chat", subject="S", text="Which?", card=card
+            ),
+        )
+        queued: list[dict[str, Any]] = []
+        queue = agent_db.queue_message
+
+        def queue_message(*args: Any) -> Any:
+            queued.append(dict(args[3]))
+            return queue(*args)
+
+        monkeypatch.setattr(agent_db, "queue_message", queue_message)
+
+        status, body = call(
+            turns,
+            "post",
+            f"/inbox/{item_id}/answer",
+            {"text": "A: Weekly", "trading_enabled": asked},
+        )
+
+        assert status == 200, body
+        assert queued == [{"trading_enabled": runs, "surface": "chat"}]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
 
     @pytest.mark.parametrize("trading", ["yes", 1])
     def test_an_answer_with_a_trading_switch_that_is_not_true_or_false_is_refused(
@@ -842,6 +928,91 @@ class TestRoutes:
 
         assert status == 200
         assert [item["id"] for item in body["open_requests"]] == [item_id]
+
+
+class TestAPanelChat:
+    """A chat opened beside the chart, stored as the built-in bot's chat opened on trading."""
+
+    @staticmethod
+    def asked_on(chat: int, surface: str, message: str = "Buy SBIN") -> None:
+        notices = agent_routes._run_options_notice(None, [], True, surface=surface)
+        agent_db.add_message(chat, "user", message, notices=notices)
+
+    def test_it_is_stored_as_a_chat_and_listed_on_the_chart(self, turns: Any) -> None:
+        chat = conversation_on("chart")
+        approval(chat)
+
+        row = agent_db.get_conversation(chat, USER)
+        status, body = call(turns, "get", "/inbox")
+
+        assert row is not None
+        assert (row.surface, row.opened_on) == ("chat", agent_db.OPENED_ON_TRADING)
+        assert agent_routes._surface_of_chat(chat, USER) == "chart"
+        assert status == 200
+        assert [item["surface"] for item in body["data"]["rows"]] == ["chart"]
+
+    def test_a_turn_records_the_surface_it_was_asked_on(self, turns: Any) -> None:
+        chat = conversation_on("chart")
+        asking = {"message": "Levels?", "conversation_id": chat, "surface": "chart"}
+
+        turns.client.post(f"{API}/chat/stream", json=asking).get_data()
+
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (said,) = [row for row in agent_db.list_messages(chat) if row["role"] == "user"]
+        options = [n for n in said["notices"] if n["type"] == agent_routes.RUN_OPTIONS_NOTICE]
+        assert [entry.get("surface") for entry in options] == ["chart"]
+
+    @pytest.mark.parametrize("surface", ["chat", "chart"])
+    def test_an_approval_resumes_on_the_surface_its_turn_was_asked_on(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, surface: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, surface)
+        item_id = approval(chat)
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"decision": "approve"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [surface]
+
+    @pytest.mark.parametrize("surface", ["chat", "chart"])
+    def test_an_answer_runs_on_the_surface_its_question_was_asked_on(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, surface: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, surface, "Sell a straddle")
+        item_id = agent_db.open_inbox_item(
+            USER,
+            None,
+            chat,
+            agent_db.NewInboxItem(
+                kind="question", origin="chat", subject="Straddle", text="Which expiry?"
+            ),
+        )
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"text": "A: Weekly"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [surface]
+
+    def test_a_question_queued_on_the_agent_page_runs_on_the_chat(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation_on("chart")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(
+            turns, "post", f"/conversations/{chat}/queue", {"message": "And BANKNIFTY?"}
+        )
+
+        assert status in (200, 201), body
+        assert body["started"] is True
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == ["chat"]
 
 
 @pytest.mark.usefixtures("store")

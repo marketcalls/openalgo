@@ -11,7 +11,7 @@ import itertools
 import json
 import threading
 import types
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -78,6 +78,16 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     cleanup()
 
 
+@pytest.fixture
+def routine_trades(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Routine ``ROUTINE`` of ``USER`` is on and still trades on its own, whatever the store holds."""
+    monkeypatch.setattr(
+        routine_trading,
+        "still_trades",
+        lambda routine_id, user_id: (routine_id, user_id) == (ROUTINE, USER),
+    )
+
+
 class TestSwitch:
     def test_a_scheduled_routine_that_may_offer_orders_may_trade_on_its_own(self) -> None:
         values = routines.checked(
@@ -137,6 +147,7 @@ class TestSwitch:
         assert routine_trading.trades_alone(options, source, kind=kind, late=late_by) is alone
 
 
+@pytest.mark.usefixtures("routine_trades")
 class TestCalls:
     def test_whole_order_calls_are_approved(self) -> None:
         frame = paused_frame(requirement("a"), requirement("b", "cancel_order"))
@@ -157,7 +168,7 @@ class TestCalls:
         assert routine_trading.order_calls(paused_frame(*asked)) is None
 
     def test_a_run_approves_at_most_its_allowance(self) -> None:
-        allowance = routine_trading.Allowance(ROUTINE)
+        allowance = routine_trading.Allowance(ROUTINE, USER)
 
         assert allowance.take(routine_trading.CALLS_PER_RUN - 1)
         assert not allowance.take(2)
@@ -179,7 +190,7 @@ class TestCalls:
                     second_checked.set()
                 return int(self) < other
 
-        allowance = routine_trading.Allowance(ROUTINE, Left(1))
+        allowance = routine_trading.Allowance(ROUTINE, USER, Left(1))
         taken: list[bool] = []
         first = threading.Thread(target=lambda: taken.append(allowance.take(1)))
         second = threading.Thread(target=lambda: taken.append(allowance.take(1)))
@@ -214,6 +225,7 @@ def paused_frame(*asked: dict[str, Any]) -> dict[str, Any]:
     return {"type": "confirm", "run_id": "api-run", "session_id": "s", "requirements": list(asked)}
 
 
+@pytest.mark.usefixtures("routine_trades")
 class TestEngineRequests:
     @pytest.fixture(autouse=True)
     def fresh_registry(self) -> Iterator[None]:
@@ -281,7 +293,7 @@ class TestEngineRequests:
         return approvals.open_request(asker, ask, lambda _decision: None)
 
     def test_the_chat_s_turn_takes_its_order_requests_up_to_the_allowance(self) -> None:
-        allowance = routine_trading.Allowance(ROUTINE)
+        allowance = routine_trading.Allowance(ROUTINE, USER)
         routine_trading.answer_in(7, USER, allowance)
         try:
             taken = [
@@ -305,7 +317,7 @@ class TestEngineRequests:
     def test_anything_but_an_order_request_waits_for_the_trader(
         self, kind: RequestKind, tool: str
     ) -> None:
-        allowance = routine_trading.Allowance(ROUTINE)
+        allowance = routine_trading.Allowance(ROUTINE, USER)
         routine_trading.answer_in(7, USER, allowance)
         try:
             assert routine_trading.allowance_for(self.opened_as(kind, tool)) is None
@@ -317,7 +329,7 @@ class TestEngineRequests:
     def test_only_its_own_chat_s_and_trader_s_order_requests_are_taken_while_it_runs(
         self,
     ) -> None:
-        allowance = routine_trading.Allowance(ROUTINE)
+        allowance = routine_trading.Allowance(ROUTINE, USER)
         routine_trading.answer_in(7, USER, allowance)
         try:
             elsewhere = self.opened_as(RequestKind.ORDER, "place_order", chat=8)
@@ -330,6 +342,167 @@ class TestEngineRequests:
         after = self.opened_as(RequestKind.ORDER, "place_order")
         assert routine_trading.allowance_for(after) is None
         assert allowance.left == routine_trading.CALLS_PER_RUN
+
+
+def trading_routine() -> int:
+    made, failure = agent_db.create_routine(
+        USER,
+        None,
+        routines.checked(
+            {
+                "name": "Open",
+                "task": "Buy SBIN at the open",
+                "schedule": DAILY,
+                "options": {"trading_enabled": True, "may_trade": True},
+            },
+            creating=True,
+        ),
+    )
+    assert made is not None, failure
+    return int(made["id"])
+
+
+class TestRoutineChangedMidRun:
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda routine: agent_db.delete_routine(routine, USER),
+            lambda routine: agent_db.update_routine(routine, USER, {"enabled": False}),
+            lambda routine: agent_db.update_routine(
+                routine, USER, {"options": {"trading_enabled": True, "may_trade": False}}
+            ),
+        ],
+        ids=["deleted", "paused", "switched-off"],
+    )
+    def test_a_routine_deleted_paused_or_switched_off_approves_no_more_orders(
+        self, store: None, change: Callable[[int], Any]
+    ) -> None:
+        routine = trading_routine()
+        allowance = routine_trading.Allowance(routine, USER)
+        assert allowance.take(1)
+
+        change(routine)
+
+        assert not allowance.take(1)
+        assert allowance.left == routine_trading.CALLS_PER_RUN - 1
+
+    def test_a_pause_from_another_thread_counts_though_this_thread_read_the_routine(
+        self, store: None
+    ) -> None:
+        routine = trading_routine()
+        allowance = routine_trading.Allowance(routine, USER)
+        held = agent_db.get_routine(routine, USER)
+        assert held is not None and held["enabled"] is True
+        pausing = threading.Thread(
+            target=agent_db.update_routine, args=(routine, USER, {"enabled": False})
+        )
+        pausing.start()
+        pausing.join(10)
+
+        assert not allowance.take(1)
+
+    def test_another_trader_s_allowance_never_reads_this_routine_as_theirs(
+        self, store: None
+    ) -> None:
+        assert not routine_trading.Allowance(trading_routine(), OTHER).take(1)
+
+    def test_what_a_deleted_routine_s_run_asks_for_is_settled_and_pings_nobody(
+        self, store: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import inbox as inbox_service
+
+        pinged: list[Any] = []
+        monkeypatch.setattr(inbox_service, "bus", types.SimpleNamespace(publish=pinged.append))
+        routine = trading_routine()
+        chat = conversation()
+        agent_db.mark_run_chat(chat, routine)
+        agent_db.delete_routine(routine, USER)
+
+        inbox_service.turn_ended(
+            USER,
+            chat,
+            routines.ORIGIN,
+            "Open",
+            inbox_service.TurnLeft(confirm=paused_frame(requirement("call-a")), trading=True),
+        )
+
+        assert inbox() == []
+        assert pinged == []
+        (kept,) = agent_db.db_session.query(agent_db.AgInbox).all()
+        assert (kept.state, kept.outcome) == (agent_db.INBOX_SETTLED, inbox_service.REMOVED)
+
+    def test_the_trader_s_own_turn_in_a_deleted_routine_s_run_chat_opens_as_usual(
+        self, store: None
+    ) -> None:
+        from services.agent import inbox as inbox_service
+
+        routine = trading_routine()
+        chat = conversation()
+        agent_db.mark_run_chat(chat, routine)
+        agent_db.delete_routine(routine, USER)
+
+        inbox_service.turn_ended(
+            USER,
+            chat,
+            inbox_service.CHAT_ORIGIN,
+            "Open",
+            inbox_service.TurnLeft(confirm=paused_frame(requirement("call-a")), trading=True),
+        )
+
+        (item,) = inbox()
+        assert item["state"] == agent_db.INBOX_OPEN
+        assert inbox_service.ROUTINE_ORIGIN == routines.ORIGIN
+
+    @pytest.mark.parametrize(
+        ("change", "resumed"),
+        [
+            (lambda _routine: None, True),
+            (lambda routine: agent_db.update_routine(routine, USER, {"enabled": False}), False),
+            (lambda routine: agent_db.delete_routine(routine, USER), False),
+        ],
+        ids=["unchanged", "paused", "deleted"],
+    )
+    def test_a_self_approved_order_resumes_only_while_the_routine_still_trades(
+        self,
+        store: None,
+        monkeypatch: pytest.MonkeyPatch,
+        change: Callable[[int], Any],
+        resumed: bool,
+    ) -> None:
+        routine = trading_routine()
+        calls: list[Any] = []
+        monkeypatch.setattr(agent_routes, "_preconditions_for", lambda *_a, **_k: ("key", None))
+        monkeypatch.setattr(
+            agent_routes, "_resume_paused_run", lambda *args, **_k: calls.append(args)
+        )
+        unattended = agent_routes._Unattended(
+            routines.ORIGIN, "Open", allowance=routine_trading.Allowance(routine, USER)
+        )
+        recorder = types.SimpleNamespace(confirm={"run_id": "run-1", "session_id": "s-1"})
+
+        change(routine)
+        agent_routes._resume_alone(USER, 7, recorder, unattended, (("call-a", "place_order"),))
+
+        assert bool(calls) is resumed
+
+
+class TestAllowanceLifetime:
+    def test_a_turn_that_cannot_begin_leaves_no_allowance_behind(
+        self, store: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("The turn could not begin.")
+
+        monkeypatch.setattr(agent_routes.live_turns, "begin", refuse)
+        allowance = routine_trading.Allowance(ROUTINE, USER)
+        unattended = agent_routes._Unattended(routines.ORIGIN, "Open", allowance=allowance)
+
+        with pytest.raises(RuntimeError):
+            agent_routes._stream_response(
+                iter(()), object(), 7, USER, None, surface="chat", unattended=unattended
+            )
+
+        assert 7 not in routine_trading._answering
 
 
 class TestTool:
@@ -495,9 +668,36 @@ def run(turns: Any, options: dict[str, Any], origin: str = routines.ORIGIN) -> i
 
 
 ALONE = {"trading_enabled": True, routine_trading.OPTION: ROUTINE}
+UPLOADED = "option-plan"
+UPLOADED_CANARY = "canary-uploaded-skill-5d1"
+
+
+def uploaded_on_for_the_built_in_bot() -> None:
+    """Upload a skill whose description carries :data:`UPLOADED_CANARY`, and turn it on."""
+    from services.agent import bots
+    from services.agent.skills import switches
+
+    switches.upload(
+        "SKILL.md",
+        (
+            f"---\nname: {UPLOADED}\ndescription: Use when planning an options trade. "
+            f"{UPLOADED_CANARY}\n---\n# Option plan\n\nSize from the stop first.\n"
+        ).encode(),
+    )
+    bots.set_skills(None, USER, [UPLOADED])
+
+
+def taught(context: ToolContext) -> str:
+    """The skills sections a run with ``context`` is taught."""
+    from services.agent import builder
+
+    return "\n".join(section.render() for section in builder.skill_prompt_sections(context))
+
+
 PLACED = [data({"type": "token", "delta": "Bought 1 SBIN."}), DONE]
 
 
+@pytest.mark.usefixtures("routine_trades")
 class TestTurns:
     def test_a_run_that_trades_alone_is_not_given_the_skills_the_bot_wrote(
         self, turns: Any, monkeypatch: pytest.MonkeyPatch
@@ -529,6 +729,32 @@ class TestTurns:
         alone, asking = sections
         assert learned_skills.INDEX_KEY not in alone
         assert learned_skills.INDEX_KEY in asking
+
+    def test_a_run_that_trades_alone_is_not_given_an_uploaded_skill(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        uploaded_on_for_the_built_in_bot()
+        asked: list[ToolContext] = []
+
+        def build_agent(context: ToolContext, **_kwargs: Any) -> object:
+            asked.append(context)
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+        answered = [data({"type": "token", "delta": "Checked."}), DONE]
+
+        turns.scripts.append(list(answered))
+        run(turns, ALONE)
+        turns.scripts.append(list(answered))
+        run(turns, {"trading_enabled": True})
+
+        alone, asking = asked
+        assert UPLOADED not in alone.skills
+        assert UPLOADED not in dict(alone.skills_off)
+        assert UPLOADED_CANARY not in taught(alone)
+        assert UPLOADED in asking.skills
+        assert f'<attachment name="{UPLOADED}"' in taught(asking)
+        assert UPLOADED_CANARY in taught(asking)
 
     def test_a_trading_routine_s_run_approves_its_order_and_answers(self, turns: Any) -> None:
         turns.scripts.extend([paused(requirement("call-a")), PLACED])

@@ -59,10 +59,12 @@ import type {
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
 import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
+import { failureOf } from './failedActions'
 import { readMedia } from './media'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import { type AgentReport, readReport } from './reports'
+import { writtenAt } from './timeStamps'
 import {
   type AgentBackup,
   type AgentCompaction,
@@ -173,7 +175,10 @@ function toCompactedBy(value: unknown): CompactionBy {
 /** A stored `compaction` row: a summary of the turns before it, OpenAlgo's or an engine's. */
 export function hydrateCompaction(row: ChatMessage): AgentMessage {
   const meta = (row.notices ?? []).find((entry) => entry?.type === 'compaction')
-  return compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content))
+  return {
+    ...compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content)),
+    at: writtenAt(row.created_at),
+  }
 }
 
 /**
@@ -198,7 +203,13 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       result: entry.result,
       duration: toMeasure(entry.duration),
+      ...(entry.loaded === true ? { loaded: true } : {}),
+      ...(entry.misnamed === true ? { misnamed: true } : {}),
+      ...(entry.declined === true ? { declined: true } : {}),
+      ...(entry.writes === true ? { writes: true } : {}),
+      ...failureOf(entry),
       ...(media.length > 0 ? { media } : {}),
+      ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }
   return tools
@@ -259,10 +270,26 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
         notices.push({ level: 'error', message: toText(entry.message) })
         break
       case 'ui':
-        // The stored entry is the whole accumulated markup, not a delta, and
-        // a turn keeps at most one. Concatenating rather than replacing costs
-        // nothing and survives a row that somehow holds two.
-        markup += toText(entry.content)
+        // A stored entry with a view id is a view of its own, in the order it
+        // was drawn. One without is the single view an older server kept.
+        if (entry.view) {
+          viz.push({
+            kind: OPENUI_VIZ,
+            spec: openUiSpec(
+              toText(entry.content),
+              toText(entry.view),
+              entry.state && typeof entry.state === 'object' && !Array.isArray(entry.state)
+                ? entry.state
+                : undefined,
+              entry.pages
+            ),
+            title: '',
+            source: '',
+            at: content.length,
+          })
+        } else {
+          markup += toText(entry.content)
+        }
         break
       case 'viz':
         viz.push({
@@ -352,9 +379,11 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     questions,
     report,
     origin: isMessageOrigin(row.origin) ? row.origin : null,
+    sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,
+    at: writtenAt(row.created_at),
   })
 }
 

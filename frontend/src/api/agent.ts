@@ -305,6 +305,19 @@ export interface AgentSettings {
   /** Chats show each answer's tokens and cost, and the conversation's total. Off by default. */
   show_usage: boolean
   /**
+   * Chats show each answer's tool steps and reasoning. Off by default: a chat
+   * shows what the bot is doing in plain words, then the answer.
+   */
+  show_tool_calls: boolean
+  /** The trader's own messages wear the answering bot's colour. On by default. */
+  color_user_bubbles: boolean
+  /**
+   * What Enter does with a message sent while a bot works: `steer` it into the
+   * running turn (the default) or `queue` it for after. Ctrl or Cmd with Enter
+   * does the other.
+   */
+  follow_up_default: 'steer' | 'queue'
+  /**
    * An engine that passed its safety test and then updated is tested again
    * by OpenAlgo, without the trader pressing Test. On by default.
    */
@@ -724,12 +737,22 @@ export interface Conversation {
   bot_id: number | null
   /** Its own model, or null when it follows its bot's. */
   model_id: number | null
+  /** Where it was opened when not the Agent page: `trading` for the panel beside the chart. */
+  opened_on?: 'trading' | null
   /**
    * Whether an answer is still being written in it, on the server, whether or
    * not a page is following it. Set by the list and the detail routes; a
    * detail that says so has the question stored and not the answer yet.
    */
   running?: boolean
+  /** How many messages sent while it answered wait, set by the list route. */
+  queued?: number
+  /**
+   * Whether a model was asked or answered in it, counting messages older than
+   * the ones the detail holds. Set by the detail route only. A routine's
+   * report and a routine run's opener are no turn.
+   */
+  has_turns?: boolean
   created_at: string
   updated_at: string
 }
@@ -751,7 +774,7 @@ export interface Bot {
   face_color: 'white' | 'black' | null
   /** The mascot's body, one of the server's `BODY_SHAPES`; null is the candle. */
   shape: string | null
-  /** Null runs on the default model. */
+  /** Null runs on the default model set in Agent settings. */
   model_id: number | null
   /** Null uses the model row's own. */
   reasoning_effort: ReasoningEffort | null
@@ -768,8 +791,34 @@ export interface Bot {
   /** Out of the sidebar and unable to answer until restored; its chats are kept. */
   archived: boolean
   position: number
+  /** Its routines start runs; off holds every one. */
+  automations_on: boolean
   created_at: string
   updated_at: string
+}
+
+/**
+ * The built-in bot every chat without a bot of its own belongs to, and the one
+ * the /trading panel runs: every field of a bot under id null. It is never
+ * archived or deleted.
+ */
+export type BuiltinBot = Omit<Bot, 'id'> & { id: null }
+
+/** One of the trader's bots, or the built-in bot. */
+export type AnyBot = Bot | BuiltinBot
+
+/** How a route names a bot: its id, or `builtin` for the built-in bot. */
+export type BotRef = number | 'builtin'
+
+export const BUILTIN_REF = 'builtin'
+
+export function botRef(bot: Pick<AnyBot, 'id'>): BotRef {
+  return bot.id ?? BUILTIN_REF
+}
+
+/** Whether a bot is one the trader made, which can be archived and deleted. */
+export function isOwnBot(bot: AnyBot): bot is Bot {
+  return bot.id !== null
 }
 
 /** The fields a bot is created or changed with. */
@@ -801,8 +850,7 @@ export interface BotToolkit {
 
 export interface BotListing {
   bots: Bot[]
-  /** The built-in bot every chat without a bot belongs to. It has no row. */
-  builtin: { id: null; name: string }
+  builtin: BuiltinBot
   toolkits: BotToolkit[]
 }
 
@@ -840,12 +888,47 @@ export interface ToolCall {
   args?: Record<string, unknown>
   /** False when the call raised or returned an error. */
   ok?: boolean
+  /**
+   * The call was made before the model had the tool's schema: nothing ran and
+   * the result is that schema. `ok` is false; the step is neutral, not failed.
+   */
+  loaded?: boolean
+  /**
+   * The engine's CLI refused the call with exactly its own answer for a tool it
+   * does not have, such as an OpenAlgo tool called without its prefix: nothing
+   * ran. `ok` is false; the step is neutral, not failed.
+   */
+  misnamed?: boolean
+  /**
+   * The trader declined the call's approval, it expired, or the turn moved on
+   * while it waited: nothing ran. `ok` is false; the step is neutral, not
+   * failed, as the card already says what happened.
+   */
+  declined?: boolean
   /** JSON safe and length capped by the server. */
   result?: unknown
+  /**
+   * The call changes something the trader owns (an order, a save, a routine, a
+   * connector's action), as the server classes it: a failed one always shows.
+   */
+  writes?: boolean
+  /**
+   * The call did not do what it was asked, as the server read it on every model
+   * kind: it raised, the engine reported an error, or the platform, the broker
+   * or a connector refused it. Never set on a `loaded`, `misnamed` or `declined` step.
+   */
+  failed?: boolean
+  /** Why a failed call did not go through, in its result's own words, when it gives them. */
+  reason?: string
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
   /** The images and videos the call's answer carried, when it was a connector's. */
   media?: AgentMedia[]
+  /**
+   * How much of the answer's text came before the call, in UTF-16 code units:
+   * where the answer splits into the messages either side of the step.
+   */
+  at?: number
 }
 
 /**
@@ -1042,7 +1125,14 @@ export type MessageNotice =
   | { type: 'attachments'; items: StoredAttachment[] }
   | { type: 'error'; message: string; kind: ErrorKind }
   | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
-  | { type: 'ui'; content: string }
+  | {
+      type: 'ui'
+      content: string
+      view?: string
+      state?: Record<string, unknown>
+      /** The cited page addresses the server accepted for the view's `WebSources`. */
+      pages?: string[]
+    }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | ({ type: 'usage' } & Usage)
   | ({ type: 'engine_request' } & EngineRequest)
@@ -1082,11 +1172,16 @@ export interface ChatMessage {
   notices: MessageNotice[]
   /** Set on a `user` row the server wrote, such as a check-back's opening; null for the trader's words. */
   origin?: MessageOrigin | null
+  /** Set on a `user` row the running answer took in while it worked. */
+  sent_mid_turn?: boolean
   created_at: string
 }
 
-/** Who wrote a user row the trader did not type: a check-back's, a routine's or a watch's opening. */
-export type MessageOrigin = 'check_back' | 'routine' | 'watch'
+/**
+ * Who wrote a user row the trader did not type: a check-back's, an AI routine
+ * run's or a watch's opening, or what a Code routine's run printed (`code_run`).
+ */
+export type MessageOrigin = 'check_back' | 'code_run' | 'routine' | 'watch'
 
 export interface ConversationDetail {
   conversation: Conversation
@@ -1566,7 +1661,9 @@ export interface ListConversationsParams {
   /** Clamped server side to between 1 and 200. Defaults to 100. */
   limit?: number
   /** One bot's chats: its id, or `builtin`. Absent lists every bot's. */
-  bot_id?: number | 'builtin'
+  bot_id?: BotRef
+  /** Only the chats opened there: `trading` lists the panel's. */
+  opened_on?: 'trading'
 }
 
 /**
@@ -1731,8 +1828,8 @@ export async function deleteConversation(id: number): Promise<AgentAck> {
 }
 
 /**
- * A question typed while its chat was answering. The server sends the oldest
- * one as the chat's next turn when the answer ends, whether or not a page is
+ * A message sent while its chat was answering. The server sends the oldest
+ * ones as the chat's next turn when the answer ends, whether or not a page is
  * open, on the model the chat has then.
  */
 export interface QueuedMessage {
@@ -1740,7 +1837,20 @@ export interface QueuedMessage {
   conversation_id: number
   content: string
   created_at: string
+  /** Steered into the running turn, and not taken in yet. */
+  steering?: boolean
+  /** Why it waits though it was sent to steer; see `FollowUpHeld`. */
+  held?: FollowUpHeld | null
+  /** The files it carries, by name. */
+  files?: { name: string; kind: string }[]
 }
+
+/**
+ * Why a message sent to steer waits instead: `files` (the turn cannot take
+ * its files), `person` (the turn waits on the trader's own answer) or
+ * `restart` (the trader stopped the turn to send it).
+ */
+export type FollowUpHeld = 'files' | 'person' | 'restart'
 
 /** What a waiting question carries: its text and the turn's switches, never files. */
 export interface QueueMessagePayload {
@@ -1749,6 +1859,10 @@ export interface QueueMessagePayload {
   web_search?: false
   trading_enabled?: boolean
   reasoning_effort?: ReasoningEffort | null
+  /** Where it is answered: the trading panel's chats say `chart`; absent means the Agent chat. */
+  surface?: 'chat' | 'chart'
+  /** The chart the trading panel's message was sent beside, which the bot reads with it. */
+  chart_context?: Record<string, unknown>
 }
 
 /** The questions waiting in a chat, oldest first. */
@@ -1846,16 +1960,27 @@ export interface Watch {
  * Where an item came from: a server-started turn, an engine's safety test,
  * `chat` for a chat the trader asked in, or `setup` for an upgrade's question.
  */
-export type InboxOrigin = MessageOrigin | 'engine' | 'chat' | 'setup'
+export type InboxOrigin = MessageOrigin | 'engine' | 'chat' | 'setup' | 'channel'
 
 /**
  * What waits on the trader: `approval` (a call), `question` (a bot's
  * question), `sign_in` (a connector a run waits on), `failed` (a routine or
  * check-back that could not run, one per failure streak), `engine` (an
- * engine a failed re-test switched off) or `offer` (skills to turn on for a
- * bot, once, after an upgrade turned every skill off).
+ * engine a failed re-test switched off), `offer` (skills to turn on for a
+ * bot, once, after an upgrade turned every skill off) or `channel` (an alert
+ * channel that stopped: WhatsApp logged OpenAlgo out).
  */
-export type InboxKind = 'approval' | 'question' | 'sign_in' | 'failed' | 'engine' | 'offer'
+export type InboxKind =
+  | 'approval'
+  | 'question'
+  | 'sign_in'
+  | 'failed'
+  | 'engine'
+  | 'offer'
+  | 'channel'
+
+/** The alert channel a `channel` item says stopped. */
+export type StoppedChannel = 'whatsapp'
 
 /** One call of an API run's approval, as its `confirm` card showed it. */
 export interface InboxRequirement {
@@ -1894,11 +2019,13 @@ export interface InboxCard {
   report?: string
   /** The run that asked it. */
   run?: number
-  /** The page that fixes a failure, an engine or a sign-in. */
+  /** The page that fixes a failure, an engine, a sign-in or a stopped channel. */
   fix?: string
   /** An offer's subject: the skills to turn on, by name and title. */
   offer?: 'skills'
   skills?: { name: string; title: string }[]
+  /** The alert channel that stopped, on a `channel` item. */
+  channel?: StoppedChannel
 }
 
 /** One thing that waits on the trader. Every surface reads the same item. */
@@ -2283,6 +2410,14 @@ export interface RoutineRun {
   created_at: string
 }
 
+/** What a routine's run waits for: a free background slot, or the trader's approval. */
+export interface RoutineQueued {
+  /** How many runs wait ahead of it for a slot; null while its running turn waits on the trader. */
+  ahead: number | null
+  /** "Waiting for a free slot (N ahead)", or "Waiting for your approval in the Inbox". */
+  line: string
+}
+
 export interface Routine {
   id: number
   bot_id: number | null
@@ -2346,6 +2481,8 @@ export interface Routine {
    * webhook or event routine, or one that runs more often than every 15 minutes.
    */
   reports_apart: boolean
+  /** What its run waits for, a free background slot or your approval; null when it waits for neither. */
+  queued: RoutineQueued | null
   /** The fields the Automations page's last change replaced, which undo puts back; null for none. */
   undo: string[] | null
   last_run: RoutineRun | null
@@ -2389,7 +2526,7 @@ export interface RoutineValues {
 }
 
 /** A bot named in a routine route: its id, or `builtin`. */
-export type RoutineBotRef = number | 'builtin'
+export type RoutineBotRef = BotRef
 
 /** Whose routines a listing reads: one bot's, or `all` for every bot's. */
 export type RoutineScope = RoutineBotRef | 'all'
@@ -2530,8 +2667,10 @@ export async function createBot(values: BotValues): Promise<Bot> {
 }
 
 /** Change the fields `values` names; the rest stay. */
-export async function updateBot(id: number, values: BotValues): Promise<Bot> {
-  const response = await webClient.patch<{ data: Bot }>(`${AGENT_API_BASE}/bots/${id}`, values)
+export function updateBot(ref: number, values: BotValues): Promise<Bot>
+export function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot>
+export async function updateBot(ref: BotRef, values: BotValues): Promise<AnyBot> {
+  const response = await webClient.patch<{ data: AnyBot }>(`${AGENT_API_BASE}/bots/${ref}`, values)
   return response.data.data
 }
 
@@ -2542,7 +2681,7 @@ export async function deleteBot(id: number): Promise<AgentAck> {
 }
 
 /** A bot's id, or `builtin` for the built-in bot, in a memory route. */
-export type MemoryOwner = number | 'builtin'
+export type MemoryOwner = BotRef
 
 /** A bot's file, as the server names it for download. */
 export interface BotFile {
@@ -2631,7 +2770,7 @@ export interface BotChange {
 }
 
 /** The bot's latest 50 changes, newest edit first. */
-export async function getBotChanges(botId: number): Promise<BotChange[]> {
+export async function getBotChanges(botId: BotRef): Promise<BotChange[]> {
   const response = await webClient.get<{ data: BotChange[] }>(
     `${AGENT_API_BASE}/bots/${botId}/changes`
   )
@@ -2915,7 +3054,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.all, 'conversations', params] as const,
   bots: () => [...agentQueryKeys.all, 'bots'] as const,
   botMemory: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'memory', owner] as const,
-  botChanges: (botId: number) => [...agentQueryKeys.bots(), 'changes', botId] as const,
+  botChanges: (botId: BotRef) => [...agentQueryKeys.bots(), 'changes', botId] as const,
   botMemoryChanges: (owner: MemoryOwner) =>
     [...agentQueryKeys.botMemory(owner), 'changes'] as const,
   botSkills: (owner: MemoryOwner) => [...agentQueryKeys.bots(), 'skills', owner] as const,

@@ -101,6 +101,8 @@ export interface ToolStartFrame {
   id: string
   name: string
   args: Record<string, unknown>
+  /** The call changes something the trader owns; see `ToolCall.writes`. */
+  writes?: boolean
 }
 
 /**
@@ -118,6 +120,16 @@ export interface ToolEndFrame {
   result: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration: number | null
+  /** True when the call only loaded the tool's schema (`ToolCall.loaded`). */
+  loaded?: boolean
+  /** True when the engine's CLI had no tool by the name called (`ToolCall.misnamed`). */
+  misnamed?: boolean
+  /** True when the trader declined the call or it expired (`ToolCall.declined`). */
+  declined?: boolean
+  /** The call did not do what it was asked; see `ToolCall.failed`. */
+  failed?: boolean
+  /** Why it did not; see `ToolCall.reason`. */
+  reason?: string | null
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */
@@ -127,14 +139,22 @@ export interface ReasoningFrame {
 }
 
 /**
- * One chunk of OpenUI Lang markup from the `render_ui` tool.
+ * One view from the `render_ui` tool.
  *
- * Feed the renderer the whole accumulated string on every frame, not this
- * delta; its parser diffs internally and is O(new characters).
+ * `delta` is the view's whole program and `view` its id; each frame with a
+ * `view` is a view of its own. A frame without one is a piece of the single
+ * view an older server streamed, and is appended to it.
  */
 export interface UiFrame {
   type: 'ui'
   delta: string
+  view?: string
+  /**
+   * The page addresses the view's `WebSources` cites, exactly as written,
+   * after the server checked each against the turn's web steps. The browser
+   * lists and opens no other page.
+   */
+  pages?: string[]
 }
 
 /**
@@ -213,6 +233,39 @@ export interface NoticeFrame {
   type: 'notice'
   level: NoticeLevel
   message: string
+}
+
+/** The kind of step a running turn is on; a fixed word, never a symbol or query. */
+export type StatusStep =
+  | 'thinking'
+  | 'writing'
+  | 'waiting'
+  | 'asking'
+  | 'prices'
+  | 'options'
+  | 'account'
+  | 'orders'
+  | 'charts'
+  | 'analysis'
+  | 'symbols'
+  | 'web'
+  | 'connector'
+  | 'memory'
+  | 'building'
+  | 'planning'
+  | 'reading'
+  | 'working'
+
+/**
+ * What the bot is doing now, for the line under the answer. Live only.
+ *
+ * `phrase` is plain words with secrets masked, at most 60 characters, or empty
+ * when the page should use its own words for `step`.
+ */
+export interface StatusFrame {
+  type: 'status'
+  phrase: string
+  step: StatusStep
 }
 
 /**
@@ -310,6 +363,7 @@ export type AgentFrame =
   | EngineRequestFrame
   | EngineRequestResolvedFrame
   | NoticeFrame
+  | StatusFrame
   | UsageFrame
   | CompactionFrame
   | QuickModelFrame

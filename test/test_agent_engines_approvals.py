@@ -475,6 +475,38 @@ class TestGatedCalls:
         assert placed == []
         assert recorded[0]["approved"] is False
 
+    def test_a_declined_order_is_told_to_the_stream_as_declined_once(
+        self, mounted, placed, recorded
+    ):
+        session, client = mounted
+        call = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=False)
+        _result(client, call)
+
+        assert session.take_declined("place_order", ORDER) is True
+        assert session.take_declined("place_order", ORDER) is False
+
+    def test_an_expired_order_is_declined_and_an_allowed_or_refused_one_is_not(
+        self, mounted, placed, recorded, monkeypatch
+    ):
+        monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 1.0)
+        session, client = mounted
+        _result(client, _send(client, "place_order", ORDER))
+        assert session.take_declined("place_order", ORDER) is True
+        session.take_live_frames()
+
+        monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 30.0)
+        allowed = _send(client, "place_order", ORDER)
+        approvals.answer("run-1", _opened(session).request_id, user_id=USER, allow=True)
+        _result(client, allowed)
+        missing = {key: value for key, value in ORDER.items() if key != "quantity"}
+        _result(client, _send(client, "place_order", missing), 10)
+
+        assert session.take_declined("place_order", ORDER) is False
+        assert session.take_declined("place_order", missing) is False
+
     def test_an_unanswered_order_expires_as_denied(self, mounted, placed, recorded, monkeypatch):
         monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 1.0)
         session, client = mounted

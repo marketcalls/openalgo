@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import InitVar, dataclass, field, fields, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, ClassVar
@@ -196,6 +196,10 @@ class ToolStart(Frame):
         id: The tool call id, matching the later :class:`ToolEnd`.
         name: The tool's registered name.
         args: The arguments the model supplied, already JSON-safe.
+        writes: The call changes something the trader owns
+            (:func:`services.agent.write_actions.writes`), so the chat shows
+            it if it fails, with tool steps hidden too. Worked out from
+            ``name`` and ``args`` when not given.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_start"
@@ -203,6 +207,13 @@ class ToolStart(Frame):
     id: str
     name: str
     args: dict[str, Any] = field(default_factory=dict)
+    writes: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.writes is None:
+            from services.agent.write_actions import writes
+
+            object.__setattr__(self, "writes", writes(self.name, self.args))
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +231,29 @@ class ToolEnd(Frame):
         ok: False when the call raised or returned an error.
         result: The tool's return value, already JSON-safe and length-capped.
         duration: Wall-clock seconds the call took, or None when not measured.
+        loaded: The call was made before the model had the tool's schema, so
+            nothing ran and the result is that schema
+            (:func:`~services.agent.engines.bridge_tools.details_answer`). The
+            chat shows it as a neutral step, not a failure; ``ok`` stays False.
+        misnamed: The engine's CLI refused the call, with exactly its own
+            answer for a tool it does not have (an OpenAlgo tool called without
+            its prefix, say), so nothing ran and the result says so. The chat
+            shows it as a neutral step, not a failure; ``ok`` stays False.
+        declined: The trader declined the call's approval, it expired
+            unanswered, or the turn moved on while it waited, so nothing ran.
+            The trader's choice, never a failure: the card already says so.
+        failed: The call did not do what it was asked: it raised, the engine
+            reported an error, or its toolkit marked the result failed, as
+            every refusal and broker rejection of an order is
+            (:func:`services.agent.write_actions.failed`). Worked out from
+            ``ok`` and the result when not given; False for a ``loaded``,
+            ``misnamed`` or ``declined`` call. The chat shows a failed call
+            that writes (:attr:`ToolStart.writes`) with tool steps hidden too.
+        reason: Why a failed call did not go through, in the words its result
+            gives (:func:`services.agent.write_actions.failure_reason`), or None.
+        raw: The result as the tool returned it, before ``result`` was masked
+            and cut to length; ``failed`` and ``reason`` are read from it, so a
+            long result keeps its mark. Not part of the frame.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -229,6 +263,24 @@ class ToolEnd(Frame):
     ok: bool
     result: Any = None
     duration: float | None = None
+    loaded: bool = False
+    misnamed: bool = False
+    declined: bool = False
+    failed: bool | None = None
+    reason: str | None = None
+    raw: InitVar[Any] = None
+
+    def __post_init__(self, raw: Any) -> None:
+        if self.failed is not None:
+            return
+        from services.agent.write_actions import failed, failure_reason
+
+        said = self.result if raw is None else raw
+        nothing_ran = self.loaded or self.misnamed or self.declined
+        did_fail = not nothing_ran and failed(self.ok, said)
+        object.__setattr__(self, "failed", did_fail)
+        if did_fail and self.reason is None:
+            object.__setattr__(self, "reason", failure_reason(said))
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,18 +298,25 @@ class Reasoning(Frame):
 
 @dataclass(frozen=True, slots=True)
 class Ui(Frame):
-    """One chunk of OpenUI Lang markup emitted by the `render_ui` tool.
-
-    The client feeds the **whole accumulated string** to the renderer on every
-    frame, not just this delta; the renderer diffs internally.
+    """One view `render_ui` drew: a whole OpenUI Lang program.
 
     Attributes:
-        delta: The new characters only.
+        delta: The whole program.
+        view: The view's id, unique within its answer. The client keeps each
+            view as its own block and saves the view's picked values under it.
+        pages: The web pages the view's ``WebSources`` cite, each address
+            exactly as the markup writes it, in order and without repeats,
+            after ``render_ui`` checked every one against this turn's web
+            steps. Empty when the view cites none. Security invariant: the
+            browser lists and opens only these addresses, whatever else the
+            markup builds at runtime.
     """
 
     FRAME_TYPE: ClassVar[str] = "ui"
 
     delta: str
+    view: str = ""
+    pages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +355,11 @@ class Viz(Frame):
       once a turn per connector by `services/agent/tools/mcp.py`. Its `spec`
       is `{key, title, state, page}`: `state` is `needs_sign_in` or `expired`,
       and `page` is the connector's page in Agent settings.
+    * `setting_off` is not a chart either: it names a switch of the trader's
+      that keeps what they asked for off, sent by `show_setting`
+      (`services/agent/switches.py`). Its `spec` is
+      `{switch, ability, name, where, path}`, and `path` is the page the
+      switch is on, which the card's button opens. It changes no setting.
 
     Attributes:
         kind: Which renderer draws this. See above.
@@ -454,6 +518,54 @@ class Notice(Frame):
 
     level: str
     message: str
+
+
+@dataclass(frozen=True, slots=True)
+class Status(Frame):
+    """What the bot is doing now, in the trader's words, for the line under the answer.
+
+    Live only: never stored, and a page that misses one shows the next.
+
+    Attributes:
+        phrase: Plain words, at most :data:`STATUS_PHRASE_MAX` characters, with
+            secrets masked. Empty when the bot says nothing more specific than
+            ``step``; the page then shows its own words for the step.
+        step: The kind of step, one of :data:`STATUS_STEPS`. Never carries a
+            symbol, a query or a file, so the sidebar may show it anywhere.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "status"
+
+    phrase: str
+    step: str
+
+
+#: The longest :attr:`Status.phrase`.
+STATUS_PHRASE_MAX = 60
+
+#: Every :attr:`Status.step`.
+STATUS_STEPS: frozenset[str] = frozenset(
+    {
+        "thinking",
+        "writing",
+        "waiting",
+        "asking",
+        "prices",
+        "options",
+        "account",
+        "orders",
+        "charts",
+        "analysis",
+        "symbols",
+        "web",
+        "connector",
+        "memory",
+        "building",
+        "planning",
+        "reading",
+        "working",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -650,6 +762,7 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         EngineRequest.FRAME_TYPE: EngineRequest,
         EngineRequestResolved.FRAME_TYPE: EngineRequestResolved,
         Notice.FRAME_TYPE: Notice,
+        Status.FRAME_TYPE: Status,
         Usage.FRAME_TYPE: Usage,
         Compaction.FRAME_TYPE: Compaction,
         Steered.FRAME_TYPE: Steered,

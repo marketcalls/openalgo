@@ -2,8 +2,8 @@
  * The model and reasoning control for a conversation or a bot.
  *
  * One pill reading the model's name and, for a model that thinks, its
- * reasoning. It opens one menu: "Use {bot}'s model" when a bot is followed, a
- * rail of providers (sign-ins, API keys, this computer), the chosen provider's
+ * reasoning. It opens one menu: "Use {bot}'s model" when a bot is followed,
+ * or "Use the default model" when a bot's own model is picked, a rail of providers (sign-ins, API keys, this computer), the chosen provider's
  * models with four suggested and the rest behind "Show all", the reasoning
  * level, and a way to the model settings.
  *
@@ -519,13 +519,14 @@ interface Selection {
 function selectionOf(
   models: AgentModel[],
   value: number | null,
-  follow: FollowBot | undefined
+  follow: FollowBot | undefined,
+  followsDefault: boolean
 ): Selection {
   const defaultModel = models.find((model) => model.is_default) ?? null
   const fallbackId = follow?.modelId ?? defaultModel?.id ?? null
   const selectedId = value ?? fallbackId
   const selected = models.find((model) => model.id === selectedId) ?? defaultModel
-  if (!follow) {
+  if (!follow && !followsDefault) {
     return {
       selected,
       selectedId,
@@ -539,7 +540,7 @@ function selectionOf(
     selectedId,
     followModel: models.find((model) => model.id === fallbackId) ?? null,
     checked: value === null ? FOLLOW : String(selectedId),
-    botModelId: fallbackId,
+    botModelId: follow ? fallbackId : null,
   }
 }
 
@@ -547,17 +548,25 @@ function triggerTitle(
   refusal: string | null,
   onPlan: boolean,
   follow: FollowBot | undefined,
+  followsDefault: boolean,
   value: number | null
 ): string | undefined {
   if (refusal) return refusal
   if (onPlan)
     return 'The next turn runs on your ChatGPT Plus or Pro plan rather than on API credits.'
-  if (!follow) return undefined
-  return value === null ? `Uses ${follow.botName}'s model` : "This chat's own model"
+  if (follow) return value === null ? `Uses ${follow.botName}'s model` : "This chat's own model"
+  if (followsDefault) {
+    return value === null ? DEFAULT_MODEL_TITLE : "This bot's own model, whatever the default is"
+  }
+  return undefined
 }
+
+const DEFAULT_MODEL_TITLE = 'Follows the default model set in Agent settings'
 
 interface TriggerProps {
   label: string
+  /** Shown after the label: the model is the default the bot follows. */
+  followsDefault: boolean
   onPlan: boolean
   effort: ReasoningEffort
   showEffort: boolean
@@ -570,6 +579,7 @@ interface TriggerProps {
 
 function PickerTrigger({
   label,
+  followsDefault,
   onPlan,
   effort,
   showEffort,
@@ -598,6 +608,7 @@ function PickerTrigger({
         <Mark size={14} />
       </span>
       <span className="max-w-[160px] min-w-0 truncate">{label}</span>
+      {followsDefault ? <span className="ms-1 shrink-0 opacity-80">(default)</span> : null}
       {onPlan ? <span className="ms-1 shrink-0 opacity-80">on plan</span> : null}
       {showEffort ? (
         <span className="ms-1.5 shrink-0 opacity-80">{reasoningLabel(effort)}</span>
@@ -613,14 +624,14 @@ function PickerTrigger({
 }
 
 interface FollowRowProps {
-  botName: string
+  label: string
   followModel: AgentModel | null
   refusal: string | null
   checked: string
   onPick: (next: string) => void
 }
 
-function FollowRow({ botName, followModel, refusal, checked, onPick }: FollowRowProps) {
+function FollowRow({ label, followModel, refusal, checked, onPick }: FollowRowProps) {
   return (
     <DropdownMenuPrimitive.RadioGroup value={checked} onValueChange={onPick}>
       <DropdownMenuPrimitive.RadioItem
@@ -633,7 +644,7 @@ function FollowRow({ botName, followModel, refusal, checked, onPick }: FollowRow
         )}
       >
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="shrink-0 font-medium">Use {botName}&apos;s model</span>
+          <span className="shrink-0 font-medium">{label}</span>
           {followModel ? (
             <span className="truncate text-[12px] leading-4 text-muted-foreground">
               {modelLabel(followModel)}
@@ -706,10 +717,12 @@ export function ModelPicker({
   if (isLoading) return <Placeholder text="Loading models" className={className} />
   if (models.length === 0) return <Placeholder text="No enabled model" className={className} />
 
+  const followsDefault = scope === 'bot' && !follow
   const { selected, selectedId, followModel, checked, botModelId } = selectionOf(
     models,
     value,
-    follow
+    follow,
+    followsDefault
   )
   const selectedLabel = modelLabel(selected) || 'Select a model'
   const selectedOnPlan = isSubscriptionModel(selected?.model_name)
@@ -753,11 +766,12 @@ export function ModelPicker({
     >
       <PickerTrigger
         label={selectedLabel}
+        followsDefault={followsDefault && value === null && selected !== null}
         onPlan={selectedOnPlan}
         effort={effort}
         showEffort={Boolean(onEffortChange) && canReason}
         mark={selected ? providerMark(providerOf(selected, titles)) : Sparkles}
-        title={triggerTitle(selectedRefusal, selectedOnPlan, follow, value)}
+        title={triggerTitle(selectedRefusal, selectedOnPlan, follow, followsDefault, value)}
         disabled={disabled}
         variant={variant}
         className={className}
@@ -769,9 +783,9 @@ export function ModelPicker({
         aria-label="Choose model"
         className="flex max-h-[min(600px,var(--radix-dropdown-menu-content-available-height))] w-[380px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border-foreground/[0.08] p-0 shadow-lg"
       >
-        {follow ? (
+        {follow || followsDefault ? (
           <FollowRow
-            botName={follow.botName}
+            label={follow ? `Use ${follow.botName}'s model` : 'Use the default model'}
             followModel={followModel}
             refusal={pinRefusal(followModel, pin, titles)}
             checked={checked}

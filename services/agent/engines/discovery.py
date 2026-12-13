@@ -103,6 +103,7 @@ from services.agent.engines.spec import (
 )
 from services.agent.engines.status import SignInStatus, check_sign_in
 from utils import real_threading
+from utils.install_kind import in_docker
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -830,10 +831,6 @@ def probe_engine(
         update_in_place=in_place,
         models=models,
     )
-
-
-def in_docker() -> bool:
-    return os.path.exists("/.dockerenv")
 
 
 DOCKER_REASON = (

@@ -8,12 +8,7 @@ from services.agent.tools import TOOLKITS, NotForEngines, ToolkitSpec, engine_ke
 
 #: The toolkits engines are not offered today, with the reason each spec gives.
 #: A change here changes what Claude Code and Codex can do in OpenAlgo.
-NOT_FOR_ENGINES = {
-    "chart": (
-        "Engine turns run only in the chat (engines/chat.py refuses another surface), "
-        "and these tools read and draw on the chart panel's own chart."
-    ),
-}
+NOT_FOR_ENGINES: dict[str, str] = {}
 
 
 def test_every_toolkit_says_whether_engines_get_it() -> None:

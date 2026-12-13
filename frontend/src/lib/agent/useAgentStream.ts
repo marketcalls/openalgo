@@ -56,6 +56,8 @@ import {
   withPendingEnded,
   withResolution,
 } from './engineRequests'
+import { failureOf } from './failedActions'
+import { putTurnStatus } from './liveStatus'
 import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import type { AgentReport } from './reports'
@@ -69,7 +71,14 @@ import {
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
-import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
+import {
+  type AgentVizItem,
+  OPENUI_VIZ,
+  openUiMarkup,
+  openUiSpec,
+  openUiView,
+  vizItemFromFrame,
+} from './viz'
 
 /** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
 const FRAME_MS = 16
@@ -174,10 +183,14 @@ export interface AgentMessage {
   report: AgentReport | null
   /** Who wrote a user message the trader did not type; null for the trader's own. */
   origin: MessageOrigin | null
+  /** A user message the running answer took in while it worked. */
+  sentMidTurn: boolean
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
   sessionId: string | null
+  /** When it was written, in epoch milliseconds; null when a stored row did not say. */
+  at: number | null
 }
 
 let messageSeq = 0
@@ -218,9 +231,11 @@ export function createAgentMessage(
     questions: [],
     report: null,
     origin: null,
+    sentMidTurn: false,
     streaming: false,
     runId: null,
     sessionId: null,
+    at: Date.now(),
     ...overrides,
   }
 }
@@ -323,8 +338,12 @@ function onSteeredFrame(
 ): void {
   const answered = answerSoFar(draft, frame)
   const stored = storedId(frame.message_id)
-  const question = createAgentMessage('user', frame.content, stored ? { id: stored } : {})
+  const question = createAgentMessage('user', frame.content, {
+    ...(stored ? { id: stored } : {}),
+    sentMidTurn: true,
+  })
   const split = answered ? [answered, question] : [question]
+  draft.at = Date.now()
   draft.content = ''
   draft.reasoning = ''
   draft.viz = []
@@ -557,11 +576,19 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'ui': {
-          // Deltas accumulate into the trailing OpenUI block, and anything
-          // else on the list closes it: a chart drawn between two render_ui
-          // calls means two blocks, not one with a chart wedged inside it.
           const open = draft.viz[draft.viz.length - 1]
-          if (open && open.kind === OPENUI_VIZ) {
+          if (frame.view) {
+            draft.viz = [
+              ...draft.viz,
+              {
+                kind: OPENUI_VIZ,
+                spec: openUiSpec(frame.delta, frame.view, undefined, frame.pages),
+                title: '',
+                source: '',
+                at: draft.content.length,
+              },
+            ]
+          } else if (open && open.kind === OPENUI_VIZ && !openUiView(open.spec)) {
             open.spec = openUiSpec(openUiMarkup(open.spec) + frame.delta)
           } else {
             draft.viz = [
@@ -587,7 +614,16 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'tool_start':
-          draft.tools = [...draft.tools, { id: frame.id, name: frame.name, args: frame.args ?? {} }]
+          draft.tools = [
+            ...draft.tools,
+            {
+              id: frame.id,
+              name: frame.name,
+              args: frame.args ?? {},
+              at: draft.content.length,
+              ...(frame.writes === true ? { writes: true } : {}),
+            },
+          ]
           scheduleFlush()
           break
         case 'tool_end': {
@@ -598,6 +634,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             started.ok = frame.ok
             started.result = frame.result
             started.duration = frame.duration
+            if (frame.loaded) started.loaded = true
+            if (frame.misnamed) started.misnamed = true
+            if (frame.declined) started.declined = true
+            Object.assign(started, failureOf(frame))
           } else {
             draft.tools = [
               ...draft.tools,
@@ -607,6 +647,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                 ok: frame.ok,
                 result: frame.result,
                 duration: frame.duration,
+                ...(frame.loaded ? { loaded: true } : {}),
+                ...(frame.misnamed ? { misnamed: true } : {}),
+                ...(frame.declined ? { declined: true } : {}),
+                ...failureOf(frame),
               },
             ]
           }
@@ -656,6 +700,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         case 'notice':
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
+          break
+        case 'status':
+          // Kept off the message list, so a frame re-renders only the line that shows it.
+          putTurnStatus(draft.id, { phrase: frame.phrase, step: frame.step })
           break
         case 'compaction':
           onCompactionFrame(frame, draft, setMessages)
@@ -763,6 +811,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
+        putTurnStatus(draft.id, null)
         draft.engineRequests = withPendingEnded(draft.engineRequests)
         // A run discarded for another conversation no longer owns the refs:
         // the run that conversation started may already be using them.

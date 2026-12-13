@@ -52,6 +52,7 @@ from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.agent_backtests import agent_backtests_bp  # The agent's backtest files
 from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
+from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
 from blueprints.analyzer import analyzer_bp  # Import the analyzer blueprint
@@ -117,6 +118,7 @@ from blueprints.system_permissions import (
 from blueprints.telegram import telegram_bp  # Import the telegram blueprint
 from blueprints.traffic import traffic_bp  # Import the traffic blueprint
 from blueprints.tv_json import tv_json_bp
+from blueprints.updates import updates_bp  # A newer OpenAlgo release, for the header
 from blueprints.vol_surface import vol_surface_bp  # Import the vol surface blueprint
 from blueprints.watchlist import (  # The charting watchlist, and its read for devices
     watchlist_bp,
@@ -360,6 +362,7 @@ def create_app():
     app.register_blueprint(watchlist_device_bp)  # Devices read the watchlists (read:charts)
     app.register_blueprint(alerts_bp)  # Register chart alert log blueprint
     app.register_blueprint(alert_channels_bp)  # Register alert channels (/alerts page)
+    app.register_blueprint(updates_bp)  # A newer OpenAlgo release, for the header
     app.register_blueprint(oitracker_bp)  # Register OI tracker blueprint
     app.register_blueprint(gamma_density_bp)  # Register Gamma Density blueprint
     app.register_blueprint(straddle_bp)  # Register straddle chart blueprint
@@ -374,6 +377,7 @@ def create_app():
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
     app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
+    app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
     app.register_blueprint(agent_backtests_bp)  # The agent's backtest files
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
     app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
@@ -999,6 +1003,8 @@ def setup_environment(app):
 
             try:
                 from blueprints.agent import (
+                    background_engine,
+                    queue_channel_message,
                     start_channel_resume,
                     start_channel_turn,
                     start_unattended_turn,
@@ -1006,8 +1012,10 @@ def setup_environment(app):
                 from services.agent import chat_bridge
                 from services.agent import clock as agent_clock
 
-                agent_clock.start(app, start_unattended_turn)
-                chat_bridge.connect(app, start_channel_turn, start_channel_resume)
+                agent_clock.start(app, start_unattended_turn, background_engine)
+                chat_bridge.connect(
+                    app, start_channel_turn, start_channel_resume, queue_channel_message
+                )
             except Exception:
                 logger.exception("Could not start the agent clock")
 
@@ -1090,6 +1098,13 @@ def setup_environment(app):
                         logger.error(f"Failed to initialize Telegram bot: {message}")
             except Exception as e:
                 logger.error(f"Error auto-starting Telegram bot: {e}")
+
+            try:
+                from services.update_check import checker as update_checker
+
+                update_checker.start()
+            except Exception:
+                logger.exception("Could not start the update check")
 
     threading.Thread(target=_init_databases_and_schedulers, daemon=True).start()
 

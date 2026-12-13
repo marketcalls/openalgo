@@ -53,9 +53,11 @@ const KIND_LABELS: Record<InboxItem['kind'], string> = {
   failed: 'Could not run',
   engine: 'Engine off',
   offer: 'Skills',
+  channel: 'Alerts stopped',
 }
 
 const ENGINES_PAGE = sectionPath('engines')
+const WHATSAPP_PAGE = '/whatsapp'
 
 /** Longest note the trader may add to a decision. */
 const NOTE_CHARS = 500
@@ -67,6 +69,7 @@ const ARM_DELAY_MS = 500
 function pageLink(item: InboxItem): { to: string; text: string } | null {
   const { link } = item
   if (link === ENGINES_PAGE) return { to: link, text: 'Open the engine settings' }
+  if (link === WHATSAPP_PAGE) return { to: link, text: 'Open the WhatsApp page' }
   if (isConnectorPage(link)) return { to: link, text: "Open the connector's page" }
   if (item.kind === 'failed' && item.origin === 'routine' && item.routine_id !== null) {
     return {
@@ -207,8 +210,6 @@ interface InboxPanelProps {
 /** The list, or the item the trader opened from it. */
 export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPanelProps) {
   const [openId, setOpenId] = useState<number | null>(null)
-  /** The item opened because the one before it was answered, whose answers wait to be armed. */
-  const [followed, setFollowed] = useState<number | null>(null)
   /** The row focus goes back to when the list shows again. */
   const [returnTo, setReturnTo] = useState<number | null>(null)
   const [said, setSaid] = useState('')
@@ -218,13 +219,11 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
 
   const openItem = (id: number) => {
     setReturnTo(null)
-    setFollowed(null)
     setOpenId(id)
   }
   const moveOn = (item: InboxItem, done: string) => {
     const next = nextAfter(rows, item.id)
     setOpenId(next?.id ?? null)
-    setFollowed(next?.id ?? null)
     setSaid(
       next
         ? `${done} Next: ${next.subject}, from ${senderOf(next, bots)}.`
@@ -269,7 +268,6 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
           sender={senderOf(opened, bots)}
           busy={busy}
           sending={inbox.sending === opened.id}
-          arming={followed === opened.id}
           onBack={() => {
             setReturnTo(opened.id)
             setOpenId(null)
@@ -315,7 +313,7 @@ function KindLabel({ kind }: { kind: InboxItem['kind'] }) {
     <span
       className={cn(
         'shrink-0 rounded px-1 text-[10px] font-medium',
-        kind === 'failed' || kind === 'engine'
+        kind === 'failed' || kind === 'engine' || kind === 'channel'
           ? 'bg-destructive/10 text-destructive'
           : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
       )}
@@ -364,9 +362,9 @@ function InboxRow({
   )
 }
 
-/** False for `ARM_DELAY_MS` after mount when `waits`, then true; true from the start otherwise. */
-function useArmed(waits: boolean): boolean {
-  const [armed, setArmed] = useState(!waits)
+/** False for `ARM_DELAY_MS` after mount, then true: the second click of a double-click that opened an item answers nothing. */
+function useArmed(): boolean {
+  const [armed, setArmed] = useState(false)
   useEffect(() => {
     if (armed) return
     const timer = setTimeout(() => setArmed(true), ARM_DELAY_MS)
@@ -381,8 +379,6 @@ interface InboxReadingProps {
   sender: string
   busy?: boolean
   sending: boolean
-  /** It opened because the item before it was answered, so its answers arm after a pause. */
-  arming: boolean
   onBack: () => void
   onAnswer: (answer: InboxAnswer) => Promise<void>
   onDismiss: () => Promise<void>
@@ -396,7 +392,6 @@ function InboxReading({
   sender,
   busy,
   sending,
-  arming,
   onBack,
   onAnswer,
   onDismiss,
@@ -405,7 +400,7 @@ function InboxReading({
 }: InboxReadingProps) {
   const page = pageLink(item)
   const chat = item.conversation_id
-  const armed = useArmed(arming)
+  const armed = useArmed()
   const locked = sending || !armed
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {

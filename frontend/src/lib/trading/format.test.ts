@@ -3,12 +3,16 @@ import Plotly from '@/lib/plotly-2d'
 import {
   compactIndian,
   fmtPrice,
+  fmtShownPrice,
   formatDate,
   formatDateTimeIst,
   formatIndian,
   formatPercent,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
+  quoteTick,
+  shownDecimals,
 } from './format'
 
 describe('formatIndian', () => {
@@ -38,6 +42,56 @@ describe('fmtPrice', () => {
   })
 })
 
+describe('fmtShownPrice', () => {
+  it.each([
+    ['NSE', 3071.2, '3,071.20'],
+    ['NSE', 2921.75, '2,921.75'],
+    ['NSE', 0.85, '0.85'],
+    ['BSE', 1234567.5, '12,34,567.50'],
+    ['NSE_INDEX', 24191, '24,191.00'],
+    ['BSE_INDEX', 80123.45, '80,123.45'],
+    ['NFO', 0.05, '0.05'],
+    ['NFO', 245.35, '245.35'],
+    ['MCX', 6123, '6,123.00'],
+    ['MCX', 76543, '76,543.00'],
+  ])('writes a %s price of %s as the cards always did: %s', (exchange, price, shown) => {
+    expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(shown)
+    expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(fmtPrice(price, undefined, price))
+  })
+
+  it.each([
+    ['CDS', 84.1225, '84.1225'],
+    ['CDS', 0.1475, '0.1475'],
+    ['BCD', 0.0025, '0.0025'],
+    ['CRYPTO', 9876543.5, '98,76,543.50'],
+    ['CRYPTO', 0.1475, '0.1475'],
+    ['CRYPTO', 0.00001234, '0.00001234'],
+    ['CRYPTO', 0, '0.00'],
+  ])('keeps the figures of a %s price of %s: %s', (exchange, price, shown) => {
+    expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(shown)
+  })
+
+  it("takes an instrument's own tick over its exchange's, never cutting below two decimals", () => {
+    expect(shownDecimals(0.0025, 0.1475)).toBe(4)
+    expect(shownDecimals(1, 6123)).toBe(2)
+    expect(shownDecimals(0.00000001, 0.5)).toBe(8)
+    expect(shownDecimals(undefined, -0.000123)).toBe(7)
+  })
+
+  it('gives a crypto price of one or more the decimals it is written with, at least two', () => {
+    expect(fmtShownPrice(2.1234, undefined, 2.1234)).toBe('2.1234')
+    expect(fmtShownPrice(2.1235, quoteTick('CRYPTO'), 2.1234)).toBe('2.1235')
+    expect(fmtShownPrice(98765.4321, undefined, 98765.4321)).toBe('98,765.4321')
+    expect(fmtShownPrice(61234, undefined, 61234)).toBe('61,234.00')
+    expect(shownDecimals(undefined, 1.23456789123)).toBe(8)
+  })
+
+  it('writes every price of one instrument with the decimals of its reference', () => {
+    expect(fmtShownPrice(0.00002, undefined, 0.00001234)).toBe('0.00002000')
+    expect(fmtShownPrice(2, undefined, 0.00001234)).toBe('2.00000000')
+  })
+})
+
 describe('formatStrike', () => {
   it('writes a whole strike without decimals and a fractional one with its own', () => {
     expect(formatStrike(25750)).toBe('25,750')
@@ -56,6 +110,19 @@ describe('formatPercent', () => {
 
   it('writes nothing for a missing value rather than a bare percent sign', () => {
     expect(formatPercent(null, 2)).toBe('')
+  })
+})
+
+describe('formatRatio', () => {
+  it('writes a ratio to two decimals, and a ratio of zero as zero', () => {
+    expect(formatRatio(0.53)).toBe('0.53')
+    expect(formatRatio(1.1)).toBe('1.10')
+    expect(formatRatio(0)).toBe('0.00')
+  })
+
+  it('writes a dash for a ratio with nothing to divide by', () => {
+    expect(formatRatio(null)).toBe('-')
+    expect(formatRatio(undefined)).toBe('-')
   })
 })
 

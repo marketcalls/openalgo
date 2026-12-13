@@ -2,6 +2,47 @@ import type { ToolCall } from '@/api/agent'
 
 type StepTool = Pick<ToolCall, 'name' | 'args'>
 
+/** What a call made before the model had the tool's schema shows as. */
+export const LOADED_STEP_LABEL = "Loaded the tool's details"
+
+/**
+ * Whether a finished call only loaded the tool's schema: nothing ran, the model
+ * now has the details and calls it again. Neutral, never a failure.
+ *
+ * @param tool - The call's outcome fields.
+ */
+export function isLoadedStep(tool: Pick<ToolCall, 'ok' | 'loaded'>): boolean {
+  return tool.ok === false && tool.loaded === true
+}
+
+/** What a call the engine had no tool by that name for shows as. */
+export const MISNAMED_STEP_LABEL = "Looked up the tool's name"
+
+/**
+ * Whether a finished call named a tool the engine does not have, and the
+ * engine refused it with exactly its own answer: nothing ran, and the model
+ * calls the tool again by its full name. Neutral, never a failure.
+ *
+ * @param tool - The call's outcome fields.
+ */
+export function isMisnamedStep(tool: Pick<ToolCall, 'ok' | 'misnamed'>): boolean {
+  return tool.ok === false && tool.misnamed === true
+}
+
+/** What a step whose approval the trader declined, or that expired, says for its status. */
+export const DECLINED_STEP_STATUS = 'Not approved'
+
+/**
+ * Whether a finished call ran nothing because the trader declined it, it
+ * expired, or the turn moved on while it waited. The trader's choice, never a
+ * failure: the card says what happened.
+ *
+ * @param tool - The call's outcome fields.
+ */
+export function isDeclinedStep(tool: Pick<ToolCall, 'ok' | 'declined'>): boolean {
+  return tool.ok === false && tool.declined === true
+}
+
 /** Tools whose own names read badly, by the name each engine gives them. */
 const STEP_WORDS: Record<string, string> = {
   web_search: 'Search the web',

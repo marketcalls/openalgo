@@ -4,7 +4,9 @@ Each step runs twice; the second run changes nothing, and a channel a trader
 later removes from a routine stays removed.
 """
 
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -86,6 +88,11 @@ def got(session: Session, model: Any, key: Any) -> Any:
     found = session.get(model, key)
     assert found is not None
     return found
+
+
+def dumped(path: Path) -> list[str]:
+    with closing(sqlite3.connect(path)) as connection:
+        return list(connection.iterdump())
 
 
 def migrate(engine):
@@ -188,6 +195,27 @@ def test_a_second_run_changes_nothing_and_a_removed_channel_stays_removed(engine
     )
     with Session(engine) as session:
         assert got(session, agent_db.AgRoutine, made).options["send_to"] == []
+
+
+def test_a_second_run_of_the_script_says_nothing_to_do_and_changes_nothing(
+    engine, tmp_path, monkeypatch, capsys
+):
+    with Session(engine) as session:
+        channel(session, "telegram", ["bot_reports"])
+        run_chat(session, routine(session))
+        session.commit()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'needs_you.db').as_posix()}")
+    monkeypatch.setattr(sys, "argv", ["migrate_agent_needs_you.py"])
+    assert migration.main() == 0
+    assert "[OK] Applied" in capsys.readouterr().out
+    before = dumped(tmp_path / "needs_you.db")
+
+    assert migration.main() == 0
+
+    second = capsys.readouterr().out
+    assert "Nothing to do" in second
+    assert "[OK] Applied" not in second
+    assert dumped(tmp_path / "needs_you.db") == before
 
 
 def test_a_database_without_the_new_columns_is_told_to_run_migrate_agent_first(tmp_path):

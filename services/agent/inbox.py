@@ -3,7 +3,8 @@
 Each item is a row of ``ag_inbox``: an approval (an order, a connector call, or
 a confirmation of a routine's code, a save or a routine's resume), a bot's
 question, a sign-in a run waits on, a routine or check-back that could not run
-(one item per failure streak), or an engine a failed re-test switched off. A
+(one item per failure streak), an engine a failed re-test switched off, or an
+alert channel that stopped (WhatsApp logged OpenAlgo out). A
 routine's results are never items: they report into the bot's chat
 (:mod:`services.agent.reports`).
 
@@ -53,7 +54,9 @@ logger = get_logger(__name__)
 PREVIEW_CHARS = 600
 SUBJECT_CHARS = 200
 ENGINE_ORIGIN = "engine"
+CHANNEL_ORIGIN = "channel"
 CHAT_ORIGIN = "chat"
+ROUTINE_ORIGIN = "routine"
 #: Who an engine's item is from: no bot, but the engines' safety test.
 ENGINE_SENDER = "Engine safety test"
 
@@ -125,10 +128,19 @@ def _open(
     skip: Iterable[str] = (),
     ping: bool = True,
 ) -> int | None:
-    """Store an item, tell the page, and ping the phone when nobody is in the turn."""
+    """Store an item, tell the page, and ping the phone when nobody is in the turn.
+
+    An item a deleted routine's run leaves is stored already settled, and pings
+    nobody: nothing that run asks for can be approved. One the trader's own
+    turn opens in that run's chat afterwards is theirs, and opens as usual.
+    """
     try:
         if conversation_id is not None:
             bot_id = _bot_of(conversation_id, user_id)
+        if item.origin == ROUTINE_ORIGIN and agent_db.run_chat_routine_gone(conversation_id):
+            agent_db.open_inbox_item(user_id, bot_id, conversation_id, item, settled=REMOVED)
+            events.inbox_changed()
+            return None
         item_id = agent_db.open_inbox_item(user_id, bot_id, conversation_id, item)
     except Exception:
         logger.exception("Could not open an inbox item")
@@ -538,6 +550,63 @@ def engine_passed(engine_kind: str) -> None:
     """Settle the item of an engine whose safety test passed."""
     if agent_db.settle_inbox_items(
         "resolved", ENGINE_PASSED, kinds=("engine",), request_id=f"engine:{engine_kind}"
+    ):
+        events.inbox_changed()
+
+
+def channel_stopped(
+    user_id: str,
+    channel: str,
+    subject: str,
+    text: str,
+    link: str,
+    *,
+    since: datetime | None = None,
+) -> bool | None:
+    """Open the item of an alert channel that stopped, unless one is open. Never raises.
+
+    It pings no channel as a needs-you item: the caller sends its own alert,
+    which reaches every channel that is on, whatever its groups. An item
+    opened before ``since``, when the channel was last set up, is of an
+    earlier stop and does not count.
+
+    Returns:
+        True when it opened, False when one was already open, None when it
+        could not be read or stored.
+    """
+    try:
+        item_id, opened = agent_db.open_inbox_item_once(
+            user_id,
+            agent_db.NewInboxItem(
+                kind="channel",
+                origin=CHANNEL_ORIGIN,
+                subject=_one_line(subject, SUBJECT_CHARS),
+                text=_one_line(text, PREVIEW_CHARS),
+                link=link,
+                card={"fix": link, "channel": channel},
+                request_id=f"channel:{channel}",
+            ),
+            since=since,
+        )
+    except Exception:
+        logger.exception("Could not open the inbox item of the %s channel", channel)
+        return None
+    if item_id is None:
+        return None
+    if opened:
+        events.inbox_changed()
+    return opened
+
+
+def channel_back(channel: str, outcome: str, *, before: datetime | None = None) -> None:
+    """Settle the item of an alert channel that works again; with ``before``, only one
+    opened before then."""
+    if agent_db.settle_inbox_items(
+        "resolved",
+        outcome,
+        kinds=("channel",),
+        request_id=f"channel:{channel}",
+        created_before=before,
     ):
         events.inbox_changed()
 

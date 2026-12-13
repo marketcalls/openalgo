@@ -24,14 +24,19 @@ from typing import Any
 import pytest
 from agent_engines_harness import (
     PICTURE,
+    asking_session,
     bound_marker_walk,
     calls,
+    decline_when_asked,
     drawing_toolkit,
     isolate,
+    refusing_toolkit,
     scratch_agent_db,
     set_knobs,
+    statuses_of,
     wait_until,
 )
+from test_agent_engines_approvals import placed, switches  # noqa: F401
 
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, codex_stream, confinement, discovery, procs
@@ -69,6 +74,7 @@ class StubBridge:
     def __init__(self, name: str = "oa_1234abcd") -> None:
         self.name = name
         self.tool_names = ("get_quote",)
+        self.web: list[str] = []
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -91,11 +97,17 @@ class StubBridge:
     def take_frames(self, tool: str, arguments: object) -> list[Any]:
         return []
 
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        return False
+
     def attach(self, run_id: str, engine_kind: str) -> None:
         pass
 
     def take_live_frames(self) -> list[Any]:
         return []
+
+    def note_web(self, urls: Any) -> None:
+        self.web.extend(urls)
 
     def close(self, source: str = "turn_end") -> None:
         pass
@@ -741,6 +753,28 @@ class TestConfigCheck:
         assert process_gone(run.pid)
 
 
+class TestLiveStatus:
+    """What Codex's own frames put on the live line under the answer."""
+
+    def test_its_reasoning_summary_is_the_phrase(self, engines):
+        set_knobs(engines.home, "codex", turn="reasoning")
+
+        frames, _ = play(request())
+
+        assert ("Thinking it through", "thinking") in statuses_of(frames)
+
+    def test_a_bridge_call_is_said_from_its_arguments(self, engines, mounted):
+        set_knobs(
+            engines.home, "codex", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+        )
+
+        frames, _ = play(request(bridge=mounted))
+
+        said = statuses_of(frames)
+        assert said[0] == ("Checking the INFY price", "prices")
+        assert all("get_quote" not in phrase for phrase, _step in said)
+
+
 class TestBridge:
     def test_a_bridge_call_is_tool_start_then_tool_end(self, engines, mounted):
         set_knobs(
@@ -900,6 +934,27 @@ class TestWebSearch:
         }
         assert frames[-1]["reason"] == "stop"
         assert run._guard is not None and run._guard.closed
+        assert mounted._pages.has("https://www.nseindia.com/market-data/52-week-high-equity-market")
+        assert len(mounted._pages) == 1, "a search result with a domain and no URL is not a page"
+
+    def test_a_view_may_cite_the_page_codex_opened_and_not_one_it_only_searched(
+        self, engines, mounted
+    ):
+        from agno.exceptions import RetryAgentRun
+
+        from services.agent.tools.openui import check_markup
+
+        set_knobs(engines.home, "codex", turn="web-searched")
+        play(request(bridge=mounted, web=True))
+
+        def cites(url: str) -> str:
+            return f'root = Col([s])\ns = WebSources([{{url: "{url}", title: "NSE"}}])'
+
+        opened = "https://www.nseindia.com/market-data/52-week-high-equity-market"
+        assert check_markup(cites(opened), mounted._pages).entry is not None
+        with pytest.raises(RetryAgentRun) as caught:
+            check_markup(cites("https://www.nseindia.com/"), mounted._pages)
+        assert "Open the page, then cite the address you opened" in str(caught.value)
 
     def test_codex_runs_behind_the_guard_with_live_search(self, engines, mounted):
         set_knobs(engines.home, "codex", turn="happy")
@@ -1043,3 +1098,64 @@ def test_every_feature_codex_lists_as_a_tool_is_forced_off():
     assert {"shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks"} <= set(
         FEATURES_OFF
     )
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """The ``viz`` toolkit swapped for one whose ``refuse_stub`` returns the real
+    broker rejection of an order; request it before ``mounted``."""
+    pytest.importorskip("agno")
+    from test_agent_failed_actions import broker_rejection
+
+    from services.agent.tools import TOOLKITS
+
+    said = broker_rejection(monkeypatch)
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", refusing_toolkit(said))
+    return said
+
+
+def test_a_refused_call_keeps_the_servers_mark_through_the_cli_and_the_bridge(
+    engines, refusing, mounted
+):
+    from test_agent_failed_actions import BROKER_SAID
+
+    set_knobs(
+        engines.home, "codex", turn="bridge-call", tool="refuse_stub", args={"symbol": "SBIN"}
+    )
+
+    frames, _ = play(request(bridge=mounted))
+
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "refuse_stub" and end["ok"] is True
+    assert end["failed"] is True and BROKER_SAID.rstrip(".") in end["reason"]
+
+
+@pytest.fixture
+def asking(engines, switches, placed):  # noqa: F811
+    """A bridge session whose orders wait for the trader, the order toolkit stubbed."""
+    from services.agent.engines import approvals, bridge_host
+
+    approvals.reset_state()
+    bridge_host.stop()
+    session = asking_session()
+    yield session
+    session.close()
+    bridge_host.stop()
+    approvals.reset_state()
+
+
+def test_a_declined_order_is_the_traders_choice_not_a_failure(engines, asking, placed):  # noqa: F811
+    from test_agent_engines_approvals import ORDER
+
+    set_knobs(engines.home, "codex", turn="bridge-call", tool="place_order", args=ORDER)
+    trader = decline_when_asked()
+
+    frames, _ = play(request(bridge=asking))
+    trader.join(30)
+
+    resolved = [frame for frame in frames if frame["type"] == "engine_request_resolved"]
+    assert [(frame["decision"], frame["source"]) for frame in resolved] == [("deny", "user")]
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "place_order" and end["ok"] is False and placed == []
+    assert end["declined"] is True and end["failed"] is False and end["reason"] is None
