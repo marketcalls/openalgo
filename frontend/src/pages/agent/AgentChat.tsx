@@ -76,7 +76,6 @@ import {
   getSettings,
   getVoiceConfig,
   listBots,
-  type QueuedMessage,
   type ReasoningEffort,
   recordVoiceTranscript,
   setConversationModel,
@@ -110,6 +109,7 @@ import { prefillComposer } from '@/lib/agent/composer'
 import { useComposerCommands } from '@/lib/agent/composerCommands'
 import { contextReading, showsContext } from '@/lib/agent/context'
 import { conversationPin, holdsTurns } from '@/lib/agent/engines'
+import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
 import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
@@ -119,7 +119,7 @@ import { useReportChannels } from '@/lib/agent/routines'
 import { offersSetup } from '@/lib/agent/setup'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useChatQueue } from '@/lib/agent/useChatQueue'
+import { useAnswerAfterTurn, useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -620,53 +620,38 @@ export default function AgentChat() {
     [showConversation]
   )
   useAnsweredElsewhere({ conversationId, messages, running, reopen: reopenChat })
-  const waiting = useChatQueue({
-    conversationId,
-    running,
-    messages,
-    reopen: reopenChat,
-    send,
-    stop,
-    steers: threadEngine !== null,
-  })
-  const { queue: queueNext, remove: removeQueued } = waiting
   const checkBacks = useCheckBacks(conversationId)
   const watches = useWatches(conversationId)
   const reportChannels = useReportChannels()
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: reopenChat,
+    tradingEnabled,
+    effort,
+    followUpDefault: settings.data?.data.follow_up_default,
+  })
+  const { queue: waiting, onFollowUp } = followUps
 
-  const handleQueue = useCallback(
-    (text: string, turn: Omit<ComposerTurn, 'attachments'>) => {
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
       lastWebSearch.current = turn.webSearch
-      queueNext(text, {
-        ...(turn.webSearch ? {} : { web_search: false as const }),
-        trading_enabled: tradingEnabled,
-        reasoning_effort: effort === 'off' ? null : effort,
-      })
+      onFollowUp?.(text, turn, choice)
     },
-    [effort, queueNext, tradingEnabled]
+    [onFollowUp]
   )
 
   const answerable = !running || conversationId !== null
   const mascotState = running ? 'working' : 'idle'
   const headerBeat = useTurnBeat(running, botId == null ? 'builtin' : String(botId), error != null)
-  const handleAnswer = useCallback(
-    (text: string) => {
-      const turn = { webSearch: lastWebSearch.current }
-      if (running) handleQueue(text, turn)
-      else handleSend(text, { ...turn, attachments: [] })
-    },
-    [handleQueue, handleSend, running]
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
   )
-
-  const handleEditQueued = useCallback(
-    (item: QueuedMessage) => {
-      removeQueued(item)
-      prefillComposer(item.content)
-    },
-    [removeQueued]
-  )
+  const handleAnswer = useAnswerAfterTurn(running, sendAnswer)
 
   const handleSelectConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {
@@ -1117,11 +1102,14 @@ export default function AgentChat() {
               <QueuedMessages
                 items={waiting.items}
                 running={running}
-                steers={threadEngine !== null}
+                canSteer={followUps.steers}
+                waitsOnCard={followUps.waitsOnCard}
+                botName={botName}
                 error={waiting.error}
-                onRemove={removeQueued}
-                onEdit={handleEditQueued}
-                onSendNow={waiting.sendNow}
+                onRemove={waiting.remove}
+                onEdit={followUps.onEdit}
+                onSteer={waiting.steer}
+                onRestart={waiting.restart}
               />
               {describing ? (
                 <div className="flex items-center gap-2 self-start rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
@@ -1139,8 +1127,11 @@ export default function AgentChat() {
               <Composer
                 onSend={handleSend}
                 onStop={handleStop}
-                onQueue={conversationId === null ? undefined : handleQueue}
-                steers={threadEngine !== null}
+                onFollowUp={onFollowUp ? handleFollowUp : undefined}
+                steers={followUps.steers}
+                followUpDefault={followUps.followUpDefault}
+                botName={botName}
+                botColor={botColor}
                 onCommand={commands.handleCommand}
                 running={running}
                 disabled={compacting}
