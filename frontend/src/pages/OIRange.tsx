@@ -24,12 +24,15 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
+import { putCallRatio } from '@/lib/putCallRatio'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
   formatDateTimeIst,
   formatIndian,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
 } from '@/lib/trading/format'
@@ -313,7 +316,7 @@ export default function OIRange() {
       ce += c.ce_oi || 0
       pe += c.pe_oi || 0
     }
-    return { totalCe: ce, totalPe: pe, pcr: ce > 0 ? pe / ce : 0 }
+    return { totalCe: ce, totalPe: pe, pcr: putCallRatio(pe, ce) }
   }, [visibleChain])
 
   // Theme colors for Plotly
@@ -341,14 +344,17 @@ export default function OIRange() {
   const plotData = useMemo(() => {
     if (visibleChain.length === 0) return { data: [], layout: {} }
 
-    const lotSize = oiData?.lot_size || 1
     const atmStrike = oiData?.atm_strike
     const chain = visibleChain
 
     const xIndices = chain.map((_, i) => i)
     const tickLabels = chain.map((item) => formatStrike(item.strike))
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
+    const ceOILots = chain.map((item) =>
+      openInterestInLots(item.ce_oi, oiData?.lot_size, oiData?.oi_unit)
+    )
+    const peOILots = chain.map((item) =>
+      openInterestInLots(item.pe_oi, oiData?.lot_size, oiData?.oi_unit)
+    )
 
     const tickStep = Math.max(1, Math.floor(chain.length / 15))
     const tickVals = xIndices.filter((_, i) => i % tickStep === 0)
@@ -718,7 +724,7 @@ export default function OIRange() {
             Strikes in range: {visibleChain.length}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (range): {rangeStats.pcr.toFixed(2)}
+            PCR (range): {formatRatio(rangeStats.pcr)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             Total CE OI: {compactIndian(rangeStats.totalCe)}

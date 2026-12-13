@@ -56,11 +56,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from services.agent import viz_sink
+from services.agent import prompts, routine_trading, viz_sink, web_sources
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
 from services.agent.engines import approvals
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
+    ALWAYS_LOAD_META,
     TOOL_FAILED,
     BridgeTools,
     ExtraTool,
@@ -68,7 +69,7 @@ from services.agent.engines.bridge_tools import (
     ask_for,
     engine_tools,
 )
-from services.agent.frames import Frame
+from services.agent.frames import Frame, Question
 from services.agent.tools import ToolContext
 from utils import real_threading, runtime
 from utils.db_sessions import remove_all_scoped_sessions
@@ -128,6 +129,10 @@ ONE_AT_A_TIME_TEXT = {
     RequestKind.CONFIRMATION: "Wait for the trader to answer the request already waiting.",
 }
 NO_TRADER_TEXT = "OpenAlgo cannot ask the trader here, so {name} was not run."
+ASKED_TEXT = (
+    "You asked the trader, so {name} was not run: this turn ends with your questions. "
+    "End your turn now; their answer arrives as their next message."
+)
 TRADING_OFF_TEXT = (
     "Trading was switched off in OpenAlgo before this could run, so nothing was sent to the broker."
 )
@@ -197,12 +202,13 @@ class BridgeHooks:
     on_call_end: Callable[[BridgeCall, ToolOutcome], None] | None = None
 
 
-class _SharedSink(list[Any]):
+class _SharedSink(viz_sink.VizSink):
     """The viz sink of a session whose calls run on several workers at once.
 
     Each entry is kept with the worker thread that queued it. A worker runs one
     call at a time and every rendering tool queues on the thread it runs on, so
     :meth:`take_own` takes exactly the frames of the call that worker just ran.
+    The session is one turn, so its chart count is the turn's.
     """
 
     def __init__(self) -> None:
@@ -264,7 +270,8 @@ class BridgeSession:
 
     Every attribute below is fixed when the session opens. ``close`` may be
     called from any thread, any number of times, and never blocks. ``context``
-    carries the session's own viz sink under ``viz_sink.SINK_KEY``.
+    carries the session's own viz sink under ``viz_sink.SINK_KEY`` and the
+    turn's web page record under ``web_sources.KEY``.
     """
 
     def __init__(
@@ -277,13 +284,16 @@ class BridgeSession:
         port: int,
         context: ToolContext,
         defer_tools: bool = False,
+        engine_defers: bool = False,
     ) -> None:
         self.id = uuid.uuid4().hex
         self.name = name
         self.port = port
         self.call_limit = call_limit
         self.tool_names = tools.names
-        self.listing = tools.listing(defer=defer_tools)
+        self.listing = tools.listing(defer=defer_tools, surface=context.surface)
+        self._unsent = _unsent(self.listing, engine_defers=engine_defers)
+        self._detailed: set[str] = set()
         self.user_id = str(context.user_id or "")
         self.conversation_id = context.conversation_id
         self._context = context
@@ -291,6 +301,7 @@ class BridgeSession:
         self._tools = tools
         self._hooks = hooks
         self._sink: _SharedSink = context.extras[viz_sink.SINK_KEY]
+        self._pages: web_sources.WebPageLog = context.extras[web_sources.KEY]
         self._calls = 0
         self._closed = False
         self._connections: set[_Conn] = set()
@@ -301,6 +312,7 @@ class BridgeSession:
         self._request: tuple[str, RequestKind] | None = None
         self._parked: dict[str, _Job] = {}
         self._live: deque[Frame] = deque()
+        self._asked = False
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -374,9 +386,24 @@ class BridgeSession:
             self._live.clear()
         return frames
 
+    def note_web(self, urls: Iterable[str]) -> None:
+        """Record pages the engine's own web steps returned or opened this turn, so
+        ``render_ui`` may cite them. Never blocks."""
+        self._pages.note(urls)
+
     def gate(self, tool: str) -> RequestKind | None:
         """The request ``tool`` needs before it runs, or None."""
         return self._tools.gate(tool)
+
+    def refusal_after_asking(self, tool: str) -> ToolOutcome | None:
+        """The refusal of any call once the turn showed the trader questions, or None.
+
+        The questions end the turn as ``ask_trader`` ends an API model's run:
+        nothing runs on the trader's behalf before they pick.
+        """
+        with _lock:
+            asked = self._asked
+        return ToolOutcome(ASKED_TEXT.format(name=tool[:80]), is_error=True) if asked else None
 
     @property
     def paper(self) -> bool:
@@ -438,15 +465,42 @@ class BridgeSession:
             outcome = self._tools.run(call.tool, dict(call.arguments))
         finally:
             frames = self._sink.take_own()
+        if outcome.names_refused and self._first_details(call.tool):
+            outcome = self._tools.details(call.tool, outcome.text) or outcome
+        asked = any(isinstance(frame, Question) for frame in frames)
         if frames and not outcome.is_error:
             finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
             with _lock:
                 self._frames.append(finished)
+                if asked:
+                    self._asked = True
+            if asked:
+                approvals.end_session(self.id, Source.ASKED)
         _call_hook(self._hooks.on_call_end, call, outcome)
         return outcome
 
+    def _first_details(self, tool: str) -> bool:
+        """Whether ``tool``'s schema answers a guess at it: the engine was not sent
+        it, and this session has not answered one yet. Marks it answered."""
+        if tool not in self._unsent:
+            return False
+        with _lock:
+            first = tool not in self._detailed
+            self._detailed.add(tool)
+        return first
+
     def _matches(self, token: bytes) -> bool:
         return hmac.compare_digest(self._token, token)
+
+
+def _unsent(listing: Iterable[Mapping[str, Any]], *, engine_defers: bool) -> frozenset[str]:
+    """The tools a model may call before it has their schema: every one when the
+    engine defers them itself, otherwise the ones the listing sends by name."""
+    return frozenset(
+        str(tool["name"])
+        for tool in listing
+        if engine_defers or (tool.get("_meta") or {}).get(ALWAYS_LOAD_META) is False
+    )
 
 
 def _call_hook(hook: Callable[..., None] | None, *args: object) -> None:
@@ -592,6 +646,18 @@ class _Decided:
     parked: _Job | None
 
 
+@dataclass
+class _Parking:
+    """One request whose call is still being parked, and a decision that ended it meanwhile.
+
+    Its request's own callback carries it, so only that request's decision is
+    held, from the moment the request is registered.
+    """
+
+    parked: bool = False
+    early: approvals.Decision | None = None
+
+
 _lock = real_threading.Lock()
 _host: _Host | None = None
 _sessions: dict[str, BridgeSession] = {}
@@ -606,6 +672,8 @@ def open_session(
     call_limit: int = DEFAULT_TOOL_CALL_LIMIT,
     ask_trader: bool = False,
     defer_tools: bool = False,
+    engine_defers: bool = False,
+    tool_prefix: str = "",
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -623,8 +691,13 @@ def open_session(
         ask_trader: Offer the gated tools, which ask the trader through the
             turn's stream. Only for a turn whose CLI waits long enough
             (:func:`can_ask_trader`), and that calls :meth:`BridgeSession.attach`.
-        defer_tools: Send the tools outside ``bridge_tools.ALWAYS_LOADED`` by
+        defer_tools: Send the tools outside ``bridge_tools.always_loaded`` by
             name, for an engine whose own lookup loads them (``Confinement.lookup_tools``).
+        engine_defers: The engine keeps every tool's schema from its model until
+            the model looks it up (``Confinement.defers_mcp_tools``).
+        tool_prefix: What the engine's tool list puts before each tool's name,
+            ``{server}`` standing for the bridge's name (``MissingTools.prefix``).
+            A tool's result that names a tool names it the same way.
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -634,8 +707,20 @@ def open_session(
     key = name_key if name_key is not None else context.conversation_id
     if key is None:
         raise ValueError("a bridge session needs a conversation id or a name key")
+    name = bridge_name(key)
     sink = _SharedSink()
-    tool_context = replace(context, extras={**context.extras, viz_sink.SINK_KEY: sink})
+    pages = web_sources.log_of(context)
+    if pages is None:
+        pages = web_sources.WebPageLog()
+    tool_context = replace(
+        context,
+        extras={
+            **context.extras,
+            viz_sink.SINK_KEY: sink,
+            web_sources.KEY: pages,
+            prompts.TOOL_PREFIX_KEY: tool_prefix.format(server=name),
+        },
+    )
     try:
         tools = engine_tools(tool_context, extra_tools, approvals=ask_trader)
     except Exception:
@@ -644,13 +729,14 @@ def open_session(
     with _lock:
         host = _host if _host is not None else _start_locked()
         session = BridgeSession(
-            name=bridge_name(key),
+            name=name,
             tools=tools,
             hooks=hooks or BridgeHooks(),
             call_limit=call_limit,
             port=host.port,
             context=tool_context,
             defer_tools=defer_tools,
+            engine_defers=engine_defers,
         )
         _sessions[session.id] = session
     return session
@@ -1073,8 +1159,10 @@ def _work(host: _Host) -> None:
         call = job.call
         outcome: ToolOutcome | None
         try:
-            kind = job.session.gate(call.tool)
-            outcome = job.session.run_call(call) if kind is None else _park(host, job, kind)
+            outcome = job.session.refusal_after_asking(call.tool)
+            if outcome is None:
+                kind = job.session.gate(call.tool)
+                outcome = job.session.run_call(call) if kind is None else _park(host, job, kind)
         except Exception:
             logger.exception("Engine bridge call %s failed", call.tool)
             outcome = ToolOutcome(TOOL_FAILED.format(name=call.tool[:80]), is_error=True)
@@ -1119,20 +1207,47 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
             conversation_id=session.conversation_id,
             engine_kind=turn[1],
         )
+        parking = _Parking()
         request = approvals.open_request(
-            asker, ask, lambda decision: _decided(host, session, decision)
+            asker, ask, lambda decision: _decided(host, session, decision, parking)
         )
     except BaseException:
         with _lock:
             session._request = None
         raise
+    from services.agent import inbox
+
+    try:
+        allowance = routine_trading.allowance_for(request)
+        frame = request.frame()
+        if allowance is None:
+            inbox.engine_request_opened(request)
+        else:
+            frame = replace(frame, answered_by=str(Source.ROUTINE))
+    except BaseException:
+        with _lock:
+            parking.parked = True
+            dropped = parking.early
+            session._request = None
+        if dropped is not None:
+            host.calls.put(_Decided(session=session, decision=dropped, parked=None))
+        raise
     with _lock:
+        parking.parked = True
+        early = parking.early
         closed = session._closed
-        session._request = (request.request_id, kind)
-        session._parked[request.request_id] = job
-        session._live.append(request.frame())
+        session._request = (request.request_id, kind) if early is None else None
+        if early is None:
+            session._parked[request.request_id] = job
+        session._live.append(frame)
+        if early is not None:
+            session._live.append(early.frame())
+    if early is not None:
+        host.calls.put(_Decided(session=session, decision=early, parked=job))
     if closed:
         approvals.end_session(session.id, Source.TURN_END)
+    if allowance is not None and early is None:
+        _allow_for_routine(request, allowance)
     logger.info(
         "Engine reply %s asks the trader about %s (request %s)",
         request.run_id,
@@ -1142,10 +1257,37 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
     return None
 
 
-def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision) -> None:
-    """A request ended: queue its resolved frame, and its parked call for a worker. Any thread."""
+def _allow_for_routine(
+    request: approvals.PendingRequest, allowance: routine_trading.Allowance
+) -> None:
+    """Allow an order request the run's routine took, after its frame went out marked so."""
+    try:
+        approvals.allow_for_routine(
+            request.run_id,
+            request.request_id,
+            user_id=request.user_id,
+            actor=allowance.actor,
+            note=routine_trading.NOTE,
+        )
+    except (approvals.UnknownRequest, approvals.AlreadyAnswered):
+        logger.warning("A routine's order request had already ended")
+
+
+def _decided(
+    host: _Host, session: BridgeSession, decision: approvals.Decision, parking: _Parking
+) -> None:
+    """A request ended: queue its resolved frame, and its parked call for a worker. Any thread.
+
+    One that ends while its call is still being parked (answered the moment
+    its Inbox item opened, or stopped) is held in ``parking`` for
+    :func:`_park`, which hands it on with the call once parked, so the engine
+    always gets its answer.
+    """
     request_id = decision.request.request_id
     with _lock:
+        if not parking.parked:
+            parking.early = decision
+            return
         job = session._parked.pop(request_id, None)
         if session._request is not None and session._request[0] == request_id:
             session._request = None
@@ -1155,9 +1297,12 @@ def _decided(host: _Host, session: BridgeSession, decision: approvals.Decision) 
 
 def _finish_decided(host: _Host, decided: _Decided) -> None:
     """Write the decision's audit row, then run the allowed call or answer the denial."""
+    from services.agent import inbox
+
     decision, job = decided.decision, decided.parked
     outcome: ToolOutcome | None = None
     try:
+        inbox.engine_request_ended(decision)
         decision.record()
         if job is None:
             return

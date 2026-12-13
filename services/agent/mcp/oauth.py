@@ -980,6 +980,11 @@ def _accept(flow: _Flow, args: Mapping[str, Sequence[str]]) -> str | None:
     if discarded:
         raise SignInError("This sign-in was cancelled. Start again.")
     logger.info("MCP sign-in for %s %s", flow.key, "failed" if failure else "succeeded")
+    if not failure:
+        from services.agent import inbox
+        from services.agent.tools.mcp import connector_page
+
+        inbox.connector_signed_in(connector_page(flow.key))
     return failure
 
 

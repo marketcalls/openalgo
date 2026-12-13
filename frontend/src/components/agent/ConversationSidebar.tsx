@@ -92,6 +92,7 @@ import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
 import { InboxButton } from './Inbox'
+import { TradingTag } from './TradingTag'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -301,7 +302,12 @@ export function ConversationSidebar({
       try {
         const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages), detail.conversation, focus)
+        onSelect(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation,
+          focus
+        )
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -430,7 +436,7 @@ export function ConversationSidebar({
           size="sm"
           className="w-full justify-start text-muted-foreground"
         >
-          <Link to={automationsPath(activeBotId ?? 'builtin')}>
+          <Link to={automationsPath('all')}>
             <CalendarClock className="h-4 w-4" aria-hidden />
             Automations
           </Link>
@@ -932,18 +938,21 @@ function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: Chat
         >
           {label}
         </span>
-        {conversation.running ? (
-          <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
-            <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
-            {conversation.queued ? `Answering · ${conversation.queued} queued` : 'Answering'}
-          </span>
-        ) : (
-          <span className="text-[11px] leading-none text-muted-foreground">
-            {conversation.queued
-              ? `${conversation.queued} queued`
-              : formatRelative(conversation.updated_at)}
-          </span>
-        )}
+        <span className="flex items-center gap-2">
+          {conversation.running ? (
+            <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
+              <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
+              {conversation.queued ? `Answering · ${conversation.queued} queued` : 'Answering'}
+            </span>
+          ) : (
+            <span className="text-[11px] leading-none text-muted-foreground">
+              {conversation.queued
+                ? `${conversation.queued} queued`
+                : formatRelative(conversation.updated_at)}
+            </span>
+          )}
+          <TradingTag conversation={conversation} />
+        </span>
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (

@@ -9,15 +9,15 @@ function rail(active: PanelId | null = null) {
 }
 
 describe('RightRail', () => {
-  it('opens the assistant panel', async () => {
+  it('opens the agent panel', async () => {
     const onSelect = rail()
-    await userEvent.click(screen.getByRole('button', { name: 'Assistant' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Agent' }))
     expect(onSelect).toHaveBeenCalledWith('agent')
   })
 
-  it('closes the assistant panel from the button that opened it', async () => {
+  it('closes the agent panel from the button that opened it', async () => {
     const onSelect = rail('agent')
-    const button = screen.getByRole('button', { name: 'Assistant' })
+    const button = screen.getByRole('button', { name: 'Agent' })
     expect(button).toHaveAttribute('aria-expanded', 'true')
     // The rail is the only way back to a full-width chart, so the button that
     // opened a panel has to put it away.

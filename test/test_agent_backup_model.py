@@ -32,6 +32,7 @@ from limiter import limiter
 from services.agent import backup_model, builder
 from services.agent import settings as agent_settings
 from services.agent.frames import Done, DoneReason, Error, ErrorKind, Start, Token, sse
+from services.agent.switches import Switch
 
 store = engine_chat_tests.store
 engines = engine_chat_tests.engines
@@ -295,6 +296,28 @@ class TestTheRoute:
             m["content"] for m in agent_db.list_messages(conversation_id) if m["role"] == "user"
         ]
         assert stored[-1] == "And TCS?"
+
+    @pytest.mark.parametrize("engine", ["answers", "signed_out"])
+    def test_a_chat_app_turn_stores_the_apps_switch_for_a_resume(
+        self, app, client, engines, ready, request, engine
+    ):
+        _status, _response, text = send(client, ready["id"], message="Quote SBIN")
+        conversation_id = parse(text)[0]["conversation_id"]
+        seen: dict[str, Any] = {}
+        if engine == "signed_out":
+            seen = request.getfixturevalue("backup")["seen"]
+            set_knobs(engines.home, "claude", status="out")
+            refresh()
+
+        with app.app_context():
+            followed = agent_routes.start_channel_turn(USER, conversation_id, "Buy 1 SBIN", False)
+            assert followed.frames is not None
+            list(followed.frames)
+
+        assert len(turn_dumps(engines.home)) == (1 if engine == "signed_out" else 2)
+        assert ("run" in seen) is (engine == "signed_out")
+        stored = agent_routes._run_options_of(agent_routes._last_user_row(conversation_id))
+        assert stored.switches_off == {Switch.CHAT_APP_TRADING.value}
 
     def test_a_chat_the_backup_opened_stays_the_engine_s(self, client, engines, ready, backup):
         set_knobs(engines.home, "claude", status="out")

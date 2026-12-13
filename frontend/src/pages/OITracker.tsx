@@ -22,11 +22,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
   formatIndian,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
 } from '@/lib/trading/format'
@@ -198,15 +200,18 @@ export default function OITracker() {
   const plotData = useMemo(() => {
     if (!oiData?.chain) return { data: [], layout: {} }
 
-    const lotSize = oiData.lot_size || 1
     const atmStrike = oiData.atm_strike
     const chain = oiData.chain
 
     // Use integer indices for x-axis to force even spacing
     const xIndices = chain.map((_, i) => i)
     const tickLabels = chain.map((item) => formatStrike(item.strike))
-    const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
-    const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
+    const ceOILots = chain.map((item) =>
+      openInterestInLots(item.ce_oi, oiData.lot_size, oiData.oi_unit)
+    )
+    const peOILots = chain.map((item) =>
+      openInterestInLots(item.pe_oi, oiData.lot_size, oiData.oi_unit)
+    )
 
     // Show every Nth tick to avoid label overlap
     const tickStep = Math.max(1, Math.floor(chain.length / 15))
@@ -435,10 +440,10 @@ export default function OITracker() {
             Lot Size: {formatIndian(oiData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (OI): {oiData.pcr_oi?.toFixed(2)}
+            PCR (OI): {formatRatio(oiData.pcr_oi)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (Vol): {oiData.pcr_volume?.toFixed(2)}
+            PCR (Vol): {formatRatio(oiData.pcr_volume)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             ATM: {formatStrike(oiData.atm_strike)}

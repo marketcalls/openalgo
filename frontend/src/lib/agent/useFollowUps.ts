@@ -26,6 +26,8 @@ export interface UseFollowUpsOptions {
   reopen: (id: number, detail: ConversationDetail) => void
   tradingEnabled: boolean
   effort: ReasoningEffort
+  /** Where the chat is answered; the trading panel's is `chart`. */
+  surface?: 'chat' | 'chart'
   /** The trader's `follow_up_default` setting, as read. */
   followUpDefault: unknown
 }
@@ -50,6 +52,7 @@ export function useFollowUps({
   reopen,
   tradingEnabled,
   effort,
+  surface = 'chat',
   followUpDefault,
 }: UseFollowUpsOptions): UseFollowUpsResult {
   const queue = useChatQueue({ conversationId, running, messages, reopen })
@@ -63,11 +66,12 @@ export function useFollowUps({
           ...(turn.webSearch ? {} : { web_search: false as const }),
           trading_enabled: tradingEnabled,
           reasoning_effort: effort === 'off' ? null : effort,
+          surface,
         },
         choice,
         turn.attachments
       ),
-    [effort, followUp, tradingEnabled]
+    [effort, followUp, surface, tradingEnabled]
   )
 
   const onEdit = useCallback(

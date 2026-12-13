@@ -105,6 +105,7 @@ from typing import TYPE_CHECKING, Any
 from services.agent import approval_views, chatgpt_oauth, tool_directory
 from services.agent import steering as agent_steering
 from services.agent.catalog import estimate_cost, input_window
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
     Confirm,
@@ -1003,6 +1004,7 @@ class EventTranslator:
                 ok=not failed,
                 result=redact(result),
                 duration=self._tool_duration(call_id, execution),
+                loaded=failed and is_details_answer(result),
             )
         ]
         if not failed:

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import httpx
 
 from database.agent_db import ChannelAccount
-from services.agent import channels, chat_bridge, chat_markdown, media_store
+from services.agent import channel_approvals, channels, chat_bridge, chat_markdown, media_store
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
@@ -271,6 +271,15 @@ def button_reply(external_id: str, chat_id: str, data: str, shown: str) -> str:
     if data.startswith((APPROVE_PREFIX, DENY_PREFIX)):
         return f"{shown}\n\n{decide_reply(external_id, chat_id, data)}".strip()
     return shown
+
+
+def buttons_open(data: str) -> bool:
+    """Whether the Approve and Deny of a pressed message may be pressed again: a press that
+    failed for a passing reason keeps them."""
+    if not data.startswith((APPROVE_PREFIX, DENY_PREFIX)):
+        return False
+    token = data.removeprefix(APPROVE_PREFIX).removeprefix(DENY_PREFIX)
+    return channel_approvals.is_held(token)
 
 
 def decide_reply(external_id: str, chat_id: str, data: str) -> str:

@@ -1,3 +1,4 @@
+import type { OpenInterestUnit } from '@/types/option-chain'
 import { webClient } from './client'
 
 export interface GEXChainItem {
@@ -18,9 +19,11 @@ export interface GEXDataResponse {
   spot_price?: number
   futures_price?: number | null
   lot_size?: number
+  oi_unit?: OpenInterestUnit | null
   atm_strike?: number
   expiry_date?: string
-  pcr_oi?: number
+  /** Put OI over call OI; null when there is no call OI to divide by */
+  pcr_oi?: number | null
   total_ce_oi?: number
   total_pe_oi?: number
   total_ce_gex?: number

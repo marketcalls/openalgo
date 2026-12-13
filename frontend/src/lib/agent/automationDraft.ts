@@ -1,4 +1,5 @@
 import type {
+  ReportChannel,
   Routine,
   RoutineCheck,
   RoutineEventName,
@@ -114,6 +115,10 @@ export interface AutomationDraft {
   timeLimit: number
   /** A code routine's one trading switch: its scheduled runs place orders. */
   placesOrders: boolean
+  /** The channels its results also go to. */
+  sendTo: ReportChannel[]
+  /** The chat its results report into: the bot's, its own results chat, or a chat's id. */
+  reportTo: 'main' | 'results' | number
 }
 
 export function newDraft(now: Date = new Date()): AutomationDraft {
@@ -144,6 +149,8 @@ export function newDraft(now: Date = new Date()): AutomationDraft {
     url: '',
     timeLimit: 0,
     placesOrders: false,
+    sendTo: [],
+    reportTo: 'main',
   }
 }
 
@@ -219,6 +226,8 @@ export function draftOf(routine: Routine, now: Date = new Date()): AutomationDra
     url: routine.check?.type === 'url' ? routine.check.url : '',
     timeLimit: routine.time_limit ?? 0,
     placesOrders: routine.kind === 'code' && options.may_trade === true,
+    sendTo: options.send_to ?? [],
+    reportTo: options.report_to ?? 'main',
     ...(schedule ? scheduleDraft(schedule, now) : {}),
   }
 }
@@ -299,14 +308,21 @@ export function scheduleOf(
 }
 
 function optionsOf(draft: AutomationDraft): RoutineValues['options'] {
+  const reporting = { send_to: draft.sendTo, report_to: draft.reportTo }
   if (draft.runKind === 'code') {
     const places = placesOrders(draft)
-    return { web_search: false, trading_enabled: places, ...(places ? { may_trade: true } : {}) }
+    return {
+      web_search: false,
+      trading_enabled: places,
+      ...(places ? { may_trade: true } : {}),
+      ...reporting,
+    }
   }
   return {
     web_search: draft.webSearch,
     trading_enabled: draft.trading,
     ...(tradesAlone(draft) ? { may_trade: true } : {}),
+    ...reporting,
   }
 }
 
