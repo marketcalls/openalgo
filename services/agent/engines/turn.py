@@ -51,6 +51,11 @@ class BridgeMount(Protocol):
         """The bridge tool ``qualified`` names, or None for anything else."""
         ...
 
+    @property
+    def listed(self) -> bool:
+        """Whether the engine has asked this session for its tool list. Never blocks."""
+        ...
+
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
         """The viz, ui and media frames of the finished call of ``tool`` with
         ``arguments``; every other call's frames stay. Never blocks."""

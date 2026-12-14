@@ -12,7 +12,12 @@ One process per turn, one JSON message per line, protocol version 1:
    On a first turn, ``session/new``.
 3. The model, through ``session/set_config_option``, when the trader chose
    one: it must come back as the option's current value.
-4. ``session/prompt``, with OpenAlgo's instructions before the trader's
+4. With a bridge, the bridge must have been asked for its tool list by now,
+   or the turn is refused: an agent that ignores an MCP server that failed
+   to start would answer without OpenAlgo's tools (opencode 1.19.0 registers
+   them under ``Effect.ignore`` and lists them before it answers the
+   session).
+5. ``session/prompt``, with OpenAlgo's instructions before the trader's
    message on a session's first turn and whenever they changed; its
    ``stopReason`` ends the turn. Stop sends ``session/cancel``.
 
@@ -46,7 +51,7 @@ from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.bridge_tools import is_details_answer
-from services.agent.engines.codex_stream import bounded_text, merge
+from services.agent.engines.codex_stream import bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec, tool_prefix_of
 from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
@@ -533,6 +538,9 @@ class AcpStream:
         return f"{INSTRUCTIONS_REPLACED}\n\n{self._request.system_prompt}\n\n{message}"
 
     def _prompt(self) -> Step:
+        if self._bridge is not None and not self._bridge.listed:
+            logger.warning(f"{self._spec.title} never listed the bridge's tools; reply stopped")
+            return self._refuse(tools_missing(self._spec.title), ErrorKind.INTERNAL)
         blocks: list[dict[str, Any]] = [{"type": "text", "text": self._prompt_text()}]
         blocks += [
             {"type": "image", "mimeType": image.mime, "data": image.data}

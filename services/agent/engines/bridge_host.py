@@ -314,6 +314,7 @@ class BridgeSession:
         self._parked: dict[str, _Job] = {}
         self._live: deque[Frame] = deque()
         self._asked = False
+        self._listed = False
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -338,6 +339,17 @@ class BridgeSession:
     def closed(self) -> bool:
         with _lock:
             return self._closed
+
+    @property
+    def listed(self) -> bool:
+        """Whether the engine has asked for the tool list. Recorded before the
+        list goes out, so an engine that waits for it before it answers sees it set."""
+        with _lock:
+            return self._listed
+
+    def note_listed(self) -> None:
+        with _lock:
+            self._listed = True
 
     @property
     def calls_made(self) -> int:
@@ -1042,6 +1054,7 @@ def _on_message(host: _Host, conn: _Conn, message: dict[str, Any]) -> None:
     if not isinstance(seq, int):
         _close(host, conn)
     elif kind == "list":
+        session.note_listed()
         _send(host, conn, {"type": "tools", "id": seq, "tools": session.listing})
     elif kind == "call":
         _on_call(host, conn, session, message)

@@ -35,6 +35,7 @@ from services.agent.engines.acp.core import (
     no_pictures,
     session_gone,
 )
+from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.run import TurnHooks, breach_sentence, memory_sentence
 from services.agent.engines.spec import get_spec
 from services.agent.engines.turn import TurnImage, TurnRequest
@@ -441,6 +442,18 @@ class TestBridge:
         assert answer["result"] == {"outcome": {"outcome": "selected", "optionId": "reject"}}
         assert hooks.breaches == [] and text(frames) == ANSWER
         assert "tool_start" not in kinds(frames)
+
+    def test_a_bridge_the_agent_never_listed_refuses_the_turn_before_the_prompt(
+        self, engines, mounted
+    ):
+        set_knobs(engines.home, CLI, session="unmounted")
+
+        frames, run = play(request(bridge=mounted))
+
+        assert error_of(frames) == tools_missing(TITLE)
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+        assert "session/prompt" not in methods(engines.home)
+        assert process_gone(run.pid)
 
     @pytest.mark.parametrize("mode", ["fs-request", "terminal-request"])
     def test_a_file_or_terminal_request_is_refused(self, engines, mode):

@@ -16,7 +16,9 @@ Knobs (``_fake_common``):
 - ``models``: the model ids ``session/new`` offers (``model`` select).
 - ``session``: ``happy`` (default), ``gone`` (resume and load answer that the
   session was not found), ``broken`` (they fail some other way), ``no-resume``
-  (the agent advertises only ``loadSession``).
+  (the agent advertises only ``loadSession``), ``unmounted`` (the session
+  opens without starting its MCP servers, as an agent that ignores a server
+  that failed to start).
 - ``turn``: ``happy`` (default), ``reasoning``, ``bridge-call`` (``tool``,
   ``args``, ``calls``), ``bridge-script`` (``script`` and ``report``),
   ``ask-bridge`` (asks permission for a bridge call, then runs it if allowed),
@@ -491,7 +493,8 @@ class Agent:
                 self.error(request_id, -32603, "Internal error: database is locked")
                 return
             self.session = wanted
-        self.mount(params.get("mcpServers"))
+        if mode != "unmounted":
+            self.mount(params.get("mcpServers"))
         if method == "session/load":
             reply = self.sessions().get(self.session, {}).get("reply") or ""
             self.update(
