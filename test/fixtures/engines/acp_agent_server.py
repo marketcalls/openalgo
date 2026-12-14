@@ -14,6 +14,8 @@ reply first, as an agent does, and never marks it.
 Knobs (``_fake_common``):
 
 - ``models``: the model ids ``session/new`` offers (``model`` select).
+- ``progress``: false to call the bridge without a ``progressToken``; by
+  default each call carries one, as opencode 1.19.0's do.
 - ``session``: ``happy`` (default), ``gone`` (resume and load answer that the
   session was not found), ``broken`` (they fail some other way), ``no-resume``
   (the agent advertises only ``loadSession``), ``unmounted`` (the session
@@ -268,7 +270,10 @@ class Agent:
         if client is None:
             self.finish_call(call_id, "unknown MCP server", ok=False)
             return {}
-        result = client.call_tool(tool, arguments, timeout=60)
+        params: dict = {"name": tool, "arguments": arguments}
+        if self.settings.get("progress", True) is not False:
+            params["_meta"] = {"progressToken": self.next_call}
+        result = client.request("tools/call", params, timeout=60)["result"]
         content = result.get("content") or []
         text = next((block.get("text", "") for block in content if block.get("type") == "text"), "")
         self.finish_call(call_id, text, ok=not result.get("isError"))

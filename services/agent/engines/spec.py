@@ -359,6 +359,11 @@ class EngineSpec:
     (committed memory on Windows, resident memory elsewhere) before the turn is
     stopped, for a CLI known to grow without bound; None leaves it unchecked.
 
+    ``mcp_call_timeout`` is how long the CLI waits on one MCP call before it
+    gives up, in seconds; None when it is unknown or the CLI's own, and
+    ``math.inf`` for a CLI that waits without limit only while the server
+    reports progress (``bridge_host.waits_only_with_progress``).
+
     ``private_home`` starts every child of the engine with a home and an XDG
     configuration folder of OpenAlgo's own, both empty of configuration, and
     the operator's XDG data folder (``XDG_DATA_HOME``, else

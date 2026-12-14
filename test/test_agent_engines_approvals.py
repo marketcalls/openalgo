@@ -629,6 +629,85 @@ class TestGatedCalls:
         assert _result(client, call)["isError"] is False
         assert len(placed) == 1
 
+    def test_an_order_the_engine_gives_up_on_is_withdrawn(self, mounted, placed, recorded):
+        session, client = mounted
+        call = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+
+        client.notify("notifications/cancelled", {"requestId": call, "reason": "timed out"})
+
+        assert wait_until(lambda: approvals.pending() == [], 10)
+        resolved: list[Any] = []
+        assert wait_until(lambda: resolved.extend(session.take_live_frames()) or bool(resolved), 10)
+        assert resolved == [
+            EngineRequestResolved(
+                run_id="run-1", request_id=frame.request_id, decision="deny", source="disconnect"
+            )
+        ]
+        assert wait_until(lambda: len(recorded) == 1, 10)
+        assert recorded[0]["approved"] is False and placed == []
+        assert _still_waiting(client, call)
+        with pytest.raises(AlreadyAnswered):
+            approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+
+    def test_an_order_given_up_on_while_it_is_being_parked_is_withdrawn_as_it_parks(
+        self, mounted, placed, recorded, monkeypatch
+    ):
+        from services.agent import inbox
+
+        session, client = mounted
+        opened = inbox.engine_request_opened
+        sent: list[int] = []
+
+        def cancel_meanwhile(request):
+            client.notify("notifications/cancelled", {"requestId": sent[0]})
+            assert wait_until(lambda: len(session._cancelled) == 1, 10)
+            opened(request)
+
+        monkeypatch.setattr(inbox, "engine_request_opened", cancel_meanwhile)
+        sent.append(_send(client, "place_order", ORDER))
+
+        assert wait_until(lambda: len(recorded) == 1, 10)
+        assert approvals.pending() == [] and placed == []
+        assert [frame.FRAME_TYPE for frame in session.take_live_frames()] == [
+            "engine_request",
+            "engine_request_resolved",
+        ]
+        assert session._cancelled == set()
+
+    def test_a_cancel_of_a_call_that_is_not_waiting_withdraws_nothing(self, mounted, placed):
+        session, client = mounted
+        call = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+
+        client.notify("notifications/cancelled", {"requestId": call + 100})
+        client.notify("notifications/cancelled", {"requestId": None})
+
+        assert _still_waiting(client, call)
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        assert _result(client, call)["isError"] is False and len(placed) == 1
+
+    def test_an_engine_that_waits_only_on_progress_is_asked_only_with_a_token(self, bridge, placed):
+        session = bridge.open_session(_context(), ask_trader=True, needs_progress=True)
+        session.attach("run-1", "opencode")
+        client = StdioMcpClient.from_entry(session.mcp_server)
+        try:
+            client.initialize(version="2025-06-18")
+            refused = _result(client, _send(client, "place_order", ORDER), 10)
+            assert refused["isError"] is True
+            assert _text(refused) == bridge.NO_PROGRESS_TEXT.format(name="place_order")
+            assert approvals.pending() == [] and session.take_live_frames() == []
+
+            call = client.send_request(
+                "tools/call",
+                {"name": "place_order", "arguments": ORDER, "_meta": {"progressToken": 5}},
+            )
+            approvals.answer("run-1", _opened(session).request_id, user_id=USER, allow=True)
+            assert _result(client, call)["isError"] is False and len(placed) == 1
+        finally:
+            client.close()
+            session.close()
+
     def test_a_session_with_no_turn_cannot_ask(self, bridge, placed):
         session = bridge.open_session(_context(), ask_trader=True)
         client = StdioMcpClient.from_entry(session.mcp_server)

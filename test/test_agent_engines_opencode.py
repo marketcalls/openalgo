@@ -604,3 +604,35 @@ def test_an_order_on_opencode_waits_for_the_traders_card_and_then_runs(client, e
     assert end["ok"] is True and "SB-1" in json.dumps(end["result"])
     assert frames[-1] == {"type": "done", "reason": "stop"}
     assert orders.placed == [{"symbol": "SBIN", "quantity": 1}]
+
+
+@requires_agno
+def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked(
+    client, engines, orders, monkeypatch
+):
+    from services.agent.engines import approvals
+
+    monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 2.0)
+    confine("opencode")
+    assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
+    assert status == 201, body
+    set_knobs(
+        engines.home, "opencode", turn="bridge-call", tool="place_order", args=ORDER, progress=False
+    )
+
+    response = client.post(
+        STREAM,
+        json={"message": "Buy 1 SBIN", "model_id": body["data"]["id"], "trading_enabled": True},
+    )
+
+    frames = [
+        json.loads(line[len("data: ") :])
+        for line in response.get_data(as_text=True).splitlines()
+        if line.startswith("data: ")
+    ]
+    assert "engine_request" not in [frame["type"] for frame in frames]
+    end = next(frame for frame in frames if frame["type"] == "tool_end")
+    assert end["ok"] is False
+    assert bridge_host.NO_PROGRESS_TEXT.format(name="place_order") in json.dumps(end["result"])
+    assert orders.placed == [] and approvals.pending() == []

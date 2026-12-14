@@ -129,6 +129,10 @@ ONE_AT_A_TIME_TEXT = {
     RequestKind.CONFIRMATION: "Wait for the trader to answer the request already waiting.",
 }
 NO_TRADER_TEXT = "OpenAlgo cannot ask the trader here, so {name} was not run."
+NO_PROGRESS_TEXT = (
+    "{name} needs the trader's answer, and this call would stop waiting before it came, so "
+    "{name} was not run and the trader was not asked."
+)
 ASKED_TEXT = (
     "You asked the trader, so {name} was not run: this turn ends with your questions. "
     "End your turn now; their answer arrives as their next message."
@@ -159,6 +163,13 @@ def can_ask_trader(mcp_call_timeout: float | None) -> bool:
         mcp_call_timeout is not None
         and mcp_call_timeout >= approvals.ENGINE_REQUEST_TIMEOUT_S + LONGEST_CALL_S
     )
+
+
+def waits_only_with_progress(mcp_call_timeout: float | None) -> bool:
+    """Whether a CLI waits on an MCP call without limit only while progress comes
+    (``mcp_call_timeout`` is ``math.inf``), so a gated call that asked for no progress
+    cannot wait for the trader."""
+    return mcp_call_timeout == math.inf
 
 
 def bridge_name(key: int | str) -> str:
@@ -285,11 +296,13 @@ class BridgeSession:
         context: ToolContext,
         defer_tools: bool = False,
         engine_defers: bool = False,
+        needs_progress: bool = False,
     ) -> None:
         self.id = uuid.uuid4().hex
         self.name = name
         self.port = port
         self.call_limit = call_limit
+        self.needs_progress = needs_progress
         self.tool_names = tools.names
         self.listing = tools.listing(defer=defer_tools, surface=context.surface)
         self._unsent = _unsent(self.listing, engine_defers=engine_defers)
@@ -315,6 +328,7 @@ class BridgeSession:
         self._live: deque[Frame] = deque()
         self._asked = False
         self._listed = False
+        self._cancelled: set[tuple[_Conn, int]] = set()
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -663,6 +677,7 @@ class _Job:
     session: BridgeSession
     seq: int
     call: BridgeCall
+    progress: bool = False
 
 
 @dataclass(frozen=True)
@@ -703,6 +718,7 @@ def open_session(
     defer_tools: bool = False,
     engine_defers: bool = False,
     tool_prefix: str = "",
+    needs_progress: bool = False,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -727,6 +743,9 @@ def open_session(
         tool_prefix: What the engine's tool list puts before each tool's name,
             ``{server}`` standing for the bridge's name (``MissingTools.prefix``).
             A tool's result that names a tool names it the same way.
+        needs_progress: Refuse a gated call that asked for no progress, unasked,
+            for a CLI that waits only while progress comes
+            (:func:`waits_only_with_progress`).
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -766,6 +785,7 @@ def open_session(
             context=tool_context,
             defer_tools=defer_tools,
             engine_defers=engine_defers,
+            needs_progress=needs_progress,
         )
         _sessions[session.id] = session
     return session
@@ -1058,6 +1078,8 @@ def _on_message(host: _Host, conn: _Conn, message: dict[str, Any]) -> None:
         _send(host, conn, {"type": "tools", "id": seq, "tools": session.listing})
     elif kind == "call":
         _on_call(host, conn, session, message)
+    elif kind == "cancel":
+        _on_cancel(conn, session, seq)
     else:
         _close(host, conn)
 
@@ -1087,7 +1109,29 @@ def _on_call(host: _Host, conn: _Conn, session: BridgeSession, message: dict[str
         text = refusal.format(name=name[:80], limit=session.call_limit)
         _send(host, conn, _result_frame(seq, ToolOutcome(text, is_error=True)))
         return
-    _admit(host, _Job(conn, session, seq, BridgeCall(seq=accepted, tool=name, arguments=arguments)))
+    call = BridgeCall(seq=accepted, tool=name, arguments=arguments)
+    _admit(host, _Job(conn, session, seq, call, progress=message.get("progress") is True))
+
+
+def _on_cancel(conn: _Conn, session: BridgeSession, seq: int) -> None:
+    """The engine gave up on call ``seq``: drop it while it waits for a worker, or
+    withdraw its request while it waits for the trader. A call already running runs on;
+    one being parked is withdrawn as it parks."""
+    with _lock:
+        waiting = next(
+            (job for job in session._waiting if job.conn is conn and job.seq == seq), None
+        )
+        if waiting is not None:
+            session._waiting.remove(waiting)
+            return
+        request_id = next(
+            (rid for rid, job in session._parked.items() if job.conn is conn and job.seq == seq),
+            None,
+        )
+        if request_id is None:
+            session._cancelled.add((conn, seq))
+            return
+    approvals.withdraw(request_id)
 
 
 def _admit(host: _Host, job: _Job) -> None:
@@ -1192,7 +1236,14 @@ def _work(host: _Host) -> None:
             outcome = job.session.refusal_after_asking(call.tool)
             if outcome is None:
                 kind = job.session.gate(call.tool)
-                outcome = job.session.run_call(call) if kind is None else _park(host, job, kind)
+                if kind is None:
+                    outcome = job.session.run_call(call)
+                elif job.session.needs_progress and not job.progress:
+                    outcome = ToolOutcome(
+                        NO_PROGRESS_TEXT.format(name=call.tool[:80]), is_error=True
+                    )
+                else:
+                    outcome = _park(host, job, kind)
         except Exception:
             logger.exception("Engine bridge call %s failed", call.tool)
             outcome = ToolOutcome(TOOL_FAILED.format(name=call.tool[:80]), is_error=True)
@@ -1272,8 +1323,12 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         session._live.append(frame)
         if early is not None:
             session._live.append(early.frame())
+        given_up = (job.conn, job.seq) in session._cancelled
+        session._cancelled.discard((job.conn, job.seq))
     if early is not None:
         host.calls.put(_Decided(session=session, decision=early, parked=job))
+    elif given_up:
+        approvals.withdraw(request.request_id)
     if closed:
         approvals.end_session(session.id, Source.TURN_END)
     if allowance is not None and early is None:
