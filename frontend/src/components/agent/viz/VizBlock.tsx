@@ -38,8 +38,8 @@
 
 import { lazy, type ReactNode, Suspense } from 'react'
 import { BACKTEST_VIZ } from '@/lib/agent/backtestCard'
-import type { AgentVizItem } from '@/lib/agent/viz'
 import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
+import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
 import { BacktestCard } from './BacktestCard'
 import { CandleViz } from './CandleViz'

@@ -7,18 +7,18 @@
  */
 
 import { lazy, Suspense, useState } from 'react'
-import { cn } from '@/lib/utils'
 import {
-  type Compare,
-  type DataTable,
   type ChosenView,
+  type Compare,
   columnFormatter,
+  type DataTable,
   dashboardMarkup,
   figureText,
   type Hero,
   type Meter,
   readDataView,
 } from '@/lib/agent/dataView'
+import { cn } from '@/lib/utils'
 import { Unreadable } from './live'
 import { MiniRange, Note, SnapshotFrame, Td, Th } from './snapshot/parts'
 
@@ -151,10 +151,18 @@ function ChartSide({
   if (chart.view === 'compare') return <CompareView chart={chart} />
   const markup = dashboardMarkup(chart, segmented)
   if (markup === null) return null
-  return (
+  const drawn = (
     <Suspense fallback={<div className="h-48" aria-hidden />}>
       <DashboardChart markup={markup} onError={onError} />
     </Suspense>
+  )
+  if (chart.view !== 'dumbbell') return drawn
+  // @openuidev/dashboard-library 1.1.1 lays a dumbbell row out with fixed label
+  // and value columns, so on a phone its track shrinks to nothing.
+  return (
+    <div className="overflow-x-auto" data-dumbbell-scroll>
+      <div className="min-w-md">{drawn}</div>
+    </div>
   )
 }
 

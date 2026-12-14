@@ -1,9 +1,9 @@
-import { library, ThemeProvider } from '@openuidev/dashboard-library'
-import { Renderer } from '@openuidev/react-lang'
-import { render } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { library, ThemeProvider } from '@openuidev/dashboard-library'
+import { Renderer } from '@openuidev/react-lang'
+import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
   DASHBOARD_FORMAT_MODULE,

@@ -57,6 +57,29 @@ describe('a data view', () => {
     expect(screen.queryByRole('table')).toBeNull()
   })
 
+  it('lets a before and after scroll sideways rather than squeeze its track', () => {
+    const lows = {
+      ...RANKED,
+      view: 'dumbbell',
+      shape: 'range',
+      chart: {
+        labels: ['TCS', 'INFY'],
+        before: [3311, 1351.65],
+        after: [4590.1, 2006.45],
+        before_label: 'Low 52 week',
+        after_label: 'High 52 week',
+        format: 'number',
+      },
+    }
+    const { container, rerender } = render(<DataViewCard spec={lows} title="52-week range" />)
+
+    expect(container.querySelector('[data-dumbbell-scroll]')).not.toBeNull()
+
+    rerender(<DataViewCard spec={RANKED} title="P&L by position" />)
+
+    expect(container.querySelector('[data-dumbbell-scroll]')).toBeNull()
+  })
+
   it('offers parts of a whole as one bar on the chart side only', () => {
     const parts = {
       ...RANKED,
