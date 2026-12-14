@@ -80,6 +80,55 @@ describe('a data view', () => {
     expect(container.querySelector('[data-dumbbell-scroll]')).toBeNull()
   })
 
+  it('says lines of several instruments are indexed to 100, and from when', () => {
+    const lines = {
+      ...RANKED,
+      view: 'lines',
+      shape: 'series',
+      chart: {
+        labels: ['2026-01-01', '2026-01-02'],
+        series: [
+          { name: 'SBIN', values: [100, 105] },
+          { name: 'TCS', values: [100, 95] },
+        ],
+        rebased: true,
+        indexed_at: '2026-01-01',
+        format: 'number',
+      },
+    }
+
+    render(<DataViewCard spec={lines} title="SBIN and TCS" />)
+
+    expect(screen.getByText('Indexed to 100 at 2026-01-01')).toBeInTheDocument()
+  })
+
+  it('names each result whose rows sit in a table of their own', () => {
+    const parts = {
+      ...RANKED,
+      view: 'table',
+      chart: null,
+      table: {
+        columns: [{ key: 'source', label: 'Source', kind: 'text', format: 'number' }],
+        rows: [['SBIN'], ['get_funds']],
+        dropped: 0,
+        parts: [
+          { ...TABLE, name: 'SBIN' },
+          {
+            name: 'get_funds',
+            columns: [{ key: 'cash', label: 'Cash', kind: 'number', format: 'money' }],
+            rows: [[245310.75]],
+            dropped: 0,
+          },
+        ],
+      },
+    }
+
+    render(<DataViewCard spec={parts} title="Quote and funds" />)
+
+    expect(screen.getByRole('table', { name: 'SBIN' })).toBeInTheDocument()
+    expect(screen.getByRole('table', { name: 'get_funds' })).toBeInTheDocument()
+  })
+
   it('offers parts of a whole as one bar on the chart side only', () => {
     const parts = {
       ...RANKED,

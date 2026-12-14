@@ -1,27 +1,43 @@
 """What a stored tool result can be drawn as, and the view that draws it.
 
-A data tool answers with JSON the platform produced. This module reads that
-JSON as a table, says whether it fits a shape (a ranking, a change, parts of a
-whole, two to five series over time and the rest), and picks the view that
-draws the shape. The choice is code: the model names the result and the shape
-it wants, and never types a figure. A result that does not fit the shape asked
-for, or fits more than one way, is drawn as a table, with one line saying why.
+The result is read as a table (:mod:`services.agent.data_table`). This module
+says whether that table fits a shape (a ranking, a change, parts of a whole,
+lines over time and the rest) and picks the view that draws the shape. The
+choice is code: the model names the result and the shape it wants, and never
+types a figure. A result that does not fit the shape asked for, fits more than
+one way, or lacks rows a shape needs, is drawn as a table with one line saying
+why.
 
 Every number in a view comes from the stored result. The only figures this
-module computes are a series rebased to 100, the Other slice of a whole with
-more parts than slices, and that whole's total, each from the result's own
-values.
+module computes are several instruments' lines indexed to 100, a day's move in
+percent from a previous close and a price, the Other slice of a whole with more
+parts than slices, and that whole's total, each from the result's own values.
 """
 
 from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Any, TypeGuard
-from zoneinfo import ZoneInfo
+from typing import Any
+
+from services.agent.data_table import (
+    NUMBER,
+    TEXT,
+    TIME,
+    Column,
+    Named,
+    Table,
+    cell_kind,
+    figure_format,
+    is_change,
+    is_count,
+    is_number,
+    key_words,
+    time_labels,
+    time_value,
+)
 
 __all__ = [
     "AUTO",
@@ -29,20 +45,11 @@ __all__ = [
     "SHAPES",
     "VIEW_KIND",
     "VIEW_OF",
-    "Column",
     "Drawn",
-    "Named",
-    "Table",
-    "as_markdown",
-    "as_text",
     "choose",
     "detect",
-    "indian_grouped",
-    "read_table",
-    "tables_drawn",
+    "table_spec",
 ]
-
-IST = ZoneInfo("Asia/Kolkata")
 
 RANKING = "ranking"
 CHANGE = "change"
@@ -86,10 +93,12 @@ VIEW_OF = {
     HEADLINE: "hero",
     TABLE: "table",
 }
+#: Shapes that sort, total or trace every row, so a result missing rows would mislead in them.
+_NEEDS_EVERY_ROW = frozenset(
+    {RANKING, CHANGE, COMPOSITION, COMPOSITION_OVER_TIME, SERIES, METER, HEADLINE}
+)
 
-MAX_COLUMNS = 24
-MAX_ROWS = 500
-#: Rows a table view carries to the browser.
+#: Rows of each result a table view carries to the browser.
 MAX_TABLE_ROWS = 200
 MAX_BARS = 25
 #: Parts of a whole named in a view; past them the smallest fold into Other.
@@ -101,10 +110,6 @@ MAX_SERIES = 5
 MAX_POINTS = 600
 #: How far percentages may sum from 100 and still be parts of one whole.
 PERCENT_SLACK = 1.5
-
-TEXT = "text"
-NUMBER = "number"
-TIME = "time"
 
 #: Columns a label is read from first, in this order.
 _LABEL_KEYS = (
@@ -118,59 +123,24 @@ _LABEL_KEYS = (
     "sector",
     "exchange",
 )
-_TIME_KEYS = {"time", "timestamp", "date", "datetime", "ts", "day", "month", "period", "quarter"}
-_IGNORED_NUMBERS = re.compile(r"(?:^|_)(?:id|token|lotsize|lot_size|tick_size|ticksize|strike)$")
-_CHANGE_WORDS = re.compile(r"chg|change|pnl|p&l|return|gain|loss|growth|diff|delta|move", re.I)
-_PERCENT_WORDS = re.compile(r"pct|percent|perc|pchange|share(?!s)|weight|%", re.I)
-_COUNT_WORDS = re.compile(r"qty|quantity|volume|count|lots|oi|orders|trades|shares", re.I)
-_MONEY_WORDS = re.compile(
-    r"pnl|value|amount|cash|margin|collateral|investment|cost|turnover|payout|charges", re.I
-)
-_ISO_DATE = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?(?:[ T]\d{2}:\d{2}(?::\d{2})?.*)?$")
-#: Order and trade books carry the broker's own clock, such as AngelOne's
-#: ``17-Dec-2025 10:54:03`` or Flattrade's ``09:41:01 17-12-2025``, in IST.
-_BOOK_TIMES = ("%d-%b-%Y %H:%M:%S", "%H:%M:%S %d-%m-%Y", "%d-%m-%Y %H:%M:%S")
-#: A month or a quarter as filings and shareholding patterns name it: ``Mar 2026``.
-_MONTHS = ("%b %Y", "%b-%Y", "%B %Y")
-
-#: Words in column keys as a trader reads them in a heading.
-_SPOKEN = {
-    "ltp": "LTP",
-    "pnl": "P&L",
-    "pnlpercent": "P&L %",
-    "pct": "%",
-    "pchange": "Change %",
-    "oi": "OI",
-    "fii": "FII",
-    "dii": "DII",
-    "pe": "PE",
-    "pb": "PB",
-    "eps": "EPS",
-    "roe": "ROE",
-    "nav": "NAV",
-    "iv": "IV",
-    "rsi": "RSI",
-    "sma": "SMA",
-    "ema": "EMA",
-    "vwap": "VWAP",
-    "atr": "ATR",
-    "isin": "ISIN",
-    "ce": "CE",
-    "52w": "52 week",
-    "availablecash": "Available cash",
-    "utiliseddebits": "Utilised debits",
-    "m2mrealized": "Realised M2M",
-    "m2munrealized": "Unrealised M2M",
-    "averageprice": "Average price",
-    "pricetype": "Price type",
-    "orderid": "Order ID",
-}
-#: Brokers send many figures as text ("342.50"); such a column is read as figures.
-_FIGURE_TEXT = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
-#: Columns whose digits name a thing rather than count one: an order id, a
-#: token, a scrip code or a BSE symbol stay text.
-_NAMES_A_THING = re.compile(
-    r"(?:^|_)(?:id|orderid|tradeid|token|code|isin|symbol|tradingsymbol|scrip)$", re.I
+#: Columns that name the thing a row is about. Rows naming different things are
+#: entries (orders, positions, results), never one thing's points over time.
+_NAMING_KEYS = frozenset(
+    {
+        "symbol",
+        "tradingsymbol",
+        "name",
+        "company",
+        "instrument",
+        "scrip",
+        "underlying",
+        "stock",
+        "isin",
+        "orderid",
+        "order_id",
+        "tradeid",
+        "trade_id",
+    }
 )
 #: A previous and a current price, by name: their move in percent is a change.
 _MOVES = (("prev_close", "ltp"), ("previous_close", "ltp"), ("previous", "current"))
@@ -200,52 +170,14 @@ _METER_BOUNDS = (
     ("week52_low", "week52_high"),
     ("low_52w", "high_52w"),
 )
-#: The value a series is read from, when a source holds one series.
-_SERIES_VALUES = ("close", "value", "ltp", "price", "nav", "pnl")
-
-
-@dataclass(frozen=True)
-class Column:
-    """One column of a table: its key in the rows, how it reads, and its kind."""
-
-    key: str
-    label: str
-    kind: str
-
-
-@dataclass(frozen=True)
-class Table:
-    """A result read as rows of cells, one cell per column."""
-
-    columns: tuple[Column, ...]
-    rows: tuple[tuple[Any, ...], ...]
-    #: Rows the result held past :data:`MAX_ROWS`.
-    dropped: int = 0
-
-    def index(self, key: str) -> int | None:
-        for position, column in enumerate(self.columns):
-            if column.key == key:
-                return position
-        return None
-
-    def values(self, key: str) -> list[Any]:
-        position = self.index(key)
-        return [] if position is None else [row[position] for row in self.rows]
-
-    def numbers(self) -> list[Column]:
-        return [column for column in self.columns if column.kind == NUMBER]
-
-    def kind_of(self, key: str) -> str | None:
-        position = self.index(key)
-        return None if position is None else self.columns[position].kind
-
-
-@dataclass(frozen=True)
-class Named:
-    """One source's table and the name its series or row is shown under."""
-
-    name: str
-    table: Table
+#: The figure a source's line is drawn from: the first of these words its keys hold.
+_SERIES_WORDS = ("close", "value", "ltp", "price", "nav", "pnl")
+_IGNORED_NUMBERS = re.compile(r"(?:^|_)(?:id|token|lotsize|lot_size|tick_size|ticksize|strike)$")
+#: The column that says which result a row of several results came from.
+SOURCE_KEY = "source"
+_OWN_SOURCE_KEY = "result_source"
+#: The share of a dumbbell's axis two marks must sit apart to read as two.
+_VISIBLE_GAP = 0.03
 
 
 @dataclass(frozen=True)
@@ -259,107 +191,17 @@ class Drawn:
     reason: str | None = None
 
 
-def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+class Misfit(ValueError):
+    """The result does not fit the shape; the message says why, for the trader."""
 
 
-def _rows_in(payload: Any, depth: int = 0) -> list[Mapping[str, Any]] | None:
-    """The longest list of records in ``payload``, searched two levels down."""
-    if isinstance(payload, list):
-        rows = [row for row in payload if isinstance(row, Mapping)]
-        return rows if rows and len(rows) == len(payload) else None
-    if not isinstance(payload, Mapping) or depth > 2:
-        return None
-    best: list[Mapping[str, Any]] | None = None
-    for value in payload.values():
-        found = _rows_in(value, depth + 1)
-        if found is not None and (best is None or len(found) > len(best)):
-            best = found
-    return best
+def _floats(cells: Sequence[Any]) -> list[float | None]:
+    return [float(cell) if is_number(cell) else None for cell in cells]
 
 
-def _flat(row: Mapping[str, Any]) -> dict[str, Any]:
-    """A record's scalars, with one level of nested record lifted beside them."""
-    out: dict[str, Any] = {}
-    for key, value in row.items():
-        if isinstance(value, Mapping):
-            for inner, cell in value.items():
-                if _scalar(cell):
-                    out.setdefault(str(inner), cell)
-        elif _scalar(value):
-            out[str(key)] = value
-    return out
-
-
-def _scalar(value: Any) -> bool:
-    return value is None or isinstance(value, (str, int, float, bool))
-
-
-def _kind(key: str, cells: Sequence[Any]) -> str:
-    present = [cell for cell in cells if cell is not None and cell != ""]
-    if not present:
-        return TEXT
-    lowered = key.lower()
-    if lowered in _TIME_KEYS and all(_time_value(cell) is not None for cell in present):
-        return TIME
-    if all(_is_number(cell) for cell in present):
-        return NUMBER
-    if not _NAMES_A_THING.search(lowered) and all(
-        _is_number(cell) or _figure_text(cell) for cell in present
-    ):
-        return NUMBER
-    if all(isinstance(cell, str) and _ISO_DATE.match(cell) for cell in present):
-        return TIME
-    return TEXT
-
-
-def _label(key: str) -> str:
-    words = [_SPOKEN.get(word.lower(), word) for word in key.replace(".", "_").split("_") if word]
-    text = " ".join(words)
-    return text[:1].upper() + text[1:] if text else key
-
-
-def read_table(payload: Any) -> Table | None:
-    """``payload`` as a table, or None when it holds no record and no figure.
-
-    The rows are the longest list of records in the result, two levels down
-    at most. A result with no such list is one row of its own scalars. Each
-    record keeps its scalars, and one level of nested record is read beside
-    them (``{"symbol": ..., "data": {"ltp": ...}}`` reads ``symbol`` and
-    ``ltp``).
-    """
-    if _is_number(payload):
-        column = Column("value", "Value", NUMBER)
-        return Table((column,), ((payload,),))
-    records = _rows_in(payload)
-    if records is None:
-        if not isinstance(payload, Mapping):
-            return None
-        records = [payload]
-    flat = [_flat(record) for record in records[:MAX_ROWS]]
-    keys: list[str] = []
-    for record in flat:
-        for key in record:
-            if key not in keys:
-                keys.append(key)
-    keys = keys[:MAX_COLUMNS]
-    if not keys:
-        return None
-    columns = tuple(
-        Column(key, _label(key), _kind(key, [record.get(key) for record in flat])) for key in keys
-    )
-    rows = tuple(
-        tuple(
-            float(cell) if column.kind == NUMBER and _figure_text(cell) else cell
-            for column, cell in zip(columns, (record.get(key) for key in keys), strict=True)
-        )
-        for record in flat
-    )
-    return Table(columns, rows, dropped=max(0, len(records) - MAX_ROWS))
-
-
-def _figure_text(cell: Any) -> TypeGuard[str]:
-    return isinstance(cell, str) and _FIGURE_TEXT.match(cell) is not None
+def _distinct(cells: Sequence[Any]) -> bool:
+    present = [str(cell) for cell in cells if cell not in (None, "")]
+    return bool(present) and len(set(present)) == len(present) == len(cells)
 
 
 def _label_column(table: Table) -> Column | None:
@@ -374,9 +216,14 @@ def _label_column(table: Table) -> Column | None:
     return None
 
 
-def _distinct(cells: Sequence[Any]) -> bool:
-    present = [str(cell) for cell in cells if cell not in (None, "")]
-    return bool(present) and len(set(present)) == len(present) == len(cells)
+def _entries(table: Table) -> Column | None:
+    """The column whose rows name different things, which makes the rows entries."""
+    for column in table.columns:
+        if column.kind != TEXT or column.key.lower() not in _NAMING_KEYS:
+            continue
+        if len({str(cell) for cell in table.values(column.key) if cell not in (None, "")}) > 1:
+            return column
+    return None
 
 
 def _time_column(table: Table) -> Column | None:
@@ -387,11 +234,11 @@ def _time_column(table: Table) -> Column | None:
 
 
 def _measures(table: Table) -> list[Column]:
-    """The numeric columns a view may draw: every number but ids, tokens and sizes."""
+    """The numeric columns a view may draw: every number but ids, tokens, sizes and strikes."""
     return [column for column in table.numbers() if not _IGNORED_NUMBERS.search(column.key.lower())]
 
 
-def _pick(table: Table, asked: str | None, prefer: re.Pattern[str] | None) -> Column | None:
+def _pick(table: Table, asked: str | None, prefer: Callable[[str], bool] | None) -> Column | None:
     measures = _measures(table)
     if asked:
         for column in table.columns:
@@ -400,7 +247,7 @@ def _pick(table: Table, asked: str | None, prefer: re.Pattern[str] | None) -> Co
         return None
     if prefer is not None:
         for column in measures:
-            if prefer.search(column.key):
+            if prefer(column.key):
                 return column
     return measures[0] if len(measures) == 1 else None
 
@@ -413,67 +260,11 @@ def _pair(table: Table, pairs: Sequence[tuple[str, str]]) -> tuple[Column, Colum
     return None
 
 
-def _format(key: str) -> str:
-    if _PERCENT_WORDS.search(key) or key.lower().endswith("pct"):
-        return "percent"
-    if _COUNT_WORDS.search(key):
-        return "count"
-    if _MONEY_WORDS.search(key):
-        return "money"
-    return "number"
-
-
-def _floats(cells: Sequence[Any]) -> list[float | None]:
-    return [float(cell) if _is_number(cell) else None for cell in cells]
-
-
-def _time_value(value: Any) -> float | None:
-    """A time cell as UTC epoch seconds, or None when it is not one."""
-    if _is_number(value):
-        number = float(value)
-        if number > 1e12:
-            number /= 1000.0
-        return number if number > 1e8 else None
-    if isinstance(value, str) and _ISO_DATE.match(value.strip()):
-        text = value.strip().replace("Z", "+00:00")
-        if len(text) == 7:
-            text += "-01"
-        try:
-            moment = datetime.fromisoformat(text)
-        except ValueError:
-            return None
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=IST)
-        return moment.timestamp()
-    if isinstance(value, str):
-        for pattern in (*_BOOK_TIMES, *_MONTHS):
-            try:
-                return datetime.strptime(value.strip(), pattern).replace(tzinfo=IST).timestamp()
-            except ValueError:
-                continue
-    return None
-
-
-def _time_labels(seconds: Sequence[float]) -> list[str]:
-    """Times as the labels a time axis reads: a date, or a date and an IST clock."""
-    moments = [datetime.fromtimestamp(second, IST) for second in seconds]
-    if len(moments) > 1 and all(
-        (moment.day, moment.hour, moment.minute) == (1, 0, 0) for moment in moments
-    ):
-        return [moment.strftime("%b %Y") for moment in moments]
-    daily = len({(moment.hour, moment.minute) for moment in moments}) <= 1 and (
-        len(moments) < 2 or (seconds[-1] - seconds[0]) / max(1, len(moments) - 1) >= 20 * 3600
-    )
-    if daily:
-        return [moment.strftime("%Y-%m-%d") for moment in moments]
-    return [moment.strftime("%Y-%m-%d %H:%M") for moment in moments]
-
-
 def _monotonic(table: Table, column: Column) -> list[tuple[float, int]] | None:
     """The rows in time order, or None when two rows share a time or one has none."""
     stamped: list[tuple[float, int]] = []
     for position, cell in enumerate(table.values(column.key)):
-        second = _time_value(cell)
+        second = time_value(cell)
         if second is None:
             return None
         stamped.append((second, position))
@@ -490,15 +281,18 @@ def _thin(points: list[Any], limit: int) -> list[Any]:
     return [points[round(index * step)] for index in range(limit)]
 
 
-class Misfit(ValueError):
-    """The result does not fit the shape; the message says why, for the trader."""
-
-
 def _labelled(table: Table) -> tuple[Column, list[str]]:
     label = _label_column(table)
     if label is None:
         raise Misfit("it has no column that names each row")
     return label, [str(cell) for cell in table.values(label.key)]
+
+
+def _limit(options: Mapping[str, Any], ceiling: int) -> int:
+    asked = options.get("limit")
+    if isinstance(asked, int) and not isinstance(asked, bool) and asked > 0:
+        return min(asked, ceiling)
+    return ceiling
 
 
 def _ranking(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
@@ -523,7 +317,7 @@ def _ranking(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
         "values": [number for _, number in pairs],
         "value_label": value.label,
         "value_key": value.key,
-        "format": _format(value.key),
+        "format": figure_format(value.key),
         "label_key": label.key,
     }
 
@@ -544,7 +338,7 @@ def _moved(table: Table) -> list[float | None] | None:
 
 def _change(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     label, labels = _labelled(table)
-    value = _pick(table, options.get("value"), _CHANGE_WORDS)
+    value = _pick(table, options.get("value"), is_change)
     moved = None if value is not None or options.get("value") else _moved(table)
     if moved is not None:
         return _bars_of_change(labels, moved, MOVE_LABEL, MOVE_KEY, label.key, options)
@@ -555,7 +349,7 @@ def _change(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     if not present:
         raise Misfit(f"{value.label} has no figures")
     signed = any(number < 0 for number in present) and any(number > 0 for number in present)
-    if not signed and not _CHANGE_WORDS.search(value.key):
+    if not signed and not is_change(value.key):
         raise Misfit(f"{value.label} is not a change: no figure is below zero")
     return _bars_of_change(labels, numbers, value.label, value.key, label.key, options)
 
@@ -583,18 +377,24 @@ def _bars_of_change(
         "values": [number for _, number in pairs],
         "value_label": value_label,
         "value_key": value_key,
-        "format": _format(value_key),
+        "format": figure_format(value_key),
         "label_key": label_key,
     }
+
+
+def _is_share(key: str) -> bool:
+    return figure_format(key) == "percent" and not is_change(key)
 
 
 def _composition(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     if len(table.rows) < 2:
         raise Misfit("parts of a whole need at least two parts")
     label, labels = _labelled(table)
-    value = _pick(table, options.get("value"), _PERCENT_WORDS)
+    value = _pick(table, options.get("value"), _is_share)
     if value is None:
         raise Misfit("no single figure for the size of each part: name one with options.value")
+    if is_change(value.key):
+        raise Misfit(f"{value.label} is a change, not a share of a whole")
     numbers = _floats(table.values(value.key))
     if any(number is None for number in numbers):
         raise Misfit(f"a part has no {value.label}")
@@ -604,7 +404,7 @@ def _composition(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     total = sum(parts)
     if total <= 0:
         raise Misfit("the parts add up to nothing")
-    if _format(value.key) == "percent" and abs(total - 100.0) > PERCENT_SLACK:
+    if figure_format(value.key) == "percent" and abs(total - 100.0) > PERCENT_SLACK:
         raise Misfit(f"the shares add up to {total:.2f} percent, not 100")
     pairs = sorted(zip(labels, parts, strict=True), key=lambda pair: pair[1], reverse=True)
     if len(pairs) > MAX_PARTS:
@@ -616,7 +416,7 @@ def _composition(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
         "total": math.fsum(parts),
         "value_label": value.label,
         "value_key": value.key,
-        "format": _format(value.key),
+        "format": figure_format(value.key),
         "label_key": label.key,
     }
 
@@ -625,6 +425,11 @@ def _over_time(table: Table) -> tuple[Column, list[tuple[float, int]]]:
     time = _time_column(table)
     if time is None:
         raise Misfit("it has no time column")
+    naming = _entries(table)
+    if naming is not None:
+        raise Misfit(
+            f"each row names its own {naming.label}, so the rows are entries, not points on a line"
+        )
     ordered = _monotonic(table, time)
     if ordered is None:
         raise Misfit(
@@ -660,39 +465,48 @@ def _parts_over_time(table: Table, options: Mapping[str, Any]) -> dict[str, Any]
         )
     points = _thin(list(range(len(ordered))), MAX_POINTS)
     return {
-        "labels": _time_labels([ordered[i][0] for i in points]),
+        "labels": time_labels([ordered[i][0] for i in points]),
         "series": [{**one, "values": [one["values"][i] for i in points]} for one in series],
-        "format": _format(parts[0].key),
+        "format": figure_format(parts[0].key),
         "time_key": time.key,
     }
 
 
+def _lines_of(source: Named, several: bool, options: Mapping[str, Any]) -> list[Column]:
+    """The figures one source draws as lines: those named, else its one price-like figure."""
+    table = source.table
+    asked = options.get("values")
+    if not several and isinstance(asked, list) and asked:
+        columns = [column for column in table.numbers() if column.key in asked]
+        if len(columns) != len(asked):
+            raise Misfit("a column named in options.values is not a figure in this result")
+        return columns
+    column = _pick(table, options.get("value"), None)
+    if column is None and not options.get("value"):
+        measures = _measures(table)
+        column = next(
+            (found for word in _SERIES_WORDS for found in measures if word in key_words(found.key)),
+            None,
+        )
+    if column is None:
+        raise Misfit(f"{source.name} has no single figure over time: name one with options.value")
+    return [column]
+
+
 def _series(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, Any]:
+    """Lines over time: one instrument in its own units, several indexed to 100 at their first time."""
+    several = len(sources) > 1
     found: list[tuple[str, str, dict[float, float]]] = []
     for source in sources:
-        table = source.table
-        time, ordered = _over_time(table)
-        asked = options.get("values")
-        if len(sources) == 1 and isinstance(asked, list) and asked:
-            columns = [column for column in table.numbers() if column.key in asked]
-            if len(columns) != len(asked):
-                raise Misfit("a column named in options.values is not a figure in this result")
-        elif len(sources) == 1 and len(_measures(table)) > 1 and options.get("value") is None:
-            columns = [column for column in _measures(table) if not _COUNT_WORDS.search(column.key)]
-        else:
-            column = _pick(table, options.get("value"), re.compile("|".join(_SERIES_VALUES)))
-            if column is None:
-                raise Misfit(f"{source.name} has no single figure over time")
-            columns = [column]
-        for column in columns:
-            numbers = _floats(table.values(column.key))
-            points: dict[float, float] = {}
-            for second, position in ordered:
-                number = numbers[position]
-                if number is not None:
-                    points[second] = number
-            name = source.name if len(columns) == 1 and len(sources) > 1 else column.label
-            found.append((name, column.key, points))
+        _time, ordered = _over_time(source.table)
+        for column in _lines_of(source, several, options):
+            numbers = _floats(source.table.values(column.key))
+            points = {
+                second: number
+                for second, position in ordered
+                if (number := numbers[position]) is not None
+            }
+            found.append((source.name if several else column.label, column.key, points))
     if not MIN_SERIES <= len(found) <= MAX_SERIES:
         raise Misfit(f"lines over time take one to five series, and this has {len(found)}")
     shared = sorted(set.intersection(*(set(points) for _, _, points in found)))
@@ -700,22 +514,23 @@ def _series(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, A
         raise Misfit("the series share fewer than two times")
     shared = _thin(shared, MAX_POINTS)
     first = [points[shared[0]] for _, _, points in found]
-    rebased = len(found) > 1 and all(value > 0 for value in first)
+    rebased = several and all(value > 0 for value in first)
+    if not rebased and len({figure_format(key) for _, key, _ in found}) > 1:
+        names = " and ".join(name for name, _, _ in found)
+        raise Misfit(f"{names} are in different units, so they are not drawn on one axis")
+    labels = time_labels(shared)
     series = []
     for (name, key, points), base in zip(found, first, strict=True):
         values = [points[second] for second in shared]
         drawn = [round(value * 100.0 / base, 6) for value in values] if rebased else values
         series.append({"name": name, "key": key, "values": drawn, "raw": values})
     return {
-        "labels": _time_labels(shared),
+        "labels": labels,
         "series": series,
         "rebased": rebased,
-        "format": "number" if rebased else _format(found[0][1]),
+        "indexed_at": labels[0] if rebased else None,
+        "format": "number" if rebased else figure_format(found[0][1]),
     }
-
-
-#: The share of a dumbbell's axis two marks must sit apart to read as two.
-_VISIBLE_GAP = 0.03
 
 
 def _gaps_show(pairs: Sequence[tuple[float, float]]) -> bool:
@@ -764,7 +579,7 @@ def _range(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
         "after": [end for _, _, end in rows],
         "before_label": before.label,
         "after_label": after.label,
-        "format": _format(before.key),
+        "format": figure_format(before.key),
         "label_key": label.key,
     }
 
@@ -782,10 +597,8 @@ def _meter(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
         raise Misfit("no value with a low and a high around it")
     low, high = bounds
     row = table.rows[0]
-    reading = row[table.index(value.key) or 0]
-    floor = row[table.index(low.key) or 0]
-    ceiling = row[table.index(high.key) or 0]
-    if not all(_is_number(cell) for cell in (reading, floor, ceiling)):
+    reading, floor, ceiling = (table.at(row, column) for column in (value, low, high))
+    if not all(is_number(cell) for cell in (reading, floor, ceiling)):
         raise Misfit("the value or its range is missing")
     if not floor <= reading <= ceiling or floor == ceiling:
         raise Misfit(f"{value.label} is outside its range")
@@ -796,7 +609,7 @@ def _meter(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
         "value_label": value.label,
         "low_label": low.label,
         "high_label": high.label,
-        "format": _format(value.key),
+        "format": figure_format(value.key),
     }
 
 
@@ -818,7 +631,7 @@ def _compare(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, 
             {
                 "key": column.key,
                 "label": column.label,
-                "format": _format(column.key),
+                "format": figure_format(column.key),
                 "values": _floats(table.values(column.key)),
             }
             for column in measures
@@ -837,38 +650,47 @@ def _headline(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     if len(measures) != 1:
         raise Misfit("there is more than one figure: name one with options.value")
     column = measures[0]
-    cell = table.rows[0][table.index(column.key) or 0]
-    if not _is_number(cell):
+    cell = table.at(table.rows[0], column)
+    if not is_number(cell):
         raise Misfit(f"{column.label} has no figure")
-    return {"value": float(cell), "value_label": column.label, "format": _format(column.key)}
+    return {"value": float(cell), "value_label": column.label, "format": figure_format(column.key)}
 
 
-def _limit(options: Mapping[str, Any], ceiling: int) -> int:
-    asked = options.get("limit")
-    if isinstance(asked, int) and not isinstance(asked, bool) and asked > 0:
-        return min(asked, ceiling)
-    return ceiling
+def _source_key(sources: Sequence[Named]) -> str:
+    """The key of the Source column, kept clear of a column the results hold themselves."""
+    own = any(source.table.index(SOURCE_KEY) is not None for source in sources)
+    return _OWN_SOURCE_KEY if own else SOURCE_KEY
 
 
 def _joined(sources: Sequence[Named]) -> Table:
-    """One table of every source's rows, for sources that each hold rows of one kind."""
+    """One table of every source's rows, led by the result each row came from when there are several."""
     if len(sources) == 1:
         return sources[0].table
-    keys: list[Column] = []
+    keys: list[Column] = [Column(_source_key(sources), "Source", TEXT)]
     for source in sources:
         for column in source.table.columns:
             if all(known.key != column.key for known in keys):
                 keys.append(column)
     rows = []
     for source in sources:
-        positions = [source.table.index(column.key) for column in keys]
+        positions = [source.table.index(column.key) for column in keys[1:]]
         for row in source.table.rows:
-            rows.append(tuple(None if at is None else row[at] for at in positions))
-    columns = tuple(
-        Column(column.key, column.label, _kind(column.key, [row[i] for row in rows]))
-        for i, column in enumerate(keys)
+            cells = (None if at is None else row[at] for at in positions)
+            rows.append((source.name, *cells))
+    columns = (
+        keys[0],
+        *(
+            Column(column.key, column.label, cell_kind(column.key, [row[i] for row in rows]))
+            for i, column in enumerate(keys[1:], start=1)
+        ),
     )
-    return Table(columns, tuple(rows))
+    cuts = [source.table.cut for source in sources if source.table.cut]
+    return Table(
+        columns,
+        tuple(rows),
+        dropped=sum(source.table.dropped for source in sources),
+        cut="; ".join(cuts) or None,
+    )
 
 
 def _drawn_for(shape: str, sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, Any]:
@@ -910,6 +732,10 @@ def _over_time_shape(
     sources: Sequence[Named], table: Table, measures: Sequence[Column]
 ) -> tuple[str, str | None]:
     """Parts over time when every time's figures are shares of 100, else lines, else a table."""
+    for source in sources:
+        naming = _entries(source.table)
+        if naming is not None:
+            return TABLE, f"each row names its own {naming.label}, so the rows are entries"
     if _shares_each_time(table, measures):
         try:
             _parts_over_time(table, {})
@@ -928,11 +754,13 @@ def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
     """The one shape a result plainly fits, or the table and why none or several do.
 
     Deterministic, in this order: one figure is a headline; one row with a
-    value inside its low and high is a meter; a time column whose figures are
-    shares adding up to 100 at each time is parts over time, and with one to
-    five series it is lines; two to four rows of two or more figures is a comparison;
-    one label and one figure is a change when it has both signs, parts of a
-    whole when its shares add up to 100, and a ranking otherwise.
+    value inside its low and high is a meter; a time column makes rows naming
+    different things (orders, positions, results) entries, a table, and
+    otherwise parts over time when its figures are shares adding up to 100 at
+    each time, or lines; two to four rows of two or more figures is a
+    comparison; one label and one figure is a change when it has both signs,
+    parts of a whole when it is a share adding up to 100, and a ranking
+    otherwise.
     """
     table = _joined(sources)
     measures = _measures(table)
@@ -956,9 +784,13 @@ def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
     numbers = [number for number in _floats(table.values(only.key)) if number is not None]
     if any(number < 0 for number in numbers) and any(number > 0 for number in numbers):
         return CHANGE, None
-    if _format(only.key) == "percent" and abs(math.fsum(numbers) - 100.0) <= PERCENT_SLACK:
+    if _is_share(only.key) and abs(math.fsum(numbers) - 100.0) <= PERCENT_SLACK:
         return COMPOSITION, None
     return RANKING, None
+
+
+def _left_out(sources: Sequence[Named]) -> str | None:
+    return next((cut for source in sources if (cut := source.table.left_out())), None)
 
 
 def choose(
@@ -979,8 +811,9 @@ def choose(
             :func:`detect` decides when they do not.
 
     Returns:
-        The chosen view and its spec. A shape the result does not fit is a
-        table, and ``reason`` says why in words a trader reads.
+        The chosen view and its spec. A shape the result does not fit, or one
+        that needs rows the result left out, is a table, and ``reason`` says
+        why in words a trader reads.
     """
     options = options or {}
     reason: str | None = None
@@ -992,6 +825,12 @@ def choose(
         shape, reason = detect(sources)
     elif shape not in SHAPES:
         shape, reason = TABLE, f"there is no {shape} view"
+    missing = _left_out(sources) if shape in _NEEDS_EVERY_ROW else None
+    if missing:
+        shape, reason = (
+            TABLE,
+            f"{missing}, so it is not drawn as {_spoken(shape)}: read fewer rows and draw that",
+        )
     if shape != TABLE:
         try:
             chart = _drawn_for(shape, sources, options)
@@ -1004,9 +843,11 @@ def choose(
 
 
 def _fitted(shape: str, sources: Sequence[Named], options: Mapping[str, Any]) -> Drawn | None:
-    """``sources`` drawn as ``shape``, or None when they do not fit it."""
+    """``sources`` drawn as ``shape``, or None when they do not fit it whole."""
     if shape == TABLE:
         return Drawn(TABLE, VIEW_OF[TABLE], {"chart": None, "table": table_spec(sources)})
+    if shape in _NEEDS_EVERY_ROW and _left_out(sources):
+        return None
     try:
         chart = _drawn_for(shape, sources, options)
     except Misfit:
@@ -1015,7 +856,10 @@ def _fitted(shape: str, sources: Sequence[Named], options: Mapping[str, Any]) ->
 
 
 def _drawn(shape: str, chart: dict[str, Any], sources: Sequence[Named]) -> Drawn:
-    """The view with its Table side, which carries a move worked out for the chart beside its prices."""
+    """The view with its Table side, which carries a move worked out for the chart beside its prices.
+
+    A ranking with a figure below zero is drawn either side of zero, as a change is.
+    """
     table = table_spec(sources)
     if chart.get("value_key") == MOVE_KEY and "parts" not in table:
         moved = _moved(_joined(sources)) or []
@@ -1024,7 +868,10 @@ def _drawn(shape: str, chart: dict[str, Any], sources: Sequence[Named]) -> Drawn
         )
         for row, move in zip(table["rows"], moved, strict=False):
             row.append(move)
-    return Drawn(shape, VIEW_OF[shape], {"chart": chart, "table": table})
+    view = VIEW_OF[shape]
+    if shape == RANKING and any(value < 0 for value in chart["values"]):
+        view = VIEW_OF[CHANGE]
+    return Drawn(shape, view, {"chart": chart, "table": table})
 
 
 def _spoken(shape: str) -> str:
@@ -1042,130 +889,44 @@ def _spoken(shape: str) -> str:
 
 
 def table_spec(sources: Sequence[Named]) -> dict[str, Any]:
-    """Every source's rows as the table view and the Table side of the toggle draw them."""
-    table = _joined(sources) if len(sources) == 1 or _same_columns(sources) else None
-    if table is None:
+    """Every source's rows as the table view and the Table side of the toggle draw them.
+
+    Several sources that share their columns are one table led by a Source
+    column; sources that do not are one table each, named by their source.
+    """
+    if len(sources) > 1 and not _same_columns(sources):
         return {
-            "columns": [{"key": "source", "label": "Source", "kind": TEXT}],
+            "columns": [{"key": SOURCE_KEY, "label": "Source", "kind": TEXT, "format": "number"}],
             "rows": [[source.name] for source in sources],
             "dropped": 0,
-            "parts": [table_spec([source]) for source in sources],
+            "cut": None,
+            "by_source": False,
+            "parts": [{**table_spec([source]), "name": source.name} for source in sources],
         }
-    rows = [list(row) for row in table.rows[:MAX_TABLE_ROWS]]
+    table = _joined(sources)
+    rows: list[list[Any]] = []
+    start = 0
+    for source in sources:
+        held = len(source.table.rows)
+        rows.extend(list(row) for row in table.rows[start : start + min(held, MAX_TABLE_ROWS)])
+        start += held
     return {
         "columns": [
             {
                 "key": column.key,
                 "label": column.label,
                 "kind": column.kind,
-                "format": _format(column.key),
+                "format": figure_format(column.key),
             }
             for column in table.columns
         ],
         "rows": rows,
-        "dropped": table.dropped + max(0, len(table.rows) - MAX_TABLE_ROWS),
+        "dropped": table.dropped + len(table.rows) - len(rows),
+        "cut": table.cut,
+        "by_source": len(sources) > 1,
     }
 
 
 def _same_columns(sources: Sequence[Named]) -> bool:
     first = [column.key for column in sources[0].table.columns]
     return all([column.key for column in source.table.columns] == first for source in sources)
-
-
-#: Rows a chat app's text table shows.
-TEXT_ROWS = 15
-
-
-@dataclass(frozen=True)
-class _TextTable:
-    headers: list[str]
-    rows: list[list[str]]
-    left: int
-    reason: str
-
-
-def _text_table(spec: Mapping[str, Any]) -> _TextTable:
-    found = spec.get("table")
-    table: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
-    columns = [column for column in table.get("columns") or () if isinstance(column, Mapping)]
-    rows = [row for row in table.get("rows") or () if isinstance(row, list)]
-    reason = spec.get("reason")
-    return _TextTable(
-        headers=[str(column.get("label") or column.get("key")) for column in columns],
-        rows=[[_cell_text(cell) for cell in row] for row in rows[:TEXT_ROWS]],
-        left=max(0, len(rows) - TEXT_ROWS) + int(table.get("dropped") or 0),
-        reason=reason if isinstance(reason, str) else "",
-    )
-
-
-def as_text(spec: Mapping[str, Any], title: str = "") -> str:
-    """A drawn view's table as lines a chat app shows, figures as stored, grouped the Indian way."""
-    table = _text_table(spec)
-    lines = [title] if title else []
-    if table.headers:
-        lines.append(" | ".join(table.headers))
-    lines.extend(" | ".join(row) for row in table.rows)
-    if table.left:
-        lines.append(f"and {table.left} more rows")
-    if table.reason:
-        lines.append(f"Shown as a table: {table.reason}.")
-    return "\n".join(lines)
-
-
-def as_markdown(spec: Mapping[str, Any], title: str = "") -> str:
-    """A drawn view's table as a Markdown table, for a report written into a chat as text."""
-    table = _text_table(spec)
-    if not table.headers:
-        return as_text(spec, title)
-    lines = [f"**{_markdown_cell(title)}**", ""] if title else []
-    lines.append("| " + " | ".join(_markdown_cell(header) for header in table.headers) + " |")
-    lines.append("|" + "---|" * len(table.headers))
-    lines.extend(
-        "| " + " | ".join(_markdown_cell(cell) for cell in row) + " |" for row in table.rows
-    )
-    if table.left:
-        lines.extend(["", f"and {table.left} more rows"])
-    if table.reason:
-        lines.extend(["", f"Shown as a table: {table.reason}."])
-    return "\n".join(lines)
-
-
-def _markdown_cell(text: str) -> str:
-    return " ".join(text.split()).replace("|", "\\|")
-
-
-def tables_drawn(frames: Iterable[Mapping[str, Any]]) -> list[str]:
-    """The Markdown table of each view among a turn's stored ``viz`` frames, in order."""
-    return [
-        as_markdown(spec, str(frame.get("title") or ""))
-        for frame in frames
-        if frame.get("kind") == VIEW_KIND and isinstance(spec := frame.get("spec"), Mapping)
-    ]
-
-
-def _cell_text(cell: Any) -> str:
-    if cell is None:
-        return "-"
-    if isinstance(cell, bool) or not _is_number(cell):
-        return str(cell)
-    return indian_grouped(cell)
-
-
-def indian_grouped(value: float) -> str:
-    """``value`` as stored, its whole part grouped in thousands, then lakhs and crores."""
-    text = repr(float(value)) if isinstance(value, float) else str(value)
-    if "e" in text or "E" in text:
-        return text
-    sign = "-" if text.startswith("-") else ""
-    whole, _, fraction = text.lstrip("-").partition(".")
-    if fraction == "0":
-        fraction = ""
-    head, tail = whole[:-3], whole[-3:]
-    groups: list[str] = []
-    while len(head) > 2:
-        groups.insert(0, head[-2:])
-        head = head[:-2]
-    if head:
-        groups.insert(0, head)
-    grouped = ",".join([*groups, tail]) if groups else tail
-    return sign + grouped + (f".{fraction}" if fraction else "")

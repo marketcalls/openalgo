@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from services.agent import data_results, data_shapes
+from services.agent.data_table import Named, Table, read_table
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument
 from services.agent.viz_sink import emit, sink_of, view_not_drawn
@@ -34,10 +36,11 @@ SHOW_DESCRIPTION = (
     "lines or a comparison. Figures from web search or a web page are never drawn. shape: ranking (top or bottom "
     "by one figure), change (up and down), composition (parts of a whole, such as "
     "shareholding), composition_over_time, range (before and after, or low and high), meter "
-    "(one value within its range), series (one to five lines over time; two or more are "
-    "rebased to 100), compare (two to four instruments side by side), headline (one "
+    "(one value within its range), series (lines over time: one instrument in its own "
+    "units, two to five indexed to 100), compare (two to four instruments side by side), headline (one "
     "number), table, or auto. The view and its figures come from the stored result; a "
-    "result that does not fit is drawn as a table that says why. options name columns, "
+    "result that does not fit, or a read that left rows out, is drawn as a table that says "
+    "why. options name columns, "
     "never figures: value, values, limit, sort (desc or asc). After it, say what the view "
     "shows in a line or two; do not repeat its figures."
 )
@@ -113,7 +116,7 @@ class ShowDataToolkit(OpenAlgoToolkit):
         asked = _options(options)
         drawn = data_shapes.choose(
             shape,
-            [data_shapes.Named(one.name, _table(one)) for one in kept],
+            [Named(one.name, _table(one)) for one in kept],
             asked,
             hint=_shared_hint(kept),
         )
@@ -144,7 +147,7 @@ class ShowDataToolkit(OpenAlgoToolkit):
         return wrap_tool_result(SHOW_TOOL, self.to_json(answer))
 
     def _kept(self, source: str | list[str]) -> list[data_results.Kept]:
-        labels = [source] if isinstance(source, str) else source
+        labels = _labels(source)
         if not isinstance(labels, list) or not 1 <= len(labels) <= data_shapes.MAX_SERIES:
             invalid_argument("source", "it takes one result label or a list of 1 to 5.")
         known = self._results.labels() if self._results is not None else []
@@ -158,6 +161,16 @@ class ShowDataToolkit(OpenAlgoToolkit):
             if kept not in found:
                 found.append(kept)
         return found
+
+
+def _labels(source: Any) -> Any:
+    """The labels ``source`` names: one label, a list, or a list some models send as JSON text."""
+    if isinstance(source, str) and source.lstrip().startswith("["):
+        try:
+            source = json.loads(source)
+        except ValueError:
+            return [source]
+    return [source] if isinstance(source, str) else source
 
 
 def _not_kept(label: Any, results: data_results.TurnResults | None) -> str:
@@ -192,29 +205,27 @@ def _shared_hint(kept: Sequence[data_results.Kept]) -> str | None:
     return hints.pop() if len(hints) == 1 else None
 
 
-def _table(kept: data_results.Kept) -> data_shapes.Table:
-    if kept.truncated:
-        invalid_argument(
-            "source",
-            f"{kept.label} was cut short, so it is not drawn as if it were whole.",
-            "Read fewer rows (for history, a larger interval: W for a year, M for longer), "
-            "or query just the rows that matter, and draw that result.",
-        )
-    table = data_shapes.read_table(_answer(kept))
+def _table(kept: data_results.Kept) -> Table:
+    """The kept read as a table, marked with what the read left out when it says it did."""
+    table = read_table(_answer(kept))
     if table is None:
         invalid_argument(
             "source",
             f"{kept.label} ({kept.tool}) holds no rows to draw.",
             "Draw a result whose answer lists rows; text, such as a web page's, is never drawn.",
         )
-    return table
+    return replace(table, cut=kept.cut) if kept.cut else table
 
 
 def _answer(kept: data_results.Kept) -> Any:
-    """What the read answered: a connector's answer without the page and server around it."""
+    """What the read answered: a connector's page without the server around it, or its query's rows."""
     payload = kept.payload
-    if kept.tool == data_results.CONNECTOR_READ and isinstance(payload, Mapping):
-        return payload.get("content")
+    if (
+        kept.tool == data_results.CONNECTOR_READ
+        and isinstance(payload, Mapping)
+        and "content" in payload
+    ):
+        return payload["content"]
     return payload
 
 

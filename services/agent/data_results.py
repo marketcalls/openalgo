@@ -35,6 +35,7 @@ __all__ = [
     "Kept",
     "TurnResults",
     "connector_shape",
+    "left_out",
     "recorder",
     "results_of",
 ]
@@ -71,8 +72,8 @@ class Kept:
     arguments: Mapping[str, Any] = field(default_factory=dict)
     #: The shape a tool's maker says its result has, when one does (``connector.json``).
     hint: str | None = None
-    #: The tool cut its answer short, so the kept rows are not the whole of it.
-    truncated: bool = False
+    #: What the read says it left out, in words, when its rows are not the whole answer.
+    cut: str | None = None
 
     @property
     def name(self) -> str:
@@ -107,7 +108,7 @@ class TurnResults:
         payload: Any,
         arguments: Mapping[str, Any] | None = None,
         hint: str | None = None,
-        truncated: bool = False,
+        cut: str | None = None,
     ) -> Kept | None:
         """Keep ``payload`` under the next label, or None when the turn holds its most."""
         plain = {
@@ -120,7 +121,7 @@ class TurnResults:
             if len(self._kept) >= MAX_RESULTS:
                 return None
             label = f"r{len(self._kept) + 1}-{self.tag}"
-            kept = Kept(label, tool, payload, plain, hint, truncated)
+            kept = Kept(label, tool, payload, plain, hint, cut)
             self._kept[label] = kept
             return kept
 
@@ -162,8 +163,7 @@ class TurnResults:
         if block is None:
             return result
         payload = _json(block["body"])
-        truncated = _cut_short(payload)
-        kept = self.keep(tool, payload, arguments, hint, truncated)
+        kept = self.keep(tool, payload, arguments, hint, left_out(tool, payload))
         if kept is None:
             return result
         return _OPENING.sub(
@@ -173,14 +173,41 @@ class TurnResults:
         )
 
 
-def _cut_short(payload: Any) -> bool:
-    """Whether the read says it left rows out: ``truncated``, or a count of rows it omitted."""
+#: The fields a read counts what it left out in, and what each counts.
+_OMITTED = (
+    ("rows_omitted", "rows"),
+    ("results_omitted", "results"),
+    ("strikes_omitted", "strikes"),
+)
+
+
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def left_out(tool: str, payload: Any) -> str | None:
+    """What a read says it left out of its answer, in words, or None when it sent all of it.
+
+    A read says so by ``truncated``, by a count of the rows, results or
+    strikes it omitted, or, for a connector, by a page of several or a query
+    that matched more rows than it returned.
+    """
     if not isinstance(payload, Mapping):
-        return False
-    omitted = payload.get("rows_omitted")
-    return payload.get("truncated") is True or (
-        isinstance(omitted, int) and not isinstance(omitted, bool) and omitted > 0
-    )
+        return None
+    if payload.get("truncated") is True:
+        return "the tool cut its answer short"
+    for key, things in _OMITTED:
+        omitted = _count(payload.get(key))
+        if omitted > 0:
+            return f"the read left {omitted} {things} out"
+    if tool != CONNECTOR_READ:
+        return None
+    pages = _count(payload.get("pages"))
+    if pages > 1:
+        return f"it is page {_count(payload.get('page'))} of {pages} of the connector's answer"
+    if "query" in payload and payload.get("more") is True:
+        return "more rows matched the query than it returned"
+    return None
 
 
 def _json(body: str) -> Any:

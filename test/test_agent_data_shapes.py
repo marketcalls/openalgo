@@ -7,7 +7,9 @@ from typing import Any
 import pytest
 
 from services.agent import data_shapes as shapes
-from services.agent.data_shapes import AUTO, Named, choose, detect, read_table
+from services.agent import data_table, data_text
+from services.agent.data_shapes import AUTO, choose, detect
+from services.agent.data_table import Named, read_table
 
 DAY = 86_400
 
@@ -93,7 +95,7 @@ class TestReadingAResult:
         table = read_table([{"timestamp": stamp, "price": 1.0}, {"timestamp": stamp, "price": 2.0}])
 
         assert table is not None and table.kind_of("timestamp") == "time"
-        assert shapes._time_value(stamp) == 1765949043.0
+        assert data_table.time_value(stamp) == 1765949043.0
 
     def test_headings_read_as_a_trader_says_them(self) -> None:
         table = read_table(
@@ -144,12 +146,12 @@ class TestReadingAResult:
         assert drawn.spec["chart"]["format"] == expected
 
     def test_rows_past_the_cap_are_counted_not_kept(self) -> None:
-        rows = [{"symbol": f"S{i}", "ltp": float(i)} for i in range(shapes.MAX_ROWS + 7)]
+        rows = [{"symbol": f"S{i}", "ltp": float(i)} for i in range(data_table.MAX_ROWS + 7)]
 
         table = read_table(rows)
 
         assert table is not None
-        assert len(table.rows) == shapes.MAX_ROWS and table.dropped == 7
+        assert len(table.rows) == data_table.MAX_ROWS and table.dropped == 7
 
 
 class TestDetecting:
@@ -202,10 +204,7 @@ class TestDetecting:
 
         found, why = detect([named({"orders": orders})])
 
-        assert (found, why) == (
-            "table",
-            "Timestamp repeats a time or misses one, so its rows are entries, not points on a line",
-        )
+        assert (found, why) == ("table", "each row names its own Symbol, so the rows are entries")
 
     def test_rows_with_no_name_are_a_table(self) -> None:
         found, why = detect([named([{"a": 1.0}, {"a": 2.0}, {"a": 3.0}, {"a": 4.0}, {"a": 5.0}])])
@@ -468,7 +467,7 @@ class TestAsMarkdown:
     def test_a_view_s_table_is_a_markdown_table_grouped_the_indian_way(self) -> None:
         spec = choose("ranking", [named(GAINERS)], {"value": "ltp"}).spec
 
-        text = shapes.as_markdown(spec, "By | price")
+        text = data_text.as_markdown(spec, "By | price")
 
         assert text.splitlines()[:5] == [
             "**By \\| price**",
@@ -480,10 +479,10 @@ class TestAsMarkdown:
         assert "| TCS | 4,100 | -1.1 |" in text
 
     def test_a_table_view_says_why_and_counts_what_it_left_out(self) -> None:
-        rows = [{"symbol": f"S{i}", "note": "a\nb"} for i in range(shapes.TEXT_ROWS + 2)]
+        rows = [{"symbol": f"S{i}", "note": "a\nb"} for i in range(data_text.TEXT_ROWS + 2)]
         spec = {**choose("ranking", [named(rows)]).spec, "reason": "it holds no figure"}
 
-        text = shapes.as_markdown(spec)
+        text = data_text.as_markdown(spec)
 
         assert "| S0 | a b |" in text
         assert text.endswith("and 2 more rows\n\nShown as a table: it holds no figure.")
@@ -491,6 +490,245 @@ class TestAsMarkdown:
     def test_only_data_views_among_a_turn_s_frames_are_tabled(self) -> None:
         view = {"kind": "data_view", "title": "T", "spec": choose("table", [named(GAINERS)]).spec}
 
-        tables = shapes.tables_drawn([{"kind": "candles", "spec": {}}, view, {"kind": "data_view"}])
+        tables = data_text.tables_drawn(
+            [{"kind": "candles", "spec": {}}, view, {"kind": "data_view"}]
+        )
 
         assert len(tables) == 1 and tables[0].startswith("**T**")
+
+
+def bars(prices: list[tuple[float, float, float, float]], start: int = 1_767_205_800) -> Any:
+    """Daily candles whose open, high, low and close differ, as a broker's history sends them."""
+    return {
+        "data": [
+            {
+                "timestamp": start + i * DAY,
+                "open": first,
+                "high": top,
+                "low": bottom,
+                "close": last,
+                "volume": 1_000 + i,
+            }
+            for i, (first, top, bottom, last) in enumerate(prices)
+        ]
+    }
+
+
+ORDER_BOOK = [
+    {"orderid": "1", "symbol": "SBIN", "price": 812.5, "timestamp": "14-Dec-2026 09:15:01"},
+    {"orderid": "2", "symbol": "RELIANCE", "price": 4537.0, "timestamp": "14-Dec-2026 09:20:01"},
+    {"orderid": "3", "symbol": "INFY", "price": 1612.4, "timestamp": "14-Dec-2026 09:25:01"},
+]
+POSITIONS_WITH_EXPIRY = [
+    {"symbol": "NIFTY30DEC26FUT", "expiry": "2026-12-30", "pnl": 1200.0},
+    {"symbol": "BANKNIFTY27JAN27FUT", "expiry": "2027-01-27", "pnl": -300.0},
+]
+RESULTS_CALENDAR = [
+    {"company": "TCS", "date": "2027-01-09", "eps": 34.2},
+    {"company": "INFY", "date": "2027-01-15", "eps": 17.8},
+    {"company": "WIPRO", "date": "2027-01-17", "eps": 5.6},
+]
+
+
+class TestEntriesAreNotPointsOnALine:
+    @pytest.mark.parametrize("rows", [ORDER_BOOK, POSITIONS_WITH_EXPIRY, RESULTS_CALENDAR])
+    def test_rows_that_each_name_a_thing_are_entries_whatever_their_times(
+        self, rows: list[dict[str, Any]]
+    ) -> None:
+        found, why = detect([named({"data": rows})])
+        asked = choose("series", [named({"data": rows})])
+
+        assert found == "table" and "entries" in (why or "")
+        assert asked.view == "table" and "entries" in (asked.reason or "")
+
+    def test_one_instrument_s_rows_over_time_are_still_a_line(self) -> None:
+        rows = [
+            {"symbol": "SBIN", "date": "2026-12-01", "close": 800.0},
+            {"symbol": "SBIN", "date": "2026-12-02", "close": 812.5},
+        ]
+
+        assert detect([named({"data": rows})]) == ("series", None)
+
+
+class TestOneInstrumentOverTime:
+    PRICES = [
+        (100.0, 110.0, 95.0, 105.0),
+        (105.0, 112.0, 101.0, 108.0),
+        (108.0, 109.0, 99.0, 100.0),
+    ]
+
+    @pytest.mark.parametrize("shape", ["series", AUTO])
+    def test_one_history_is_its_close_in_price_units(self, shape: str) -> None:
+        chart = choose(shape, [named(bars(self.PRICES))]).spec["chart"]
+
+        assert [line["name"] for line in chart["series"]] == ["Close"]
+        assert chart["series"][0]["values"] == [105.0, 108.0, 100.0]
+        assert (chart["rebased"], chart["indexed_at"]) == (False, None)
+
+    def test_several_instruments_are_indexed_to_100_at_their_first_shared_date(self) -> None:
+        sbin = named(bars([(1, 1, 1, 800.0), (1, 1, 1, 840.0)]), "SBIN")
+        tcs = named(bars([(1, 1, 1, 4000.0), (1, 1, 1, 3800.0)]), "TCS")
+
+        chart = choose("series", [sbin, tcs]).spec["chart"]
+
+        assert chart["rebased"] is True and chart["indexed_at"] == "2026-01-01"
+        assert [line["values"] for line in chart["series"]] == [[100.0, 105.0], [100.0, 95.0]]
+        assert [line["raw"] for line in chart["series"]] == [[800.0, 840.0], [4000.0, 3800.0]]
+
+    def test_figures_in_different_units_are_not_drawn_on_one_axis(self) -> None:
+        drawn = choose("series", [named(bars(self.PRICES))], {"values": ["close", "volume"]})
+
+        assert drawn.view == "table" and "units" in (drawn.reason or "")
+
+
+class TestRowsLeftOut:
+    ROWS = [
+        {"symbol": f"S{i:03}", "volume": i + 1, "change_pct": (i % 7) - 3.0}
+        for i in range(data_table.MAX_ROWS + 100)
+    ]
+
+    @pytest.mark.parametrize(
+        ("shape", "value"),
+        [("ranking", "volume"), ("composition", "volume"), ("change", "change_pct")],
+    )
+    def test_a_result_past_the_reader_s_cap_is_not_ranked_or_totalled(
+        self, shape: str, value: str
+    ) -> None:
+        drawn = choose(shape, [named({"data": self.ROWS})], {"value": value})
+
+        assert drawn.view == "table"
+        assert f"the view reads its first {data_table.MAX_ROWS}" in (drawn.reason or "")
+
+
+class TestRowsOfSeveralResults:
+    def test_each_row_says_which_result_it_came_from(self) -> None:
+        sbin = named({"data": {"ltp": 812.5, "open": 800.0}}, "SBIN")
+        tcs = named({"data": {"ltp": 4100.0, "open": 4000.0}}, "TCS")
+
+        drawn = choose("compare", [sbin, tcs])
+
+        assert drawn.view == "compare" and drawn.spec["chart"]["labels"] == ["SBIN", "TCS"]
+        table = drawn.spec["table"]
+        assert table["columns"][0]["label"] == "Source"
+        assert [row[0] for row in table["rows"]] == ["SBIN", "TCS"]
+
+    def test_the_table_side_keeps_rows_of_every_result(self) -> None:
+        held = shapes.MAX_TABLE_ROWS // 2 + 10
+        sources = [
+            named(candles([100.0 + i for i in range(held)]), name)
+            for name in ("SBIN", "TCS", "INFY")
+        ]
+
+        table = choose("series", sources).spec["table"]
+
+        assert [row[0] for row in table["rows"]].count("INFY") == held
+        assert table["dropped"] == 0
+
+    def test_a_chat_app_s_text_keeps_rows_of_every_result(self) -> None:
+        sbin = named(candles([800.0 + i for i in range(20)]), "SBIN")
+        tcs = named(candles([4000.0 + i for i in range(20)]), "TCS")
+
+        text = data_text.as_text(choose("series", [sbin, tcs]).spec)
+
+        assert "SBIN" in text and "TCS" in text
+        assert len(text.splitlines()) <= data_text.TEXT_ROWS + 3
+
+    def test_results_with_their_own_columns_are_tables_named_by_result(self) -> None:
+        quote = named({"data": {"ltp": 812.5, "open": 800.0}}, "SBIN")
+        funds = named({"data": {"availablecash": 245310.75}}, "get_funds")
+
+        spec = choose("table", [quote, funds]).spec
+        text = data_text.as_text(spec)
+        markdown = data_text.as_markdown(spec)
+
+        assert [part["name"] for part in spec["table"]["parts"]] == ["SBIN", "get_funds"]
+        assert "SBIN" in text and "812.5" in text and "2,45,310.75" in text
+        assert "**get\\_funds**" in markdown and "| 2,45,310.75 |" in markdown
+
+
+class TestNestedRecords:
+    def test_an_option_chain_keeps_both_sides_named_by_side(self) -> None:
+        chain = {
+            "chain": [
+                {
+                    "strike": 24000,
+                    "ce": {"ltp": 120.5, "oi": 1000},
+                    "pe": {"ltp": 80.25, "oi": 900},
+                },
+                {"strike": 24100, "ce": {"ltp": 70.0, "oi": 1200}, "pe": {"ltp": 130.0, "oi": 700}},
+            ]
+        }
+
+        table = read_table(chain)
+
+        assert table is not None
+        labels = {column.key: column.label for column in table.columns}
+        assert labels == {
+            "strike": "Strike",
+            "ce_ltp": "CE LTP",
+            "ce_oi": "CE OI",
+            "pe_ltp": "PE LTP",
+            "pe_oi": "PE OI",
+        }
+        assert table.values("pe_ltp") == [80.25, 130.0]
+
+    def test_a_record_nested_once_without_a_clash_keeps_its_own_names(self) -> None:
+        table = read_table({"data": [{"symbol": "SBIN", "data": {"ltp": 812.5}}]})
+
+        assert table is not None and [column.key for column in table.columns] == ["symbol", "ltp"]
+
+
+class TestWhatAKeySays:
+    @pytest.mark.parametrize(
+        ("key", "expected"),
+        [
+            ("pivot_point", "number"),
+            ("share_qty", "count"),
+            ("promoter_share", "percent"),
+            ("pChange", "percent"),
+            ("totalTradedVolume", "count"),
+            ("m2mrealized", "money"),
+        ],
+    )
+    def test_a_figure_s_format_reads_whole_words_of_its_key(self, key: str, expected: str) -> None:
+        drawn = choose(
+            "ranking",
+            [named({"data": [{"symbol": "SBIN", key: 2.0}, {"symbol": "TCS", key: 1.0}]})],
+        )
+
+        assert drawn.spec["chart"]["format"] == expected
+
+    def test_percent_changes_that_add_up_to_100_are_not_parts_of_a_whole(self) -> None:
+        rows = [{"symbol": "SBIN", "pchange": 60.0}, {"symbol": "TCS", "pchange": 40.0}]
+
+        assert detect([named({"data": rows})]) == ("ranking", None)
+        assert choose("composition", [named({"data": rows})]).view == "table"
+
+    def test_a_ranking_with_a_figure_below_zero_is_drawn_either_side_of_zero(self) -> None:
+        rows = [{"symbol": "SBIN", "pnl": 340.0}, {"symbol": "TCS", "pnl": -185.0}]
+
+        drawn = choose("ranking", [named({"data": rows})])
+
+        assert (drawn.shape, drawn.view) == ("ranking", "diverging_bars")
+        assert drawn.spec["chart"]["values"] == [340.0, -185.0]
+
+
+class TestTextOfAView:
+    def test_a_label_from_a_connector_cannot_become_a_link_or_emphasis(self) -> None:
+        rows = [
+            {"name": "[click](https://evil.example)", "volume": 2.0},
+            {"name": "*loud* _x_ `code` <b>", "volume": 1.0},
+        ]
+
+        text = data_text.as_markdown(choose("table", [named({"data": rows})]).spec)
+
+        assert "[click](" not in text and "](https" not in text
+        assert "*loud*" not in text and "_x_" not in text and "`code`" not in text
+        assert "<b>" not in text and "https://" not in text
+
+    def test_a_time_column_prints_as_dates_not_grouped_digits(self) -> None:
+        spec = choose("table", [named(candles([800.0, 812.5]))]).spec
+
+        text = data_text.as_text(spec)
+
+        assert "2025-01-01" in text and "1,73,56" not in text

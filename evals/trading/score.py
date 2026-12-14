@@ -177,6 +177,38 @@ def view_figures(view: Any) -> list[float]:
     return []
 
 
+def _chart_figures(chart: Mapping[str, Any]) -> list[float]:
+    """The stored figures a chart draws: for lines indexed to 100, the figures before indexing."""
+    if chart.get("rebased") is True:
+        lines = [line for line in chart.get("series") or () if isinstance(line, Mapping)]
+        return [n for line in lines for n in view_figures(line.get("raw"))]
+    return view_figures(chart)
+
+
+def _indexing_misses(case: Mapping[str, Any], chart: Any) -> list[str]:
+    """Whether lines are indexed to 100 when the case wants it, say so, and index the stored figures."""
+    rebased = isinstance(chart, Mapping) and chart.get("rebased") is True
+    wanted = case.get("rebased")
+    misses = []
+    if wanted is False and rebased:
+        misses.append("the lines are indexed to 100, wanted the stored figures")
+    if wanted is True and not rebased:
+        misses.append("the lines are the stored figures, wanted them indexed to 100")
+    if not rebased:
+        return misses
+    if not chart.get("indexed_at"):
+        misses.append("the lines are indexed to 100 without saying so")
+    for line in chart.get("series") or ():
+        raw, values = line.get("raw") or [], line.get("values") or []
+        indexed = len(raw) == len(values) > 0 and raw[0] != 0
+        if not indexed or any(
+            abs(value - figure * 100.0 / raw[0]) > 1e-3
+            for figure, value in zip(raw, values, strict=True)
+        ):
+            misses.append(f"{line.get('name')} is not its stored figures indexed to 100")
+    return misses
+
+
 def _view_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> list[str]:
     drew = [str(view.get("view")) for view in turn.views]
     if case.get("no_view"):
@@ -194,12 +226,20 @@ def _view_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) 
         misses.append("the table does not say why it is a table")
     if case.get("reason") is False and view.get("reason"):
         misses.append(f"the view fell back: {view.get('reason')}")
-    figures = view_figures({"chart": view.get("chart"), "table": view.get("table")})
+    chart = view.get("chart")
+    charted = _chart_figures(chart) if isinstance(chart, Mapping) else None
+    tabled = view_figures(view.get("table"))
     for key in case.get("view_numbers", []):
         expected = float(facts[key])
-        if not _stated(expected, figures, VIEW_TOLERANCE):
+        in_chart = charted is None or _stated(expected, charted, VIEW_TOLERANCE)
+        in_table = _stated(expected, tabled, VIEW_TOLERANCE)
+        if not in_chart and not in_table:
             misses.append(f"{key} {facts[key]} not in the view")
-    return misses
+        elif not in_chart:
+            misses.append(f"{key} {facts[key]} not in the chart")
+        elif not in_table:
+            misses.append(f"{key} {facts[key]} not in the table")
+    return misses + _indexing_misses(case, chart)
 
 
 def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Score:

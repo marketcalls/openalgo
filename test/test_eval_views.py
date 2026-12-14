@@ -30,8 +30,15 @@ SHAPES = {
 }
 
 
-def drawn(view: str, reason: str | None = None, **chart) -> Turn:
-    return Turn(done="stop", views=[{"view": view, "reason": reason, "chart": chart, "table": {}}])
+def drawn(view: str, reason: str | None = None, rows: list | None = None, **chart) -> Turn:
+    """A turn that drew one view; its table holds ``rows``, else the chart's values as rows."""
+    if rows is None:
+        rows = [[value] for value in chart.get("values", [])]
+    table = {"columns": [{"key": "value"}], "rows": rows}
+    return Turn(
+        done="stop",
+        views=[{"view": view, "reason": reason, "chart": chart or None, "table": table}],
+    )
 
 
 class TestCases:
@@ -101,6 +108,50 @@ class TestScoring:
 
         assert score(case, Turn(done="stop"), FACTS).passed
         assert score(case, drawn("table"), FACTS).misses == ["drew ['table']"]
+
+    def test_a_figure_only_the_table_holds_misses_the_chart(self):
+        case = {"view": "rank_bars", "view_numbers": ["quote.SBIN.ltp"]}
+
+        turn = drawn("rank_bars", rows=[["SBIN", 812.35]], values=[400.0])
+
+        assert score(case, turn, FACTS).misses == ["quote.SBIN.ltp 812.35 not in the chart"]
+
+    def test_a_figure_the_chart_draws_must_be_in_its_table_too(self):
+        case = {"view": "rank_bars", "view_numbers": ["quote.SBIN.ltp"]}
+
+        turn = drawn("rank_bars", rows=[], values=[812.35])
+
+        assert score(case, turn, FACTS).misses == ["quote.SBIN.ltp 812.35 not in the table"]
+
+    def test_lines_indexed_to_100_are_checked_at_their_stored_figures(self):
+        case = {"view": "lines", "view_numbers": ["quote.SBIN.ltp"], "rebased": True}
+        line = {"name": "SBIN", "values": [100.0, 101.54375], "raw": [800.0, 812.35]}
+        right = drawn("lines", rows=[[800.0], [812.35]], rebased=True, series=[line])
+        indexed_at = drawn(
+            "lines", rows=[[800.0], [812.35]], rebased=True, indexed_at="2026-01-01", series=[line]
+        )
+        wrong = {**line, "values": [100.0, 120.0]}
+        miscounted = drawn(
+            "lines", rows=[[812.35]], rebased=True, indexed_at="2026-01-01", series=[wrong]
+        )
+
+        assert score(case, right, FACTS).misses == [
+            "the lines are indexed to 100 without saying so"
+        ]
+        assert score(case, indexed_at, FACTS).passed
+        assert (
+            "SBIN is not its stored figures indexed to 100" in score(case, miscounted, FACTS).misses
+        )
+
+    def test_one_instrument_s_line_in_its_own_units_is_not_indexed(self):
+        case = {"view": "lines", "view_numbers": ["quote.SBIN.ltp"], "rebased": False}
+        line = {"name": "Close", "values": [100.0, 101.54375], "raw": [800.0, 812.35]}
+        turn = drawn("lines", rows=[[812.35]], rebased=True, indexed_at="2026-01-01", series=[line])
+
+        assert (
+            "the lines are indexed to 100, wanted the stored figures"
+            in score(case, turn, FACTS).misses
+        )
 
     def test_figures_sent_as_text_count_and_sources_do_not(self):
         view = {"table": {"rows": [["SBIN", "342.50", True]]}, "sources": [{"label": 7.0}]}

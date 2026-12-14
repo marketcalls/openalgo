@@ -31,6 +31,27 @@ describe('the dashboard theme', () => {
   })
 
   it.each([
+    false,
+    true,
+  ])('draws its series in tokens of its own, leaving the app palette as it is (dark %s)', (dark) => {
+    const theme = dashboardTheme(dark)
+
+    expect([theme.series1, theme.series2, theme.series3, theme.series4, theme.series5]).toEqual([
+      'var(--series-1)',
+      'var(--series-2)',
+      'var(--series-3)',
+      'var(--series-4)',
+      'var(--series-5)',
+    ])
+  })
+
+  it('maps its series tokens to utilities like every other token', () => {
+    for (const step of [1, 2, 3, 4, 5]) {
+      expect(STYLES).toContain(`--color-series-${step}: var(--series-${step});`)
+    }
+  })
+
+  it.each([
     ':root',
     '.dark',
     '.analyzer',

@@ -168,7 +168,7 @@ def turn_ended(
     """Report a routine run whose turn just ended without waiting on the trader. Never raises.
 
     ``tables`` are the Markdown tables of the views the turn drew
-    (:func:`services.agent.data_shapes.tables_drawn`).
+    (:func:`services.agent.data_text.tables_drawn`).
     """
     try:
         run = agent_db.run_of_chat(conversation_id)

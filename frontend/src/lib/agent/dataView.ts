@@ -29,6 +29,10 @@ export interface DataTable {
   rows: Cell[][]
   /** Rows the result held that the view does not carry. */
   dropped: number
+  /** What the read itself left out, in words, when its answer says it left rows out. */
+  cut: string | null
+  /** The result a part's rows came from, for one of several results' own tables. */
+  name: string | null
   /** One table per source, when the sources do not share their columns. */
   parts: DataTable[]
 }
@@ -64,7 +68,10 @@ export interface Stacked extends Labelled {
 export interface Lines extends Labelled {
   view: 'lines'
   series: Series[]
+  /** Several instruments' lines, each indexed to 100 at the first shared time. */
   rebased: boolean
+  /** The time the lines are indexed to 100 at, when they are. */
+  indexedAt: string | null
 }
 
 export interface Dumbbell extends Labelled {
@@ -189,7 +196,9 @@ function readChart(view: string, value: unknown): DataChart | null {
       const lines = labels && series(chart.series, labels.length)
       if (!labels || !lines || labels.length < 2) return null
       if (view === 'stacked_bars') return { view, labels, series: lines, format: shown }
-      return { view, labels, series: lines, rebased: chart.rebased === true, format: shown }
+      const rebased = chart.rebased === true
+      const indexedAt = rebased ? asText(chart.indexed_at) : null
+      return { view, labels, series: lines, rebased, indexedAt, format: shown }
     }
     case 'dumbbell': {
       const before = labels && numbers(chart.before, labels.length)
@@ -274,7 +283,14 @@ function readTable(value: unknown, depth = 0): DataTable | null {
       ? table.parts.map((part) => readTable(part, 1)).filter((part) => part !== null)
       : []
   const dropped = finite(table.dropped)
-  return { columns, rows, dropped: dropped !== null && dropped > 0 ? dropped : 0, parts }
+  return {
+    columns,
+    rows,
+    dropped: dropped !== null && dropped > 0 ? dropped : 0,
+    cut: asText(table.cut),
+    name: asText(table.name),
+    parts,
+  }
 }
 
 /**

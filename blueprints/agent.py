@@ -92,7 +92,7 @@ from services.agent import (
     check_backs,
     compaction,
     data_results,
-    data_shapes,
+    data_text,
     follow_ups,
     inbox,
     journal,
@@ -6002,7 +6002,7 @@ class _TurnRecorder:
 
     def data_tables(self) -> list[str]:
         """The Markdown table of each data view this turn drew, for a report sent as text."""
-        return data_shapes.tables_drawn(self._viz)
+        return data_text.tables_drawn(self._viz)
 
     def questions(self) -> list[dict[str, Any]]:
         """The question cards this turn showed."""

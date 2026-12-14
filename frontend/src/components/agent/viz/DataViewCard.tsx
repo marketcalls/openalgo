@@ -87,7 +87,13 @@ function DataViewFrame({
       ) : (
         <TableSide table={view.table} />
       )}
+      {charted &&
+        side === 'chart' &&
+        view.chart?.view === 'lines' &&
+        view.chart.rebased &&
+        view.chart.indexedAt && <Note>Indexed to 100 at {view.chart.indexedAt}</Note>}
       {view.reason && <Note>Shown as a table: {view.reason}</Note>}
+      {view.table.cut && !view.reason && <Note>{sentence(view.table.cut)}</Note>}
       {failed && <Note>The chart could not be drawn, so the stored rows are shown.</Note>}
       {view.table.dropped > 0 && (
         <Note>
@@ -242,6 +248,11 @@ function TableSide({ table }: { table: DataTable }) {
   )
 }
 
+/** A phrase from the server as a sentence: capital first, full stop last. */
+function sentence(phrase: string): string {
+  return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}.`
+}
+
 function StoredRows({ table }: { table: DataTable }) {
   const formats = table.columns.map((column, index) =>
     column.kind === 'number'
@@ -254,7 +265,13 @@ function StoredRows({ table }: { table: DataTable }) {
   return (
     <div className="max-h-96 overflow-auto px-3 pb-3">
       <table className="w-full border-collapse">
-        <caption className="sr-only">The rows the tool read</caption>
+        {table.name ? (
+          <caption className="pb-1 text-left text-[12px] font-medium text-muted-foreground">
+            {table.name}
+          </caption>
+        ) : (
+          <caption className="sr-only">The rows the tool read</caption>
+        )}
         <thead>
           <tr>
             {table.columns.map((column) => (

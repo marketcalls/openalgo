@@ -29,6 +29,7 @@ from services.agent import (
     bots,
     channel_approvals,
     data_shapes,
+    data_text,
     inbox,
     live_turns,
     media_store,
@@ -474,7 +475,7 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
         elif kind == "viz" and frame.get("kind") == data_shapes.VIEW_KIND:
             spec = frame.get("spec")
             if isinstance(spec, Mapping):
-                reading.cards.append(data_shapes.as_text(spec, str(frame.get("title") or "")))
+                reading.cards.append(data_text.as_text(spec, str(frame.get("title") or "")))
         elif kind == "viz" and frame.get("kind") == backtest_card.KIND:
             reading.cards.append(backtest_card.chat_line(frame.get("spec") or {}))
         elif kind == "ui" or (kind == "viz" and frame.get("kind") != CONNECTOR_CARD):

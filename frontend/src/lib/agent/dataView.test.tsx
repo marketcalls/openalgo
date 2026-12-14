@@ -100,6 +100,7 @@ const CHARTS: DataChart[] = [
       { name: 'TCS', values: [100, 1e-7] },
     ],
     rebased: true,
+    indexedAt: 'Jan',
     format: 'number',
   },
   {

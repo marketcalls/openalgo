@@ -23,6 +23,14 @@ GAINERS = {
         {"symbol": "INFY", "ltp": 1890.0, "change_pct": 0.6},
     ],
 }
+QUOTED = [{"symbol": "SBIN", "ltp": 812.5}, {"symbol": "TCS", "ltp": 4100.0}]
+CHAIN = [
+    {"strike": 24000, "ce": {"ltp": 120.5}, "pe": {"ltp": 80.25}},
+    {"strike": 24100, "ce": {"ltp": 70.0}, "pe": {"ltp": 130.0}},
+]
+#: A connector's records as a page or a query sends them: names once, then rows.
+COLUMNS_ROWS = {"columns": ["symbol", "ltp"], "rows": [["SBIN", 812.5], ["TCS", 4100.0]]}
+CONNECTOR = {"ok": True, "server": "exdata", "tool": "movers"}
 LABEL = re.compile(r'<tool_result result="(r\d+-[a-z]{3})"')
 TAG = "kqd"
 R1, R2 = f"r1-{TAG}", f"r2-{TAG}"
@@ -112,26 +120,55 @@ class TestKeepingResults:
 
         assert LABEL.match(stamped)
         kept = results.get(R1)
-        assert kept is not None and kept.payload == payload and not kept.truncated
+        assert kept is not None and kept.payload == payload and kept.cut is None
 
     @pytest.mark.parametrize(
-        ("payload", "cut"),
+        ("tool", "payload", "cut"),
         [
-            ({"ok": True, "truncated": True, "rows": [[1]]}, True),
-            ({"rows_total": 261, "rows_omitted": 172, "candles": [{"close": 1.0}]}, True),
-            ({"rows_total": 52, "rows_omitted": 0, "candles": [{"close": 1.0}]}, False),
-            ({"rows_omitted": True, "candles": [{"close": 1.0}]}, False),
+            ("t", {"ok": True, "truncated": True, "rows": [[1]]}, "the tool cut its answer short"),
+            (
+                "get_history",
+                {"rows_total": 261, "rows_omitted": 172, "candles": [{"close": 1.0}]},
+                "the read left 172 rows out",
+            ),
+            (
+                "get_quotes",
+                {"results": QUOTED, "results_omitted": 2},
+                "the read left 2 results out",
+            ),
+            (
+                "option_chain",
+                {"chain": CHAIN, "strikes_omitted": 10},
+                "the read left 10 strikes out",
+            ),
+            (
+                "call_mcp_tool",
+                {**CONNECTOR, "page": 2, "pages": 3, "content": {"data": COLUMNS_ROWS}},
+                "it is page 2 of 3 of the connector's answer",
+            ),
+            (
+                "call_mcp_tool",
+                {**CONNECTOR, "query": "over 150 rows of data", **COLUMNS_ROWS, "more": True},
+                "more rows matched the query than it returned",
+            ),
+            (
+                "get_history",
+                {"rows_total": 52, "rows_omitted": 0, "candles": [{"close": 1.0}]},
+                None,
+            ),
+            ("get_history", {"rows_omitted": True, "candles": [{"close": 1.0}]}, None),
+            ("call_mcp_tool", {**CONNECTOR, "page": 1, "pages": 1, "content": {"x": 1}}, None),
         ],
     )
-    def test_a_read_that_says_it_left_rows_out_is_marked_cut(
-        self, payload: dict[str, Any], cut: bool
+    def test_a_read_that_says_it_left_rows_out_is_kept_with_what_it_left_out(
+        self, tool: str, payload: dict[str, Any], cut: str | None
     ) -> None:
         results = data_results.TurnResults(TAG)
 
-        results.stamp("t", block(payload))
+        results.stamp(tool, block(payload, tool=tool))
 
         kept = results.get(R1)
-        assert kept is not None and kept.truncated is cut
+        assert kept is not None and kept.cut == cut
 
     @pytest.mark.parametrize(
         "result",
@@ -389,11 +426,6 @@ class TestShowData:
                 prompts.wrap_tool_result("fetch_page", "SBIN closed at 812.5"),
                 "holds no rows to draw",
             ),
-            (block({"ok": True, "truncated": True, "rows": [[1, 2]]}), "was cut short"),
-            (
-                block({"rows_total": 261, "rows_omitted": 172, "candles": [{"close": 1.0}]}),
-                "W for a year",
-            ),
         ],
     )
     def test_a_kept_read_it_cannot_draw_whole_is_refused(self, result: str, says: str) -> None:
@@ -405,6 +437,81 @@ class TestShowData:
         with pytest.raises(RetryAgentRun, match=says):
             show(context, "auto", R1)
         assert viz_sink.drain(sink) == []
+
+    @pytest.mark.parametrize(
+        ("tool", "payload", "value", "says"),
+        [
+            (
+                "get_history",
+                {"rows_total": 261, "rows_omitted": 172, "data": QUOTED},
+                "ltp",
+                "the read left 172 rows out",
+            ),
+            ("get_quotes", {"results": QUOTED, "results_omitted": 2}, "ltp", "left 2 results out"),
+            ("option_chain", {"chain": CHAIN, "strikes_omitted": 10}, "ce_ltp", "left 10 strikes"),
+            ("top_movers", {"truncated": True, "data": QUOTED}, "ltp", "cut its answer short"),
+            (
+                "call_mcp_tool",
+                {**CONNECTOR, "page": 1, "pages": 3, "content": {"data": COLUMNS_ROWS}},
+                "ltp",
+                "page 1 of 3",
+            ),
+            (
+                "call_mcp_tool",
+                {**CONNECTOR, "query": "over 150 rows of data", **COLUMNS_ROWS, "more": True},
+                "ltp",
+                "more rows matched",
+            ),
+        ],
+    )
+    def test_a_read_that_left_rows_out_is_a_table_that_says_so(
+        self, tool: str, payload: dict[str, Any], value: str, says: str
+    ) -> None:
+        context, sink, results = turn()
+        results.stamp(tool, block(payload, tool=tool))
+
+        answer = show(context, "ranking", R1, {"value": value})
+
+        frame = drawn(sink)
+        assert frame.spec["view"] == "table"
+        assert says in frame.spec["reason"] and "table_because" in answer
+        assert frame.spec["table"]["rows"]
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {**CONNECTOR, "query": "over 2 rows of data", **COLUMNS_ROWS},
+            {
+                **CONNECTOR,
+                "page": 1,
+                "pages": 1,
+                "rows": "rows 1-2 of 2",
+                "content": {"data": COLUMNS_ROWS},
+            },
+        ],
+    )
+    def test_a_connector_s_columns_and_rows_are_drawn(self, payload: dict[str, Any]) -> None:
+        context, sink, results = turn()
+        results.stamp("call_mcp_tool", block(payload, tool="call_mcp_tool"))
+
+        show(context, "ranking", R1, {"value": "ltp"})
+
+        frame = drawn(sink)
+        assert frame.spec["view"] == "rank_bars"
+        assert frame.spec["chart"]["values"] == [4100.0, 812.5]
+
+    def test_a_list_of_labels_sent_as_text_is_read_as_that_list(self) -> None:
+        context, sink, results = turn()
+        results.stamp("top_movers", block(GAINERS))
+
+        show(context, "ranking", json.dumps([R1]), {"value": "ltp"})
+
+        assert drawn(sink).spec["view"] == "rank_bars"
+
+    def test_a_run_with_market_reads_alone_is_still_taught_when_to_draw(self) -> None:
+        prompt = prompts.build_system_prompt(toolkits={"market"})
+
+        assert "WHEN TO DRAW SOMETHING" in prompt
 
     def test_rows_with_no_figure_are_drawn_as_a_table_of_the_stored_cells(self) -> None:
         context, sink, results = turn()
