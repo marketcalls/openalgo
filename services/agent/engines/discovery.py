@@ -35,7 +35,7 @@ waits on a probe and returns::
           "confinement": "untested",      # the routes replace it from ag_engine
           "reason": str | None,           # a sentence for the trader, when one applies
           "install_command": str | None,  # copyable; server form when needed
-          "install_note": str | None,     # e.g. "Grok Build is not available on Windows."
+          "install_note": str | None,     # e.g. "OpenAlgo does not support Grok Build on Windows yet."
           "update_command": str | None,   # set when outdated
           "sandbox_blocked": bool,        # the CLI's own sandbox refused to start (Linux)
           "sign_in_kind": "terminal" | "device",

@@ -152,11 +152,11 @@ describe('EnginesPanel', () => {
     expect(within(codex).getByText(/Checking whether Codex is installed/)).toBeInTheDocument()
   })
 
-  it('shows Grok Build as not available on Windows, with nothing to install or sign in', async () => {
+  it('shows Grok Build as not supported on Windows, with nothing to install or sign in', async () => {
     served = listing([
       grokSnapshot({
         available: false,
-        unavailable_reason: 'Grok Build is not available on Windows.',
+        unavailable_reason: 'OpenAlgo does not support Grok Build on Windows yet.',
         installed: false,
         path: null,
         version: null,
@@ -166,7 +166,9 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const grok = await row('Grok Build')
-    expect(within(grok).getByText('Grok Build is not available on Windows.')).toBeInTheDocument()
+    expect(
+      within(grok).getByText('OpenAlgo does not support Grok Build on Windows yet.')
+    ).toBeInTheDocument()
     expect(within(grok).getByText('Not available here')).toBeInTheDocument()
     expect(
       within(grok)
