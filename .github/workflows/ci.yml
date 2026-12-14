@@ -34,6 +34,10 @@ jobs:
       # waiting for its code path, and the tree has none.
       - name: No undefined names
         run: uv run ruff check . --select F821
+      # Blocking: the test jobs name their files one by one, so a new test
+      # file would otherwise run nowhere without anything saying so.
+      - name: Every test file runs in CI or is listed as not run
+        run: uv run python scripts/check_ci_test_files.py
       - name: Ruff lint check
         run: uv run ruff check .
         continue-on-error: true  # Pre-existing warnings in broker modules
@@ -97,6 +101,7 @@ jobs:
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
             test/test_lint_changed.py \
             test/test_ci_part.py \
+            test/test_check_ci_test_files.py \
             test/test_ci_runner_retry.py \
             test/test_ci_security_scan.py \
             test/test_manual_scripts_not_collected.py \
@@ -160,6 +165,7 @@ jobs:
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
             test/test_agent_engine_default.py \
+            test/test_agent_engine_toolkits.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -543,6 +549,7 @@ jobs:
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py
           test/test_agent_engine_default.py
+          test/test_agent_engine_toolkits.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
