@@ -249,7 +249,7 @@ def approval_paused(
                 "session_id": str(confirm.get("session_id") or ""),
                 "requirements": requirements,
                 "trading": confirm.get("trading") is True,
-                "question_id": question_of_run(
+                "question_id": _asked_with(
                     user_id, conversation_id, str(confirm.get("run_id") or "")
                 ),
             },
@@ -286,7 +286,7 @@ def question_asked(
             card={
                 "questions": [dict(q) for q in questions],
                 "trading": trading,
-                "question_id": question_of_run(user_id, conversation_id, run_id),
+                "question_id": _asked_with(user_id, conversation_id, run_id),
             },
             request_id=str(frame.get("id") or "") or None,
         ),
@@ -345,22 +345,30 @@ def _newest_question(conversation_id: int) -> str:
     return ""
 
 
-def question_of_run(user_id: str, conversation_id: int, run_id: str) -> int | None:
-    """The id of the message that started run ``run_id``: the one its earlier item kept, as a
-    resumed run that pauses again was started by that message, not by one sent since; else the
-    chat's newest question."""
-    if run_id:
-        try:
-            earlier = agent_db.inbox_item_of(user_id, run_id=run_id)
-        except agent_db.InboxUnreadable:
-            earlier = None
-        kept = (earlier or {}).get("card", {}).get("question_id")
-        if isinstance(kept, int) and not isinstance(kept, bool):
-            return kept
-    return turn_question_id(conversation_id)
+def kept_question_id(card: Mapping[str, Any]) -> int | None:
+    """The id of the message whose turn opened an item, as its card kept it; None for none."""
+    kept = card.get("question_id")
+    return kept if isinstance(kept, int) and not isinstance(kept, bool) else None
 
 
-def turn_question_id(conversation_id: int) -> int | None:
+def question_of_run(user_id: str, run_id: str) -> int | None:
+    """The id of the message that started run ``run_id``, as its newest item kept it; None
+    when no item of the run kept one."""
+    try:
+        item = agent_db.inbox_item_of(user_id, run_id=run_id)
+    except agent_db.InboxUnreadable:
+        return None
+    return None if item is None else kept_question_id(item["card"])
+
+
+def _asked_with(user_id: str, conversation_id: int, run_id: str) -> int | None:
+    """The message an item's turn was asked with. A resumed run that pauses again was
+    started by its first message, not by one sent since; a new turn by the chat's newest."""
+    kept = question_of_run(user_id, run_id) if run_id else None
+    return kept if kept is not None else _turn_question_id(conversation_id)
+
+
+def _turn_question_id(conversation_id: int) -> int | None:
     """The id of the message that started the chat's newest turn: its newest question
     that did not join a turn already answering."""
     for row in reversed(agent_db.list_messages(conversation_id, limit=20)):
