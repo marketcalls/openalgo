@@ -20,7 +20,7 @@ function provider(id: string): string | null {
 
 /** The sign-in `id` answers through: its listed group, else that of another
  * listed model of the same provider. */
-function groupOf(engine: EngineSnapshot, id: string): string | null {
+export function groupOf(engine: EngineSnapshot, id: string): string | null {
   const options = engine.models?.options ?? []
   const listed = options.find((model) => model.id === id)
   if (listed) return listed.group ?? null
@@ -60,7 +60,12 @@ export function signInFailure(
   return engine.sign_ins.find((signIn) => signIn.name === group)?.failure ?? null
 }
 
-/** The failure of the sign-in the model a select value names answers through. */
-export function chosenFailure(engine: EngineSnapshot, value: string): EngineSignInFailure | null {
-  return value === ITS_DEFAULT ? null : signInFailure(engine, groupOf(engine, value))
+/** The sign-in the model a select value names answers through, with its last failure. */
+export function chosenSignIn(
+  engine: EngineSnapshot,
+  value: string
+): { name: string; failure: EngineSignInFailure } | null {
+  const name = value === ITS_DEFAULT ? null : groupOf(engine, value)
+  const failure = signInFailure(engine, name)
+  return name && failure ? { name, failure } : null
 }

@@ -384,10 +384,15 @@ def _free_limit_sentence(model: str | None) -> str:
     subject = signins.short(model) if model else f"{TITLE}'s own default model"
     others = signins.others(provider)
     here = f" ({_spoken(others)} here)" if others else ""
+    named = signins.name_of(provider)
+    limit = (
+        f"{named}'s free usage limit"
+        if named != provider
+        else f'The free usage limit of the "{bounded_text(provider, 64)}" sign-in'
+    )
     return (
-        f"{signins.name_of(provider)}'s free usage limit is reached for {subject}. Choose a "
-        f"model from another sign-in for {TITLE} in Agent settings{here}, or try again after "
-        "the limit resets."
+        f"{limit} is reached for {subject}. Choose a model from another sign-in for {TITLE} "
+        f"in Agent settings{here}, or try again after the limit resets."
     )
 
 

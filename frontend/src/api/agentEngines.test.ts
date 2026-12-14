@@ -134,6 +134,7 @@ describe('engine routes', () => {
     const {
       sign_out_command: _signOut,
       sign_in_per_provider: _perProvider,
+      sign_ins: _signIns,
       ...older
     } = opencodeSnapshot()
     client.get.mockResolvedValue({
@@ -156,6 +157,7 @@ describe('engine routes', () => {
       null,
     ])
     expect(read.engines.map((engine) => engine.sign_in_per_provider)).toEqual([true, false, false])
+    expect(read.engines.map((engine) => engine.sign_ins)).toEqual([[], [], []])
   })
 
   it('reads an automatic re-test while it runs, and how the last one ended', async () => {

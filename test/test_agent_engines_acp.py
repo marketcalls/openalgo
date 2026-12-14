@@ -233,7 +233,7 @@ class TestTurns:
         assert prompt_text(prompt) == f"{SYSTEM}\n\n{MESSAGE}"
         (report,) = hooks.sessions
         assert report.engine_kind == CLI and report.session_id.startswith("ses_fake")
-        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
+        (call,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
         assert call["cwd"] == str(procs.conversation_dir(1))
         assert process_gone(run.pid)
 
@@ -349,7 +349,7 @@ class TestTurns:
 
         play(request())
 
-        (start,) = [call for call in calls(engines.home, CLI) if call["argv"] == ["acp"]]
+        (start,) = [call for call in calls(engines.home, CLI) if call["argv"][:1] == ["acp"]]
         assert json.loads(start["config_content"]) == {
             **scripted,
             "agent": {"title": {"disable": True}},
@@ -639,7 +639,7 @@ class TestBridge:
         assert server["name"] == mounted.name and server["command"] == mounted.mcp_server["command"]
         assert {item["name"] for item in server["env"]} == {"OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"}
         token = mounted.mcp_server["env"]["OA_BRIDGE_TOKEN"]
-        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
+        (call,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
         assert token not in json.dumps(call)
 
     def test_the_turn_allows_only_its_bridges_tools_in_opencodes_permission(self, engines, mounted):

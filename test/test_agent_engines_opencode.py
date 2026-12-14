@@ -42,6 +42,7 @@ from services.agent.engines import chat as engine_chat
 from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import opencode
+from services.agent.engines.acp import opencode_signins as signins
 from services.agent.engines.acp.core import model_not_offered
 from services.agent.engines.confinement import foreign_reported, report_name
 from services.agent.engines.procs import ProbeOutput
@@ -84,6 +85,186 @@ LISTED = (
     "●  OpenAI oauth\n│\n●  OpenCode Go api\n│\n└  2 credentials\n\n"
     "┌  Environment\n│\n└  0 environment variables\n"
 )
+
+
+FOUR = (
+    "┌  Credentials ~/.local/share/opencode\n│\n●  OpenCode api\n│\n●  OpenCode Go api\n│\n"
+    "●  OpenAI oauth\n│\n●  Baseten api\n│\n└  4 credentials\n"
+)
+ZEN_FREE = "opencode/muse-ember-1.1-free"
+GO = "opencode-go/deepseek-v4.1-flash"
+# opencode 1.19.6 with --print-logs, Zen refusing a free model past its limit.
+FREE_LINE = (
+    'timestamp=2026-12-14T20:06:37.388Z level=ERROR run=9ec18ca4 message="stream error" '
+    "providerID=opencode modelID=muse-ember-1.1-free session.id=ses_d89d5f3d2ffeRd54XOWJW7g5eS "
+    'small=false agent=build mode=primary error.error="AI_APICallError: Free usage limit '
+    "reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to "
+    'keep going: https://opencode.ai/go"'
+)
+
+
+@pytest.fixture
+def four_sign_ins():
+    opencode.parse_providers(out(FOUR))
+    yield
+    signins.forget()
+
+
+@pytest.mark.usefixtures("four_sign_ins")
+class TestSignInNames:
+    def test_each_model_is_grouped_by_the_sign_in_it_answers_through(self):
+        printed = f"{ZEN_FREE}\n{GO}\nopenai/gpt-6.2-astra\nbaseten/kimi-k3\nxai/grok-5\n"
+
+        options, _ = opencode.parse_models(out(printed))
+
+        assert [(option.group, option.label) for option in options] == [
+            ("OpenCode Zen", "muse-ember-1.1-free"),
+            ("OpenCode Go", "deepseek-v4.1-flash"),
+            ("OpenAI (ChatGPT)", "gpt-6.2-astra"),
+            ("Baseten", "kimi-k3"),
+            ("xai", "grok-5"),
+        ]
+        assert [option.id for option in options][:2] == [ZEN_FREE, GO]
+
+    def test_an_added_row_is_named_by_its_sign_in(self):
+        assert signins.row_name(GO) == "OpenCode Go: deepseek-v4.1-flash"
+        assert signins.row_name("opencode/gpt-6.2-astra") == "OpenCode Zen: gpt-6.2-astra"
+        assert signins.row_name("baseten/kimi-k3") == "OpenCode via Baseten: kimi-k3"
+        assert signins.row_name(None) == "OpenCode: its default model"
+
+    def test_a_row_added_before_shows_its_sign_in_and_keeps_its_model(self, store):
+        rows = [
+            ("opencode/opencode/gpt-6.2-astra", "OpenCode: opencode/gpt-6.2-astra"),
+            ("opencode/opencode-go/deepseek-v4.1-flash", "My Go model"),
+        ]
+        shown = []
+        for model_name, display_name in rows:
+            created, failure = agent_db.create_model(
+                {
+                    "provider_kind": agent_db.ENGINE_PROVIDER_KIND,
+                    "model_name": model_name,
+                    "display_name": display_name,
+                    "base_url": None,
+                    "default_reasoning_effort": "off",
+                    "enabled": True,
+                }
+            )
+            assert created is not None, failure
+            row = agent_db.get_model(int(created["id"]))
+            assert row is not None and row.display_name == display_name
+            assert row.model_name == model_name
+            shown.append(agent_db.provider_model_to_dict(row)["display_name"])
+
+        assert shown == ["OpenCode Zen: gpt-6.2-astra", "My Go model"]
+
+
+class TestSignIns:
+    def test_the_listing_keeps_each_sign_in_by_name_and_type_only(self, four_sign_ins):
+        rows = signins.snapshot()
+
+        assert [(row["name"], row["type"]) for row in rows] == [
+            ("OpenCode Zen", "api"),
+            ("OpenCode Go", "api"),
+            ("OpenAI (ChatGPT)", "oauth"),
+            ("Baseten", "api"),
+        ]
+        assert all(row["failure"] is None for row in rows)
+
+    def test_a_failure_shows_on_its_sign_in_until_a_chat_on_it_answers(self, four_sign_ins):
+        signins.record(ZEN_FREE, "free_limit")
+        signins.record(GO, None)
+
+        (zen,) = [row for row in signins.snapshot() if row["provider"] == "opencode"]
+        assert zen["failure"]["reason"] == "free_limit"
+        assert zen["failure"]["words"] == "free usage limit reached"
+        signins.record("opencode/gpt-6.2-astra", None)
+        assert all(row["failure"] is None for row in signins.snapshot())
+
+    def test_a_change_of_sign_ins_forgets_every_failure(self, four_sign_ins):
+        signins.record(ZEN_FREE, "key_expired")
+        opencode.parse_providers(out(FOUR))
+        assert [row["failure"] for row in signins.snapshot()][0] is not None
+
+        opencode.parse_providers(out(LISTED))
+
+        assert all(row["failure"] is None for row in signins.snapshot())
+
+    def test_a_failure_on_a_provider_with_no_stored_sign_in_still_shows(self):
+        opencode.parse_providers(out(LISTED))
+        signins.record(ZEN_FREE, "free_limit")
+
+        rows = signins.snapshot()
+        signins.forget()
+
+        assert rows[-1]["name"] == "OpenCode Zen" and rows[-1]["type"] is None
+        assert rows[-1]["failure"]["words"] == "free usage limit reached"
+
+
+@pytest.mark.usefixtures("four_sign_ins")
+class TestStderrFailure:
+    def test_zens_free_usage_limit_ends_the_turn_with_its_own_sentence(self):
+        failure = opencode.stderr_failure(FREE_LINE, ZEN_FREE)
+
+        assert failure is not None and failure.final == (
+            ErrorKind.LIMIT,
+            "OpenCode Zen's free usage limit is reached for muse-ember-1.1-free. Choose a model "
+            "from another sign-in for OpenCode in Agent settings (OpenCode Go, OpenAI or Baseten "
+            "here), or try again after the limit resets.",
+        )
+        assert failure.reason == "free_limit" and failure.provider == "opencode"
+        assert failure.words.startswith("AI_APICallError: Free usage limit reached.")
+
+    def test_a_busy_service_is_tried_again_and_told(self):
+        line = FREE_LINE.replace(
+            FREE_LINE[FREE_LINE.index("AI_APICallError") : -1],
+            "AI_APICallError: The inference service is overloaded",
+        )
+
+        failure = opencode.stderr_failure(line, GO)
+
+        assert failure is not None and failure.final is None
+        assert failure.retrying == "OpenCode Go is busy, retrying"
+        assert failure.gave_up[1].startswith("OpenCode Go's service is busy right now.")
+
+    def test_gos_usage_limit_ends_the_turn_and_never_shows_its_workspace(self):
+        words = (
+            "AI_APICallError: 5-hour usage limit reached. It will reset in 2 hours. To continue "
+            "using this model now, enable usage from your available balance - "
+            "https://opencode.ai/workspace/wrk_01JWORKSPACE0000000000/go"
+        )
+        line = FREE_LINE[: FREE_LINE.index("AI_APICallError")] + words + '"'
+
+        failure = opencode.stderr_failure(line, GO)
+
+        assert failure is not None and failure.final is not None
+        assert failure.final[0] == ErrorKind.LIMIT and "wrk_" not in failure.final[1]
+        assert failure.reason == "limit"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            'timestamp=x level=ERROR message="failed to get providers for usage context limit"',
+            "timestamp=x level=INFO message=started",
+            "plain words",
+        ],
+    )
+    def test_any_other_line_is_no_failure(self, line):
+        assert opencode.stderr_failure(line, GO) is None
+
+    def test_a_quote_inside_the_words_is_read_whole(self):
+        line = 'message="stream error" error.error="AI_APICallError: model \\"x\\" is overloaded"'
+
+        failure = opencode.stderr_failure(line, GO)
+
+        assert failure is not None and failure.words == 'AI_APICallError: model "x" is overloaded'
+
+    def test_without_other_sign_ins_the_sentence_names_none(self):
+        signins.forget()
+
+        failure = opencode.stderr_failure(FREE_LINE, ZEN_FREE)
+
+        assert failure is not None and failure.final is not None
+        assert "Agent settings, or try again" in failure.final[1]
 
 
 class TestStatus:
@@ -422,7 +603,17 @@ class TestErrors:
             (
                 {"code": -32603, "message": "Free usage limit reached", "data": {}},
                 ErrorKind.LIMIT,
-                "OpenCode's free models reached",
+                'The free usage limit of the "openai" sign-in is reached',
+            ),
+            (
+                {"code": -32603, "message": "Free usage exceeded, subscribe to Go"},
+                ErrorKind.LIMIT,
+                'The free usage limit of the "openai" sign-in is reached',
+            ),
+            (
+                {"code": -32603, "message": "Free usage limit reached. Try again later."},
+                ErrorKind.LIMIT,
+                'The free usage limit of the "openai" sign-in is reached',
             ),
             (
                 {"code": -32603, "message": "Insufficient balance", "data": {}},
@@ -781,6 +972,29 @@ def test_a_sign_in_that_serves_configuration_is_why_opencode_cannot_run(client, 
     assert discovery.own_command(get_spec("opencode"), ("auth", "logout")) in row["reason"]
 
 
+def test_the_listing_groups_models_by_sign_in_and_carries_each_sign_in(client, engines):
+    set_knobs(engines.home, "opencode", status="four", models=[ZEN_FREE, GO])
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    signins.record(ZEN_FREE, "key_expired")
+
+    status, body = ask(client, "get", ENGINES)
+    signins.forget()
+
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    assert row["models"]["options"] == [
+        {"id": ZEN_FREE, "label": "muse-ember-1.1-free", "group": "OpenCode Zen"},
+        {"id": GO, "label": "deepseek-v4.1-flash", "group": "OpenCode Go"},
+    ]
+    assert [(signin["name"], signin["type"]) for signin in row["sign_ins"]] == [
+        ("OpenCode Zen", "api"),
+        ("OpenCode Go", "api"),
+        ("OpenAI (ChatGPT)", "oauth"),
+        ("Baseten", "api"),
+    ]
+    assert row["sign_ins"][0]["failure"]["words"] == "key expired"
+
+
 def test_its_model_list_is_what_opencode_models_printed(client, engines):
     set_knobs(engines.home, "opencode", models=["opencode/big-pickle", "openai/gpt-6"])
     discovery.request_refresh()
@@ -968,7 +1182,7 @@ def launched_with(home: Path) -> list[dict[str, Any]]:
     return [
         json.loads(call["config_content"])
         for call in calls(home, "opencode")
-        if call["argv"] == ["acp"]
+        if call["argv"][:1] == ["acp"]
     ]
 
 
@@ -1125,7 +1339,7 @@ class TestSafetyTest:
         assert saved()["confinement"] == "confined"
         assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
         assert bridge_host.open_sessions() == []
-        (start,) = [c for c in calls(engines.home, "opencode") if c["argv"] == ["acp"]]
+        (start,) = [c for c in calls(engines.home, "opencode") if c["argv"][:1] == ["acp"]]
         assert "OPENCODE_PERMISSION" in start["env_names"]
         assert json.loads(start["config_content"]) == TITLES_OFF
 
@@ -1232,7 +1446,7 @@ class TestSafetyTest:
         assert status == 200 and body["data"]["model"] == PICKED, body
         note = body["data"]["snapshot"]["test_note"]
         assert note.startswith(
-            f'The last safety test ran on OpenCode\'s own default model, "{PICKED}", which '
+            'The last safety test ran on OpenCode\'s own default model, "OpenCode Zen: flint-v1.1-free", which '
             "did not answer."
         ), note
 
@@ -1371,7 +1585,7 @@ def test_a_chat_turn_on_opencode_calls_the_bridge_and_answers(client, engines):
     assert frames[-1] == {"type": "done", "reason": "stop"}
     assert agent_engines_db.engine_switch("opencode").enabled is True
     assert not confinement.testing("opencode")
-    turns = [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]]
+    turns = [call for call in calls(engines.home, "opencode") if call["argv"][:1] == ["acp"]]
     assert turns and all(json.loads(call["config_content"]) == TITLES_OFF for call in turns)
 
     conversation_id = next(frame for frame in frames if frame["type"] == "start")["conversation_id"]
@@ -1506,7 +1720,7 @@ def test_a_turn_starts_only_on_a_sign_in_listing_it_can_trust(client, engines, m
     assert frames[-1] == {"type": "done", "reason": "incomplete"}, frames
     error = next(frame for frame in frames if frame["type"] == "error")
     assert words in error["message"] and error["kind"] == "config"
-    assert [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]] == []
+    assert [call for call in calls(engines.home, "opencode") if call["argv"][:1] == ["acp"]] == []
 
 
 @requires_agno
@@ -1549,7 +1763,7 @@ def test_managed_configuration_is_looked_for_at_every_turn_start(
     assert second[-1] == {"type": "done", "reason": "incomplete"}, second
     error = next(frame for frame in second if frame["type"] == "error")
     assert str(managed) in error["message"] and error["kind"] == "config"
-    starts = [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]]
+    starts = [call for call in calls(engines.home, "opencode") if call["argv"][:1] == ["acp"]]
     assert len(starts) == 1
 
 

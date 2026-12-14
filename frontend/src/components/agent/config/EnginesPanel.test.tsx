@@ -849,6 +849,66 @@ describe('EnginesPanel safety test', () => {
     ).toBeVisible()
   })
 
+  const SIGNED_IN_MODELS = {
+    source: 'cli' as const,
+    default: null,
+    options: [
+      { id: 'opencode/gpt-6.2-astra', label: 'gpt-6.2-astra', group: 'OpenCode Zen' },
+      { id: 'opencode-go/deepseek-v4.1-flash', label: 'deepseek-v4.1-flash', group: 'OpenCode Go' },
+    ],
+  }
+  const SIGN_INS = [
+    {
+      provider: 'opencode',
+      name: 'OpenCode Zen',
+      type: 'api',
+      failure: { reason: 'free_limit', words: 'free usage limit reached', at: 1_800_000_000 },
+    },
+    { provider: 'opencode-go', name: 'OpenCode Go', type: 'api', failure: null },
+  ]
+
+  it('groups OpenCode models by sign-in and says why a failing one may not answer', async () => {
+    served = listing([opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    const listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getByText('OpenCode Zen (free usage limit reached)')).toBeInTheDocument()
+    expect(within(listbox).getByText('OpenCode Go')).toBeInTheDocument()
+    expect(within(listbox).queryByText(/opencode/)).toBeNull()
+    fireEvent.click(within(listbox).getByRole('option', { name: 'gpt-6.2-astra' }))
+
+    expect(picker).toHaveTextContent('OpenCode Zen: gpt-6.2-astra')
+    expect(
+      within(opencode).getByText(
+        'OpenCode Zen: free usage limit reached on its last chat. Choose a model from another sign-in, or check that sign-in first.'
+      )
+    ).toBeVisible()
+  })
+
+  it('says which sign-in the safety test ran on', async () => {
+    served = listing([opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS })])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        message: 'OpenCode passed the safety test. You can turn it on for chats.',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        snapshot: opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(
+      await within(opencode).findByText(
+        'OpenCode passed the safety test. You can turn it on for chats. It ran on OpenCode Go: deepseek-v4.1-flash.'
+      )
+    ).toBeVisible()
+  })
+
   const TEST_MODELS = {
     source: 'cli' as const,
     default: null,

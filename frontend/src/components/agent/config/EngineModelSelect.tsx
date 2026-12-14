@@ -9,7 +9,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  chosenFailure,
+  chosenSignIn,
   ITS_DEFAULT,
   modelGroups,
   modelName,
@@ -34,7 +34,9 @@ export function EngineModelSelect({ engine, id, value, onValueChange }: EngineMo
     <Select value={value} onValueChange={onValueChange}>
       <SelectTrigger id={id} className="w-72 max-w-full">
         <SelectValue>
-          {value === ITS_DEFAULT ? 'Its default model' : modelName(engine, value)}
+          {value === ITS_DEFAULT
+            ? 'Its default model'
+            : `${modelName(engine, value)}${unlisted ? ' (not listed now)' : ''}`}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -52,9 +54,7 @@ export function EngineModelSelect({ engine, id, value, onValueChange }: EngineMo
           if (!group.name) return items
           return (
             <SelectGroup key={group.name}>
-              <SelectLabel>
-                {failure ? `${group.name} (${failure.words})` : group.name}
-              </SelectLabel>
+              <SelectLabel>{failure ? `${group.name} (${failure.words})` : group.name}</SelectLabel>
               {items}
             </SelectGroup>
           )
@@ -66,11 +66,11 @@ export function EngineModelSelect({ engine, id, value, onValueChange }: EngineMo
 
 /** Why the chosen model's sign-in failed on its last chat, before it is used. */
 export function ChosenSignInNote({ engine, value }: { engine: EngineSnapshot; value: string }) {
-  const failure = chosenFailure(engine, value)
-  if (!failure) return null
+  const signIn = chosenSignIn(engine, value)
+  if (!signIn) return null
   return (
     <p className="text-sm text-muted-foreground">
-      {`${modelName(engine, value)}: ${failure.words} on its last chat. Choose a model from another sign-in, or check that sign-in first.`}
+      {`${signIn.name}: ${signIn.failure.words} on its last chat. Choose a model from another sign-in, or check that sign-in first.`}
     </p>
   )
 }
