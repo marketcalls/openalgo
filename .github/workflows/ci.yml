@@ -1091,6 +1091,32 @@ jobs:
           echo "RESULT sandbox=unavailable"
           '
 
+      # The real Grok Build, signed out, inside the image, installed as a
+      # trader installs it: xAI's installer, pinned, as appuser, into
+      # ~/.grok/bin on the home the openalgo_home volume keeps. OpenAlgo's
+      # discovery must find it there and read it as signed out on the first
+      # status read after the install, and the spawn, environment and tree
+      # kill a turn uses must start its ACP server and get an answer to
+      # initialize: no prompt, no sign-in. A run that skips the test fails.
+      - name: Grok Build inside the image (real program, signed out)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          GROK_VERSION: "1.0.112"
+        run: |
+          docker run --rm -e GROK_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://x.ai/cli/install.sh | bash -s "$GROK_VERSION" > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the Grok Build installer failed"; exit 1; }
+          GROK="$HOME/.grok/bin/grok"
+          "$GROK" --version
+          OA_REAL_GROK="$GROK" /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_discovery.py::test_the_real_grok_is_found_where_its_installer_puts_it_and_answers_acp_initialize \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-grok --timeout 300 -rfEs \
+            | tee /tmp/grok.log \
+            || { echo "::error::OpenAlgo could not find Grok Build in the container or start its ACP server"; exit 1; }
+          grep -q "1 passed" /tmp/grok.log || { echo "::error::the real Grok Build check did not run"; exit 1; }
+          '
+
       # Export the per-arch digest so the docker-manifest job can pick it
       # up and assemble the final manifest list.
       - name: Export digest

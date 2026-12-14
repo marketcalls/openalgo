@@ -112,9 +112,11 @@ what breaks the compliance rules.
   self-contained native build in the container with the vendor's own installer
   (`curl -fsSL https://claude.ai/install.sh | bash`,
   `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, `Install.native` in
-  each spec), and signs in once in a terminal: `docker exec -it openalgo-web
-  /home/appuser/.local/bin/claude auth login` (a link, then the code pasted
-  back), and Codex with its device login. Both land in appuser's home, which
+  each spec), and Grok Build with xAI's (`curl -fsSL https://x.ai/cli/install.sh
+  | bash`, into `~/.grok/bin`), and signs in once: `docker exec -it
+  openalgo-web /home/appuser/.local/bin/claude auth login` (a link, then the
+  code pasted back), and Codex and Grok Build with their device logins. All
+  land in appuser's home, which
   every Docker starter (`docker-compose.yaml`, `docker-build.sh`, the compose
   files `install/install-docker.sh` and `install-docker-multi-custom-ssl.sh`
   write, `install/docker-run.sh` and `.bat`) keeps on the `openalgo_home`
@@ -124,7 +126,7 @@ what breaks the compliance rules.
   openalgo-web`, an engine whose only installer needs Node.js says so instead
   of offering one, and the listing carries `docker: {container, volume}` for
   the note above the commands. `install-docker.sh` asks (default No) and then
-  runs only the two installers after the container starts; it prints the
+  runs only the three installers after the container starts; it prints the
   sign-in commands and never runs one, and `openalgo-backup` never copies that
   home. Credential rules 1 and 2 hold unchanged: OpenAlgo runs no Claude
   sign-in, its code reads no login file and it handles no token. Everything in
@@ -143,9 +145,18 @@ what breaks the compliance rules.
   only the program's own files, so neither touches `~/.codex/auth.json`. CI's
   docker-build job runs the confinement, canary, egress and process tests and
   Codex's Test inside the built image on amd64 and arm64, on pull requests and
-  on the digests a push to main publishes (before they are tagged). Docker
-  installs keep ChatGPT plan access through the transferred sign-in (M7) as
-  well.
+  on the digests a push to main publishes (before they are tagged). The same
+  job installs the real Grok Build there, pinned and signed out, and requires
+  that discovery finds it in `~/.grok/bin` and reads it as signed out on the
+  first status read after the install, and that `procs.spawn` with
+  `child_env(spec, "acp_probe")` starts `grok --permission-mode default
+  agent stdio`, gets an answer to ACP `initialize` over `jsonrpc.Channel`,
+  and `procs.kill_tree` leaves no process in its group; no prompt and no
+  sign-in. The step fails unless that test ran and passed, so a skip fails
+  it too. xAI's Windows installer (`install.ps1`) is not offered: Grok Build
+  has not been checked on Windows, and its row names the engines OpenAlgo
+  offers there. Docker installs keep ChatGPT plan access through the
+  transferred sign-in (M7) as well.
 - *Codex's own sandbox in Docker.* Codex 0.174.0 sandboxes its commands with
   a bundled bubblewrap, which needs an unprivileged user namespace; Docker's
   default seccomp profile refuses it ("bwrap: No permissions to create a new
@@ -3262,8 +3273,8 @@ The user asked for the recommended, compliant choice on each question (3 Dec
    client, and the banner in decision 3 asks for a new sign-in.
 5. **Approval timeout.** Five minutes for an order or connector approval on an
    engine turn, then deny.
-6. **Docker.** No CLIs in the image; the trader installs Claude Code or Codex
-   in the container, on the `openalgo_home` volume, and signs in there
+6. **Docker.** No CLIs in the image; the trader installs Claude Code, Codex or
+   Grok Build in the container, on the `openalgo_home` volume, and signs in there
    (Deployment model). ChatGPT plan access also works through the transferred
    sign-in.
 7. **OpenAlgo Desktop.** Decided at run time, not by product: the direct sign-in

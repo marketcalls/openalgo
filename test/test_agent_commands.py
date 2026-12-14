@@ -996,6 +996,44 @@ class TestTheRoutes:
             )
         ]
 
+    def test_in_a_container_an_unconfirmed_bot_full_access_never_undoes_a_lower_level(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        bot_id = new_bot()
+        bot = f"{API}/bots/{bot_id}"
+        client.put(bot, json={"on": True})
+        client.put(bot, json={"level": "full", settings.CONFIRMED_FIELD: True})
+        client.put(bot, json={"level": "ask"})
+        read = agent_commands_db.stored_commands
+        stale = agent_commands_db.StoredCommands(on=True, level="full", folder=None)
+        monkeypatch.setattr(agent_commands_db, "stored_commands", lambda *_args: stale)
+
+        with pytest.raises(settings.FullAccessUnconfirmed):
+            settings.update(bot_id, USER, {"level": "full"})
+
+        assert read(bot_id, USER).level == "ask"
+
+    def test_in_a_container_an_unconfirmed_full_access_never_undoes_a_lower_level(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        bot_id = new_bot()
+        client.put(f"{API}/bots/{bot_id}", json={"on": True})
+        conversation = chat(bot_id=bot_id)
+        level = f"{API}/conversations/{conversation}/level"
+        client.put(level, json={"level": "full", settings.CONFIRMED_FIELD: True})
+        client.put(level, json={"level": "ask"})
+        read = agent_commands_db.chat_level
+        stale = agent_commands_db.ChatLevel(level="full", bot_id=bot_id)
+        monkeypatch.setattr(agent_commands_db, "chat_level", lambda *_args: stale)
+
+        with pytest.raises(settings.FullAccessUnconfirmed):
+            settings.set_chat_level(conversation, USER, "full", confirmed_full=False)
+
+        stored = read(conversation, USER)
+        assert stored is not None and stored.level == "ask"
+
     def test_outside_a_container_full_access_needs_no_confirmation(self, client: Any) -> None:
         bot_id = new_bot()
         conversation = chat(bot_id=bot_id)
