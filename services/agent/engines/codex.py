@@ -77,20 +77,48 @@ _NPM_TARGETS = {
     ("win32", "x64"): ("x86_64-pc-windows-msvc", "codex-win32-x64"),
     ("win32", "arm64"): ("aarch64-pc-windows-msvc", "codex-win32-arm64"),
 }
-_NODE_ARCHES = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
+_NODE_ARCHES = {
+    "x86_64": "x64",
+    "amd64": "x64",
+    "x64": "x64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
+#: The Node arch of each machine type a Windows program's PE header names.
+_PE_ARCHES = {0x8664: "x64", 0xAA64: "arm64"}
 
 
 def npm_target(system: str, machine: str) -> tuple[str, str] | None:
     """The target triple and platform package npm's Codex launcher picks on
-    ``system`` (``sys.platform``) and ``machine`` (``platform.machine()``)."""
+    ``system`` (``sys.platform``) under a Node of ``machine``'s arch."""
     name = "linux" if system.startswith("linux") else system
     arch = _NODE_ARCHES.get(machine.lower())
     return _NPM_TARGETS.get((name, arch)) if arch else None
 
 
-def npm_native_codex(launcher: Path) -> Path | None:
-    """The program npm's ``bin/codex.js`` at ``launcher`` starts, when it is there."""
-    target = npm_target(sys.platform, platform.machine())
+def node_arch(node_exe: str) -> str | None:
+    """The arch of the Windows Node at ``node_exe``, from its PE header; None when unread.
+
+    npm's Codex launcher picks its program by Node's own arch, which is x64 for
+    an x64 Node on an ARM64 Windows.
+    """
+    try:
+        with open(node_exe, "rb") as handle:
+            head = handle.read(4096)
+    except OSError:
+        return None
+    if head[:2] != b"MZ" or len(head) < 0x40:
+        return None
+    at = int.from_bytes(head[0x3C:0x40], "little")
+    if head[at : at + 4] != b"PE\0\0":
+        return None
+    return _PE_ARCHES.get(int.from_bytes(head[at + 4 : at + 6], "little"))
+
+
+def npm_native_codex(launcher: Path, machine: str) -> Path | None:
+    """The program npm's ``bin/codex.js`` at ``launcher`` starts under a Node of
+    ``machine``'s arch, when it is there."""
+    target = npm_target(sys.platform, machine)
     if target is None:
         return None
     triple, package = target
@@ -107,13 +135,16 @@ def npm_native_codex(launcher: Path) -> Path | None:
 
 
 def launched_files(files: Sequence[str]) -> list[str]:
-    """The program each npm launcher among ``files`` starts."""
+    """The program each npm launcher among ``files`` starts, by the arch of the
+    ``node.exe`` among them when there is one, else of this machine."""
+    node = next((file for file in files if Path(file).name.lower() == "node.exe"), None)
+    machine = (node_arch(node) if node else None) or platform.machine()
     started = []
     for file in files:
         real = Path(os.path.realpath(file))
         if tuple(os.path.normcase(part) for part in real.parts[-4:]) != _NPM_LAUNCHER:
             continue
-        program = npm_native_codex(real)
+        program = npm_native_codex(real, machine)
         if program is not None:
             started.append(str(program))
     return started

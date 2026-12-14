@@ -243,26 +243,29 @@ _digests: dict[str, tuple[_FileStamp, str]] = {}
 _digests_lock = real_threading.Lock()
 
 
-def _read_program_file(file: str) -> tuple[os.stat_result, str]:
-    """The stat and the sha256 of ``file``, both of the one handle opened, the
-    sha256 read again whenever that stat changes.
+def _read_program_file(file: str) -> tuple[str, os.stat_result, str]:
+    """The real path of ``file``, and the stat and the sha256 of the one handle
+    opened on that path, the sha256 read again whenever that stat changes.
 
+    The real path is opened, not ``file``, so the path recorded and the content
+    hashed are of the same file even when a link is repointed in between.
     Anything running as the same user can set a file's size and mtime back, but
     not its change time, so on POSIX every rewrite is read again. Windows
     reports no change time: there a rewrite in place that keeps the size and
     mtime is read again only when OpenAlgo restarts.
     """
-    with open(file, "rb") as handle:
+    real = os.path.realpath(file)
+    with open(real, "rb") as handle:
         info = os.fstat(handle.fileno())
         stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
         with _digests_lock:
-            cached = _digests.get(file)
+            cached = _digests.get(real)
         if cached is not None and cached[0] == stamp:
-            return info, cached[1]
+            return real, info, cached[1]
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
     with _digests_lock:
-        _digests[file] = (stamp, digest)
-    return info, digest
+        _digests[real] = (stamp, digest)
+    return real, info, digest
 
 
 def program_fingerprint(state: discovery.EngineState | None) -> str | None:
@@ -274,12 +277,12 @@ def program_fingerprint(state: discovery.EngineState | None) -> str | None:
     if state is None or state.installed is not True or not state.path:
         return None
     parts: list[object] = [state.path, state.version or ""]
-    for file in _program_files(state):
-        try:
-            info, digest = _read_program_file(file)
-        except OSError:
-            return None
-        parts += [file, os.path.realpath(file), info.st_size, info.st_mtime_ns, digest]
+    try:
+        for file in _program_files(state):
+            real, info, digest = _read_program_file(file)
+            parts += [file, real, info.st_size, info.st_mtime_ns, digest]
+    except OSError:
+        return None
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 

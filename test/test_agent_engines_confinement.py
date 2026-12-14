@@ -1251,6 +1251,92 @@ class TestFingerprint:
         target = codex_spec.npm_target(system, machine)
         assert (target[0] if target else None) == triple
 
+    @staticmethod
+    def pe(machine: int) -> bytes:
+        """The start of a Windows program whose PE header names ``machine``."""
+        head = bytearray(0x200)
+        head[:2] = b"MZ"
+        head[0x3C:0x40] = (0x80).to_bytes(4, "little")
+        head[0x80:0x84] = b"PE\0\0"
+        head[0x84:0x86] = machine.to_bytes(2, "little")
+        return bytes(head)
+
+    @pytest.mark.parametrize(
+        ("node_header", "package"),
+        [
+            (0x8664, "codex-win32-x64"),
+            (0xAA64, "codex-win32-arm64"),
+            (None, "codex-win32-arm64"),
+        ],
+    )
+    def test_npm_codex_follows_the_arch_of_the_node_that_runs_it(
+        self, tmp_path, monkeypatch, node_header, package
+    ):
+        monkeypatch.setattr(codex_spec.sys, "platform", "win32")
+        monkeypatch.setattr(codex_spec.platform, "machine", lambda: "ARM64")
+        codex = tmp_path / "npm" / "node_modules" / "@openai" / "codex"
+        script = codex / "bin" / "codex.js"
+        script.parent.mkdir(parents=True)
+        script.write_text("launcher", encoding="utf-8")
+        programs = {}
+        for name, triple in (
+            ("codex-win32-x64", "x86_64-pc-windows-msvc"),
+            ("codex-win32-arm64", "aarch64-pc-windows-msvc"),
+        ):
+            scope = codex / "node_modules" / "@openai" / name
+            (scope / "vendor" / triple / "bin").mkdir(parents=True)
+            (scope / "package.json").write_text("{}", encoding="utf-8")
+            programs[name] = scope / "vendor" / triple / "bin" / "codex.exe"
+            programs[name].write_text(name, encoding="utf-8")
+        node = tmp_path / "nodejs" / "node.exe"
+        node.parent.mkdir()
+        node.write_bytes(self.pe(node_header) if node_header else b"not a program")
+
+        started = codex_spec.launched_files([str(node), str(script)])
+
+        expected = os.path.realpath(programs[package])
+        assert [os.path.normcase(file) for file in started] == [os.path.normcase(expected)]
+
+    def test_the_real_path_recorded_is_the_file_whose_content_is_hashed(
+        self, tmp_path, monkeypatch
+    ):
+        link = tmp_path / "claude"
+        link.write_text("the old program", encoding="utf-8")
+        target = tmp_path / "claude-new"
+        target.write_text("the new program", encoding="utf-8")
+        real_path = os.path.realpath
+
+        def repointed(path, *args, **kwargs):
+            if os.path.normcase(str(path)) == os.path.normcase(str(link)):
+                return str(target)
+            return real_path(path, *args, **kwargs)
+
+        monkeypatch.setattr(confinement.os.path, "realpath", repointed)
+        monkeypatch.setattr(confinement, "_digests", {})
+
+        real, _info, digest = confinement._read_program_file(str(link))
+
+        assert real == str(target)
+        assert digest == hashlib.sha256(b"the new program").hexdigest()
+
+    def test_a_launcher_that_cannot_be_read_gives_no_fingerprint(self, tmp_path, monkeypatch):
+        program = tmp_path / "codex"
+        program.write_text("codex", encoding="utf-8")
+
+        def unreadable(files):
+            raise OSError("permission denied")
+
+        monkeypatch.setitem(codex_spec.SPEC.hooks, "launched_files", unreadable)
+        state = EngineState(
+            kind="codex",
+            installed=True,
+            path=str(program),
+            argv=(str(program),),
+            version="0.174.0",
+        )
+
+        assert confinement.program_fingerprint(state) is None
+
     def test_a_script_the_launcher_runs_counts_too(self, tmp_path):
         launcher = tmp_path / "node"
         script = tmp_path / "cli.js"

@@ -1054,7 +1054,7 @@ jobs:
           CODEX_VERSION: "0.174.0"
         run: |
           docker run --rm -e CODEX_VERSION --entrypoint bash "$IMAGE" -c '
-          set -u
+          set -u -o pipefail
           curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release "$CODEX_VERSION" > /tmp/install.log 2>&1 \
             || { cat /tmp/install.log; echo "::error::the Codex installer failed"; exit 1; }
           CODEX="$HOME/.local/bin/codex"

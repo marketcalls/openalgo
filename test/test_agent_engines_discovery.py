@@ -228,9 +228,13 @@ def test_the_real_codex_sandbox_reads_as_it_runs(tmp_path):
     env = discovery.procs.child_env(
         spec, "version", search_path=os.environ.get("PATH", ""), tmp_dir=tmp_path
     )
+    read = discovery.probe_version(
+        spec, [str(REAL_CODEX)], env=env, cwd=tmp_path, path=str(REAL_CODEX)
+    )
+    assert read.outcome == "ok", read.reason
 
     blocked = discovery.own_sandbox_blocked(
-        spec, [str(REAL_CODEX)], version=spec.linux_sandbox_probe_since, env=env, cwd=tmp_path
+        spec, [str(REAL_CODEX)], version=read.version, env=env, cwd=tmp_path
     )
 
     assert blocked is (started.returncode != 0)
