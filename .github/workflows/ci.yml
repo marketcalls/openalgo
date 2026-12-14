@@ -142,6 +142,10 @@ jobs:
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
+            test/test_nubra_history.py \
+            test/test_nubra_master_contract.py \
+            test/test_nubra_quotes_prev_close.py \
+            test/test_nubra_websocket_subscriptions.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
