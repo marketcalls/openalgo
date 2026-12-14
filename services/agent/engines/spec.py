@@ -394,6 +394,13 @@ class EngineSpec:
     engine's own folder, ``<root>/home-<kind>``, made absolute: for what such a
     CLI would otherwise take from the operator's data folder or from the
     machine. Only a ``private_home`` spec has them.
+
+    ``private_home_kept`` is for a CLI that keeps its sign-in in that home when
+    the machine has no keyring: on POSIX the engine's folder is then
+    ``<HOME>/.local/state/openalgo/engines/home-<kind>`` rather than under the
+    scratch root in ``/tmp``, so the sign-in outlives a reboot and, in Docker,
+    where ``HOME`` is on the ``openalgo_home`` volume, an image update
+    (``procs.private_home_path``). Only a ``private_home`` spec has it.
     """
 
     kind: str
@@ -420,6 +427,7 @@ class EngineSpec:
     memory_cap_mb: int | None = None
     private_home: bool = False
     private_paths: Mapping[str, str] = field(default_factory=dict)
+    private_home_kept: bool = False
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None
@@ -437,6 +445,8 @@ class EngineSpec:
             raise ValueError(f"{self.kind} passes {self.home_env} through and also keeps it out")
         if self.private_paths and not self.private_home:
             raise ValueError(f"{self.kind} has private paths but no private home")
+        if self.private_home_kept and not self.private_home:
+            raise ValueError(f"{self.kind} has a kept private home but no private home")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""

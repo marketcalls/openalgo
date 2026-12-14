@@ -216,12 +216,31 @@ def child_env(
     return {key: str(value) for key, value in env.items() if value is not None}
 
 
+def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
+    """The engine's own folder, ``home-<kind>``, without creating or checking it:
+    under the scratch root, or on POSIX for ``EngineSpec.private_home_kept`` under
+    ``<HOME>/.local/state/openalgo/engines``."""
+    source = os.environ if source is None else source
+    if spec.private_home_kept and not IS_WINDOWS:
+        kept = user_home(source) / ".local" / "state" / "openalgo" / "engines"
+        return kept / f"home-{spec.kind}"
+    return _default_scratch_root(source) / f"home-{spec.kind}"
+
+
+def _ensure_private_home(spec: EngineSpec, source: Mapping[str, str]) -> Path:
+    own = private_home_path(spec, source)
+    if own.parent == _default_scratch_root(source):
+        scratch_root(check_markers=False, source=source)
+    else:
+        _ensure_private_dir(own.parent, parents=True)
+    return _ensure_private_dir(own)
+
+
 def _private_home_env(spec: EngineSpec, source: Mapping[str, str]) -> dict[str, str]:
-    """``EngineSpec.private_home``: ``<root>/home-<kind>/home`` and ``.../config``,
-    the operator's own XDG data folder, and the spec's ``private_paths``."""
-    own = _ensure_private_dir(
-        scratch_root(check_markers=False, source=source) / f"home-{spec.kind}"
-    )
+    """``EngineSpec.private_home``: ``home-<kind>/home`` and ``.../config``
+    (:func:`private_home_path`), the operator's own XDG data folder, and the
+    spec's ``private_paths``."""
+    own = _ensure_private_home(spec, source)
     home = _ensure_private_dir(own / "home")
     config = _ensure_private_dir(own / "config")
     data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
