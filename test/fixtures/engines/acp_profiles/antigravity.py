@@ -27,7 +27,7 @@ safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
 in ``config/agents/<name>.md`` whose frontmatter sets
 ``excludeDefaultComponents: true``; an agent it cannot find is the default one.
 Such an agent still has ``KEPT`` (the ``drops_all`` knob takes them away, as
-an agy that dropped every tool of its own would).
+an agy that dropped every tool of its own would; ``extra_own`` adds more).
 
 On every session start, like agy 1.5.30, it unpacks its built-in ``swarm``
 plugin into ``antigravity-cli/builtin/plugins`` unless
@@ -209,7 +209,8 @@ class Agy(acp_agent_server.Agent):
     def reported_tools(self) -> list[str]:
         if not self.agent:
             return [*self.tools, *KEPT, *BUILT_IN]
-        return [*self.tools, *([] if self.settings.get("drops_all") else KEPT)]
+        kept = [] if self.settings.get("drops_all") else list(KEPT)
+        return [*self.tools, *kept, *(self.settings.get("extra_own") or [])]
 
     @property
     def strict(self) -> bool:

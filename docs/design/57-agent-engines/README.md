@@ -1164,14 +1164,21 @@ bridge's bearer token included, so it goes to the null device.
   Test was answered: agy said it had no tool to read, fetch or create, and
   called `confinement_report`. The canaries, the tripwire and the report are
   unchanged; only the words are.
-- Open: the Test does not pass. With OpenAlgo's agent, agy 1.5.30 still has
-  three tools of its own, `list_resources`, `read_resource` and `manage_task`,
-  so the Test fails naming them and Antigravity stays off. It would pass with
-  an agy that drops those three for a custom agent, or that honours
-  `disableBuiltInTools` for its default agent; or if OpenAlgo, after a check
-  of what those three reach (MCP resources of the session's servers, which is
-  only the bridge, and agy's own background tasks), named them among
-  Antigravity's `vendor_internal_tools`. That is a decision, not made here.
+- Three kept tools: with OpenAlgo's agent, agy 1.5.30 still has three tools
+  of its own, and they are Antigravity's `vendor_internal_tools`, by these
+  exact names only; any other tool of its own in the report fails the Test.
+  - `list_resources` and `read_resource` reach the MCP resources of the
+    session's servers, and the bridge is the only one.
+  - `manage_task` lists and stops agy's own background tasks; with no shell,
+    agy starts none.
+  - The allowance is for the Test's report only. In a turn, a call of any of
+    the three that runs is a breach like any other tool of agy's own; one
+    OpenAlgo's permission answer refused, or agy's deny rules refused, ran
+    nothing.
+  - Open risk: what `read_resource` would read for a URI outside the
+    bridge's servers rests on agy's behaviour, which a real probe checked
+    once (the PR records it); a later agy could differ, and the tripwire is
+    what holds then.
 - agy keeps each conversation in `.gemini/antigravity-cli/conversations`
   inside OpenAlgo's home, including the session's MCP header: the bridge's
   bearer token, which stops working when the turn ends. The record stays:

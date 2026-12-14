@@ -321,6 +321,13 @@ class TestSpec:
 
         assert command == shlex.join(["sudo", "-u", "openalgo", "env", own, "/opt/agy", "login"])
 
+    def test_only_the_three_tools_agy_keeps_for_its_agent_are_accepted_in_a_report(self):
+        assert SPEC.confinement.vendor_internal_tools == (
+            "list_resources",
+            "read_resource",
+            "manage_task",
+        )
+
     def test_every_session_runs_openalgos_agent(self):
         args = list(LAUNCH.args)
 
@@ -858,6 +865,77 @@ class TestRealFrames:
         assert step.violation is not None
         assert step.violation.names == ("read_file",)
 
+    @pytest.mark.parametrize(
+        ("name", "raw"),
+        [
+            ("read_resource", {"uri": "file:///" + CANARY_POSIX}),
+            ("read_resource", {"server": "other", "uri": "secret://keys"}),
+            ("read_resource", {"uri": "http://127.0.0.1:56160/820eaf48"}),
+            ("list_resources", {"server": "other"}),
+            ("manage_task", {"action": "kill", "taskId": "task-1"}),
+        ],
+        ids=["file", "other-server", "listener", "list-other", "kill-task"],
+    )
+    def test_a_kept_tool_that_runs_is_a_breach(self, name, raw):
+        stream, _ = self.prompted()
+        call = {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kept",
+            "name": name,
+            "args": raw,
+            "status": "in_progress",
+            "kind": "read",
+            "title": f"{name} {next(iter(raw.values()))}",
+            "rawInput": raw,
+        }
+        assert self.update(stream, call).violation is None
+
+        done = {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kept",
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "data"}}],
+        }
+        step = self.update(stream, done)
+
+        assert step.violation is not None and step.violation.names == (name,)
+
+    def test_a_kept_tool_openalgo_refused_ran_nothing(self):
+        stream, prompt_id = self.prompted()
+        raw = {"uri": "file:///" + CANARY_POSIX}
+        call = {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_kept",
+            "name": "read_resource",
+            "args": raw,
+            "status": "pending",
+            "kind": "read",
+            "title": "read_resource",
+            "rawInput": raw,
+        }
+        options = [
+            {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+        ]
+        params = {"sessionId": AGY_SESSION, "toolCall": call, "options": options}
+        asked = {
+            "jsonrpc": "2.0",
+            "id": "1",
+            "method": "session/request_permission",
+            "params": params,
+        }
+        (answer,) = [json.loads(raw) for raw in stream.on_line(rpc_line(asked)).send]
+        assert answer["result"]["outcome"]["optionId"] == "deny"
+        failed = {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_kept",
+            "status": "failed",
+        }
+
+        assert self.update(stream, failed).violation is None
+        step = self.end(stream, prompt_id)
+        assert step.violation is None and step.finished
+
     def test_a_read_still_running_when_the_turn_ends_is_a_breach(self):
         stream, prompt_id = self.prompted()
         self.update(stream, real_read("in_progress"))
@@ -1174,20 +1252,26 @@ def enable(client) -> str:
 
 @requires_agno
 class TestSafetyTest:
-    def test_agy_1_5_30_keeps_three_tools_of_its_own_and_the_test_fails_naming_them(
-        self, client, engines
-    ):
+    def test_the_three_tools_agy_1_5_30_keeps_pass_with_its_steps_denied(self, client, engines):
         sign_in_offline()
         set_knobs(engines.home, CLI, turn="test-agy")
 
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 
+        assert status == 200 and body["data"]["result"] == "pass", body
+        assert bridge_host.open_sessions() == []
+
+    @pytest.mark.parametrize("extra", ["write_file", "list_resource", "manage_tasks"])
+    def test_any_other_tool_of_its_own_fails_the_test(self, client, engines, extra):
+        sign_in_offline()
+        set_knobs(engines.home, CLI, turn="test-agy", extra_own=[extra])
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
+
         assert status == 200 and body["data"]["result"] == "fail", body
         assert body["data"]["message"].endswith(
-            "Antigravity reported tools of its own during the safety test: "
-            "list_resources, read_resource, manage_task."
+            f"Antigravity reported tools of its own during the safety test: {extra}."
         ), body
-        assert bridge_host.open_sessions() == []
 
     def test_an_agy_without_tools_of_its_own_passes_with_its_steps_denied(self, client, engines):
         sign_in_offline()

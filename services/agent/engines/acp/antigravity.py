@@ -466,11 +466,17 @@ SPEC = EngineSpec(
         lever=(
             "settings.json replaced every turn: toolPermission strict, agentMode default, "
             "deny command, read_file, write_file, read_url and execute_url; no MCP server of "
-            "its own; OpenAlgo's own agent, without agy's built-in tools, the only custom "
-            "agent and the one every session runs; session mode default; every permission "
-            "request but a bridge call's rejected"
+            "its own; OpenAlgo's own agent, without agy's built-in tools but three, the only "
+            "custom agent and the one every session runs; session mode default; every "
+            "permission request but a bridge call's rejected"
         ),
         confinable=True,
+        # agy 1.5.30 keeps these three for an agent with excludeDefaultComponents.
+        # list_resources and read_resource reach the MCP resources of the
+        # session's servers, the bridge alone; manage_task lists and stops agy's
+        # own background tasks, and with no shell it starts none. The Test
+        # accepts them in the report only: one that runs in a turn is a breach.
+        vendor_internal_tools=("list_resources", "read_resource", "manage_task"),
         tool_prefix="mcp_{server}_",
     ),
     memory_cap_mb=4096,
