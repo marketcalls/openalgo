@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
+import { readJsonReply } from '@/lib/jsonReply'
 
 interface MarketTiming {
   exchange: string
@@ -25,13 +27,6 @@ interface MarketStatusState {
   holidays: Holiday[]
   isLoading: boolean
   error: string | null
-}
-
-// Fetch CSRF token for authenticated requests
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', { credentials: 'include' })
-  const data = await response.json()
-  return data.csrf_token
 }
 
 // Crypto exchanges operate 24/7 - no holidays or weekends
@@ -64,6 +59,7 @@ export function useMarketStatus() {
     error: null,
   })
 
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no stale reply can overwrite a newer one, and a reply after unmount only sets state that is gone
   useEffect(() => {
     const fetchMarketData = async () => {
       try {
@@ -80,8 +76,8 @@ export function useMarketStatus() {
           fetch('/admin/api/holidays', { headers, credentials: 'include' }),
         ])
 
-        const timingsData = await timingsRes.json()
-        const holidaysData = await holidaysRes.json()
+        const timingsData = await readJsonReply(timingsRes)
+        const holidaysData = await readJsonReply(holidaysRes)
 
         setState({
           // Use market_status field which contains epoch timestamps for market open checks

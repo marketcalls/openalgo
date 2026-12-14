@@ -18,7 +18,14 @@
 
 import { ChevronDown, RefreshCw, Settings } from 'lucide-react'
 import type { Widget } from 'openalgo-charts/widget'
-import { useEffect, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  type SetStateAction,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react'
 import { cn } from '@/lib/utils'
 import { GridIcon, PencilIcon, VolumeIcon } from './menuIcons'
 
@@ -51,6 +58,17 @@ const ROW =
   'flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground'
 const ICON = 'h-3.5 w-3.5 opacity-70'
 
+/**
+ * The grid submenu's open state, folded whenever the menu is shut so the next
+ * opening starts folded. Adjusted while rendering rather than in an effect,
+ * and only when there is something to fold, so it settles in one pass.
+ */
+function useFoldedWhenShut(shut: boolean): [boolean, Dispatch<SetStateAction<boolean>>] {
+  const [open, setOpen] = useState(false)
+  if (shut && open) setOpen(false)
+  return [open, setOpen]
+}
+
 export function ChartContextMenu({
   widget,
   at,
@@ -61,16 +79,21 @@ export function ChartContextMenu({
   onToggleVolume,
 }: ChartContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null)
-  const [gridOpen, setGridOpen] = useState(false)
+  const [gridOpen, setGridOpen] = useFoldedWhenShut(!at)
+
+  // The listeners call the newest `onClose` without being added again each
+  // time a parent passes a new one.
+  const close = useEffectEvent(onClose)
 
   // Dismiss on a press outside or on Escape, the way every menu does.
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the returned cleanup clears the timer and removes both listeners
   useEffect(() => {
     if (!at) return
     const away = (event: MouseEvent) => {
-      if (!ref.current?.contains(event.target as Node)) onClose()
+      if (!ref.current?.contains(event.target as Node)) close()
     }
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') close()
     }
     // Deferred so the press that opened the menu does not immediately close it.
     const timer = window.setTimeout(() => document.addEventListener('pointerdown', away), 0)
@@ -80,10 +103,6 @@ export function ChartContextMenu({
       document.removeEventListener('pointerdown', away)
       document.removeEventListener('keydown', key)
     }
-  }, [at, onClose])
-
-  useEffect(() => {
-    if (!at) setGridOpen(false)
   }, [at])
 
   if (!at || !widget) return null

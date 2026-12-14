@@ -32,6 +32,10 @@ logger = get_logger(__name__)
 # Cache for market timings - 1 hour TTL
 _timings_cache = LockedTTLCache(maxsize=500, ttl=3600)
 _holidays_cache = LockedTTLCache(maxsize=50, ttl=3600)
+# get_effective_session_window by (date, exchange). An edit in this process
+# clears it at once (clear_market_calendar_cache); the short life bounds how
+# long an edit made by another process goes unseen here.
+_session_windows = LockedTTLCache(maxsize=1000, ttl=60)
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -53,18 +57,28 @@ SUPPORTED_EXCHANGES = ["NSE", "BSE", "NFO", "BFO", "MCX", "BCD", "CDS", "NCO", "
 # Holiday types
 HOLIDAY_TYPES = ["TRADING_HOLIDAY", "SETTLEMENT_HOLIDAY", "SPECIAL_SESSION"]
 
+#: The NFO and BFO close. Equity derivatives trade past the cash close: from
+#: 7 December 2026 (SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of
+#: 15 October 2026, NSE circular NSE/FAOP/77356, BSE notice 20261125-25) they
+#: close at 15:45, stock derivatives on their expiry day included, while cash
+#: trades continuously to 15:30 and then holds its closing auction. An index
+#: future or option stops at 15:30 on its own expiry day; that rule depends on
+#: the contract, so it is applied by services.contract_session, not here.
+FO_CLOSE = 56700000  # 15:45
+
+#: Every NFO and BFO close OpenAlgo seeded before FO_CLOSE: 15:30 until the
+#: Closing Auction Session of 3 August 2026, then 15:40 until 4 December 2026.
+#: A stored row still holding one was never edited by an admin.
+SHIPPED_FO_CLOSES = (55800000, 56400000)
+
+FO_CLOSE_EXCHANGES = ("NFO", "BFO")
+
 # Default market timings (in epoch milliseconds offset from midnight IST)
 DEFAULT_MARKET_TIMINGS = {
     "NSE": {"start_offset": 33300000, "end_offset": 55800000},  # 09:15 - 15:30
     "BSE": {"start_offset": 33300000, "end_offset": 55800000},  # 09:15 - 15:30
-    # F&O runs past the cash close. SEBI's Closing Auction Session (circular
-    # HO/47/11/11(3)2025-MRD-POD2/I/2765/2026, effective 2026-08-03) applies to
-    # the equity cash segment only: cash pauses continuous trading at 15:15 and
-    # its close is derived by auction, while the derivatives segment keeps
-    # trading to roughly 15:40. Cutting NFO/BFO off at 15:30 would make the last
-    # ten minutes of live F&O invisible to anything driven by these timings.
-    "NFO": {"start_offset": 33300000, "end_offset": 56400000},  # 09:15 - 15:40
-    "BFO": {"start_offset": 33300000, "end_offset": 56400000},  # 09:15 - 15:40
+    "NFO": {"start_offset": 33300000, "end_offset": FO_CLOSE},  # 09:15 - 15:45
+    "BFO": {"start_offset": 33300000, "end_offset": FO_CLOSE},  # 09:15 - 15:45
     "CDS": {"start_offset": 32400000, "end_offset": 61200000},  # 09:00 - 17:00
     "BCD": {"start_offset": 32400000, "end_offset": 61200000},  # 09:00 - 17:00
     "MCX": {"start_offset": 32400000, "end_offset": 86100000},  # 09:00 - 23:55
@@ -142,8 +156,13 @@ def init_db():
 
 
 def seed_holidays_2025():
+    """Seed the 2025 calendar OpenAlgo ships into an empty table."""
+    _seed_holidays(shipped_holidays_2025(), 2025)
+
+
+def shipped_holidays_2025() -> list[dict]:
     """
-    Seed 2025 market holidays based on NSE/BSE/MCX official calendar
+    2025 market holidays based on NSE/BSE/MCX official calendar
     Includes Muhurat Trading session for Diwali
     """
     holidays_2025 = [
@@ -296,12 +315,49 @@ def seed_holidays_2025():
         },
     ]
 
-    _seed_holidays(holidays_2025, 2025)
+    return holidays_2025
+
+
+#: Diwali Muhurat 2026: Sunday 8 November, as NSE, BSE and MCX published it on
+#: 19 October (MCX circular MCX/TRD/590/2026). Trading runs 14:20 to 15:30 IST
+#: after a pre-open from 14:05, and equity derivatives run to 15:40, as on any
+#: day since the Closing Auction Session. NCO is NSE's commodity segment, which
+#: the NSE schedule lists with the rest. Epoch milliseconds, like every window
+#: in the holiday tables.
+MUHURAT_2026_DATE = date(2026, 11, 8)
+MUHURAT_2026_SESSION = {
+    "NSE": (1794127800000, 1794132000000),  # 14:20 - 15:30
+    "BSE": (1794127800000, 1794132000000),
+    "NFO": (1794127800000, 1794132600000),  # 14:20 - 15:40
+    "BFO": (1794127800000, 1794132600000),
+    "CDS": (1794127800000, 1794132000000),
+    "BCD": (1794127800000, 1794132000000),
+    "MCX": (1794127800000, 1794132000000),
+    "NCO": (1794127800000, 1794132000000),
+}
+
+#: What the 2026 seed carried before the exchanges published the timings: a
+#: guess of 18:00 to 19:15, with MCX running to 00:15 the next morning and no
+#: NCO row. A row still holding it is moved to the published session.
+_MUHURAT_2026_GUESS = {
+    "NSE": (1794141000000, 1794145500000),
+    "BSE": (1794141000000, 1794145500000),
+    "NFO": (1794141000000, 1794145500000),
+    "BFO": (1794141000000, 1794145500000),
+    "CDS": (1794141000000, 1794145500000),
+    "BCD": (1794141000000, 1794145500000),
+    "MCX": (1794141000000, 1794163500000),
+}
 
 
 def seed_holidays_2026():
+    """Seed the 2026 calendar OpenAlgo ships into an empty table."""
+    _seed_holidays(shipped_holidays_2026(), 2026)
+
+
+def shipped_holidays_2026() -> list[dict]:
     """
-    Seed 2026 market holidays based on official NSE and MCX calendars.
+    2026 market holidays based on official NSE and MCX calendars.
     Source: NSE Circular & MCX Circular for Calendar Year 2026.
 
     Includes:
@@ -436,16 +492,10 @@ def seed_holidays_2026():
             "description": "Diwali Laxmi Pujan (Muhurat Trading)",
             "holiday_type": "SPECIAL_SESSION",
             "closed": [],
+            # The published session; see MUHURAT_2026_SESSION.
             "open": [
-                # Muhurat Trading session — default 18:00 to 19:15 IST (exact timings via circular)
-                {"exchange": "NSE", "start_time": 1794141000000, "end_time": 1794145500000},
-                {"exchange": "BSE", "start_time": 1794141000000, "end_time": 1794145500000},
-                {"exchange": "NFO", "start_time": 1794141000000, "end_time": 1794145500000},
-                {"exchange": "BFO", "start_time": 1794141000000, "end_time": 1794145500000},
-                {"exchange": "CDS", "start_time": 1794141000000, "end_time": 1794145500000},
-                {"exchange": "BCD", "start_time": 1794141000000, "end_time": 1794145500000},
-                # MCX Muhurat — 18:00 to 00:15 (next day)
-                {"exchange": "MCX", "start_time": 1794141000000, "end_time": 1794163500000},
+                {"exchange": exchange, "start_time": start, "end_time": end}
+                for exchange, (start, end) in MUHURAT_2026_SESSION.items()
             ],
         },
         {
@@ -476,46 +526,51 @@ def seed_holidays_2026():
         },
     ]
 
-    _seed_holidays(holidays_2026, 2026)
+    return holidays_2026
+
+
+def _add_holiday(holiday_info: dict, year: int) -> None:
+    """Add one calendar entry and its exchanges to the session, uncommitted."""
+    holiday_date = datetime.strptime(holiday_info["date"], "%Y-%m-%d").date()
+
+    # Create holiday record
+    holiday = Holiday(
+        holiday_date=holiday_date,
+        description=holiday_info["description"],
+        holiday_type=holiday_info.get("holiday_type", "TRADING_HOLIDAY"),
+        year=year,
+    )
+    db_session.add(holiday)
+    db_session.flush()  # Get the holiday.id
+
+    # Add closed exchanges
+    for exchange in holiday_info["closed"]:
+        exchange_entry = HolidayExchange(
+            holiday_id=holiday.id,
+            exchange_code=exchange,
+            is_open=False,
+            start_time=None,
+            end_time=None,
+        )
+        db_session.add(exchange_entry)
+
+    # Add open exchanges with special timings
+    for open_exchange in holiday_info["open"]:
+        exchange_entry = HolidayExchange(
+            holiday_id=holiday.id,
+            exchange_code=open_exchange["exchange"],
+            is_open=True,
+            start_time=open_exchange["start_time"],
+            end_time=open_exchange["end_time"],
+        )
+        db_session.add(exchange_entry)
 
 
 def _seed_holidays(holidays_data: list[dict], year: int):
     """Internal function to seed holidays for a specific year"""
     try:
         for holiday_info in holidays_data:
-            holiday_date = datetime.strptime(holiday_info["date"], "%Y-%m-%d").date()
-
-            # Create holiday record
-            holiday = Holiday(
-                holiday_date=holiday_date,
-                description=holiday_info["description"],
-                holiday_type=holiday_info.get("holiday_type", "TRADING_HOLIDAY"),
-                year=year,
-            )
-            db_session.add(holiday)
-            db_session.flush()  # Get the holiday.id
-
-            # Add closed exchanges
-            for exchange in holiday_info["closed"]:
-                exchange_entry = HolidayExchange(
-                    holiday_id=holiday.id,
-                    exchange_code=exchange,
-                    is_open=False,
-                    start_time=None,
-                    end_time=None,
-                )
-                db_session.add(exchange_entry)
-
-            # Add open exchanges with special timings
-            for open_exchange in holiday_info["open"]:
-                exchange_entry = HolidayExchange(
-                    holiday_id=holiday.id,
-                    exchange_code=open_exchange["exchange"],
-                    is_open=True,
-                    start_time=open_exchange["start_time"],
-                    end_time=open_exchange["end_time"],
-                )
-                db_session.add(exchange_entry)
+            _add_holiday(holiday_info, year)
 
         db_session.commit()
     except Exception as e:
@@ -591,16 +646,21 @@ def _get_timing_offsets() -> dict[str, dict[str, int]]:
     This ensures edited timings from admin page are used.
     """
     try:
-        timings = MarketTiming.query.all()
-        if timings:
-            return {
-                t.exchange_code: {"start_offset": t.start_offset, "end_offset": t.end_offset}
-                for t in timings
-            }
+        return _stored_timing_offsets()
     except Exception as e:
         logger.debug(f"Error fetching timing offsets from DB, using defaults: {e}")
+        return DEFAULT_MARKET_TIMINGS
 
-    return DEFAULT_MARKET_TIMINGS
+
+def _stored_timing_offsets() -> dict[str, dict[str, int]]:
+    """The admin page's timing offsets, or the defaults when none are stored. Raises when the database cannot be read."""
+    timings = MarketTiming.query.all()
+    if not timings:
+        return DEFAULT_MARKET_TIMINGS
+    return {
+        t.exchange_code: {"start_offset": t.start_offset, "end_offset": t.end_offset}
+        for t in timings
+    }
 
 
 def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
@@ -742,42 +802,47 @@ def get_special_session(query_date: date, exchange: str) -> Optional[Dict[str, A
     if exch in CRYPTO_EXCHANGES:
         return None  # Crypto has no special-session concept
 
+    try:
+        return _stored_special_session(query_date, exch)
+    except Exception as e:
+        logger.debug(f"get_special_session failed for {query_date} {exch}: {e}")
+        return None
+
+
+def _stored_special_session(query_date: date, exch: str) -> dict[str, Any] | None:
+    """get_special_session for an upper-case exchange other than crypto. Raises when the database cannot be read."""
     cache_key = f"special_{query_date.isoformat()}_{exch}"
     cached = _timings_cache.get(cache_key, MISSING)
     if cached is not MISSING:
         return cached if cached else None
     generation = _timings_cache.generation
 
-    try:
-        holiday = (
-            Holiday.query.filter(Holiday.holiday_date == query_date)
-            .filter(Holiday.holiday_type == "SPECIAL_SESSION")
-            .first()
-        )
-        if not holiday:
-            _timings_cache.fill(cache_key, None, generation)
-            return None
-
-        ex_row = HolidayExchange.query.filter(
-            HolidayExchange.holiday_id == holiday.id,
-            HolidayExchange.exchange_code == exch,
-            HolidayExchange.is_open == True,  # noqa: E712
-        ).first()
-
-        if not ex_row or ex_row.start_time is None or ex_row.end_time is None:
-            _timings_cache.fill(cache_key, None, generation)
-            return None
-
-        result = {
-            "start_ms": int(ex_row.start_time),
-            "end_ms": int(ex_row.end_time),
-            "description": holiday.description,
-        }
-        _timings_cache.fill(cache_key, result, generation)
-        return result
-    except Exception as e:
-        logger.debug(f"get_special_session failed for {query_date} {exch}: {e}")
+    holiday = (
+        Holiday.query.filter(Holiday.holiday_date == query_date)
+        .filter(Holiday.holiday_type == "SPECIAL_SESSION")
+        .first()
+    )
+    if not holiday:
+        _timings_cache.fill(cache_key, None, generation)
         return None
+
+    ex_row = HolidayExchange.query.filter(
+        HolidayExchange.holiday_id == holiday.id,
+        HolidayExchange.exchange_code == exch,
+        HolidayExchange.is_open == True,  # noqa: E712
+    ).first()
+
+    if not ex_row or ex_row.start_time is None or ex_row.end_time is None:
+        _timings_cache.fill(cache_key, None, generation)
+        return None
+
+    result = {
+        "start_ms": int(ex_row.start_time),
+        "end_ms": int(ex_row.end_time),
+        "description": holiday.description,
+    }
+    _timings_cache.fill(cache_key, result, generation)
+    return result
 
 
 def get_holiday_exchange_window(
@@ -854,6 +919,10 @@ def get_effective_session_window(
       4. TRADING_HOLIDAY row with this exchange closed -> None
       5. Weekend with no special session -> None
       6. Otherwise -> default exchange timings from MarketTiming/DEFAULT_MARKET_TIMINGS
+
+    Steps 2 to 6 are cached per (date, exchange) for a minute, and dropped with
+    the calendar's other caches when an admin edits timings or holidays. A read
+    that fails answers None and is not cached.
     """
     if not exchange:
         return None
@@ -875,54 +944,65 @@ def get_effective_session_window(
             "is_special": False,
         }
 
+    key = (query_date, exch)
     try:
-        # 2. Special session
-        special = get_special_session(query_date, exch)
-        if special:
-            return {
-                "start_ms": special["start_ms"],
-                "end_ms": special["end_ms"],
-                "is_special": True,
-            }
-
-        # 3 & 4. Trading holiday with explicit open window or closed
-        holiday = (
-            Holiday.query.filter(Holiday.holiday_date == query_date)
-            .filter(Holiday.holiday_type == "TRADING_HOLIDAY")
-            .first()
+        window = _session_windows.get_or_load(
+            key, lambda: _session_window_from_db(query_date, exch, midnight_ms)
         )
-        if holiday:
-            ex_row = HolidayExchange.query.filter(
-                HolidayExchange.holiday_id == holiday.id,
-                HolidayExchange.exchange_code == exch,
-            ).first()
-            if ex_row:
-                if not ex_row.is_open:
-                    return None
-                if ex_row.start_time is not None and ex_row.end_time is not None:
-                    return {
-                        "start_ms": int(ex_row.start_time),
-                        "end_ms": int(ex_row.end_time),
-                        "is_special": True,
-                    }
-            # Exchange not listed on this holiday row -> treat as open with default timings
-
-        # 5. Weekend with no special session
-        if query_date.weekday() >= 5:
-            return None
-
-        # 6. Default timings
-        timings = _get_timing_offsets().get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
-        if not timings:
-            return None
-        return {
-            "start_ms": midnight_ms + timings["start_offset"],
-            "end_ms": midnight_ms + timings["end_offset"],
-            "is_special": False,
-        }
     except Exception as e:
         logger.debug(f"get_effective_session_window failed for {query_date} {exch}: {e}")
         return None
+    return None if window is None else dict(window)
+
+
+def _session_window_from_db(
+    query_date: date, exch: str, midnight_ms: int
+) -> dict[str, Any] | None:
+    """Steps 2-6 of get_effective_session_window. Raises when the database cannot be read."""
+    # 2. Special session
+    special = _stored_special_session(query_date, exch)
+    if special:
+        return {
+            "start_ms": special["start_ms"],
+            "end_ms": special["end_ms"],
+            "is_special": True,
+        }
+
+    # 3 & 4. Trading holiday with explicit open window or closed
+    holiday = (
+        Holiday.query.filter(Holiday.holiday_date == query_date)
+        .filter(Holiday.holiday_type == "TRADING_HOLIDAY")
+        .first()
+    )
+    if holiday:
+        ex_row = HolidayExchange.query.filter(
+            HolidayExchange.holiday_id == holiday.id,
+            HolidayExchange.exchange_code == exch,
+        ).first()
+        if ex_row:
+            if not ex_row.is_open:
+                return None
+            if ex_row.start_time is not None and ex_row.end_time is not None:
+                return {
+                    "start_ms": int(ex_row.start_time),
+                    "end_ms": int(ex_row.end_time),
+                    "is_special": True,
+                }
+        # Exchange not listed on this holiday row -> treat as open with default timings
+
+    # 5. Weekend with no special session
+    if query_date.weekday() >= 5:
+        return None
+
+    # 6. Default timings
+    timings = _stored_timing_offsets().get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
+    if not timings:
+        return None
+    return {
+        "start_ms": midnight_ms + timings["start_offset"],
+        "end_ms": midnight_ms + timings["end_offset"],
+        "is_special": False,
+    }
 
 
 def is_market_holiday(query_date: date, exchange: str = None) -> bool:
@@ -979,102 +1059,421 @@ def clear_market_calendar_cache():
     """Clear all market calendar caches"""
     _timings_cache.clear()
     _holidays_cache.clear()
+    _session_windows.clear()
     logger.info("Market calendar cache cleared")
 
 
-def reset_holiday_data():
+#: The 2026 entries in the first calendar OpenAlgo shipped (December 2025) that
+#: the corrected one (March 2026) changed or dropped, by date, as
+#: (description, holiday_type, closed exchanges, open (exchange, start, end)).
+#: Generated from that release's seed. A stored row equal to one of these is
+#: OpenAlgo's own and was never edited, and it is wrong: Holi on 10 March,
+#: Muhurat on 20 October, Guru Nanak on 8 November, settlement holidays nothing
+#: trades on, and MCX evening windows stamped with 2025's dates.
+_V1_ONLY_ENTRIES = {
+    "2026-02-19": (
+        "Chhatrapati Shivaji Maharaj Jayanti",
+        "SETTLEMENT_HOLIDAY",
+        (),
+        (),
+    ),
+    "2026-03-10": (
+        "Holi",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1741624200000, 1741677900000),),
+    ),
+    "2026-03-20": (
+        "Id-Ul-Fitr (Ramadan)",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1742488200000, 1742541900000),),
+    ),
+    "2026-03-25": (
+        "Holi (Dhuleti)",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1742920200000, 1742973900000),),
+    ),
+    "2026-04-01": (
+        "Annual Bank Closing",
+        "SETTLEMENT_HOLIDAY",
+        (),
+        (),
+    ),
+    "2026-04-02": (
+        "Ram Navami",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1743611400000, 1743665100000),),
+    ),
+    "2026-04-06": (
+        "Mahavir Jayanti",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1743957000000, 1744010700000),),
+    ),
+    "2026-04-14": (
+        "Dr. Baba Saheb Ambedkar Jayanti",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1744648200000, 1744701900000),),
+    ),
+    "2026-05-01": (
+        "Maharashtra Day",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1746117000000, 1746170700000),),
+    ),
+    "2026-05-27": (
+        "Bakri Id (Eid ul-Adha)",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1748363400000, 1748417100000),),
+    ),
+    "2026-06-25": (
+        "Muharram",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1750868400000, 1750922100000),),
+    ),
+    "2026-08-15": (
+        "Independence Day",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "MCX", "NFO", "NSE"),
+        (),
+    ),
+    "2026-08-27": (
+        "Id-E-Milad",
+        "SETTLEMENT_HOLIDAY",
+        (),
+        (),
+    ),
+    "2026-09-04": (
+        "Milad-un-Nabi (Birthday of Prophet Mohammad)",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1756997400000, 1757051100000),),
+    ),
+    "2026-10-20": (
+        "Diwali Laxmi Pujan (Muhurat Trading)",
+        "SPECIAL_SESSION",
+        (),
+        (
+            ("BCD", 1761052200000, 1761056700000),
+            ("BFO", 1761052200000, 1761056700000),
+            ("BSE", 1761052200000, 1761056700000),
+            ("CDS", 1761052200000, 1761056700000),
+            ("MCX", 1761052200000, 1761074700000),
+            ("NFO", 1761052200000, 1761056700000),
+            ("NSE", 1761052200000, 1761056700000),
+        ),
+    ),
+    "2026-10-21": (
+        "Diwali Balipratipada",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1761138600000, 1761192300000),),
+    ),
+    "2026-11-08": (
+        "Guru Nanak Jayanti",
+        "TRADING_HOLIDAY",
+        ("BCD", "BFO", "BSE", "CDS", "NFO", "NSE"),
+        (("MCX", 1762693800000, 1762747500000),),
+    ),
+}
+
+_CORRECTED_DATES = frozenset(
+    {
+        "2026-01-15",
+        "2026-03-03",
+        "2026-03-26",
+        "2026-03-31",
+        "2026-04-14",
+        "2026-05-01",
+        "2026-05-28",
+        "2026-06-26",
+        "2026-09-14",
+        "2026-10-20",
+        "2026-11-08",
+        "2026-11-10",
+        "2026-11-24",
+    }
+)
+
+
+def _stored_entry(holiday: "Holiday") -> tuple:
+    """A stored holiday in the shape of _V1_ONLY_ENTRIES."""
+    rows = HolidayExchange.query.filter(HolidayExchange.holiday_id == holiday.id).all()
+    closed = tuple(sorted(row.exchange_code for row in rows if not row.is_open))
+    opened = tuple(
+        sorted((row.exchange_code, row.start_time, row.end_time) for row in rows if row.is_open)
+    )
+    return (holiday.description, holiday.holiday_type, closed, opened)
+
+
+def _is_first_calendar_row(holiday: "Holiday") -> bool:
+    shipped = _V1_ONLY_ENTRIES.get(holiday.holiday_date.isoformat())
+    return shipped is not None and shipped == _stored_entry(holiday)
+
+
+def plan_2026_calendar_correction() -> list[tuple[str, str, str]] | None:
+    """What moving an install off the first 2026 calendar would do.
+
+    Only an install that still holds a row exactly as the first calendar
+    shipped it is touched. One that has the corrected calendar, or a calendar
+    its admin has curated, is left exactly as it is, so a holiday an admin
+    added stays and one an admin deleted stays deleted.
+
+    Returns:
+        None when no calendar is stored, which the seed handles. Otherwise one
+        (action, date, description) per change: "remove" for a first-calendar
+        row, "add" for a corrected entry whose date is free once those rows
+        are gone. Empty when there is nothing to correct.
     """
-    Reset and re-seed all holiday data.
-    Use this when holiday data structure changes or needs to be refreshed.
+    holidays = Holiday.query.all()
+    if not holidays:
+        return None
+    stale = [holiday for holiday in holidays if _is_first_calendar_row(holiday)]
+    if not stale:
+        return []
+    stale_ids = {holiday.id for holiday in stale}
+    taken = {
+        holiday.holiday_date.isoformat() for holiday in holidays if holiday.id not in stale_ids
+    }
+    steps = [
+        ("remove", holiday.holiday_date.isoformat(), holiday.description)
+        for holiday in sorted(stale, key=lambda holiday: holiday.holiday_date)
+    ]
+    for entry in shipped_holidays_2025() + shipped_holidays_2026():
+        if entry["date"] in _CORRECTED_DATES and entry["date"] not in taken:
+            steps.append(("add", entry["date"], entry["description"]))
+    return steps
+
+
+def correct_2026_calendar() -> list[tuple[str, str, str]] | None:
+    """Move an install off the first 2026 calendar, keeping what an admin set.
+
+    This replaces a reset that deleted every holiday and reseeded from code. It
+    ran on every upgrade (upgrade/migrate_market_holidays.py) and at startup
+    whenever no special session was stored, and each time it took every
+    holiday an admin had added or edited on the Holidays page. Runs at startup
+    and from that upgrade script.
+
+    Returns:
+        The plan it applied, as plan_2026_calendar_correction describes it, or
+        None when no calendar is stored or the change could not be made.
     """
     try:
-        # Clear existing data
-        HolidayExchange.query.delete()
-        Holiday.query.delete()
+        steps = plan_2026_calendar_correction()
+        if not steps:
+            return steps
+        adding = {day for action, day, _description in steps if action == "add"}
+        for holiday in Holiday.query.all():
+            if _is_first_calendar_row(holiday):
+                HolidayExchange.query.filter(HolidayExchange.holiday_id == holiday.id).delete(
+                    synchronize_session=False
+                )
+                db_session.delete(holiday)
+        db_session.flush()
+        for entry in shipped_holidays_2025() + shipped_holidays_2026():
+            if entry["date"] in adding:
+                _add_holiday(entry, int(entry["date"][:4]))
         db_session.commit()
-
-        # Clear cache
         clear_market_calendar_cache()
-
-        # Re-seed
-        seed_holidays_2025()
-        seed_holidays_2026()
-
-        logger.info("Market Calendar DB: Holiday data reset and re-seeded successfully")
-        return True
+        logger.info(
+            f"Market Calendar DB: moved {len(steps) - len(adding)} holiday(s) from the first "
+            f"2026 calendar to the corrected one and added {len(adding)}"
+        )
+        return steps
     except Exception as e:
         db_session.rollback()
-        logger.exception(f"Failed to reset holiday data: {e}")
-        return False
-
-
-def check_and_update_holidays():
-    """
-    Check if holiday data needs updating (e.g., missing Muhurat trading entries)
-    and update accordingly.
-    """
-    try:
-        # Check if SPECIAL_SESSION type exists (indicates new schema)
-        special_sessions = Holiday.query.filter(Holiday.holiday_type == "SPECIAL_SESSION").count()
-
-        if special_sessions == 0:
-            # Old data without Muhurat trading - need to reset
-            logger.info("Market Calendar DB: Updating to new schema with Muhurat trading support")
-            return reset_holiday_data()
-
-        return True
-    except Exception as e:
-        logger.exception(f"Error checking holiday data: {e}")
-        return False
+        logger.exception(f"Market Calendar DB: could not correct the 2026 calendar: {e}")
+        return None
 
 
 def ensure_market_calendar_tables_exists():
     """Wrapper function for parallel initialization"""
     init_db()
-    # Check and update if needed
-    check_and_update_holidays()
+    # An install still on the first 2026 calendar gets the corrected one
+    correct_2026_calendar()
     # Seed market timings if not present
     seed_market_timings()
-    migrate_fo_close_for_cas()
+    migrate_fo_close_dec_2026()
+    migrate_muhurat_2026()
 
 
-#: Exchanges whose close moved with the Closing Auction Session, and the value
-#: they held before it. Only a row still carrying the old close is updated, so
-#: an admin who has set their own timing is not overwritten.
-CAS_CLOSE_MIGRATION = {
-    "NFO": {"old_end": 55800000, "new_end": 56400000},
-    "BFO": {"old_end": 55800000, "new_end": 56400000},
-}
+def plan_fo_close_dec_2026() -> list[tuple[str, str]] | None:
+    """What moving the stored NFO and BFO close to FO_CLOSE would do.
+
+    The seed loads only into an empty table, so an existing install keeps the
+    close it was seeded with.
+
+    Returns:
+        One (exchange, action) per F&O exchange with a stored timing: "update"
+        (it holds a close OpenAlgo seeded before), "current" (already FO_CLOSE)
+        or "custom" (set by an admin, left alone). None when neither exchange
+        has a stored timing, so the defaults apply.
+    """
+    rows = {
+        row.exchange_code: row
+        for row in MarketTiming.query.filter(MarketTiming.exchange_code.in_(FO_CLOSE_EXCHANGES))
+    }
+    if not rows:
+        return None
+    steps = []
+    for exchange in FO_CLOSE_EXCHANGES:
+        row = rows.get(exchange)
+        if row is None:
+            continue
+        if row.end_offset == FO_CLOSE:
+            action = "current"
+        elif row.end_offset in SHIPPED_FO_CLOSES:
+            action = "update"
+        else:
+            action = "custom"
+        steps.append((exchange, action))
+    return steps
 
 
-def migrate_fo_close_for_cas():
-    """Move the NFO/BFO close from 15:30 to 15:40 on existing installs.
+def migrate_fo_close_dec_2026() -> list[tuple[str, str]] | None:
+    """Move the NFO and BFO close OpenAlgo seeded before to FO_CLOSE.
 
-    seed_market_timings only runs when the table is empty, so every existing
-    installation would keep the pre-CAS close indefinitely. Guarded on the old
-    value: a row an admin has already customised is left alone rather than
-    being reset to a default they did not ask for.
+    Guarded on the old values in the update itself, so a close an admin set on
+    the Market Timings page, before or while this runs, stays as it is. Runs at
+    startup and from upgrade/migrate_fo_close_dec_2026.py.
+
+    Returns:
+        The plan it applied, as `plan_fo_close_dec_2026` describes it, or None
+        when nothing is stored or the change could not be made.
     """
     try:
+        steps = plan_fo_close_dec_2026()
+        if not steps:
+            return steps
+        close_text = f"{FO_CLOSE // 3600000:02d}:{FO_CLOSE % 3600000 // 60000:02d}"
         changed = 0
-        for exchange, spec in CAS_CLOSE_MIGRATION.items():
-            row = MarketTiming.query.filter_by(exchange_code=exchange).first()
-            if row is None or int(row.end_offset or 0) != spec["old_end"]:
+        for exchange, action in steps:
+            if action != "update":
                 continue
-            row.end_offset = spec["new_end"]
-            hours = spec["new_end"] // 3600000
-            mins = (spec["new_end"] % 3600000) // 60000
-            row.end_time = f"{hours:02d}:{mins:02d}"
-            changed += 1
+            changed += MarketTiming.query.filter(
+                MarketTiming.exchange_code == exchange,
+                MarketTiming.end_offset.in_(SHIPPED_FO_CLOSES),
+            ).update(
+                {MarketTiming.end_offset: FO_CLOSE, MarketTiming.end_time: close_text},
+                synchronize_session=False,
+            )
         if changed:
             db_session.commit()
+            clear_market_calendar_cache()
             logger.info(
-                f"Market Calendar DB: moved the close to 15:40 for {changed} "
-                "F&O exchange(s) following SEBI's Closing Auction Session"
+                f"Market Calendar DB: moved the close to {close_text} for {changed} "
+                "F&O exchange(s), the session in force from 7 December 2026"
             )
+        return steps
     except Exception as e:
         db_session.rollback()
-        logger.exception(f"Market Calendar DB: could not migrate the F&O close: {e}")
+        logger.exception(f"Market Calendar DB: could not move the F&O close: {e}")
+        return None
+
+
+def plan_muhurat_2026() -> list[tuple[str, str]] | None:
+    """What moving 2026's Muhurat to the published session would do.
+
+    The seed loads only into an empty table, so an existing install keeps
+    whatever 2026 row it was seeded with.
+
+    Returns:
+        One (exchange, action) per exchange in the published session, where
+        action is "update" (the row holds the shipped guess), "insert" (the
+        row was never shipped), "current" (already published) or "custom" (set
+        or removed by an admin, left alone). None when 8 November 2026 is not
+        stored as a special session, which is left to the admin who changed it.
+    """
+    holiday = (
+        Holiday.query.filter(Holiday.holiday_date == MUHURAT_2026_DATE)
+        .filter(Holiday.holiday_type == "SPECIAL_SESSION")
+        .first()
+    )
+    if holiday is None:
+        return None
+    rows = {
+        row.exchange_code: row
+        for row in HolidayExchange.query.filter(HolidayExchange.holiday_id == holiday.id)
+    }
+    steps = []
+    for exchange, published in MUHURAT_2026_SESSION.items():
+        row = rows.get(exchange)
+        if row is None:
+            action = "custom" if exchange in _MUHURAT_2026_GUESS else "insert"
+        else:
+            window = (row.start_time, row.end_time) if row.is_open else None
+            if window == published:
+                action = "current"
+            elif window is not None and window == _MUHURAT_2026_GUESS.get(exchange):
+                action = "update"
+            else:
+                action = "custom"
+        steps.append((exchange, action))
+    return steps
+
+
+def migrate_muhurat_2026() -> list[tuple[str, str]] | None:
+    """Move 2026's Muhurat session from the shipped guess to the published one.
+
+    Guarded on the guess, as `migrate_fo_close_dec_2026` is on the old close, so
+    a session an admin has already set on the Holidays page stays as it is.
+    Runs at startup and from upgrade/migrate_muhurat_2026.py.
+
+    Returns:
+        The plan it applied, as `plan_muhurat_2026` describes it.
+    """
+    try:
+        steps = plan_muhurat_2026()
+        if not steps:
+            return steps
+        holiday = (
+            Holiday.query.filter(Holiday.holiday_date == MUHURAT_2026_DATE)
+            .filter(Holiday.holiday_type == "SPECIAL_SESSION")
+            .first()
+        )
+        changed = 0
+        for exchange, action in steps:
+            start, end = MUHURAT_2026_SESSION[exchange]
+            if action == "insert":
+                db_session.add(
+                    HolidayExchange(
+                        holiday_id=holiday.id,
+                        exchange_code=exchange,
+                        is_open=True,
+                        start_time=start,
+                        end_time=end,
+                    )
+                )
+                changed += 1
+            elif action == "update":
+                guess_start, guess_end = _MUHURAT_2026_GUESS[exchange]
+                changed += HolidayExchange.query.filter(
+                    HolidayExchange.holiday_id == holiday.id,
+                    HolidayExchange.exchange_code == exchange,
+                    HolidayExchange.start_time == guess_start,
+                    HolidayExchange.end_time == guess_end,
+                ).update(
+                    {HolidayExchange.start_time: start, HolidayExchange.end_time: end},
+                    synchronize_session=False,
+                )
+        if changed:
+            db_session.commit()
+            clear_market_calendar_cache()
+            logger.info(
+                f"Market Calendar DB: set the 8 November 2026 Muhurat session to the "
+                f"published timings for {changed} exchange(s)"
+            )
+        return steps
+    except Exception as e:
+        db_session.rollback()
+        logger.exception(f"Market Calendar DB: could not update the 2026 Muhurat session: {e}")
+        return None
 
 
 def seed_market_timings():

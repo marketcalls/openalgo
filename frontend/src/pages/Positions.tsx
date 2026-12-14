@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { tradingApi } from '@/api/trading'
+import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -40,6 +41,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Label } from '@/components/ui/label'
 import {
   Table,
@@ -59,7 +61,6 @@ import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
 import type { Position } from '@/types/trading'
 import { showToast } from '@/utils/toast'
-import { EmptyState } from '@/components/ui/empty-state'
 
 const STORAGE_KEY = 'openalgo_positions_prefs'
 
@@ -99,6 +100,21 @@ function parseSymbol(symbol: string, exchange: string) {
   }
 
   return { underlying: symbol, expiry: null, strike: null, optionType: null }
+}
+
+/**
+ * A row key per position: exchange, symbol and product, which a position book
+ * holds one line for. A count is added only to a repeated line, so a sort or a
+ * filter never hands one position's row to another the way an index would.
+ */
+function positionKeys(positions: Position[]): string[] {
+  const seen = new Map<string, number>()
+  return positions.map((position) => {
+    const line = `${position.exchange}:${position.symbol}:${position.product}`
+    const repeat = seen.get(line) ?? 0
+    seen.set(line, repeat + 1)
+    return repeat === 0 ? line : `${line}#${repeat}`
+  })
 }
 
 function calculatePnlPercent(position: Position): number {
@@ -142,6 +158,67 @@ const PRODUCT_COLORS: Record<string, string> = {
   CNC: 'bg-purple-500/20 text-purple-600 border-purple-500/30',
   MIS: 'bg-cyan-500/20 text-cyan-600 border-cyan-500/30',
   NRML: 'bg-slate-500/20 text-slate-600 border-slate-500/30',
+}
+
+/**
+ * One filter toggle. Declared at module scope, not inside the page: a
+ * component declared there is a new type on every render, so React remounted
+ * every chip and a keyboard user lost focus on the chip just pressed.
+ */
+function FilterChip({
+  type,
+  value,
+  label,
+  filters,
+  onToggle,
+}: {
+  type: keyof FilterState
+  value: string
+  label: string
+  filters: FilterState
+  onToggle: (type: keyof FilterState, value: string) => void
+}) {
+  const active = filters[type].includes(value)
+  return (
+    <Button
+      variant={active ? 'default' : 'outline'}
+      size="sm"
+      className={cn('rounded-full', active && 'bg-pink-500 hover:bg-pink-600')}
+      onClick={() => onToggle(type, value)}
+    >
+      {label}
+    </Button>
+  )
+}
+
+/** A column header that sorts on click, at module scope for the same reason. */
+function SortableHeader({
+  column,
+  label,
+  className,
+  onSort,
+}: {
+  column: SortColumn
+  label: string
+  className?: string
+  onSort: (column: SortColumn) => void
+}) {
+  return (
+    <TableHead
+      className={cn('cursor-pointer hover:bg-muted/50 select-none', className)}
+      onClick={() => onSort(column)}
+    >
+      <div
+        className={cn(
+          'flex items-center gap-1 w-full',
+          className?.includes('text-right') && 'justify-end'
+        )}
+      >
+        {label}
+        <ArrowUpDown className="h-3 w-3 opacity-50" />
+      </div>
+    </TableHead>
+  )
 }
 
 export default function Positions() {
@@ -518,53 +595,6 @@ export default function Positions() {
 
   const isProfit = (value: number) => value >= 0
 
-  const FilterChip = ({
-    type,
-    value,
-    label,
-  }: {
-    type: keyof FilterState
-    value: string
-    label: string
-  }) => (
-    <Button
-      variant={filters[type].includes(value) ? 'default' : 'outline'}
-      size="sm"
-      className={cn(
-        'rounded-full',
-        filters[type].includes(value) && 'bg-pink-500 hover:bg-pink-600'
-      )}
-      onClick={() => toggleFilter(type, value)}
-    >
-      {label}
-    </Button>
-  )
-
-  const SortableHeader = ({
-    column,
-    label,
-    className,
-  }: {
-    column: SortColumn
-    label: string
-    className?: string
-  }) => (
-    <TableHead
-      className={cn('cursor-pointer hover:bg-muted/50 select-none', className)}
-      onClick={() => handleSort(column)}
-    >
-      <div
-        className={cn(
-          'flex items-center gap-1 w-full',
-          className?.includes('text-right') && 'justify-end'
-        )}
-      >
-        {label}
-        <ArrowUpDown className="h-3 w-3 opacity-50" />
-      </div>
-    </TableHead>
-  )
-
   // Calculate group stats
   const calculateGroupStats = (positions: Position[]) => {
     let totalPnl = 0
@@ -695,9 +725,27 @@ export default function Positions() {
                       Product Type
                     </Label>
                     <div className="flex flex-wrap gap-2">
-                      <FilterChip type="product" value="CNC" label="CNC" />
-                      <FilterChip type="product" value="MIS" label="MIS" />
-                      <FilterChip type="product" value="NRML" label="NRML" />
+                      <FilterChip
+                        type="product"
+                        value="CNC"
+                        label="CNC"
+                        filters={filters}
+                        onToggle={toggleFilter}
+                      />
+                      <FilterChip
+                        type="product"
+                        value="MIS"
+                        label="MIS"
+                        filters={filters}
+                        onToggle={toggleFilter}
+                      />
+                      <FilterChip
+                        type="product"
+                        value="NRML"
+                        label="NRML"
+                        filters={filters}
+                        onToggle={toggleFilter}
+                      />
                     </div>
                   </div>
                 )}
@@ -708,8 +756,20 @@ export default function Positions() {
                     Direction
                   </Label>
                   <div className="flex flex-wrap gap-2">
-                    <FilterChip type="direction" value="LONG" label="Long" />
-                    <FilterChip type="direction" value="SHORT" label="Short" />
+                    <FilterChip
+                      type="direction"
+                      value="LONG"
+                      label="Long"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
+                    <FilterChip
+                      type="direction"
+                      value="SHORT"
+                      label="Short"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
                   </div>
                 </div>
 
@@ -719,12 +779,48 @@ export default function Positions() {
                     Exchange
                   </Label>
                   <div className="flex flex-wrap gap-2">
-                    <FilterChip type="exchange" value="NSE" label="NSE" />
-                    <FilterChip type="exchange" value="BSE" label="BSE" />
-                    <FilterChip type="exchange" value="NFO" label="NFO" />
-                    <FilterChip type="exchange" value="BFO" label="BFO" />
-                    <FilterChip type="exchange" value="MCX" label="MCX" />
-                    <FilterChip type="exchange" value="CDS" label="CDS" />
+                    <FilterChip
+                      type="exchange"
+                      value="NSE"
+                      label="NSE"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
+                    <FilterChip
+                      type="exchange"
+                      value="BSE"
+                      label="BSE"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
+                    <FilterChip
+                      type="exchange"
+                      value="NFO"
+                      label="NFO"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
+                    <FilterChip
+                      type="exchange"
+                      value="BFO"
+                      label="BFO"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
+                    <FilterChip
+                      type="exchange"
+                      value="MCX"
+                      label="MCX"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
+                    <FilterChip
+                      type="exchange"
+                      value="CDS"
+                      label="CDS"
+                      filters={filters}
+                      onToggle={toggleFilter}
+                    />
                   </div>
                 </div>
               </div>
@@ -874,10 +970,12 @@ export default function Positions() {
               icon={ChartCandlestick}
               title="No positions match your filters"
               description="Try adjusting or clearing your filters to see results."
-              action={hasActiveFilters ?
-                <Button variant="ghost" size="sm" onClick={clearFilters}>
-                  Clear Filters
-                </Button> : undefined
+              action={
+                hasActiveFilters ? (
+                  <Button variant="ghost" size="sm" onClick={clearFilters}>
+                    Clear Filters
+                  </Button>
+                ) : undefined
               }
             />
           ) : (
@@ -885,14 +983,39 @@ export default function Positions() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <SortableHeader column={0} label="Symbol" className="w-[140px]" />
+                    <SortableHeader
+                      column={0}
+                      label="Symbol"
+                      className="w-[140px]"
+                      onSort={handleSort}
+                    />
                     <TableHead className="w-[80px]">Exchange</TableHead>
                     {!isCrypto && <TableHead className="w-[80px]">Product</TableHead>}
-                    <SortableHeader column={3} label="Qty" className="w-[80px] text-right" />
-                    <SortableHeader column={4} label="Avg Price" className="w-[120px] text-right" />
+                    <SortableHeader
+                      column={3}
+                      label="Qty"
+                      className="w-[80px] text-right"
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      column={4}
+                      label="Avg Price"
+                      className="w-[120px] text-right"
+                      onSort={handleSort}
+                    />
                     <TableHead className="w-[120px] text-right">LTP</TableHead>
-                    <SortableHeader column={6} label="P&L" className="w-[120px] text-right" />
-                    <SortableHeader column={7} label="P&L %" className="w-[100px] text-right" />
+                    <SortableHeader
+                      column={6}
+                      label="P&L"
+                      className="w-[120px] text-right"
+                      onSort={handleSort}
+                    />
+                    <SortableHeader
+                      column={7}
+                      label="P&L %"
+                      className="w-[100px] text-right"
+                      onSort={handleSort}
+                    />
                     <TableHead className="w-[60px] text-right">Action</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -947,7 +1070,8 @@ export default function Positions() {
 
                         {/* Position Rows */}
                         {!isCollapsed &&
-                          groupPositions.map((position, index) => {
+                          positionKeys(groupPositions).map((rowKey, index) => {
+                            const position = groupPositions[index]
                             // A broker keeps reporting a position it has
                             // squared off, with quantity 0 and its realised
                             // P&L. Those rows stay - the figure is the point -
@@ -964,9 +1088,12 @@ export default function Positions() {
                             const isOpen = quantity !== 0
 
                             return (
-                              <TableRow key={`${position.symbol}-${position.exchange}-${index}`}>
+                              <TableRow key={rowKey}>
                                 <TableCell className="w-[140px] font-medium">
-                                  {position.symbol}
+                                  <ChartSymbolLink
+                                    symbol={position.symbol}
+                                    exchange={position.exchange}
+                                  />
                                 </TableCell>
                                 <TableCell className="w-[80px]">
                                   <Badge

@@ -65,6 +65,17 @@ The approval executor dispatches regular, smart, basket, split, options, options
 
 Read-only account and market-data calls are not approval jobs.
 
+If OpenAlgo cannot read your order mode (the database is busy or failed, or the
+stored mode is missing), it does not guess Auto: every order your API key
+places, every analyzer-mode switch and, outside analyzer mode, every modify,
+cancel and close is refused with "OpenAlgo could not read whether this account
+needs your approval for orders, so nothing was sent. Try again in a moment."
+Nothing reaches the broker and nothing is queued, so it is safe to send the
+request again.
+
+In Semi-Auto mode the API cannot switch analyzer mode either: switch it
+yourself from the top bar in OpenAlgo.
+
 ## Regenerate a Key
 
 1. Open `/apikey` while signed in.
@@ -88,6 +99,7 @@ The key does not authenticate the web administration routes, change the applicat
 | Broker session not found | Reconnect the broker from `/broker` |
 | Validation error | Use the exact request fields in `docs/api`; most routes require body authentication |
 | Order waits for approval | Check whether order mode is `semi_auto` and open Action Center |
+| "could not read whether this account needs your approval" | Send the request again in a moment; if it keeps happening, check `log/errors.jsonl` for the database error |
 | Rate-limit response | Review the endpoint-specific limit configured in `.env` |
 
 Traffic Logs records request metadata but not the API-key-bearing request body.

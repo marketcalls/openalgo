@@ -58,9 +58,9 @@ Inbound: the context
 :class:`ChartView` is operator-supplied text that reaches the prompt on **every
 turn**, so every field it models is bounded here: scalars are capped in length,
 lists are capped in count, and anything the panel sends that this class does not
-model is dropped rather than carried. The blueprint's ``_runtime_lines`` renders
-the scalar half into prompt bullets on its own; the lists reach only the tools,
-which is why the caps on them live here rather than there.
+model is dropped rather than carried. ``prompts.chart_context_lines`` renders the
+scalar half as a tool result on its own; the lists reach only the tools, which is
+why the caps on them live here rather than there.
 
 This module imports no agno and does no I/O, so the blueprint, a test and the
 toolkit can all read the same vocabulary.
@@ -89,6 +89,7 @@ __all__ = [
     "TONES",
     "ChartView",
     "anchor",
+    "checked_commands",
     "clear",
     "draw",
     "drawing_id",
@@ -404,6 +405,130 @@ def clear(group: str | None = None) -> dict[str, Any]:
     if name not in GROUPS:
         raise ValueError(f"Unknown chart group {group!r}. Valid groups: {', '.join(GROUPS)}")
     return {"op": "clear", "group": name}
+
+
+#: The ops the terminal applies, and the actions of an ``indicator`` op.
+OPS: tuple[str, ...] = ("draw", "clear", "indicator")
+INDICATOR_ACTIONS: tuple[str, ...] = ("add", "remove")
+
+#: A chart indicator id, as the chart's own registry spells them.
+INDICATOR_ID = re.compile(r"\A[a-z][a-z0-9-]{1,31}\Z")
+
+_SETTING_NAME = re.compile(r"\A[A-Za-z][A-Za-z0-9_]{0,31}\Z")
+MAX_SETTINGS = 16
+MAX_SETTING_CHARS = 40
+MAX_LABEL_CHARS = 80
+
+
+def checked_commands(commands: Any) -> list[dict[str, Any]]:
+    """The chart commands fit to reach the browser, rebuilt from the fields each op has.
+
+    The last step before a command is queued for the panel, for every model
+    kind: a command with an unknown op, a group outside :data:`GROUPS`, a shape
+    whose id is not ``ai:{group}:{index}``, an anchor that is not finite, or a
+    field the op does not have is dropped, never sent. Strings are bounded.
+
+    Args:
+        commands: The commands a chart tool built.
+
+    Returns:
+        The commands that passed, rebuilt so nothing else crosses.
+    """
+    if not isinstance(commands, Sequence) or isinstance(commands, str | bytes):
+        return []
+    checked = [_checked_command(command) for command in commands]
+    return [command for command in checked if command is not None]
+
+
+def _checked_command(command: Any) -> dict[str, Any] | None:
+    if not isinstance(command, Mapping):
+        return None
+    op = command.get("op")
+    if op == "clear":
+        group = command.get("group")
+        if group is not None and group not in GROUPS:
+            return None
+        return {"op": "clear", "group": group}
+    if op == "indicator":
+        return _checked_indicator(command)
+    if op != "draw" or command.get("group") not in GROUPS:
+        return None
+    group = str(command["group"])
+    shapes = command.get("shapes")
+    if not isinstance(shapes, Sequence) or len(shapes) > MAX_SHAPES:
+        return None
+    kept = [_checked_shape(group, index, shape) for index, shape in enumerate(shapes)]
+    if any(shape is None for shape in kept):
+        return None
+    return {"op": "draw", "group": group, "shapes": kept}
+
+
+def _checked_indicator(command: Mapping[str, Any]) -> dict[str, Any] | None:
+    action, indicator = command.get("action"), command.get("id")
+    if action not in INDICATOR_ACTIONS or not isinstance(indicator, str):
+        return None
+    if not INDICATOR_ID.match(indicator):
+        return None
+    checked: dict[str, Any] = {"op": "indicator", "action": action, "id": indicator}
+    if action == "add":
+        settings = command.get("settings") or {}
+        if not isinstance(settings, Mapping) or len(settings) > MAX_SETTINGS:
+            return None
+        kept: dict[str, Any] = {}
+        for name, value in settings.items():
+            if not isinstance(name, str) or not _SETTING_NAME.match(name):
+                return None
+            if isinstance(value, str):
+                value = value[:MAX_SETTING_CHARS]
+            elif value is not None and not isinstance(value, bool) and _number(value) is None:
+                return None
+            kept[name] = value
+        checked["settings"] = kept
+    return checked
+
+
+def _checked_anchor(value: Any) -> dict[str, float] | None:
+    if not isinstance(value, Mapping) or set(value) != {"time", "price"}:
+        return None
+    return anchor(value["time"], value["price"])
+
+
+def _label(shape: Mapping[str, Any], key: str) -> dict[str, str]:
+    value = shape.get(key)
+    return {key: value[:MAX_LABEL_CHARS]} if isinstance(value, str) and value else {}
+
+
+def _checked_shape(group: str, index: int, shape: Any) -> dict[str, Any] | None:
+    if not isinstance(shape, Mapping) or shape.get("id") != drawing_id(group, index):
+        return None
+    if shape.get("tone") not in TONES:
+        return None
+    kind = shape.get("kind")
+    base: dict[str, Any] = {"kind": kind, "tone": shape["tone"], "id": shape["id"]}
+    if kind == "level":
+        price = _number(shape.get("price"))
+        if price is None:
+            return None
+        base["price"] = price
+        if "time" in shape:
+            moment = _number(shape.get("time"))
+            if moment is None:
+                return None
+            base["time"] = moment
+            base["ray"] = shape.get("ray") is True
+        return {**base, **_label(shape, "label")}
+    if kind == "marker":
+        point = _checked_anchor(shape.get("at"))
+        return None if point is None else {**base, "at": point, **_label(shape, "text")}
+    if kind not in ("trendline", "zone"):
+        return None
+    first, last = _checked_anchor(shape.get("from")), _checked_anchor(shape.get("to"))
+    if first is None or last is None:
+        return None
+    base.update({"from": first, "to": last})
+    if kind == "trendline":
+        base["extend_right"] = shape.get("extend_right") is True
+    return {**base, **_label(shape, "label")}
 
 
 # ---------------------------------------------------------------------------

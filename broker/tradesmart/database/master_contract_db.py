@@ -5,7 +5,8 @@ from the v2 API host (``https://v2api.tradesmartonline.in/<EXCH>_symbols.txt.zip
 in the standard Noren ``*_symbols.txt.zip`` layout. See ``tradesmart_urls`` below.
 
 Symbol conventions enforced here (verified against the live zerodha symtoken):
-  * instrumenttype is one of EQ / FUT / CE / PE / INDEX
+  * instrumenttype is one of EQ / FUT / CE / PE; index rows are EQ on the
+    NSE_INDEX / BSE_INDEX exchange, as Kite types them
   * indices live on NSE_INDEX / BSE_INDEX
   * expiry formatted as DD-MMM-YY uppercase, empty for EQ/index
   * special equity symbols keep their hyphen/ampersand (BAJAJ-AUTO, M&M) after
@@ -67,34 +68,40 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
-def delete_symtoken_table():
-    logger.info("Deleting Symtoken Table")
-    SymToken.query.delete()
-    db_session.commit()
+def replace_symtoken_table(frames):
+    """Swap the master contract in one transaction.
 
-
-def copy_from_dataframe(df):
-    logger.info("Performing Bulk Insert")
-    data_dict = df.to_dict(orient="records")
-
-    existing_token_exchange = {
-        (result.token, result.exchange)
-        for result in db_session.query(SymToken.token, SymToken.exchange).all()
-    }
-    filtered_data_dict = [
-        row for row in data_dict if (row["token"], row["exchange"]) not in existing_token_exchange
-    ]
+    ``frames`` is a list of (segment, DataFrame). Rows with no symbol or
+    brsymbol (both NOT NULL), and a row whose (token, exchange) was already
+    taken by an earlier segment, are dropped. The delete and the insert commit
+    together, so any failure rolls back to the previous contract instead of
+    leaving the table empty or half-filled.
+    """
+    records = []
+    seen = set()
+    for segment, df in frames:
+        if df is None or df.empty:
+            raise RuntimeError(
+                f"The TradeSmart {segment} symbol file had no usable rows. "
+                "Your existing symbols were kept; try the download again."
+            )
+        df = df.dropna(subset=["symbol", "brsymbol"])
+        rows = [
+            row
+            for row in df.to_dict(orient="records")
+            if (row["token"], row["exchange"]) not in seen
+        ]
+        seen.update((row["token"], row["exchange"]) for row in rows)
+        records.extend(rows)
 
     try:
-        if filtered_data_dict:
-            db_session.bulk_insert_mappings(SymToken, filtered_data_dict)
-            db_session.commit()
-            logger.info(f"Bulk insert completed with {len(filtered_data_dict)} new records.")
-        else:
-            logger.info("No new records to insert.")
-    except Exception as e:
-        logger.error(f"Error during bulk insert: {e}")
+        SymToken.query.delete()
+        db_session.bulk_insert_mappings(SymToken, records)
+        db_session.commit()
+        logger.info(f"Replaced symtoken table with {len(records)} records")
+    except Exception:
         db_session.rollback()
+        raise
 
 
 # TradeSmart's own Noren scrip masters, served from the v2 API host (verified
@@ -111,12 +118,17 @@ tradesmart_urls = {
 
 
 def download_and_unzip_tradesmart_data(output_path):
-    """Download and unzip the Noren scrip-master text files into ``output_path``."""
+    """Download and unzip the Noren scrip-master text files into ``output_path``.
+
+    Raises if any file fails, so the caller never replaces the stored contract
+    with a partial set or with a file left over from an earlier run.
+    """
     logger.info("Downloading and Unzipping TradeSmart (Noren) Data")
     if not os.path.exists(output_path):
         os.makedirs(output_path)
 
     downloaded_files = []
+    failed = []
     for key, url in tradesmart_urls.items():
         try:
             response = requests.get(url, timeout=30)
@@ -127,8 +139,16 @@ def download_and_unzip_tradesmart_data(output_path):
                 downloaded_files.append(f"{key}.txt")
             else:
                 logger.error(f"Failed to download {key}: status {response.status_code}")
+                failed.append(key)
         except Exception as e:
             logger.error(f"Error downloading {key} from {url}: {e}")
+            failed.append(key)
+
+    if failed:
+        raise RuntimeError(
+            f"Could not download the TradeSmart symbol files for {', '.join(failed)}. "
+            "Your existing symbols were kept; try the download again."
+        )
 
     return downloaded_files
 
@@ -161,9 +181,14 @@ def process_tradesmart_nse_data(output_path):
     df["brexchange"] = df["exchange"]
     df["expiry"] = ""
     df["strike"] = -1
-    df["instrumenttype"] = df["instrumenttype"].apply(lambda x: "EQ" if x in ["EQ", "BE"] else x)
+    # The Noren "Instrument" column on NSE holds the series (EQ, BE, SG, N0, GB,
+    # SM, MF, ...), not a type. Every row in this file is a cash instrument, and
+    # index rows are told apart by the NSE_INDEX exchange set above, so all of
+    # them are EQ, as Kite types its cash and index rows (QA MC-04).
+    df["instrumenttype"] = "EQ"
     df["lotsize"] = pd.to_numeric(df["lotsize"], errors="coerce").fillna(0).astype(int)
-    df["tick_size"] = pd.to_numeric(df["tick_size"], errors="coerce") / 100  # paise -> rupees
+    # TradeSmart's NSE file already gives TickSize in rupees (RELIANCE 0.1, MRF 5)
+    df["tick_size"] = pd.to_numeric(df["tick_size"], errors="coerce")
 
     columns_to_keep = [
         "symbol", "brsymbol", "name", "exchange", "brexchange", "token",
@@ -343,6 +368,14 @@ def process_tradesmart_bse_data(output_path):
         usecols=["Exchange", "Token", "LotSize", "Symbol", "TradingSymbol", "Instrument", "TickSize"],
     )
     df.columns = ["exchange", "token", "lotsize", "name", "brsymbol", "instrumenttype", "tick_size"]
+    # TradeSmart lists a few non-equity rows (WEAL/MFLS/INVE) with TickSize 0 and
+    # a placeholder TradingSymbol "12:" shared across tokens. They cannot be
+    # traded or addressed by symbol, so drop them instead of storing duplicates.
+    tick = pd.to_numeric(df["tick_size"], errors="coerce")
+    untradable = ~(tick > 0)
+    if untradable.any():
+        logger.info(f"Skipping {int(untradable.sum())} BSE rows with zero tick size")
+        df = df[~untradable].copy()
     df["symbol"] = df["brsymbol"]
     df["exchange"] = "BSE"
     df["brexchange"] = df["exchange"]
@@ -350,7 +383,7 @@ def process_tradesmart_bse_data(output_path):
     df["strike"] = -1
     df["instrumenttype"] = "EQ"
     df["lotsize"] = pd.to_numeric(df["lotsize"], errors="coerce").fillna(0).astype(int)
-    df["tick_size"] = pd.to_numeric(df["tick_size"], errors="coerce") / 100
+    df["tick_size"] = pd.to_numeric(df["tick_size"], errors="coerce")  # already rupees
 
     columns_to_keep = [
         "symbol", "brsymbol", "name", "exchange", "brexchange", "token",
@@ -362,12 +395,12 @@ def process_tradesmart_bse_data(output_path):
         {
             "symbol": "SENSEX", "brsymbol": "SENSEX", "name": "SENSEX",
             "exchange": "BSE_INDEX", "brexchange": "BSE_INDEX", "token": "1",
-            "expiry": "", "strike": -1, "lotsize": 1, "instrumenttype": "INDEX", "tick_size": 0.05,
+            "expiry": "", "strike": -1, "lotsize": 1, "instrumenttype": "EQ", "tick_size": 0.05,
         },
         {
             "symbol": "BANKEX", "brsymbol": "BANKEX", "name": "BANKEX",
             "exchange": "BSE_INDEX", "brexchange": "BSE_INDEX", "token": "12",
-            "expiry": "", "strike": -1, "lotsize": 1, "instrumenttype": "INDEX", "tick_size": 0.05,
+            "expiry": "", "strike": -1, "lotsize": 1, "instrumenttype": "EQ", "tick_size": 0.05,
         },
     ]
     bse_index_df = pd.DataFrame(bse_index_data)
@@ -404,9 +437,18 @@ def process_tradesmart_bfo_data(output_path):
 
     import re
 
-    def extract_name(tradingsymbol):
-        match = re.match(r"([A-Za-z]+)", str(tradingsymbol))
-        return match.group(1) if match else tradingsymbol
+    def extract_name(tradingsymbol, expiry):
+        # The BFO Symbol column holds codes (BSXOPT, SX50FUT), so take the
+        # underlying from the TradingSymbol by stripping the expiry/strike/type
+        # suffix: monthly SENSEX5026NOVFUT, weekly SENSEX26D0389500PE. Keeps
+        # digits and punctuation in the name (SENSEX50, M&M, BAJAJ-AUTO, 360ONE),
+        # which a letters-only match truncated into duplicate symbols.
+        ts = str(tradingsymbol)
+        yy = expiry[-2:] if isinstance(expiry, str) and expiry else r"\d{2}"
+        match = re.match(
+            rf"^(.+?){yy}(?:[A-Z]{{3}}|[1-9OND]\d{{2}})(?:\d+(?:\.\d+)?)?(?:CE|PE|FUT)$", ts
+        )
+        return match.group(1) if match else ts
 
     def extract_instrument_type(tradingsymbol):
         ts = str(tradingsymbol)
@@ -418,7 +460,7 @@ def process_tradesmart_bfo_data(output_path):
             return "PE"
         return "UNKNOWN"
 
-    df["name"] = df["brsymbol"].apply(extract_name)
+    df["name"] = [extract_name(ts, exp) for ts, exp in zip(df["brsymbol"], df["expiry"], strict=True)]
     df["instrumenttype"] = df["brsymbol"].apply(extract_instrument_type)
     df["strike"] = df["strike"].apply(_handle_strike_price)
 
@@ -460,14 +502,16 @@ def master_contract_download():
     output_path = "tmp"
     try:
         download_and_unzip_tradesmart_data(output_path)
-        delete_symtoken_table()
 
-        copy_from_dataframe(process_tradesmart_nse_data(output_path))
-        copy_from_dataframe(process_tradesmart_bse_data(output_path))
-        copy_from_dataframe(process_tradesmart_nfo_data(output_path))
-        copy_from_dataframe(process_tradesmart_cds_data(output_path))
-        copy_from_dataframe(process_tradesmart_mcx_data(output_path))
-        copy_from_dataframe(process_tradesmart_bfo_data(output_path))
+        frames = [
+            ("NSE", process_tradesmart_nse_data(output_path)),
+            ("BSE", process_tradesmart_bse_data(output_path)),
+            ("NFO", process_tradesmart_nfo_data(output_path)),
+            ("CDS", process_tradesmart_cds_data(output_path)),
+            ("MCX", process_tradesmart_mcx_data(output_path)),
+            ("BFO", process_tradesmart_bfo_data(output_path)),
+        ]
+        replace_symtoken_table(frames)
 
         delete_tradesmart_temp_data(output_path)
 
@@ -479,11 +523,11 @@ def master_contract_download():
         logger.info("Successfully downloaded and processed all contracts")
     except Exception as e:
         error_msg = f"Error in master contract download: {e}"
-        logger.error(error_msg)
+        logger.exception(error_msg)
         if socketio:
-            return socketio.emit(
-                "master_contract_download", {"status": "error", "message": error_msg}
-            )
+            socketio.emit("master_contract_download", {"status": "error", "message": error_msg})
+        # The shared caller (utils/auth_utils) records the download as failed
+        # only when this raises; a normal return is recorded as success.
         raise
     finally:
         db_session.remove()

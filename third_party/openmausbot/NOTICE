@@ -1,0 +1,76 @@
+OpenMausBot
+Copyright 2026 Milind Soni and OpenMausBot contributors
+
+Parts of OpenAlgo's agent engines are ported from OpenMausBot,
+https://github.com/milind-soni/OpenMausBot, used under the Apache License,
+Version 2.0 (LICENSE in this folder). Each ported file names OpenMausBot in its
+first line and says it was changed: ported from TypeScript to Python and
+adapted to OpenAlgo.
+
+The ported parts are:
+
+- The engine child processes, their environment allowlist, private working
+  folders, bounded probes and process-tree kill (services/agent/engines/procs.py,
+  from server/procs.ts).
+- The engine search path, login-shell PATH probe, Windows command-shim
+  resolution and version probe (services/agent/engines/discovery.py, from
+  server/env-path.ts and server/drivers/acp/version-probe.ts).
+- The sign-in status parsers for Claude Code, Codex and Grok Build
+  (services/agent/engines/status.py, from server/drivers/claude-auth-status.ts,
+  server/drivers/codex-login.ts and server/drivers/acp/grok-sign-in.ts).
+- The sign-in link and code rules (services/agent/engines/spec.py, from
+  shared/device-sign-in.ts).
+- The vendor device sign-in and sign-out flow and its prompt reader
+  (services/agent/engines/device_login.py, from server/drivers/device-auth.ts,
+  server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts and
+  shared/device-sign-in.ts), and the device-login failure sentences in
+  services/agent/engines/codex.py and services/agent/engines/acp/grok.py.
+- The engine model lists: reading Codex's model/list
+  (services/agent/engines/models.py, from server/drivers/codex-catalog.ts) and
+  the Claude Code and Grok Build model ids (services/agent/engines/claude.py
+  and services/agent/engines/acp/grok.py, from
+  server/model-manifest/model-manifest.json).
+- The Claude Code stream-json turn: its spawn line and run files, the mapping
+  of its output lines, the sign-in and lost-session errors and the tool-use
+  checks (services/agent/engines/claude_stream.py, from
+  server/drivers/claude.ts, server/drivers/claude-auth-recovery.ts,
+  server/drivers/claude-background.ts and server/drivers/retry.ts).
+- The offline CLI fakes used by the tests (test/fixtures/engines/, from
+  server/testing/).
+- Sign in with ChatGPT: the loopback callback listener, PKCE, ID token
+  checks, the stored credential validation, single-flight refresh and
+  revocation (services/agent/chatgpt_oauth.py, from
+  server/drivers/chatgpt-plan-auth.ts), the same sign-in run on the trader's
+  own computer (scripts/chatgpt_sign_in.py) and the reading of the plan's live
+  model list (services/agent/chatgpt_models.py), from the same file.
+- The connector paste reader for a bare address, a claude mcp add line or an
+  mcpServers block, with its shell and name rules
+  (frontend/src/components/agent/config/mcpPaste.ts, from src/lib/mcp-paste.ts
+  and shared/mcp-name.ts). It stays TypeScript, changed to OpenAlgo's
+  connector rules.
+- The OpenAlgo bridge's MCP server over stdio: its initialize, ping,
+  tools/list and tools/call handling and its line limits
+  (services/agent/engines/bridge_child.py, from
+  server/drivers/agents-mcp.ts), changed to forward each request to OpenAlgo
+  over a loopback socket.
+- The Codex app-server turn: its launch settings, the tool surface and
+  sandbox it allows, the bridge's MCP mount and names, the approval checks
+  and the MCP start-up wait (services/agent/engines/codex_stream.py, from
+  server/drivers/codex.ts, server/drivers/codex-guest.ts,
+  server/drivers/codex-tool-surface.ts, server/drivers/codex-background-text.ts,
+  server/drivers/codex-mcp-names.ts, server/drivers/codex-mcp-mount.ts,
+  server/drivers/codex-approval-config.ts and
+  server/drivers/codex-mcp-startup.ts).
+- The Claude Code tool lookup: tool search on for a turn, the bridge's server
+  always loaded and its less used tools marked to wait for a lookup
+  (services/agent/engines/claude.py and services/agent/engines/bridge_tools.py,
+  from server/drivers/claude-tool-search.ts and
+  server/drivers/agents-claude-defer.ts).
+- The turn router: which message is simple, which model counts as quick and
+  of which vendor, and the share of the quick model's window a conversation
+  may use (services/agent/turn_route.py, from server/turn-route.ts), changed
+  to Python with trading and order words added and no effort or variant
+  handling.
+
+Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
+under the Apache License.

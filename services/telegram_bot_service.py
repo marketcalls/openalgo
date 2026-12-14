@@ -7,7 +7,7 @@ import importlib.util
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from utils.runtime import is_monkey_patched as _is_monkey_patched
 from utils.runtime import original as _original_module
@@ -45,6 +45,11 @@ from database.telegram_db import (
 from utils import real_threading
 from utils.constants import CRYPTO_BROKERS
 from utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from openalgo import api as openalgo_api
+    from telegram import Update
+    from telegram.ext import ContextTypes
 
 logger = get_logger(__name__)
 
@@ -91,6 +96,75 @@ def _write_analyze_mode_only(requested: bool) -> bool:
 
     set_analyze_mode(requested)
     return requested
+
+
+#: What a chat reads when it is linked with a key that is not this OpenAlgo's
+#: current API key: a key regenerated since the chat was linked, or a link made
+#: before /link checked the key here.
+LINK_AGAIN_MESSAGE = (
+    "This chat is not linked with your current OpenAlgo API key.\n"
+    "Link it again with /link <api_key> <host_url>"
+)
+
+
+def _username_for_api_key(api_key: str | None) -> str | None:
+    """The OpenAlgo user an API key belongs to on this instance, or None.
+
+    The check is made against this instance's own stored key and nowhere else.
+    Anything that goes wrong reads as "not this instance's key".
+
+    Args:
+        api_key: The key to check.
+
+    Returns:
+        The username, or None when the key is missing, wrong or unreadable.
+    """
+    if not api_key:
+        return None
+    try:
+        return get_username_by_apikey(api_key) or None
+    except Exception:
+        logger.exception("Could not check an API key for the Telegram bot")
+        return None
+
+
+def _linked_owner(telegram_id: int) -> str | None:
+    """The OpenAlgo user a Telegram account may act for on this server, or None.
+
+    Most commands go out through the linked account's own API key and host, so
+    the API decides what they may do. A few act on this server directly: the
+    mode buttons and the Python strategy stops. For those "linked" is not
+    enough, because a row in the link table is only a record that /link once
+    succeeded. The stored key has to be this instance's API key now.
+
+    Args:
+        telegram_id: The Telegram account.
+
+    Returns:
+        The username the stored key belongs to, or None when the account is
+        not linked or its stored key is not this instance's.
+    """
+    credentials = get_user_credentials(telegram_id)
+    if not credentials:
+        return None
+    return _username_for_api_key(credentials.get("api_key"))
+
+
+def _acts_on_this_server(callback_data: str) -> bool:
+    """Whether a button acts on this server instead of through the linked API key.
+
+    Args:
+        callback_data: The pressed button's callback data.
+
+    Returns:
+        True for the mode buttons and every Python strategy stop button.
+    """
+    return callback_data in (
+        "confirm_closeall_with_strategies",
+        "mode_live",
+        "mode_analyze",
+    ) or callback_data.startswith(("spy_", "csy_"))
+
 
 #: Seconds between reconnect attempts' stop checks while backing off.
 _BACKOFF_STEP_SECONDS = 1.0
@@ -260,7 +334,7 @@ class TelegramBotService:
         """
         import queue as _queue
 
-        result_q: "_queue.Queue[tuple[str, object]]" = _queue.Queue()
+        result_q: _queue.Queue[tuple[str, object]] = _queue.Queue()
 
         def _worker() -> None:
             try:
@@ -823,6 +897,8 @@ class TelegramBotService:
             Application,
             CallbackQueryHandler,
             CommandHandler,
+            MessageHandler,
+            filters,
         )
 
         if stop is None:
@@ -842,6 +918,11 @@ class TelegramBotService:
                 self.application.add_handler(CommandHandler("help", self.cmd_help))
                 self.application.add_handler(CommandHandler("link", self.cmd_link))
                 self.application.add_handler(CommandHandler("unlink", self.cmd_unlink))
+                self.application.add_handler(CommandHandler("pair", self.cmd_pair))
+                self.application.add_handler(CommandHandler("unpair", self.cmd_unpair))
+                self.application.add_handler(CommandHandler("new", self.cmd_new))
+                self.application.add_handler(CommandHandler("stop", self.cmd_stop))
+                self.application.add_handler(CommandHandler("bots", self.cmd_bots))
                 self.application.add_handler(CommandHandler("status", self.cmd_status))
                 self.application.add_handler(CommandHandler("orderbook", self.cmd_orderbook))
                 self.application.add_handler(CommandHandler("tradebook", self.cmd_tradebook))
@@ -857,7 +938,16 @@ class TelegramBotService:
                 self.application.add_handler(CommandHandler("menu", self.cmd_menu))
 
                 # Add callback query handler for inline buttons
+                self.application.add_handler(
+                    CallbackQueryHandler(self.agent_button, pattern=r"^agent:(bot|ok|no):")
+                )
                 self.application.add_handler(CallbackQueryHandler(self.button_callback))
+                self.application.add_handler(
+                    MessageHandler(
+                        filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND,
+                        self.on_agent_message,
+                    )
+                )
 
                 # Add error handler for network issues
                 self.application.add_error_handler(self.handle_error)
@@ -1191,6 +1281,14 @@ class TelegramBotService:
 /unlink - Unlink your account
 /status - Check connection status
 
+*Chat with your bots:*
+/pair `<code>` - Pair with your agent (make the code in OpenAlgo: Agent, Settings, Chat apps)
+/unpair - End the pairing
+/bots - Choose which bot to talk to
+/new - Start a new chat with the bot
+/stop - Stop the bot's answer
+Once paired, any other message goes to your bot.
+
 *Trading Information:*
 /orderbook - View open orders
 /tradebook - View executed trades
@@ -1245,7 +1343,27 @@ class TelegramBotService:
         api_key = context.args[0]
         host_url = context.args[1].rstrip("/")
 
-        # Validate API key by making a test call
+        # The key is checked against this OpenAlgo's own API key, and before
+        # anything is sent anywhere. The host in the command is the sender's
+        # to choose, so its answer proves nothing: a stranger who found the
+        # bot could name a server of their own that says yes to any key, and
+        # be linked. The account name is taken from this check for the same
+        # reason, never from what the host returns.
+        openalgo_username = _username_for_api_key(api_key)
+        if not openalgo_username:
+            logger.warning(
+                f"Telegram user {user.id} sent /link with an API key that is not this OpenAlgo's"
+            )
+            await update.message.reply_text(
+                "Failed to validate API key.\nPlease check your credentials and try again.",
+                parse_mode=ParseMode.MARKDOWN,
+            )
+            log_command(user.id, "link", chat_id)
+            return
+
+        # The key is the owner's. The test call now only confirms that the
+        # host they typed reaches OpenAlgo, since every later command goes
+        # through it.
         try:
             from openalgo import api as openalgo_api
 
@@ -1257,41 +1375,9 @@ class TelegramBotService:
             test_response = await loop.run_in_executor(None, test_client.funds)
 
             if test_response and test_response.get("status") == "success":
-                # Valid credentials, save them
-                # Get the actual OpenAlgo username from the API key
-                openalgo_username = None
-                try:
-                    openalgo_username = get_username_by_apikey(api_key)
-                    logger.info(f"API key lookup returned: '{openalgo_username}'")
-                except Exception as e:
-                    logger.exception(f"Error getting username from API key: {e}")
-
-                # If we couldn't get username from API key, try to extract from response
-                if not openalgo_username and test_response.get("data"):
-                    # Some brokers return username in the funds response
-                    data = test_response.get("data", {})
-                    if isinstance(data, dict):
-                        openalgo_username = (
-                            data.get("username") or data.get("user_id") or data.get("client_id")
-                        )
-                        if openalgo_username:
-                            logger.info(f"Got username from funds response: {openalgo_username}")
-
-                # Log for debugging
                 logger.info(
                     f"Linking Telegram user {user.id} (@{user.username}) with OpenAlgo username: '{openalgo_username}'"
                 )
-
-                # If we still can't get username, DON'T use telegram username with @
-                # Use a proper fallback
-                if not openalgo_username:
-                    # Try to get from session or use telegram ID
-                    openalgo_username = f"user_{user.id}"
-                    logger.warning(
-                        f"Could not get OpenAlgo username, using fallback: {openalgo_username}"
-                    )
-                else:
-                    logger.info(f"Successfully retrieved OpenAlgo username: {openalgo_username}")
 
                 # Determine broker for currency symbol selection
                 broker_name = get_broker_name(api_key) or "default"
@@ -1351,6 +1437,140 @@ class TelegramBotService:
             )
 
         log_command(user.id, "unlink", update.effective_chat.id)
+
+    async def cmd_pair(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /pair: pair this account with the trader's agent, with a code from OpenAlgo."""
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        label = telegram_chat.label_of(user.username, user.full_name, user.id)
+        try:
+            reply = await self._in_app_world(
+                telegram_chat.pair_reply,
+                str(user.id),
+                str(chat.id),
+                chat.type,
+                label,
+                " ".join(context.args or []),
+                timeout=15,
+            )
+        except Exception:
+            logger.exception("Could not pair a Telegram account")
+            reply = "OpenAlgo could not pair this account. Try again in a moment."
+        await message.reply_text(reply)
+        log_command(user.id, "pair", chat.id)
+
+    async def cmd_unpair(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /unpair: this account no longer reaches the trader's agent."""
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        try:
+            reply = await self._in_app_world(telegram_chat.unpair_reply, str(user.id), timeout=15)
+        except Exception:
+            logger.exception("Could not unpair a Telegram account")
+            reply = telegram_chat.NOT_UNPAIRED
+        await message.reply_text(reply)
+        log_command(user.id, "unpair", chat.id)
+
+    async def on_agent_message(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """A message that is not a command goes to the trader's bot, if this account is paired."""
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None or not message.text:
+            return
+        label = telegram_chat.label_of(user.username, user.full_name, user.id)
+        try:
+            await self._in_app_world(
+                telegram_chat.on_message,
+                str(user.id),
+                str(chat.id),
+                chat.type,
+                label,
+                message.text,
+                timeout=15,
+                offload=False,
+            )
+        except Exception:
+            logger.exception("Could not hand a Telegram message to the agent")
+
+    async def _agent_reply(self, update: Update, reply_of, *args) -> None:
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        try:
+            reply = await self._in_app_world(
+                reply_of, str(user.id), str(chat.id), *args, timeout=15
+            )
+        except Exception:
+            logger.exception("Could not answer an agent command from Telegram")
+            return
+        await message.reply_text(reply)
+
+    async def cmd_new(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /new: the next message starts a new chat with the bot."""
+        from services.agent import telegram_chat
+
+        await self._agent_reply(update, telegram_chat.new_chat_reply)
+
+    async def cmd_stop(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /stop: stop the bot's answer."""
+        from services.agent import telegram_chat
+
+        await self._agent_reply(update, telegram_chat.stop_reply)
+
+    async def cmd_bots(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /bots: one button per bot the trader can talk to."""
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+        from services.agent import telegram_chat
+
+        user, chat, message = update.effective_user, update.effective_chat, update.message
+        if user is None or chat is None or message is None:
+            return
+        try:
+            listed = await self._in_app_world(
+                telegram_chat.bots_reply, str(user.id), str(chat.id), timeout=15
+            )
+        except Exception:
+            logger.exception("Could not list the bots for Telegram")
+            return
+        keyboard = [
+            [InlineKeyboardButton(name, callback_data=data)] for name, data in listed.buttons
+        ]
+        await message.reply_text(
+            listed.text, reply_markup=InlineKeyboardMarkup(keyboard) if keyboard else None
+        )
+
+    async def agent_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """An agent button: a /bots choice, or Approve or Deny on a call waiting on the trader."""
+        from services.agent import telegram_chat
+
+        query = update.callback_query
+        if query is None or query.message is None or query.data is None:
+            return
+        await query.answer()
+        try:
+            reply = await self._in_app_world(
+                telegram_chat.button_reply,
+                str(query.from_user.id),
+                str(query.message.chat.id),
+                query.data,
+                getattr(query.message, "text", None) or "",
+                timeout=30,
+            )
+        except Exception:
+            logger.exception("Could not answer an agent button from Telegram")
+            return
+        if telegram_chat.buttons_open(query.data):
+            await query.edit_message_text(reply, reply_markup=query.message.reply_markup)
+            return
+        await query.edit_message_text(reply)
 
     async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /status command"""
@@ -2375,6 +2595,10 @@ class TelegramBotService:
         if not telegram_user:
             await update.message.reply_text("Please link your account first using /link")
             return
+        # Stopping a strategy acts on this server, not through the API key.
+        if not _linked_owner(user.id):
+            await update.message.reply_text(LINK_AGAIN_MESSAGE)
+            return
 
         # Snapshot the running strategies (id, display name) at the moment of invocation.
         # Using user_data for index→id mapping keeps callback_data within Telegram's 64-byte cap.
@@ -2420,6 +2644,10 @@ class TelegramBotService:
         if not telegram_user:
             await update.message.reply_text("Please link your account first using /link")
             return
+        # The mode is this server's own setting, not something the API key decides.
+        if not _linked_owner(user.id):
+            await update.message.reply_text(LINK_AGAIN_MESSAGE)
+            return
 
         from database.settings_db import get_analyze_mode
 
@@ -2463,6 +2691,14 @@ class TelegramBotService:
         # Handle cancel action
         if callback_data == "cancel_action":
             await query.edit_message_text("Action cancelled.")
+            return
+
+        # The buttons that act on this server are checked here, at the press,
+        # and not only where the command offered them: in a group any member
+        # who sees a button can press it, and the link or the API key can
+        # change between the command and the press.
+        if _acts_on_this_server(callback_data) and not _linked_owner(user.id):
+            await query.edit_message_text(LINK_AGAIN_MESSAGE)
             return
 
         # Handle close all positions confirmation

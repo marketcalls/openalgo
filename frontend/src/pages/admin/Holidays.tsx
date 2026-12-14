@@ -1,5 +1,5 @@
 import { ArrowLeft, Calendar, ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { adminApi } from '@/api/admin'
 import {
@@ -84,17 +84,23 @@ export default function HolidaysPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentYear])
 
+  // Only the newest request may fill the table. Stepping through years quickly
+  // leaves several requests out at once, and one answering late would show an
+  // earlier year's holidays under the year now selected.
+  const holidaysRequest = useRef(0)
   const fetchHolidays = async (year: number) => {
+    const request = ++holidaysRequest.current
     setIsLoading(true)
     try {
       const response = await adminApi.getHolidays(year)
+      if (request !== holidaysRequest.current) return
       setHolidays(response.data)
       setYears(response.years)
       setExchanges(response.exchanges)
     } catch (_error) {
-      showToast.error('Failed to load holidays', 'admin')
+      if (request === holidaysRequest.current) showToast.error('Failed to load holidays', 'admin')
     } finally {
-      setIsLoading(false)
+      if (request === holidaysRequest.current) setIsLoading(false)
     }
   }
 

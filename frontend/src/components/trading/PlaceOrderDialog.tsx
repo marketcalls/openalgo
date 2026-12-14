@@ -2,7 +2,7 @@
 // Reusable order placement dialog with real-time quotes and market depth
 // Uses WebSocket for real-time data with REST API fallback (like Holdings/Positions)
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { tradingApi } from '@/api/trading'
 import { Button } from '@/components/ui/button'
 import {
@@ -189,8 +189,32 @@ export function PlaceOrderDialog({
     useDepthFallback: true,
   })
 
-  // Reset form when dialog opens with new values
-  useEffect(() => {
+  // Reset the form when the dialog opens, or when its values change while it
+  // is open. Done during render rather than in an effect, so the dialog never
+  // shows the previous order's figures for a frame.
+  const formInputs = {
+    open,
+    initialAction,
+    initialQuantity,
+    lotSize,
+    initialPriceType,
+    initialProduct,
+    initialPrice,
+    initialTriggerPrice,
+    exchange,
+  }
+  // Null until the first render, so a dialog mounted already open is reset too:
+  // its initial state is not checked against the exchange. Compared with
+  // Object.is, as effect dependencies are, so a NaN price counts as unchanged
+  // instead of resetting the form on every render.
+  const [seenInputs, setSeenInputs] = useState<typeof formInputs | null>(null)
+  if (
+    seenInputs === null ||
+    (Object.keys(formInputs) as Array<keyof typeof formInputs>).some(
+      (key) => !Object.is(formInputs[key], seenInputs[key])
+    )
+  ) {
+    setSeenInputs(formInputs)
     if (open) {
       setFormAction(initialAction)
       setFormQuantity(initialQuantity ?? lotSize)
@@ -219,17 +243,7 @@ export function PlaceOrderDialog({
       setLotMultiplier(lotsFor(initialQuantity, lotSize))
       setFormExchange(exchange)
     }
-  }, [
-    open,
-    initialAction,
-    initialQuantity,
-    lotSize,
-    initialPriceType,
-    initialProduct,
-    initialPrice,
-    initialTriggerPrice,
-    exchange,
-  ])
+  }
 
   // Use data from centralized hook
   const mergedData = {
@@ -247,12 +261,11 @@ export function PlaceOrderDialog({
   const displayChange = mergedData.change
   const displayChangePercent = mergedData.change_percent
 
-  // Set price to LTP when switching to LIMIT and LTP is available
-  useEffect(() => {
-    if (formPriceType !== 'MARKET' && mergedData.ltp && formPrice === 0) {
-      setFormPrice(roundToTick(mergedData.ltp, tickSize))
-    }
-  }, [formPriceType, mergedData.ltp, formPrice, tickSize])
+  // Set price to LTP when switching to LIMIT and LTP is available. During
+  // render, so the box never shows 0 first; it settles at once because the
+  // price it writes is never 0.
+  const ltpPrice = mergedData.ltp ? roundToTick(mergedData.ltp, tickSize) : 0
+  if (formPriceType !== 'MARKET' && formPrice === 0 && ltpPrice !== 0) setFormPrice(ltpPrice)
 
   // Validation - determine which price fields are needed:
   // LIMIT: price only
@@ -263,7 +276,9 @@ export function PlaceOrderDialog({
 
   const isValid = useCallback(() => {
     if (!symbol || !exchange_) return false
-    if (!apiKey) return false
+    // A caller's own route (the chart's trade feed) carries its own key, so
+    // only the bare API post needs the one in the auth store.
+    if (!place && !apiKey) return false
     if (formQuantity <= 0) return false
     if (needsPrice && formPrice <= 0) return false
     if (needsTrigger && formTriggerPrice <= 0) return false
@@ -271,6 +286,7 @@ export function PlaceOrderDialog({
   }, [
     symbol,
     exchange_,
+    place,
     apiKey,
     formQuantity,
     needsPrice,
@@ -286,7 +302,7 @@ export function PlaceOrderDialog({
       return
     }
 
-    if (!apiKey) {
+    if (!place && !apiKey) {
       showToast.error('API key not found. Please set up your API key.')
       onError?.('API key not found')
       return
@@ -318,6 +334,7 @@ export function PlaceOrderDialog({
         return
       }
 
+      if (!apiKey) throw new Error('API key not found. Please set up your API key.')
       const response = await tradingApi.placeOrder({ apikey: apiKey, strategy, ...order })
 
       // Response structure: { status: "success", orderid: "..." } or { status: "error", message: "..." }

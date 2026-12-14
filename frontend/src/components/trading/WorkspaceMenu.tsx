@@ -11,8 +11,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import type { ChartWorkspaceCatalogState } from '@/hooks/useChartWorkspaceCatalog'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { TickBox } from './TickBox'
 import { Tip } from './Tip'
+import { TB_BTN, TB_LABEL_WIDE } from './toolbarStyles'
 
 interface Props extends ChartWorkspaceCatalogState {
   activeId: string | null
@@ -74,10 +76,14 @@ export function WorkspaceMenu({
   useEffect(() => {
     setSavedName(selected?.name ?? '')
   }, [selected?.name])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the question belongs to the workspace it was asked about
-  useEffect(() => {
+  // The question belongs to the workspace it was asked about: choosing another
+  // one withdraws it. Done while rendering, so the question is never drawn
+  // under the next workspace's name for a frame.
+  const [askedAbout, setAskedAbout] = useState(selected?.id)
+  if (selected?.id !== askedAbout) {
+    setAskedAbout(selected?.id)
     setConfirmDelete(false)
-  }, [selected?.id])
+  }
 
   async function perform(operation: () => Promise<Result>) {
     if (disabled || inFlight.current) return
@@ -117,14 +123,10 @@ export function WorkspaceMenu({
         }}
       >
         <DialogTrigger asChild>
-          <Button
-            data-workspace-control
-            variant="outline"
-            size="sm"
-            className="h-8 shrink-0 px-2.5 text-xs"
-          >
-            Workspaces
-          </Button>
+          <button type="button" data-workspace-control className={TB_BTN} aria-label="Workspaces">
+            <ChromeIcon id="folder" />
+            <span className={TB_LABEL_WIDE}>Workspaces</span>
+          </button>
         </DialogTrigger>
       </Tip>
       <DialogContent

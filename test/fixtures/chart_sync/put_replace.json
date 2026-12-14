@@ -1,0 +1,69 @@
+{
+  "mode": "replace",
+  "store_id": "7f3a9c01b2d4e6f8",
+  "base_revision": 41,
+  "writer": "q2Jx0bE1n9wYxk3a",
+  "library": "2.7.5",
+  "drawings": {
+    "grid": {
+      "p0": {
+        "NSE:INFY": {
+          "version": 2,
+          "drawings": [
+            {
+              "id": "d81736000019",
+              "tool": "text",
+              "points": [
+                {
+                  "time": 1764318600,
+                  "price": 26200
+                }
+              ],
+              "style": {
+                "color": "#2962ff"
+              },
+              "paneIndex": 0,
+              "zIndex": 2,
+              "text": {
+                "value": "Breakout \ud83d"
+              }
+            }
+          ]
+        },
+        "NSE:SBIN": null
+      }
+    },
+    "ws:0c4e7d21a9b3f655": {
+      "p0": {
+        "NSE:TCS": {
+          "version": 2,
+          "drawings": [
+            {
+              "id": "d81736000020",
+              "tool": "trendline",
+              "points": [
+                {
+                  "time": 1764300600,
+                  "price": 4100
+                },
+                {
+                  "time": 1764318600,
+                  "price": 4122
+                }
+              ],
+              "style": {
+                "color": "#f23645",
+                "lineWidth": 2
+              },
+              "paneIndex": 0,
+              "zIndex": 1
+            }
+          ]
+        }
+      }
+    }
+  },
+  "delete_contexts": [
+    "ws:5b1d00e7c2aa9f13"
+  ]
+}

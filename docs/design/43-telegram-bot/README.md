@@ -9,7 +9,8 @@
 | `services/telegram_bot_service.py` | Bot initialization, polling, commands, lifecycle |
 | `services/telegram_alert_service.py` | Synchronous HTTP delivery, async executor, retry queue, formatting |
 | `database/telegram_db.py` | Encrypted config, linked users, preferences, notifications/stats |
-| `subscribers/telegram_subscriber.py` | EventBus-to-alert mapping |
+| `services/alerts/channels/telegram.py` | Telegram alert channel (EventBus alerts reach `send_order_alert()` through it) |
+| `services/agent/telegram_chat.py` | Agent chat: `/pair`, `/unpair`, `/bots`, `/new`, `/stop`, and plain messages to the trader's bots |
 
 The React pages live under `frontend/src/pages/telegram/` and use `frontend/src/api/telegram.ts`.
 
@@ -21,7 +22,7 @@ The bot configuration persists an encrypted token, polling/webhook settings, and
 
 ## EventBus Alerts
 
-Successful order-related topics are mapped through `telegram_subscriber.py` to `send_order_alert()`. Failure events and analyzer errors are deliberately not sent to chat. Batch operations produce one summary event, avoiding one notification per child order.
+Successful order-related topics raise one `alert.raised` event (`subscribers/alert_subscriber.py`), and the Telegram channel (`services/alerts/channels/telegram.py`) passes it to `send_order_alert()` when Telegram is on and the event group is routed to it on `/alerts`. Failure events and analyzer errors are deliberately not sent to chat. Batch operations produce one summary event, avoiding one notification per child order.
 
 Alerts resolve the local username from the API key, verify that a Telegram user is linked and notifications are enabled, then enqueue delivery on the shared five-worker alert executor.
 
@@ -50,6 +51,17 @@ REST Telegram calls normally use `TELEGRAM_RATE_LIMIT` (default 30 per minute). 
 ## Commands And Charts
 
 Bot commands query normalized order/account data, control supported automation actions, and can render charts using Plotly/Kaleido. Chart rendering requires the Chromium/Kaleido runtime verified by Docker CI. The exact command registry belongs to `telegram_bot_service.py`, not a copied static list in this architecture page.
+
+## Agent Chat
+
+A trader pairs their Telegram account with the agent by a one-time code
+(`/pair CODE`, from Agent settings, Chat apps) and then talks to their bots in
+the private chat: a message that is not a command goes to the bot, which shows
+it is typing and answers there. `/bots`, `/new`, `/stop` and `/unpair` steer
+it, and a call that waits on the trader comes with Approve and Deny buttons.
+Every agent button's data starts with `agent:` and is handled by
+`agent_button`, ahead of the older button callback. The pairing is the agent's own (`ag_channel`), apart from `/link`'s API
+key link. See **Chat apps** in `docs/design/55-agent/README.md`.
 
 ## Key Files
 

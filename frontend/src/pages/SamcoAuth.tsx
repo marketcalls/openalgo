@@ -11,9 +11,11 @@ import {
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
+import { syncBrokerSession } from '@/components/auth/AuthSync'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { readJsonReply } from '@/lib/jsonReply'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -55,10 +57,13 @@ export default function SamcoAuth() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         login('', 'samco')
+        // No page reload follows, so load the API key, capabilities and app
+        // mode now; without the key every order ticket stays disabled.
+        await syncBrokerSession()
         setConnected(true)
         showToast.success('Connected to Samco')
         await checkIpStatus()
@@ -81,7 +86,7 @@ export default function SamcoAuth() {
 
     try {
       const response = await fetch('/samco/ip-status', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setIpStatus(data)

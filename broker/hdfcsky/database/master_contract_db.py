@@ -85,29 +85,26 @@ def init_db():
     Base.metadata.create_all(bind=engine)
 
 
-def delete_symtoken_table():
-    logger.info("Deleting Symtoken Table")
-    SymToken.query.delete()
-    db_session.commit()
+def replace_symtoken_table(df):
+    """Swap the master contract in one transaction.
 
-
-def copy_from_dataframe(df):
-    logger.info("Performing Bulk Insert")
-    data_dict = df.to_dict(orient="records")
-
-    existing_tokens = {result.token for result in db_session.query(SymToken.token).all()}
-    filtered = [row for row in data_dict if row["token"] not in existing_tokens]
-
+    The delete and the insert commit together, so a failed insert rolls back
+    to the previous contract instead of leaving symtoken empty or half-filled.
+    """
+    if df is None or df.empty:
+        raise RuntimeError(
+            "The HDFC Sky security master had no usable rows. "
+            "Your existing symbols were kept; try the download again."
+        )
+    records = df.to_dict(orient="records")
     try:
-        if filtered:
-            db_session.bulk_insert_mappings(SymToken, filtered)
-            db_session.commit()
-            logger.info(f"Bulk insert completed with {len(filtered)} new records.")
-        else:
-            logger.info("No new records to insert.")
-    except Exception as e:
-        logger.error(f"Error during bulk insert: {e}")
+        SymToken.query.delete()
+        db_session.bulk_insert_mappings(SymToken, records)
+        db_session.commit()
+        logger.info(f"Replaced symtoken table with {len(records)} records")
+    except Exception:
         db_session.rollback()
+        raise
 
 
 # --- download -----------------------------------------------------------
@@ -487,9 +484,7 @@ def master_contract_download():
     try:
         raw = download_security_master()
         token_df = process_security_master(raw)
-
-        delete_symtoken_table()
-        copy_from_dataframe(token_df)
+        replace_symtoken_table(token_df)
 
         return socketio.emit(
             "master_contract_download",
@@ -497,7 +492,10 @@ def master_contract_download():
         )
     except Exception as e:
         logger.exception(f"HDFC Sky master contract download failed: {e}")
-        return socketio.emit("master_contract_download", {"status": "error", "message": str(e)})
+        socketio.emit("master_contract_download", {"status": "error", "message": str(e)})
+        # The shared caller (utils/auth_utils) records the download as failed
+        # only when this raises; a normal return is recorded as success.
+        raise
     finally:
         # Runs in a background thread, so the Flask app teardown will not
         # release the scoped session for us.

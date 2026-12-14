@@ -142,6 +142,48 @@ def get_watchlists(user_id: str) -> list[dict]:
         return []
 
 
+def device_watchlists(user_id: str) -> list[dict]:
+    """Every list for a user as a signed-in device shows it, read only.
+
+    The lists in their display order (``position``, then ``id``), each with
+    its instruments in their order (``position``, then ``id``, so two rows at
+    one position keep the order they were added in): only each list's ``id``
+    and ``name`` and each instrument's ``symbol`` and ``exchange``. Read in one
+    query, so a change made while it runs is either all in or all out. Bounded
+    by the store's own limits (:data:`MAX_LISTS_PER_USER`,
+    :data:`MAX_ITEMS_PER_LIST`) even if rows beyond them were ever written.
+
+    Unlike :func:`get_watchlists`, a failed read raises instead of answering
+    no lists: a device would show the trader an empty account.
+
+    Raises:
+        Exception: Whatever the database raised, after the session is rolled back.
+    """
+    try:
+        rows = (
+            db_session.query(
+                Watchlist.id, Watchlist.name, WatchlistItem.symbol, WatchlistItem.exchange
+            )
+            .outerjoin(WatchlistItem, WatchlistItem.watchlist_id == Watchlist.id)
+            .filter(Watchlist.user_id == user_id)
+            .order_by(Watchlist.position, Watchlist.id, WatchlistItem.position, WatchlistItem.id)
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        raise
+    lists: list[dict] = []
+    for list_id, name, symbol, exchange in rows:
+        if not lists or lists[-1]["id"] != list_id:
+            if len(lists) == MAX_LISTS_PER_USER:
+                break
+            lists.append({"id": list_id, "name": name, "items": []})
+        items = lists[-1]["items"]
+        if symbol is not None and len(items) < MAX_ITEMS_PER_LIST:
+            items.append({"symbol": symbol, "exchange": exchange})
+    return lists
+
+
 def create_watchlist(user_id: str, name: str, items: list[dict] | None = None) -> dict | None:
     """Add a list, optionally pre-filled.
 

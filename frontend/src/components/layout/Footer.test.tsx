@@ -8,6 +8,8 @@ function mockAppInfoResponse(data: unknown) {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
       json,
     })
   )

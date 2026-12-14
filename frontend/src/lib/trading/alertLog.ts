@@ -19,6 +19,8 @@
  * row is the thing that is lost, not the alert.
  */
 
+import { fetchCSRFToken } from '@/api/client'
+
 /** One firing, as the server stores and returns it. */
 export interface LoggedFire {
   id: number
@@ -63,6 +65,13 @@ async function json(path: string, init?: RequestInit): Promise<unknown> {
   return await res.json()
 }
 
+async function writeHeaders(): Promise<HeadersInit> {
+  return {
+    'Content-Type': 'application/json',
+    'X-CSRFToken': await fetchCSRFToken(),
+  }
+}
+
 /**
  * Write one firing down. Resolves either way.
  *
@@ -74,7 +83,7 @@ export async function reportFire(fire: ReportedFire): Promise<LoggedFire | null>
   try {
     const body = (await json('/alerts/fired', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await writeHeaders(),
       body: JSON.stringify(fire),
     })) as { status?: string; fire?: LoggedFire }
     return body?.status === 'success' && body.fire ? body.fire : null
@@ -102,7 +111,10 @@ export async function fetchLog(): Promise<LoggedFire[]> {
  */
 export async function clearLog(): Promise<boolean> {
   try {
-    const body = (await json('/alerts/log', { method: 'DELETE' })) as { status?: string }
+    const body = (await json('/alerts/log', {
+      method: 'DELETE',
+      headers: await writeHeaders(),
+    })) as { status?: string }
     return body?.status === 'success'
   } catch {
     return false

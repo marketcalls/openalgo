@@ -22,6 +22,8 @@ RUN pip install --no-cache-dir uv && \
 # ------------------------------ Frontend Builder Stage --------------------- #
 FROM node:22-trixie-slim AS frontend-builder
 WORKDIR /app
+# @openuidev/lang-core sends install telemetry from its postinstall script unless this is set.
+ENV OPENUI_TELEMETRY_DISABLED=1
 COPY frontend/package*.json ./frontend/
 RUN cd frontend && npm ci
 COPY frontend/ ./frontend/

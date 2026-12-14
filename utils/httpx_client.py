@@ -3,6 +3,9 @@ Shared httpx client module with connection pooling support for all broker APIs
 with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Optional
 
 import httpx
@@ -21,6 +24,252 @@ logger = get_logger(__name__)
 GTHREAD_POOL_TIMEOUT_SECONDS = 10.0
 
 REQUEST_TIMEOUT_SECONDS = 120.0
+
+#: Shown when an order was sent but the broker's reply never arrived.
+UNANSWERED_ORDER_MESSAGE = (
+    "The connection to the broker dropped after the order was sent, so it may "
+    "have been placed. Check the order book before placing it again."
+)
+
+# A read can simply be sent again: it changes nothing at the broker, and the
+# connection that failed has been dropped, so the second try opens a new one.
+# Timeouts are left out, since retrying one would double an already long wait.
+_RETRYABLE_READ_ERRORS = (httpx.NetworkError, httpx.RemoteProtocolError)
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# Raised before the request left OpenAlgo, so the broker never saw it. Any
+# other transport error on a write means it may have arrived.
+_NOT_SENT_ERRORS = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.LocalProtocolError,
+    httpx.UnsupportedProtocol,
+    httpx.ProxyError,
+)
+
+# Writes sent but never answered, for the code that is watching this thread.
+# threading.local is per greenlet under eventlet and per thread otherwise,
+# which is the unit a broker call runs in under every worker.
+_watch = threading.local()
+
+
+@contextmanager
+def watch_for_unanswered_writes():
+    """Collect writes made in this thread whose response was lost.
+
+    A non-empty list after a failed order means the order may have reached the
+    broker (issues #2067, #2293): on Windows a read on the shared HTTP/2
+    connection can fail with WinError 10035 after the broker accepted it.
+    Brokers handle that error in different ways, some returning an error
+    response and some raising, so the service layer asks here instead.
+
+    Yields:
+        list[str]: "METHOD host" for each write sent and not answered.
+    """
+    previous = getattr(_watch, "lost", None)
+    lost: list[str] = []
+    _watch.lost = lost
+    try:
+        yield lost
+    finally:
+        _watch.lost = previous
+
+
+#: Phrases brokers put in the body when they refuse a token, matched in lower
+#: case. Many answer a dead token with HTTP 200 or 400 and one of these, as the
+#: plugins handle them: Noren "Session Expired :  Invalid Session Key", Dhan
+#: "Invalid_Authentication", the XTS brokers "Invalid Token".
+_REFUSED_TOKEN_PHRASES = (
+    "tokenexception",
+    "invalid_token",
+    "invalid token",
+    "token expired",
+    "session expired",
+    "invalid session",
+    "invalid access token",
+    "invalid_authentication",
+)
+#: HTTP statuses that refuse a token whatever the body says.
+_REFUSED_TOKEN_STATUSES = frozenset({401, 440})
+_REFUSED_TOKEN_BODY_LIMIT = 64 * 1024
+
+
+@contextmanager
+def watch_for_refused_token() -> Iterator[list[str]]:
+    """Collect broker answers in this thread that refuse the token sent.
+
+    For a caller that must tell a token the broker refused from a check that
+    failed for another reason (a timeout, a rate limit, an outage): the broker
+    plugins turn both into the same empty or error result. Only an HTTP 401 or
+    440, or a body naming the token or session as invalid or expired, counts.
+    A 429, a 5xx and a transport error never do. Outside a watch the response
+    hook reads nothing, so every other request is untouched.
+
+    Yields:
+        list[str]: "host: reason" for each refusal seen.
+    """
+    previous = getattr(_watch, "refused", None)
+    refused: list[str] = []
+    _watch.refused = refused
+    try:
+        yield refused
+    finally:
+        _watch.refused = previous
+
+
+class _ReplayStream(httpx.SyncByteStream):
+    """A body whose first chunks were already read: replays them, then the rest."""
+
+    def __init__(
+        self, head: list[bytes], rest: Iterator[bytes], inner: httpx.SyncByteStream
+    ) -> None:
+        self._head = head
+        self._rest = rest
+        self._inner = inner
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._head
+        yield from self._rest
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def _leading_body(response: httpx.Response) -> bytes | None:
+    """The first bytes of a reply, read without taking them from its caller.
+
+    Only the start of an unencoded body is read, up to the limit, and the
+    response keeps replaying everything that was read, so memory is bounded
+    whatever the length (chunked and HTTP/2 replies declare none) and the
+    plugin still reads the whole body. An encoded body cannot be scanned
+    without decoding all of it, so it is read only when it declares a size
+    within the limit; otherwise it is left alone and is not a refusal.
+    A transport error while reading propagates as it would from send().
+    """
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        try:
+            declared = int(response.headers.get("content-length", ""))
+        except ValueError:
+            return None
+        return response.read() if declared <= _REFUSED_TOKEN_BODY_LIMIT else None
+    stream = response.stream
+    if not isinstance(stream, httpx.SyncByteStream):
+        return None
+    rest = iter(stream)
+    head: list[bytes] = []
+    size = 0
+    for chunk in rest:
+        head.append(chunk)
+        size += len(chunk)
+        if size >= _REFUSED_TOKEN_BODY_LIMIT:
+            break
+    response.stream = _ReplayStream(head, rest, stream)
+    return b"".join(head)[:_REFUSED_TOKEN_BODY_LIMIT]
+
+
+def _refused_token_reason(response: httpx.Response) -> str | None:
+    """Why ``response`` refuses the token it was sent with, or None."""
+    status = response.status_code
+    if status in _REFUSED_TOKEN_STATUSES:
+        return f"status {status}"
+    if status == 429 or status >= 500:
+        return None
+    body = _leading_body(response)
+    if body is None:
+        return None
+    body = body.decode("utf-8", errors="replace").lower()
+    for phrase in _REFUSED_TOKEN_PHRASES:
+        if phrase in body:
+            return phrase
+    return None
+
+
+def _note_refused_token(response: httpx.Response) -> None:
+    """Response hook: record a token refusal for a watch in this thread."""
+    refused = getattr(_watch, "refused", None)
+    if refused is None:
+        return
+    reason = _refused_token_reason(response)
+    if reason is not None:
+        refused.append(f"{response.request.url.host}: {reason}")
+
+
+def request_may_have_been_sent(error: httpx.TransportError) -> bool:
+    """Whether a failed write may have reached its remote endpoint."""
+    return not isinstance(error, _NOT_SENT_ERRORS)
+
+
+class _BrokerTransport(httpx.HTTPTransport):
+    """Retries a broken read once, and records a broken write instead."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return super().handle_request(request)
+        except _RETRYABLE_READ_ERRORS as e:
+            if request.method not in _READ_METHODS:
+                self._record_unanswered(request, e)
+                raise
+            logger.warning(f"{request.method} to {request.url.host} failed ({e}), retrying once")
+            return super().handle_request(request)
+        except httpx.TransportError as e:
+            if request.method not in _READ_METHODS:
+                self._record_unanswered(request, e)
+            raise
+
+    @staticmethod
+    def _record_unanswered(request: httpx.Request, error: Exception) -> None:
+        if isinstance(error, httpx.TransportError) and not request_may_have_been_sent(error):
+            return
+        logger.error(f"{request.method} to {request.url.host} sent but not answered: {error}")
+        lost = getattr(_watch, "lost", None)
+        if lost is not None:
+            lost.append(f"{request.method} {request.url.host}")
+
+
+class _BrokerClient(httpx.Client):
+    """HTTPX client using the broker transport while retaining env proxy mounts."""
+
+    def _init_transport(
+        self,
+        verify=True,
+        cert=None,
+        trust_env=True,
+        http1=True,
+        http2=False,
+        limits=httpx.Limits(),
+        transport=None,
+    ):
+        if transport is not None:
+            return transport
+        return _BrokerTransport(
+            verify=verify,
+            cert=cert,
+            trust_env=trust_env,
+            http1=http1,
+            http2=http2,
+            limits=limits,
+        )
+
+    def _init_proxy_transport(
+        self,
+        proxy,
+        verify=True,
+        cert=None,
+        trust_env=True,
+        http1=True,
+        http2=False,
+        limits=httpx.Limits(),
+    ):
+        return _BrokerTransport(
+            verify=verify,
+            cert=cert,
+            trust_env=trust_env,
+            http1=http1,
+            http2=http2,
+            limits=limits,
+            proxy=proxy,
+        )
 
 
 def _build_client() -> httpx.Client:
@@ -230,19 +479,24 @@ def _create_http_client() -> httpx.Client:
         else:
             timeout = REQUEST_TIMEOUT_SECONDS
 
-        client = httpx.Client(
+        limits = httpx.Limits(
+            max_keepalive_connections=40,  # Increased from 20 for multi-strategy environments
+            max_connections=100,  # Increased from 50 for 10+ concurrent strategies
+            keepalive_expiry=30.0,  # Reduced from 120s to recycle stale connections faster
+        )
+
+        client = _BrokerClient(
             http2=http2_enabled,  # Disable HTTP/2 in standalone mode, enable in integrated mode
             http1=True,  # Always enable HTTP/1.1 for compatibility
             timeout=timeout,
-            limits=httpx.Limits(
-                max_keepalive_connections=40,  # Increased from 20 for multi-strategy environments
-                max_connections=100,  # Increased from 50 for 10+ concurrent strategies
-                keepalive_expiry=30.0,  # Reduced from 120s to recycle stale connections faster
-            ),
+            limits=limits,
             # Add verify parameter to handle SSL/TLS issues in standalone mode
             verify=True,  # Can be set to False for debugging SSL issues (not recommended for production)
             # Add event hooks for latency tracking
-            event_hooks={"request": [log_request], "response": [log_response]},
+            event_hooks={
+                "request": [log_request],
+                "response": [log_response, _note_refused_token],
+            },
         )
 
         if is_standalone:

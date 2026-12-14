@@ -25,6 +25,7 @@ from database.settings_db import get_analyze_mode
 from services.expiry_service import get_expiry_dates
 from services.history_service import get_history
 from services.option_chain_service import get_option_chain
+from services.option_symbol_service import no_underlying_future_message, resolve_underlying_quote
 from utils.latency_monitor import track_latency
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -40,8 +41,10 @@ scalping_bp = Blueprint("scalping_bp", __name__, url_prefix="/")
 SCALPING_STRATEGY = "Scalping"
 
 # Chart history: IST timezone + per-interval lookback (trading days). The bar
-# time carries a +5h30m offset so lightweight-charts (which renders UTC) shows
-# IST, and the client's live forming candle aligns with the history bars.
+# time carries a +5h30m offset (IST wall-clock seconds), which the client's live
+# candle bucketing shares so the forming candle aligns with the history bars.
+# ScalpChart removes it where it hands a bar to openalgo-charts, which takes real
+# UTC and renders IST itself.
 IST = pytz.timezone("Asia/Kolkata")
 IST_OFFSET_SECONDS = 19800
 CHART_INTERVAL_TRADING_DAYS = {"1m": 1, "5m": 3, "15m": 9}
@@ -96,7 +99,7 @@ def _underlying_quote(underlying: str, fo_exchange: str):
         return underlying, ("NSE_INDEX" if underlying in _NSE_INDEX_UNDERLYINGS else "NSE")
     if fo_exchange == "BFO":
         return underlying, ("BSE_INDEX" if underlying in _BSE_INDEX_UNDERLYINGS else "BSE")
-    return None, None  # MCX/CDS underlying is the current-month future (set separately)
+    return None, None  # MCX/CDS: the future the expiry's options are written on (set separately)
 
 
 def _current_mode() -> str:
@@ -326,40 +329,26 @@ def expiry():
     return jsonify({"status": "success", "data": normalized})
 
 
-def _parse_expiry(s: str):
-    from datetime import datetime
-
-    for fmt in ("%d-%b-%y", "%d-%b-%Y", "%d%b%y"):
-        try:
-            return datetime.strptime((s or "").upper(), fmt)
-        except ValueError:
-            continue
-    from datetime import datetime as _dt
-
-    return _dt.max
-
-
 def _mcx_cds_option_chain(underlying, exchange, expiry_ddmmmyy, strike_count, api_key):
-    """Option chain for MCX/CDS where the ATM reference is the current-month future
-    (no spot symbol exists). Returns (success, response, code) matching get_option_chain.
+    """Option chain for MCX/CDS, which list no spot symbol: the ATM reference is the
+    future this expiry's options are written on. Returns (success, response, code)
+    matching get_option_chain.
     """
     from database.symbol import SymToken
     from database.symbol import db_session as symbol_session
     from services.quotes_service import get_quotes
 
-    futs = (
-        symbol_session.query(SymToken)
-        .filter(
-            SymToken.exchange == exchange,
-            SymToken.name == underlying,
-            SymToken.instrumenttype == "FUT",
+    reference = resolve_underlying_quote(underlying, exchange, expiry=expiry_ddmmmyy)
+    if reference is None:
+        return (
+            False,
+            {
+                "status": "error",
+                "message": no_underlying_future_message(underlying, exchange, expiry_ddmmmyy),
+            },
+            400,
         )
-        .all()
-    )
-    futs = sorted(futs, key=lambda r: _parse_expiry(r.expiry))
-    if not futs:
-        return False, {"status": "error", "message": f"No futures for {underlying} on {exchange}"}, 400
-    fut_symbol = futs[0].symbol
+    fut_symbol = reference[0]
     ok, qresp, _qc = get_quotes(symbol=fut_symbol, exchange=exchange, api_key=api_key)
     ltp = float((qresp.get("data") or {}).get("ltp") or 0) if ok and isinstance(qresp, dict) else 0
     if ltp <= 0:
@@ -478,7 +467,7 @@ def strikes():
             response["underlying_exchange"] = u_exch
         return jsonify(response), status_code
 
-    # MCX / CDS — ATM from the current-month future.
+    # MCX / CDS: ATM from the future this expiry's options are written on.
     success, response, status_code = _mcx_cds_option_chain(
         underlying, exchange, expiry_date, strike_count, api_key
     )

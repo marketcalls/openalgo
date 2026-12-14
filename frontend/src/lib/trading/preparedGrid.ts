@@ -100,6 +100,46 @@ export class PreparedChartGrid {
 
   capture(activePaneId: string, sync: WorkspacePayload['sync']): WorkspacePayload {
     this.assertReady()
+    return this.document(
+      activePaneId,
+      sync,
+      this.payload.panes.map((pane) => this.terminals.get(pane.id)!.captureWorkspacePane(pane.id))
+    )
+  }
+
+  /**
+   * Every pane captured on its own, for a reader that cannot wait for the
+   * whole grid. A pane whose chart refuses (loading, failed history, replay,
+   * studies or drawings still arriving) or is not built yet keeps the pane of
+   * the document the grid opened with, and its id is listed in `failed`.
+   * `drawings: false` captures each chart without its drawings.
+   */
+  captureEach(
+    activePaneId: string,
+    sync: WorkspacePayload['sync'],
+    options: { drawings?: boolean } = {}
+  ): { payload: WorkspacePayload; failed: string[] } {
+    if (this.closed) throw new Error('Workspace grid is closed')
+    const failed: string[] = []
+    const panes = this.payload.panes.map((pane) => {
+      const terminal = this.terminals.get(pane.id)
+      try {
+        if (terminal) return terminal.captureWorkspacePane(pane.id, options)
+      } catch {
+        // Refused: the document's pane stands in below.
+      }
+      failed.push(pane.id)
+      return pane
+    })
+    return { payload: this.document(activePaneId, sync, panes), failed }
+  }
+
+  /** The grid's document with these panes, the dragged split and the selection. */
+  private document(
+    activePaneId: string,
+    sync: WorkspacePayload['sync'],
+    panes: WorkspacePayload['panes']
+  ): WorkspacePayload {
     return parseWorkspacePayload({
       ...this.payload,
       ...(this.dragged
@@ -113,9 +153,7 @@ export class PreparedChartGrid {
         : {}),
       activePaneId,
       sync,
-      panes: this.payload.panes.map((pane) =>
-        this.terminals.get(pane.id)!.captureWorkspacePane(pane.id)
-      ),
+      panes,
     })
   }
 

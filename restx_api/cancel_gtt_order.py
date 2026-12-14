@@ -26,6 +26,11 @@ class CancelGTTOrder(Resource):
         """Cancel an active GTT trigger."""
         try:
             data = request.json or {}
+            if not isinstance(data, dict):
+                return make_response(
+                    jsonify({"status": "error", "message": "Send the request as a JSON object."}),
+                    400,
+                )
 
             try:
                 order_data = cancel_gtt_schema.load(data)

@@ -300,6 +300,57 @@ const urlOf = (mod: CustomModule) =>
 /** Ids each module registered during this page's life, by `file@mtime`. */
 const learned: Manifest = {}
 
+/** The `file@mtime` keys the server listed last, once the index has been read. */
+let listed: Set<string> | null = null
+
+/** Told each time a module finishes registering, so its ids can be read again. */
+const idListeners = new Set<() => void>()
+
+const fileOf = (key: string) => {
+  const at = key.lastIndexOf('@')
+  return at > 0 ? key.slice(0, at) : key
+}
+
+/**
+ * Which file registers each custom indicator id, as this page runs them: the
+ * modules it has loaded, and for the rest the stored manifest's entries for
+ * the files the server lists (all of them before the list has been read). An
+ * id a module registers over a built-in is listed too, which is what tells a
+ * reader elsewhere that a saved `ema` is not the built-in one. Where two
+ * modules register one id, the one registered last wins, as on the chart.
+ */
+export function customIndicatorIds(): Record<string, string> {
+  const loadedFiles = new Set(Object.keys(learned).map(fileOf))
+  const ids: Record<string, string> = {}
+  for (const [key, provides] of Object.entries(readManifest())) {
+    const file = fileOf(key)
+    if (loadedFiles.has(file) || (listed && !listed.has(key))) continue
+    for (const id of provides) ids[id] = file
+  }
+  for (const [key, provides] of Object.entries(learned)) {
+    for (const id of provides) ids[id] = fileOf(key)
+  }
+  return ids
+}
+
+/** Call `listener` each time a custom module finishes registering; returns the unsubscribe. */
+export function subscribeCustomIndicatorIds(listener: () => void): () => void {
+  idListeners.add(listener)
+  return () => {
+    idListeners.delete(listener)
+  }
+}
+
+function announceIds(): void {
+  for (const listener of [...idListeners]) {
+    try {
+      listener()
+    } catch {
+      // A reader's failure is its own; the next module still announces.
+    }
+  }
+}
+
 let active = 0
 const waiting: (() => void)[] = []
 
@@ -418,6 +469,7 @@ function registerOnce(mod: CustomModule, onProblem: ProblemReporter): Promise<Ou
       })
       if (ids.length === 0) throw new Error('module never called registerIndicator')
       learned[key] = ids
+      announceIds()
       return { file: mod.file }
     } catch (e) {
       return { file: mod.file, error: messageOf(e) }
@@ -467,7 +519,9 @@ async function readIndex(): Promise<CustomModule[] | null> {
     })
     if (!res.ok) return null
     const body: unknown = await res.json()
-    return isModuleList(body) ? body : null
+    if (!isModuleList(body)) return null
+    listed = new Set(body.map(keyOf))
+    return body
   } catch {
     // No route, no network, no session. Nothing to load is a normal state here,
     // not a failure worth showing anyone.
@@ -479,7 +533,7 @@ async function readIndex(): Promise<CustomModule[] | null> {
  * Fetch, import and run every user module that has not been seen yet.
  *
  * Never throws. A missing folder, a logged-out session and a syntax error in one
- * user file all have to leave the other 112 indicators working, so the index is
+ * user file all have to leave the built-in indicators working, so the index is
  * treated as optional and each module is isolated from the next.
  *
  * This is the complete load the picker needs. A chart restoring a saved layout

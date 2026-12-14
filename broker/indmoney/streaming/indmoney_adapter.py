@@ -302,16 +302,17 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         Args:
             symbol: Trading symbol (e.g., 'RELIANCE')
             exchange: Exchange code (e.g., 'NSE', 'BSE', 'NFO')
-            mode: Subscription mode - 1:LTP, 2:Quote
+            mode: Subscription mode - 1:LTP, 2:Quote, 3:Depth (served from the quote feed)
             depth_level: Market depth level (INDmoney only supports 1)
 
         Returns:
             Dict: Response with status and error message if applicable
         """
         # Validate the mode
-        if mode not in [1, 2]:
+        if not IndmoneyCapabilityRegistry.supports_mode(mode):
             return self._create_error_response(
-                "INVALID_MODE", f"Invalid mode {mode}. INDmoney supports only 1 (LTP) or 2 (Quote)"
+                "INVALID_MODE",
+                f"Invalid mode {mode}. INDmoney supports 1 (LTP), 2 (Quote) or 3 (Depth, as Quote)",
             )
 
         # Map symbol to token using symbol mapper
@@ -347,8 +348,15 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # Generate unique correlation ID
         correlation_id = f"{symbol}_{exchange}_{mode}"
 
-        # Store subscription for reconnection
+        # Store subscription for reconnection. Quote and Depth share one
+        # INDmoney quote feed, so the broker is only asked to subscribe when no
+        # other OpenAlgo mode on this instrument already holds that feed.
         with self.lock:
+            feed_already_open = any(
+                s["instrument_token"] == instrument_token and s["indmoney_mode"] == indmoney_mode
+                for cid, s in self.subscriptions.items()
+                if cid != correlation_id
+            )
             self.subscriptions[correlation_id] = {
                 "symbol": symbol,
                 "exchange": exchange,
@@ -363,7 +371,12 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # Queue for batch processing. If connected, the batch timer flushes the
         # queue (grouped by mode) shortly; if not, _on_open resubscribes from
         # self.subscriptions when the connection opens.
-        if self.connected and self.ws_client:
+        if feed_already_open:
+            self.logger.info(
+                f"{symbol}.{exchange} mode {mode} uses the INDmoney {indmoney_mode} feed "
+                "already subscribed for another mode"
+            )
+        elif self.connected and self.ws_client:
             with self.lock:
                 self.subscription_queue.append(
                     {"instrument_token": instrument_token, "mode": indmoney_mode}
@@ -427,26 +440,38 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         with self.lock:
             if correlation_id in self.subscriptions:
                 del self.subscriptions[correlation_id]
+            remaining = [
+                s for s in self.subscriptions.values() if s["instrument_token"] == instrument_token
+            ]
+            # Quote and Depth share one INDmoney quote feed: keep it while
+            # another OpenAlgo mode on this instrument still needs it.
+            feed_still_needed = any(s["indmoney_mode"] == indmoney_mode for s in remaining)
             # Drop any still-queued (not-yet-flushed) subscription for this
             # instrument+mode so a subscribe→unsubscribe within the 500ms batch
             # window doesn't end up subscribing after the unsubscribe.
-            self.subscription_queue = [
-                s
-                for s in self.subscription_queue
-                if not (
-                    s["instrument_token"] == instrument_token and s["mode"] == indmoney_mode
-                )
-            ]
+            if not feed_still_needed:
+                self.subscription_queue = [
+                    s
+                    for s in self.subscription_queue
+                    if not (
+                        s["instrument_token"] == instrument_token and s["mode"] == indmoney_mode
+                    )
+                ]
             # Check if all subscriptions are removed
             if len(self.subscriptions) == 0:
                 should_disconnect = True
-            # Clear cached values for this symbol
+            # Clear cached values once nothing subscribes to this symbol
             cache_key = f"{symbol}_{exchange}"
-            if cache_key in self.last_values:
+            if not remaining and cache_key in self.last_values:
                 del self.last_values[cache_key]
 
         # Unsubscribe if connected
-        if self.connected and self.ws_client:
+        if feed_still_needed:
+            self.logger.info(
+                f"Kept the INDmoney {indmoney_mode} feed for {symbol}.{exchange}: "
+                "another mode still uses it"
+            )
+        elif self.connected and self.ws_client:
             try:
                 self.ws_client.unsubscribe(instruments=[instrument_token], mode=indmoney_mode)
                 self.logger.info(f"Unsubscribed from {symbol}.{exchange}")
@@ -488,9 +513,10 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 )
 
                 if mode in ("ltp", "quote"):
-                    groups.setdefault((mode, self._segment_of(instrument_token)), []).append(
-                        instrument_token
-                    )
+                    # Quote and Depth share the quote feed: subscribe it once.
+                    bucket = groups.setdefault((mode, self._segment_of(instrument_token)), [])
+                    if instrument_token not in bucket:
+                        bucket.append(instrument_token)
 
             # Resubscribe in batches
             try:
@@ -545,8 +571,7 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self.logger.debug(f"Parsing JSON string: {message[:100]}...")
                 message = json.loads(message)
 
-            # Log all incoming messages for debugging
-            self.logger.info(f">> RAW INDMONEY DATA: {message}")
+            self.logger.debug(f"INDmoney tick: {message}")
 
             # INDmoney sends data in JSON format
             # Expected format from API doc:
@@ -566,9 +591,6 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Extract instrument token and mode
             instrument = message.get("instrument")
             mode = message.get("mode")
-            data = message.get("data", {})
-
-            self.logger.info(f"[DATA] Instrument={instrument}, Mode={mode}, Data={data}")
 
             if not instrument or not mode:
                 self.logger.warning(f"[WARN] Message missing instrument or mode: {message}")
@@ -582,39 +604,40 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # numbers are only unique *within* a segment - so match the full
             # instrument token first and only fall back to the bare token, and
             # then only when exactly one subscription claims it.
-            subscription = None
             with self.lock:
                 subs = list(self.subscriptions.values())
 
-            for sub in subs:
-                if sub["instrument_token"] == instrument:
-                    subscription = sub
-                    break
-
-            if subscription is None:
-                token_matches = [s for s in subs if s["token"] == instrument]
-                if len(token_matches) == 1:
-                    subscription = token_matches[0]
-                elif len(token_matches) > 1:
+            # One instrument may hold several subscriptions, one per OpenAlgo
+            # mode (LTP, Quote, Depth); only the same token on DIFFERENT
+            # exchanges is ambiguous.
+            matches = [s for s in subs if s["instrument_token"] == instrument]
+            if not matches:
+                matches = [s for s in subs if s["token"] == instrument]
+                if len({s["instrument_token"] for s in matches}) > 1:
                     # Same token number subscribed on more than one segment;
                     # guessing would attribute the tick to the wrong symbol.
                     self.logger.warning(
                         f"Ambiguous tick for token {instrument}: subscribed on "
-                        f"{[s['exchange'] for s in token_matches]}. Dropping - the feed "
+                        f"{sorted({s['exchange'] for s in matches})}. Dropping - the feed "
                         "did not qualify it with a segment prefix."
                     )
                     return
 
-            if not subscription:
+            # The frame's own mode picks the subscriptions it serves. A quote
+            # frame serves Quote and Depth; publish it once, at the highest mode
+            # subscribed - the proxy also delivers a higher-mode tick to
+            # lower-mode subscribers, so publishing under each mode would send
+            # Quote subscribers every tick twice.
+            matches = [s for s in matches if s.get("indmoney_mode") == mode]
+            if not matches:
                 self.logger.debug(f"Received data for unsubscribed instrument: {instrument}")
                 return
+            subscription = max(matches, key=lambda s: s["mode"])
 
             # Create topic for ZeroMQ
             symbol = subscription["symbol"]
             exchange = subscription["exchange"]
-
-            # Map INDmoney mode to OpenAlgo mode string
-            mode_str = "LTP" if mode == "ltp" else "QUOTE"
+            mode_str = {1: "LTP", 2: "QUOTE", 3: "DEPTH"}[subscription["mode"]]
             topic = f"{exchange}_{symbol}_{mode_str}"
 
             # Normalize the data with caching for value retention
@@ -670,22 +693,29 @@ class IndmoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if mode == "ltp":
             result = {"ltp": get_value("ltp"), "ltt": timestamp}
         elif mode == "quote":
+            # The quote frame carries open, high, low, close, prev_close and
+            # volume only (observed live 2026-11-30, NSE and MCX). Its `close`
+            # is the LAST PRICE - it moves tick by tick with the ltp frames -
+            # and prev_close is the previous session's close. OpenAlgo's stream
+            # `close` is the previous close (docs/prompt/websockets-format.md),
+            # so map close -> ltp and prev_close -> close. No ltp key arrives,
+            # and publishing ltp 0 got every quote refused downstream
+            # ("Invalid LTP value: 0").
+            last = data.get("ltp") or data.get("close") or cached.get("ltp", 0)
             result = {
-                "ltp": get_value("ltp"),
+                "ltp": last,
                 "ltt": timestamp,
                 "open": get_value("open"),
                 "high": get_value("high"),
                 "low": get_value("low"),
-                "close": get_value("close"),
+                "close": data.get("prev_close") or cached.get("close", 0),
                 "volume": get_value("volume"),
-                "bid_price": get_value("bid_price"),
-                "bid_qty": get_value("bid_qty"),
-                "ask_price": get_value("ask_price"),
-                "ask_qty": get_value("ask_qty"),
-                "average_price": get_value("average_price"),
-                "oi": get_value("oi"),
-                "oi_change": get_value("oi_change"),
             }
+            # Fields the feed does not send are left out rather than published
+            # as invented zeros (bid/ask, OI): kept only if a frame has them.
+            for key in ("bid_price", "bid_qty", "ask_price", "ask_qty", "average_price", "oi"):
+                if data.get(key):
+                    result[key] = data[key]
         else:
             result = {}
 

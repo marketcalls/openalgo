@@ -12,13 +12,14 @@ Features:
 
 import os
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime
 from decimal import Decimal
 
 import pytz
-from sqlalchemy import update
+from sqlalchemy import null, update
 
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -38,6 +39,29 @@ logger = get_logger(__name__)
 #: conditional UPDATEs on this set, as the engine's fill claim is, so a fill,
 #: a cancel and a modify can never all act on the same resting order.
 _PENDING_STATUSES = ("open", "trigger pending")
+
+
+def api_order_status(status):
+    """The order_status the order book and order status endpoints report.
+
+    An SL or SL-M order waiting for its trigger is held as "trigger pending":
+    the execution engine needs the distinction, and the order-update stream
+    reports it (docs/prompt/websockets-format.md). The REST endpoints report
+    it as "open", as they did before 2.0.1.6 and as Zerodha's order book
+    does, because strategies built on the API treat "open" as the working
+    state and test in analyzer mode before going live.
+    """
+    return "open" if status == "trigger pending" else status
+
+
+# The last order id this process issued, as its IST day and eight-digit
+# sequence. Process-wide, not per OrderManager: every request builds its own
+# manager, and the id has to be unique across all of them. The lock covers
+# only this bookkeeping; like the other sandbox locks it is green under
+# eventlet, where real threads reach sandbox code through run_on_hub.
+_order_id_lock = threading.Lock()
+_last_order_day = None
+_last_order_seq = -1
 
 
 def _order_position(manager, order_data, *args, **kwargs):
@@ -574,11 +598,17 @@ class OrderManager:
                             400,
                         )
 
-                    # Block margin
-                    success, block_msg = self.fund_manager.block_margin(
+                    # Staged, not committed: the margin lands in the order's own
+                    # commit below, or not at all. block_margin committed here,
+                    # so anything failing before the order row was written (an
+                    # id clash on the insert, a database error) was rolled back
+                    # by the handler while the margin stayed blocked, with no
+                    # order to release it. The GTT paths stage the same way.
+                    success, block_msg = self.fund_manager.stage_margin_delta(
                         actual_margin_to_block, f"Order: {symbol} {action} {quantity}"
                     )
                     if not success:
+                        db_session.rollback()
                         return (
                             False,
                             {"status": "error", "message": block_msg, "mode": "analyze"},
@@ -630,7 +660,7 @@ class OrderManager:
                     filled_quantity=0,
                     pending_quantity=0,
                     rejection_reason=cnc_sell_rejection_reason,
-                    margin_blocked=Decimal("0"),  # No margin blocked for rejected orders
+                    margin_blocked=Decimal("0"),  # Rejected orders never release margin
                     # Deliberately NOT correlated to the GTT leg. The column is
                     # unique and recovery reads it as proof the GTT fired, so a
                     # rejected attempt claiming it would both mark the GTT
@@ -696,7 +726,13 @@ class OrderManager:
                 filled_quantity=0,
                 pending_quantity=quantity,
                 rejection_reason=None,
-                margin_blocked=actual_margin_to_block,  # Store exact margin blocked
+                # NULL is an explicit zero reservation; migrated legacy rows
+                # have 0.00 and still use the recalculation fallback.
+                # Use SQL NULL explicitly so the mapped Python default does not
+                # replace the zero-reservation sentinel with 0.00.
+                margin_blocked=(
+                    actual_margin_to_block if actual_margin_to_block > 0 else null()
+                ),
                 gtt_leg_id=order_data.get("gtt_leg_id"),
                 order_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
             )
@@ -1010,16 +1046,41 @@ class OrderManager:
             release_amount = None
             release_note = None
 
-            # Release blocked margin using the exact amount that was blocked
-            if (
-                hasattr(order, "margin_blocked")
-                and order.margin_blocked
-                and order.margin_blocked > 0
-            ):
-                release_amount = order.margin_blocked
-                release_note = (
-                    f"Released margin ₹{order.margin_blocked} for cancelled order {orderid}"
+            # New zero reservations are stored as NULL; old migrations used
+            # zero as the column default, so those rows still need fallback.
+            recorded_amount = getattr(order, "margin_blocked", None)
+            has_recorded_margin = hasattr(order, "margin_blocked") and (
+                recorded_amount is None or recorded_amount > 0
+            )
+
+            # Rows created before the NULL sentinel can still be recognized as
+            # no-margin closes while their position is open. Other legacy zeros
+            # use the recalculation fallback.
+            if not has_recorded_margin and recorded_amount == 0:
+                position = SandboxPositions.query.filter_by(
+                    user_id=self.user_id,
+                    symbol=order.symbol,
+                    exchange=order.exchange,
+                    product=order.product,
+                ).first()
+                has_recorded_margin = bool(
+                    position
+                    and position.quantity != 0
+                    and order.quantity <= abs(position.quantity)
+                    and (
+                        (position.quantity > 0 and order.action == "SELL")
+                        or (position.quantity < 0 and order.action == "BUY")
+                    )
                 )
+
+            if has_recorded_margin:
+                if recorded_amount and recorded_amount > 0:
+                    release_amount = recorded_amount
+                    release_note = (
+                        f"Released margin ₹{recorded_amount} for cancelled order {orderid}"
+                    )
+                else:
+                    release_note = f"No margin to release for cancelled order {orderid}"
             else:
                 # Fallback for old orders without margin_blocked field
                 # Need to recalculate margin that was blocked based on order parameters
@@ -1247,7 +1308,7 @@ class OrderManager:
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "pricetype": order.price_type,  # Match broker API format
                         "product": order.product,
-                        "order_status": order.order_status,  # Match broker API format
+                        "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
                         "filled_quantity": order.filled_quantity,
                         "pending_quantity": order.pending_quantity,
@@ -1309,7 +1370,7 @@ class OrderManager:
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "price_type": order.price_type,
                         "product": order.product,
-                        "order_status": order.order_status,
+                        "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
                         "filled_quantity": order.filled_quantity,
                         "pending_quantity": order.pending_quantity,
@@ -1413,26 +1474,43 @@ class OrderManager:
 
     def _generate_order_id(self):
         """
-        Generate unique order ID in format: YYMMDD + 8-digit unique sequence
-        Example: 25100112345678 (Year 2025, Oct 1st, unique sequence)
+        Generate unique order ID in format: YYMMDD + 8-digit sequence
+        Example: 26101250400000 (Year 2026, Oct 12th, 14:00:00.000 IST)
 
-        Uses microsecond timestamp + random component to avoid race conditions
-        when multiple orders are placed in parallel.
+        The sequence is the millisecond of the IST day (at most 86,399,999, so
+        it fits in eight digits), raised to one past the last id this process
+        issued, so two orders in the same millisecond still differ. An id
+        already stored is skipped, which covers a restart and the random ids
+        the previous scheme issued earlier the same day.
+
+        The previous scheme combined the microsecond field with a random number
+        from 0 to 99. The hour, minute and second never reached the id, so every
+        order on a day drew from the same hundred million values, and a clash
+        failed the insert after the order's margin was already blocked.
         """
-        import random
+        global _last_order_day, _last_order_seq
 
         now = datetime.now(pytz.timezone("Asia/Kolkata"))
         date_prefix = now.strftime("%y%m%d")  # YYMMDD format
+        ms_of_day = (
+            now.hour * 3600 + now.minute * 60 + now.second
+        ) * 1000 + now.microsecond // 1000
 
-        # Use microseconds (0-999999) + random (0-99) for 8-digit unique sequence
-        # This avoids race conditions when parallel orders query count simultaneously
-        micro = now.microsecond
-        rand_suffix = random.randint(0, 99)
+        while True:
+            with _order_id_lock:
+                if _last_order_day != date_prefix:
+                    _last_order_day = date_prefix
+                    _last_order_seq = -1
+                _last_order_seq = max(ms_of_day, _last_order_seq + 1)
+                orderid = f"{date_prefix}{_last_order_seq:08d}"
 
-        # Combine: first 6 digits from microseconds, last 2 from random
-        sequence = f"{micro:06d}{rand_suffix:02d}"
-
-        return f"{date_prefix}{sequence}"
+            # Outside the lock: no other thread can be handed this id, and the
+            # lookup is the only I/O. The orderid column is uniquely indexed.
+            taken = (
+                db_session.query(SandboxOrders.id).filter(SandboxOrders.orderid == orderid).first()
+            )
+            if taken is None:
+                return orderid
 
     def _calculate_order_statistics(self, orders):
         """Calculate order statistics matching broker API format"""
@@ -1440,11 +1518,12 @@ class OrderManager:
         total_buy_orders = sum(1 for o in orders if o.action == "BUY")
         total_sell_orders = sum(1 for o in orders if o.action == "SELL")
 
-        # Count orders by status
-        total_completed_orders = sum(1 for o in orders if o.order_status == "complete")
-        total_open_orders = sum(1 for o in orders if o.order_status == "open")
-        total_rejected_orders = sum(1 for o in orders if o.order_status == "rejected")
-        total_trigger_pending_orders = sum(1 for o in orders if o.order_status == "trigger pending")
+        # Count orders by the status the order book reports, so an SL or SL-M
+        # order waiting for its trigger counts as open, as it reads in the book.
+        statuses = [api_order_status(o.order_status) for o in orders]
+        total_completed_orders = statuses.count("complete")
+        total_open_orders = statuses.count("open")
+        total_rejected_orders = statuses.count("rejected")
 
         return {
             "total_buy_orders": total_buy_orders,
@@ -1452,5 +1531,4 @@ class OrderManager:
             "total_completed_orders": total_completed_orders,
             "total_open_orders": total_open_orders,
             "total_rejected_orders": total_rejected_orders,
-            "total_trigger_pending_orders": total_trigger_pending_orders,
         }

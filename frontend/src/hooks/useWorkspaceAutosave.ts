@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 
 interface Options<T> {
   identity: string | null
@@ -26,7 +26,11 @@ interface View {
 /** Configuration notifications schedule writes; market data never starts a timer. */
 export function useWorkspaceAutosave<T>(options: Options<T>) {
   const latest = useRef(options)
-  latest.current = options
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    latest.current = options
+  })
   const paused = useCallback(
     () => latest.current.paused === true || latest.current.isPaused?.() === true,
     []
@@ -102,6 +106,7 @@ export function useWorkspaceAutosave<T>(options: Options<T>) {
     (owner: Owner) => {
       clear(owner)
       if (!owns(owner) || !owner.identity || !owner.dirty || paused() || owner.running) return
+      // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the handle is kept on owner.timer and cleared by clear(owner) when the owner effect cleans up
       owner.timer = setTimeout(() => {
         if (paused()) {
           owner.timer = null

@@ -2,7 +2,7 @@
  * Quick entry on a chart: type a letter for the symbol search, a digit for the
  * interval box. See `lib/trading/quickEntry.ts` for which keys count.
  */
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useInsertionEffect, useRef, useState } from 'react'
 import {
   parseQuickInterval,
   type QuickEntryKind,
@@ -25,7 +25,11 @@ interface QuickEntryOptions {
  */
 export function useQuickEntry({ enabled, onStart }: QuickEntryOptions): void {
   const start = useRef(onStart)
-  start.current = onStart
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    start.current = onStart
+  })
   useEffect(() => {
     if (!enabled) return
     const onKey = (e: KeyboardEvent) => {
@@ -56,9 +60,11 @@ export function useSeedBuffer(
   onSettled: () => void
 ) {
   const type = useRef(onType)
-  type.current = onType
   const settled = useRef(onSettled)
-  settled.current = onSettled
+  useInsertionEffect(() => {
+    type.current = onType
+    settled.current = onSettled
+  })
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
@@ -93,6 +99,7 @@ interface IntervalBoxProps {
   initial: string
   /** The broker's intervals, the only ones accepted. */
   available: readonly string[]
+  canSelectInterval?: (code: string) => boolean
   onApply(code: string): void
   onClose(): void
 }
@@ -103,7 +110,13 @@ interface IntervalBoxProps {
  * Drawn over the chart, never beside it, so it costs the plot nothing: it is
  * there for the two seconds it takes to type `15` and press Enter.
  */
-export function QuickIntervalBox({ initial, available, onApply, onClose }: IntervalBoxProps) {
+export function QuickIntervalBox({
+  initial,
+  available,
+  canSelectInterval,
+  onApply,
+  onClose,
+}: IntervalBoxProps) {
   const id = useId()
   const [text, setText] = useState(initial)
   const [error, setError] = useState('')
@@ -145,7 +158,7 @@ export function QuickIntervalBox({ initial, available, onApply, onClose }: Inter
           }
           if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
           e.preventDefault()
-          const result = parseQuickInterval(text, available)
+          const result = parseQuickInterval(text, available, canSelectInterval)
           if (result.code === undefined) setError(result.error)
           else onApply(result.code)
         }}

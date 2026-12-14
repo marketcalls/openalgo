@@ -1,8 +1,19 @@
 import { LayoutGrid, Link2 as LinkIcon } from 'lucide-react'
 import { type ChartObjects, createLinkGroup, type LinkGroup } from 'openalgo-charts'
-import type { WorkspaceDocument, WorkspacePayload } from 'openalgo-charts/workspace'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Navbar } from '@/components/layout/Navbar'
+import type { WorkspaceDocument, WorkspacePane, WorkspacePayload } from 'openalgo-charts/workspace'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { Link, useSearchParams } from 'react-router'
+import { AccountControls } from '@/components/layout/AccountControls'
+import { readJsonReply } from '@/lib/jsonReply'
 
 // Lazy, because the panel pulls the markdown renderer and the syntax
 // highlighter's grammars and themes behind it. Statically imported, every
@@ -38,18 +49,19 @@ const WatchlistPanel = lazy(() =>
   import('@/components/trading/WatchlistPanel').then((m) => ({ default: m.WatchlistPanel }))
 )
 
+import type { MagnetMode } from 'openalgo-charts/draw'
+import { BacktestPanel } from '@/components/trading/BacktestPanel'
 import {
   BOTTOM_BAR_PX,
   type BottomBarControl,
   ChartBottomBar,
 } from '@/components/trading/ChartBottomBar'
 import { ChartPane } from '@/components/trading/ChartPane'
-import { DrawingRail } from '@/components/trading/DrawingRail'
+import { DrawingRail, DrawingRailTab } from '@/components/trading/DrawingRail'
 import {
-  type ChartOrderBridgeRef,
   ChartOrderBridgeContext,
+  type ChartOrderBridgeRef,
 } from '@/components/trading/dock/chartOrderBridge'
-import { GridDividers } from '@/components/trading/GridDividers'
 import { DOCK_ID } from '@/components/trading/dock/DockShell'
 import {
   type DockTab,
@@ -58,13 +70,13 @@ import {
   writeDockTab,
 } from '@/components/trading/dock/dockState'
 import { TradingDock } from '@/components/trading/dock/TradingDock'
+import { GridDividers } from '@/components/trading/GridDividers'
 import { IndicatorTemplates } from '@/components/trading/IndicatorTemplates'
 import { ObjectsPanel } from '@/components/trading/ObjectsPanel'
 import { isPanelId, type PanelId, RightRail } from '@/components/trading/RightRail'
-import { idForScript } from '@/lib/trading/openscriptFiles'
-import { BacktestPanel } from '@/components/trading/BacktestPanel'
 import { TickBox } from '@/components/trading/TickBox'
 import { Tip } from '@/components/trading/Tip'
+import { TB_BTN, TB_ICON, TB_ON, ToolbarDivider } from '@/components/trading/toolbarStyles'
 import { WorkspaceGrid } from '@/components/trading/WorkspaceGrid'
 import { WorkspaceMenu } from '@/components/trading/WorkspaceMenu'
 import { type ReplayPickSource, WorkspaceReplayBar } from '@/components/trading/WorkspaceReplayBar'
@@ -73,18 +85,32 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
+import { type ChartSyncSources, useChartSync } from '@/hooks/useChartSync'
 import { useChartWorkspaceCatalog } from '@/hooks/useChartWorkspaceCatalog'
 import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
+import { PANEL_CHAT_PARAM, readPanelChat } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { LAYOUTS, LayoutIcon, type LayoutPreset } from '@/lib/chart/layouts'
 import { clearLog, fetchLog, type LoggedFire } from '@/lib/trading/alertLog'
-import { historyChord } from '@/lib/trading/chartHistory'
-import { chartMayTakeKey } from '@/lib/trading/drawingKeys'
 import { alertRuntimeKey, removeWorkspaceAlertRuntime } from '@/lib/trading/alertRuntime'
+import { historyChord } from '@/lib/trading/chartHistory'
+import { hasChartRequest, readChartRequest, withoutChartRequest } from '@/lib/trading/chartLink'
+import {
+  type EntryKey,
+  entryKey,
+  gridEntryKeys,
+  gridStorageKey,
+  parseEntryKey,
+  workspaceContext,
+} from '@/lib/trading/chartSync'
+import { customIndicatorIds, subscribeCustomIndicatorIds } from '@/lib/trading/customIndicators'
+import { chartMayTakeKey } from '@/lib/trading/drawingKeys'
+import { ChromeIcon, lineStroke24 } from '@/lib/trading/glyphs'
 import {
   type GridWeights,
   parseAreas,
@@ -93,20 +119,23 @@ import {
   tracksTemplate,
   writeGridWeights,
 } from '@/lib/trading/gridSizes'
+import { idForScript } from '@/lib/trading/openscriptFiles'
 import type { PreparedChartGrid } from '@/lib/trading/preparedGrid'
-import type { MagnetMode } from 'openalgo-charts/draw'
 import type {
   AlertFire,
   AlertsView,
   DrawStats,
   SearchRow,
+  SetupChange,
   TradingTerminal,
 } from '@/lib/trading/terminal'
+import { chartTimeframePreferences } from '@/lib/trading/timeframePreferences'
 import { capturePresetWorkspace } from '@/lib/trading/workspaceGrid'
 import {
   WorkspaceReplayCoordinator,
   type WorkspaceReplaySnapshot,
 } from '@/lib/trading/workspaceReplay'
+import { paneFromPreferences } from '@/lib/trading/workspaceState'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
@@ -134,6 +163,25 @@ const PANEL_KEY = 'oa-trading-panel'
  * Buy button live because storage was cleared or blocked.
  */
 const ARMED_KEY = 'oa-trading-armed'
+/** The drawing rail folded away ('1') or shown ('0'), beside the rail's last tools. */
+const RAIL_FOLDED_KEY = 'oa-trading-rail-folded'
+
+/** Shown unless the trader folded it: an unreadable key keeps the tools in reach. */
+function readRailShown(): boolean {
+  try {
+    return localStorage.getItem(RAIL_FOLDED_KEY) !== '1'
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Where the folded rail's tab sits, from the bottom of the chart area: the
+ * bottom bar's strip, the grid's 8px gutter and a pane's 1px border, then
+ * centred on the 22px time axis, so the tab sits at the left end of the axis
+ * row rather than over the plot or the watermark in its corner.
+ */
+const RAIL_TAB_BOTTOM = BOTTOM_BAR_PX + 8 + 1 + (22 - 26) / 2
 /**
  * How many firings the session log keeps.
  *
@@ -259,7 +307,18 @@ function TradingWorkspace({ account }: { account: string | null }) {
   const [stay, setStay] = useState(false)
   /** A tool held by a double-click on the rail, until Escape or another pick. */
   const [latched, setLatched] = useState(false)
-  const [showRail, setShowRail] = useState(true)
+  // Folded or not, remembered beside the rail's other choices. The rail stays
+  // mounted while folded, so the armed tool, the drawings and the chords carry
+  // on; a tool armed by its chord does not unfold it. The chart's right-click
+  // "Hide drawing tools" folds it the same way.
+  const [showRail, setShowRail] = useState(readRailShown)
+  useEffect(() => {
+    try {
+      localStorage.setItem(RAIL_FOLDED_KEY, showRail ? '0' : '1')
+    } catch {
+      // Storage refused: the fold holds for this visit.
+    }
+  }, [showRail])
   const [stats, setStats] = useState<DrawStats>(NO_DRAW)
   // Undo / delete act on the pane you last drew in; arming a tool hits them all,
   // so whichever pane you click next is the one that gets the shape.
@@ -357,7 +416,11 @@ function TradingWorkspace({ account }: { account: string | null }) {
   /** The bottom bar once its code has loaded; told when a pane finishes loading. */
   const bottomBar = useRef<BottomBarControl | null>(null)
   const layoutIdRef = useRef(layoutId)
-  layoutIdRef.current = layoutId
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    layoutIdRef.current = layoutId
+  })
   const replayCoordinator = useRef<WorkspaceReplayCoordinator | null>(null)
   const [replaySnapshot, setReplaySnapshot] = useState<WorkspaceReplaySnapshot>({
     phase: 'idle',
@@ -548,6 +611,31 @@ function TradingWorkspace({ account }: { account: string | null }) {
           Object.values(terminalsRef.current)[0] ??
           null),
     [focusedPane]
+  )
+
+  /**
+   * Put a backtest's fills on the chart, or clear them with an empty list.
+   *
+   * The marks live on one chart. Clearing goes to that chart, wherever focus
+   * has moved since; a new run on another chart takes the old marks down
+   * first, so none are left behind with nothing pointing at them. The
+   * Backtest panel and the assistant's backtest card share it, so the chart
+   * holds one run's marks at a time.
+   */
+  const markBacktest = useCallback(
+    (markers: readonly unknown[], owner?: { file: string; onCleared: () => void }) => {
+      const marked = backtestMarked.current
+      const target = markers.length > 0 ? panelTarget() : (marked ?? panelTarget())
+      if (marked && marked !== target) marked.setBacktestMarkers([])
+      const ok =
+        target?.setBacktestMarkers(
+          markers as never,
+          owner ? { indicatorId: idForScript(owner.file), onCleared: owner.onCleared } : null
+        ) ?? false
+      backtestMarked.current = ok && markers.length > 0 ? target : null
+      return ok
+    },
+    [panelTarget]
   )
 
   const focusPane = useCallback(
@@ -864,13 +952,14 @@ function TradingWorkspace({ account }: { account: string | null }) {
   }, [])
 
   // Fetch the API key + WS URL once; every pane shares them.
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount, and the alive flag the cleanup clears drops a reply that lands after unmount
   useEffect(() => {
     let alive = true
     ;(async () => {
       try {
         const [keyRes, cfgRes] = await Promise.all([
-          fetch('/api/websocket/apikey').then((r) => r.json()),
-          fetch('/api/websocket/config').then((r) => r.json()),
+          fetch('/api/websocket/apikey').then(readJsonReply),
+          fetch('/api/websocket/config').then(readJsonReply),
         ])
         if (!alive) return
         if (keyRes.status !== 'success') {
@@ -903,7 +992,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
   const keepGridWeights = (weights: GridWeights) => {
     setLiveWeights({ id: layout.id, weights })
     writeGridWeights(localStorage, layout.id, weights, presetWeights(layout))
-    autosave.changed()
+    noteWorkspaceChanged()
   }
   /** The preset with the dragged split, which is what a save captures. */
   const sizedLayout: LayoutPreset = {
@@ -996,9 +1085,183 @@ function TradingWorkspace({ account }: { account: string | null }) {
       savedWorkspaceSnapshot.current = undefined
     }
   }, [activeWorkspaceId, saveStamp, autosave.markSaved])
+
+  /* ── the chart setup devices read ───────────────────────────────────── */
+
+  /**
+   * The named workspace each prepared grid belongs to, recorded before the
+   * grid is published (and on Save As and removal), so the context read with
+   * a grid is always that grid's, even before the active id has re-rendered.
+   */
+  const gridWorkspace = useRef(new WeakMap<PreparedChartGrid, string | null>())
+  /**
+   * The context on screen, from the storage the terminals on screen use: the
+   * preset grid writes localStorage (also right after Save As), a prepared
+   * grid its detached maps, as its named workspace or, once that was removed,
+   * as a draft.
+   */
+  const contextOf = (grid: PreparedChartGrid | null) =>
+    workspaceContext(grid !== null, grid ? (gridWorkspace.current.get(grid) ?? null) : null)
+  const chartSyncContext = contextOf(visibleGrid.current)
+  /** This page's last good capture of each pane, by grid and pane. */
+  const lastPaneCaptures = useRef(new Map<string, WorkspacePane>())
+  /**
+   * One pane as the setup devices read holds it: its live capture without
+   * drawings, else this page's last good capture while its instrument,
+   * interval and chart type are unchanged, else its stored preferences, else
+   * the document's own pane. One pane that cannot be captured never holds
+   * back the rest.
+   */
+  const syncPane = (
+    grid: string,
+    id: string,
+    terminal: TradingTerminal | null | undefined,
+    fallback?: WorkspacePane,
+    captured?: WorkspacePane
+  ): WorkspacePane | null => {
+    const key = `${grid}|${id}`
+    if (captured) {
+      lastPaneCaptures.current.set(key, captured)
+      return captured
+    }
+    if (terminal && fallback === undefined) {
+      try {
+        const pane = terminal.captureWorkspacePane(id, { drawings: false })
+        lastPaneCaptures.current.set(key, pane)
+        return pane
+      } catch {
+        // Loading, failed history, replay: a fallback below stands in.
+      }
+    }
+    const stored = terminal
+      ? terminal.storedWorkspacePane(id)
+      : grid === 'preset'
+        ? paneFromPreferences((name) => localStorage.getItem(name), `oa-trading-${id}`, id)
+        : null
+    const last = lastPaneCaptures.current.get(key)
+    if (
+      last &&
+      stored &&
+      last.symbol === stored.symbol &&
+      last.exchange === stored.exchange &&
+      last.interval === stored.interval &&
+      last.chartType === stored.chartType
+    )
+      return last
+    return stored ?? fallback ?? null
+  }
+  const chartSyncSources = (): ChartSyncSources | null => {
+    // Nothing until the saved workspace has had its turn to open, so the
+    // first upload describes what this browser shows.
+    if (!apiKey || !wsUrl || workspacePending.current || workspaceCatalog.loading) return null
+    if (workspaceCatalog.catalog && !restoreAttempted.current) return null
+    const grid = visibleGrid.current
+    const context = contextOf(grid)
+    const panes = grid
+      ? grid.payload.panes.map((pane) => pane.id)
+      : layout.cells.map((_, i) => `p${i}`)
+    return {
+      context,
+      panes,
+      workspace: () => {
+        if (grid) {
+          // Each chart captured once; one that refuses keeps the document's pane
+          // and is listed in `failed`, for the fallbacks above.
+          const { payload, failed } = grid.captureEach(focusedPane, sync, { drawings: false })
+          return {
+            ...payload,
+            panes: payload.panes.map((pane, index) => {
+              const own = grid.payload.panes[index] ?? pane
+              const terminal = grid.terminals.get(pane.id)
+              return failed.includes(pane.id)
+                ? (syncPane(grid.key, pane.id, terminal, own) ?? own)
+                : (syncPane(grid.key, pane.id, terminal, own, pane) ?? pane)
+            }),
+          }
+        }
+        const captured = panes.map((id) => {
+          const pane = syncPane('preset', id, terminalsRef.current[id])
+          if (!pane) throw new Error('A chart has no instrument yet')
+          return pane
+        })
+        return capturePresetWorkspace(
+          sizedLayout,
+          captured,
+          panes.includes(focusedPane) ? focusedPane : panes[0],
+          sync
+        )
+      },
+      entry: (key: EntryKey) => {
+        const { context: owner, pane, instrument } = parseEntryKey(key)
+        if (owner === 'grid') {
+          try {
+            return localStorage.getItem(gridStorageKey(key))
+          } catch {
+            return undefined
+          }
+        }
+        if (owner !== context || !grid) return undefined
+        const terminal = grid.terminals.get(pane)
+        return terminal ? terminal.storedDrawingEntry(instrument) : undefined
+      },
+      timeframes: () => {
+        const preferences = chartTimeframePreferences()
+        return {
+          version: 1,
+          favorites: [...preferences.favorites()],
+          custom: [...preferences.custom()],
+        }
+      },
+      customIds: customIndicatorIds,
+      gridKeys: () => gridEntryKeys(localStorage),
+      contextKeys: () =>
+        grid && context !== 'grid'
+          ? [...grid.terminals].flatMap(([pane, terminal]) =>
+              terminal
+                .storedDrawingEntries()
+                .map(({ instrument }) => entryKey(context, pane, instrument))
+            )
+          : [],
+    }
+  }
+  const chartSync = useChartSync({
+    account,
+    sources: chartSyncSources,
+    paused: workspace.pending || replaySnapshot.phase !== 'idle',
+  })
+  const changeChartSync = chartSync.changed
+  /** A layout, link or save change made on the page itself, for autosave and devices alike. */
+  const noteWorkspaceChanged = () => {
+    autosave.changed()
+    changeChartSync({ page: 'workspace' })
+  }
+  const noteSetupChange = useCallback(
+    (pane: string, change: SetupChange) => changeChartSync({ pane, change }),
+    [changeChartSync]
+  )
+  useEffect(
+    () => chartTimeframePreferences().subscribe(() => changeChartSync({ page: 'preferences' })),
+    [changeChartSync]
+  )
+  useEffect(
+    () => subscribeCustomIndicatorIds(() => changeChartSync({ page: 'custom_ids' })),
+    [changeChartSync]
+  )
+  const shownChartSyncContext = useRef(chartSyncContext)
   useEffect(() => {
+    // A workspace opened, saved as or removed: the store on screen changed.
+    if (shownChartSyncContext.current === chartSyncContext) return
+    shownChartSyncContext.current = chartSyncContext
+    // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- this tells the chart-sync owner, an external system that schedules the save to other devices; it sets no state of this page
+    changeChartSync({ page: 'context' })
+  }, [chartSyncContext, changeChartSync])
+  // Opening a workspace turns One-Click off as it starts, during render so the
+  // switch is never drawn on for the workspace being opened.
+  const [sawPending, setSawPending] = useState(false)
+  if (workspace.pending !== sawPending) {
+    setSawPending(workspace.pending)
     if (workspace.pending) setArmed(false)
-  }, [workspace.pending])
+  }
   const openWorkspace = async (document: WorkspaceDocument) => {
     const revision = workspaceCatalog.catalog?.revision
     await workspace.open(
@@ -1007,7 +1270,10 @@ function TradingWorkspace({ account }: { account: string | null }) {
         workspaceCatalog.run((repository) =>
           repository.openWorkspace(document.id, { signal, expectedRevision: revision })
         ),
-      (grid) => bindAlertRuntime(grid.terminals, document.id, 'restore')
+      (grid) => {
+        gridWorkspace.current.set(grid, document.id)
+        bindAlertRuntime(grid.terminals, document.id, 'restore')
+      }
     )
     setActiveWorkspaceId(document.id)
     setWorkspaceMessage('Saved')
@@ -1021,6 +1287,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
       return saved
     })
     savedWorkspaceSnapshot.current = payload
+    if (visibleGrid.current) gridWorkspace.current.set(visibleGrid.current, document.id)
     bindAlertRuntime(Object.entries(terminalsRef.current), document.id, 'seed')
     setActiveWorkspaceId(document.id)
     setWorkspaceMessage('Saved')
@@ -1066,7 +1333,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
           await repository.openWorkspace(saved.id, { signal })
         }),
       (grid) => {
-        if (saved) bindAlertRuntime(grid.terminals, saved.id, 'seed')
+        if (!saved) return
+        gridWorkspace.current.set(grid, saved.id)
+        bindAlertRuntime(grid.terminals, saved.id, 'seed')
       }
     )
     if (!saved) throw new Error('Workspace was not saved')
@@ -1086,7 +1355,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
       }
       setLayoutId(id)
       setWorkspaceMessage('Unsaved')
-      autosave.changed()
+      noteWorkspaceChanged()
       return
     }
     try {
@@ -1102,18 +1371,22 @@ function TradingWorkspace({ account }: { account: string | null }) {
         .open(
           payload,
           async () => {},
-          (grid) => bindAlertRuntime(grid.terminals, activeWorkspaceId, 'seed')
+          (grid) => {
+            gridWorkspace.current.set(grid, activeWorkspaceId)
+            bindAlertRuntime(grid.terminals, activeWorkspaceId, 'seed')
+          }
         )
         .then(() => {
           setLayoutId(id)
           setWorkspaceMessage('Unsaved')
-          autosave.changed()
+          noteWorkspaceChanged()
         })
         .catch(() => {})
     } catch (error) {
       setWorkspaceMessage(error instanceof Error ? error.message : String(error))
     }
   }
+  // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect -- restoreAttempted is set before the first await, so this opens a workspace at most once and no two runs can overlap
   useEffect(() => {
     if (
       restoreAttempted.current ||
@@ -1129,6 +1402,46 @@ function TradingWorkspace({ account }: { account: string | null }) {
     )
     if (document) void openWorkspace(document).catch(() => {})
   })
+  /**
+   * A chart link from the order book, trade book or positions page.
+   *
+   * Applied after the saved workspace has had its turn: declared after the
+   * restore above, which locks the page synchronously when it opens one, so a
+   * restore can never land on top of the instrument the link asked for. The
+   * parameters are dropped once applied, so a refresh keeps whatever the
+   * trader has charted since.
+   */
+  const [searchParams, setSearchParams] = useSearchParams()
+  const handledChartQuery = useRef<string | null>(null)
+  useEffect(() => {
+    if (!hasChartRequest(searchParams)) return
+    const query = searchParams.toString()
+    if (handledChartQuery.current === query) return
+    if (workspacePending.current || workspaceCatalog.loading) return
+    if (workspaceCatalog.catalog && !restoreAttempted.current) return
+    const request = readChartRequest(searchParams)
+    if (request) {
+      const target = panelTarget()
+      if (!target) return
+      void target.whenReady().then(() => {
+        if (!workspacePending.current) sendToFocusedPane(request)
+      })
+    }
+    handledChartQuery.current = query
+    setSearchParams(withoutChartRequest(searchParams), { replace: true })
+  })
+  /** A conversation of the agent panel the Inbox's link asked for, until the panel opens it. */
+  const [panelChat, setPanelChat] = useState<number | null>(null)
+  useEffect(() => {
+    const asked = readPanelChat(searchParams)
+    if (asked === null) return
+    setPanelChat(asked)
+    setPanel('agent')
+    const rest = new URLSearchParams(searchParams)
+    rest.delete(PANEL_CHAT_PARAM)
+    setSearchParams(rest, { replace: true })
+  }, [searchParams, setSearchParams])
+  const panelChatOpened = useCallback(() => setPanelChat(null), [])
   const workspaceMenu = (
     <WorkspaceMenu
       {...workspaceCatalog}
@@ -1151,10 +1464,14 @@ function TradingWorkspace({ account }: { account: string | null }) {
         if (!activeWorkspaceId) throw new Error('Save this workspace with a name first')
         if (replaySnapshotRef.current.phase !== 'idle')
           throw new Error('Stop replay before saving the workspace')
-        autosave.changed()
+        noteWorkspaceChanged()
         await autosave.flush()
       }}
       onRemoved={(id) => {
+        // Its drawings on the server go with it, at the next save.
+        chartSync.changed({ removed: workspaceContext(true, id) })
+        const grid = visibleGrid.current
+        if (grid && gridWorkspace.current.get(grid) === id) gridWorkspace.current.set(grid, null)
         if (activeWorkspaceId === id) {
           bindAlertRuntime(Object.entries(terminalsRef.current), null, 'seed')
           setActiveWorkspaceId(null)
@@ -1174,7 +1491,20 @@ function TradingWorkspace({ account }: { account: string | null }) {
   const activeLayoutId = workspace.current?.payload.layout.preset ?? layoutId
   const activeLayoutLabel = LAYOUTS.find((item) => item.id === activeLayoutId)?.label ?? 'Custom'
 
-  /** Workspace controls share one row with the selected chart's controls. */
+  const chartIds =
+    workspace.current?.geometry.panes.map((pane) => pane.id) ??
+    layout.cells.map((_, index) => `p${index}`)
+
+  /**
+   * Workspace controls share one row with the selected chart's controls.
+   *
+   * Which chart the row drives is chosen here too, under the layouts, once
+   * there is more than one chart to choose between. It used to be a "Chart 1"
+   * button of its own at the head of the row, which on a single chart was a
+   * label for the only chart there is. Clicking a chart still selects it, and
+   * the selected chart's frame carries the accent, so the row needs no word
+   * to say which one it is driving.
+   */
   const layoutPicker = (
     <DropdownMenu>
       <Tip
@@ -1184,17 +1514,17 @@ function TradingWorkspace({ account }: { account: string | null }) {
         }}
       >
         <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-8 w-8 shrink-0"
+          <button
+            type="button"
+            className={cn(TB_BTN, TB_ICON)}
+            data-workspace-control
             aria-label={`Chart layout: ${activeLayoutLabel}`}
           >
-            <LayoutGrid className="h-4 w-4" />
-          </Button>
+            <LayoutGrid className="h-4 w-4" strokeWidth={lineStroke24(16)} />
+          </button>
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent align="start" className="w-56">
+      <DropdownMenuContent align="start" className="w-56" data-workspace-control>
         <div className="grid grid-cols-4 gap-1 p-1">
           {LAYOUTS.map((l) => (
             <DropdownMenuItem
@@ -1213,6 +1543,33 @@ function TradingWorkspace({ account }: { account: string | null }) {
             </DropdownMenuItem>
           ))}
         </div>
+        {chartIds.length > 1 && (
+          <>
+            <DropdownMenuSeparator />
+            <div className="px-2 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+              Selected chart
+            </div>
+            {chartIds.map((id, index) => (
+              <DropdownMenuItem
+                key={id}
+                onSelect={() => focusPane(terminalsRef.current[id] ?? null, id)}
+                className={cn('text-[13px]', id === focusedPane && 'bg-primary/10 text-primary')}
+              >
+                Chart {index + 1}
+                {paneSymbols[id] ? `: ${paneSymbols[id]}` : ''}
+              </DropdownMenuItem>
+            ))}
+          </>
+        )}
+        {/* Only once a device reads charts: without one there is nothing to send. */}
+        {chartSync.devicesReading && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-[13px]" onSelect={() => void chartSync.mirror()}>
+              Send this browser's charts to your devices
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -1244,15 +1601,14 @@ function TradingWorkspace({ account }: { account: string | null }) {
         {/* Wrapped, so the label still shows while the button is disabled. */}
         <span className="inline-flex shrink-0">
           <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="icon"
+            <button
+              type="button"
               disabled={paneCount < 2}
-              className={cn('h-8 w-8 shrink-0', syncOn && paneCount > 1 && 'text-primary')}
+              className={cn(TB_BTN, TB_ICON, syncOn && paneCount > 1 && TB_ON)}
               aria-label="Chart sync"
             >
-              <LinkIcon className="h-4 w-4" />
-            </Button>
+              <LinkIcon className="h-4 w-4" strokeWidth={lineStroke24(16)} />
+            </button>
           </DropdownMenuTrigger>
         </span>
       </Tip>
@@ -1285,7 +1641,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
               onChange={(next) => {
                 if (key === 'symbol' || key === 'interval') stopWorkspaceReplay()
                 setSync((p) => ({ ...p, [key]: next }))
-                autosave.changed()
+                noteWorkspaceChanged()
               }}
               label={label}
               className="mt-0.5"
@@ -1318,10 +1674,10 @@ function TradingWorkspace({ account }: { account: string | null }) {
     >
       <label
         className={cn(
-          'flex h-8 shrink-0 cursor-pointer select-none items-center gap-2 rounded-md border px-2 text-xs font-medium transition-colors',
+          'flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-md px-2 text-xs font-medium transition-colors',
           armed
-            ? 'border-destructive/60 bg-destructive/10 text-destructive'
-            : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+            ? 'bg-destructive/15 text-destructive ring-1 ring-inset ring-destructive/40'
+            : 'text-foreground/80 hover:bg-accent hover:text-foreground'
         )}
       >
         <Switch
@@ -1347,67 +1703,37 @@ function TradingWorkspace({ account }: { account: string | null }) {
           say which way the switch is thrown, and a trader should not have to
           learn a second vocabulary to read a toggle. */}
         <span className="whitespace-nowrap">
-          {/* The name goes below lg, as Indicators and Replay drop their labels:
-            with it the single-pane toolbar at 1024px pushed the LED and the
-            camera into hidden horizontal scroll. */}
-          <span className="hidden lg:inline">One-Click </span>
-          {armed ? 'ON' : 'off'}
+          {/* The name stays at every width, because "off" alone does not say
+            what is off. The state word is the part that gives way: the switch
+            beside it already shows the state, and when it is on the whole
+            control is in the on-state red. The word comes back from 2xl, where
+            the row has room. The accessible name is the switch's own
+            aria-label, so it never depends on this text. */}
+          One-Click
+          <span className="hidden 2xl:inline"> {armed ? 'ON' : 'off'}</span>
         </span>
       </label>
     </Tip>
   )
 
-  const chartIds =
-    workspace.current?.geometry.panes.map((pane) => pane.id) ??
-    layout.cells.map((_, index) => `p${index}`)
-  const chartSelector = (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0"
-          data-workspace-control
-          aria-label={`Selected chart: ${chartIds.indexOf(focusedPane) + 1}`}
-        >
-          Chart {chartIds.indexOf(focusedPane) + 1}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" data-workspace-control>
-        {chartIds.map((id, index) => (
-          <DropdownMenuItem
-            key={id}
-            onSelect={() => focusPane(terminalsRef.current[id] ?? null, id)}
-            className={cn(id === focusedPane && 'bg-primary/10 text-primary')}
-          >
-            Chart {index + 1}
-            {paneSymbols[id] ? `: ${paneSymbols[id]}` : ''}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
   const workspaceControls = (
     <>
-      {/* These four are the workspace, not this chart: the grid, what syncs
-          across it, the saved layouts and whether a click sends an order. The
-          rule they broke was having no rule -- two of them were text at one
-          height beside bordered controls at another, so they read as labels
-          somebody had left in the toolbar rather than things you press. */}
-      <div className="mx-0.5 h-5 w-px shrink-0 bg-border" aria-hidden="true" />
+      {/* These are the workspace, not this chart: the grid and what syncs
+          across it, the saved layouts and studies, and whether a click
+          anywhere in it sends an order. Three groups, each behind a hairline. */}
+      <ToolbarDivider />
       {layoutPicker}
       {syncPicker}
+      <ToolbarDivider />
       {workspaceMenu}
       <IndicatorTemplates key={account} {...workspaceCatalog} target={panelTarget} />
+      <ToolbarDivider />
       {armedControl}
     </>
   )
 
   return (
     <ChartOrderBridgeContext.Provider value={orderBridge}>
-      {/* Full-bleed page: the nav must match the chart width, not
-          Layout's centred container. See NavbarProps.fluid. */}
-      <Navbar fluid />
       <div className="flex flex-1 flex-col overflow-hidden">
         {/* Rail + grid */}
         <div aria-live="polite">
@@ -1435,10 +1761,35 @@ function TradingWorkspace({ account }: { account: string | null }) {
             </p>
           )}
         </div>
-        <div ref={setToolbarHost} className="min-w-0 shrink-0" data-workspace-toolbar />
+        {/* The terminal's one header. The app's navbar is not on this page:
+            the chart takes the viewport, and the way back to the dashboard
+            and the account controls the navbar carries (broker, Live or
+            Analyze, light or dark, the profile menu) sit at the two ends of
+            this row instead. They stay put while the chart controls between
+            them scroll on a narrow screen. */}
+        <div className="oa-terminal-band flex h-10 shrink-0 items-center border-b">
+          <Tip tip={{ title: 'Dashboard', sub: 'Leave the terminal for the dashboard' }}>
+            <Link to="/dashboard" aria-label="Dashboard" className={cn(TB_BTN, 'ml-1 gap-1')}>
+              <ChromeIcon id="chevron-left" size={14} className="opacity-70" />
+              <span className="hidden md:inline">Dashboard</span>
+            </Link>
+          </Tip>
+          <ToolbarDivider />
+          <div
+            ref={setToolbarHost}
+            className="h-full min-w-0 flex-1 [&>[role=toolbar]]:h-full"
+            data-workspace-toolbar
+          />
+          <ToolbarDivider />
+          <div className="flex shrink-0 items-center gap-0.5 pr-2">
+            <AccountControls variant="toolbar" />
+          </div>
+        </div>
         <main className="flex min-h-0 flex-1" inert={workspace.pending ? true : undefined}>
-          {showRail && apiKey && wsUrl && (
+          {apiKey && wsUrl && (
             <DrawingRail
+              folded={!showRail}
+              onFold={() => setShowRail(false)}
               stats={railStats}
               latched={latched}
               onPick={pickTool}
@@ -1476,6 +1827,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
               <div className="relative h-full">
                 {/* The grid stops above the bottom bar's strip, kept clear from
                     the first render so nothing moves when the bar arrives. */}
+                {!showRail && (
+                  <DrawingRailTab onUnfold={() => setShowRail(true)} bottom={RAIL_TAB_BOTTOM} />
+                )}
                 <div className="absolute inset-x-0 top-0" style={{ bottom: BOTTOM_BAR_PX }}>
                   {!workspace.current && (
                     <div
@@ -1489,12 +1843,12 @@ function TradingWorkspace({ account }: { account: string | null }) {
                     >
                       {layout.cells.map((cell, i) => (
                         <ChartPane
+                          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a pane's id is its cell position by design (p0, p1, ...); the key is that same id, which the workspace stores and replay addresses
                           key={`p${i}`}
                           paneId={`p${i}`}
                           paneLabel={`Chart ${i + 1}`}
                           toolbarHost={toolbarHost}
                           focused={focusedPane === `p${i}`}
-                          chartSelector={chartSelector}
                           apiKey={apiKey}
                           wsUrl={wsUrl}
                           style={{ gridArea: cell }}
@@ -1503,6 +1857,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
                           sharedStay={stay}
                           sharedLatch={latched}
                           onWorkspaceChange={autosave.changed}
+                          onSetupChange={noteSetupChange}
                           onReplayStart={startWorkspaceReplay}
                           workspaceReplay={replaySnapshot}
                           onBeforeSourceChange={stopWorkspaceReplay}
@@ -1553,7 +1908,6 @@ function TradingWorkspace({ account }: { account: string | null }) {
                       active={workspace.current === owner}
                       toolbarHost={toolbarHost}
                       focusedPaneId={focusedPane}
-                      chartSelector={chartSelector}
                       apiKey={apiKey}
                       wsUrl={wsUrl}
                       sharedTool={tool}
@@ -1563,6 +1917,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
                       railVisible={showRail}
                       onToggleRail={() => setShowRail((value) => !value)}
                       onWorkspaceChange={autosave.changed}
+                      onSetupChange={noteSetupChange}
                       onReplayStart={startWorkspaceReplay}
                       workspaceReplay={replaySnapshot}
                       onBeforeSourceChange={stopWorkspaceReplay}
@@ -1656,6 +2011,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
                 getChartContext={readChartContext}
                 onChartCommand={applyChartCommands}
                 onCaptureChart={captureChart}
+                onMarkBacktest={markBacktest}
+                openConversation={panelChat}
+                onOpened={panelChatOpened}
               />
             </Suspense>
           )}
@@ -1707,24 +2065,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
               chartRevision={chartRevision}
               // The same pane helper every panel uses: the focused one, else any
               // that is up. A run marks the chart it was a run of.
-              onMarkChart={(markers, owner) => {
-                // The marks live on one chart. Clearing (an empty list) goes to
-                // that chart, wherever focus has moved since; a new run on
-                // another chart takes the old marks down first, so none are
-                // left behind with nothing pointing at them.
-                const marked = backtestMarked.current
-                const target = markers.length > 0 ? panelTarget() : (marked ?? panelTarget())
-                if (marked && marked !== target) marked.setBacktestMarkers([])
-                const ok =
-                  target?.setBacktestMarkers(
-                    markers as never,
-                    owner
-                      ? { indicatorId: idForScript(owner.file), onCleared: owner.onCleared }
-                      : null
-                  ) ?? false
-                backtestMarked.current = ok && markers.length > 0 ? target : null
-                return ok
-              }}
+              onMarkChart={markBacktest}
               runFile={backtestFile}
               onRan={() => setBacktestFile(null)}
             />

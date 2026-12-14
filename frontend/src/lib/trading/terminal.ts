@@ -18,10 +18,10 @@ import type {
   IndicatorBarSource,
   IndicatorInputCondition,
   IndicatorState,
-  SeriesTransformSpec,
   LinkGroup,
   SeriesMarker,
   SeriesMarkers,
+  SeriesTransformSpec,
 } from 'openalgo-charts'
 import {
   AlertController,
@@ -30,6 +30,7 @@ import {
   type AlertSource,
   type AlertsDocument,
   type Bar,
+  type BarsRequest,
   BuySellButtons,
   CandleBuilder,
   ChartObjects,
@@ -95,6 +96,15 @@ import type { AlertFacts } from './alertMessage'
 import { fillAlertMessage } from './alertMessage'
 import { askToNotify } from './alertNotify'
 import { mergeAlertRuntime } from './alertRuntime'
+import { csvOptions, type DataExportOptions } from './chartDataExport'
+import { chartMotionOptions } from './chartMotion'
+import { CHART_READY, type ChartStateView, chartLoadFailed, chartNoData } from './chartState'
+import {
+  type ComparisonScale,
+  comparisonScaleOf,
+  isComparisonScale,
+  storedComparisonMode,
+} from './comparisonScale'
 import { ExpressionFeed, isChartExpression, resolveLeg } from './expressionFeed'
 import {
   type IndicatorTemplateMode,
@@ -102,34 +112,33 @@ import {
   readStoredIndicators,
   type StoredIndicatorRecord,
 } from './indicatorTemplates'
-import { chartMotionOptions } from './chartMotion'
-import { CHART_READY, type ChartStateView, chartLoadFailed, chartNoData } from './chartState'
 import { openInterestCapability } from './openInterest'
 import {
   isPriceAxisSetting,
   PRICE_AXIS_DEFAULTS,
-  PriceAxisController,
   type PriceAxisCommand,
-  pinOnceMeasured,
+  PriceAxisController,
   type PriceAxisMenu,
+  pinOnceMeasured,
   priceAxisPatch,
   priceAxisSettingsView,
   priceAxisShortcuts,
 } from './priceAxis'
 import { parseRangeChoice, type RangeChoice, serializeRangeChoice } from './rangeChoice'
 import { replayTiming } from './replayTiming'
-import { applySessionHours } from './sessionHours'
-import { csvOptions, type DataExportOptions } from './chartDataExport'
-import { TerminalComparisons } from './terminalComparisons'
 import {
-  type ComparisonScale,
-  comparisonScaleOf,
-  isComparisonScale,
-  storedComparisonMode,
-} from './comparisonScale'
+  applySessionHours,
+  prepareSessionHours,
+  sessionCalendar,
+  sessionCalendarRevision,
+} from './sessionHours'
+import { TerminalComparisons } from './terminalComparisons'
+import { createTradingTimeframes } from './timeframeFeed'
+import { chartTimeframePreferences } from './timeframePreferences'
 import type { PreparedReplayMember } from './workspaceReplay'
 import {
   createWorkspacePanePreferences,
+  paneFromPreferences,
   parseTerminalWorkspacePane,
   validateWorkspacePaneSupport,
 } from './workspaceState'
@@ -148,6 +157,28 @@ type DrawingControllerInstance = InstanceType<typeof DrawingController>
 
 /** The document a pane holds when it has nothing drawn. A fresh one each time, never shared. */
 const emptyDrawings = (): DrawingsDocument => ({ version: 2, drawings: [] })
+
+/** A chart state without the drawing tier's slot, which the engine round-trips untouched. */
+function withoutDrawings<T extends { drawings?: unknown }>(state: T): Omit<T, 'drawings'> {
+  const { drawings: _drawings, ...rest } = state
+  return rest
+}
+
+/**
+ * Every key a preference store holds: a detached map says so itself, browser
+ * storage is walked by index. A store that can do neither lists nothing.
+ */
+function storageKeys(storage: Pick<Storage, 'getItem' | 'setItem'>): string[] {
+  const listed = storage as Partial<Pick<Storage, 'length' | 'key'>> & { keys?: () => string[] }
+  if (typeof listed.keys === 'function') return listed.keys()
+  if (typeof listed.key !== 'function' || typeof listed.length !== 'number') return []
+  const keys: string[] = []
+  for (let index = 0; index < listed.length; index++) {
+    const key = listed.key(index)
+    if (key !== null) keys.push(key)
+  }
+  return keys
+}
 
 /**
  * Whether a stored value is already the 2.0 document. A 1.9.x save is a bare
@@ -213,15 +244,8 @@ import {
   describeDrawings,
   isAgentDrawingId,
 } from './chartContract'
-import { CurrentDrawingSource, profileObjectProvider } from './chartObjectsAdapter'
-import {
-  applyChartDialogMetrics,
-  buildChartTheme,
-  mutedTradeColors,
-  resolveCssColor,
-  volumeColor,
-} from './chartTheme'
 import { type HistoryDirection, TerminalHistory } from './chartHistory'
+import { CurrentDrawingSource, profileObjectProvider } from './chartObjectsAdapter'
 import {
   foldedStudyIds,
   panesToFold,
@@ -229,6 +253,14 @@ import {
   type StudyMenu,
   studyMenuAt,
 } from './chartPaneActions'
+import {
+  applyChartDialogMetrics,
+  buildChartTheme,
+  mutedTradeColors,
+  quietVolumeStyle,
+  resolveCssColor,
+  volumeColor,
+} from './chartTheme'
 import { CHART_TYPES, volumeUnderElements } from './chartTypes'
 import { COMPARISON_PALETTE } from './comparisonColors'
 import {
@@ -407,12 +439,50 @@ export interface ConfirmedOrder {
   trigger_price?: number
 }
 
+/**
+ * What a change notice says changed, so a reader can tell a drawing edit from
+ * a setting and both from a history load.
+ *
+ * - `stored`: a preference value changed; `key` is the name after the pane's
+ *   namespace (`draw:NSE:INFY`, `indicators`, `alerts`...). `product` never
+ *   reports.
+ * - `layout`: a study pane moved or folded, or an undo or redo.
+ * - `loaded`: a history load finished. `keys` lists the values written while
+ *   the history was still pending (a new instrument writes `symbol` then, and
+ *   its drawings are handed over then), which report nothing on their own. A
+ *   load the pane starts by itself (its remembered instrument at boot, or the
+ *   default when that is gone) lists none of its own writes: they are not a
+ *   change the trader made. A value the trader set meanwhile is still listed.
+ */
+export type SetupChange =
+  | { kind: 'stored'; key: string }
+  | { kind: 'layout' }
+  | { kind: 'loaded'; keys?: string[] }
+
+/** How a load was asked for. */
+export interface LoadOptions {
+  /** A failure shows nothing: the caller falls back. */
+  silent?: boolean
+  /** The instrument and its history must resolve exactly (a workspace opening). */
+  strict?: boolean
+  /**
+   * The pane started it by itself, not for a trader's choice: the values the
+   * load writes are never reported as a change.
+   */
+  background?: boolean
+}
+
 export interface TerminalCallbacks {
   onComparisonsChange?(state: TerminalComparisonState): void
-  /** Chart configuration changed; live price updates do not fire this callback. */
-  onWorkspaceChange?(): void
+  /**
+   * Chart configuration changed; live price updates do not fire this callback.
+   * The argument says what changed.
+   */
+  onWorkspaceChange?(change?: SetupChange): void
   onReady(info: { intervalGroups: IntervalGroup[]; interval: string; chartType: string }): void
   onIntervalChange?(interval: string): void
+  /** The chart type changed from inside the terminal, such as an undo or redo. */
+  onChartTypeChange?(chartType: string): void
   onContextMenu?(menu: TerminalContextMenu): void
   onToast(msg: string, kind: ToastKind): void
   onWsState(state: string): void
@@ -1045,6 +1115,10 @@ export class TradingTerminal {
   })
   private historyPending = false
   private historyFailed = false
+  /** Values a load wrote while its history was pending, reported when it finishes. */
+  private readonly heldSetupKeys = new Set<string>()
+  /** Above zero while a load the pane started by itself writes: nothing it writes is reported. */
+  private unreportedWrites = 0
   private readonly apiKey: string
   private readonly wsUrl: string
   private readonly container: HTMLElement
@@ -1181,6 +1255,7 @@ export class TradingTerminal {
    * must never be confidently wrong about a price.
    */
   private cachedBars: ReturnType<typeof withBarCache> | null = null
+  private timeframes: ReturnType<typeof createTradingTimeframes> | null = null
   /** One owner for warm history, authoritative repair, paging and live merges. */
   private data: DataLoadingController | null = null
   private offData: (() => void) | null = null
@@ -1346,9 +1421,9 @@ export class TradingTerminal {
    */
   private alertFacts(event: { time?: number; index?: number; price?: number }): AlertFacts {
     const bars = this.shownBars
-    // On a transformed chart an element's own volume is not traded volume (a
-    // Kagi line keeps its thickness there), so read what the volume bars show.
-    const at = this.withDrawnVolume(
+    // On a Kagi chart an element's own volume is its line thickness, not traded
+    // volume, so every transformed chart reads the volume summed under the element.
+    const at = this.withVolumeUnder(
       (typeof event.index === 'number' && event.index >= 0 && event.index < bars.length
         ? bars[event.index]
         : [...bars].reverse().find((bar: Bar) => bar.time === event.time)) ?? null
@@ -1609,16 +1684,39 @@ export class TradingTerminal {
       )
     }
     if (
-      changed &&
-      !this.destroyed &&
-      !this.preparingWorkspace &&
-      !this.replay &&
-      !this.replayPicking &&
-      !this.replayLoading &&
-      !this.workspaceReplayLocked &&
-      !this.dataUnavailable()
+      !changed ||
+      this.destroyed ||
+      this.unreportedWrites > 0 ||
+      this.preparingWorkspace ||
+      this.replay ||
+      this.replayPicking ||
+      this.replayLoading ||
+      this.workspaceReplayLocked
     )
-      this.cb.onWorkspaceChange?.()
+      return
+    if (this.dataUnavailable()) {
+      // A load in flight writes the instrument (and hands its drawings over)
+      // before its history arrives. Nothing is announced while it is pending,
+      // as before; the load's own notice says which values it wrote.
+      if (this.historyPending) this.heldSetupKeys.add(key)
+      return
+    }
+    this.cb.onWorkspaceChange?.({ kind: 'stored', key })
+  }
+  /**
+   * Run `write`, a load's own synchronous write, so that what it stores is not
+   * reported when the load was not the trader's (`background`). Only the
+   * load's own code runs inside, so a value the trader sets while that load
+   * waits for its history is still held and reported.
+   */
+  private unreported<T>(opts: LoadOptions, write: () => T): T {
+    if (!opts.background) return write()
+    this.unreportedWrites++
+    try {
+      return write()
+    } finally {
+      this.unreportedWrites--
+    }
   }
   private reportPreferenceFailure(message: string): void {
     if (this.preferenceFailure) return
@@ -1648,6 +1746,7 @@ export class TradingTerminal {
     path: string,
     body: Record<string, unknown> = {}
   ): Promise<T> {
+    // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- a failed status throws on the next line (!res.ok || j.status === 'error'); the body is read first only for the server's message
     const res = await fetch(`/api/v1/${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1732,9 +1831,10 @@ export class TradingTerminal {
   /**
    * A drawn element with the volume the volume bars show under it.
    *
-   * On a transformed chart an element's own `volume` is not traded volume: a
-   * Kagi line keeps its thickness there (1 or 0) and a brick carries none. The
-   * readout reads the volume summed under the element instead, as it is drawn.
+   * On a Kagi chart an element's own `volume` is not traded volume: the line
+   * keeps its thickness there (1 or 0). Other elements carry their traded volume
+   * since openalgo-charts 2.6.8, but the readout reads the volume summed under
+   * the element on every transformed chart, so it always matches the bars drawn.
    */
   private withDrawnVolume(bar: Bar | null): Bar | null {
     if (!bar || !this.transformed()) return bar
@@ -1748,6 +1848,22 @@ export class TradingTerminal {
       else hi = mid - 1
     }
     return { ...bar, volume: undefined }
+  }
+
+  /**
+   * A fired element with the traded volume under it, summed from the raw bars.
+   *
+   * openalgo-charts 2.7.5 raises `alert:triggered` inside the series update,
+   * before the volume bars are written for that update, so on a live update
+   * they still hold the previous total. This is the sum `setTransformedVolume`
+   * then draws.
+   */
+  private withVolumeUnder(bar: Bar | null): Bar | null {
+    if (!bar || !this.chart || !this.transformed()) return bar
+    const under = volumeUnderElements(this.chart.primaryBars(), this.rawBars).find(
+      (point) => point.time === bar.time
+    )
+    return { ...bar, volume: under?.close }
   }
 
   /** Volume on the elements drawn: each element sums the raw bars it was formed from. */
@@ -1896,11 +2012,12 @@ export class TradingTerminal {
 
   private volumeCandleStyle(): SeriesStyle {
     const theme = this.chart?.theme()
-    return {
+    const style: SeriesStyle = {
       upColor: theme?.upColor,
       downColor: theme?.downColor,
       ...this.chart?.primarySeriesInfo()?.style,
     }
+    return theme ? quietVolumeStyle(style, theme.background) : style
   }
 
   private volumeAvailable(): boolean {
@@ -2499,6 +2616,13 @@ export class TradingTerminal {
       // pane under the pointer instead, and a second press puts the stack back.
       // Reset stays on the toolbar button, the right-click menu and Home.
       doubleClick: 'maximize',
+      // The wheel zooms about the latest bar, which stays at the right edge while
+      // history compresses or opens out beside it; Ctrl or Cmd with the wheel
+      // zooms about the pointer. The engine's default holds the bar under the
+      // pointer instead, so a zoom out with the pointer in the middle or over the
+      // empty space past the last bar pushed the bars left and the gap beside
+      // the latest one kept widening.
+      zoomAnchor: 'right',
       shortcuts: {
         disabledCommands: ['screenshot', 'toggleGridVert', 'toggleGridHorz'],
         customShortcuts: [
@@ -2793,21 +2917,23 @@ export class TradingTerminal {
     // broker session, the same bar cache, and the same rule about never
     // serving a forming bar from it. Nothing about the key reaches a chart
     // setting, so a saved layout carries the study's symbol and no credential.
-    this.chart.setBarsProvider(async (request) => {
-      const feed = this.cachedBars ?? this.rest
-      if (!feed) return []
-      const bars = await feed.getBars({
-        symbol: request.symbol,
-        // An indicator naming only a symbol means "on this chart's exchange",
-        // which is the common case for a benchmark on the same venue.
-        exchange: request.exchange ?? this.sym?.exchange ?? '',
-        interval: request.interval,
-        from: request.from,
-        to: request.to,
-        signal: request.signal,
+    if (this.timeframes) this.chart.setBarsProvider(this.timeframes.provider)
+    else
+      this.chart.setBarsProvider(async (request) => {
+        const feed = this.timeframes?.feed ?? this.cachedBars ?? this.rest
+        if (!feed) return []
+        const bars = await feed.getBars({
+          symbol: request.symbol,
+          // An indicator naming only a symbol means "on this chart's exchange",
+          // which is the common case for a benchmark on the same venue.
+          exchange: request.exchange ?? this.sym?.exchange ?? '',
+          interval: request.interval,
+          from: request.from,
+          to: request.to,
+          signal: request.signal,
+        })
+        return bars
       })
-      return bars
-    })
   }
 
   /** Safe link metadata for the active chart branding, if it supplies a destination. */
@@ -4045,7 +4171,7 @@ export class TradingTerminal {
       this.storeFoldedPanes()
       if (this.draw) this.afterDrawChange()
       else this.cb.onDrawChange?.(this.drawStats())
-      this.cb.onWorkspaceChange?.()
+      this.cb.onWorkspaceChange?.({ kind: 'layout' })
     }
     return moved
   }
@@ -4102,7 +4228,7 @@ export class TradingTerminal {
     const chart = this.chart
     if (!chart || this.destroyed) return false
     const moved = chart.movePane(paneIndex, direction)
-    if (moved) this.cb.onWorkspaceChange?.()
+    if (moved) this.cb.onWorkspaceChange?.({ kind: 'layout' })
     return moved
   }
 
@@ -4111,7 +4237,7 @@ export class TradingTerminal {
     const chart = this.chart
     if (!chart || this.destroyed || paneIndex === chart.primaryPaneIndex()) return false
     const changed = chart.setPaneCollapsed(paneIndex, collapsed)
-    if (changed) this.cb.onWorkspaceChange?.()
+    if (changed) this.cb.onWorkspaceChange?.({ kind: 'layout' })
     return changed
   }
 
@@ -4549,12 +4675,17 @@ export class TradingTerminal {
       this.applyingIndicators = true
       try {
         if (this.activeIndicators.every((record) => record.paneIndex !== undefined)) {
-          chart.restoreState({
+          const report = chart.restoreState({
             version: 1,
             indicators: this.activeIndicators as IndicatorState[],
             drawings: this.draw?.toJSON() ?? this.drawJson,
             alerts: this.alertJson,
           })
+          // A study that cannot be rebuilt is refused, not thrown, and the
+          // chart is left without it. Failing here keeps the tracked studies:
+          // the sync below would otherwise save the bare chart over them.
+          if (!report.applied)
+            throw new Error(report.reason ?? 'The saved studies could not be applied')
         } else {
           // Legacy duplicate healing happens during migration. Modern templates
           // may intentionally contain identical studies, including a shared pane.
@@ -4636,8 +4767,18 @@ export class TradingTerminal {
     chartRuns: boolean
   ): IndicatorField {
     if (field.type !== 'interval' || field.options !== undefined) return field
+    const choices = [
+      ...new Set([
+        ...this.availableIntervals,
+        ...chartTimeframePreferences().custom(),
+        'W',
+        'M',
+        'Q',
+        'Y',
+      ]),
+    ]
     const offered = chartRuns
-      ? this.availableIntervals.filter((code) => isKnownInterval(code))
+      ? choices.filter((code) => this.supportsInterval(code) && isKnownInterval(code))
       : this.availableIntervals
     // The empty entry is "the chart's own interval", which is how a study says
     // it is not folding at all.
@@ -5012,7 +5153,73 @@ export class TradingTerminal {
     cleared?.()
   }
 
-  captureWorkspacePane(id: string): WorkspacePane {
+  /**
+   * The drawings this pane stores, one entry per instrument (`EX:SYM`, the
+   * library's instrument key, without the `draw:` prefix), read from its own
+   * preference store: `localStorage` for a preset pane, the detached map for a
+   * named workspace's. Unlike a capture this needs no chart, so a pane that is
+   * loading or replaying still lists every instrument it holds. The unscoped
+   * pre-instrument entry and its marker are not entries. Storage that refuses
+   * to be read lists nothing and says nothing: the terminal has already said
+   * once that its preferences are unavailable.
+   */
+  storedDrawingEntries(): Array<{ instrument: string; text: string }> {
+    const prefix = `${this.sk}-draw:`
+    const entries: Array<{ instrument: string; text: string }> = []
+    try {
+      const storage = this.preferences === undefined ? globalThis.localStorage : this.preferences
+      if (!storage) return entries
+      for (const key of storageKeys(storage)) {
+        if (!key.startsWith(prefix) || key.length === prefix.length) continue
+        const text = storage.getItem(key)
+        if (text !== null) entries.push({ instrument: key.slice(prefix.length), text })
+      }
+    } catch {
+      return []
+    }
+    return entries.sort((a, b) =>
+      a.instrument < b.instrument ? -1 : a.instrument > b.instrument ? 1 : 0
+    )
+  }
+
+  /**
+   * One instrument's stored drawings (`instrument` is the library's key, as
+   * `storedDrawingEntries` lists it), read from the pane's own preference
+   * store without listing the rest. Null when there is no entry, or the store
+   * cannot be read.
+   */
+  storedDrawingEntry(instrument: string): string | null {
+    if (!instrument) return null
+    try {
+      const storage = this.preferences === undefined ? globalThis.localStorage : this.preferences
+      return storage ? storage.getItem(`${this.sk}-draw:${instrument}`) : null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * This pane as its preference store describes it, for a reader that cannot
+   * capture the chart (see `paneFromPreferences`). Null when nothing names an
+   * instrument yet, or the store cannot be read.
+   */
+  storedWorkspacePane(id: string): WorkspacePane | null {
+    try {
+      const storage = this.preferences === undefined ? globalThis.localStorage : this.preferences
+      if (!storage) return null
+      return paneFromPreferences((key) => storage.getItem(key), this.sk, id)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * The pane as a workspace saves it: the engine's state with the drawings on
+   * screen. `drawings: false` leaves the drawings out without serialising
+   * them, for a reader that takes them from storage instead.
+   */
+  captureWorkspacePane(id: string, options: { drawings?: boolean } = {}): WorkspacePane {
+    const withDrawings = options.drawings !== false
     const chart = this.chart
     const symbol = this.sym
     if (this.destroyed || !chart || !symbol) throw new Error('Chart is not available')
@@ -5048,10 +5255,12 @@ export class TradingTerminal {
           exchange: symbol.exchange,
           interval: this.interval,
           chartType: this.ctype,
-          chart: {
-            ...(this.comparisons?.captureBaseState() ?? chart.getState()),
-            drawings: this.draw?.toJSON() ?? this.drawJson,
-          },
+          chart: withDrawings
+            ? {
+                ...(this.comparisons?.captureBaseState() ?? chart.getState()),
+                drawings: this.draw?.toJSON() ?? this.drawJson,
+              }
+            : withoutDrawings(this.comparisons?.captureBaseState() ?? chart.getState()),
           settings: this.chartSettingsSaved,
           volume: this.volumeOn,
           magnet:
@@ -5171,12 +5380,20 @@ export class TradingTerminal {
 
   private installComparisons(): void {
     const chart = this.chart
-    const feed = this.cachedBars ?? this.rest
+    const feed = this.timeframes?.feed ?? this.cachedBars ?? this.rest
     if (!chart || !feed || this.destroyed) return
     let setup = Promise.resolve()
     if (!this.comparisons) {
       const comparisons = new TerminalComparisons({
         feed,
+        ...(this.timeframes
+          ? {
+              bucketStart: (request: BarsRequest, time: number) =>
+                sessionCalendar({ ...request, from: time, to: time + 1 })
+                  ? this.timeframes!.bucketStart(request, time)
+                  : null,
+            }
+          : {}),
         ws: { url: this.wsUrl, apiKey: this.apiKey },
         now: () => this.gridNow(),
         onChange: () => {
@@ -6442,7 +6659,12 @@ export class TradingTerminal {
     if (this.position && this.posLine) this.posLine.setLeftLabel(this.posLabel())
     if (this.tradeBtns && !this.depthActive) this.tradeBtns.setMark(e.ltp)
     if (this.builder) {
-      const u = this.builder.onTick({ time: e.timeSec || nowSec(), price: e.ltp, ltq: e.ltq })
+      let u
+      try {
+        u = this.builder.onTick({ time: e.timeSec || nowSec(), price: e.ltp, ltq: e.ltq })
+      } catch {
+        return
+      } // A late after-hours quote must not open a new session candle.
       if (u) {
         this.liveBucket = u.bar.time
         // Key the upsert on time rather than the builder's isNew flag, so a
@@ -6488,7 +6710,29 @@ export class TradingTerminal {
     // 09:15 for hourly candles instead of snapping them to the Unix epoch.
     const sessionAnchorSec = this.rawBars[this.rawBars.length - 1]?.time ?? 0
     this.builder = sec
-      ? new CandleBuilder({ intervalSec: sec, volumeMode: 'ltq-sum', sessionAnchorSec })
+      ? new CandleBuilder({
+          intervalSec: sec,
+          volumeMode: 'ltq-sum',
+          sessionAnchorSec,
+          ...(this.timeframes &&
+          sessionCalendar({
+            symbol: '',
+            exchange: this.sym?.exchange || this.exprLegExchange,
+            interval: this.interval,
+          })
+            ? {
+                bucketStart: (time) =>
+                  this.timeframes!.bucketStart(
+                    {
+                      symbol: this.sym?.symbol ?? '',
+                      exchange: this.sym?.exchange || this.exprLegExchange,
+                      interval: this.interval,
+                    },
+                    time
+                  ),
+              }
+            : {}),
+        })
       : null
     // History normally ends *inside* the bar currently forming. An unseeded
     // builder has no current bar, so its first tick opens a second one for that
@@ -6558,7 +6802,29 @@ export class TradingTerminal {
     // bucket short, the first tick opens a provisional bar and the repair after
     // the bar closes brings the open it missed.
     this.builder = sec
-      ? new CandleBuilder({ intervalSec: sec, volumeMode: 'ltq-sum', sessionAnchorSec })
+      ? new CandleBuilder({
+          intervalSec: sec,
+          volumeMode: 'ltq-sum',
+          sessionAnchorSec,
+          ...(this.timeframes &&
+          sessionCalendar({
+            symbol: '',
+            exchange: this.sym?.exchange || this.exprLegExchange,
+            interval: this.interval,
+          })
+            ? {
+                bucketStart: (time) =>
+                  this.timeframes!.bucketStart(
+                    {
+                      symbol: this.sym?.symbol ?? '',
+                      exchange: this.sym?.exchange || this.exprLegExchange,
+                      interval: this.interval,
+                    },
+                    time
+                  ),
+              }
+            : {}),
+        })
       : null
     if (this.builder && this.rawBars.length) {
       this.builder.seed(this.rawBars[this.rawBars.length - 1])
@@ -6759,7 +7025,7 @@ export class TradingTerminal {
   private async loadExpression(
     source: string,
     ticket: number,
-    opts: { silent?: boolean }
+    opts: LoadOptions
   ): Promise<boolean> {
     let expr: SymbolExpression
     try {
@@ -6781,7 +7047,7 @@ export class TradingTerminal {
       from: to - lookbackDays(this.interval) * 86400,
       to,
     }
-    const inner = this.cachedBars ?? this.rest
+    const inner = this.timeframes?.feed ?? this.cachedBars ?? this.rest
     if (!inner) return false
     const feed = this.exprFeed ?? new ExpressionFeed(inner, () => this.exprLegExchange)
     let bars: readonly Bar[]
@@ -6830,21 +7096,18 @@ export class TradingTerminal {
     this.liveBucket = null
     this.noMoreHistory = false // the feed pages every leg
     this.expr = expr
-    this.buildChart()
+    this.unreported(opts, () => this.buildChart())
     this.connectExpressionLive(expr)
     return true
   }
 
-  loadSymbol(pick: SearchRow, opts: { silent?: boolean; strict?: boolean } = {}): Promise<boolean> {
+  loadSymbol(pick: SearchRow, opts: LoadOptions = {}): Promise<boolean> {
     const run = this.runLoadSymbol(pick, opts)
     this.loading = run
     return run
   }
 
-  private async runLoadSymbol(
-    pick: SearchRow,
-    opts: { silent?: boolean; strict?: boolean }
-  ): Promise<boolean> {
+  private async runLoadSymbol(pick: SearchRow, opts: LoadOptions): Promise<boolean> {
     if (this.destroyed || !this.rest) return false
     const ticket = ++this.loadTicket
     this.lastPick = pick
@@ -6869,7 +7132,12 @@ export class TradingTerminal {
         this.showTradeButtons(loaded)
         // A silent load that fails says nothing: its caller falls back.
         this.cb.onChartState?.(loaded ? CHART_READY : (this.loadOutcome ?? CHART_READY))
-        if (loaded && !this.preparingWorkspace) this.cb.onWorkspaceChange?.()
+        if (loaded) {
+          const keys = [...this.heldSetupKeys]
+          this.heldSetupKeys.clear()
+          if (!this.preparingWorkspace)
+            this.cb.onWorkspaceChange?.(keys.length ? { kind: 'loaded', keys } : { kind: 'loaded' })
+        }
       }
     }
   }
@@ -6880,10 +7148,10 @@ export class TradingTerminal {
 
   private async loadSymbolRequest(
     pick: SearchRow,
-    opts: { silent?: boolean; strict?: boolean },
+    opts: LoadOptions,
     ticket: number
   ): Promise<boolean> {
-    const feed = this.cachedBars ?? this.rest
+    const feed = this.timeframes?.feed ?? this.cachedBars ?? this.rest
     if (!feed) return false
     /**
      * Claim this load. Two awaits follow -- the symbol lookup and the bars --
@@ -6989,7 +7257,8 @@ export class TradingTerminal {
       product: this.product,
     }
     this.qty = 1
-    this.lsSet('symbol', JSON.stringify({ symbol: this.sym.symbol, exchange: this.sym.exchange }))
+    const symbol = JSON.stringify({ symbol: this.sym.symbol, exchange: this.sym.exchange })
+    this.unreported(opts, () => this.lsSet('symbol', symbol))
     // Tell the group before the history fetch below, so a linked grid starts
     // loading together rather than one pane at a time. The group's own echo
     // guard stops this coming straight back at us.
@@ -7038,7 +7307,8 @@ export class TradingTerminal {
     })
     if (!this.chart || !this.price || !this.volume || this.chartDataKey !== key) {
       this.chartDataKey = key
-      this.buildChart()
+      // Building the chart hands the drawings over to the instrument.
+      this.unreported(opts, () => this.buildChart())
     } else {
       this.setPriceData()
       this.installComparisons()
@@ -7053,9 +7323,17 @@ export class TradingTerminal {
   }
 
   /* ── toolbar setters (called by the React page) ───────────────────────── */
+  /** Native choices work without a calendar; custom choices require compatible source metadata. */
+  supportsInterval(code: string, exchange = this.sym?.exchange ?? 'NSE'): boolean {
+    return (
+      this.timeframes?.supports(code, { symbol: this.sym?.symbol ?? '', exchange }) ??
+      this.availableIntervals.includes(code)
+    )
+  }
+
   setInterval(iv: string): string {
     if (iv === this.interval) return iv
-    if (!this.availableIntervals.includes(iv)) {
+    if (!this.supportsInterval(iv)) {
       this.toast(`The connected feed does not support ${iv}`, 'err')
       return this.interval
     }
@@ -7091,6 +7369,7 @@ export class TradingTerminal {
     this.stopReplay()
     this.ctype = v
     this.lsSet('ctype', v)
+    this.cb.onChartTypeChange?.(v)
     if (interval !== this.interval) {
       this.setInterval(interval)
       this.toast(`Using ${interval} bars for ${CHART_TYPES[v].label}`, '')
@@ -7713,7 +7992,26 @@ export class TradingTerminal {
     } catch (error) {
       if (this.initialWorkspacePane) this.destroy()
       throw error
+    } finally {
+      this.settleReady()
     }
+  }
+
+  private settleReady: () => void = () => {}
+  private readonly ready = new Promise<void>((resolve) => {
+    this.settleReady = resolve
+  })
+
+  /**
+   * Settles once `init` has finished, whether or not it succeeded.
+   *
+   * The pane is handed to the page before its data feed exists and before it
+   * has loaded its remembered instrument. A symbol loaded from outside before
+   * this settles is either refused for want of a feed or overtaken by that
+   * first load, so a caller that is not reacting to a click waits for it.
+   */
+  whenReady(): Promise<void> {
+    return this.ready
   }
 
   private async initialize(): Promise<void> {
@@ -7732,7 +8030,38 @@ export class TradingTerminal {
       },
     })
     this.cachedBars = withBarCache(this.rest, { ttlMs: 10 * 60_000 })
-    this.exprFeed = new ExpressionFeed(this.cachedBars, () => this.exprLegExchange)
+    this.trade = new OpenAlgoTradeFeed({ baseUrl: '', apiKey: this.apiKey, strategy: STRATEGY })
+
+    // broker-supported intervals → the timeframe dropdown
+    let groups: IntervalGroup[]
+    let capabilitiesKnown = true
+    try {
+      const j = await this.api<{ data?: IntervalData }>('intervals')
+      groups = intervalGroups(j.data || {})
+    } catch (error) {
+      if (this.initialWorkspacePane) throw error
+      capabilitiesKnown = false
+      groups = intervalGroups({ minutes: ['1m', '5m', '15m'], hours: ['1h'], days: ['D'] })
+    }
+    // The pane may have closed while intervals loaded. Do not reopen its resources.
+    if (this.destroyed) {
+      if (this.initialWorkspacePane) throw new Error('Workspace preparation was cancelled')
+      return
+    }
+    this.availableIntervals = groups.flatMap((group) => group.items)
+    const savedSymbol = this.initialWorkspacePane ?? savedInstrument(this.lsGet('symbol'))
+    const exchange = savedSymbol?.exchange ?? 'NSE'
+    await prepareSessionHours(this.apiKey, { symbol: '', exchange, interval: 'D' })
+    if (this.destroyed) return
+    this.timeframes = createTradingTimeframes(this.cachedBars, {
+      providerId: 'openalgo',
+      nativeIntervals: this.availableIntervals,
+      calendar: (request) => (capabilitiesKnown ? sessionCalendar(request) : null),
+      calendarRevision: sessionCalendarRevision,
+      prepare: (request) => prepareSessionHours(this.apiKey, request),
+      now: nowSec,
+    })
+    this.exprFeed = new ExpressionFeed(this.timeframes.feed, () => this.exprLegExchange)
     // Repair follows the stream: one small refresh a moment after each bar
     // closes, an immediate one when the stream skips a bucket, and each asks
     // history for the last few bars only. The 30-second poll stays, now as a
@@ -7753,23 +8082,7 @@ export class TradingTerminal {
     this.offData = this.data.subscribe((snapshot) => this.applyDataSnapshot(snapshot))
     document.addEventListener('visibilitychange', this.onVisibilityChange)
     this.onVisibilityChange()
-    this.trade = new OpenAlgoTradeFeed({ baseUrl: '', apiKey: this.apiKey, strategy: STRATEGY })
 
-    // broker-supported intervals → the timeframe dropdown
-    let groups: IntervalGroup[]
-    try {
-      const j = await this.api<{ data?: IntervalData }>('intervals')
-      groups = intervalGroups(j.data || {})
-    } catch (error) {
-      if (this.initialWorkspacePane) throw error
-      groups = intervalGroups({ minutes: ['1m', '5m', '15m'], hours: ['1h'], days: ['D'] })
-    }
-    // The pane may have closed while intervals loaded. Do not reopen its resources.
-    if (this.destroyed) {
-      if (this.initialWorkspacePane) throw new Error('Workspace preparation was cancelled')
-      return
-    }
-    this.availableIntervals = groups.flatMap((group) => group.items)
     if (this.initialWorkspacePane) {
       const pane = this.initialWorkspacePane
       // Only what this pane holds: the validation below reads the registry for
@@ -7779,7 +8092,10 @@ export class TradingTerminal {
       this.assertWorkspacePreparation()
       validateWorkspacePaneSupport(pane, {
         chartTypes: new Set(Object.keys(CHART_TYPES)),
-        intervals: new Set(this.availableIntervals),
+        intervals: new Set([
+          ...this.availableIntervals,
+          ...(this.supportsInterval(pane.interval, pane.exchange) ? [pane.interval] : []),
+        ]),
         indicators: new Set(registeredIndicators().map((study) => study.id)),
       })
       if (
@@ -7789,7 +8105,9 @@ export class TradingTerminal {
         throw new Error(`Unsupported workspace profile interval: ${pane.interval}`)
       this.interval = pane.interval
     } else {
-      this.interval = pickInterval(groups, this.lsGet('interval'))
+      const saved = this.lsGet('interval')
+      this.interval =
+        saved && this.supportsInterval(saved, exchange) ? saved : pickInterval(groups, saved)
     }
     if (!this.initialWorkspacePane && isProfileKind(this.ctype)) {
       const interval = this.compatibleProfileInterval(this.ctype)
@@ -7880,8 +8198,11 @@ export class TradingTerminal {
       this.followHistory()
       return
     }
+    await this.loadRememberedInstrument()
+  }
 
-    // restore the last symbol; fall back to BHEL/NSE if it's gone or has no data.
+  /** Restore the last symbol; fall back to BHEL/NSE if it's gone or has no data. */
+  private async loadRememberedInstrument(): Promise<void> {
     let loaded = false
     try {
       const saved = JSON.parse(this.lsGet('symbol') || 'null') as {
@@ -7891,7 +8212,7 @@ export class TradingTerminal {
       if (saved?.symbol) {
         const rows = await this.search(saved.symbol, saved.exchange)
         const row = rows.find((r) => r.symbol === saved.symbol && r.exchange === saved.exchange)
-        if (row) loaded = await this.loadSymbol(row, { silent: true })
+        if (row) loaded = await this.loadSymbol(row, { silent: true, background: true })
       }
     } catch {
       /* fall through to the default */
@@ -7900,7 +8221,7 @@ export class TradingTerminal {
       try {
         const rows = await this.search('BHEL', 'NSE')
         const bhel = rows.find((r) => r.symbol === 'BHEL' && r.exchange === 'NSE')
-        if (bhel) await this.loadSymbol(bhel)
+        if (bhel) await this.loadSymbol(bhel, { background: true })
       } catch {
         /* leave the chart empty; the user can search */
       }
@@ -7934,6 +8255,8 @@ export class TradingTerminal {
     this.offData = null
     this.data?.destroy()
     this.data = null
+    this.timeframes?.destroy()
+    this.timeframes = null
     this.detachAlerts()
     this.detachObjects()
     this.detachDrawing()

@@ -1,0 +1,22 @@
+{
+  "suites": [
+    {
+      "name": "trading",
+      "area": "agent",
+      "tier": "hermetic",
+      "entry": "evals.trading.suite:run_scripted",
+      "timeout_s": 600,
+      "cases": "cases.json",
+      "why": "The trading benchmark checks itself: every scripted question runs through the real chat route and scores right."
+    },
+    {
+      "name": "trading-live",
+      "area": "agent",
+      "tier": "live",
+      "entry": "evals.trading.suite:run_live",
+      "timeout_s": 3600,
+      "cases": "cases.json",
+      "why": "A real model answers a trader's questions correctly, within each case's call budget, on the fixed market."
+    }
+  ]
+}

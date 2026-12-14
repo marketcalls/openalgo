@@ -11,8 +11,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import type { ChartWorkspaceCatalogState } from '@/hooks/useChartWorkspaceCatalog'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { TradingTerminal } from '@/lib/trading/terminal'
 import { Tip } from './Tip'
+import { TB_BTN, TB_LABEL_WIDE } from './toolbarStyles'
 
 export type IndicatorTemplateTarget = Pick<
   TradingTerminal,
@@ -45,11 +47,16 @@ export function IndicatorTemplates({
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [message, setMessage] = useState('')
-  /** Deleting waits for a second, explicit press: a template is not in any undo history. */
-  const [confirmDelete, setConfirmDelete] = useState(false)
+  /**
+   * Deleting waits for a second, explicit press: a template is not in any undo
+   * history. The question belongs to the template it was asked about, so it is
+   * held as that template's id and lapses when another one is selected.
+   */
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const alive = useRef(true)
   const inFlight = useRef(false)
   const selected = catalog?.templates.find((item) => item.id === selectedId)
+  const confirmDelete = selected !== undefined && confirmDeleteId === selected.id
   const disabled = loading || pending || busy
 
   useEffect(() => {
@@ -61,10 +68,6 @@ export function IndicatorTemplates({
   useEffect(() => {
     setSavedName(selected?.name ?? '')
   }, [selected?.name])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the question belongs to the template it was asked about
-  useEffect(() => {
-    setConfirmDelete(false)
-  }, [selected?.id])
 
   async function perform(action: () => Promise<ActionResult>) {
     if (inFlight.current || disabled) return
@@ -108,14 +111,10 @@ export function IndicatorTemplates({
         }}
       >
         <DialogTrigger asChild>
-          <Button
-            data-workspace-control
-            variant="outline"
-            size="sm"
-            className="h-8 shrink-0 px-2.5 text-xs"
-          >
-            Templates
-          </Button>
+          <button type="button" data-workspace-control className={TB_BTN} aria-label="Templates">
+            <ChromeIcon id="template" />
+            <span className={TB_LABEL_WIDE}>Templates</span>
+          </button>
         </DialogTrigger>
       </Tip>
       <DialogContent
@@ -275,7 +274,7 @@ export function IndicatorTemplates({
                 <Button
                   variant="outline"
                   disabled={disabled || confirmDelete}
-                  onClick={() => setConfirmDelete(true)}
+                  onClick={() => setConfirmDeleteId(selected.id)}
                 >
                   Delete
                 </Button>
@@ -317,7 +316,7 @@ export function IndicatorTemplates({
                     them. This cannot be undone.
                   </p>
                   <div className="flex flex-wrap justify-end gap-2">
-                    <Button variant="outline" onClick={() => setConfirmDelete(false)}>
+                    <Button variant="outline" onClick={() => setConfirmDeleteId(null)}>
                       Keep template
                     </Button>
                     <Button
@@ -328,7 +327,7 @@ export function IndicatorTemplates({
                           await run((repository) =>
                             repository.remove('indicator-template', selected.id)
                           )
-                          setConfirmDelete(false)
+                          setConfirmDeleteId(null)
                           return { message: 'Template deleted', select: '' }
                         })
                       }

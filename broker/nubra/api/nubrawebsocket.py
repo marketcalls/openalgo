@@ -450,6 +450,26 @@ class NubraWebSocket:
                 existing["timestamp"] = obj.timestamp
         self.last_quotes[key] = existing
 
+    def _forget(self, kind: str, names, exchange=None, interval=None) -> None:
+        """Take names out of the subscriptions kept for a reconnect.
+
+        Each stored entry is one subscribe call (a whole batch), so removing a
+        single symbol by its own key matched nothing and the next reconnect
+        subscribed everything that had since been unsubscribed.
+        """
+        gone = {str(n) for n in names}
+        for entry in list(self.subscriptions_batch):
+            if entry[1] != kind or entry[2] != exchange:
+                continue
+            if kind == "ohlcv" and entry[3] != interval:
+                continue
+            kept = tuple(n for n in entry[0] if str(n) not in gone)
+            if len(kept) == len(entry[0]):
+                continue
+            self.subscriptions_batch.discard(entry)
+            if kept:
+                self.subscriptions_batch.add((kept, *entry[1:]))
+
     # ─── Public Methods ──────────────────────────────────────────────────
 
     def subscribe_ohlcv(self, symbols: List[str], interval: str, exchange: str = "NSE") -> bool:
@@ -467,8 +487,7 @@ class NubraWebSocket:
         if not self.is_connected:
             return False
             
-        key = (tuple(symbols), "ohlcv", exchange, interval)
-        self.subscriptions_batch.discard(key)
+        self._forget("ohlcv", symbols, exchange, interval)
         
         return self._send_unsubscribe_batch("ohlcv", index_symbol=symbols, exchange=exchange, interval=interval)
 
@@ -487,8 +506,7 @@ class NubraWebSocket:
         if not self.is_connected:
             return False
 
-        key = (tuple(symbols), "index", exchange)
-        self.subscriptions_batch.discard(key)
+        self._forget("index", symbols, exchange)
 
         # Clear _has_index flag so OHLCV channel resumes full updates
         for sym in symbols:
@@ -514,8 +532,7 @@ class NubraWebSocket:
         if not self.is_connected:
             return False
 
-        key = (tuple(str(r) for r in ref_ids), "orderbook", None)
-        self.subscriptions_batch.discard(key)
+        self._forget("orderbook", ref_ids)
 
         return self._send_unsubscribe_batch("orderbook", ref_ids=ref_ids)
 
