@@ -142,10 +142,6 @@ jobs:
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
-            test/test_nubra_history.py \
-            test/test_nubra_master_contract.py \
-            test/test_nubra_quotes_prev_close.py \
-            test/test_nubra_websocket_subscriptions.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
@@ -296,6 +292,12 @@ jobs:
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
+            -v --timeout=60
+      - name: Run the Nubra broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
+            test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
