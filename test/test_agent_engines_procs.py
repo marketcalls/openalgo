@@ -218,7 +218,7 @@ def test_a_kept_private_home_needs_a_private_home():
 def test_a_kept_private_home_is_in_the_operators_home_not_tmp(monkeypatch, tmp_path):
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
     source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
-    folder = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "opencodekept"
+    folder = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "home-opencodekept"
 
     env = child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
 
@@ -278,20 +278,32 @@ def test_on_windows_a_kept_private_home_stays_under_the_scratch_root(monkeypatch
     )
 
 
-def test_opencodes_private_home_is_where_it_was(monkeypatch, tmp_path):
+@POSIX_ONLY
+def test_opencodes_private_home_and_paths_are_kept_in_the_operators_home(monkeypatch, tmp_path):
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
-    source = {
-        "HOME": str(tmp_path / "home"),
-        "USERPROFILE": str(tmp_path / "home"),
-        "PATH": "/usr/bin",
-    }
-    spec = get_spec("opencode")
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    own = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "home-opencode"
+
+    env = child_env(
+        get_spec("opencode"), "turn", search_path="/usr/bin", tmp_dir=None, source=source
+    )
+
+    assert env["HOME"] == str(own / "home") and env["XDG_CONFIG_HOME"] == str(own / "config")
+    assert env["OPENCODE_DB"] == str(own / "opencode.db")
+    assert env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] == str(own / "managed")
+    assert stat.S_IMODE(os.lstat(own).st_mode) == 0o700
+    assert not (tmp_path / "base").exists()
+
+
+@WINDOWS_ONLY
+def test_on_windows_opencodes_private_home_stays_under_the_scratch_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"USERPROFILE": str(tmp_path / "home"), "PATH": "C:/Windows"}
     own = procs.scratch_root_path(source) / "home-opencode"
 
-    env = child_env(spec, "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+    env = child_env(get_spec("opencode"), "turn", search_path="", tmp_dir=None, source=source)
 
-    assert spec.private_home_kept is False
-    assert procs.private_home_path(spec, source) == own
+    assert procs.private_home_path(get_spec("opencode"), source) == own
     assert env["HOME"] == str(own / "home") and env["USERPROFILE"] == str(own / "home")
     assert env["XDG_CONFIG_HOME"] == str(own / "config")
     assert env["OPENCODE_DB"] == str(own / "opencode.db")

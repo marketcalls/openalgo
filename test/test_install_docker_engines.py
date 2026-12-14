@@ -107,3 +107,17 @@ def test_the_backup_never_copies_appusers_home() -> None:
     assert backup is not None
     assert "mount_for /app/db" in backup.group(1)
     assert HOME not in backup.group(1) and discovery.DOCKER_HOME_VOLUME not in backup.group(1)
+
+
+def test_opencode_installs_and_signs_in_inside_the_container() -> None:
+    spec = get_spec("opencode")
+    program = f"{HOME}/.opencode/bin/opencode"
+
+    assert install_command(spec, DOCKER) == (
+        "docker exec -it openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash'",
+        None,
+    )
+    assert sign_in_command(spec, program, DOCKER) == (
+        f"docker exec -it openalgo-web {program} auth login"
+    )
+    assert "~/.opencode/bin" in spec.folders_for("linux")

@@ -109,7 +109,7 @@ class TestStatus:
 
         status = opencode.parse_providers(out(listed))
 
-        assert status.signed_in is None
+        assert status.signed_in is None and status.detail is not None
         assert "https://ai.example.com" in status.detail
         assert "opencode auth logout" in status.detail
 
@@ -233,7 +233,7 @@ class TestOwnHome:
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
         home = tmp_path / "home"
         source = {"HOME": str(home), "USERPROFILE": str(home), "XDG_CONFIG_HOME": str(home / "c")}
-        own = procs.scratch_root_path(source) / "home-opencode"
+        own = procs.private_home_path(SPEC, source)
 
         for purpose in ("version", "status", "models", "turn"):
             env = self.env_of(SPEC, purpose, source)
@@ -250,7 +250,7 @@ class TestOwnHome:
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
         home = tmp_path / "home"
         source = {"HOME": str(home), "USERPROFILE": str(home)}
-        own = procs.scratch_root_path(source) / "home-opencode"
+        own = procs.private_home_path(SPEC, source)
 
         for purpose in ("version", "status", "models", "turn"):
             env = self.env_of(SPEC, purpose, source)
@@ -258,6 +258,21 @@ class TestOwnHome:
             assert env["OPENCODE_DB"] == str(own / "opencode.db")
             assert env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] == str(own / "managed")
         assert own.is_absolute()
+
+    def test_its_folder_outlives_tmp_off_windows_and_stays_put_on_windows(self, monkeypatch):
+        monkeypatch.setattr(procs, "IS_WINDOWS", False)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", None)
+        monkeypatch.setattr(procs, "_posix_uid", lambda: 1000)
+        assert procs.private_home_path(SPEC, {"HOME": "/home/appuser"}) == Path(
+            "/home/appuser/.local/state/openalgo/engines/home-opencode"
+        )
+
+        monkeypatch.setattr(procs, "IS_WINDOWS", True)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", None)
+        windows = {"LOCALAPPDATA": "C:/Users/a/AppData/Local", "USERPROFILE": "C:/Users/a"}
+        assert procs.private_home_path(SPEC, windows) == Path(
+            "C:/Users/a/AppData/Local/OpenAlgo/engines/home-opencode"
+        )
 
     def test_private_paths_need_a_private_home(self):
         with pytest.raises(ValueError, match="no private home"):

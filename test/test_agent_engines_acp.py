@@ -506,7 +506,7 @@ class TestBridge:
         assert {rule for name, rule in policy.items() if name != bridge_rule} == {"deny"}
         for name in ("*", "bash", "read", "edit", "webfetch", "external_directory", "task"):
             assert policy[name] == "deny", name
-        own = procs.scratch_root_path() / "home-opencode"
+        own = procs.private_home_path(get_spec(CLI))
         assert given["switches"] == {
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
@@ -715,7 +715,7 @@ class _ScriptedModel(http.server.BaseHTTPRequestHandler):
         else:
             delta, finish = {"role": "assistant", "content": "DONE"}, "stop"
         usage = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
-        chunks = [
+        chunks: list[dict[str, Any]] = [
             {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
             {"choices": [], "usage": usage},
@@ -766,11 +766,12 @@ def _scripted_provider(url: str) -> dict[str, Any]:
 def test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them(
     engines, mounted, monkeypatch, tmp_path
 ):
-    """Offline, through the real runner: a scripted model on loopback asks for
-    OpenCode's own tools and for a tool of an MCP server from the operator's
-    configuration, which allows everything, before the bridge's; then a later
-    turn resumes the session with a new bridge, which OpenCode must list before
-    it answers, and a session it does not have starts afresh."""
+    """Through the real runner, with no model provider reached: a scripted
+    model on loopback asks for OpenCode's own tools and for a tool of an MCP
+    server from the operator's configuration, which allows everything, before
+    the bridge's; then a later turn resumes the session with a new bridge,
+    which OpenCode must list before it answers, and a session it does not
+    have starts afresh."""
     from services.agent.tools import ToolContext
 
     ran = tmp_path / "ran"

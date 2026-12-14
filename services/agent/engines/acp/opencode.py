@@ -67,6 +67,7 @@ from services.agent.engines.spec import (
     SignIn,
     StatusCheck,
     npm,
+    script,
 )
 from services.agent.engines.status import SignInStatus, bounded_text
 from services.agent.engines.turn import model_id_ok
@@ -336,6 +337,7 @@ SPEC = EngineSpec(
         steps={"posix": npm("opencode-ai"), "win32": npm("opencode-ai")},
         docs_url="https://opencode.ai/docs/",
         update_args=("upgrade",),
+        native=script("https://opencode.ai/install"),
     ),
     sign_in=SignIn(kind="terminal", terminal_args=("auth", "login"), account_label=TITLE),
     status=StatusCheck(
@@ -381,6 +383,8 @@ SPEC = EngineSpec(
     mcp_call_timeout=math.inf,
     memory_cap_mb=MEMORY_CAP_MB,
     private_home=True,
+    # opencode 1.19.0 keeps the sessions a later turn resumes in OPENCODE_DB.
+    private_home_kept=True,
     # opencode 1.19.0 loads an active console account's organisation
     # configuration from this database, and machine-wide configuration from
     # this folder in place of the system's (config/managed.ts).

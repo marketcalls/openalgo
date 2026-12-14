@@ -406,11 +406,12 @@ class EngineSpec:
     CLI would otherwise take from the operator's data folder or from the
     machine. Only a ``private_home`` spec has them.
 
-    ``private_home_kept`` is for a CLI that keeps its sign-in in that home when
-    the machine has no keyring: on POSIX the engine's folder is then
+    ``private_home_kept`` is for a CLI that keeps in that folder what a later
+    run needs, such as its sign-in when the machine has no keyring or the
+    sessions a later turn resumes: on POSIX the engine's folder is then
     ``<HOME>/.local/state/openalgo/engines/home-<kind>`` rather than under the
-    scratch root in ``/tmp``, so the sign-in outlives a reboot and, in Docker,
-    where ``HOME`` is on the ``openalgo_home`` volume, an image update
+    scratch root in ``/tmp``, so it outlives a reboot and, in Docker, where
+    ``HOME`` is on the ``openalgo_home`` volume, a recreated container
     (``procs.private_home_path``). Only a ``private_home`` spec has it.
     """
 
