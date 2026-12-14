@@ -172,7 +172,7 @@ Agent settings shows these same commands for your container. The program and you
 - **A sign-in that waits for a browser on the same machine cannot finish inside the container.** Choose one that gives you a code to paste or takes an API key, or use OpenCode's free models.
 - **OpenCode runs only OpenAlgo's tools**, in the container as on a computer: it runs no command and reads no file, even for a bot whose commands are on, and OpenCode settings in appuser's home do not load.
 - **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout`.
-- **OpenCode's record of each chat is kept in the container's `/tmp`.** After the container is recreated, a chat on OpenCode starts afresh and says so.
+- **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode`, so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
 
 ---
 

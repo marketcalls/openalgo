@@ -59,10 +59,13 @@ fix, live in [docs/releases](releases/).
 - **OpenCode in the Docker install too.** Install it in the container with
   OpenCode's own installer, which needs no Node.js, and sign in there, or use
   its free models; Agent settings shows the `docker exec` commands. The
-  program and your sign-in stay on the `openalgo_home` volume. CI installs
-  the real OpenCode in the image on every pull request and checks that it is
-  offered only OpenAlgo's tools and runs nothing else.
-- OpenCode runs on Windows, macOS and Linux, and in the Docker install.
+  program, your sign-in and OpenCode's record of each chat stay on the
+  `openalgo_home` volume, so a chat goes on after the container is recreated.
+  CI installs the real OpenCode in the image on every pull request and checks
+  that it is offered only OpenAlgo's tools and runs nothing else.
+- OpenCode runs on Windows, macOS and Linux, and in the Docker install. On
+  macOS and Linux its record of each chat is kept in your home folder, so a
+  chat goes on after a restart.
 
 ### Agent: describe a strategy and the agent backtests it on your data
 

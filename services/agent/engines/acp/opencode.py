@@ -383,6 +383,8 @@ SPEC = EngineSpec(
     mcp_call_timeout=math.inf,
     memory_cap_mb=MEMORY_CAP_MB,
     private_home=True,
+    # opencode 1.19.0 keeps the sessions a later turn resumes in OPENCODE_DB.
+    private_home_kept=True,
     # opencode 1.19.0 loads an active console account's organisation
     # configuration from this database, and machine-wide configuration from
     # this folder in place of the system's (config/managed.ts).

@@ -1097,10 +1097,13 @@ OpenAlgo does not know adds.
   program in `~/.opencode/bin` on the `openalgo_home` volume; its sign-in
   (`opencode auth login`, shown as `docker exec -it openalgo-web
   /home/appuser/.opencode/bin/opencode auth login`) stays in its data folder
-  there too. Its private folder is under the scratch root in the container's
-  `/tmp`, so after the container is recreated a chat starts afresh with the
-  session-gone notice. CI's docker-build job installs opencode 1.19.0 in the
-  image with that installer and runs
+  there too. Its private folder, whose database holds the sessions later
+  turns resume, is kept (`EngineSpec.private_home_kept`): on POSIX it is
+  `<HOME>/.local/state/openalgo/engines/home-opencode`, which in Docker is on
+  the volume, so a chat goes on after a reboot or a recreated container; on
+  Windows it stays under the scratch root in `%LOCALAPPDATA%`. CI's
+  docker-build job installs opencode 1.19.0 in the image with that installer
+  and runs
   `test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them`
   there, failing the job when it does not pass.
 - Sessions it no longer has: opencode 1.19.0 answers a resume or load of one

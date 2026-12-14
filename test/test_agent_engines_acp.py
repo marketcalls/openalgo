@@ -506,7 +506,7 @@ class TestBridge:
         assert {rule for name, rule in policy.items() if name != bridge_rule} == {"deny"}
         for name in ("*", "bash", "read", "edit", "webfetch", "external_directory", "task"):
             assert policy[name] == "deny", name
-        own = procs.scratch_root_path() / "home-opencode"
+        own = procs.private_home_path(get_spec(CLI))
         assert given["switches"] == {
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
