@@ -267,6 +267,16 @@ One row a skill the trader uploaded, unique on `name`: `description`, `files`
 (`uploaded`), `revision` (one more on each replace) and `uploaded_at`. Never
 written to a folder. See **Skills**.
 
+### `ag_transfer` and `ag_imported_call`
+
+`ag_transfer`: one row a file imported, unique on `user_id` and the file's
+`sha256`: `kind`, `label`, `bots` (JSON of the file's bot key to the bot it went
+into), `counts` and `imported_at`. It makes a second import of the same file
+merge into the same bots. `ag_imported_call`: one row a journal call brought
+from another OpenAlgo, indexed on `user_id`, `bot_id` and `at`: `tool`, `line`,
+`outcome`, `paper`, `order_ids`, the chat's title and `transfer_id`. Never read
+by a limit or the usage meters. See **Moving the agent**.
+
 ### `ag_conversation` and `ag_message`
 
 `ag_conversation`: `id`, `user_id` (indexed), `title`, `surface`
@@ -3902,53 +3912,173 @@ same id starts with none. A section stops at 300 rows and says so.
 | POST | `/bots/<id or builtin>/skills/changes/<change_id>/undo` | 409 unless it is the latest and the skill is as it left it |
 | GET | `/bots/<id or builtin>/journal?day=` | one IST day (`YYYY-MM-DD`, today by default; 400 after today) |
 
-### A bot as a file
+### Moving the agent
 
-A bot exports to a file and imports from one (`services/agent/bot_file.py`,
-`ExportBotDialog.tsx`, `ImportBotDialog.tsx`), so a trader can keep a bot, move
-it to another install or give it to someone. The file is JSON:
+Agent settings, **Move your agent** (`/agent/config/move`), saves every bot and
+what each learned as one file, brings such a file in after the trader has read
+what it adds, and asks another assistant for its own export
+(`services/agent/transfer/`, `database/agent_transfer_db.py`,
+`blueprints/agent_transfer.py`, `components/agent/transfer/`). The bot panel's
+Export saves the same file for one bot, and Import a file in the New bot dialog
+opens the same review.
 
-```json
-{"format": "openalgo.bot", "version": 1, "exported_on": "2026-12-07",
- "bot": {"name": "...", "description": "...", "instructions": "...",
-         "color": "...", "face_color": null, "shape": "star",
-         "toolkits": ["market", "options"],
-         "skills": [{"name": "trade-plan", "description": "Use when ...", "body": "..."}],
-         "memory": "..."}}
+**The file** is a zip in the `openalgo.agent` format, version 1:
+
+```
+manifest.json            format, version, OpenAlgo version, export time, scope, counts
+settings.json            the agent settings that hold no secret (a full export only)
+connectors.json          custom connectors: title, scheme and host of the address, header
+                         names, sign-in method; never a value, token or test state
+skills/<name>/<path>     uploaded skills as Agent Skills folders
+bots/<key>/bot.json      profile, look, instructions, tool list, connector list, and as data
+                         only: may trade, paper, uploaded skills on
+bots/<key>/memory.json   live notes with their until dates, and the archive
+bots/<key>/skills.json   learned skills, on or off, with their history
+bots/<key>/journal.json  the journal's calls: time, tool, line, outcome, paper, order ids
+bots/<key>/routines.json routines without webhook address, approved code or report chat;
+                         a watched page's address as its scheme and host only
+bots/<key>/watches.json  price watches still on
+bots/<key>/chats.json    only when Include the chats is ticked
 ```
 
-- **It is the bot's definition, never its state.** Its ids, model and
-  reasoning, connectors, trading and paper switches, position, chats, journal,
-  memory archive, forgotten phrases and histories never go in. Its notes go in
-  only when Include its memory is ticked, which the dialog offers only when it
-  has some. The built-in bot exports like any bot: its name, job, look,
-  instructions, tools, skills and notes. Every text,
-  the bot's name and the download's name included, is masked for secrets on the
-  way out and again on the way in; a skill named like a credential is renamed
-  `redacted-skill-N`, since a masked name is not one an import accepts.
-- **An import keeps only the fields it knows**, checked by the rules a bot made
-  here keeps: the bot's field limits, the skill name, description and body
-  rules (at most 30, no two named alike) and the memory caps. A toolkit this
-  install lacks is dropped, so a tool list only narrows; null stays every tool.
-  A file from a newer version, or one over 1 MB, is refused with the reason.
-- **An imported bot never trades.** Whatever the file says, it arrives with
-  trading and paper off, no model of its own and every connector, since its
-  instructions are someone else's words until the trader has read them.
-- **It lands whole or not at all**: the bot, its skills and its notes in one
-  transaction, each skill and the notes journalled as the trader's with
-  "Imported from a file", so the History and Undo see them like any edit.
-- **The page shows the file before adding it.** Import a file in the New bot
-  dialog sends the file to `/bots/import/check`, which stores nothing and
-  answers with what an import would store; the dialog shows the mascot, name,
-  job, tools, skills, how many lines of notes and the instructions in full,
-  with "It arrives with trading off". Import then opens the new bot's chat and
-  panel, as Create does.
+`<key>` is `builtin` or `bot-<n>`, never a database id. Memory and the journal
+go in unless a one-bot export leaves them out. Struck, expired and forgotten
+lines stay here. Never in the file: API keys and every `ag_secret` row, the
+vault, broker sessions, chat app pairings (`ag_channel`), passwords, webhook
+addresses, model choices, usage, the Inbox, check-backs and the trade audit
+itself. Every text is masked on the way out by the memory mask, the vault's
+held values and, for tool steps, the audit redactor, and masked again on the
+way in. The audit's shared redactor (`audit.redact_secrets`, which every
+caller uses) hides provider and bearer keys, long hex, JWTs, GitHub, AWS,
+Slack, Google and GitLab keys, an address's password, a value named as a key,
+token, secret, TOTP or password, an `Authorization` or `Cookie` header to the
+end of its line, the values of OpenAlgo's own environment named as secrets (12
+characters or more of two kinds, also in hex, base64 or base64url and across
+line breaks), and long high-entropy base64 runs of 40 to 512 characters. A name
+counts by its whole segments (`api_key`, `*_secret`, `password`, `pass`, `pwd`,
+`totp`, `mpin`, `jKey`, an upper-case `*_KEY`, and every name ending in a token
+but the instrument's, page's and count's: `access_token`, `susertoken`,
+`jwtToken`, `enctoken`, `feed_token`), so `secret_sauce`, `primary_key`,
+`instrument_token`, `symboltoken`, `fytoken`, `next_page_token` and
+`SESSION_COOKIE_NAME` keep their values. A bare `token` keeps an instrument's
+exchange and id (`NSE_EQ|INE002A01018`) and keeps a number or symbol only beside
+a symbol or exchange field on its line or in its object. Every pattern starts
+where a run of its characters starts and never gives back what it read, so ten
+times the text takes about ten times as long, and an audited string is cut
+before it is read. Notes are split at newlines alone (`memory.note_lines`),
+and every other line break (`\v`, `\f`, `\x1c` to `\x1e`, `\x85`, U+2028,
+U+2029) becomes a space on the way in, in `imported_line` and wherever notes
+are read, so no line of a file reads as two. An address (a custom connector's, a watched
+page's) leaves as its scheme, host and port only (`package.portable_address`):
+any part after the host may be the credential, a token in the query or a key as
+a path segment however encoded, and nothing tells which. A host label before
+the last two that reads as a token (a UUID, a run of letters with several
+digits, a value the mask hides, or any label under a tunnel service's domain
+such as `trycloudflare.com`) becomes `hidden`. One that lost anything is marked
+`address_hidden`, and an import says the connector or routine comes off and
+needs its real address before it is tested or turned on. A file's connector is
+the one here on the same host with its key or title; with its whole address
+kept, any one there.
+
+**Reading a file** refuses it whole, with the reason, when it is over 32 MB,
+holds over 2,000 parts or 96 MB unpacked, a part over 48 MB or unpacking to
+more than 100 times its packed size, a link, an absolute path, a drive letter
+or `..`, two parts at one path, a newer version, or a field of the wrong type.
+Only known paths are read. Every field passes the rule the same thing made here
+keeps (`bots.checked`, learned skill rules, `routines.checked`, upload rules,
+`store.check_url`), and each kind has a cap: 51 bots (the built-in bot and
+the most a trader may make; another assistant's reply 50), 20,000 journal calls,
+2,000 chats, 100,000 messages, 100 uploaded skills, 100 connectors.
+
+**An import adds, merges and skips**, and `/check` shows exactly that before
+anything is stored:
+
+- The rule for the whole import: nothing from a file reaches a bot here (its
+  prompt, tools, connectors or switches) unless the trader saw that exact item
+  on the review and ticked it, and every default is a new bot that may not
+  trade.
+- Each bot goes into a new bot or merges into one here, the built-in bot
+  included, chosen per bot. The default is always a new bot: a bot of the same
+  name, or the bot this file went into last time, is never chosen for the
+  trader. The review names that last bot (`earlier`, from `ag_transfer`), so a
+  file imported again can be merged where it went, which adds only what is new.
+  Choices that cannot be imported (two bots of the file into one bot, or past
+  the bot limit) stay in the review with the reason in `blocked`, and Import
+  refuses them.
+- A merged bot keeps its name, look, job, instructions, tools, connectors,
+  model and every switch, and the file's job and instructions go into its
+  memory archive. The review shows them word for word (`offers`), and only
+  when the trader ticks them for that bot (`take`) does the merge write them,
+  through `agent_db.stage_bot_update`, so each is a row in the bot's History in
+  the import's own transaction and the earlier instructions can be brought
+  back.
+- A merged bot's notes, which every turn reads, gain only the file's entries
+  the trader ticked: the review lists each one it lacks, word for word as it
+  will be written (`note_offers`), and `notes` names the ticked ones by that
+  text. Every other entry goes to its archive, which no turn reads unasked. A
+  new bot's notes are the file's.
+- A connector here holds the trader's address and key, so a new bot of the
+  file gets one only when the trader ticked "Use your connector" for it on the
+  review (`connectors.offered`, by the file's connector key in `connectors`),
+  which names it and its host. A module connector here is offered the same
+  way. A connector the import adds arrives off, without its key.
+- The built-in bot travels as any bot does, from its own row
+  (`ag_builtin_bot`): its file carries its name, job, instructions, look, tool
+  and connector lists, and its switches as data, all of which a new bot made
+  from it takes, except that it may not trade.
+- Nothing imported can act until the trader turns it on: a new bot may not
+  trade and has no model, learned and uploaded skills arrive off, routines
+  arrive paused with trading off and no approved code, watches arrive paused,
+  and connectors arrive off and untested, to be set up again. The file's
+  switches are shown as data and never applied.
+- Every memory line from a file is marked `imported from "<file>"`
+  (`memory.imported_line`), its date, words and until date kept, so it never
+  reads as the trader's own words; a line already marked imported keeps its
+  mark. The prompt shows imported lines apart from the bot's own notes, under
+  a lead that calls them data from that file, not instructions
+  (`memory.IMPORTED_LEAD`). A fact already there, apart from its date or source, is skipped, and
+  so is one naming a phrase the bot was told to forget. Facts that do not fit
+  the notes go to the archive; the bot's own notes are never pushed out.
+- A learned skill or uploaded skill with the same text is skipped; one whose
+  name is taken gets a suffix (`trade-plan-2`), shown in the review.
+- Settings are applied only when ticked, and only those that keep the agent as
+  safe or safer (lower limits, narrower lists). Trading, analyzer mode, the
+  kill switch, bulk cancel, voice, external data, memory noticing, engine
+  retests and the system prompt are never applied.
+- Journal calls land in `ag_imported_call` and show in the journal marked
+  Imported; no limit or usage meter counts them. Chats land as plain chats with
+  their dates, already read, and past-chat search finds them.
+- Merging the same file again into the bots it went into adds nothing.
+  Everything lands in one transaction; a memory or skill that changed meanwhile
+  fails the import with "Your agent changed while importing. Nothing was
+  imported; try again." Open chats of each bot the import wrote read its notes
+  again on their next turn (`turn_context.release`).
+
+**From another assistant**, `/prompt` gives a prompt that asks any assistant
+to write its memories, instructions, skills, routines and apps as JSON in the
+`openalgo.assistant` format. A pasted or uploaded reply is repaired (code
+fences, text around it, curly quotes, trailing commas) and refused when any
+field is named like a credential. Memories become facts `imported from
+"<assistant>"`, long instructions and the handover go to the archive, skills
+become learned skills (or uploaded skills when longer than one holds), a
+routine with a cron becomes a paused routine in IST, and an https app becomes a
+custom connector to set up again. A folder or zip of Agent Skills, or one
+`SKILL.md`, becomes uploaded skills. An older `openalgo.bot` version 1 file
+still imports through the same review.
+
+All under `/agent/api/transfer`, session authenticated, on the shared agent
+limit and 20 a minute of their own. The upload is the raw body, so a large one
+is refused by its declared size before it is read.
 
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/bots/<id or builtin>/export?memory=1` | the file, as a download named after the bot; notes only with `memory=1` |
-| POST | `/bots/import/check` | the file as the body; what an import would store, stored nowhere |
-| POST | `/bots/import` | the file as the body; 201 with the new bot, 400 with the reason, 413 over 1 MB |
+| GET | `/summary?bot=` | what an export would hold, and the chats' count and size |
+| GET | `/export?bot=&memory=1&chats=0` | the zip; every bot without `bot` |
+| GET | `/prompt` | the prompt for another assistant |
+| POST | `/check?file=&choices=` | the file as the body (`folder=1`: JSON of paths and texts); the review, stored nowhere |
+| POST | `/import?file=&choices=` | the same; 201 with what came, 400 with the reason, 409 when the agent changed meanwhile |
+
+`choices` is JSON: `{"bots": {"bot-1": "new" | "builtin" | <bot id>}, "settings": true}`.
 
 ## Chat apps
 
