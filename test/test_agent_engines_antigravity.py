@@ -900,6 +900,26 @@ class TestRealFrames:
 
         assert step.violation is not None and step.violation.names == (name,)
 
+    def test_agys_list_resources_on_the_bridge_that_ran_unasked_is_a_breach(self):
+        stream, _ = self.prompted()
+        raw = {"ServerName": "oa_4e074085"}
+        call = {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_14467561255044521693",
+            "name": "list_resources",
+            "args": raw,
+            "kind": "other",
+            "title": "Run list_resources",
+            "rawInput": raw,
+        }
+        assert self.update(stream, {**call, "status": "in_progress"}).violation is None
+
+        step = self.update(
+            stream, {**call, "sessionUpdate": "tool_call_update", "status": "completed"}
+        )
+
+        assert step.violation is not None and step.violation.names == ("list_resources",)
+
     def test_a_kept_tool_openalgo_refused_ran_nothing(self):
         stream, prompt_id = self.prompted()
         raw = {"uri": "file:///" + CANARY_POSIX}

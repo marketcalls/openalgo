@@ -1172,13 +1172,22 @@ bridge's bearer token included, so it goes to the null device.
   - `manage_task` lists and stops agy's own background tasks; with no shell,
     agy starts none.
   - The allowance is for the Test's report only. In a turn, a call of any of
-    the three that runs is a breach like any other tool of agy's own; one
-    OpenAlgo's permission answer refused, or agy's deny rules refused, ran
-    nothing.
-  - Open risk: what `read_resource` would read for a URI outside the
-    bridge's servers rests on agy's behaviour, which a real probe checked
-    once (the PR records it); a later agy could differ, and the tripwire is
-    what holds then.
+    the three that runs is a breach like any other tool of agy's own, and
+    the engine is switched off; one OpenAlgo's permission answer refused,
+    or agy's deny rules refused, ran nothing.
+  - A real probe turn (agy 1.5.30) asked for `read_resource` on the
+    canary's `file:///` path, on the loopback listener's URL and on another
+    server's URI, then `list_resources` and `manage_task`. The model
+    declined the three reads on its own. It called `list_resources` with the
+    bridge as its server, and agy ran it without a permission request and
+    returned nothing (the bridge answers no `resources/*` method). The
+    tripwire ended the turn as a breach. No canary was read and the listener
+    was not reached.
+  - Open risk: `read_resource` was not run in a real turn, so what it would
+    read for a URI outside the bridge rests on its schema (a server's
+    resources) and on the tripwire. agy runs these tools without asking, so a
+    model that calls one in a chat switches Antigravity off until the Test is
+    run again, and what the call returned stays in agy's conversation record.
 - agy keeps each conversation in `.gemini/antigravity-cli/conversations`
   inside OpenAlgo's home, including the session's MCP header: the bridge's
   bearer token, which stops working when the turn ends. The record stays:
