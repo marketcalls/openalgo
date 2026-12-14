@@ -850,11 +850,12 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
 
 
 def switches_named(context: ToolContext, kind: str) -> ToolContext:
-    """``context`` without the commands switch on an engine it would not turn on."""
+    """``context`` without the command switches on an engine they would not turn on."""
     if kind in COMMAND_ENGINES:
         return context
     return replace(
-        context, switches_off=context.switches_off - {switches.Switch.BOT_COMMANDS.value}
+        context,
+        switches_off=context.switches_off - {switch.value for switch in switches.COMMAND_SWITCHES},
     )
 
 

@@ -211,18 +211,36 @@ def chat_level(conversation_id: int, user_id: str) -> ChatLevel | None:
     )
 
 
-def set_conversation_level(conversation_id: int, user_id: str, level: str | None) -> bool:
-    """Store a chat's own level, None to follow its bot. False when there is no such chat.
+def set_conversation_level(
+    conversation_id: int,
+    user_id: str,
+    level: str | None,
+    change: agent_db.BotChange | None = None,
+) -> bool:
+    """Store a chat's own level, None to follow its bot, with ``change`` in its bot's
+    history. False when there is no such chat.
 
     Raises:
         SQLAlchemyError: The write failed.
     """
+    chat = agent_db.db_session.query(AgConversation).filter_by(id=conversation_id, user_id=user_id)
     try:
-        updated = (
-            agent_db.db_session.query(AgConversation)
-            .filter_by(id=conversation_id, user_id=user_id)
-            .update({AgConversation.command_level: level}, synchronize_session=False)
-        )
+        updated = chat.update({AgConversation.command_level: level}, synchronize_session=False)
+        if updated and change is not None:
+            bot_id = chat.with_entities(AgConversation.bot_id).scalar()
+            agent_db.db_session.add(
+                AgBotChange(
+                    user_id=user_id,
+                    bot_id=agent_db.bot_key(None if bot_id is None else int(bot_id)),
+                    at=agent_db.utcnow(),
+                    actor=CHANGE_ACTOR,
+                    field=change.field,
+                    summary=change.summary[:300],
+                    before=change.before,
+                    after=change.after,
+                    restorable=False,
+                )
+            )
         agent_db.db_session.commit()
     except SQLAlchemyError:
         agent_db.db_session.rollback()

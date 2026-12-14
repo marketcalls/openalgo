@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, SquareTerminal } from 'lucide-react'
+import { useState } from 'react'
 import {
   type ChatCommandLevel as ChatLevel,
   commandQueryKeys,
@@ -14,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { COMMAND_LEVELS, type CommandLevel, isCommandLevel, levelLabel } from '@/lib/agent/commands'
+import { FullAccessConfirm } from './FullAccessConfirm'
 
 const FOLLOWS = 'bot'
 
@@ -33,48 +35,58 @@ export function ChatCommandLevel({ conversationId, disabled }: ChatCommandLevelP
     staleTime: 15_000,
   })
   const save = useMutation({
-    mutationFn: (next: CommandLevel | null) => putChatCommandLevel(conversationId ?? 0, next),
-    onSuccess: (_done, next) =>
+    mutationFn: ({ next, confirmed }: { next: CommandLevel | null; confirmed: boolean }) =>
+      putChatCommandLevel(conversationId ?? 0, next, confirmed),
+    onSuccess: (_done, { next }) =>
       client.setQueryData<ChatLevel>(key, (was) => (was ? { ...was, command_level: next } : was)),
   })
+  const [confirming, setConfirming] = useState(false)
   const shown = level.data
   if (conversationId === null || !shown?.bot_on) return null
   const current = shown.command_level ?? shown.bot_level
+  const pick = (next: string) =>
+    next === 'full' && shown.full_access_confirmation
+      ? setConfirming(true)
+      : save.mutate({ next: isCommandLevel(next) ? next : null, confirmed: false })
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        disabled={disabled || save.isPending}
-        aria-label={`Commands in this chat: ${levelLabel(current)}. Change`}
-        className="group flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[13px] text-muted-foreground hover:bg-foreground/[0.05] disabled:opacity-50"
-      >
-        <SquareTerminal size={14} aria-hidden className="shrink-0" />
-        <span className="truncate">{levelLabel(current)}</span>
-        <ChevronDown
-          size={14}
-          aria-hidden
-          className="chevron-turn shrink-0 opacity-60 group-data-[state=open]:rotate-180"
-        />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuRadioGroup
-          value={shown.command_level ?? FOLLOWS}
-          onValueChange={(next) => save.mutate(isCommandLevel(next) ? next : null)}
+    <>
+      <FullAccessConfirm
+        sentence={confirming ? shown.full_access_confirmation : null}
+        onConfirm={() => save.mutate({ next: 'full', confirmed: true })}
+        onCancel={() => setConfirming(false)}
+      />
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          disabled={disabled || save.isPending}
+          aria-label={`Commands in this chat: ${levelLabel(current)}. Change`}
+          className="group flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[13px] text-muted-foreground hover:bg-foreground/[0.05] disabled:opacity-50"
         >
-          <DropdownMenuRadioItem value={FOLLOWS} className="items-start">
-            <span className="flex flex-col">
-              <span className="text-[13px]">As the bot</span>
-              <span className="text-[12px] text-muted-foreground">
-                {levelLabel(shown.bot_level)}
+          <SquareTerminal size={14} aria-hidden className="shrink-0" />
+          <span className="truncate">{levelLabel(current)}</span>
+          <ChevronDown
+            size={14}
+            aria-hidden
+            className="chevron-turn shrink-0 opacity-60 group-data-[state=open]:rotate-180"
+          />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-64">
+          <DropdownMenuRadioGroup value={shown.command_level ?? FOLLOWS} onValueChange={pick}>
+            <DropdownMenuRadioItem value={FOLLOWS} className="items-start">
+              <span className="flex flex-col">
+                <span className="text-[13px]">As the bot</span>
+                <span className="text-[12px] text-muted-foreground">
+                  {levelLabel(shown.bot_level)}
+                </span>
               </span>
-            </span>
-          </DropdownMenuRadioItem>
-          {COMMAND_LEVELS.map((item) => (
-            <DropdownMenuRadioItem key={item} value={item} className="text-[13px]">
-              {levelLabel(item)}
             </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+            {COMMAND_LEVELS.map((item) => (
+              <DropdownMenuRadioItem key={item} value={item} className="text-[13px]">
+                {levelLabel(item)}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   )
 }

@@ -15,21 +15,25 @@ const WARNING =
   "A command that is not boxed, at any level, can read OpenAlgo's keys and call OpenAlgo's own API on 127.0.0.1."
 const FULL_RISK = `Full access runs every command without asking you. ${WARNING}`
 
-function settings(on: boolean) {
+const CONTAINER_FULL_RISK =
+  "In a container, Full access runs every command without a sandbox and without approval cards, as the user that owns OpenAlgo's folder, so a command can read OpenAlgo's own files, .env and the broker keys in it, and could place an order without the order approval card."
+
+function settings(on: boolean, inContainer = false, level = inContainer ? 'ask' : 'full') {
   return {
     on,
-    level: 'full',
+    level,
     folder: '/data/agent_workspaces/builtin',
     own_folder: true,
     default_folder: '/data/agent_workspaces/builtin',
     levels: [
       { level: 'ask', label: 'Ask for approval', hint: 'Asks you before each command.' },
       { level: 'auto', label: 'Approve for me', hint: 'The engine reviews.' },
-      { level: 'full', label: 'Full access', hint: FULL_RISK },
+      { level: 'full', label: 'Full access', hint: inContainer ? CONTAINER_FULL_RISK : FULL_RISK },
     ],
     warning: WARNING,
     notes: ['Commands are not boxed on this computer.'],
     sandbox: 'off',
+    full_access_confirmation: inContainer ? CONTAINER_FULL_RISK : null,
   }
 }
 
@@ -52,14 +56,15 @@ const RUNS = [
   },
 ]
 
-function answer(url: string, on: boolean) {
+function answer(url: string, shown: ReturnType<typeof settings>) {
   if (url.endsWith('/rules')) return { data: { status: 'success', data: SAVED } }
   if (url.endsWith('/runs')) return { data: { status: 'success', data: RUNS } }
-  return { data: { status: 'success', data: settings(on) } }
+  return { data: { status: 'success', data: shown } }
 }
 
-function renderPage(on: boolean) {
-  client.get.mockImplementation(async (url: string) => answer(url, on))
+function renderPage(on: boolean, inContainer = false, level?: string) {
+  const shown = settings(on, inContainer, level)
+  client.get.mockImplementation(async (url: string) => answer(url, shown))
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
@@ -101,6 +106,42 @@ describe("a bot's Commands page", () => {
     const full = await screen.findByRole('radio', { name: 'Full access' })
     expect(full).toBeChecked()
     expect(full).toHaveAccessibleDescription(FULL_RISK)
+  })
+
+  it('in a container, says what Full access means there and asks before choosing it', async () => {
+    renderPage(true, true)
+    client.put.mockResolvedValue({ data: { status: 'success', data: settings(true, true) } })
+
+    const full = await screen.findByRole('radio', { name: 'Full access' })
+    expect(full).toHaveAccessibleDescription(CONTAINER_FULL_RISK)
+    await userEvent.click(full)
+
+    const asked = await screen.findByRole('alertdialog', { name: 'Use Full access?' })
+    expect(asked).toHaveTextContent(CONTAINER_FULL_RISK)
+    expect(client.put).not.toHaveBeenCalled()
+    await userEvent.click(within(asked).getByRole('button', { name: 'Cancel' }))
+    expect(client.put).not.toHaveBeenCalled()
+
+    await userEvent.click(full)
+    await userEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Use Full access',
+      })
+    )
+    expect(client.put).toHaveBeenCalledWith('/agent/api/commands/bots/builtin', {
+      level: 'full',
+      full_access_confirmed: true,
+    })
+  })
+
+  it('outside a container, Full access is chosen without a second question', async () => {
+    renderPage(true, false, 'ask')
+    client.put.mockResolvedValue({ data: { status: 'success', data: settings(true) } })
+
+    await userEvent.click(await screen.findByRole('radio', { name: 'Full access' }))
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(client.put).toHaveBeenCalledWith('/agent/api/commands/bots/builtin', { level: 'full' })
   })
 
   it('lists saved commands and forgets one', async () => {
