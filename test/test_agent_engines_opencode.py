@@ -848,8 +848,9 @@ class TestRecentModel:
 
         assert opencode.recent_model(self.LISTED) is None
 
-    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a FIFO is a POSIX file")
     def test_a_fifo_in_its_place_does_not_block(self, monkeypatch, tmp_path):
+        if sys.platform == "win32":
+            pytest.skip("a FIFO is a POSIX file")
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
         (tmp_path / "opencode").mkdir()
         os.mkfifo(tmp_path / "opencode" / "model.json")

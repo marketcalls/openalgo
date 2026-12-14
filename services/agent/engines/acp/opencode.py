@@ -501,8 +501,9 @@ def recent_model(listed: Collection[str]) -> str | None:
     """
     try:
         raw = _read_regular(recent_file(), RECENT_MAX_BYTES)
-        too_big = raw is None or len(raw) > RECENT_MAX_BYTES
-        recent = None if too_big else json.loads(raw).get("recent")
+        if raw is None or len(raw) > RECENT_MAX_BYTES:
+            return None
+        recent = json.loads(raw).get("recent")
     except (OSError, ValueError, AttributeError, RecursionError):
         return None
     for entry in recent if isinstance(recent, list) else ():
