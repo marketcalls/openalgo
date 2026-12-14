@@ -12,6 +12,7 @@ import logging
 import os
 import queue
 import shlex
+import sys
 import threading
 import time
 from pathlib import Path
@@ -162,7 +163,7 @@ class TestSettingsLever:
         try:
             (builtin / "plugins").symlink_to(target, target_is_directory=True)
         except OSError:
-            if os.name != "nt":
+            if sys.platform != "win32":
                 raise
             import _winapi
 
