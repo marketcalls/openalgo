@@ -171,7 +171,10 @@ def child_env(
 
     Returns:
         A new dict. It holds no name from ``.env`` and none of the spec's
-        ``keep_out_env``.
+        ``keep_out_env``. A ``private_home`` spec's homes are OpenAlgo's own.
+
+    Raises:
+        ScratchRootError: A ``private_home`` spec's folders could not be made.
     """
     if purpose not in _PURPOSES:
         raise ValueError(f"unknown child purpose {purpose!r}")
@@ -203,7 +206,24 @@ def child_env(
         env.update(spec.env_switches_for(purpose))
         for name in spec.keep_out_env:
             env.pop(name, None)
+        if spec.private_home:
+            env.update(_private_home_env(spec.kind, source))
     return {key: str(value) for key, value in env.items() if value is not None}
+
+
+def _private_home_env(kind: str, source: Mapping[str, str]) -> dict[str, str]:
+    """``EngineSpec.private_home``: ``<root>/home-<kind>/home`` and ``.../config``,
+    and the operator's own XDG data folder."""
+    own = _ensure_private_dir(scratch_root(check_markers=False, source=source) / f"home-{kind}")
+    home = _ensure_private_dir(own / "home")
+    config = _ensure_private_dir(own / "config")
+    data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
+    return {
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "XDG_CONFIG_HOME": str(config),
+        "XDG_DATA_HOME": data,
+    }
 
 
 def _default_scratch_root(source: Mapping[str, str]) -> Path:

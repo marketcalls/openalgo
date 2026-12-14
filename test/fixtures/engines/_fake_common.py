@@ -66,6 +66,12 @@ KNOBS = (
 
 
 def home() -> str:
+    """The test's home. OpenAlgo starts OpenCode with a home of its own and the
+    operator's data folder, ``<home>/.local/share``, as ``XDG_DATA_HOME``; the
+    tests set no ``XDG_DATA_HOME`` of their own."""
+    data = os.environ.get("XDG_DATA_HOME")
+    if data:
+        return os.path.dirname(os.path.dirname(data))
     return os.environ.get("HOME") or os.environ.get("USERPROFILE") or ""
 
 

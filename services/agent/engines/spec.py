@@ -358,6 +358,14 @@ class EngineSpec:
     ``memory_cap_mb`` is the most memory a turn's process tree may hold
     (committed memory on Windows, resident memory elsewhere) before the turn is
     stopped, for a CLI known to grow without bound; None leaves it unchecked.
+
+    ``private_home`` starts every child of the engine with a home and an XDG
+    configuration folder of OpenAlgo's own, both empty of configuration, and
+    the operator's XDG data folder (``XDG_DATA_HOME``, else
+    ``~/.local/share``), where the CLI keeps its sign-in and its sessions
+    (``procs.child_env``). Security invariant: for a CLI whose own
+    configuration can loosen its tools beyond what OpenAlgo sets for a turn,
+    the operator's configuration never loads.
     """
 
     kind: str
@@ -382,6 +390,7 @@ class EngineSpec:
     models: ModelList = field(default_factory=ModelList)
     mcp_call_timeout: float | None = None
     memory_cap_mb: int | None = None
+    private_home: bool = False
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
