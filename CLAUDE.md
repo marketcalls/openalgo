@@ -1338,6 +1338,12 @@ skipped: fix it, or open an issue and say so in the pull request.
   network is skipped unless explicitly enabled.
 - A test's name states the behaviour it checks
   (`test_order_refused_when_market_closed`), not the function it calls.
+- CI runs only the test files its jobs name, so a new test file goes into a
+  pytest command in `.github/workflows/ci.yml` (`backend-test`, and
+  `gthread-platforms` when it differs by OS). `backend-lint` runs
+  `scripts/check_ci_test_files.py`, which fails while a file under `test/` is
+  in no job and not in `scripts/ci_test_files_not_run.txt`, the list of files
+  that deliberately run nowhere, each with its reason.
 
 ### Dependencies
 
