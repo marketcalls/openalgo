@@ -4,7 +4,7 @@ import json
 import threading
 import time
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -14,6 +14,7 @@ from broker.nubra.api.baseurl import (
     get_nubra_headers,
     get_url,
 )
+from database.market_calendar_db import get_market_timings_for_date
 from database.token_db import get_br_symbol, get_token
 from utils import runtime
 from utils.broker_backpressure import BrokerBusyError, max_queue_wait
@@ -24,6 +25,59 @@ from utils.shared_executors import get_executor
 from .nubrawebsocket import NubraWebSocket
 
 logger = get_logger(__name__)
+
+#: Index history follows its exchange's session in the market calendar.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
+
+#: Length of one candle, in seconds, for each intraday interval Nubra serves.
+_IST_OFFSET_SECONDS = 19800
+_INTRADAY_SECONDS = {"1s": 1, "1m": 60, "2m": 120, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600}
+
+
+def _session_open_epoch(day: date, exchange: str, cache: dict) -> int | None:
+    """When the exchange's session opens on `day`, as epoch seconds, from the market calendar.
+
+    A special session answers its own open (Muhurat). None when the calendar has
+    no session for the day or cannot be read: no session time is assumed here.
+    `cache` holds one answer per day for the length of one history request.
+    """
+    key = (day, exchange)
+    if key not in cache:
+        opened = None
+        calendar_exchange = _CALENDAR_EXCHANGE.get(exchange, exchange)
+        try:
+            for row in get_market_timings_for_date(day) or []:
+                if row.get("exchange") == calendar_exchange and row.get("start_time"):
+                    opened = int(row["start_time"]) // 1000
+                    break
+        except Exception:
+            logger.exception(f"Market timings for {day} could not be read")
+        cache[key] = opened
+    return cache[key]
+
+
+def drop_pre_open_candles(df: pd.DataFrame, exchange: str, interval: str) -> pd.DataFrame:
+    """Leave out the intraday candles that end at or before the session opens.
+
+    Nubra sends the pre-open session with the day's candles: the discovered price
+    as a flat candle (RELIANCE 11-12-2026 09:09, 1274.0 on 79,743 shares), one
+    tick at 09:14:59 that falls in the 09:14 candle, and for an index a flat
+    candle every minute from 08:50. None is a trade in the session, so every
+    session opened before 09:15. A candle that runs past the open holds session
+    trades and stays. A day the calendar does not cover keeps every candle, and
+    so does a daily, weekly or monthly one.
+    """
+    length = _INTRADAY_SECONDS.get(interval)
+    if length is None or df.empty:
+        return df
+    opens: dict = {}
+    keep = []
+    for ts in df["timestamp"]:
+        day = pd.Timestamp(int(ts) + _IST_OFFSET_SECONDS, unit="s").date()
+        session_open = _session_open_epoch(day, exchange, opens)
+        keep.append(session_open is None or ts + length > session_open)
+    return df[keep].reset_index(drop=True)
+
 
 # --- How many requests may wait on the Nubra feed at once, under gthread ---
 # A quote or depth request here subscribes on a WebSocket and then waits
@@ -902,6 +956,10 @@ class BrokerData:
             fields = ["open", "high", "low", "close"]
             if instrument_type != "INDEX":
                 fields.append("tick_volume")
+            # Open interest is a plain count (not paise) and exists for futures
+            # and options on NSE, BSE and MCX (verified live 14-12-2026).
+            if instrument_type in ("FUT", "OPT"):
+                fields.append("cumulative_oi")
 
             # Convert dates to datetime objects
             from_date = pd.to_datetime(start_date)
@@ -1035,6 +1093,7 @@ class BrokerData:
                                 low_data = symbol_data.get("low", [])
                                 close_data = symbol_data.get("close", [])
                                 volume_data = symbol_data.get("tick_volume", []) or symbol_data.get("cumulative_volume", [])
+                                oi_data = symbol_data.get("cumulative_oi", [])
 
                                 # Process each field and merge into all_candles
                                 for item in open_data:
@@ -1065,6 +1124,11 @@ class BrokerData:
                                     ts = item.get("ts", 0)
                                     if ts in all_candles:
                                         all_candles[ts]["volume"] = int(item.get("v", 0))
+
+                                for item in oi_data:
+                                    ts = item.get("ts", 0)
+                                    if ts in all_candles:
+                                        all_candles[ts]["oi"] = int(item.get("v", 0))
 
                                 logger.debug(f"Debug - Chunk received {len(close_data)} candles")
 
@@ -1117,8 +1181,11 @@ class BrokerData:
             # Convert to Unix epoch (seconds)
             df["timestamp"] = df["timestamp"].astype("int64") // 10**9
 
-            # Add OI column (Nubra doesn't provide OI in timeseries API)
-            df["oi"] = 0
+            # Open interest comes from cumulative_oi for futures and options; a
+            # candle without one, and every cash or index candle, carries 0.
+            if "oi" not in df.columns:
+                df["oi"] = 0
+            df["oi"] = df["oi"].fillna(0)
 
             # Ensure proper column types
             numeric_columns = ["open", "high", "low", "close", "volume"]
@@ -1134,6 +1201,8 @@ class BrokerData:
 
             # Reorder columns to match OpenAlgo REST API format
             df = df[["close", "high", "low", "open", "timestamp", "volume", "oi"]]
+
+            df = drop_pre_open_candles(df, exchange, interval)
 
             logger.info(f"Debug - Received {len(df)} candles for {symbol}")
             return df
