@@ -223,3 +223,16 @@ def test_any_other_rejection_is_still_reported(history, monkeypatch):
 
     with pytest.raises(Exception, match="rejected"):
         data.get_history("NIFTY29DEC26FUT", "NFO", "1h", "2026-12-10", "2026-12-11")
+
+
+def test_a_negative_tick_volume_is_drawn_as_zero_with_its_prices(history, monkeypatch):
+    data, _sent = history
+    ts = epoch(21, 45)
+    response = history_response("NIFTY26DECFUT", ts, False)
+    response["result"][0]["values"][0]["NIFTY26DECFUT"]["tick_volume"] = [point(ts, -1_387_600)]
+    monkeypatch.setattr(nubra_data, "get_api_response", lambda *a, **k: response)
+
+    df = data.get_history("ALUMINI31DEC26FUT", "MCX", "5m", "2026-12-11", "2026-12-11")
+
+    assert df["volume"].tolist() == [0]
+    assert df["close"].tolist() == [26050.0]

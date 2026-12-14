@@ -1256,6 +1256,11 @@ class BrokerData:
             # Ensure proper column types
             numeric_columns = ["open", "high", "low", "close", "volume"]
             df[numeric_columns] = df[numeric_columns].apply(pd.to_numeric)
+            # Nubra's tick volume can go negative (ALUMINI31DEC26FUT 5m on
+            # 23-11-2026 21:45 held -1,387,600). The chart refuses a series with
+            # one negative volume ("History contains an invalid candle") on every
+            # interval that reads it, so the volume is 0 and the prices stay.
+            df["volume"] = df["volume"].clip(lower=0)
             df["oi"] = df["oi"].astype(int)
 
             # Sort by timestamp and remove duplicates
