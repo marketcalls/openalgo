@@ -314,5 +314,6 @@ SPEC = EngineSpec(
     ),
     memory_cap_mb=4096,
     private_home=True,
+    private_home_kept=True,
     hooks={"machine_policy": machine_policy, "login_failure": login_failure},
 )

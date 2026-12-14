@@ -1263,7 +1263,7 @@ def sign_in_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> 
     if not path:
         return None
     if spec.sign_in.terminal_in_own_home:
-        own = procs.scratch_root_path() / f"home-{spec.kind}" / "home"
+        own = procs.private_home_path(spec) / "home"
         return _own_home_command(ctx, str(own), path, spec.sign_in.terminal_args)
     return _program_command(ctx, path, spec.sign_in.terminal_args)
 
@@ -1283,7 +1283,12 @@ def _own_home_command(ctx: CommandContext, home: str, path: str, args: Iterable[
             "& { $before = $env:USERPROFILE; try { $env:USERPROFILE = "
             f"{own}; {program} }} finally {{ $env:USERPROFILE = $before }} }}"
         )
-    prefix = ["sudo", "-u", ctx.run_as] if ctx.run_as is not None else []
+    if ctx.container is not None:
+        prefix = ["docker", "exec", "-it", ctx.container]
+    elif ctx.run_as is not None:
+        prefix = ["sudo", "-u", ctx.run_as]
+    else:
+        prefix = []
     return shlex.join([*prefix, "env", f"HOME={home}", path, *args])
 
 

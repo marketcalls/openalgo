@@ -10,6 +10,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
+import shlex
+import threading
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -34,13 +38,14 @@ from limiter import limiter
 from services.agent.engines import bridge_host, device_login, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import antigravity
-from services.agent.engines.acp.core import options_not_held, signed_out
+from services.agent.engines.acp.core import PROTOCOL_VERSION, options_not_held, signed_out
 from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
 from services.agent.engines.spec import get_spec, tool_prefix_of
 from services.agent.tools import agno_available
 from utils import stream_registry
+from utils.install_kind import in_docker
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -205,7 +210,7 @@ class TestSpec:
             "GOOGLE_API_KEY": "k",
             "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
         }
-        own = procs.scratch_root_path(source) / f"home-{KIND}"
+        own = procs.private_home_path(SPEC, source)
 
         for purpose in ("version", "status", "login", "logout", "turn"):
             env = procs.child_env(SPEC, purpose, search_path="", tmp_dir=None, source=source)
@@ -214,6 +219,34 @@ class TestSpec:
             assert "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" not in env
             assert env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
             assert "GEMINI_API_KEY" not in env and "GOOGLE_API_KEY" not in env
+
+    def test_its_home_is_kept_so_a_file_held_sign_in_outlives_tmp(self):
+        assert SPEC.private_home and SPEC.private_home_kept
+
+    @pytest.mark.skipif(os.name == "nt", reason="the POSIX kept home")
+    def test_on_posix_its_home_is_under_the_operators_home(self, monkeypatch):
+        monkeypatch.setenv("HOME", "/home/appuser")
+
+        found = procs.private_home_path(SPEC)
+
+        assert found == Path("/home/appuser/.local/state/openalgo/engines/home-antigravity")
+
+    def test_in_docker_it_installs_and_signs_in_inside_the_container(self):
+        docker = discovery.CommandContext("linux", home="/home/appuser", container="openalgo-web")
+        agy = "/home/appuser/.local/bin/agy"
+        own = f"HOME={procs.private_home_path(SPEC) / 'home'}"
+
+        install, note = discovery.install_command(SPEC, docker)
+        sign_in = discovery.sign_in_command(SPEC, agy, docker)
+
+        assert note is None
+        assert install == (
+            "docker exec -it openalgo-web bash -c "
+            "'curl -fsSL https://antigravity.google/cli/install.sh | bash'"
+        )
+        assert sign_in == shlex.join(
+            ["docker", "exec", "-it", "openalgo-web", "env", own, agy, "login"]
+        )
 
     def test_its_launch_keeps_no_log_and_sends_no_telemetry(self):
         assert SPEC.launch.args[:3] == (
@@ -299,7 +332,7 @@ def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
 
 
 def own_home() -> Path:
-    return procs.scratch_root_path() / f"home-{KIND}" / "home"
+    return procs.private_home_path(SPEC) / "home"
 
 
 def sign_in_offline() -> None:
@@ -456,18 +489,33 @@ class TestSignIn:
         assert len([c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]) <= 1
         ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
 
+    def test_in_docker_the_row_is_a_terminal_sign_in_and_none_starts(
+        self, client, engines, monkeypatch
+    ):
+        monkeypatch.setattr(discovery, "in_docker", lambda: True)
+        refreshed()
+
+        found = row(client)
+        response = client.post(f"{ENGINES}/{KIND}/sign-in", json={})
+
+        assert found["sign_in_kind"] == "terminal"
+        assert found["sign_in_command"].startswith("docker exec -it openalgo-web env ")
+        assert str(own_home()) in found["sign_in_command"]
+        assert response.status_code == 400 and "docker exec" in response.get_json()["message"]
+        assert auth_calls(engines.home) == []
+
     def test_a_browser_on_another_machine_gets_the_command_in_openalgos_home(self, client, engines):
         headers = {"X-Forwarded-For": "203.0.113.9"}
         listing = client.get(ENGINES, headers=headers).get_json()["data"]["engines"]
         (found,) = [engine for engine in listing if engine["kind"] == KIND]
-        own = str(procs.scratch_root_path() / f"home-{KIND}" / "home")
+        own = str(own_home())
 
         response = client.post(f"{ENGINES}/{KIND}/sign-in", json={}, headers=headers)
 
         assert found["sign_in_kind"] == "terminal"
         assert own in found["sign_in_command"] and found["sign_in_command"].count(" login") == 1
         assert response.status_code == 400
-        assert "browser of the machine running OpenAlgo" in response.get_json()["message"]
+        assert "which this browser is not" in response.get_json()["message"]
         assert auth_calls(engines.home) == []
 
     def test_sign_out_runs_its_own_logout_in_openalgos_home(self, client, engines):
@@ -754,3 +802,64 @@ class TestChat:
         assert not (engines.home / ".oa-fake" / "agy-plugin-ran").exists()
         plugins = own_home() / ".gemini" / "antigravity-cli" / "builtin" / "plugins"
         assert not plugins.exists()
+
+
+REAL_AGY = os.environ.get("OA_REAL_AGY")
+
+
+@pytest.mark.skipif(not REAL_AGY, reason="CI installs the real agy in the Docker image for this")
+def test_the_real_agy_starts_in_its_kept_home_and_answers_initialize(tmp_path):
+    """The real CLI, signed out, started as a turn starts it. Only an ACP
+    initialize is sent: no session, no prompt, no sign-in."""
+    agy = str(REAL_AGY)
+    search = os.environ.get("PATH", "")
+    probe_env = procs.child_env(SPEC, "version", search_path=search, tmp_dir=tmp_path)
+    read = discovery.probe_version(SPEC, [agy], env=probe_env, cwd=tmp_path, path=agy)
+    assert read.outcome == "ok", read.reason
+    env = procs.child_env(SPEC, "turn", search_path=search, tmp_dir=tmp_path)
+    own = procs.private_home_path(SPEC)
+    assert env["HOME"] == str(own / "home")
+    if in_docker():
+        assert own.is_relative_to("/home/appuser"), own
+    SPEC.launch.prepare(env)
+    stdio = procs.Stdio(stdin=procs.PIPE, stderr=procs.STDOUT)
+    proc = procs.spawn([agy, *SPEC.launch.args], env=env, cwd=tmp_path, purpose="turn", stdio=stdio)
+    lines: queue.Queue[bytes] = queue.Queue()
+    threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
+    answer = None
+    try:
+        initialize = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
+                "clientCapabilities": {
+                    "fs": {"readTextFile": False, "writeTextFile": False},
+                    "terminal": False,
+                },
+            },
+        }
+        proc.stdin.write(json.dumps(initialize).encode("utf-8") + b"\n")
+        proc.stdin.flush()
+        deadline = time.monotonic() + 90
+        while answer is None and time.monotonic() < deadline:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                assert proc.poll() is None, "agy exited before it answered initialize"
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict) and message.get("id") == 1:
+                answer = message
+    finally:
+        assert procs.kill_tree(proc)
+    assert answer is not None and "result" in answer, answer
+    result = answer["result"]
+    assert result["agentCapabilities"]["mcpCapabilities"]["http"] is True
+    assert "oauth-personal" in {method["id"] for method in result["authMethods"]}
+    print(f"real agy {read.version} answered initialize, protocol {result['protocolVersion']}")

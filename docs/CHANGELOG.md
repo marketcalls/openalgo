@@ -40,7 +40,12 @@ fix, live in [docs/releases](releases/).
   tools set to Ask first.
 - **Held to 4 GB.** A reply whose Antigravity grows past 4 GB of memory is
   stopped, with a sentence saying why.
-- Antigravity runs on Windows, macOS and Linux, not in the Docker image.
+- **Windows, macOS, Linux and Docker.** In OpenAlgo's Docker install,
+  install Antigravity inside the container and sign in with the command
+  Agent settings shows; the program and the sign-in stay on the
+  `openalgo_home` volume, so an image update keeps them. On Linux and macOS
+  Antigravity's own home is under `~/.local/state/openalgo/engines`, so the
+  sign-in also survives a restart.
 
 ### Agent: OpenCode as an engine
 

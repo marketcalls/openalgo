@@ -160,6 +160,7 @@ from services.agent.switches import Switch
 from services.agent.tools import ToolContext, snapshot_cards
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
+from utils.install_kind import in_container
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -2385,6 +2386,15 @@ def _browser_is_remote() -> bool:
     return not (mapped or peer).is_loopback
 
 
+def _browser_sign_in_here() -> bool:
+    """Whether a CLI's own browser sign-in (``acp_browser``) can open its page in
+    this request's browser: only for a browser on the machine running OpenAlgo,
+    and never from a container, which has no browser of its own."""
+    if engine_discovery.in_docker() or in_container():
+        return False
+    return not _browser_is_remote()
+
+
 def _engine_unavailable(spec: EngineSpec) -> str | None:
     """Why the engine cannot run on this server at all, or None."""
     return engine_discovery.never_runs_here(spec, current_platform())
@@ -2438,15 +2448,18 @@ def _unix_seconds(stamp: str | None) -> int | None:
 
 
 def _engine_snapshot(
-    spec: EngineSpec, row: Mapping[str, Any], saved: Mapping[str, Any] | None, *, remote: bool
+    spec: EngineSpec,
+    row: Mapping[str, Any],
+    saved: Mapping[str, Any] | None,
+    *,
+    browser_here: bool,
 ) -> dict[str, Any]:
     """One discovery row in the shape of ``EngineSnapshot``.
 
     ``installed`` is False only when discovery found no program: an engine it
     could not ask (a timeout, a permission) is installed with no version, so
-    the panel asks for attention instead of offering an install. A browser on
-    another machine gets an ``acp_browser`` sign-in as ``terminal``: the CLI
-    would open its page on the machine running OpenAlgo.
+    the panel asks for attention instead of offering an install. An
+    ``acp_browser`` sign-in is ``terminal`` unless :func:`_browser_sign_in_here`.
     """
     saved = saved or {}
     unavailable = _engine_unavailable(spec)
@@ -2484,7 +2497,9 @@ def _engine_snapshot(
         "enabled": bool(saved.get("enabled")),
         "reason": row["reason"],
         "install_command": install,
-        "sign_in_kind": "terminal" if sign_in.kind == "acp_browser" and remote else sign_in.kind,
+        "sign_in_kind": (
+            "terminal" if sign_in.kind == "acp_browser" and not browser_here else sign_in.kind
+        ),
         "sign_in_command": row["sign_in_command"],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
@@ -2516,8 +2531,11 @@ def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]
         engine_discovery.saved_cli_paths(settings), remote_client=remote
     )
     ctx = engine_discovery.command_context(remote_client=remote)
+    browser_here = _browser_sign_in_here()
     engines = [
-        _engine_snapshot(get_spec(row["kind"]), row, settings.get(row["kind"]), remote=remote)
+        _engine_snapshot(
+            get_spec(row["kind"]), row, settings.get(row["kind"]), browser_here=browser_here
+        )
         for row in data["engines"]
     ]
     run_as = {"user": ctx.run_as, "home": ctx.home} if ctx.run_as else None
@@ -2900,12 +2918,12 @@ def start_engine_sign_in(kind: str):
             f"then check again. OpenAlgo never signs in to {spec.title} for you.",
             400,
         )
-    if spec.sign_in.kind == "acp_browser" and _browser_is_remote():
+    if spec.sign_in.kind == "acp_browser" and not _browser_sign_in_here():
         command = _engine_sign_in_command(spec.kind)
-        run = f" Or run this there: {command}" if command else ""
+        run = f" Run this on the machine running OpenAlgo: {command}" if command else ""
         return _error(
-            f"{spec.title} opens its sign-in page in the browser of the machine running "
-            f"OpenAlgo, so sign in from Agent settings on that machine.{run}",
+            f"{spec.title} opens its sign-in page in a browser on the machine running "
+            f"it, which this browser is not.{run}",
             400,
         )
     unavailable = _engine_unavailable(spec)

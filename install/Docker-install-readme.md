@@ -153,6 +153,20 @@ What to know before you install them:
 - **Bot commands run only at Full access inside Docker.** OpenAlgo cannot box a command in the container, so at Ask for approval and Approve for me a bot runs no command there. At Full access a command runs without a sandbox and without approval cards, as the user that owns `/app`, so it can read OpenAlgo's own files, `.env` with the broker keys in it, and the database, and could place an order without the order approval card. OpenAlgo asks you to confirm this before Full access, and refuses it without that confirmation. If you install bubblewrap in the image, an API model runs no command at all; the Commands page says so.
 - **Codex's own sandbox does not start inside Docker**, which blocks the user namespace it needs (so do some Linux hosts, such as Ubuntu 23.10 and later). Codex runs no command unless a bot's commands allow it, and in the container they run only at Full access; Agent settings says so on Codex's row.
 
+### Google Antigravity for the Agent (optional)
+
+Google ships the Antigravity CLI (`agy`, 1.5.30 or newer) for Linux on x64 and arm64, so it runs in the container on both. Install it with Google's installer, which puts `agy` in `/home/appuser/.local/bin` on the `openalgo_home` volume, then sign in once in a terminal:
+
+```bash
+docker exec -it openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
+docker exec -it openalgo-web env HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home /home/appuser/.local/bin/agy login
+```
+
+- **Sign in with the command, not the button.** Antigravity's own sign-in opens Google in a browser on the machine running `agy`, and the container has none, so in Docker Agent settings shows this command in place of a Sign in button. Follow what `agy login` prints. OpenAlgo never sees your password or the code.
+- **The `HOME=` part matters.** OpenAlgo runs Antigravity in a home of its own, so your own Antigravity settings, MCP servers, plugins and rules never load in a chat. The sign-in has to be made in that home, which is on the volume, so an image update keeps it. Agent settings shows the command with the right home for your container.
+- **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites Antigravity's settings in that home: its shell, file and web actions are denied and every action of its own must ask, and OpenAlgo refuses each request. Orders are not offered to Antigravity.
+- **An Antigravity administrator policy file** (`/etc/antigravity/admin_settings.json`) in the container keeps Antigravity off, with a sentence naming the file. The image has none.
+
 ---
 
 ## Server Installation (Ubuntu/Debian with SSL)

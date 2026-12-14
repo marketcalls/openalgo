@@ -1074,6 +1074,66 @@ tool they add.
 - Platforms: Windows, macOS and Linux through npm (`opencode-ai`). Not in the
   Docker image (engines refuse to run in Docker for now).
 
+**Antigravity** (`acp/antigravity.py`, agy 1.5.30). `agy acp
+--disable-telemetry --include-default-customizations=false --log-file <null
+device>` in the conversation folder; its log records every ACP message, the
+bridge's bearer token included, so it goes to the null device.
+
+- Home: every agy child runs in a home of OpenAlgo's own
+  (`EngineSpec.private_home`, `private_home_kept`), `<scratch
+  root>\home-antigravity\home` on Windows and
+  `<HOME>/.local/state/openalgo/engines/home-antigravity/home` on POSIX, which
+  outlives a reboot and, in Docker, sits on the `openalgo_home` volume.
+- Lever: before each launch `prepare` replaces
+  `<home>/.gemini/antigravity-cli/settings.json`, atomically, with
+  `toolPermission: strict`, `agentMode: default` and deny rules for
+  `command(*)`, `read_file(*)`, `write_file(*)`, `read_url(*)` and
+  `execute_url(*)`; replaces `.gemini/config/mcp_config.json` with no servers;
+  and removes `antigravity-cli/builtin/plugins` and `config/plugins` (a link or
+  junction is removed itself, never followed). A hostile file there is
+  replaced, never merged.
+- Session: the bridge is mounted over loopback HTTP (agy takes MCP servers
+  only by URL), named in `_meta.antigravity.eagerMcpServers` (else its tools
+  load lazily through `call_mcp_tool`), with OpenAlgo's instructions in
+  `_meta.antigravity.systemPrompt.append`. The mode must echo `default`, else
+  the turn is refused before the prompt.
+- Calls: a permission request is allowed only for a bridge call. A call agy's
+  deny rules refused, answered with exactly agy's words (`'<action>' is denied
+  by your permission settings (<reason>)`, `AcpLaunch.refusal`), ran nothing;
+  any other call of its own that starts or fails is a breach.
+- Built-in plugin: agy 1.5.30 unpacks a `swarm` plugin into `builtin/plugins`
+  at `session/new` whenever `builtin/.checksum` differs. Removing the folder
+  holds while the checksum stands, so the first turn after an install or an
+  update may still see it: its tools then ask (strict) and are refused, and
+  one that runs is a breach.
+- Machine policy: `admin_settings.json` (`/etc/antigravity`,
+  `/Library/Application Support/Antigravity`, `%ProgramData%\Antigravity`)
+  can turn plugins, a gateway and browser controls on, and no home of
+  OpenAlgo's keeps it out. Its existence, checked and never read, keeps
+  Antigravity off with a sentence naming the file, at the listing, the Test,
+  sign-in and every turn. Google's enterprise admin controls, fetched from
+  Google, only narrow (tools, MCP allowlists, plugins, auto mode); an MCP
+  allowlist without the bridge refuses the turn (bridge never listed).
+- Sign-in: kind `acp_browser`. For a browser on the machine running OpenAlgo
+  (loopback, not in a container), the Engines panel starts `agy acp` in
+  OpenAlgo's home and sends `authenticate {methodId: "oauth-personal"}`; agy
+  opens Google in the system browser and takes the redirect on its own
+  loopback listener. OpenAlgo shows no link or code and reads only the
+  answer; one sign-in at a time, 300 s, the tree killed after. Anywhere else,
+  the row is `terminal`: `agy login` with OpenAlgo's home
+  (`docker exec -it <container> env HOME=<home> agy login` in Docker). The
+  sign-in is in the OS keyring, or in that home where there is none. Status
+  is `agy login --status`'s exit code in that home, and every turn's
+  `session/new` answers `-32000` when signed out; sign-out is `agy logout`
+  there. Decision 13 holds: OpenAlgo never relays a Google code.
+- Approvals: agy's wait on an MCP call is unknown, so it is offered no tool
+  that needs the trader's approval.
+- Memory: capped at 4 GB.
+- Platforms: Windows, macOS and Linux (x64 and arm64, glibc and musl), through
+  Google's installer, and in the Docker image: CI installs the real agy in the
+  image as appuser and checks that it starts in its kept home and answers an
+  ACP `initialize` (no session, no prompt, no sign-in).
+
 ### Confinement
 
 This section implements non-negotiables 22 and 23 for every engine. Claude
@@ -1295,7 +1355,7 @@ engine's batch must show against the real CLI before its spec ships
 | Factory Droid | `session/set_mode normal`, its strictest, which "auto-approves reads only" | ACP `mcpServers` | a lever that makes reads ask; ships as "cannot be confined yet" without one |
 | OMP | none known | ACP `mcpServers` | an advertised mode in which every tool asks; ships as "cannot be confined yet" without one |
 | DeepSeek Harness | dsh runs tools in a workspace-write sandbox and asks to escalate; an LLM reviewer for those asks is never used | ACP `mcpServers` | reads outside the working folder ask, and escalations arrive as ACP permission requests, with no plugin |
-| Antigravity | mode stays `default`, with `yolo` and `auto_edit` refused; it expects the client's file system, which OpenAlgo never advertises | ACP `mcpServers` | without client `fs`, its file tools are absent or ask |
+| Antigravity | `settings.json` in OpenAlgo's own home replaced every turn: `toolPermission: strict`, deny rules for its shell, file and web actions, no MCP servers, plugins removed; mode held at `default` (echo checked); no client `fs` | ACP `mcpServers` over loopback HTTP | every action of its own is denied or asks and is rejected; checked with the fake CLI, unverified against a real turn |
 | Custom ACP | rejection by default and the tripwire only | ACP `mcpServers` | nothing in advance: the user runs the Test on their own command |
 
 ### Engine tool lookup
@@ -2020,8 +2080,8 @@ documents.
 | --- | --- | --- |
 | `terminal` | shows the exact command, server-correct (see **Discovery**) | Claude Code always (compliance 2); OpenCode, Factory Droid, Hermes, Cline, Qwen Code, OMP; and every candidate below until its batch proves a code or link |
 | `device` | starts the vendor's own login and shows only its code and link | Codex `codex login --device-auth`, Grok `grok login --device-auth`, Kimi `kimi login`, Cursor `cursor-agent login` with `NO_OPEN_BROWSER=1`; candidates proven per batch: Copilot `copilot login`, Kiro `kiro-cli login`, Devin `devin auth login`, Command Code `cmd login` |
-| `acp_browser` | sends `authenticate {methodId:"browser-auth"}`; the CLI opens the browser on its own machine, so only for a direct loopback request; otherwise a sentence | Mistral Vibe |
-| `pasted_code` | starts `agy acp --login`, which prints a Google link and waits for a code; shows the link; OpenAlgo never forwards the pasted code (decision 13), so the panel shows the terminal command | Antigravity |
+| `acp_browser` | sends ACP `authenticate` with the spec's method; the CLI opens the browser on its own machine, so only for a direct loopback request outside a container; otherwise the row is `terminal` | Antigravity (`oauth-personal`), Mistral Vibe (`browser-auth`) |
+| `pasted_code` | would show a link and forward a pasted code; OpenAlgo never forwards one (decision 13) | none |
 | `none` | shows how the CLI is set up; status by the ACP probe | DeepSeek Harness (key configured in dsh itself), Custom ACP |
 
 **Device and link logins** (`device_login.py`):
@@ -3287,7 +3347,7 @@ The engines with the most unusual runtime, and the generic one last.
 
 - **Build:** the four specs, hooks and profiles; DeepSeek's `session/resume`,
   permission merge and Node floor; Antigravity's discovery of a user-installed
-  `agy`, its `session/resume`, and its terminal sign-in (decision 13); Custom ACP's command field and refusal of key-like arguments.
+  `agy`, its `session/resume`, and its sign-in (`acp_browser` on loopback, else the terminal command; decision 13); Custom ACP's command field and refusal of key-like arguments.
 - **Acceptance:** the per-engine list for all four, plus: DeepSeek's
   permission request without details is merged before the rule is applied;
   Antigravity never receives a client `fs` capability, and its `fs/*` requests
@@ -3362,8 +3422,8 @@ The user asked for the recommended, compliant choice on each question (3 Dec
    client, and the banner in decision 3 asks for a new sign-in.
 5. **Approval timeout.** Five minutes for an order or connector approval on an
    engine turn, then deny.
-6. **Docker.** No CLIs in the image; the trader installs Claude Code or Codex
-   in the container, on the `openalgo_home` volume, and signs in there
+6. **Docker.** No CLIs in the image; the trader installs Claude Code, Codex
+   or Antigravity in the container, on the `openalgo_home` volume, and signs in there
    (Deployment model). ChatGPT plan access also works through the transferred
    sign-in.
 7. **OpenAlgo Desktop.** Decided at run time, not by product: the direct sign-in
