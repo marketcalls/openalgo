@@ -50,6 +50,9 @@ class AcpLaunch:
             has is one of the turn's bridge tools; one that is not is a breach.
         error_sentence: The trader's sentence for an error the engine
             answered the prompt with, by its code and words.
+        session_gone: Whether the error the engine answered a resume or a
+            load with says it no longer has that session, where its words do
+            not say so; the turn then starts a new session.
     """
 
     args: tuple[str, ...]
@@ -58,3 +61,4 @@ class AcpLaunch:
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
+    session_gone: Callable[[Mapping[str, Any]], bool] | None = None

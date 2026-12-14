@@ -268,6 +268,13 @@ def _serves_configuration(names: list[str]) -> str:
     )
 
 
+def session_gone(error: Mapping[str, Any]) -> bool:
+    """opencode 1.19.0 answers a resume or load of a session it does not have
+    with ``-32603`` "OpenCode service failure" from its ``session`` service."""
+    data = error.get("data")
+    return isinstance(data, dict) and data.get("service") == "session"
+
+
 def parse_providers(out: ProbeOutput) -> SignInStatus:
     """``opencode auth list``, which exits 0 either way.
 
@@ -357,6 +364,7 @@ SPEC = EngineSpec(
         own_calls_end_first=True,
         refusal=refusal_tools,
         error_sentence=error_sentence,
+        session_gone=session_gone,
     ),
     bridge_mount="acp_stdio",
     confinement=Confinement(

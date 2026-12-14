@@ -16,8 +16,9 @@ Knobs (``_fake_common``):
 - ``models``: the model ids ``session/new`` offers (``model`` select).
 - ``progress``: false to call the bridge without a ``progressToken``; by
   default each call carries one, as opencode 1.19.0's do.
-- ``session``: ``happy`` (default), ``gone`` (resume and load answer that the
-  session was not found), ``broken`` (they fail some other way), ``no-resume``
+- ``session``: ``happy`` (default), ``gone`` (resume and load answer as the
+  CLI does for a session it does not have, ``Shape.session_gone``), ``broken``
+  (they fail some other way), ``no-resume``
   (the agent advertises only ``loadSession``), ``unmounted`` (the session
   opens without starting its MCP servers, as an agent that ignores a server
   that failed to start).
@@ -74,6 +75,9 @@ class Shape:
     own_tools: tuple[str, ...]
     auth_methods: list[dict] = field(default_factory=list)
     answer: tuple[str, ...] = ("Hello from ", "the fake agent.")
+    session_gone: dict = field(
+        default_factory=lambda: {"code": -32603, "message": "Internal error: Session not found"}
+    )
 
 
 def send(message: dict) -> None:
@@ -508,7 +512,7 @@ class Agent:
         else:
             wanted = str(params.get("sessionId") or "")
             if mode == "gone" or wanted not in self.sessions():
-                self.error(request_id, -32603, f"Internal error: Session not found: {wanted}")
+                send({"jsonrpc": "2.0", "id": request_id, "error": self.shape.session_gone})
                 return
             if mode == "broken":
                 self.error(request_id, -32603, "Internal error: database is locked")

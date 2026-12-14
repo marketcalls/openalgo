@@ -575,7 +575,9 @@ class AcpStream:
         text = error.get("message") if isinstance(error.get("message"), str) else ""
         if method in ("session/resume", "session/load"):
             self._loading = False
-            if any(word in str(text).lower() for word in _SESSION_GONE_WORDS):
+            if any(word in str(text).lower() for word in _SESSION_GONE_WORDS) or (
+                self._launch.session_gone is not None and self._launch.session_gone(error)
+            ):
                 logger.info(f"{title} no longer has session {self._request.session_id}")
                 self._notices.append(Notice(level=NoticeLevel.WARNING, message=session_gone(title)))
                 params = {"cwd": self._cwd, "mcpServers": self._servers()}

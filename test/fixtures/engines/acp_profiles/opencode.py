@@ -74,6 +74,11 @@ SHAPE = acp_agent_server.Shape(
         }
     ],
     answer=("Hello from ", "fake OpenCode."),
+    session_gone={
+        "code": -32603,
+        "message": "Internal error: OpenCode service failure",
+        "data": {"service": "session"},
+    },
 )
 
 
