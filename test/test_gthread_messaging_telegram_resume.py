@@ -47,7 +47,7 @@ def _boot_block() -> ast.Module:
         for node in ast.walk(tree)
         if isinstance(node, ast.Try) and "telegram_bot_service." in ast.unparse(node)
     ]
-    innermost = [
+    innermost: list[ast.stmt] = [
         node for node in blocks if not any(o is not node and o in ast.walk(node) for o in blocks)
     ]
     assert len(innermost) == 1, "app.py should start the Telegram bot from one try block"
@@ -214,7 +214,7 @@ def fake(monkeypatch):
 @pytest.fixture
 def started(store, fake):
     """The services a test starts; each bot thread is stopped and joined after it."""
-    services = []
+    services: list[tg.TelegramBotService] = []
     yield services
     for svc in services:
         svc._gen_stop.set()
