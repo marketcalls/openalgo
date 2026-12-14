@@ -14,7 +14,7 @@ reports a days-to-expiry of 0.
 
 import os
 import sys
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 os.environ.setdefault("API_KEY_PEPPER", "test-pepper-value-at-least-32-chars")
@@ -118,3 +118,33 @@ def test_exchange_expiry_times_are_shared_by_both_helpers():
         assert (parsed.hour, parsed.minute) == (hour, minute)
         built = get_expiry_datetime("11AUG26", exchange)
         assert (built.hour, built.minute) == (hour, minute)
+
+
+@pytest.mark.parametrize("exchange", ["CDS", "BCD"])
+def test_a_currency_option_on_either_exchange_stops_at_1230(exchange):
+    assert get_exchange_expiry_time(exchange, expiry_date=date(2026, 12, 29)) == (12, 30)
+    built = get_expiry_datetime("29DEC26", exchange)
+    assert (built.hour, built.minute) == (12, 30)
+
+
+class _ClockAt(datetime):
+    """``now`` is 28 December 2026, 13:00 IST: 23 hours 30 minutes before a 12:30 cut-off."""
+
+    @classmethod
+    def now(cls, tz=None):
+        moment = datetime(2026, 12, 28, 7, 30, tzinfo=UTC)
+        return moment.astimezone(tz) if tz is not None else moment.replace(tzinfo=None)
+
+
+@pytest.mark.parametrize(
+    ("exchange", "underlying", "days"),
+    [("CDS", "USDINR", 0), ("BCD", "USDINR", 0), ("NFO", "NIFTY", 1)],
+)
+def test_the_straddle_chart_counts_days_to_the_contract_s_own_cut_off(
+    monkeypatch, exchange, underlying, days
+):
+    from services import straddle_chart_service
+
+    monkeypatch.setattr(straddle_chart_service, "datetime", _ClockAt)
+
+    assert straddle_chart_service._calculate_days_to_expiry("29DEC26", exchange, underlying) == days
