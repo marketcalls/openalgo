@@ -228,6 +228,8 @@ jobs:
             test/test_agent_openscript_tool.py \
             test/test_agent_openui_tool.py \
             test/test_agent_view_reads.py \
+            test/test_agent_data_shapes.py \
+            test/test_agent_show_data.py \
             test/test_agent_order_limits.py \
             test/test_agent_order_tool_arguments.py \
             test/test_agent_prompt_cache.py \
@@ -599,6 +601,8 @@ jobs:
           test/test_agent_openscript_tool.py
           test/test_agent_openui_tool.py
           test/test_agent_view_reads.py
+          test/test_agent_data_shapes.py
+          test/test_agent_show_data.py
           test/test_agent_order_limits.py
           test/test_agent_order_tool_arguments.py
           test/test_agent_prompt_cache.py
