@@ -33,19 +33,23 @@ fix, live in [docs/releases](releases/).
   in the bot's work folder; at Ask for approval it runs the commands it
   counts as read-only without asking, which the level says. A Codex turn does
   not start while Codex would load project settings for the work folder or
-  the chat's folder, or while a rule in Codex's own rules folder
-  (`~/.codex/rules`, where its "don't ask again" answers go) would run a
-  command without asking; it names the file to fix. An API model gets a
+  the chat's folder, or while a file in Codex's own rules folder
+  (`~/.codex/rules`, where its "don't ask again" answers go) holds anything
+  but plain rules that ask or refuse; it names the file to fix. An API model gets a
   `run_command` tool that runs in PowerShell on Windows and bash or sh
   elsewhere, streams its output into the step, stops after a time limit, and
   caps its output at 1 MB and its memory at 2 GB, and kills the whole process
   tree on Stop.
 - **Secrets stay hidden.** A command's live output, its result, its step,
   its record and the card hide OpenAlgo's own keys from `.env` (the pepper,
-  the app key, the broker's key and secret) wherever they appear, any value
-  named as a key, secret, token or password, and the common key shapes, a
-  line at a time on every model kind, while instrument tokens, symbols and
-  order ids stay as they are. A command holding one cannot be saved. Grok and other ACP engines do not run commands.
+  the app key, the broker's key and secret) wherever they appear, also in
+  hex, base64 or cut across lines, any value named as a key, secret, token,
+  TOTP or password, an Authorization or Cookie header, the brokers' session
+  tokens (`susertoken`, `jKey`, `enctoken`, feed and access tokens) and the
+  common key shapes, on every model kind, while instrument tokens, symbols
+  and order ids stay as they are. A `.env` value shorter than 12 characters,
+  or of one kind of character, is hidden only where it is named, and the log
+  says which. A command holding one cannot be saved. Grok and other ACP engines do not run commands.
 - **A work folder per bot**, in your user's data folder, outside OpenAlgo's
   own folder, and changeable to any folder that is not inside OpenAlgo's,
   however its path is written (links, junctions, short names, a trailing dot,

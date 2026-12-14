@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import base64
 import time
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -55,6 +57,27 @@ NAMED_SHAPES = {
     "access token": ("access_token: abcdefgh", "abcdefgh"),
     "plain token": ("token=abc123def", "abc123def"),
     "an unclosed quote": ("API_KEY_PEPPER = 'a3f1c2d4e5f60718293a4b5c6d7e", "a3f1c2d4e5f6"),
+    "upper-case access token": ("access_token: 9F86D081884C7D65", "9F86D081884C7D65"),
+    "upper-case refresh token": ("refresh_token=ABCD1234EFGH5678", "ABCD1234EFGH5678"),
+    "totp key": ("totp_key: JBSWY3DPEHPK3PXP", "JBSWY3DPEHPK3PXP"),
+    "totp secret": ("totp_secret=JBSWY3DPEHPK3PXP", "JBSWY3DPEHPK3PXP"),
+    "totp": ("TOTP=JBSWY3DPEHPK3PXP", "JBSWY3DPEHPK3PXP"),
+    "basic authorization": ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNz"),
+    "authorization in json": ('{"Authorization": "token Zx9kQ2mP"}', "Zx9kQ2mP"),
+    "cookie": ("Cookie: sid=abc123def456; theme=dark", "abc123def456"),
+    "shoonya user token": ("susertoken=" + "6b2f0c1e9a8d7c6b" * 4, "6b2f0c1e9a8d7c6b"),
+    "jkey": ("jKey=a1b2c3d4e5f6", "a1b2c3d4e5f6"),
+    "session token": ('{"session_token": "s3ss10nVal"}', "s3ss10nVal"),
+    "auth token": ("auth_token=Au7hT0kenX", "Au7hT0kenX"),
+    "user token": ("usertoken: U5erT0ken99", "U5erT0ken99"),
+    "jwt token": ('"jwtToken": "Jw7T0kenValue"', "Jw7T0kenValue"),
+    "feed token": ("feed_token=F33dT0ken12", "F33dT0ken12"),
+    "zerodha enctoken": ("enctoken=En7T0kenValue", "En7T0kenValue"),
+    "session token header": ("x-session-token: Xs3ss10nT0k", "Xs3ss10nT0k"),
+    "a bare token alone": ("token: 99926000", "99926000"),
+    "a symbol as a bare token alone": ("token: BANKNIFTY", "BANKNIFTY"),
+    "pass": ("pass: hunter2hunter2", "hunter2hunter2"),
+    "mpin": ("mpin=482916", "482916"),
 }
 #: Trading data and ordinary text a tool result, a note or a message holds.
 KEPT = (
@@ -65,7 +88,16 @@ KEPT = (
     "fytoken=10100000002885",
     "Upstox instrument_key NSE_FO|45450 token=NSE_FO|45450",
     "NSE:RELIANCE-EQ token 2885",
-    "token: BANKNIFTY",
+    '{"token": "99926000", "symbol": "NIFTY"}',
+    "token=99926000 exchange=NSE",
+    '{"token": "99926000",\n  "tradingsymbol": "NIFTY"}',
+    "exchangetoken=12345678",
+    "nsesymboltoken=26000000",
+    "SourceToken=99926000",
+    "underlying_exchange_token=26000000",
+    "token_type: Bearer",
+    "SESSION_COOKIE_NAME=session",
+    '{"Authorization": "Bearer {{api_token}}"}',
     "token budget: 120000 tokens",
     "max_tokens=4096",
     "next_page_token=CAEaBQoDMTIz",
@@ -92,7 +124,7 @@ KEPT = (
     "C:/Users/trader/AppData/Local/OpenAlgo/agent_workspaces/bot-3",
 )
 #: Texts that made the earlier patterns read each character many times over.
-ADVERSARIAL = {
+ADVERSARIAL: dict[str, str] = {
     "dashed": "abc-",
     "dotted": "ab.",
     "prose": "The trader bought NIFTY at 24500. ",
@@ -108,14 +140,36 @@ ADVERSARIAL = {
     "addresses": "://a:",
     "provider starts": "sk-",
     "bearers": "Bearer ",
+    "instrument numbers": "token: 1\n",
+    "keys": "key=",
+    "data tokens": "instrument_token=1 ",
+    "hidden tokens": "token=abcDEF123456 ",
+    "headers": "Authorization: Basic ",
+    "bare tokens beside symbols": '{"token": "99926000", "symbol": "NIFTY"}\n',
 }
-#: Texts of many harmless names, each looked at on its own: slower, still linear.
-DENSE = {"instrument numbers": "token: 1\n", "keys": "key=", "data tokens": "instrument_token=1 "}
 MEGABYTE = 1_000_000
+#: How much longer ten times the text may take, where reading it in linear time
+#: takes ten times as long and reading it in quadratic time a hundred.
+LINEAR_GROWTH = 30
+#: The least time a tenth is taken to take, so the noise of a fast machine is not
+#: read as growth.
+FLOOR_SECONDS = 0.002
+#: The longest a megabyte of any text may take on the slowest runner.
+CEILING_SECONDS = 2.0
 
 
-def megabyte_of(unit: str) -> str:
-    return (unit * (MEGABYTE // len(unit) + 1))[:MEGABYTE]
+def sized(unit: str, size: int) -> str:
+    return (unit * (size // len(unit) + 1))[:size]
+
+
+def many_names(size: int) -> str:
+    return "".join(f"k{number}_token=v{number}AbC123xyz " for number in range(size // 20 + 1))[
+        :size
+    ]
+
+
+def noise(size: int) -> str:
+    return base64.urlsafe_b64encode(bytes(range(256)) * (size // 192 + 1)).decode()[:size]
 
 
 def fastest_seconds(text: str, runs: int = 3) -> float:
@@ -159,19 +213,74 @@ def test_a_tool_result_keeps_its_instrument_ids() -> None:
     assert redact(result) == result
 
 
-def test_openalgo_s_own_secret_values_are_hidden_wherever_they_appear(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pepper = "5f3c" * 16
-    monkeypatch.setenv("API_KEY_PEPPER", pepper)
-    monkeypatch.setenv("BROKER_API_SECRET", "Lx0pRtYw")
-    monkeypatch.setenv("APP_KEY", "short1")
+def test_a_bare_token_field_is_hidden_unless_it_is_an_instrument_s() -> None:
+    assert redact({"token": "9F86D081884C7D65"}) == {"token": REDACTED}
+    assert redact({"token": "99926000"}) == {"token": REDACTED}
+    beside = {"token": "99926000", "exchange": "NSE", "tradingsymbol": "NIFTY"}
+    assert redact(beside) == beside
+    assert redact({"token": 99926000}) == {"token": 99926000}
+
+
+PEPPER = "5f3c" * 16
+
+
+@pytest.fixture
+def loaded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
+    """OpenAlgo's environment holding a pepper, an app key and two values too plain to
+    hide wherever they appear; what the redaction logged about them."""
+    for name in list(audit.os.environ):
+        if audit.secret_name_kind(name) is not None:
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("API_KEY_PEPPER", PEPPER)
+    monkeypatch.setenv("APP_KEY", "Lx0pRtYw9Qz2")
+    monkeypatch.setenv("BROKER_API_SECRET", "12345678")
+    monkeypatch.setenv("BROKER_API_KEY", "password")
     monkeypatch.setenv("REDIRECT_URL", "Pq72Mn9vWx3b")
+    logged: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(audit.logger, "warning", lambda *args, **_: logged.append(args))
+    audit._environment_forms.cache_clear()
+    return logged
 
-    shown = redact_secrets(f"seen {pepper}, then Lx0pRtYw; short1 and Pq72Mn9vWx3b")
 
-    assert pepper not in shown and "Lx0pRtYw;" not in shown
-    assert "short1" in shown and "Pq72Mn9vWx3b" in shown
+def test_openalgo_s_own_secret_values_are_hidden_wherever_they_appear(
+    loaded: list[tuple[Any, ...]],
+) -> None:
+    shown = redact_secrets(f"seen {PEPPER}, then Lx0pRtYw9Qz2; and Pq72Mn9vWx3b")
+
+    assert PEPPER not in shown and "Lx0pRtYw9Qz2" not in shown and "Pq72Mn9vWx3b" in shown
+
+
+def test_a_short_or_plain_value_is_kept_in_ordinary_text_and_named_in_the_log(
+    loaded: list[tuple[Any, ...]],
+) -> None:
+    text = "Order 12345678 placed. Type your password to log in."
+
+    assert redact_secrets(text) == text
+    (warning,) = loaded
+    assert "BROKER_API_KEY, BROKER_API_SECRET" in warning[1]
+    assert "API_KEY_PEPPER" not in warning[1] and "APP_KEY" not in warning[1]
+
+
+@pytest.mark.parametrize(
+    ("form", "text"),
+    [
+        ("hex", PEPPER.encode().hex()),
+        ("upper-case hex", PEPPER.encode().hex().upper()),
+        ("base64", base64.b64encode(PEPPER.encode()).decode()),
+        ("base64url", base64.urlsafe_b64encode(PEPPER.encode()).decode()),
+        ("base64 inside more", base64.b64encode(b'{"k": "' + PEPPER.encode() + b'"}').decode()),
+        ("cut by line breaks", f"{PEPPER[:32]}\n{PEPPER[32:]}"),
+        ("cut by a Windows line break", f"{PEPPER[:20]}\r\n{PEPPER[20:]}"),
+    ],
+)
+def test_openalgo_s_own_secret_values_are_hidden_encoded_or_across_lines(
+    loaded: list[tuple[Any, ...]], form: str, text: str
+) -> None:
+    shown = redact_secrets(f"out: {text} end").replace("\n", "").replace("\r", "")
+
+    flat = text.replace("\n", "").replace("\r", "")
+    middle = flat[len(flat) // 2 - 6 : len(flat) // 2 + 6]
+    assert middle not in shown and REDACTED in shown, form
 
 
 def test_a_long_text_cut_for_the_record_never_shows_part_of_a_secret() -> None:
@@ -183,17 +292,21 @@ def test_a_long_text_cut_for_the_record_never_shows_part_of_a_secret() -> None:
     assert secret[:8] not in shown and "truncated" in shown
 
 
+def grows_in_proportion(text_of: Callable[[int], str]) -> None:
+    tenth = fastest_seconds(text_of(MEGABYTE // 10))
+    whole = fastest_seconds(text_of(MEGABYTE))
+    assert whole < CEILING_SECONDS, whole
+    assert whole < max(tenth, FLOOR_SECONDS) * LINEAR_GROWTH, (tenth, whole)
+
+
 @pytest.mark.parametrize("shape", sorted(ADVERSARIAL))
-def test_a_megabyte_of_an_awkward_text_is_read_in_a_tenth_of_a_second(shape: str) -> None:
-    assert fastest_seconds(megabyte_of(ADVERSARIAL[shape])) < 0.1
+def test_ten_times_an_awkward_text_takes_about_ten_times_as_long(shape: str) -> None:
+    grows_in_proportion(lambda size: sized(ADVERSARIAL[shape], size))
 
 
-def test_a_megabyte_of_random_base64url_is_read_in_a_tenth_of_a_second() -> None:
-    noise = base64.urlsafe_b64encode(bytes(range(256)) * 3000).decode()[:MEGABYTE]
-
-    assert fastest_seconds(noise) < 0.1
+def test_ten_times_as_many_different_names_takes_about_ten_times_as_long() -> None:
+    grows_in_proportion(many_names)
 
 
-@pytest.mark.parametrize("shape", sorted(DENSE))
-def test_a_megabyte_of_harmless_names_is_read_in_linear_time(shape: str) -> None:
-    assert fastest_seconds(megabyte_of(DENSE[shape])) < 0.5
+def test_ten_times_as_much_random_base64url_takes_about_ten_times_as_long() -> None:
+    grows_in_proportion(noise)

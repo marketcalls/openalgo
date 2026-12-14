@@ -11,8 +11,8 @@ sandbox; its own approval request stays declined.
 
 from __future__ import annotations
 
+import ast
 import os
-import re
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -56,8 +56,13 @@ RULES_SUFFIX = ".rules"
 #: The decisions of a rule that still asks or refuses; any other, and a
 #: ``prefix_rule`` with none (codex-cli 0.174.0 reads it as ``allow``), allows.
 ASKING_DECISIONS = frozenset({"prompt", "forbidden"})
-_RULE_CALL = re.compile(r"\b(prefix_rule|network_rule)\s*\(")
-_DECISION = re.compile(r"""\bdecision\s*=\s*(["'])([^"']*)\1""")
+#: The calls a rules file is made of. SECURITY: a ``.rules`` file is Starlark, a
+#: program: codex-cli 0.174.0 ``execpolicy check`` allows for a decision built by
+#: an expression, an alias of ``prefix_rule`` or a decision written only in a
+#: justification, so a file counts as asking only when OpenAlgo can read every
+#: line of it as one of these calls, of literals alone, deciding ``prompt`` or
+#: ``forbidden``; anything else counts as a file that allows.
+RULE_CALLS = frozenset({"prefix_rule", "network_rule"})
 MAX_RULES_BYTES = 1024 * 1024
 MAX_SHOWN_OUTPUT = 4000
 OUTSIDE_FOLDER = "Commands run only in the bot's work folder."
@@ -104,65 +109,45 @@ def codex_home(env: Mapping[str, str]) -> Path:
     return (Path(home) if home else Path.home()) / ".codex"
 
 
-def _code(text: str) -> str:
-    """``text`` without its comments and with every string's contents kept."""
-    kept: list[str] = []
-    quote = ""
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if quote:
-            kept.append(char)
-            if char == "\\" and index + 1 < len(text):
-                kept.append(text[index + 1])
-                index += 1
-            elif char == quote:
-                quote = ""
-        elif char in "\"'":
-            quote = char
-            kept.append(char)
-        elif char == "#":
-            while index < len(text) and text[index] != "\n":
-                index += 1
-            continue
-        else:
-            kept.append(char)
-        index += 1
-    return "".join(kept)
-
-
-def _call_arguments(code: str, start: int) -> str:
-    """The text between the parenthesis at ``start`` and the one that closes it."""
-    depth = 0
-    quote = ""
-    for index in range(start, len(code)):
-        char = code[index]
-        if quote:
-            quote = "" if char == quote else quote
-        elif char in "\"'":
-            quote = char
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-            if depth == 0:
-                return code[start + 1 : index]
-    return code[start + 1 :]
-
-
-def _allows(text: str) -> bool:
-    code = _code(text)
-    for call in _RULE_CALL.finditer(code):
-        decision = _DECISION.search(_call_arguments(code, call.end() - 1))
-        if decision is None or decision.group(2) not in ASKING_DECISIONS:
-            return True
+def _literal(node: ast.expr) -> bool:
+    if isinstance(node, ast.Constant):
+        return node.value is None or isinstance(node.value, str | int | float | bool)
+    if isinstance(node, ast.List | ast.Tuple):
+        return all(_literal(item) for item in node.elts)
+    if isinstance(node, ast.Dict):
+        return all(key is not None and _literal(key) for key in node.keys) and all(
+            _literal(item) for item in node.values
+        )
     return False
 
 
-def allowing_rules(home: Path) -> Path | None:
-    """The first rules file in ``home`` that lets a command run without asking, or None.
+def _asking_rule(statement: ast.stmt) -> bool:
+    if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
+        return False
+    call = statement.value
+    if not isinstance(call.func, ast.Name) or call.func.id not in RULE_CALLS or call.args:
+        return False
+    given = {keyword.arg: keyword.value for keyword in call.keywords}
+    if None in given or not all(_literal(value) for value in given.values()):
+        return False
+    decision = given.get("decision")
+    return isinstance(decision, ast.Constant) and decision.value in ASKING_DECISIONS
 
-    A file that cannot be read, or is too large to read, counts as one that allows.
+
+def asks_only(text: str) -> bool:
+    """Whether every statement of a rules file is a rule, of literals alone, that asks or
+    refuses. Read, never run; a file that does not parse counts as one that allows."""
+    try:
+        module = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    return all(_asking_rule(statement) for statement in module.body)
+
+
+def allowing_rules(home: Path) -> Path | None:
+    """The first rules file in ``home`` that may let a command run without asking, or None.
+
+    A file that cannot be read as UTF-8, or is too large to read, counts as one that allows.
     """
     folder = home / RULES_FOLDER
     try:
@@ -173,20 +158,21 @@ def allowing_rules(home: Path) -> Path | None:
         try:
             if path.stat().st_size > MAX_RULES_BYTES:
                 return path
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            text = path.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
             return path
-        if _allows(text):
+        if not asks_only(text):
             return path
     return None
 
 
 def rules_allow(title: str, path: Path) -> str:
-    """Why a turn with commands did not start: ``title`` has an allow rule in ``path``."""
+    """Why a turn with commands did not start: ``title`` may run commands unasked by ``path``."""
     return (
-        f"{title} has a rule in {path} that runs commands without asking, so a command could "
+        f"{title} has rules in {path} that may run commands without asking, so a command could "
         "skip your approval. Codex saves one there when you choose not to be asked again. "
-        "Take the allow rules out of that file, or delete it, then try again."
+        'Leave only prefix_rule or network_rule lines with decision="prompt" or '
+        'decision="forbidden" in that file, or delete it, then try again.'
     )
 
 

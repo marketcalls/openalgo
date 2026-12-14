@@ -4219,10 +4219,17 @@ A bot can run commands on the computer OpenAlgo runs on
   in Codex, whose config, hooks and exec policy a command could write). Nor
   does it start while a `.rules` file in Codex's home (`$CODEX_HOME/rules`,
   else `~/.codex/rules`, which codex-cli 0.174.0 loads at every thread start
-  and where it saves "don't ask again") holds a `prefix_rule` or
-  `network_rule` whose decision is not `prompt` or `forbidden` (no decision
-  is `allow`): Codex runs a command such a rule allows without asking, and no
-  setting leaves the rules out for a session. The refusal names the file. A Claude Code or Codex command an API model's could not run
+  and where it saves "don't ask again") holds anything but plain rules that
+  ask or refuse: Codex runs a command an allow rule matches without asking,
+  and no setting leaves the rules out for a session. A rules file is
+  Starlark, and `codex execpolicy check` allows under a decision built by an
+  expression, an alias of `prefix_rule` or a decision written only in a
+  justification, so `codex_turn.asks_only` parses the file with `ast` and
+  counts it as asking only when every statement is a direct call of
+  `prefix_rule` or `network_rule` with keyword arguments of literals alone
+  and a `decision` of `"prompt"` or `"forbidden"`; anything else, a file
+  that does not parse or is not UTF-8, counts as allowing. The refusal names
+  the file. A Claude Code or Codex command an API model's could not run
   (over 8,000 characters, a NUL, or a character that reorders how text is
   shown) is refused without a card.
 - **The card.** A command waiting for the trader is an engine request of kind
@@ -4235,20 +4242,33 @@ A bot can run commands on the computer OpenAlgo runs on
   settled however it ends, so the chat, the /trading panel, the Inbox,
   Telegram and WhatsApp show and answer the same card. A turn started without
   the trader waits on it until it expires; Stop denies it.
-- **What a command shows.** Its live output (a line at a time, so a value cut
-  across two pieces is still whole when it is checked), its result, its
-  step, its record and the card hide every value of OpenAlgo's environment
-  whose name names a key, secret, pepper, token or password (eight
-  characters or more), every `name=value`, `name: value` or JSON value so
-  named, and the common key shapes (`audit.redact_secrets`, the one
-  redaction every agent surface shares). A name counts by its whole segments
-  (`api_key`, `*_secret`, `password`, `access_token`, `pepper`, an upper-case
-  `*_KEY`), so `secret_sauce`, `primary_key`, `instrument_token`,
-  `next_page_token` and `fytoken` keep their values, and a token whose value
-  is an instrument's (all digits, `NSE_EQ|INE002A01018`, a symbol) is kept.
-  Every pattern starts where a run of its characters starts and never gives
-  back what it read, so a megabyte of any text is read in well under a tenth
-  of a second; an audited string is cut before it is read. A command holding
+- **What a command shows.** Its live output, its result, its step, its
+  record and the card hide every value of OpenAlgo's environment whose name
+  names a secret, in plain text, hex, base64 or base64url (whole or from any
+  of the three places it can start inside a longer encoding) and across line
+  breaks, every `name=value`, `name: value` or JSON value so named, an
+  `Authorization` or `Cookie` header to the end of its line, and the common
+  key shapes (`audit.redact_secrets`, the one redaction every agent surface
+  shares). A loaded value is hidden wherever it appears only when it has 12
+  characters or more of at least two kinds (lower case, upper case, digits,
+  the rest); a plainer one (`12345678`, `password`) is hidden only where it
+  is named, and the first redaction logs which settings those are. Live
+  output (`HeldLines`) goes on a line at a time, and holds the end of what it
+  passes on while that end begins one of those values
+  (`audit.secret_may_start`), even across line breaks or past the 4,096
+  characters held, so no piece shows part of one. A name counts by its whole
+  segments: `api_key`, `*_secret`, `password`, `pass`, `pwd`, `totp`,
+  `mpin`, `jKey`, an upper-case `*_KEY`, and every name ending in a token but
+  the instrument's, page's and count's (`access_token`, `susertoken`,
+  `jwtToken`, `enctoken`, `feed_token`; `instrument_token`, `symboltoken`,
+  `fytoken`, `exchange_token`, `next_page_token` and `max_tokens` keep their
+  values), while `secret_sauce`, `primary_key` and `SESSION_COOKIE_NAME` keep
+  theirs. A bare `token` keeps an instrument's exchange and id
+  (`NSE_EQ|INE002A01018`) and keeps a number or symbol only beside a symbol
+  or exchange field on its line or in its object; anywhere else its value is
+  hidden. Every pattern starts where a run of its characters starts and
+  never gives back what it read, so ten times the text takes about ten times
+  as long; an audited string is cut before it is read. A command holding
   one cannot be saved, and an Always allow answer on such a card saves
   nothing. The command still runs as the model wrote it. An API model reads
   the hidden output; Claude Code's and Codex's models read their shell's

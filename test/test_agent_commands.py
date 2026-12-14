@@ -6,6 +6,8 @@ harmless (``echo``, a marker file in a temporary folder).
 
 from __future__ import annotations
 
+import base64
+import itertools
 import json
 import os
 import sys
@@ -26,9 +28,10 @@ from services.agent import bots, builder, inbox, live_turns, switches
 from services.agent import tools as agent_tools
 from services.agent.commands import asking, levels, rules, sandbox, settings
 from services.agent.commands import engine as command_engine
-from services.agent.commands.output import HeldLines
+from services.agent.commands.output import MAX_HELD_CHARS, HeldLines
 from services.agent.engines import approvals
 from services.agent.engines import chat as engine_chat
+from services.agent.safety.audit import REDACTED
 from services.agent.tools import ToolContext
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -341,6 +344,45 @@ class TestSecretsAreHidden:
 
         assert PEPPER[:16] not in shown and PEPPER[-16:] not in shown
         assert shown.endswith("last")
+
+    @pytest.mark.parametrize("pieces", [1, 2, 3], ids=["one piece", "two pieces", "three"])
+    def test_a_secret_split_across_lines_never_shows_either_half(
+        self, monkeypatch: pytest.MonkeyPatch, pieces: int
+    ) -> None:
+        monkeypatch.setenv("API_KEY_PEPPER", PEPPER)
+        output = f"start\n{PEPPER[:32]}\n{PEPPER[32:]}\nlast\n"
+        cuts = [len(output) * part // pieces for part in range(pieces + 1)]
+        held = HeldLines()
+
+        shown = "".join(held.feed(output[a:b]) for a, b in itertools.pairwise(cuts))
+        shown += held.flush()
+
+        assert PEPPER[:16] not in shown and PEPPER[-16:] not in shown
+        assert shown.startswith("start\n") and shown.endswith("last\n")
+
+    def test_a_secret_cut_at_the_length_held_shows_none_of_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("API_KEY_PEPPER", PEPPER)
+        filler = "x" * (MAX_HELD_CHARS - 6)
+        held = HeldLines()
+
+        shown = [held.feed(filler + PEPPER[:6]), held.feed(PEPPER[6:7]), held.feed(PEPPER[7:])]
+        shown.append(held.flush())
+
+        assert PEPPER[:4] not in "".join(shown).replace(REDACTED, "")
+        assert "".join(shown).startswith(filler[:1000])
+
+    def test_an_encoded_secret_is_hidden_as_it_streams(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("API_KEY_PEPPER", PEPPER)
+        encoded = base64.b64encode(PEPPER.encode()).decode()
+        held = HeldLines()
+
+        shown = held.feed(f"{encoded[:30]}") + held.feed(f"{encoded[30:]}\n") + held.flush()
+
+        assert encoded[10:40] not in shown and REDACTED in shown
 
     def test_a_line_that_never_ends_is_passed_on_past_its_limit(self) -> None:
         held = HeldLines()

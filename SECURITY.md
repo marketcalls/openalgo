@@ -83,9 +83,12 @@ orders without asking never runs commands. Read this before you turn it on.
   commands is held off. A Codex turn with commands does not start while Codex
   loads project settings for the work folder or the chat's folder (a `.codex`
   folder in a project you trusted in Codex), nor while a `.rules` file in
-  Codex's home (`~/.codex/rules`, where Codex saves "don't ask again") holds a
-  rule that allows a command: Codex would run that command without asking,
-  and it offers no setting to leave those rules out for one session.
+  Codex's home (`~/.codex/rules`, where Codex saves "don't ask again") holds
+  anything but plain rules that ask or refuse: Codex would run a command an
+  allow rule matches without asking, and it offers no setting to leave those
+  rules out for one session. The file is read, never run, and one that is
+  not a list of `prefix_rule` or `network_rule` calls of literals deciding
+  `prompt` or `forbidden` counts as allowing.
 - **Claude Code's and Codex's own settings outlive the turn.** Both read
   their settings in your home folder (`~/.claude/settings.json`, `~/.codex`)
   at every start, for every bot and when you use them yourself. A command you
@@ -94,9 +97,12 @@ orders without asking never runs commands. Read this before you turn it on.
 - **Secrets are hidden from what a command shows.** Its live output, its
   result, the card, its record and a saved command hide any value of
   OpenAlgo's environment named as a key, secret, pepper, token or password
-  (the pepper, the app key, the broker's key and secret from `.env`), any
-  `name=value` or JSON value so named, and the common key shapes, a line at a
-  time. A command holding one cannot be saved. The command itself still runs
+  (the pepper, the app key, the broker's key and secret from `.env`) in
+  plain text, hex, base64 or base64url and across line breaks, any
+  `name=value` or JSON value so named, Authorization and Cookie headers, and
+  the common key shapes. Output is held a line at a time, and longer while
+  its end may begin one of those values. A value shorter than 12 characters,
+  or of one kind of character, is hidden only where it is named. A command holding one cannot be saved. The command itself still runs
   as written. An API model reads the hidden output too; Claude Code and Codex
   read their commands' output from their own shell, before OpenAlgo sees it.
 - **Codex runs read-only commands without asking.** At Ask for approval,

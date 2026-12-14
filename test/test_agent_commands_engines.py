@@ -451,6 +451,38 @@ def plant(folder: Path, name: str, settings_file: dict) -> None:
     (folder / ".claude" / name).write_text(json.dumps(settings_file), encoding="utf-8")
 
 
+#: Rules files ``codex execpolicy check`` (codex-cli 0.174.0) allows a command under, or
+#: that OpenAlgo cannot read as rules that ask: each counts as allowing.
+UNREAD_RULES = {
+    "a decision in a justification": (
+        'prefix_rule(pattern=["curl"], justification="decision=\'prompt\'")'
+    ),
+    "a justification before an allow": (
+        'prefix_rule(pattern=["curl"], justification="decision = \'forbidden\' noted", '
+        'decision="allow")'
+    ),
+    "an alias": 'p = prefix_rule\np(pattern=["curl"])',
+    "a conditional decision": (
+        'prefix_rule(pattern=["curl"], decision="prompt" if False else "allow")'
+    ),
+    "a built decision": 'prefix_rule(pattern=["curl"], decision="prompt"[:0] + "allow")',
+    "arguments from a dict": 'prefix_rule(**{"pattern": ["curl"], "decision": "allow"})',
+    "a positional decision": 'prefix_rule(["curl"], "prompt")',
+    "another call": 'load("more.star", "x")\nprefix_rule(pattern=["curl"], decision="prompt")',
+    "an assignment": 'x = 1\nprefix_rule(pattern=["curl"], decision="prompt")',
+    "a text": '"notes"\nprefix_rule(pattern=["curl"], decision="prompt")',
+    "a file that does not parse": 'prefix_rule(pattern=["curl"], decision="prompt"',
+}
+ASKING_RULES = """# saved by Codex
+prefix_rule(pattern=["git", "status"], decision="prompt", justification="asks first")
+prefix_rule(
+    pattern=["rm"],
+    decision="forbidden",
+)
+network_rule(host="example.com", protocol="https", decision="forbidden")
+"""
+
+
 class TestTheTradersOwnSettings:
     @pytest.mark.parametrize("level", ["ask", "auto"])
     def test_claude_code_asks_whatever_allow_rules_or_hooks_its_settings_hold(
@@ -537,8 +569,10 @@ class TestTheTradersOwnSettings:
         [
             'prefix_rule(pattern=["echo"], decision="allow")',
             'prefix_rule(\n    pattern = ["echo"],  # what Codex saves\n)',
+            'p = prefix_rule\np(pattern=["echo"], decision="prompt")',
+            'prefix_rule(pattern=["echo"], decision="prompt"[:0] + "allow")',
         ],
-        ids=["allow", "no-decision"],
+        ids=["allow", "no-decision", "alias", "built-decision"],
     )
     def test_codex_refuses_a_turn_while_a_rule_in_its_home_runs_a_command_unasked(
         self, app: Any, engines: Any, work: Path, tmp_path: Path, rule: str
@@ -557,6 +591,32 @@ class TestTheTradersOwnSettings:
         assert errors == [codex_commands.rules_allow("Codex", rules_file)]
         assert str(rules_file) in errors[0]
         assert cards(frames) == [] and ran(noted) == []
+
+    @pytest.mark.parametrize("text", list(UNREAD_RULES.values()), ids=list(UNREAD_RULES))
+    def test_a_rules_file_counts_as_allowing_unless_each_line_is_a_plain_rule_that_asks(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        rules_file = tmp_path / "rules" / "default.rules"
+        rules_file.parent.mkdir()
+        rules_file.write_text(text + "\n", encoding="utf-8")
+
+        assert codex_commands.allowing_rules(tmp_path) == rules_file
+
+    def test_a_rules_file_not_in_utf8_counts_as_allowing(self, tmp_path: Path) -> None:
+        rules_file = tmp_path / "rules" / "default.rules"
+        rules_file.parent.mkdir()
+        rules_file.write_bytes(b'prefix_rule(pattern=["\xff"], decision="prompt")\n')
+
+        assert codex_commands.allowing_rules(tmp_path) == rules_file
+
+    def test_a_file_of_plain_rules_that_ask_or_refuse_counts_as_asking(
+        self, tmp_path: Path
+    ) -> None:
+        rules_file = tmp_path / "rules" / "default.rules"
+        rules_file.parent.mkdir()
+        rules_file.write_text(ASKING_RULES, encoding="utf-8")
+
+        assert codex_commands.allowing_rules(tmp_path) is None
 
     @pytest.mark.parametrize(
         "rule",
