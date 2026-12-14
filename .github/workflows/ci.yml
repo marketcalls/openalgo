@@ -990,31 +990,27 @@ jobs:
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
-      # The real Codex binary, signed out, inside the image under Docker's
-      # default seccomp profile: does its own sandbox start here, and when it
-      # does, are a write and a network connection refused? `codex sandbox
-      # linux` runs a command under the sandbox with no sign-in. OpenAlgo
-      # gives Codex no execution environment, so this sandbox is a second
-      # layer; its read-only policy allows reads by design, so whether
-      # /app/.env is readable is reported, not asserted.
-      - name: Codex sandbox inside the image (real binary, signed out)
+      # The real Codex, signed out, inside the image under Docker's default
+      # seccomp profile, installed as a trader installs it: the vendor's
+      # installer, pinned, as appuser, which puts its bundled bubblewrap next
+      # to the program. `codex sandbox linux` runs a command under the
+      # sandbox with no sign-in. Where the sandbox starts, a write and a
+      # connection out must be refused (each after a control run outside it);
+      # its read-only policy allows reads by design, so whether /app/.env is
+      # readable is reported, not asserted. OpenAlgo gives Codex no execution
+      # environment, so this sandbox is a second layer.
+      - name: Codex sandbox inside the image (real program, signed out)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
         env:
           CODEX_VERSION: "0.174.0"
         run: |
-          case "${{ matrix.suffix }}" in
-            amd64) TRIPLE=x86_64-unknown-linux-musl ;;
-            arm64) TRIPLE=aarch64-unknown-linux-musl ;;
-          esac
-          BIN="$RUNNER_TEMP/codex-bin"
-          mkdir -p "$BIN"
-          curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-${TRIPLE}.tar.gz" \
-            | tar -xz -C "$BIN"
-          mv "$BIN/codex-${TRIPLE}" "$BIN/codex"
-          docker run --rm -v "$BIN:/opt/codex:ro" --entrypoint bash "$IMAGE" -c '
+          docker run --rm -e CODEX_VERSION --entrypoint bash "$IMAGE" -c '
           set -u
-          CODEX=/opt/codex/codex
+          curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release "$CODEX_VERSION" > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the Codex installer failed"; exit 1; }
+          CODEX="$HOME/.local/bin/codex"
           "$CODEX" --version
+          ls "$(dirname "$(readlink -f "$CODEX")")" "$(dirname "$(readlink -f "$CODEX")")/codex-resources" 2>&1 || true
           if ! "$CODEX" sandbox linux -- true > /tmp/start.log 2>&1; then
             echo "::warning::Codex'"'"'s sandbox does not start in this container:"
             cat /tmp/start.log
@@ -1030,7 +1026,7 @@ jobs:
           echo "RESULT write=refused"
           CONNECT="import socket; socket.create_connection((\"1.1.1.1\", 443), 5)"
           /app/.venv/bin/python -c "$CONNECT" || { echo "::error::the container cannot connect out at all"; exit 1; }
-          if "$CODEX" sandbox linux -- /app/.venv/bin/python -c "import socket; socket.create_connection((\"1.1.1.1\", 443), 5)" 2>/dev/null; then
+          if "$CODEX" sandbox linux -- /app/.venv/bin/python -c "$CONNECT" 2>/dev/null; then
             echo "::error::Codex'"'"'s sandbox let a command connect out"
             exit 1
           fi
