@@ -1,0 +1,470 @@
+"""A bot's command switch, level and working folder, and the grant one turn runs under.
+
+Commands are off for every bot, the built-in bot included, until the trader
+turns them on; turning them on starts at Ask for approval, and Full access is a
+second choice of its own. A chat may run at its own level
+(``ag_conversation.command_level``), and follows its bot's when it has none;
+the bot's switch is the master, so a chat never runs commands for a bot that
+has them off. Only a surface that shows the approval card runs commands: never
+voice.
+
+The working folder is the bot's own under this user's data folder
+(:func:`workspaces_root`) unless the trader names another. SECURITY: every
+working folder is outside OpenAlgo's folder and does not contain it, so a
+relative path from it does not reach ``.env`` or the database. A folder the
+trader names is absolute, and is compared and saved exactly as written.
+"""
+
+from __future__ import annotations
+
+import ntpath
+import os
+import posixpath
+import re
+import tempfile
+from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from database import agent_commands_db, agent_db
+from database.agent_commands_db import StoredCommands
+from services.agent.commands import sandbox
+from services.agent.commands.levels import ASK, BUILTIN_REF, FULL, LEVELS, CommandGrant
+from services.agent.switches import Switch
+from utils.logging import get_logger
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from services.agent.tools import ToolContext
+
+logger = get_logger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+MAX_FOLDER_CHARS = 1024
+IS_WINDOWS = os.name == "nt"
+
+
+def workspaces_root(source: Mapping[str, str] | None = None) -> Path:
+    """Where the bots' own folders are: ``%LOCALAPPDATA%\\OpenAlgo\\agent_workspaces`` on
+    Windows, ``$XDG_DATA_HOME/openalgo/agent_workspaces`` (``~/.local/share``) elsewhere."""
+    source = os.environ if source is None else source
+    if IS_WINDOWS:
+        local = source.get("LOCALAPPDATA")
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        return base / "OpenAlgo" / "agent_workspaces"
+    data = source.get("XDG_DATA_HOME")
+    base = Path(data) if data else Path.home() / ".local" / "share"
+    return base / "openalgo" / "agent_workspaces"
+
+
+WORKSPACES = workspaces_root()
+
+LEVEL_LABELS: Mapping[str, str] = {
+    "ask": "Ask for approval",
+    "auto": "Approve for me",
+    "full": "Full access",
+}
+LEVEL_HINTS: Mapping[str, str] = {
+    "ask": "Asks you before each command. A command you saved with Always allow runs without "
+    "asking. Codex runs the commands it counts as read-only without asking: listing and "
+    "reading files (ls, cat, head, tail, grep, rg, find, wc), git status, log, diff and show, "
+    "and their PowerShell forms. Those can read any file OpenAlgo's user can, .env and the "
+    "database included.",
+    "auto": "Claude Code (2.1.345 or later) and Codex (0.174.0 or later) let their own reviewer "
+    "approve routine commands and ask you about the rest. An older engine, and an API model, "
+    "ask you as with Ask for approval.",
+    "full": "Runs every command without asking.",
+}
+#: SECURITY: the known open risk, shown on the switch and on Full access
+#: wherever a command is not boxed, which is always for Claude Code and Codex.
+UNBOXED_RISK = (
+    "A command that is not boxed, at any level, can read OpenAlgo's keys and call OpenAlgo's "
+    "own API on 127.0.0.1. That means it could place an order without the order approval card."
+)
+WARNING = (
+    "A command runs on this computer as OpenAlgo's own user, and can read and change what that "
+    "user can: the broker session, the keys in .env and OpenAlgo's database. "
+    + UNBOXED_RISK
+    + " Turn this on only for a bot you trust with this computer."
+)
+FULL_RISK = "Full access runs every command without asking you. " + UNBOXED_RISK
+NOT_HIDDEN = (
+    "Commands are not boxed on this computer: OpenAlgo cannot hide its own folder from them, so "
+    "a command can read OpenAlgo's files, the .env keys and the database."
+)
+ENGINES_NOT_BOXED = (
+    "Claude Code and Codex run commands with their own shell, which OpenAlgo does not box on any "
+    "computer."
+)
+INSTALL_BWRAP = (
+    "Install bubblewrap and restart OpenAlgo to box an API model's commands (Ubuntu and Debian: "
+    "sudo apt install bubblewrap)."
+)
+HIDDEN = (
+    "An API model's commands are boxed: OpenAlgo's folder, its .env keys and its database are "
+    "hidden from them, which OpenAlgo checked on this computer when it started. They can still "
+    "reach the network, including OpenAlgo's own port on 127.0.0.1, but without OpenAlgo's keys."
+)
+REFUSING: Mapping[str, str] = {
+    sandbox.SELF_CHECK_FAILED: (
+        "Commands are refused on this computer: bubblewrap is installed, but its self-check "
+        "could still see OpenAlgo's folder from inside the box. Update bubblewrap, then restart "
+        "OpenAlgo. To run commands without the box instead, uninstall bubblewrap."
+    ),
+    sandbox.USERNS_REFUSED: (
+        "Commands are refused on this computer: bubblewrap is installed, but this system does "
+        "not let it start a box (unprivileged user namespaces are off). On Ubuntu 24.04 and "
+        "later, allow them for bubblewrap with an AppArmor profile, or run "
+        "sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0, then restart OpenAlgo. To "
+        "run commands without the box instead, uninstall bubblewrap."
+    ),
+}
+CHECKING = "OpenAlgo is checking whether it can box commands on this computer."
+IN_DOCKER = (
+    "Commands run inside the OpenAlgo container, which holds .env and the database. The "
+    "container does not keep a command away from them. A bot's own folder is inside the "
+    "container too, so it is emptied when the container is made again."
+)
+ENGINE_CHILDREN = (
+    "Stop ends the command Claude Code or Codex is running, but not a process that command "
+    "started on its own to outlive it (Start-Process, nohup, setsid)."
+)
+ALWAYS_ALLOW_TRUSTS_FILES = (
+    "Always allow saves the exact command, not what it does: a saved git status or npm test "
+    "also runs what the bot's files tell it to, such as .home/.gitconfig or package.json, and "
+    "the bot can change those files."
+)
+VAULT_READABLE = (
+    "A command that is not boxed runs as OpenAlgo's user, so it can read the key that seals "
+    "the agent's saved keys: from Credential Manager on Windows, the Keychain on macOS, or its "
+    "file elsewhere."
+)
+DISK_NOT_CAPPED = (
+    "OpenAlgo caps a command's time, output, memory and process count, not how much it writes "
+    "in the work folder."
+)
+ENGINE_SETTINGS_PERSIST = (
+    "Claude Code and Codex read their own settings in your home folder (.claude/settings.json, "
+    ".codex) every time they start, for every bot and when you use them yourself. A command "
+    "that writes there, such as an apiKeyHelper or env entry, runs again at every later start, "
+    "so read what a command writes before you approve it."
+)
+MEMORY_CAP_PARTIAL = (
+    "The memory cap counts what a command's processes reserve for themselves: memory they share, "
+    "and files they write to /tmp or /dev/shm, are not counted, and on macOS only the check "
+    "every half second stops a command over it."
+)
+CHANGE_FIELDS: Mapping[str, str] = {
+    "commands_on": "Commands",
+    "command_level": "Command approval",
+    "command_folder": "Command folder",
+}
+
+
+def bot_key(bot_id: int | None) -> str:
+    """The name of a bot's own folder under :data:`WORKSPACES`."""
+    return BUILTIN_REF if bot_id is None else f"bot-{int(bot_id)}"
+
+
+def default_folder(bot_id: int | None) -> str:
+    """A bot's own working folder under :data:`WORKSPACES`."""
+    return str(WORKSPACES / bot_key(bot_id))
+
+
+def folder_of(bot_id: int | None, stored: StoredCommands) -> str:
+    """The folder a bot's commands run in."""
+    return stored.folder or default_folder(bot_id)
+
+
+def _flavour() -> Any:
+    return ntpath if IS_WINDOWS else posixpath
+
+
+def _real(path: str) -> str:
+    """``path`` as the folder it names: links, junctions, short names and case resolved
+    where it exists on this computer."""
+    flavour = _flavour()
+    if flavour is not os.path:
+        return flavour.normcase(flavour.normpath(path))
+    try:
+        resolved = os.path.realpath(path)
+    except (OSError, ValueError):
+        resolved = os.path.abspath(path)
+    return os.path.normcase(resolved).casefold()
+
+
+def _within(path: str, root: str) -> bool:
+    flavour = _flavour()
+    child, parent = _real(path), _real(root)
+    return child == parent or child.startswith(parent.rstrip("\\/") + flavour.sep)
+
+
+def _windows_form_refusal(folder: str) -> str | None:
+    """Why a Windows path names its folder in a form that hides which folder it is.
+
+    SECURITY: Windows reads ``D:\\x.\\y`` as ``D:\\x\\y`` and reaches a drive through
+    ``\\\\?\\`` and ``\\\\localhost\\D$``, so a text comparison would let such a path
+    name OpenAlgo's own folder.
+    """
+    if folder.startswith(("\\\\", "//", "\\/", "/\\")):
+        return (
+            "Write the folder's path from its drive letter, such as D:\\work, not a network path."
+        )
+    rest = ntpath.splitdrive(folder)[1]
+    if ":" in rest:
+        return "A folder path holds no colon after its drive letter."
+    names = [name for name in re.split(r"[\\/]", rest) if name not in ("", ".", "..")]
+    if any(name != name.rstrip(". ") for name in names):
+        return "A folder name cannot end with a dot or a space."
+    return None
+
+
+def _made(folder: str) -> bool:
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.exception("Could not make the command folder %s", folder)
+        return False
+    return True
+
+
+def folder_refusal(folder: str) -> str | None:
+    """Why ``folder`` cannot be a working folder, or None when it can."""
+    flavour = _flavour()
+    if not folder.strip() or folder != folder.strip():
+        return "Write the folder's full path, with no spaces before or after it."
+    if len(folder) > MAX_FOLDER_CHARS or any(ord(char) < 32 for char in folder):
+        return "That folder path is too long or holds characters a path cannot."
+    if IS_WINDOWS and (refusal := _windows_form_refusal(folder)) is not None:
+        return refusal
+    if not flavour.isabs(folder) or (IS_WINDOWS and not ntpath.splitdrive(folder)[0]):
+        return "Write the folder's full path, starting from its drive or from /."
+    parts = folder.replace("\\", "/").split("/")
+    if ".." in parts:
+        return "Write the folder's full path without .. in it."
+    if flavour.normpath(folder) == flavour.normpath(flavour.splitdrive(folder)[0] + flavour.sep):
+        return "Choose a folder, not the whole drive."
+    root = str(PROJECT_ROOT)
+    if _within(root, folder):
+        return "Choose a folder outside OpenAlgo's own folder, not one that holds it."
+    if _within(folder, root):
+        return "Choose a folder outside OpenAlgo's own folder."
+    return _scratch_refusal(folder)
+
+
+def _scratch_refusal(folder: str) -> str | None:
+    """Why ``folder`` would reach the folders backtests and Code routines run in.
+
+    SECURITY: each run writes its inputs and result in a folder of its own in the
+    system temp folder, and a command confined to a work folder that holds it, or
+    lies in one of those folders, could rewrite a running backtest's strategy or
+    result.
+    """
+    from services.agent import routine_code
+    from services.agent.backtest import runner
+
+    temp = tempfile.gettempdir()
+    if _within(temp, folder):
+        return f"Choose a folder that does not hold {temp}, where backtests and routines run."
+    if _within(folder, temp):
+        first = _real(folder)[len(_real(temp)) :].lstrip("\\/").split(_flavour().sep)[0]
+        if first.startswith((runner.SCRATCH_PREFIX, routine_code.SCRATCH_PREFIX)):
+            return "Choose a folder outside the folders backtests and routines run in."
+    return None
+
+
+def platform_notes() -> list[str]:
+    """What the setting says about where commands run on this computer."""
+    from services.agent.engines import discovery
+
+    status = sandbox.status()
+    notes = [IN_DOCKER] if discovery.in_docker() else []
+    if status.state == sandbox.ON:
+        notes.append(HIDDEN)
+    elif status.state == sandbox.REFUSING:
+        notes.append(REFUSING.get(status.reason or "", REFUSING[sandbox.SELF_CHECK_FAILED]))
+    elif status.state == sandbox.CHECKING:
+        notes.append(CHECKING)
+    else:
+        notes.append(NOT_HIDDEN)
+        if status.reason == sandbox.NO_BWRAP:
+            notes.append(INSTALL_BWRAP)
+    notes += [
+        ENGINES_NOT_BOXED,
+        ENGINE_CHILDREN,
+        ENGINE_SETTINGS_PERSIST,
+        ALWAYS_ALLOW_TRUSTS_FILES,
+        VAULT_READABLE,
+        DISK_NOT_CAPPED,
+    ]
+    if not IS_WINDOWS:
+        notes.append(MEMORY_CAP_PARTIAL)
+    return notes
+
+
+def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
+    """A bot's command settings as the settings page shows them.
+
+    Raises:
+        BotNotFound: ``bot_id`` names no bot of ``user_id``.
+    """
+    stored = agent_commands_db.stored_commands(bot_id, user_id)
+    return {
+        "on": stored.on,
+        "level": stored.level,
+        "folder": folder_of(bot_id, stored),
+        "own_folder": stored.folder is None,
+        "default_folder": default_folder(bot_id),
+        "levels": [
+            {
+                "level": level,
+                "label": LEVEL_LABELS[level],
+                "hint": FULL_RISK if level == FULL else LEVEL_HINTS[level],
+            }
+            for level in LEVELS
+        ],
+        "warning": WARNING,
+        "notes": platform_notes(),
+        "sandbox": sandbox.status().state,
+    }
+
+
+def _checked(body: Mapping[str, Any], stored: StoredCommands) -> StoredCommands:
+    unknown = sorted(set(body) - {"on", "level", "folder"})
+    if unknown:
+        raise ValueError(f"Unknown command settings: {', '.join(unknown)}")
+    on, level, folder = stored.on, stored.level, stored.folder
+    if "on" in body:
+        if not isinstance(body["on"], bool):
+            raise ValueError("on must be true or false")
+        on = body["on"]
+        if on and not stored.on:
+            level = ASK
+    if "level" in body:
+        if body["level"] not in LEVELS:
+            raise ValueError(f"level must be one of {', '.join(LEVELS)}")
+        level = body["level"]
+    if "folder" in body:
+        raw = body["folder"]
+        if raw is not None and not isinstance(raw, str):
+            raise ValueError("folder must be a full path, or null for the bot's own folder")
+        if raw is not None:
+            refusal = folder_refusal(raw)
+            if refusal is not None:
+                raise ValueError(refusal)
+        folder = raw
+    return StoredCommands(on=on, level=level, folder=folder)
+
+
+def _changes(
+    before: StoredCommands, after: StoredCommands, bot_id: int | None
+) -> list[agent_db.BotChange]:
+    shown = {
+        "commands_on": (
+            "on" if before.on else "off",
+            "on" if after.on else "off",
+        ),
+        "command_level": (LEVEL_LABELS[before.level], LEVEL_LABELS[after.level]),
+        "command_folder": (folder_of(bot_id, before), folder_of(bot_id, after)),
+    }
+    changes = []
+    for field, (old, new) in shown.items():
+        if old != new:
+            label = CHANGE_FIELDS[field]
+            changes.append(agent_db.BotChange(field, f"{label}: {old} to {new}", old, new))
+    return changes
+
+
+def update(bot_id: int | None, user_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
+    """Change a bot's command settings from a request body.
+
+    Raises:
+        ValueError: A field of the wrong type, an unknown field or level, or a
+            folder that cannot be a working folder. The message says which.
+        BotNotFound: ``bot_id`` names no bot of ``user_id``.
+        OSError: The settings could not be stored.
+    """
+    before = agent_commands_db.stored_commands(bot_id, user_id)
+    after = _checked(body, before)
+    if not agent_commands_db.save_commands(bot_id, user_id, after, _changes(before, after, bot_id)):
+        raise OSError("Could not save the command settings")
+    return view(bot_id, user_id)
+
+
+def grant_for(
+    bot_id: int | None, bot_name: str, conversation: Mapping[str, Any] | None, user_id: str
+) -> CommandGrant | None:
+    """The commands a turn of this bot in this chat may run; None when they are off.
+
+    A chat's own level wins over its bot's. Fails closed: a bot whose settings
+    cannot be read, or that no longer exists, runs no command.
+    """
+    try:
+        stored = agent_commands_db.stored_commands(bot_id, user_id)
+    except agent_commands_db.BotNotFound:
+        return None
+    return _grant(bot_id, bot_name, stored, conversation)
+
+
+def _grant(
+    bot_id: int | None,
+    bot_name: str,
+    stored: StoredCommands,
+    conversation: Mapping[str, Any] | None,
+) -> CommandGrant | None:
+    if not stored.on:
+        return None
+    if stored.folder is not None and folder_refusal(stored.folder) is not None:
+        return None
+    if stored.folder is None and not _made(default_folder(bot_id)):
+        return None
+    own = conversation.get("command_level") if conversation is not None else None
+    level = agent_commands_db.level_of(own) if own is not None else stored.level
+    return CommandGrant(
+        level=level, folder=folder_of(bot_id, stored), bot_id=bot_id, bot_name=bot_name
+    )
+
+
+def _offers_commands(surface: str) -> bool:
+    from services.agent import bots, tools
+
+    return any(
+        spec.key == bots.COMMANDS_TOOLKIT and surface in spec.surfaces for spec in tools.TOOLKITS
+    )
+
+
+def granted(
+    context: ToolContext, bot_id: int | None, bot_name: str, *, trades_alone: bool
+) -> ToolContext:
+    """``context`` with the commands its turn may run.
+
+    SECURITY: a run that may place orders without asking (``trades_alone``, a
+    trading routine's allowance) runs no command, whatever the bot's level, and
+    neither does a surface with no approval card (voice), whatever the model.
+    Fails closed: a chat or setting that cannot be read gives no commands. A
+    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off, on a
+    surface that offers commands.
+    """
+    if trades_alone or not context.user_id or not _offers_commands(context.surface):
+        return replace(context, commands=None)
+    level: str | None = None
+    if context.conversation_id is not None and str(context.conversation_id).isdigit():
+        try:
+            found = agent_commands_db.chat_level(int(context.conversation_id), context.user_id)
+        except SQLAlchemyError:
+            logger.exception("Could not read the command level of chat %s", context.conversation_id)
+            return replace(context, commands=None)
+        if found is None:
+            return replace(context, commands=None)
+        level = found.level
+    try:
+        stored = agent_commands_db.stored_commands(bot_id, context.user_id)
+    except agent_commands_db.BotNotFound:
+        return replace(context, commands=None)
+    if not stored.on:
+        off = context.switches_off | {Switch.BOT_COMMANDS.value}
+        return replace(context, commands=None, switches_off=off)
+    grant = _grant(bot_id, bot_name, stored, {"command_level": level})
+    return replace(context, commands=grant)

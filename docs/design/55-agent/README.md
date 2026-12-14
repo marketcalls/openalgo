@@ -221,8 +221,9 @@ reached existing installs already on: see **External data (MCP)**.
 the default model), `reasoning_effort` (null: the model row's
 own), `toolkits` and `connectors` (JSON lists; null: every one), `skills`
 (JSON list of the skill names turned on; null or empty: none), `may_trade`,
-`paper`, `automations_on`, `archived`, `position`, `created_at`, `updated_at`.
-See **Bots**.
+`paper`, `automations_on`, `commands_on` (false), `command_level` (`ask`,
+`auto` or `full`), `command_folder` (null: its own), `archived`, `position`,
+`created_at`, `updated_at`. See **Bots** and **Commands**.
 
 ### `ag_builtin_bot`
 
@@ -286,7 +287,8 @@ a noticing pass read; null: none), `kind` (null for a chat the trader
 opened; `main`, the bot's chat routine results report into; `results`, a
 routine's own results chat; `run`, a routine run's own chat, which the sidebar
 leaves out), `routine_id` (the routine of a `results` or `run` chat),
-`created_at`, `updated_at`. Neither
+`command_level` (null: its bot's; see **Commands**), `created_at`,
+`updated_at`. Neither
 `bot_id` nor `model_id` is a foreign key: deleting a bot moves its chats to the built-in bot,
 and deleting a model sends the bots and chats that chose it back to the default
 in the same transaction, because SQLite hands a deleted row's id to the next
@@ -322,6 +324,16 @@ itself; `order` on an order watch), `level` (0 on an order watch), `note`,
 which its turn's opening puts before the whole `note`), `expires_at` (UTC),
 `options`, `created_at`, `ended_at`. Deleting the chat or the bot deletes its
 rows. See **Watches**.
+
+### `ag_command_rule` and `ag_command_run`
+
+`ag_command_rule`: one command the trader saved with "Always allow this
+command", indexed on `user_id` and `bot_id` (null: the built-in bot):
+`engine`, `folder`, `command` (exact), `created_at`; at most 200 a bot.
+`ag_command_run`: one row a command a bot ran or was refused, indexed on
+`user_id`, `bot_id` and `id`: `conversation_id`, `run_id`, `engine`,
+`command`, `folder`, `level`, `approved_by`, `outcome`, `exit_code`,
+`duration_ms`, `started_at`; the newest 1000 are kept a bot. See **Commands**.
 
 ### `ag_inbox`
 
@@ -1562,6 +1574,11 @@ tool executes, so an approved call reaches it on resume like any other.
   the chart 74,799; Claude Code on the chart 28,751 (the chart tools a question
   there calls first are sent whole; `draw_trendline`, `clear_drawings` and the
   option and skill opening tools by name) and Codex 92,385.
+  When a bot's commands switch came to be named, among the bot's own switches
+  in the one switches-off line (chat and chart runs have it off by default,
+  voice turns are never told): chat 17,770 and chart 19,433 with orders and
+  commands off, 18,081 and 19,508 with every switch off; the engine 17,987 on
+  the chat and 19,785 on the chart. No ceiling moved.
 
 **A long thread is condensed, not cut off** (`services/agent/compaction.py`).
 Agno replays at most `DEFAULT_NUM_HISTORY_RUNS` runs, so without a summary the
@@ -4358,6 +4375,165 @@ bot back (`services/agent/order_watches.py`).
 | GET | `/conversations/<id>/watches` | the watching ones and the ones that ended unmet, oldest first |
 | DELETE | `/conversations/<id>/watches/<watch_id>` | stop one, or clear one that ended; 404 otherwise |
 | PATCH | `/conversations/<id>/watches/<watch_id>` | `{send_to}`: where a watching one's answer also goes; 400 for a channel not set up, 404 otherwise |
+
+## Commands
+
+A bot can run commands on the computer OpenAlgo runs on
+(`services/agent/commands/`, routes in `blueprints/agent_commands.py` under
+`/agent/api/commands`). It is a known open risk, written up in `SECURITY.md`.
+
+- **Off until the trader turns it on, per bot.** `commands_on` is on the bot's
+  own row, `ag_bot` or `ag_builtin_bot`, so the built-in bot, which also
+  answers the /trading Assistant panel, has the same switch. It is in the
+  bot's details under "What it may do", next to its tools, connectors and
+  order switch, and opens its Commands page; only that page changes it (the
+  bot PATCH route takes no command field). Every change is a row in the bot's
+  history. A run whose bot has it off is told the switch is off
+  (`Switch.BOT_COMMANDS`) and can show the settings card that opens the
+  Commands page, on an API model, Claude Code and Codex. Grok and other ACP
+  engines, and voice turns, are not told, since turning it on gives them
+  nothing: a voice turn runs no command on any model, since a command is read
+  and approved on a screen.
+- **Levels.** Ask for approval (where the switch starts, each time it is
+  turned on), Approve for me, Full access (a second choice, with its warning),
+  plus the saved exact commands of "Always allow this command" (per
+  bot, model kind and folder; no prefixes or wildcards; a command holding a
+  secret cannot be saved). A chat may set its own level; it cannot turn
+  commands on. A run that may place orders without asking (a trading
+  routine's allowance) runs no command at any level.
+- **Every model kind.** An API model gets the `run_command` tool. Claude Code
+  gets its Bash tool with the level as `--permission-mode` (`default`,
+  `auto`, `bypassPermissions`), `--add-dir` for the work folder and, below
+  Full access, its questions on the stdio prompt tool and a `permissions.ask`
+  rule for Bash and PowerShell in its `--settings` file. Claude Code 2.1.346
+  weighs deny over ask over allow across every settings file, so the trader's
+  own allow rules never run a command without the card, and every turn has
+  `--setting-sources user`, so no project or local settings file (allow
+  rules, `env`, `apiKeyHelper`, hooks) a command writes in a folder the turn
+  works in is read. Below Full access the `--settings` file also pins
+  `sandbox.autoAllowBashIfSandboxed` off, which would otherwise run a
+  sandboxed command before the ask rule is weighed; a sandbox the trader
+  turned on stays on. Codex gets its shell feature with the level's approval
+  policy and sandbox: `untrusted` and `on-request` with `workspace-write`
+  below Full access, which writes only in the work folder, `never` with
+  `danger-full-access` at Full access. At `untrusted`, Codex itself runs the
+  commands it counts as read-only without asking, which the Ask hint names.
+  Its `config/read` for the work folder, then for the chat's folder that
+  `thread/start` runs in, asks for the layers, and a turn does not start while
+  a project layer is loaded (a `.codex` folder in a project the trader trusted
+  in Codex, whose config, hooks and exec policy a command could write). Nor
+  does it start while a `.rules` file in Codex's home (`$CODEX_HOME/rules`,
+  else `~/.codex/rules`, which codex-cli 0.174.0 loads at every thread start
+  and where it saves "don't ask again") holds anything but plain rules that
+  ask or refuse: Codex runs a command an allow rule matches without asking,
+  and no setting leaves the rules out for a session. A rules file is
+  Starlark, and `codex execpolicy check` allows under a decision built by an
+  expression, an alias of `prefix_rule` or a decision written only in a
+  justification, so `codex_turn.asks_only` parses the file with `ast` and
+  counts it as asking only when every statement is a direct call of
+  `prefix_rule` or `network_rule` with keyword arguments of literals alone
+  and a `decision` of `"prompt"` or `"forbidden"`; anything else, a file
+  that does not parse or is not UTF-8, counts as allowing. The refusal names
+  the file. A Claude Code or Codex command an API model's could not run
+  (over 8,000 characters, a NUL, or a character that reorders how text is
+  shown) is refused without a card.
+- **The card.** A command waiting for the trader is an engine request of kind
+  `command`, whatever model asked: one card naming the command whole, its
+  folder, the bot and the model kind (numbered lines, a line and character
+  count, and every invisible or reordering character written as a marked
+  code), answered once through
+  `POST /api/chat/<run_id>/requests/<request_id>` (`remember` saves it). It is
+  an Inbox item like any engine request, opened when the card opens and
+  settled however it ends, so the chat, the /trading panel, the Inbox,
+  Telegram and WhatsApp show and answer the same card. A turn started without
+  the trader waits on it until it expires; Stop denies it.
+- **What a command shows.** Its live output, its result, its step, its
+  record and the card hide every value of OpenAlgo's environment whose name
+  names a secret, in plain text, hex, base64 or base64url (whole or from any
+  of the three places it can start inside a longer encoding) and across line
+  breaks, every `name=value`, `name: value` or JSON value so named, an
+  `Authorization` or `Cookie` header to the end of its line, and the common
+  key shapes (`audit.redact_secrets`, the one redaction every agent surface
+  shares). A loaded value is hidden wherever it appears only when it has 12
+  characters or more of at least two kinds (lower case, upper case, digits,
+  the rest); a plainer one (`12345678`, `password`) is hidden only where it
+  is named, and the first redaction logs which settings those are. Live
+  output (`HeldLines`) goes on a line at a time, and holds the end of what it
+  passes on while that end begins one of those values
+  (`audit.secret_may_start`), even across line breaks or past the 4,096
+  characters held, so no piece shows part of one; a line passed on
+  unfinished is carried into the next piece's redaction, so a name it ends
+  with still hides the value the next piece begins with. A finished
+  command's result (the runner's start and end, Codex's last 4,000
+  characters) is cut only after its secrets are hidden. A name counts by its whole
+  segments: `api_key`, `*_secret`, `password`, `pass`, `pwd`, `totp`,
+  `mpin`, `jKey`, an upper-case `*_KEY`, and every name ending in a token but
+  the instrument's, page's and count's (`access_token`, `susertoken`,
+  `jwtToken`, `enctoken`, `feed_token`; `instrument_token`, `symboltoken`,
+  `fytoken`, `exchange_token`, `next_page_token` and `max_tokens` keep their
+  values), while `secret_sauce`, `primary_key` and `SESSION_COOKIE_NAME` keep
+  theirs. A bare `token` keeps an instrument's exchange and id
+  (`NSE_EQ|INE002A01018`) and keeps a number or symbol only beside a symbol
+  or exchange field on its line or in its object; anywhere else its value is
+  hidden. Every pattern starts where a run of its characters starts and
+  never gives back what it read, so ten times the text takes about ten times
+  as long; an audited string is cut before it is read. A command holding
+  one cannot be saved, and an Always allow answer on such a card saves
+  nothing. The command still runs as the model wrote it. An API model reads
+  the hidden output; Claude Code's and Codex's models read their shell's
+  output before OpenAlgo sees it.
+- **The work folder.** Each bot has its own in the user's data folder
+  (`%LOCALAPPDATA%\OpenAlgo\agent_workspaces` on Windows,
+  `~/.local/share/openalgo/agent_workspaces` elsewhere, inside the container
+  in Docker), with a `.home` kept between commands; the trader can choose
+  another, never inside OpenAlgo's own folder, a folder holding it, or a whole
+  drive, so a relative path from it does not reach `.env` or the database,
+  and never a folder holding the system temp folder or inside a backtest's
+  (`openalgo-backtest-`) or Code routine's (`openalgo-routine-`) run folder
+  there, so a confined command cannot rewrite a running backtest's strategy
+  or result (`settings._scratch_refusal`); for the same reason a Codex
+  command below Full access is sent `excludeSlashTmp` and
+  `excludeTmpdirEnvVar`, since codex-cli 0.174.0's workspace-write sandbox
+  otherwise lets it write in `/tmp` and `$TMPDIR`. A
+  stored folder inside OpenAlgo's folder runs no command. Folders are
+  compared after links, junctions, short names and case are resolved, and on
+  Windows a `\\?\` or network path, a name ending in a dot or a space, or a
+  colon after the drive is refused, since Windows reads each as another
+  folder than its text says.
+- **What confines an API model's command.** Its environment is an allow list
+  (the path, the system's own variables and the locale, with the home and
+  temporary folders pointed into the work folder), so none of OpenAlgo's
+  settings reach it. It has a time limit (120 seconds unless the model asks,
+  5 to 900), a 1 MB output cap, a 2 GB memory cap (its tree's resident memory
+  weighed while it runs; the Job Object's committed memory on Windows;
+  `RLIMIT_DATA` on Linux, not `RLIMIT_AS`, which Node and Go tools do not
+  start under; on macOS, which refuses `RLIMIT_DATA` under about 418 GB, only
+  the weighing), at most 64 processes on Windows or 512 more tasks of its user
+  elsewhere (`RLIMIT_NPROC`), and its whole process tree (a Job Object on
+  Windows, a process group elsewhere) is killed on Stop, on the limit and when
+  OpenAlgo stops. Its output, live and in its result, has secret-shaped values
+  replaced, as an engine's command output does. Nothing caps how much it
+  writes in the work folder. On Linux with bubblewrap, after a
+  self-check at start, it runs in a box that hides OpenAlgo's folder; a box
+  that fails its check refuses commands. Nothing blocks the network.
+- **What confines an engine's command.** The engine's own shell runs it, in
+  the work folder, with the CLI's environment, itself an allow list; Codex
+  keeps its default excludes, which leave out variables named like a key, a
+  secret or a token. OpenAlgo does not box an engine's shell, and Stop does not
+  reach a process such a command started to outlive it (`Start-Process`,
+  `nohup`, `setsid`).
+- **What the Commands page says.** Besides the warning and the box state: Stop
+  and an engine's own children, that Always allow trusts files the bot can
+  change (a saved `git status` runs what `.home/.gitconfig` names; the card
+  says so too), that a command that is not boxed can read the vault key
+  (Credential Manager, the Keychain or its file), that Claude Code's and
+  Codex's own settings in the home folder outlive the turn (an `apiKeyHelper`
+  or `env` a command writes there runs at every later start, for every bot
+  and the trader's own use), that disk use is not capped, and off Windows that
+  the memory cap does not count shared memory or files in `/tmp` or
+  `/dev/shm`, and that on macOS only the check every half second holds it.
+- **The record.** Every command run or refused is an `ag_command_run` row,
+  shown in the bot's details.
 
 ## Inbox
 

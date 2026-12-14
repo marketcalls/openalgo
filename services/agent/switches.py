@@ -35,6 +35,7 @@ class Switch(StrEnum):
     BOT_ACCOUNT = "bot_account"
     CONNECTORS = "connectors"
     BOT_CONNECTORS = "bot_connectors"
+    BOT_COMMANDS = "bot_commands"
 
 
 #: The switches that keep orders off, each enough on its own.
@@ -116,6 +117,12 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
             bot_tools,
             bot_page + "tools",
             said="the connector tools",
+        ),
+        Switch.BOT_COMMANDS: Place(
+            "Running commands on this computer for this bot",
+            "Run commands",
+            "this bot's settings",
+            bot_page + "commands",
         ),
     }[switch]
 

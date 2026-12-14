@@ -49,6 +49,7 @@ from services.agent import (
 )
 from services.agent import stream as agent_stream
 from services.agent import tools as agent_tools
+from services.agent.commands.levels import CommandGrant
 from services.agent.engines import bridge_host, bridge_tools, discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC
@@ -1016,6 +1017,7 @@ class TestTheToolFactoryKeepsTheTurn:
             skills=frozenset({"openscript"}),
             skill_toolkits=frozenset({"market"}),
             skills_off=(("flow-builder", "Flow"),),
+            commands=CommandGrant(level="ask", folder="/work", bot_id=7, bot_name="Desk"),
         )
         carried = [field.name for field in fields(ToolContext) if field.name != "session_state"]
         unset = ToolContext(api_key="unset")
