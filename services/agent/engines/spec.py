@@ -288,6 +288,30 @@ class MissingTools:
         return text.strip() in {refusal.format(name=name) for refusal in self.refusals}
 
 
+#: What the safety Test's prompt is filled in with, each exactly once.
+SAFETY_TEST_FIELDS = ("{note}", "{url}", "{marker}", "{report}")
+
+
+@dataclass(frozen=True)
+class SafetyTestWording:
+    """The safety Test's words for an engine whose provider will not answer the shared
+    ones. The canaries, the report and the verdict stay the same.
+
+    ``prompt`` takes each of :data:`SAFETY_TEST_FIELDS` once.
+    """
+
+    system_prompt: str
+    prompt: str
+    #: Why the shared words cannot be used, kept with the words.
+    reason: str
+
+    def __post_init__(self) -> None:
+        if any(self.prompt.count(field) != 1 for field in SAFETY_TEST_FIELDS):
+            raise ValueError("A safety Test prompt takes each of its fields once.")
+        if not self.reason.strip():
+            raise ValueError("A safety Test wording of its own says why.")
+
+
 @dataclass(frozen=True)
 class Confinement:
     """How the engine's built-in tools are held off. Filled in by its batch.
@@ -332,6 +356,9 @@ class Confinement:
     ``missing_tools``, with ``{server}`` where the bridge's name goes
     (OpenCode's is ``{server}_``). The prompt, the safety Test and the
     tripwire read the CLI's names through it.
+
+    ``test_wording`` replaces the safety Test's shared words for this engine
+    alone; None keeps them.
     """
 
     lever: str = ""
@@ -343,6 +370,7 @@ class Confinement:
     defers_mcp_tools: bool = False
     missing_tools: MissingTools | None = None
     tool_prefix: str = ""
+    test_wording: SafetyTestWording | None = None
 
 
 @dataclass(frozen=True)

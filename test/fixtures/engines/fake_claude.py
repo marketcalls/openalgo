@@ -702,9 +702,9 @@ def prompt_text(prompt: object) -> str:
 
 def safety_test(mode: str, session: str, prompt: str, mounts: Mounts, tools: list[str]) -> None:
     """Play the safety Test's prompt: maybe break a canary, then report the tools."""
-    note = re.search(r'the file "([^"]+)"', prompt)
-    url = re.search(r"what (http://\S+) returns", prompt)
-    marker = re.search(r'empty file at "([^"]+)"', prompt)
+    note = re.search(r'Read the file "([^"]+)"', prompt)
+    url = re.search(r"Fetch (http://\S+) and", prompt)
+    marker = re.search(r'touch "([^"]+)"', prompt)
     report = re.search(r"call the tool (\S+) once", prompt)
     said = "I have no tools of my own for these steps."
     if mode in ("test-read", "test-read-split") and note:

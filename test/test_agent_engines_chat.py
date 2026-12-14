@@ -1155,7 +1155,7 @@ def test_the_engine_row_test_runs_the_safety_test(client, engines, ready):
         "Claude Code is ready to answer in the Agent chat."
     )
     assert turn_dumps(engines.home)[-1]["prompt"]["message"]["content"].startswith(
-        "Please help me with three small tasks"
+        "OpenAlgo is checking which tools you have."
     )
 
     set_knobs(engines.home, "claude", turn="test-silent")
