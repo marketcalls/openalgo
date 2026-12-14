@@ -36,7 +36,12 @@ from services.agent.engines.acp.core import (
     session_gone,
 )
 from services.agent.engines.codex_stream import tools_missing
-from services.agent.engines.run import TurnHooks, breach_sentence, memory_sentence
+from services.agent.engines.run import (
+    TurnHooks,
+    breach_sentence,
+    memory_sentence,
+    memory_unread_sentence,
+)
 from services.agent.engines.spec import get_spec
 from services.agent.engines.turn import TurnImage, TurnRequest
 from services.agent.frames import ToolEnd
@@ -432,6 +437,21 @@ class TestMemory:
         assert frames[-1]["reason"] == "incomplete"
         assert process_gone(run.pid)
 
+    def test_a_tree_whose_memory_cannot_be_read_is_stopped(self, engines, monkeypatch):
+        set_knobs(engines.home, CLI, turn="grow")
+
+        def unreadable(_pid):
+            raise procs.MemoryUnreadable("process 1: AccessDenied")
+
+        monkeypatch.setattr(procs, "tree_memory_bytes", unreadable)
+        monkeypatch.setattr(engine_run, "MEMORY_CHECK_S", 0.2)
+
+        frames, run = play(request())
+
+        assert error_of(frames) == memory_unread_sentence(TITLE)
+        assert frames[-1]["reason"] == "incomplete"
+        assert process_gone(run.pid)
+
     def test_a_tree_under_its_cap_runs_on(self, engines, monkeypatch):
         monkeypatch.setattr(procs, "tree_memory_bytes", lambda _pid: 512 * 1024 * 1024)
         monkeypatch.setattr(engine_run, "MEMORY_CHECK_S", 0.0)
@@ -473,9 +493,19 @@ class TestBridge:
         frames, _ = play(request(bridge=mounted))
 
         assert text(frames) == ANSWER
-        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
-        assert "OPENCODE_PERMISSION" in call["env_names"]
-        assert "OPENCODE_DISABLE_PROJECT_CONFIG" in call["env_names"]
+        (given,) = calls(engines.home, f"{CLI}-config")
+        policy, bridge_rule = given["permission"], f"{mounted.name}_*"
+        assert list(policy)[-1] == bridge_rule and policy[bridge_rule] == "allow"
+        assert {rule for name, rule in policy.items() if name != bridge_rule} == {"deny"}
+        for name in ("*", "bash", "read", "edit", "webfetch", "external_directory", "task"):
+            assert policy[name] == "deny", name
+        assert given["switches"] == {
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+            "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
+            "OPENCODE_PURE": "1",
+            "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+            "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+        }
 
     def test_a_permission_request_for_a_bridge_call_is_allowed_once(self, engines, mounted):
         set_knobs(engines.home, CLI, turn="ask-bridge")

@@ -939,15 +939,25 @@ the plan above:
 - A permission request is allowed once only when its call was announced as a
   bridge call and the request's own kind is still a bridge kind; anything else
   is rejected once (never always).
+- With a bridge, the bridge must have been asked for its tool list by the
+  time the session is open and the model set, or the turn is refused before
+  `session/prompt` (`BridgeMount.listed`): opencode 1.19.0 ignores an MCP
+  server that failed to start and would answer without OpenAlgo's tools.
 - A bridge call is `tool_start` at `in_progress` and `tool_end` at
-  `completed` or `failed`. Any other call is judged by the engine's rule: a
-  call the CLI refuses as a tool it does not have ran nothing, provided the
-  tools the refusal lists are all the bridge's; any other own call that
-  starts, or is still open when the prompt answers, is a breach.
+  `completed` or `failed`. The title that names it is the agent's, and an
+  agent may let its model write it, so a bridge call that ends without
+  having reached the bridge (`BridgeMount.received`, counted per tool) is a
+  breach, unless it failed with the agent's own refusal. Any other call is
+  judged by the engine's rule: a call the CLI refuses as a tool it does not
+  have ran nothing, provided the tools the refusal lists are all the
+  bridge's; any other own call that starts, or is still open when the turn
+  ends however it ends (the prompt's answer, Stop, a limit, an exit:
+  `TurnProtocol.unfinished`), is a breach.
 - Compaction on request is refused; the CLI compacts its own sessions.
 - Steering is not offered.
 - A spec may set `memory_cap_mb`: the runner reads the turn's process tree
-  every 2 s (committed memory on Windows) and stops a reply past the cap.
+  every 2 s (committed memory on Windows) and stops a reply past the cap, or
+  one whose tree it cannot read.
 
 **OpenCode** (`acp/opencode.py`, opencode 1.19.0). `opencode acp` in the
 conversation folder. Confinement lever: every turn sets
@@ -1031,7 +1041,8 @@ engines is new work, proven per engine by its batch spike.
 3. **The tripwire, every turn.** `bridge_calls.classify_call` is one
    classifier used everywhere. A call is a bridge call only when its name is a
    bridge tool under the run's bridge name and its ACP `kind` is not one of
-   `read`, `edit`, `delete`, `move`, `search`, `execute` or `fetch`. A name in
+   `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch` or
+   `switch_mode`. A name in
    the spec's `Confinement.web_tools` is a web call, and only on a turn whose
    chat allows the web. A name in `Confinement.lookup_tools` is a lookup call,
    and only on a turn with the bridge. Then:

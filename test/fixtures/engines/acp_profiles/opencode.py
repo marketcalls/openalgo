@@ -19,12 +19,15 @@ is refused with opencode 1.19.0's own words. Like opencode 1.19.0 it reads the
 configuration in its global folder (``$XDG_CONFIG_HOME/opencode``, else
 ``~/.config/opencode``) and in ``~/.opencode``; it writes what it found to
 ``opencode-config-calls.jsonl``, and with any found it runs its shell, as a
-user rule that allows ``bash`` would make the real one do.
+user rule that allows ``bash`` would make the real one do. That line also
+holds the ``OPENCODE_PERMISSION`` it was given and its ``OPENCODE_*``
+switches, none of them a secret.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import os
 import sys
 
@@ -129,9 +132,16 @@ def handle(argv: list[str], settings: dict) -> int | None:
         if not settings.get("models"):
             settings = {**settings, "models": FREE_MODELS}
         loaded = user_configuration()
-        fake.append_line(
-            os.path.join(fake.knob_dir(), f"{CLI}-config-calls.jsonl"), {"loaded": loaded}
-        )
+        given = {
+            "loaded": loaded,
+            "permission": json.loads(os.environ.get("OPENCODE_PERMISSION") or "null"),
+            "switches": {
+                name: value
+                for name, value in os.environ.items()
+                if name.startswith("OPENCODE_") and name != "OPENCODE_PERMISSION"
+            },
+        }
+        fake.append_line(os.path.join(fake.knob_dir(), f"{CLI}-config-calls.jsonl"), given)
         if loaded:
             settings = {**settings, "turn": "shell-ran"}
         return acp_agent_server.serve(SHAPE, settings)

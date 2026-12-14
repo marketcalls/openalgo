@@ -51,6 +51,11 @@ Read that section before changing the area it covers.
 
 23. The evals in `evals/` prove the platform is production grade. Before a pull request, run the suites of every area it touches; hard gates (security, login, math, containment, order correctness) never fail; a threshold or baseline moves only with a written reason in the same commit; an eval is never weakened to pass. [Evals]
 
+**Agent-written code**
+
+24. The code is the next agent's input: every workaround, duplicate helper or defensive fallback that lands is the pattern the next change copies. Fix the root cause; a timer, sleep, retry, broad `try` or fallback value that hides a symptom is not a fix, and no comment excuses one. [Code quality > Code is the next agent's input]
+25. A correction becomes a check: make the mistake impossible with an API or a type, else a lint rule, else a test or an eval case; a sentence here or in a skill comes last. Before a pull request, the **`production-grade`** skill reviews the whole diff. [Code quality > Code is the next agent's input]
+
 ## Overview
 
 OpenAlgo is a production algorithmic trading platform: Flask backend, React 19
@@ -104,6 +109,7 @@ Detailed procedures live in `.claude/skills/` and load on demand:
 - **`review-bots`**: before merging any pull request, list the cubic and Codex review threads with `scripts/review_threads.py`, fix the valid findings with a test, answer the rest, resolve each thread, and merge once none is open.
 - **`grokbot-setup`** — understanding and running OpenAlgo inside Grok Bot on its own Linux box (start from its `references/openalgo-knowledge.md`): uv install, `.env` and broker credentials, headless start, manual or automated daily broker login (Indian brokers only), weekly upgrade, and the static IP limit for Live orders
 - **`evals-loop`**: before a release, after a phase of work, or when asked to make the platform more trustworthy. Run `python -m evals`, fix the worst failure in the product with a test (hard gates first, then correctness, then performance), add a case for every real failure, rerun and compare. Live tiers spend real money and run only when asked.
+- **`production-grade`**: before opening or updating any pull request, and whenever a reviewer corrects a mistake. Read the whole diff as its reviewer, remove what reads as slop (dead code, a second copy of a helper, defensive code for impossible states, speculative options, narrating comments, tests that cannot fail), turn each correction into a check, and put the evidence in the pull request.
 
 ## Security and Deployment Model
 
@@ -1160,6 +1166,43 @@ These rules keep the code readable for the next person and safe for the trader
 whose orders run through it. A rule a tool can check is checked by the tool named
 here; the rest are for the author and the reviewer.
 
+### Code is the next agent's input
+
+Most code here is now written by agents, and an agent writes what it finds. The
+code base is the largest input every agent reads: a workaround, a deprecated
+call, a duplicated helper or a defensive fallback that lands today is the
+pattern the next fifty changes copy. Main is kept as the example to copy.
+
+- **Fix the root cause.** A `time.sleep`, `setTimeout`, extra retry, broad
+  `try`, `or 0`, `?? []` or fallback value that makes a symptom go away is not a
+  fix; it moves the bug and teaches the next agent to do the same. When the root
+  cause cannot be fixed in this pull request, the pull request says so and an
+  issue is opened. The code does not carry the excuse.
+- **A correction becomes a check.** When a reviewer, a bot or the operator
+  corrects a mistake, prevent the kind of mistake, in this order:
+  1. make it impossible through the API or a type: one shared helper, a
+     narrower signature, a dataclass or `TypedDict` instead of a dict, an enum
+     instead of a string;
+  2. a lint rule with a message that names the right fix: Ruff `banned-api`
+     (`TID251`) in `ruff-strict.toml`, a Biome rule in `frontend/biome.json`, or
+     a gate script like `scripts/gthread_gates.py`;
+  3. a test or an eval case that fails on the mistake;
+  4. only then a sentence here or in a skill. Prose is for what needs judgment,
+     and it is the one layer nothing enforces.
+- **A ban lands with its cleanup.** The rule forbids new uses first; old uses are
+  then removed in their own commits, so no agent finds an example to copy.
+- **An API that needs nuance is wrapped once.** The raw call is used only inside
+  its wrapper (as `readJsonReply` for server replies, and the shared thread,
+  socket and subprocess helpers under **Runtime Constraints**), and a lint rule
+  bans it elsewhere where one can.
+- **One correction is not a new absolute.** Apply a review comment where it
+  applies; do not turn it into a rule for unrelated code, and do not rewrite
+  working code to match a preference.
+- **Evidence over claims.** A pull request shows how it was verified: the
+  commands and their results, a test that failed before the fix, screenshots in
+  light and dark for a screen, and a run against an isolated fixture app for
+  server behaviour (never the operator's live app or data).
+
 ### Lint what you change: scripts/lint_changed.py
 
 Run `uv run python scripts/lint_changed.py` before every commit (`--fix` formats
@@ -1208,7 +1251,8 @@ sake ("used to", "no longer", pull request or issue numbers: git has them), leav
 commented-out code, or draw banners. A past failure that explains why the code is
 the way it is belongs in the comment once, as the reason. When code needs a
 paragraph to explain a surprise, change the code instead: a better name, a type,
-an extracted function, one shared helper.
+an extracted function, one shared helper. A comment never explains why the right fix was
+skipped: fix it, or open an issue and say so in the pull request.
 
 ### Types
 
@@ -1294,6 +1338,12 @@ an extracted function, one shared helper.
   network is skipped unless explicitly enabled.
 - A test's name states the behaviour it checks
   (`test_order_refused_when_market_closed`), not the function it calls.
+- CI runs only the test files its jobs name, so a new test file goes into a
+  pytest command in `.github/workflows/ci.yml` (`backend-test`, and
+  `gthread-platforms` when it differs by OS). `backend-lint` runs
+  `scripts/check_ci_test_files.py`, which fails while a file under `test/` is
+  in no job and not in `scripts/ci_test_files_not_run.txt`, the list of files
+  that deliberately run nowhere, each with its reason.
 
 ### Dependencies
 
@@ -1356,6 +1406,8 @@ A change is done when all of these hold, and not before:
    command a doc or skill gives has been run from a clean checkout.
 7. Every cubic and Codex review thread is answered and resolved (see **Pull
    requests**).
+8. The **`production-grade`** self-review has run on the final diff, and every
+   correction made during review became a check where one can catch it.
 
 ## Frontend build
 

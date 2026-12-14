@@ -71,7 +71,16 @@ fix, live in [docs/releases](releases/).
   stopped, with a sentence saying why.
 - **Engines wait through an approval.** While a tool call waits for your
   answer, OpenAlgo now tells the engine the call is still going, so an engine
-  that gives up on a quiet call waits instead.
+  that gives up on a quiet call waits instead. An order an engine gives up on
+  anyway leaves the Inbox as declined, and OpenCode is never asked about an
+  order it could not wait for.
+- **No answer without OpenAlgo's tools.** If OpenAlgo's tools did not start
+  for an OpenCode reply, the reply stops and says so instead of answering
+  without them.
+- **A stricter tripwire.** A tool of the engine's own still running when a
+  reply is stopped, or a call that looks like one of OpenAlgo's tools but
+  never reached them, now switches the engine off like any other tool of its
+  own. A reply whose engine's memory cannot be read is stopped.
 - OpenCode runs on Windows, macOS and Linux. It is not in the Docker image yet.
 
 ### Agent: describe a strategy and the agent backtests it on your data

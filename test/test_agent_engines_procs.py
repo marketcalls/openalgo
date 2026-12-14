@@ -704,3 +704,56 @@ def test_there_is_one_engine_probe_thread():
         procs.probe_worker.call(lambda: None, timeout=10)
     names = [thread.name for thread in threading.enumerate()]
     assert names.count("engine-probe") == 1
+
+
+class _Member:
+    def __init__(self, held: int | None, error: Exception | None = None) -> None:
+        self.held, self.error = held, error
+
+    def memory_info(self):
+        if self.error is not None:
+            raise self.error
+        return type("Info", (), {"private": self.held, "rss": self.held})()
+
+
+class _Top(_Member):
+    def __init__(self, members: list[_Member], held: int = 100) -> None:
+        super().__init__(held)
+        self.members = members
+
+    def children(self, recursive: bool = False) -> list[_Member]:
+        return self.members
+
+
+class TestTreeMemory:
+    def test_it_adds_every_member_and_skips_one_that_has_exited(self, monkeypatch):
+        psutil = pytest.importorskip("psutil")
+        gone = _Member(None, psutil.NoSuchProcess(2))
+        monkeypatch.setattr(procs.psutil, "Process", lambda _pid: _Top([_Member(50), gone]))
+
+        assert procs.tree_memory_bytes(1) == 150
+
+    def test_a_tree_that_has_exited_holds_nothing(self, monkeypatch):
+        psutil = pytest.importorskip("psutil")
+
+        def gone(_pid):
+            raise psutil.NoSuchProcess(1)
+
+        monkeypatch.setattr(procs.psutil, "Process", gone)
+
+        assert procs.tree_memory_bytes(1) is None
+
+    @pytest.mark.parametrize("where", ["top", "member"])
+    def test_a_member_it_may_not_read_is_unreadable_not_nothing(self, monkeypatch, where):
+        psutil = pytest.importorskip("psutil")
+        denied = psutil.AccessDenied(3)
+
+        def process(_pid):
+            if where == "top":
+                raise denied
+            return _Top([_Member(None, denied)])
+
+        monkeypatch.setattr(procs.psutil, "Process", process)
+
+        with pytest.raises(procs.MemoryUnreadable):
+            procs.tree_memory_bytes(1)

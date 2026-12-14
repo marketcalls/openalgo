@@ -149,6 +149,10 @@ class ArgvRefused(ValueError):
     """An argv that is empty, not all strings, holds a NUL or is too long."""
 
 
+class MemoryUnreadable(Exception):
+    """A process of a tree that still runs would not say how much memory it holds."""
+
+
 def child_env(
     spec: EngineSpec | None,
     purpose: str,
@@ -778,22 +782,30 @@ def _kill_tree_windows(proc: Any, grace: float) -> bool:
 
 
 def tree_memory_bytes(pid: int) -> int | None:
-    """The memory ``pid`` and every process below it hold, or None when it cannot be read.
+    """The memory ``pid`` and every process below it hold, or None once ``pid`` has exited.
 
     Committed (private) memory on Windows, where a runaway exhausts the page
-    file before the working set shows it; resident memory elsewhere.
+    file before the working set shows it; resident memory elsewhere. A
+    process below ``pid`` that exits while it is read holds nothing.
+
+    Raises:
+        MemoryUnreadable: A process of the tree that still runs could not be read.
     """
     try:
         top = psutil.Process(pid)
         members = [top, *top.children(recursive=True)]
-    except psutil.Error:
+    except psutil.NoSuchProcess:
         return None
+    except psutil.Error as exc:
+        raise MemoryUnreadable(f"process {pid}: {type(exc).__name__}") from None
     total = 0
     for member in members:
         try:
             info = member.memory_info()
-        except psutil.Error:
+        except psutil.NoSuchProcess:
             continue
+        except psutil.Error as exc:
+            raise MemoryUnreadable(f"a process below {pid}: {type(exc).__name__}") from None
         total += int(getattr(info, "private", 0) or info.rss)
     return total
 
