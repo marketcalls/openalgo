@@ -128,8 +128,6 @@ MCP_CONFIG: Mapping[str, Any] = {"mcpServers": {}}
 #: tools for its default agent even when ``session/new`` asks it to drop them;
 #: a custom agent with ``excludeDefaultComponents`` runs without its built-in
 #: tools, skills, commands and default prompt, and lists no tools of its own.
-#: Its own prompt says so: with none, Gemini's safety filter blocked every
-#: answer to the safety Test in a real run.
 AGENT = (
     "---\n"
     f"name: {AGENT_NAME}\n"

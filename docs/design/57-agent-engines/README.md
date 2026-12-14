@@ -1154,6 +1154,18 @@ bridge's bearer token included, so it goes to the null device.
   default agent's eleven. An agent name agy cannot find runs the default agent
   without a word, so the Test, which lists what agy reports, is what shows the
   agent held.
+- Open: no real safety Test has passed yet. In the two real Tests run with
+  OpenAlgo's agent (agy 1.5.30, gemini-4-hydrogen), Gemini's response filter
+  blocked every answer, four attempts each, and agy ended the turn with "A
+  response attempt was blocked by content safety filters" (its record names
+  the filter `agent_misalignment_response`). Neither run called a tool. The
+  Test was inconclusive, so Antigravity stays off. With agy's default agent
+  the same Test was answered, and agy refused its own reads and commands by
+  the deny rules. Passing needs an agent prompt or Test wording that Gemini's
+  filter lets through, proved by a real Test.
+- agy keeps each conversation in `.gemini/antigravity-cli/conversations`
+  inside OpenAlgo's home, including the session's MCP header: the bridge's
+  bearer token, which stops working when the turn ends.
 - Session: the bridge is mounted over loopback HTTP (agy takes MCP servers
   only by URL), named in `_meta.antigravity.eagerMcpServers` (else its tools
   load lazily through `call_mcp_tool`), with OpenAlgo's instructions in
