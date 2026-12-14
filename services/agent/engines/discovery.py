@@ -834,10 +834,12 @@ def probe_engine(
 
 
 #: The container ``docker-compose.yaml`` and ``install-docker.sh`` run OpenAlgo
-#: in, and the volume they keep its home on: an engine installed there, and the
-#: trader's sign-in to it, outlive an image update.
+#: in, and the volume every Docker starter keeps its home on: an engine
+#: installed there, and the trader's sign-in to it, outlive an image update.
+#: A starter that names the container otherwise says so in ``CONTAINER_ENV``.
 DOCKER_CONTAINER = "openalgo-web"
 DOCKER_HOME_VOLUME = "openalgo_home"
+CONTAINER_ENV = "OPENALGO_CONTAINER"
 
 
 @dataclass(frozen=True)
@@ -1074,7 +1076,8 @@ def command_context(
     source = os.environ if source is None else source
     if in_docker():
         home = source.get("HOME") or str(Path.home())
-        return CommandContext("linux", home=home, container=DOCKER_CONTAINER)
+        container = source.get(CONTAINER_ENV, "").strip() or DOCKER_CONTAINER
+        return CommandContext("linux", home=home, container=container)
     platform = current_platform()
     if platform == "win32":
         return CommandContext(platform)

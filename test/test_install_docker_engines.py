@@ -53,6 +53,23 @@ def test_each_compose_keeps_appusers_home_on_the_volume_discovery_names() -> Non
         assert discovery.DOCKER_HOME_VOLUME in compose["volumes"]
 
 
+def test_every_other_starter_keeps_the_home_and_names_its_container() -> None:
+    mounts = f"{discovery.DOCKER_HOME_VOLUME}:{HOME}"
+    named = {
+        "docker-build.sh": f"-e {discovery.CONTAINER_ENV}=${{CONTAINER_NAME}}",
+        "install/docker-run.sh": f'-e "{discovery.CONTAINER_ENV}=$CONTAINER"',
+        "install/docker-run.bat": f'-e "{discovery.CONTAINER_ENV}=%CONTAINER%"',
+        "install/install-docker-multi-custom-ssl.sh": (
+            f"- {discovery.CONTAINER_ENV}=${{PROJECT_NAME}}-web"
+        ),
+    }
+
+    for name, sets_container in named.items():
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert mounts in text, name
+        assert sets_container in text, name
+
+
 def test_the_installer_asks_first_and_installs_as_agent_settings_says() -> None:
     script = _installer()
     asked = re.search(r"^ask_engines\(\) \{\n.*?^\}\n", script, re.S | re.M)

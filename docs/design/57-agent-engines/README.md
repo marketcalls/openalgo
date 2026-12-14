@@ -115,9 +115,11 @@ what breaks the compliance rules.
   each spec), and signs in once in a terminal: `docker exec -it openalgo-web
   /home/appuser/.local/bin/claude auth login` (a link, then the code pasted
   back), and Codex with its device login. Both land in appuser's home, which
-  `docker-compose.yaml` and `install/install-docker.sh` keep on the
-  `openalgo_home` volume, so an image update keeps the program and the
-  sign-in. Inside the container (`/.dockerenv`, `discovery.command_context`)
+  every Docker starter (`docker-compose.yaml`, `docker-build.sh`, the compose
+  files `install/install-docker.sh` and `install-docker-multi-custom-ssl.sh`
+  write, `install/docker-run.sh` and `.bat`) keeps on the `openalgo_home`
+  volume, so an image update keeps the program and the sign-in. A starter
+  whose container is not `openalgo-web` names it in `OPENALGO_CONTAINER`. Inside the container (`/.dockerenv`, `discovery.command_context`)
   every command the Engines section shows starts `docker exec -it
   openalgo-web`, an engine whose only installer needs Node.js says so instead
   of offering one, and the listing carries `docker: {container, volume}` for

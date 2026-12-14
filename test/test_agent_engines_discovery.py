@@ -868,6 +868,18 @@ def test_inside_docker_commands_name_the_container_whoever_reads_them(monkeypatc
         assert ctx == DOCKER
 
 
+def test_inside_docker_commands_name_the_container_its_starter_named(monkeypatch):
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    named = {"HOME": "/home/appuser", discovery.CONTAINER_ENV: "desk-web"}
+
+    ctx = discovery.command_context(remote_client=False, source=named)
+
+    assert ctx == replace(DOCKER, container="desk-web")
+    assert install_command(get_spec("codex"), ctx)[0] == (
+        "docker exec -it desk-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'"
+    )
+
+
 def test_local_commands_are_the_vendors_own_and_quote_paths():
     claude, grok = get_spec("claude_code"), get_spec("grok")
     local = CommandContext("darwin")
