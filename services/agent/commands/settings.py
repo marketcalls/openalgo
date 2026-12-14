@@ -458,14 +458,39 @@ def update(bot_id: int | None, user_id: str, body: Mapping[str, Any]) -> dict[st
     trader_confirmed = confirmed(body)
     changes = _changes(before, after, bot_id)
     confirmation = full_access_confirmation()
-    at_full = after.on and after.level == FULL
-    if confirmation is not None and at_full and not (before.on and before.level == FULL):
-        if not trader_confirmed:
+    if confirmation is not None and _on_at_full(after) and not trader_confirmed:
+        if not _on_at_full(before):
             raise FullAccessUnconfirmed(confirmation)
-        changes.append(_confirmation_change("Full access confirmed in a container", confirmation))
-    if not agent_commands_db.save_commands(bot_id, user_id, after, changes):
+        saved = _save_held_full(bot_id, user_id, after, changes, confirmation)
+    else:
+        if confirmation is not None and _on_at_full(after) and not _on_at_full(before):
+            changes.append(
+                _confirmation_change("Full access confirmed in a container", confirmation)
+            )
+        saved = agent_commands_db.save_commands(bot_id, user_id, after, changes)
+    if not saved:
         raise OSError("Could not save the command settings")
     return view(bot_id, user_id)
+
+
+def _on_at_full(stored: StoredCommands) -> bool:
+    return stored.on and stored.level == FULL
+
+
+def _save_held_full(
+    bot_id: int | None,
+    user_id: str,
+    after: StoredCommands,
+    changes: list[agent_db.BotChange],
+    confirmation: str,
+) -> bool:
+    """Save, in a container and unconfirmed, settings that keep the bot on at Full
+    access: one write that matches only while it still is, so a request that lowered
+    the level in the meantime is never undone."""
+    try:
+        return agent_commands_db.save_commands(bot_id, user_id, after, changes, require_full=True)
+    except agent_commands_db.NotAtFull:
+        raise FullAccessUnconfirmed(confirmation) from None
 
 
 def set_chat_level(

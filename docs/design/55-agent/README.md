@@ -4550,6 +4550,11 @@ A bot can run commands on the computer OpenAlgo runs on
   level moves to Full access, without that field is refused with 409 and the
   sentence (`settings.FullAccessUnconfirmed`), and a confirmed move adds a
   `command_full_access` row, the sentence confirmed, to the bot's history.
+  An unconfirmed request that keeps Full access (a bot already on at Full,
+  or a chat already at Full) is one conditional write that matches only while
+  that still holds (`save_commands(require_full=True)`,
+  `set_conversation_level(from_full=True)`), so it never undoes a request that
+  lowered the level after it was read; a miss is the same 409.
   Outside a container `full_access_confirmation` is null and Full access is
   chosen at once. With bubblewrap installed in the container the box
   refuses (`userns_refused`), so an API model runs no command there at any

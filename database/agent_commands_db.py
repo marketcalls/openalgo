@@ -93,6 +93,10 @@ class BotNotFound(LookupError):
     """No such bot for this trader."""
 
 
+class NotAtFull(Exception):
+    """A write that required the bot's commands on at Full access found them otherwise."""
+
+
 def level_of(value: object) -> str:
     """A stored level, with any value outside COMMAND_LEVELS read as ``ask``."""
     return value if isinstance(value, str) and value in COMMAND_LEVELS else UNKNOWN_LEVEL
@@ -130,24 +134,35 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
 
 
 def save_commands(
-    bot_id: int | None, user_id: str, stored: StoredCommands, changes: list[agent_db.BotChange]
+    bot_id: int | None,
+    user_id: str,
+    stored: StoredCommands,
+    changes: list[agent_db.BotChange],
+    *,
+    require_full: bool = False,
 ) -> bool:
-    """Store a bot's command settings, with its history rows.
+    """Store a bot's command settings, with its history rows, in one conditional write.
+
+    Args:
+        require_full: Write only while the bot's commands are on at Full access as
+            the write runs.
 
     Returns:
         True when stored.
 
     Raises:
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
+        NotAtFull: ``require_full`` and the bot's commands are not on at Full access.
     """
     model, where = _row_of(bot_id, user_id)
+    held = (model.commands_on.is_(True), model.command_level == FULL_LEVEL) if require_full else ()
     try:
         if bot_id is None:
             agent_db.builtin_bot()
         now = agent_db.utcnow()
         updated = (
             agent_db.db_session.query(model)
-            .filter(*where)
+            .filter(*where, *held)
             .update(
                 {
                     model.commands_on: stored.on,
@@ -160,6 +175,8 @@ def save_commands(
         )
         if not updated:
             agent_db.db_session.rollback()
+            if held and agent_db.db_session.query(model.id).filter(*where).first() is not None:
+                raise NotAtFull(bot_id)
             raise BotNotFound(bot_id)
         for change in changes:
             agent_db.db_session.add(

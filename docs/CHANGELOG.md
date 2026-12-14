@@ -117,9 +117,10 @@ fix, live in [docs/releases](releases/).
   where its command menu is: from the /trading Assistant panel the card's
   button does, and Telegram and WhatsApp get the chat's link. On that chat
   itself the card names the menu under the message box and shows no button.
-- **No Full access by a race.** In a container, a request that asks for Full
-  access without confirming it can no longer put a chat back at Full access
-  after another request lowered it: the move is one conditional write.
+- **No Full access by a race.** In a container, a request that does not
+  confirm Full access can no longer put a bot or a chat back at Full access
+  after another request lowered it: the save is one conditional write, and
+  such a request is asked to confirm instead.
 
 ## [Unreleased]
 
