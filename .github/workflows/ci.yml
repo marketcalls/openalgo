@@ -265,6 +265,13 @@ jobs:
             test/test_agent_routine_keys.py \
             test/test_agent_run_queue.py \
             test/test_agent_run_queue_resources.py \
+            test/test_agent_backtest_check.py \
+            test/test_agent_backtest_escapes.py \
+            test/test_agent_backtest_escape_kinds.py \
+            test/test_agent_backtest_run.py \
+            test/test_agent_backtest_models.py \
+            test/test_agent_backtest_routes.py \
+            test/test_agent_backtest_wiring.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -628,6 +635,13 @@ jobs:
           test/test_agent_run_queue.py
           test/test_agent_run_queue_resources.py
           test/test_gthread_agent_run_queue.py
+          test/test_agent_backtest_check.py
+          test/test_agent_backtest_escapes.py
+          test/test_agent_backtest_escape_kinds.py
+          test/test_agent_backtest_run.py
+          test/test_agent_backtest_models.py
+          test/test_agent_backtest_routes.py
+          test/test_agent_backtest_wiring.py
           -o addopts="" --timeout=120 -rs
 
   # Frontend linting

@@ -21,6 +21,7 @@ pytest.importorskip("agno.tools", reason="the agent module needs agno")
 
 from services.agent import bots, viz_sink  # noqa: E402
 from services.agent.engines import bridge_host  # noqa: E402
+from services.agent.skills import registry  # noqa: E402
 from services.agent.tools import ToolContext  # noqa: E402
 from services.agent.tools.skill_card import SETTING_CARD, TOOL  # noqa: E402
 
@@ -86,7 +87,7 @@ class TestClaudeCode:
     def test_with_the_skill_on_it_reads_the_skill_and_there_is_no_card_tool(
         self, engines: Any
     ) -> None:
-        session = session_of(("openscript", "flow-builder"))
+        session = session_of(tuple(sorted(registry.builtin_names())))
         try:
             assert TOOL not in json.dumps(session.allowed_tools)
             set_knobs(
