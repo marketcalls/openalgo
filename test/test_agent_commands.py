@@ -411,8 +411,12 @@ class TestSecretsAreHidden:
         ids=["equals", "json", "header"],
     )
     def test_a_name_ending_a_line_cut_at_the_length_held_still_hides_its_value(
-        self, ends: str, begins: str
+        self, ends: str, begins: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        from services.agent.safety.audit import secret_name_kind
+
+        for name in [name for name in os.environ if secret_name_kind(name) is not None]:
+            monkeypatch.delenv(name)
         held = HeldLines()
 
         shown = [held.feed("x" * MAX_HELD_CHARS + ends), held.feed(begins), held.flush()]
