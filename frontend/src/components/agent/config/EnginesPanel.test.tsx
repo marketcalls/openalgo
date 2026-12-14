@@ -1086,8 +1086,7 @@ describe('EnginesPanel chats', () => {
       'not available on this server',
       {
         available: false,
-        unavailable_reason:
-          "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them.",
+        unavailable_reason: 'Claude Code is not available on this server.',
       },
     ],
     ['not installed', { installed: false, path: null, candidates: [], version: null }],
