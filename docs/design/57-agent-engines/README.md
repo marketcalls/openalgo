@@ -1023,8 +1023,10 @@ merges that policy over its configuration's own rules, which keep their
 place, so a rule in the operator's configuration (`"github_*": "allow"` after
 `"*"`, an agent's own `permission` or `tools`) would allow a tool again. No
 configuration of the operator's loads: every OpenCode child runs with a home
-and an `XDG_CONFIG_HOME` of OpenAlgo's own, `<scratch root>/home-opencode/`,
-and the operator's `XDG_DATA_HOME` (else `~/.local/share`), where OpenCode
+and an `XDG_CONFIG_HOME` of OpenAlgo's own, in its own folder
+(`procs.private_home_path`: `<HOME>/.local/state/openalgo/engines/home-opencode/`
+on POSIX, `<scratch root>/home-opencode/` on Windows), and the operator's
+`XDG_DATA_HOME` (else `~/.local/share`), where OpenCode
 keeps its sign-in (`EngineSpec.private_home`). Its database
 (`OPENCODE_DB`), which holds its sessions and an OpenCode console account
 whose organisation configuration would load, and the folder it takes
