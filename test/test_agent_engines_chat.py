@@ -252,9 +252,11 @@ def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, re
 
     assert status == 200
     frames = parse(text)
-    assert kinds(frames) == ["start", "token", "token", "usage", "done"]
+    said = [frame for frame in frames if frame["type"] != "status"]
+    assert kinds(said) == ["start", "token", "token", "usage", "done"]
+    assert {frame["step"] for frame in frames if frame["type"] == "status"} <= {"writing"}
     assert "".join(frame["delta"] for frame in frames if frame["type"] == "token") == ANSWER
-    usage = frames[3]
+    usage = said[3]
     assert usage["billing"] == "engine" and usage["cost_usd"] is None
     conversation_id = frames[0]["conversation_id"]
 
@@ -545,6 +547,30 @@ def test_compact_now_is_refused_while_an_answer_runs(app, client, engines, ready
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     drain(response, chunks)
     assert wait_until(lambda: engine_run.running() == [], 15)
+
+
+def test_a_fresh_start_waits_for_the_compaction(client, engines, ready, monkeypatch):
+    conversation_id, _before = first_turn(client, ready)
+    fresh_start = f"{API}/conversations/{conversation_id}/fresh-start"
+    drained = engine_chat.agent_stream.drain_engine_turn
+    landed: list[tuple[int, Any]] = []
+
+    def drain_while_another_tab_starts_fresh(*args: Any, **kwargs: Any) -> Any:
+        other_tab = threading.Thread(target=lambda: landed.append(ask(client, "post", fresh_start)))
+        other_tab.start()
+        other_tab.join(10)
+        return drained(*args, **kwargs)
+
+    monkeypatch.setattr(
+        engine_chat.agent_stream, "drain_engine_turn", drain_while_another_tab_starts_fresh
+    )
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 200, body
+    assert landed[0][0] == 409 and landed[0][1]["message"] == agent_routes.FRESH_SUMMARY_BUSY
+    stored = agent_db.list_messages(conversation_id)
+    assert stored[-1]["notices"] == [{"type": "compaction", "by": "engine"}]
+    assert ask(client, "post", fresh_start)[0] == 200
 
 
 def test_compact_now_before_the_engine_answered_is_refused(client, engines, ready):

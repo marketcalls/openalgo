@@ -30,6 +30,12 @@ is the one test of a tool call. A call named under the bridge for a tool it
 does not offer this turn (a resumed session remembers last turn's tools) is
 shown as a failed call, not a violation: only the bridge answers that name.
 ``--include-hook-events`` makes every hook that runs show on stdout.
+
+A turn whose bot runs commands (``TurnRequest.commands``) also has the CLI's
+shell tool, set up and answered by :mod:`services.agent.commands.claude_turn`.
+A shell call, its progress, its result and the ``permission_denied`` line of a
+denied one are then part of the turn; a command asked to run in the background
+is refused. Every other tool, task and hook stays a violation.
 """
 
 from __future__ import annotations
@@ -44,6 +50,7 @@ from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
+from services.agent.commands import claude_turn
 from services.agent.engines import bridge_calls, egress, limits, procs
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
@@ -88,6 +95,11 @@ MCP_FILE = "mcp.json"
 #: tool search on and no such flag, 2.1.337 defers every tool of the server.
 ALWAYS_LOAD = "alwaysLoad"
 SETTINGS_FILE = "settings.json"
+#: ``--setting-sources``: the operator's own settings, and no project or local
+#: settings file. SECURITY: Claude Code 2.1.346 reads those from the folders a
+#: turn works in, where a command can write one with allow rules, ``env``,
+#: ``apiKeyHelper`` or hooks for the next turn.
+USER_SETTINGS_ONLY = "user"
 SYSTEM_FILE = "system.md"
 
 #: The composer's efforts Claude Code takes as ``--effort``. ``off`` sends none.
@@ -184,13 +196,27 @@ _CONTROLS = re.compile(r"[\x00-\x1f\x7f]+")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
-def settings_for(spec: EngineSpec, env: Mapping[str, str], *, web: bool = False) -> dict[str, Any]:
+def settings_for(
+    spec: EngineSpec,
+    env: Mapping[str, str],
+    *,
+    web: bool = False,
+    asks: Sequence[str] = (),
+) -> dict[str, Any]:
     """``settings.json``: hooks off, and the operator's personal instructions left out.
 
     With ``web``, its ``env`` holds the proxy variables of ``env``, which name
     the turn's egress guard: Claude Code 2.1.337 applies a settings ``env``
     over its own environment, and ``--settings`` comes before the operator's
     settings files.
+
+    ``asks`` are ``permissions.ask`` rules. SECURITY: Claude Code 2.1.346 weighs
+    deny over ask over allow across every settings file it loads, so an ask
+    rule for the shell tools sends each command to the permission prompt
+    whatever allow rules the operator's own settings hold. Its
+    ``sandbox.autoAllowBashIfSandboxed`` would run a sandboxed command before
+    that rule is weighed, so with ``asks`` it is pinned off, and the operator's
+    own sandbox, if they turned it on, stays on.
     """
     folders = [procs.user_home(env) / ".claude"]
     config_dir = env.get(spec.home_env) if spec.home_env else None
@@ -209,6 +235,9 @@ def settings_for(spec: EngineSpec, env: Mapping[str, str], *, web: bool = False)
     if web:
         names = (*egress.PROXY_VARIABLES, *(name.lower() for name in egress.PROXY_VARIABLES))
         settings["env"] = {name: env.get(name, "") for name in (*names, *egress.NO_PROXY_VARIABLES)}
+    if asks:
+        settings["permissions"] = {"ask": list(asks)}
+        settings["sandbox"] = {"autoAllowBashIfSandboxed": False}
     return settings
 
 
@@ -220,6 +249,7 @@ def turn_args(
     allowed_tools: Sequence[str] = (),
     web_tools: Sequence[str] = (),
     lookup_tools: Sequence[str] = (),
+    command_tools: Sequence[str] = (),
 ) -> list[str]:
     """Every argument after the program, for one turn.
 
@@ -232,7 +262,10 @@ def turn_args(
         web_tools: The built-in web tools the turn has; with ``lookup_tools``
             the only built-in tools turned on, and allowed like the bridge's.
         lookup_tools: The built-in tool lookup, for a turn with the bridge.
+        command_tools: The CLI's shell tool, on a turn with commands on; never
+            allowed up front, so the permission mode decides.
     """
+    commands = request.commands if command_tools else None
     args = [
         "-p",
         "--output-format",
@@ -243,10 +276,12 @@ def turn_args(
         "--include-partial-messages",
         "--replay-user-messages",
         "--permission-mode",
-        "default",
+        claude_turn.permission_mode(commands),
         "--tools",
-        ",".join((*lookup_tools, *web_tools)),
+        ",".join((*lookup_tools, *web_tools, *command_tools)),
         *(() if request.compact else ("--disable-slash-commands",)),
+        "--setting-sources",
+        USER_SETTINGS_ONLY,
         "--include-hook-events",
         "--strict-mcp-config",
         "--mcp-config",
@@ -255,6 +290,7 @@ def turn_args(
     allowed = [*allowed_tools, *lookup_tools, *web_tools]
     if allowed:
         args += ["--allowedTools", ",".join(allowed)]
+    args += claude_turn.command_args(commands)
     args += [
         "--settings",
         str(run_folder / SETTINGS_FILE),
@@ -545,6 +581,9 @@ class ClaudeStream:
         self._bridge = request.bridge
         self._web = spec.confinement.web_tools if request.web else ()
         self._lookup = spec.confinement.lookup_tools if request.bridge is not None else ()
+        commands = request.commands if request.bridge is not None else None
+        self._commands = None if commands is None else claude_turn.ClaudeCommands(commands)
+        self._command_tools = () if self._commands is None else self._commands.tools
         self._missing = spec.confinement.missing_tools
         self._resuming = request.session_id is not None
         self._session_id = request.session_id or str(uuid.uuid4())
@@ -600,10 +639,11 @@ class ClaudeStream:
         bridge = self._bridge
         servers = {} if bridge is None else {bridge.name: self._server_entry(bridge)}
         write_private(run_folder / MCP_FILE, json.dumps({"mcpServers": servers}))
-        write_private(
-            run_folder / SETTINGS_FILE,
-            json.dumps(settings_for(self._spec, env, web=bool(self._web))),
+        commands = None if self._commands is None else self._commands.commands
+        settings = settings_for(
+            self._spec, env, web=bool(self._web), asks=claude_turn.ask_rules(commands)
         )
+        write_private(run_folder / SETTINGS_FILE, json.dumps(settings))
         write_private(run_folder / SYSTEM_FILE, self._request.system_prompt)
         self._launched_at = time.monotonic()
         return turn_args(
@@ -613,6 +653,7 @@ class ClaudeStream:
             allowed_tools=bridge.allowed_tools if bridge is not None else (),
             web_tools=self._web,
             lookup_tools=self._lookup,
+            command_tools=self._command_tools,
         )
 
     def opening(self) -> list[bytes]:
@@ -627,6 +668,9 @@ class ClaudeStream:
         ]
 
     def on_tick(self, now: float) -> Step:
+        answers = [] if self._commands is None else self._commands.answers()
+        if answers:
+            return Step(send=answers)
         if self._ended or not self._holding:
             return Step()
         if self._start_by is not None and now >= self._start_by:
@@ -705,6 +749,8 @@ class ClaudeStream:
                 return Step()
             return Step(violation=Violation("subagent"))
         kind = message.get("type")
+        if kind == "control_request" and self._commands is not None:
+            return self._control(message)
         if kind in TOOL_LINES:
             return self._tool_line(str(kind), message)
         if kind == "system":
@@ -763,7 +809,10 @@ class ClaudeStream:
                 bridge_calls.CallClass.WEB
             )
         if parent in self._call_ids:
-            return bridge_calls.classify_call(name, self._bridge) is not bridge_calls.CallClass.OWN
+            return (
+                bridge_calls.classify_call(name, self._bridge, commands=self._command_tools)
+                is not bridge_calls.CallClass.OWN
+            )
         return False
 
     def _tool_line(self, kind: str, message: Mapping[str, Any]) -> Step:
@@ -782,6 +831,16 @@ class ClaudeStream:
             return Step()
         return Step(violation=Violation(kind, tool_names([message.get("tool_name")])))
 
+    def _control(self, message: Mapping[str, Any]) -> Step:
+        """A permission request: one for a command becomes the trader's card or a saved
+        command's allowance; any other is a violation, as on every turn."""
+        answers = None if self._commands is None else self._commands.asked(message)
+        if answers is None:
+            asked = message.get("request")
+            tool = asked.get("tool_name") if isinstance(asked, dict) else None
+            return Step(violation=Violation("control_request", tool_names([tool])))
+        return Step(send=answers)
+
     def _may_mention(self, kind: str, call_id: str) -> bool:
         """Whether a ``kind`` line may be about ``call_id``: a progress line about a call by
         a name the CLI does not have says it is running, and so does a summary before its
@@ -792,7 +851,10 @@ class ClaudeStream:
 
     def _system(self, message: dict[str, Any]) -> Step:
         subtype = message.get("subtype")
-        if subtype == "permission_denied" and self._web_denied(message):
+        if subtype == "permission_denied" and (
+            self._web_denied(message)
+            or (self._commands is not None and self._commands.owns(message.get("tool_use_id")))
+        ):
             return Step()
         reason = unconfined_reason(message)
         if reason is not None:
@@ -866,7 +928,13 @@ class ClaudeStream:
         if not isinstance(servers, list):
             return Step(violation=Violation("init_mcp"))
         listed = _names_of(tools)
-        names = [name for name in listed if name not in self._web and name not in self._lookup]
+        names = [
+            name
+            for name in listed
+            if name not in self._web
+            and name not in self._lookup
+            and name not in self._command_tools
+        ]
         own = [name for name in names if not bridge_calls.is_bridge_call(name, self._bridge)]
         if own:
             return Step(violation=Violation("init_tools", tool_names(own)))
@@ -902,16 +970,22 @@ class ClaudeStream:
         )
 
     def _call_class(self, block: Mapping[str, Any]) -> bridge_calls.CallClass:
+        """What a ``tool_use`` block is; a command asked to run in the background is
+        one of the engine's own tools, so it breaks confinement at every level."""
         if block.get("type") != "tool_use":
             return bridge_calls.CallClass.OWN
-        return bridge_calls.classify_call(
+        kind = bridge_calls.classify_call(
             block.get("name"),
             self._bridge,
             web=self._web,
             lookup=self._lookup,
+            commands=self._command_tools,
             listed=self._listed,
             missing=self._missing,
         )
+        if kind is bridge_calls.CallClass.COMMAND and claude_turn.runs_in_background(block):
+            return bridge_calls.CallClass.OWN
+        return kind
 
     def _is_allowed_block(self, block: Mapping[str, Any]) -> bool:
         return self._call_class(block) is not bridge_calls.CallClass.OWN
@@ -1025,6 +1099,10 @@ class ClaudeStream:
             return None
         qualified = str(block.get("name"))
         given = block.get("input")
+        if kind is bridge_calls.CallClass.COMMAND and self._commands is not None:
+            self._call_ids.add(call_id)
+            self._calls[call_id] = (claude_turn.SHOWN_COMMAND, time.monotonic())
+            return self._commands.started(call_id, given)
         if kind is bridge_calls.CallClass.WEB:
             self._web_ids.add(call_id)
             name, field = WEB_CALLS.get(qualified, (bridge_calls.WEB_SEARCH, "query"))
@@ -1076,6 +1154,8 @@ class ClaudeStream:
                 self._unknown_refused.add(call_id)
             ok = block.get("is_error") is not True and call_id not in self._not_offered
             text = _result_text(block.get("content"))
+            bridged = call_id in self._arguments
+            arguments = self._arguments.pop(call_id, None)
             frames.append(
                 ToolEnd(
                     id=call_id,
@@ -1088,9 +1168,16 @@ class ClaudeStream:
                     and name not in self._looked_up
                     and is_details_answer(text),
                     misnamed=misnamed,
+                    declined=not ok
+                    and bridged
+                    and self._bridge is not None
+                    and self._bridge.take_declined(name, arguments),
+                    raw=None if misnamed else text,
                 )
             )
-            arguments = self._arguments.pop(call_id, None)
+            if self._commands is not None and self._commands.owns(call_id):
+                self._commands.finished(call_id, ok=ok)
+                continue
             if call_id in self._web_ids:
                 self._note_web(call_id, ok, block.get("content"))
             elif ok and self._bridge is not None:

@@ -1142,13 +1142,7 @@ class McpToolkit(OpenAlgoToolkit):
             len(text),
             elapsed_ms,
         )
-        return wrap_tool_result(
-            label,
-            self.to_json(payload),
-            server=spec.key,
-            mcp_tool=name,
-            trust=_UNTRUSTED,
-        )
+        return self.wrap_result(label, payload, server=spec.key, mcp_tool=name, trust=_UNTRUSTED)
 
     # -- argument checks -------------------------------------------------------
 
@@ -1251,7 +1245,7 @@ class McpToolkit(OpenAlgoToolkit):
             self._sign_in_card(spec, expired=exc.expired)
         if isinstance(exc, mcp_client.McpCircuitOpen):
             payload["retry_after_seconds"] = int(exc.retry_after_s) + 1
-        return wrap_tool_result(tool, self.to_json(payload), server=spec.key, **labels)
+        return self.wrap_result(tool, payload, server=spec.key, **labels)
 
     def _sign_in_card(self, spec: McpServerSpec, *, expired: bool) -> None:
         """Show the trader, once a turn per connector, the card that signs it in or links to it."""
@@ -1292,10 +1286,4 @@ class McpToolkit(OpenAlgoToolkit):
                 "shows the arguments); otherwise report it to the operator."
             ),
         }
-        return wrap_tool_result(
-            label,
-            self.to_json(payload),
-            server=spec.key,
-            mcp_tool=name,
-            trust=_UNTRUSTED,
-        )
+        return self.wrap_result(label, payload, server=spec.key, mcp_tool=name, trust=_UNTRUSTED)

@@ -129,6 +129,10 @@ KEY_SHOW_USAGE = "show_usage"
 KEY_ENGINE_RETEST = "engine_retest"
 # What Enter does with a message sent while a bot works: steer it in, or queue it.
 KEY_FOLLOW_UP_DEFAULT = "follow_up_default"
+# Whether a chat shows each tool call a turn made, and its reasoning, as steps.
+KEY_SHOW_TOOL_CALLS = "show_tool_calls"
+# Whether the trader's own messages are drawn in the answering bot's colour.
+KEY_COLOR_USER_BUBBLES = "color_user_bubbles"
 
 
 @dataclass(frozen=True)
@@ -241,6 +245,8 @@ _SPEC: Mapping[str, _Field] = MappingProxyType(
         # the same sign-in, and only for an engine that already passed it.
         KEY_ENGINE_RETEST: _Field("bool", True),
         KEY_FOLLOW_UP_DEFAULT: _Field("enum", "steer", choices=frozenset({"steer", "queue"})),
+        KEY_SHOW_TOOL_CALLS: _Field("bool", False),
+        KEY_COLOR_USER_BUBBLES: _Field("bool", True),
     }
 )
 
@@ -770,6 +776,23 @@ def get_all(*, fresh: bool = False) -> dict[str, Any]:
         str(payload[KEY_SYSTEM_PROMPT_OVERRIDE] or "").strip() or None
     )
     return payload
+
+
+def checked_value(key: str, raw: Any) -> Any:
+    """``raw`` as setting ``key``'s typed value, checked as a write checks it.
+
+    Raises:
+        ValueError: The key is not a setting, or the value cannot be used.
+    """
+    field = _SPEC.get(key)
+    if field is None:
+        raise ValueError(f"Unknown agent setting: {key}")
+    return _parse(key, field, raw, strict=True)
+
+
+def stored_text(key: str, value: Any) -> str:
+    """A typed value of setting ``key`` as its ``ag_setting`` row holds it."""
+    return _serialise(_SPEC[key], value)
 
 
 def update(values: Mapping[str, Any]) -> dict[str, Any]:

@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from database import agent_db
-from services.agent import builder, settings
+from services.agent import builder, compaction, settings
 from services.agent.engines import chat as engine_chat
 from services.agent.frames import BackupModel, ErrorKind
 from services.agent.prompts import PromptSection
@@ -103,7 +103,11 @@ def history_section(conversation_id: int, *, before: int | str | None) -> Prompt
         conversation_id: The engine's chat.
         before: The id of the message being answered, left out of the history.
     """
-    messages = [m for m in agent_db.list_messages(conversation_id) if m.get("id") != before]
+    messages = [
+        m
+        for m in compaction.since_fresh_start(agent_db.list_messages(conversation_id))
+        if m.get("id") != before
+    ]
     lines = _lines(messages)
     if not lines:
         return None
@@ -128,7 +132,7 @@ def carryover(conversation_id: int, engine_title: str) -> str:
 
     Empty when the newest answer is the engine's own.
     """
-    messages = agent_db.list_messages(conversation_id)
+    messages = compaction.since_fresh_start(agent_db.list_messages(conversation_id))
     since: list[Mapping[str, Any]] = []
     for message in reversed(messages):
         if message.get("role") == "assistant" and not _is_backup_answer(message):

@@ -471,6 +471,111 @@ def test_an_api_model_answers_a_report_only_chat_and_reads_the_reports(
     assert [m["content"] for m in agent_db.list_messages(chat)][:2] == [REPORT, QUESTION]
 
 
+def start_fresh(client: Any, chat: int) -> None:
+    response = client.post(f"/agent/api/conversations/{chat}/fresh-start")
+    assert response.status_code == 200, response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_an_engine_reads_no_report_written_above_a_fresh_start(
+    client: Any, engines: Any, kind: str
+) -> None:
+    row = engine_model(client, kind)
+    last_pick(row)
+    chat = report(REPORT)
+    assert send(client, None, message=QUESTION, conversation_id=chat)[0] == 200
+    start_fresh(client, chat)
+
+    assert send(client, None, message="Anything new?", conversation_id=chat)[0] == 200
+    system, _message = engine_prompt(engines.home, kind)
+    assert REPORT not in system
+    assert reports.section(chat, USER) is None
+
+    report(LATER, at="09:25")
+    assert send(client, None, message="And now?", conversation_id=chat)[0] == 200
+    system, _message = engine_prompt(engines.home, kind)
+    assert LATER in system and REPORT not in system
+
+
+def start_fresh_while_prepared(
+    client: Any, monkeypatch: pytest.MonkeyPatch, chat: int
+) -> list[tuple[int, Any]]:
+    """Another tab presses Start fresh while the chat's next engine turn is being prepared."""
+    opened = engine_chat.open_tools
+    landed: list[tuple[int, Any]] = []
+
+    def open_while_another_tab_starts_fresh(*args: Any, **kwargs: Any) -> Any:
+        if not landed:
+
+            def press() -> None:
+                response = client.post(f"/agent/api/conversations/{chat}/fresh-start")
+                landed.append((response.status_code, response.get_json()))
+
+            other_tab = threading.Thread(target=press)
+            other_tab.start()
+            other_tab.join(10)
+        return opened(*args, **kwargs)
+
+    monkeypatch.setattr(engine_chat, "open_tools", open_while_another_tab_starts_fresh)
+    return landed
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_a_fresh_start_waits_for_the_engine_turn_that_reads_the_chat(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    row = engine_model(client, kind)
+    last_pick(row)
+    chat = report(REPORT)
+    assert send(client, None, message=QUESTION, conversation_id=chat)[0] == 200
+    landed = start_fresh_while_prepared(client, monkeypatch, chat)
+
+    assert send(client, None, message="And now?", conversation_id=chat)[0] == 200
+
+    assert landed[0][0] == 409 and landed[0][1]["message"] == agent_routes.STOP_BEFORE_FRESH
+    assert resumed(engines.home, kind)
+    assert not live_turns.starting(chat)
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_an_engine_turn_crossed_by_a_fresh_start_keeps_neither_answer_nor_session(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    row = engine_model(client, kind)
+    last_pick(row)
+    chat = report(REPORT)
+    assert send(client, None, message=QUESTION, conversation_id=chat)[0] == 200
+    monkeypatch.setattr(live_turns, "starting", lambda _conversation_id: False)
+    landed = start_fresh_while_prepared(client, monkeypatch, chat)
+
+    status, response, _text = send(client, None, message="And now?", conversation_id=chat)
+
+    assert landed[0][0] == 200, landed[0]
+    assert (status, response.get_json()["message"]) == (409, engine_chat.CHANGED_MEANWHILE)
+    assert agent_db.list_messages(chat)[-1]["role"] == "compaction"
+
+    assert send(client, None, message="Anything new?", conversation_id=chat)[0] == 200
+    assert not resumed(engines.home, kind)
+    system, _message = engine_prompt(engines.home, kind)
+    assert REPORT not in system
+
+
+def test_an_api_model_reads_no_report_written_above_a_fresh_start(
+    client: Any, engines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine_model(client, "claude_code")
+    built = api_answers(monkeypatch)
+    assert agent_db.set_default_model(api_model()) == (True, None)
+    chat = report(REPORT)
+    assert send(client, None, message=QUESTION, conversation_id=chat)[0] == 200
+    start_fresh(client, chat)
+    report(LATER, at="09:25")
+
+    assert send(client, None, message="And now?", conversation_id=chat)[0] == 200
+    (section,) = [s for s in built[-1]["extra_sections"] if s.key == reports.SECTION_KEY]
+    assert LATER in section.body and REPORT not in section.body
+
+
 def api_model() -> int:
     created, failure = agent_db.create_model(
         {

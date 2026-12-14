@@ -87,6 +87,7 @@ import { builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { STEP_WORDS, useChatStep } from '@/lib/agent/liveStatus'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
 import { ArchivedBots } from './ArchivedBots'
@@ -95,6 +96,7 @@ import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
 import { InboxButton } from './Inbox'
 import { TradingTag } from './TradingTag'
+import { WorkingDots } from './WorkingDots'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -882,6 +884,7 @@ function BotSection({
                 <ChatRow
                   key={conversation.id}
                   conversation={conversation}
+                  color={section.color}
                   active={conversation.id === activeId}
                   opening={openingId === conversation.id}
                   busy={busy}
@@ -910,6 +913,8 @@ function BotSection({
 
 interface ChatRowProps {
   conversation: Conversation
+  /** The colour of the bot the chat belongs to, for its working dots. */
+  color: string | null
   active: boolean
   opening: boolean
   busy: boolean
@@ -917,7 +922,30 @@ interface ChatRowProps {
   onDelete: (conversation: Conversation) => void
 }
 
-function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: ChatRowProps) {
+/** While a chat's turn runs: its bot's dots and what the bot is doing, in plain words. */
+function RunningLine({
+  conversation,
+  color,
+}: {
+  conversation: Conversation
+  color: string | null
+}) {
+  const step = useChatStep(conversation.id)
+  const doing = STEP_WORDS[step ?? 'thinking']
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1.5 text-[11px] leading-none text-muted-foreground"
+      data-testid="chat-row-status"
+    >
+      <WorkingDots color={color} size={4} />
+      <span className="truncate">
+        {conversation.queued ? `${doing} · ${conversation.queued} queued` : doing}
+      </span>
+    </span>
+  )
+}
+
+function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete }: ChatRowProps) {
   const label = titleOf(conversation)
   return (
     <li
@@ -947,10 +975,7 @@ function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: Chat
         </span>
         <span className="flex items-center gap-2">
           {conversation.running ? (
-            <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
-              <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
-              {conversation.queued ? `Answering · ${conversation.queued} queued` : 'Answering'}
-            </span>
+            <RunningLine conversation={conversation} color={color} />
           ) : (
             <span className="text-[11px] leading-none text-muted-foreground">
               {conversation.queued

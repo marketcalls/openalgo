@@ -21,6 +21,12 @@ export const CONFIG_SECTIONS = [
   { slug: 'connectors', title: 'Connectors', hint: 'Tools from MCP servers', wide: false },
   { slug: 'web-search', title: 'Web search', hint: 'Search and page reading', wide: false },
   { slug: 'voice', title: 'Voice', hint: 'Talk to the agent', wide: false },
+  {
+    slug: 'move',
+    title: 'Move your agent',
+    hint: 'Export and import everything',
+    wide: false,
+  },
 ] as const
 
 export type ConfigSection = (typeof CONFIG_SECTIONS)[number]

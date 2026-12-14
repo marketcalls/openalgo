@@ -43,7 +43,8 @@ Typical use
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+import unicodedata
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -118,6 +119,11 @@ ASSISTANT_NAME = "OpenAlgo Assistant"
 
 #: Wrapper for anything a tool returned from the platform's own service layer.
 TAG_TOOL_RESULT = "tool_result"
+
+#: The ``outcome`` on a tool result's opening tag when the call did not do what
+#: it was asked: the platform, the broker or a connector refused it, or it
+#: failed. Written by the toolkit that knows it (:func:`wrap_tool_result`).
+OUTCOME_FAILED = "failed"
 
 #: Wrapper for search results and page text, which are lower trust than
 #: platform data and are labelled separately so the model does not hand a random
@@ -236,9 +242,15 @@ def _neutralise(tag: str, text: str) -> str:
     ``</ Tool_Result >`` sees a closing tag even though a literal string compare
     does not. The closer tolerates whitespace and a repeat **before** the slash
     as well, so ``< /tool_result>`` and ``<//tool_result>`` are disarmed along
-    with the well-formed spelling. The reader here is a language model, not an
-    XML parser: it will read a malformed closer as the end of the block, and a
-    block that can be ended early is a block that can be escaped.
+    with the well-formed spelling. Both match on the tag's name alone, whatever
+    follows it, so a closer with attributes (``</tool_result x="1">``), a
+    self-closing one (``</tool_result/>``) and one cut off before its ``>`` are
+    disarmed too. They match on the text as a model reads it (:func:`_as_read`),
+    so a fullwidth bracket or a zero-width space inside the name does not hide
+    a tag; HTML entities such as ``&lt;/tool_result&gt;`` are left as written.
+    The reader here is a language model, not an XML parser: it will read a
+    malformed closer as the end of the block, and a block that can be ended
+    early is a block that can be escaped.
 
     Args:
         tag: The already-validated tag name of the block being written. It is
@@ -251,12 +263,56 @@ def _neutralise(tag: str, text: str) -> str:
         defanged by a backslash, which is visible to the model as a disarmed tag
         and can no longer act as a boundary or as a label.
     """
-    for name in sorted(RESERVED_TAGS | {tag}):
-        closer = re.compile(rf"<\s*/+\s*{re.escape(name)}\s*>", re.IGNORECASE)
-        opener = re.compile(rf"<\s*{re.escape(name)}(?=[\s/>])", re.IGNORECASE)
-        text = closer.sub(lambda _match, tag=name: f"<\\/{tag}>", text)
-        text = opener.sub(lambda _match, tag=name: f"<\\{tag}", text)
-    return text
+    names = {name.lower(): name for name in RESERVED_TAGS | {tag}}
+    alternatives = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    tags = re.compile(
+        rf"<\s*(?P<close>/+\s*)?(?P<name>{alternatives})(?(close)(?P<end>\s*/?\s*>)?)",
+        re.IGNORECASE,
+    )
+    return _disarm(text, tags, lambda match: _disarmed(match, names[match["name"].lower()]))
+
+
+def _disarmed(match: re.Match[str], name: str) -> str:
+    if not match["close"]:
+        return f"<\\{name}"
+    return f"<\\/{name}>" if match["end"] else f"<\\/{name}"
+
+
+def _as_read(text: str) -> tuple[str, Sequence[int]]:
+    """``text`` as a model reads a tag in it, and where each of its characters came from.
+
+    NFKC folds fullwidth brackets and letters (U+FF1C, U+FF0F, U+FF1E) and other
+    compatibility forms into the ASCII a tag is written in, and format
+    characters (Unicode category Cf: zero-width spaces and joiners, the soft
+    hyphen, the byte order mark) are dropped, since a model reads a closer with
+    a U+200B inside its name as the closer.
+    """
+    if text.isascii():
+        return text, range(len(text))
+    read: list[str] = []
+    places: list[int] = []
+    for place, char in enumerate(text):
+        if unicodedata.category(char) == "Cf":
+            continue
+        for shown in unicodedata.normalize("NFKC", char):
+            read.append(shown)
+            places.append(place)
+    return "".join(read), places
+
+
+def _disarm(text: str, pattern: re.Pattern[str], disarmed: Callable[[re.Match[str]], str]) -> str:
+    """Replace each span of ``text`` that ``pattern`` finds in :func:`_as_read`'s copy."""
+    read, places = _as_read(text)
+    parts: list[str] = []
+    kept = 0
+    for match in pattern.finditer(read):
+        start, end = places[match.start()], places[match.end() - 1] + 1
+        if start < kept:
+            continue
+        parts += (text[kept:start], disarmed(match))
+        kept = end
+    parts.append(text[kept:])
+    return "".join(parts)
 
 
 def wrap_untrusted(tag: str, text: Any, **attributes: Any) -> str:
@@ -301,20 +357,49 @@ def wrap_untrusted(tag: str, text: Any, **attributes: Any) -> str:
     return f"{opening}\n{body}\n</{tag}>"
 
 
-def wrap_tool_result(tool: str, result: Any, **attributes: Any) -> str:
+def wrap_tool_result(tool: str, result: Any, *, failed: bool = False, **attributes: Any) -> str:
     """Wrap one tool result for the model, labelled with the tool that produced it.
 
     Args:
         tool: The tool's registered name, escaped into the opening tag.
         result: The tool's return value, already serialised by the toolkit
             (``OpenAlgoToolkit.to_json`` caps and normalises it).
+        failed: The call did not do what it was asked; the tag says
+            ``outcome="failed"`` (:data:`OUTCOME_FAILED`), which the chat reads
+            on every model kind (:func:`reports_failure`).
         **attributes: Extra labels, such as the symbol or exchange the result is
             about. Escaped like every other attribute.
 
     Returns:
         A ``<tool_result>`` block.
     """
-    return wrap_untrusted(TAG_TOOL_RESULT, result, tool=tool, **attributes)
+    outcome = OUTCOME_FAILED if failed else None
+    return wrap_untrusted(TAG_TOOL_RESULT, result, tool=tool, outcome=outcome, **attributes)
+
+
+_TOOL_RESULT_OPENING = re.compile(rf"\A\s*<{TAG_TOOL_RESULT}\b(?P<attributes>[^>]*)>")
+_TOOL_RESULT_BLOCK = re.compile(
+    rf"\A\s*<{TAG_TOOL_RESULT}\b(?P<attributes>[^>]*)>\n?(?P<body>.*?)\n?</{TAG_TOOL_RESULT}>\s*\Z",
+    re.DOTALL,
+)
+_FAILED_OUTCOME = re.compile(rf'(?:^|\s)outcome="{OUTCOME_FAILED}"(?:\s|$)')
+
+
+def reports_failure(result: Any) -> bool:
+    """Whether ``result`` is a :func:`wrap_tool_result` block its toolkit marked failed.
+
+    Only the block's own opening tag counts: what a block wraps is neutralised
+    by :func:`wrap_untrusted`, so a result cannot mark itself. The tag alone
+    decides, so a block cut short keeps its mark.
+    """
+    found = _TOOL_RESULT_OPENING.match(result) if isinstance(result, str) else None
+    return found is not None and _FAILED_OUTCOME.search(found["attributes"]) is not None
+
+
+def tool_result_body(result: Any) -> str | None:
+    """What a :func:`wrap_tool_result` block wraps, or None when ``result`` is not one."""
+    found = _TOOL_RESULT_BLOCK.match(result) if isinstance(result, str) else None
+    return found["body"] if found is not None else None
 
 
 def wrap_web_result(query_source: str, result: Any, **attributes: Any) -> str:

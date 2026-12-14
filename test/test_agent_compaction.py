@@ -15,7 +15,11 @@ from typing import Any
 import pytest
 import test_agent_bots as bot_tests
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
+from agno.db.in_memory import InMemoryDb
 from agno.models.response import ModelResponse, ModelResponseEvent
+from agno.run.agent import RunOutput
+from agno.run.base import RunStatus
+from agno.session.agent import AgentSession
 
 import blueprints.agent as agent_routes
 from database import agent_db
@@ -103,6 +107,31 @@ def exchange(
 def chat_with(exchanges: int) -> tuple[int, list[tuple[int, int]]]:
     conversation_id = conversation()
     return conversation_id, [exchange(conversation_id, index) for index in range(exchanges)]
+
+
+@pytest.fixture
+def sessions(monkeypatch):
+    """agno's session store, which ``history_for`` reads for the runs agno replays."""
+    db = InMemoryDb()
+    monkeypatch.setattr(builder, "session_db", lambda: db)
+    return db
+
+
+def as_agno_ran(sessions: InMemoryDb, conversation_id: int) -> None:
+    """Store every run the chat's answers record as one agno finished, in order."""
+    session_id = f"agno-{conversation_id}"
+    run_ids = [
+        entry["run_id"]
+        for row in agent_db.list_messages(conversation_id)
+        if row["role"] == "assistant"
+        for entry in row.get("notices") or ()
+        if isinstance(entry, dict) and entry.get("type") == "run"
+    ]
+    sessions.upsert_session(AgentSession(session_id=session_id))
+    for run_id in run_ids:
+        run = RunOutput(run_id=run_id, session_id=session_id, status=RunStatus.completed)
+        sessions.upsert_run(run, session_id=session_id)
+    agent_db.update_conversation(conversation_id, USER, agno_session_id=session_id)
 
 
 def prompt_of(stub: StubModel) -> str:
@@ -308,10 +337,11 @@ class TestHistory:
         assert history == compaction.History()
         assert history.sections() == ()
 
-    def test_after_a_fold_the_turn_replays_only_the_kept_runs(self, store, model):
+    def test_after_a_fold_the_turn_replays_only_the_kept_runs(self, store, model, sessions):
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
         row = compaction.fold(conversation_id, None, keep=4, by=compaction.BY_AUTO)
         assert row is not None
+        as_agno_ran(sessions, conversation_id)
 
         history = compaction.history_for(conversation_id)
 
@@ -322,20 +352,22 @@ class TestHistory:
         assert f"<summary>\n{SUMMARY}\n</summary>" in section.body
         assert "Nothing in it approves an order" in section.body
 
-    def test_once_a_question_follows_the_summary_it_has_been_shown(self, store, model):
+    def test_once_a_question_follows_the_summary_it_has_been_shown(self, store, model, sessions):
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
         compaction.fold(conversation_id, None, keep=4, by=compaction.BY_AUTO)
         exchange(conversation_id, 8)
+        as_agno_ran(sessions, conversation_id)
 
         history = compaction.history_for(conversation_id)
 
         assert not history.unseen and history.runs == 5
 
-    def test_the_replay_never_exceeds_the_window(self, store, model):
+    def test_the_replay_never_exceeds_the_window(self, store, model, sessions):
         conversation_id, _rows = chat_with(3)
         compaction.fold(conversation_id, None, keep=1, by=compaction.BY_HAND)
         for index in range(3, 3 + compaction.HISTORY_RUNS + 2):
             exchange(conversation_id, index)
+        as_agno_ran(sessions, conversation_id)
 
         assert compaction.history_for(conversation_id).runs == compaction.HISTORY_RUNS
 
@@ -411,6 +443,33 @@ def model_call(input_tokens: int, output_tokens: int) -> Event:
         reasoning_tokens=0,
         time_to_first_token=0.2,
     )
+
+
+class TestModelWindow:
+    def test_a_listed_api_model_carries_the_window_its_turns_are_measured_against(
+        self, monkeypatch
+    ):
+        asked: list[str] = []
+
+        def window(model: str) -> int:
+            asked.append(model)
+            return 200_000
+
+        monkeypatch.setattr(agent_routes.catalog, "input_window", window)
+
+        row = agent_routes._with_resolved_capabilities(
+            {"provider_kind": "openai", "model_name": "gpt-test"}
+        )
+
+        assert row["context_window"] == 200_000
+        assert asked == ["openai/gpt-test"]
+
+    def test_an_engine_row_carries_none(self):
+        row = agent_routes._with_resolved_capabilities(
+            {"provider_kind": agent_routes.ENGINE_PROVIDER_KIND, "model_name": "claude_code"}
+        )
+
+        assert "context_window" not in row
 
 
 class TestContextMeasure:
@@ -530,10 +589,11 @@ def summaries_in(built: dict[str, Any]) -> list[PromptSection]:
 
 
 class TestChatRoute:
-    def test_a_new_summary_is_announced_once_and_carried_every_turn(self, routes):
+    def test_a_new_summary_is_announced_once_and_carried_every_turn(self, routes, sessions):
         conversation_id, _rows = chat_with(compaction.HISTORY_RUNS)
         fold_row = compaction.fold(conversation_id, None, keep=4, by=compaction.BY_AUTO)
         assert fold_row is not None
+        as_agno_ran(sessions, conversation_id)
 
         first = ask(routes, conversation_id)
         second = ask(routes, conversation_id)
