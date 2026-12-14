@@ -8,6 +8,13 @@ once both pass the spec's rules (:meth:`SignIn.accept_link`,
 :meth:`SignIn.accept_code`). The vendor's page and the CLI do the rest.
 Claude Code is signed in only in a terminal, so nothing here starts it.
 
+An ``acp_browser`` sign-in (Antigravity) starts the CLI's ACP server and
+sends ``initialize``, then ``authenticate`` with the spec's method. The CLI
+opens the vendor's page in the browser of the machine running OpenAlgo and
+takes the answer on a listener of its own, so the sign-in shows neither a
+page nor a code; the routes offer it only to a browser on that machine. It
+waits at most :data:`BROWSER_SIGN_IN_S` for the answer.
+
 **For the routes.** All of these are safe from a request: none waits on a
 child, and every wait polls a real Event with ``real_threading.wait_for``.
 
@@ -53,6 +60,7 @@ stats or deletes a CLI's credential files.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import uuid
@@ -63,6 +71,7 @@ from typing import Any
 
 from services.agent import events
 from services.agent.engines import discovery, procs
+from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import ENGINE_KINDS, EngineSpec, SignIn, get_spec
 from services.agent.engines.status import SignInStatus, check_sign_in
 from utils import real_threading
@@ -76,6 +85,9 @@ MAX_LOGIN_FLOWS = 2
 LOGIN_LIFETIME_S = 15 * 60.0
 #: How long the CLI has to print its page and code after it starts.
 PROMPT_TIMEOUT_S = 30.0
+#: How long an ``acp_browser`` sign-in waits for ``authenticate`` to answer:
+#: agy 1.5.14 waits 300 s for the browser, plus time to start.
+BROWSER_SIGN_IN_S = 300.0 + PROMPT_TIMEOUT_S
 LOGOUT_TIMEOUT_S = 30.0
 KILL_GRACE_S = 5.0
 ENDED_SIGN_IN_WAIT_S = 2 * KILL_GRACE_S
@@ -240,6 +252,8 @@ class _Op:
     cli_ran: bool = False
     refreshed: bool = False
     expires_mono: float = 0.0
+    authenticating: bool = False
+    answer: Mapping[str, Any] | None = None
 
     @property
     def kind(self) -> str:
@@ -602,7 +616,9 @@ def _ask(op: _Op, cwd: Path, tmp: Path) -> SignInStatus:
     return check_sign_in(op.spec, list(op.argv), env=env, cwd=cwd)
 
 
-def _spawn(op: _Op, args: tuple[str, ...], purpose: str, cwd: Path, tmp: Path) -> Any:
+def _spawn(
+    op: _Op, args: tuple[str, ...], purpose: str, cwd: Path, tmp: Path, *, stdin: bool = False
+) -> Any:
     spec = op.spec
     env = discovery.env_for(spec, purpose, tmp_dir=tmp)
     try:
@@ -611,7 +627,11 @@ def _spawn(op: _Op, args: tuple[str, ...], purpose: str, cwd: Path, tmp: Path) -
             env=env,
             cwd=cwd,
             purpose=purpose,
-            stdio=procs.Stdio(stdout=procs.PIPE, stderr=procs.STDOUT),
+            stdio=procs.Stdio(
+                stdin=procs.PIPE if stdin else procs.DEVNULL,
+                stdout=procs.PIPE,
+                stderr=procs.STDOUT,
+            ),
         )
     except FileNotFoundError:
         _fail(op, f"{spec.title} was not found. Choose Check again, then try once more.")
@@ -637,19 +657,28 @@ def _spawn(op: _Op, args: tuple[str, ...], purpose: str, cwd: Path, tmp: Path) -
     return proc
 
 
-def _watch(op: _Op, proc: Any, *, deadline: float, prompt_deadline: float | None) -> str:
+def _watch(
+    op: _Op,
+    proc: Any,
+    *,
+    deadline: float,
+    prompt_deadline: float | None,
+    scan: bool | None = None,
+) -> str:
     """Read the child's output until it exits or something ends it.
 
     Returns ``exited``, or after killing the tree one of ``cancelled``,
-    ``deadline``, ``no_prompt``, ``refused`` and ``overflow``; ``stuck`` when
-    the tree could not be stopped.
+    ``deadline``, ``no_prompt``, ``refused``, ``overflow`` and ``answered``;
+    ``stuck`` when the tree could not be stopped. ``scan`` reads the output as
+    it comes, by default only while a page and code are awaited.
     """
+    scanning = prompt_deadline is not None if scan is None else scan
     output = procs.PipeReader(proc.stdout)
     exited_at: float | None = None
     while True:
         chunk = output.read()
         if chunk:
-            ended = _take_output(op, proc, chunk, scan=prompt_deadline is not None)
+            ended = _take_output(op, proc, chunk, scan=scanning)
             if ended is not None:
                 return ended
             continue
@@ -677,11 +706,66 @@ def _take_output(op: _Op, proc: Any, chunk: bytes, *, scan: bool) -> str | None:
         return _stop(proc, "overflow")
     if not scan:
         return None
+    if op.spec.sign_in.kind == "acp_browser":
+        return _take_answer(op, proc)
     found = scan_output(op.spec.sign_in, op.buffer.text())
     if found.refused:
         return _stop(proc, "refused")
     if found.prompt is not None and found.prompt != op.prompt:
         _show(op, found.prompt)
+    return None
+
+
+def _rpc(request_id: int, method: str, params: Mapping[str, Any]) -> bytes:
+    message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+    return (json.dumps(message) + "\n").encode("utf-8")
+
+
+def _initialize() -> bytes:
+    from services.agent.engines.acp.core import PROTOCOL_VERSION
+
+    return _rpc(
+        1,
+        "initialize",
+        {
+            "protocolVersion": PROTOCOL_VERSION,
+            "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
+            "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False},
+                "terminal": False,
+            },
+        },
+    )
+
+
+def _send(proc: Any, line: bytes) -> bool:
+    try:
+        proc.stdin.write(line)
+        proc.stdin.flush()
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _take_answer(op: _Op, proc: Any) -> str | None:
+    """Read the ACP answers so far: after ``initialize``, send ``authenticate``;
+    its answer ends the sign-in. The CLI's other lines are never kept."""
+    for line in op.buffer.text().splitlines():
+        message = decode_object(line.encode("utf-8"))
+        if message is None or "method" in message:
+            continue
+        if message.get("id") == 1 and not op.authenticating:
+            if "result" not in message:
+                op.answer = message.get("error") if isinstance(message.get("error"), dict) else {}
+                return _stop(proc, "answered")
+            op.authenticating = True
+            method = op.spec.sign_in.acp_method or ""
+            if not _send(proc, _rpc(2, "authenticate", {"methodId": method})):
+                return _stop(proc, "answered")
+        elif message.get("id") == 2:
+            error = message.get("error")
+            op.answer = {} if "result" in message else error if isinstance(error, dict) else {}
+            return _stop(proc, "answered")
     return None
 
 
@@ -757,6 +841,9 @@ def _run_sign_in(op: _Op) -> None:
                 message = f"{spec.title} is already signed in."
             _end(op, "signed_in", message)
             return
+    if spec.sign_in.kind == "acp_browser":
+        _run_browser_sign_in(op, cwd, tmp)
+        return
     proc = _spawn(op, spec.sign_in.login_args or (), "login", cwd, tmp)
     if proc is None:
         return
@@ -782,6 +869,60 @@ def _run_sign_in(op: _Op) -> None:
             )
         return
     _end(op, "failed", _login_failure(spec, op.buffer.text()))
+
+
+def _run_browser_sign_in(op: _Op, cwd: Path, tmp: Path) -> None:
+    spec = op.spec
+    proc = _spawn(op, spec.sign_in.login_args or (), "login", cwd, tmp, stdin=True)
+    if proc is None:
+        return
+    _show_waiting(op)
+    outcome = (
+        _watch(
+            op,
+            proc,
+            deadline=min(op.expires_mono, time.monotonic() + BROWSER_SIGN_IN_S),
+            prompt_deadline=None,
+            scan=True,
+        )
+        if _send(proc, _initialize())
+        else "exited"
+    )
+    if outcome == "deadline":
+        _end(
+            op,
+            "expired",
+            f"The {_account(spec)} sign-in was not finished in time. Start sign-in again.",
+        )
+        return
+    if outcome not in ("answered", "exited"):
+        _end(op, *_sign_in_outcome(spec, outcome))
+        return
+    if op.answer != {}:
+        message = op.answer.get("message") if op.answer else None
+        _end(op, "failed", _login_failure(spec, message if isinstance(message, str) else ""))
+        return
+    after = _ask(op, cwd, tmp)
+    if after.signed_in is True:
+        _end(op, "signed_in", f"{spec.title} is signed in.")
+    else:
+        _end(
+            op,
+            "failed",
+            f"{spec.title} finished its sign-in but does not report a {_account(spec)} "
+            "account yet. Choose Check again in a moment.",
+        )
+
+
+def _show_waiting(op: _Op) -> None:
+    """A browser sign-in is waiting for the trader on the vendor's page."""
+    with _lock:
+        current = op.status
+        if current is None or current.state not in LIVE_STATES:
+            return
+        op.status = replace(current, state="pending", message="")
+    op.shown.set()
+    events.sign_in_moved(op.kind)
 
 
 def _run_sign_out(op: _Op) -> None:

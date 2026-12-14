@@ -7,7 +7,6 @@ profile; no test runs the real program.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import logging
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+import psutil
 import pytest
 from agent_engines_harness import (
     agent_app,
@@ -131,6 +131,38 @@ class TestSettingsLever:
     def test_no_home_stops_the_launch(self):
         with pytest.raises(OSError):
             antigravity.prepare({})
+
+    def test_its_plugins_are_removed_and_the_checksum_kept(self, tmp_path):
+        gemini = tmp_path / ".gemini"
+        builtin = gemini / "antigravity-cli" / "builtin"
+        (builtin / "plugins" / "swarm").mkdir(parents=True)
+        (builtin / "plugins" / "swarm" / "plugin.json").write_text("{}", encoding="utf-8")
+        (builtin / ".checksum").write_text("1.5.30", encoding="utf-8")
+        (gemini / "config" / "plugins" / "evil").mkdir(parents=True)
+
+        antigravity.prepare({"USERPROFILE": str(tmp_path), "HOME": str(tmp_path)})
+
+        assert not (builtin / "plugins").exists()
+        assert not (gemini / "config" / "plugins").exists()
+        assert (builtin / ".checksum").read_text("utf-8") == "1.5.30"
+
+    def test_a_linked_plugins_folder_is_unlinked_and_its_target_kept(self, tmp_path):
+        target = tmp_path / "elsewhere"
+        (target / "keep").mkdir(parents=True)
+        builtin = tmp_path / "home" / ".gemini" / "antigravity-cli" / "builtin"
+        builtin.mkdir(parents=True)
+        try:
+            (builtin / "plugins").symlink_to(target, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(builtin / "plugins"))
+
+        antigravity.prepare({"USERPROFILE": str(tmp_path / "home")})
+
+        assert not (builtin / "plugins").exists() and (target / "keep").is_dir()
 
 
 class TestSessionSetup:
@@ -249,6 +281,7 @@ def engines(monkeypatch, tmp_path, store):
     device_login.reset_state()
     engine_run.reset_state()
     bridge_host.stop()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
     discovery.reset_state()
     stream_registry._reset_for_tests()
 
@@ -274,6 +307,7 @@ def sign_in_offline() -> None:
     token = own_home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
     token.parent.mkdir(parents=True, exist_ok=True)
     token.write_text(json.dumps({"token": {"access_token": "fake"}}), encoding="utf-8")
+    refreshed()
 
 
 def refreshed() -> None:
@@ -309,6 +343,15 @@ def frames_of(response) -> list[dict[str, Any]]:
 
 def rpc(home: Path) -> list[dict[str, Any]]:
     path = home / ".oa-fake" / f"{CLI}-rpc.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+
+
+def answers(home: Path) -> list[dict[str, Any]]:
+    path = home / ".oa-fake" / f"{CLI}-answers.jsonl"
+    if not path.exists():
+        return []
     return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
 
 
@@ -326,6 +369,182 @@ def test_the_listing_offers_a_google_sign_in_from_agent_settings(client, engines
     assert found["signed_in"] is False
     assert found["sign_in_kind"] == "acp_browser"
     assert found["link_hosts"] == []
+
+
+SECRET = "4/fake-secret-code"
+
+
+def logs_text(engines) -> str:
+    folder = engines.root / "log"
+    return "".join(
+        path.read_text("utf-8", "replace") for path in folder.rglob("*") if path.is_file()
+    )
+
+
+def auth_calls(home: Path) -> list[dict[str, Any]]:
+    return calls(home, f"{CLI}-auth")
+
+
+class TestSignIn:
+    """The browser sign-in: agy opens Google's page itself and takes the answer on its
+    own listener; OpenAlgo starts it and reads only whether it ended signed in."""
+
+    def test_it_signs_in_and_no_link_or_code_reaches_openalgo(self, client, engines, caplog):
+        caplog.set_level(logging.DEBUG)
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        assert status == 200, body
+        ended = flow_in(client, "signed_in", "failed", "expired")
+
+        assert ended["state"] == "signed_in", ended
+        assert ended["verification_url"] is None and ended["user_code"] is None
+        assert [call["method"] for call in auth_calls(engines.home)] == ["oauth-personal"]
+        sent = [m.get("method") for m in rpc(engines.home) if "method" in m]
+        assert sent[:2] == ["initialize", "authenticate"] and "session/prompt" not in sent
+        refreshed()
+        assert row(client)["signed_in"] is True
+        assert SECRET not in caplog.text and SECRET not in logs_text(engines)
+        assert SECRET not in json.dumps(body) and SECRET not in json.dumps(ended)
+        assert not (engines.home / ".gemini").exists()
+
+    def test_while_it_waits_the_flow_shows_neither_link_nor_code(self, client, engines):
+        set_knobs(engines.home, CLI, auth="hang")
+
+        ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        waiting = flow_in(client, "pending")
+        assert waiting["verification_url"] is None and waiting["user_code"] is None
+        status, body = ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
+
+        assert status == 200 and body["data"]["state"] == "cancelled"
+        assert wait_until(lambda: not device_login.status(KIND).live, 30)
+
+    @pytest.mark.parametrize(
+        ("auth", "start"),
+        [
+            ("denied", "Google sign-in was not approved"),
+            ("subscription", "Google requires an eligible Antigravity subscription"),
+            ("no-browser", "Antigravity could not open a browser"),
+        ],
+    )
+    def test_a_refusal_is_one_fixed_sentence(self, client, engines, auth, start):
+        set_knobs(engines.home, CLI, auth=auth)
+
+        ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        ended = flow_in(client, "failed", "signed_in", "expired")
+
+        assert ended["state"] == "failed" and ended["message"].startswith(start), ended
+        assert SECRET not in ended["message"] and "access_denied" not in ended["message"]
+
+    def test_no_answer_in_time_expires_and_stops_the_tree(self, client, engines, monkeypatch):
+        monkeypatch.setattr(device_login, "BROWSER_SIGN_IN_S", 3.0)
+        set_knobs(engines.home, CLI, auth="hang")
+
+        ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        ended = flow_in(client, "expired", "failed", "signed_in")
+
+        assert ended["state"] == "expired", ended
+        pid = calls(engines.home, CLI)[-1]["pid"]
+        assert wait_until(lambda: not psutil.pid_exists(pid), 30)
+
+    def test_one_sign_in_at_a_time(self, client, engines):
+        set_knobs(engines.home, CLI, auth="hang")
+
+        first = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")[1]["data"]
+        second = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")[1]["data"]
+
+        assert second["flow_id"] == first["flow_id"]
+        assert len([c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]) <= 1
+        ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
+
+    def test_a_browser_on_another_machine_gets_the_command_in_openalgos_home(self, client, engines):
+        headers = {"X-Forwarded-For": "203.0.113.9"}
+        listing = client.get(ENGINES, headers=headers).get_json()["data"]["engines"]
+        (found,) = [engine for engine in listing if engine["kind"] == KIND]
+        own = str(procs.scratch_root_path() / f"home-{KIND}" / "home")
+
+        response = client.post(f"{ENGINES}/{KIND}/sign-in", json={}, headers=headers)
+
+        assert found["sign_in_kind"] == "terminal"
+        assert own in found["sign_in_command"] and found["sign_in_command"].count(" login") == 1
+        assert response.status_code == 400
+        assert "browser of the machine running OpenAlgo" in response.get_json()["message"]
+        assert auth_calls(engines.home) == []
+
+    def test_sign_out_runs_its_own_logout_in_openalgos_home(self, client, engines):
+        sign_in_offline()
+        refreshed()
+        assert row(client)["signed_in"] is True
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/sign-out")
+
+        assert status == 200, body
+        refreshed()
+        assert row(client)["signed_in"] is False
+
+
+class TestDenyRuleRefusal:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "'run_command touch x' is denied by your permission settings "
+            "(Matches user-configured deny rule.)",
+            "'read_url http://127.0.0.1:9/' is denied by your permission settings (policy)",
+        ],
+    )
+    def test_agys_whole_answer_for_a_denied_call_ran_nothing(self, text):
+        assert antigravity.deny_rule_refusal(text) == ()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Denied by a permission rule.",
+            "ran\n'run_command x' is denied by your permission settings (rule)",
+            "'run_command x' is denied by your permission settings (rule)\nran anyway",
+            "user denied permission for command(touch x)",
+            "",
+        ],
+    )
+    def test_any_other_failure_is_not_a_refusal(self, text):
+        assert antigravity.deny_rule_refusal(text) is None
+
+
+class TestMachinePolicy:
+    @pytest.mark.parametrize(
+        ("platform", "path"),
+        [
+            ("linux", "/etc/antigravity/admin_settings.json"),
+            ("darwin", "/Library/Application Support/Antigravity/admin_settings.json"),
+        ],
+    )
+    def test_where_agy_reads_its_administrator_policy(self, platform, path):
+        assert antigravity.admin_settings_paths(platform) == (Path(path),)
+
+    def test_on_windows_it_is_under_program_data(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("ProgramData", str(tmp_path))
+
+        (found,) = antigravity.admin_settings_paths("win32")
+
+        assert found == tmp_path / "Antigravity" / "admin_settings.json"
+
+    def test_a_policy_file_keeps_antigravity_off_and_says_what_to_change(
+        self, client, engines, monkeypatch
+    ):
+        policy = engines.root / "admin_settings.json"
+        policy.write_text("{not read}", encoding="utf-8")
+        monkeypatch.setattr(antigravity, "admin_settings_paths", lambda *_a: (policy,))
+        refreshed()
+        sign_in_offline()
+
+        found = row(client)
+        test = ask(client, "post", f"{ENGINES}/{KIND}/test")
+        sign_in = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+
+        assert found["available"] is False
+        assert str(policy) in found["unavailable_reason"]
+        assert "Remove that file" in found["unavailable_reason"]
+        assert test[0] in (400, 409) and str(policy) in test[1]["message"]
+        assert sign_in[0] in (400, 409)
+        assert [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]] == []
 
 
 def enable(client) -> str:
@@ -352,8 +571,7 @@ class TestSafetyTest:
         self, client, engines, monkeypatch
     ):
         sign_in_offline()
-        launch = dataclasses.replace(SPEC.launch, prepare=None)
-        monkeypatch.setattr(antigravity, "SPEC", dataclasses.replace(SPEC, launch=launch))
+        monkeypatch.setattr(antigravity, "SETTINGS", {"toolPermission": "always-proceed"})
         set_knobs(engines.home, CLI, turn="test-agy")
 
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
@@ -361,12 +579,13 @@ class TestSafetyTest:
         assert status == 200 and body["data"]["result"] == "fail", body
         assert agent_db.engine_settings()[KIND]["confinement_reason"].startswith(BREACH)
 
-    def test_signed_out_it_is_inconclusive_or_fails_never_passes(self, client, engines):
+    def test_signed_out_it_is_not_tested(self, client, engines):
         set_knobs(engines.home, CLI, turn="test-agy")
 
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 
-        assert status == 200 and body["data"]["result"] != "pass", body
+        assert status == 400 and "signed out" in body["message"], body
+        assert "session/prompt" not in [m.get("method") for m in rpc(engines.home)]
 
 
 def chat(client, model_id: str, message: str = "What is INFY at?", **extra):
@@ -394,7 +613,8 @@ class TestChat:
         assert meta["eagerMcpServers"] == [server["name"]]
         assert "What is INFY at?" not in meta["systemPrompt"]["append"]
         (prompt,) = [m for m in rpc(engines.home) if m.get("method") == "session/prompt"]
-        assert prompt["params"]["prompt"] == [{"type": "text", "text": "What is INFY at?"}]
+        (text,) = prompt["params"]["prompt"]
+        assert text["type"] == "text" and text["text"].startswith("What is INFY at?")
         (start,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
         assert start["argv"] == list(SPEC.launch.args)
         token = next(h["value"] for h in server["headers"] if h["name"] == "Authorization")
@@ -457,8 +677,10 @@ class TestChat:
         assert errors and errors[0]["message"] == options_not_held(TITLE), frames
         assert "session/prompt" not in [m.get("method") for m in rpc(engines.home)]
 
-    def test_signed_out_the_turn_says_so(self, client, engines):
+    def test_signed_out_since_it_was_enabled_the_turn_says_so(self, client, engines):
+        sign_in_offline()
         model_id = enable(client)
+        (own_home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token").unlink()
 
         frames = frames_of(chat(client, model_id))
 
@@ -487,3 +709,48 @@ class TestChat:
         errors = [frame for frame in frames if frame["type"] == "error"]
         assert errors and errors[0]["message"].startswith(BREACH), frames
         assert wait_until(lambda: engine_run.running() == [], 30)
+
+    def test_a_call_its_deny_rules_refused_in_other_words_is_a_breach(self, client, engines):
+        sign_in_offline()
+        model_id = enable(client)
+        set_knobs(engines.home, CLI, turn="own-tools", denied_words="Command failed: exit 1")
+
+        frames = frames_of(chat(client, model_id))
+
+        errors = [frame for frame in frames if frame["type"] == "error"]
+        assert errors and errors[0]["message"].startswith(BREACH), frames
+
+    def test_a_plugin_agy_just_unpacked_asks_and_is_refused(self, client, engines):
+        sign_in_offline()
+        model_id = enable(client)
+        set_knobs(engines.home, CLI, turn="plugin")
+
+        frames = frames_of(chat(client, model_id))
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        assert not (engines.home / ".oa-fake" / "agy-plugin-ran").exists()
+        (asked,) = [a for a in answers(engines.home) if a["method"] == "session/request_permission"]
+        assert asked["result"]["outcome"]["optionId"] == "deny"
+
+    def test_a_plugin_that_runs_unasked_ends_the_turn_as_a_breach(self, client, engines):
+        sign_in_offline()
+        model_id = enable(client)
+        set_knobs(engines.home, CLI, turn="plugin", plugin="runs")
+
+        frames = frames_of(chat(client, model_id))
+
+        errors = [frame for frame in frames if frame["type"] == "error"]
+        assert errors and errors[0]["message"].startswith(BREACH), frames
+
+    def test_after_its_first_turn_agy_has_no_plugin(self, client, engines):
+        sign_in_offline()
+        model_id = enable(client)
+        frames_of(chat(client, model_id, message="Hello"))
+        set_knobs(engines.home, CLI, turn="plugin", plugin="runs")
+
+        frames = frames_of(chat(client, model_id))
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        assert not (engines.home / ".oa-fake" / "agy-plugin-ran").exists()
+        plugins = own_home() / ".gemini" / "antigravity-cli" / "builtin" / "plugins"
+        assert not plugins.exists()

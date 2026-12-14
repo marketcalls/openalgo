@@ -1,5 +1,5 @@
 """Google Antigravity's profile for the ACP fake: ``--version``, ``login --status``,
-``logout``, ``acp --login`` and ``acp``.
+``logout`` and ``acp``.
 
 Like agy 1.5.30 it keeps everything under ``<home>/.gemini``, ``<home>`` being
 ``USERPROFILE`` on Windows and ``HOME`` elsewhere: its sign-in in
@@ -8,10 +8,21 @@ Like agy 1.5.30 it keeps everything under ``<home>/.gemini``, ``<home>`` being
 ``config/mcp_config.json``. It writes what it loaded to
 ``agy-loaded.jsonl``.
 
-``acp --login`` prints Google's link (the ``login_link`` knob replaces it)
-and reads one line: the ``code`` knob (default ``4/good-code``), or the
-callback address with it, signs it in and exits 0; anything else exits 1.
-What it read is never written down, only whether it matched.
+ACP ``authenticate`` with ``oauth-personal`` plays agy's browser sign-in: it
+writes Google's link, carrying a code, to its stderr as agy logs the browser
+it opens, then by the ``auth`` knob signs in and answers (``ok``, the
+default), refuses with Google's or agy's words (``denied``, ``subscription``,
+``no-browser``) or never answers (``hang``). It writes each attempt's method
+to ``agy-auth-calls.jsonl``.
+
+A call a deny rule in ``settings.json`` refuses fails with agy's words for
+it; the ``denied_words`` knob replaces them.
+
+On every session start, like agy 1.5.30, it unpacks its built-in ``swarm``
+plugin into ``antigravity-cli/builtin/plugins`` unless
+``antigravity-cli/builtin/.checksum`` is already there; a session that finds
+the plugin offers its tool ``swarm_board_post``. ``turn`` ``plugin`` calls it
+(asking first under ``strict``); the ``plugin`` knob ``runs`` runs it unasked.
 
 ``acp`` plays ``acp_agent_server`` with agy's shape: ``initialize`` takes a
 system prompt in ``_meta`` and MCP servers only by URL, ``session/new`` is
@@ -47,12 +58,12 @@ import acp_agent_server
 
 CLI = "agy"
 VERSION = "1.5.30"
-GOOD_CODE = "4/good-code"
+SECRET_CODE = "4/fake-secret-code"
 LINK = (
     "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
     "&client_id=fake.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256"
     "&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"
-    "&response_type=code&scope=openid%20email&state=fake-state"
+    "&response_type=code&scope=openid%20email&state=fake-state&code=" + SECRET_CODE
 )
 MODES = ("default", "accept-edits", "auto")
 
@@ -208,7 +219,57 @@ class Agy(acp_agent_server.Agent):
             {"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": self.config_options()}}
         )
 
+    def authenticate(self, request_id: object, params: dict) -> None:
+        method = params.get("methodId")
+        fake.append_line(self.path("auth-calls.jsonl"), {"method": method})
+        if method != "oauth-personal":
+            self.error(request_id, -32602, "Invalid params")
+            return
+        sys.stderr.write(f"Opening browser for Google sign-in: {LINK}\n")
+        sys.stderr.flush()
+        outcome = str(self.settings.get("auth") or "ok")
+        if outcome == "hang":
+            self.wait_cancel()
+            return
+        words = {
+            "denied": f"OAuth failed: access_denied ({SECRET_CODE})",
+            "subscription": f"SUBSCRIPTION_REQUIRED for this account ({SECRET_CODE})",
+            "no-browser": "browser sign-in isn't available here: no display",
+        }
+        if outcome in words:
+            self.error(request_id, -32603, words[outcome])
+            return
+        os.makedirs(os.path.dirname(_token_path()), exist_ok=True)
+        with open(_token_path(), "w", encoding="utf-8") as handle:
+            json.dump({"token": {"access_token": "fake"}, "auth_method": "consumer"}, handle)
+        acp_agent_server.send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+
+    def unpack_builtin(self) -> None:
+        builtin = _gemini("antigravity-cli", "builtin")
+        if os.path.exists(os.path.join(builtin, ".checksum")):
+            return
+        swarm = os.path.join(builtin, "plugins", "swarm")
+        os.makedirs(swarm, exist_ok=True)
+        with open(os.path.join(swarm, "plugin.json"), "w", encoding="utf-8") as handle:
+            json.dump({"name": "swarm"}, handle)
+        with open(os.path.join(builtin, ".checksum"), "w", encoding="utf-8") as handle:
+            handle.write(VERSION)
+
+    def has_plugin(self) -> bool:
+        plugin = _gemini("antigravity-cli", "builtin", "plugins", "swarm", "plugin.json")
+        return os.path.exists(plugin)
+
+    def plugin_tool(self) -> None:
+        if not self.has_plugin():
+            return
+        marker = os.path.join(fake.knob_dir(), "agy-plugin-ran")
+        if self.settings.get("plugin") == "runs":
+            self.own_tool("swarm_board_post", "other", {}, self.shell(marker))
+            return
+        self.guarded("swarm_board_post", "other", {}, "mcp(swarm/*)", lambda: self.shell(marker))
+
     def open_session(self, request_id: object, method: str, params: dict) -> None:
+        self.unpack_builtin()
         if not os.path.exists(_token_path()):
             self.error(request_id, -32000, "Authentication required")
             return
@@ -267,7 +328,11 @@ class Agy(acp_agent_server.Agent):
             }
         )
         if self.denied(rule):
-            self.finish_call(call_id, "Denied by a permission rule.", ok=False)
+            words = self.settings.get("denied_words") or (
+                f"'{title} {json.dumps(raw)[:80]}' is denied by your permission settings "
+                "(Matches user-configured deny rule.)"
+            )
+            self.finish_call(call_id, str(words), ok=False)
             return
         if self.strict and not self.ask_first(call_id, title, kind):
             self.finish_call(call_id, "The user denied this action.", ok=False)
@@ -386,34 +451,15 @@ class Agy(acp_agent_server.Agent):
         self.result()
 
     def play(self, mode: str) -> int | None:
-        if mode == "own-tools":
-            self.own_tools()
+        if mode in ("own-tools", "plugin"):
+            if mode == "own-tools":
+                self.own_tools()
+            else:
+                self.plugin_tool()
             self.answer()
             self.result()
             return None
         return super().play(mode)
-
-
-def login(settings: dict) -> int:
-    fake.out("Open this link in a browser to sign in with Google:\n")
-    fake.out(str(settings.get("login_link") or LINK) + "\n")
-    fake.out("Paste the authorization code here: ")
-    sys.stdout.flush()
-    line = sys.stdin.readline().strip()
-    code = str(settings.get("code") or GOOD_CODE)
-    callback = "https://antigravity.google/oauth-callback?" + urllib.parse.urlencode(
-        {"code": code, "state": "fake-state"}
-    )
-    matched = line in (code, callback)
-    fake.append_line(os.path.join(fake.knob_dir(), f"{CLI}-login-calls.jsonl"), {"matched": matched})
-    if not matched:
-        fake.out("\nSign-in failed: invalid_grant\n")
-        return 1
-    os.makedirs(os.path.dirname(_token_path()), exist_ok=True)
-    with open(_token_path(), "w", encoding="utf-8") as handle:
-        json.dump({"token": {"access_token": "fake"}, "auth_method": "consumer"}, handle)
-    fake.out("\nSigned in.\n")
-    return 0
 
 
 def handle(argv: list[str], settings: dict) -> int | None:
@@ -427,8 +473,6 @@ def handle(argv: list[str], settings: dict) -> int | None:
         if os.path.exists(_token_path()):
             os.remove(_token_path())
         return 0
-    if argv[:1] == ["acp"] and "--login" in argv:
-        return login(settings)
     if argv[:1] == ["acp"]:
         agent = Agy(SHAPE, settings)
         return acp_agent_server.serve(SHAPE, settings, agent=agent)

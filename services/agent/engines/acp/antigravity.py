@@ -29,13 +29,19 @@ own ``call_mcp_tool`` unless the session names the server in
 definitions past one budget for them all (google-antigravity/antigravity-cli#1530);
 a bridge tool it leaves out is a tool the model does not have.
 
-Known open risk: agy 1.5.30 also applies its machine's administrator policy,
-``admin_settings.json`` (``/etc/antigravity`` on Linux, ``/Library/Application
-Support/Antigravity`` on macOS, an ``Antigravity`` folder on Windows), and an
-organisation's Gemini Enterprise admin controls and feature flags from
-Google's servers. No home of OpenAlgo's replaces them. They apply to the
-safety Test as they do to a turn, and a tool of agy's own that runs ends the
-turn as a breach.
+agy 1.5.30 also reads its machine's administrator policy,
+``admin_settings.json``, which no home of OpenAlgo's replaces, so Antigravity
+does not run where that file exists (:func:`machine_policy`). On every
+session start agy unpacks its built-in plugins under
+``<home>/.gemini/antigravity-cli/builtin``; :func:`prepare` removes their
+folder, which agy does not restore while its checksum file stands.
+
+Known open risk: the first turn after agy installs or updates runs with the
+built-in plugins it has just unpacked; ``strict`` asks before each of their
+actions, the ACP core refuses every request but a bridge call's, and one
+that runs anyway ends the turn as a breach. An organisation's Gemini
+Enterprise admin controls, fetched from Google's servers, can only narrow
+what agy does (plugins, MCP servers, the browser, auto mode).
 """
 
 from __future__ import annotations
@@ -43,6 +49,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -89,6 +97,8 @@ SETTINGS: Mapping[str, Any] = {
     },
 }
 MCP_CONFIG: Mapping[str, Any] = {"mcpServers": {}}
+#: Where agy 1.5.30 keeps plugins under ``<home>/.gemini``.
+PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins"))
 
 _LIMIT = re.compile(r"RESOURCE_EXHAUSTED|quota|rate limit|too many requests", re.I)
 
@@ -119,11 +129,26 @@ def gemini_dir(env: Mapping[str, str]) -> Path:
     return Path(home) / ".gemini"
 
 
+def _remove(path: Path) -> None:
+    """Remove ``path``; a link or junction is removed itself, never what it points at."""
+    if path.is_symlink():
+        path.unlink()
+    elif path.is_junction():
+        os.rmdir(path)
+    elif path.is_dir():
+        shutil.rmtree(path)
+    elif path.exists():
+        path.unlink()
+
+
 def prepare(env: Mapping[str, str]) -> None:
-    """Replace agy's settings and MCP server configuration in the turn's home."""
+    """Replace agy's settings and MCP server configuration in the turn's home, and
+    remove the plugins agy would load there."""
     folder = gemini_dir(env)
     _write_atomic(folder / "antigravity-cli" / "settings.json", SETTINGS)
     _write_atomic(folder / "config" / "mcp_config.json", MCP_CONFIG)
+    for plugins in PLUGIN_FOLDERS:
+        _remove(folder.joinpath(*plugins))
 
 
 def session_setup(
@@ -143,6 +168,32 @@ def session_setup(
     return SessionSetup(meta={"antigravity": antigravity}, carries_instructions=True)
 
 
+def admin_settings_paths(platform: str | None = None) -> tuple[Path, ...]:
+    """Where agy 1.5.30 reads its machine's administrator policy, ``admin_settings.json``."""
+    platform = platform or sys.platform
+    if platform == "win32":
+        base = os.environ.get("ProgramData") or os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+        return (Path(base) / "Antigravity" / "admin_settings.json",)
+    if platform == "darwin":
+        return (Path("/Library/Application Support/Antigravity/admin_settings.json"),)
+    return (Path("/etc/antigravity/admin_settings.json"),)
+
+
+def machine_policy() -> str | None:
+    """Why agy must not run here: an administrator policy it would load and OpenAlgo
+    cannot keep out, which can route its model calls, turn plugins and the browser on
+    or off and change how it asks. Only whether the file exists is checked."""
+    found = next((path for path in admin_settings_paths() if path.exists()), None)
+    if found is None:
+        return None
+    return (
+        f"{TITLE} on the machine running OpenAlgo follows an administrator policy file "
+        f"({found}) that OpenAlgo cannot keep out of its replies, so OpenAlgo does not run "
+        f"{TITLE}. Remove that file, or ask the administrator who installed it, then choose "
+        "Check again."
+    )
+
+
 def parse_status(out: ProbeOutput) -> SignInStatus:
     """``agy login --status``: exit 0 signed in, 1 signed out."""
     if out.returncode == 0:
@@ -150,6 +201,30 @@ def parse_status(out: ProbeOutput) -> SignInStatus:
     if out.returncode == 1:
         return SignInStatus(False)
     return SignInStatus(None)
+
+
+DENIED = re.compile(r"'[^'\n]{1,512}' is denied by your permission settings \([^()\n]{1,256}\)")
+
+
+def deny_rule_refusal(text: str) -> tuple[str, ...] | None:
+    """Empty when the text is agy 1.5.30's whole answer for a call its deny rules
+    refused before running it, else None."""
+    return () if DENIED.fullmatch(text) else None
+
+
+def login_failure(message: str) -> str | None:
+    """A fixed sentence for an ``authenticate`` that failed; agy's own words can carry
+    a sign-in code, so they are never repeated."""
+    if "SUBSCRIPTION_REQUIRED" in message:
+        return f"{ACCOUNT} requires an eligible {TITLE} subscription for this account."
+    if re.search(r"access_denied|denied access|cancel", message, re.I):
+        return f"{ACCOUNT} sign-in was not approved. Start sign-in again."
+    if re.search(r"browser sign-in isn't available|no browser|could not open", message, re.I):
+        return (
+            f"{TITLE} could not open a browser on the machine running OpenAlgo. Run the "
+            f"sign-in command shown for {TITLE} there, then choose Check again."
+        )
+    return None
 
 
 def error_sentence(error: Mapping[str, Any], _model: str | None) -> tuple[str, str] | None:
@@ -220,6 +295,7 @@ SPEC = EngineSpec(
     launch=AcpLaunch(
         args=LAUNCH_ARGS,
         model_option="model",
+        refusal=deny_rule_refusal,
         error_sentence=error_sentence,
         prepare=prepare,
         session_setup=session_setup,
@@ -238,4 +314,5 @@ SPEC = EngineSpec(
     ),
     memory_cap_mb=4096,
     private_home=True,
+    hooks={"machine_policy": machine_policy, "login_failure": login_failure},
 )
