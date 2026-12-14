@@ -392,10 +392,12 @@ def test_grok_build_is_unavailable_on_windows(client, monkeypatch, engines):
     status, body = ask(client, "post", f"{ENGINES}/grok/sign-in", {})
 
     assert grok["available"] is False and grok["can_sign_out"] is False
-    assert grok["unavailable_reason"] == "OpenAlgo does not support Grok Build on Windows yet."
-    assert (
-        status == 400 and body["message"] == "OpenAlgo does not support Grok Build on Windows yet."
+    windows_grok = (
+        "OpenAlgo does not support Grok Build on Windows yet. "
+        "On this system OpenAlgo offers Claude Code and Codex."
     )
+    assert grok["unavailable_reason"] == windows_grok
+    assert status == 400 and body["message"] == windows_grok
     assert login_calls(engines.home, "grok") == []
 
 

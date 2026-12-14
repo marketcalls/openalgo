@@ -107,8 +107,8 @@ fix, live in [docs/releases](releases/).
   asking it only to initialize. OpenAlgo does not run Grok Build replies yet.
 - **Grok Build on Windows.** xAI now publishes a Windows installer. OpenAlgo
   has not been checked against Grok Build on Windows, so Agent settings now
-  says "OpenAlgo does not support Grok Build on Windows yet." in place of
-  saying Grok Build is not available there.
+  says "OpenAlgo does not support Grok Build on Windows yet." and names the engines
+  it does offer there, in place of saying Grok Build is not available there.
 
 ### Agent: a chat's own command level from every surface
 

@@ -1031,15 +1031,18 @@ def test_a_copy_this_account_cannot_write_is_updated_by_a_per_user_install():
     assert install_command(claude, local) == ("npm install -g @anthropic-ai/claude-code", None)
 
 
+WINDOWS_GROK = (
+    "OpenAlgo does not support Grok Build on Windows yet. "
+    "On this system OpenAlgo offers Claude Code and Codex."
+)
+
+
 def test_windows_commands_are_written_for_powershell_and_grok_has_none():
     claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
     windows = CommandContext("win32")
 
     assert windows.shell == "powershell" and CommandContext("linux").shell == "sh"
-    assert install_command(grok, windows) == (
-        None,
-        "OpenAlgo does not support Grok Build on Windows yet.",
-    )
+    assert install_command(grok, windows) == (None, WINDOWS_GROK)
     assert install_command(claude, windows) == ("npm install -g @anthropic-ai/claude-code", None)
     assert sign_in_command(claude, r"C:\Users\a b\AppData\Roaming\npm\claude.cmd", windows) == (
         r"& 'C:\Users\a b\AppData\Roaming\npm\claude.cmd' auth login"
@@ -1135,8 +1138,8 @@ def test_grok_is_not_looked_for_or_started_on_windows(monkeypatch, engines):
     assert grok.folders_for("win32") == ()
     assert not any(".grok" in str(folder) for folder in discovery.known_folders(platform="win32"))
     assert state.available is False and state.installed is None
-    assert state.reason == "OpenAlgo does not support Grok Build on Windows yet."
-    assert not check.ok and check.message == "OpenAlgo does not support Grok Build on Windows yet."
+    assert state.reason == WINDOWS_GROK
+    assert not check.ok and check.message == WINDOWS_GROK
     assert calls(engines.home, "grok") == []
 
 

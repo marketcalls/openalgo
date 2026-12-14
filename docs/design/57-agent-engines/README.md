@@ -147,14 +147,16 @@ what breaks the compliance rules.
   Codex's Test inside the built image on amd64 and arm64, on pull requests and
   on the digests a push to main publishes (before they are tagged). The same
   job installs the real Grok Build there, pinned and signed out, and requires
-  that discovery finds it in `~/.grok/bin` and reads it as signed out, and
-  that `procs.spawn` with `child_env(spec, "acp_probe")` starts `grok
-  --permission-mode default agent stdio`, gets an answer to ACP `initialize`
-  over `jsonrpc.Channel`, and `procs.kill_tree` leaves no process in its
-  group; no prompt and no sign-in. xAI's Windows installer (`install.ps1`)
-  is not offered: Grok Build has not been checked on Windows. Docker
-  installs keep ChatGPT plan access through the transferred sign-in (M7) as
-  well.
+  that discovery finds it in `~/.grok/bin` and reads it as signed out on the
+  first status read after the install, and that `procs.spawn` with
+  `child_env(spec, "acp_probe")` starts `grok --permission-mode default
+  agent stdio`, gets an answer to ACP `initialize` over `jsonrpc.Channel`,
+  and `procs.kill_tree` leaves no process in its group; no prompt and no
+  sign-in. The step fails unless that test ran and passed, so a skip fails
+  it too. xAI's Windows installer (`install.ps1`) is not offered: Grok Build
+  has not been checked on Windows, and its row names the engines OpenAlgo
+  offers there. Docker installs keep ChatGPT plan access through the
+  transferred sign-in (M7) as well.
 - *Codex's own sandbox in Docker.* Codex 0.174.0 sandboxes its commands with
   a bundled bubblewrap, which needs an unprivileged user namespace; Docker's
   default seccomp profile refuses it ("bwrap: No permissions to create a new

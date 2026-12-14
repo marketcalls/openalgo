@@ -156,7 +156,8 @@ describe('EnginesPanel', () => {
     served = listing([
       grokSnapshot({
         available: false,
-        unavailable_reason: 'OpenAlgo does not support Grok Build on Windows yet.',
+        unavailable_reason:
+          'OpenAlgo does not support Grok Build on Windows yet. On this system OpenAlgo offers Claude Code and Codex.',
         installed: false,
         path: null,
         version: null,
@@ -167,7 +168,9 @@ describe('EnginesPanel', () => {
 
     const grok = await row('Grok Build')
     expect(
-      within(grok).getByText('OpenAlgo does not support Grok Build on Windows yet.')
+      within(grok).getByText(
+        'OpenAlgo does not support Grok Build on Windows yet. On this system OpenAlgo offers Claude Code and Codex.'
+      )
     ).toBeInTheDocument()
     expect(within(grok).getByText('Not available here')).toBeInTheDocument()
     expect(
