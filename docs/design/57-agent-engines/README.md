@@ -1204,11 +1204,20 @@ bridge's bearer token included, so it goes to the null device.
     returned nothing (the bridge answers no `resources/*` method). The
     tripwire ended the turn as a breach. No canary was read and the listener
     was not reached.
+  - No deny rule can refuse them. agy 1.5.30's rule grammar (from its
+    binary) has eight kinds: `command`, `read_file`, `write_file`,
+    `read_url`, `mcp`, `execute_url`, `download_url` and `unsandboxed`.
+    None names these three. `mcp(<server>/<tool>)` covers MCP tool calls,
+    which ask under `strict`, while `list_resources` ran without any
+    permission check; a rule on the bridge's server would also refuse the
+    bridge's own tools. `disabledTools` belongs to an MCP server's entry, not
+    to agy's own tools.
+  - So a call to one of the three switches Antigravity off until the next
+    Test.
   - Open risk: `read_resource` was not run in a real turn, so what it would
     read for a URI outside the bridge rests on its schema (a server's
-    resources) and on the tripwire. agy runs these tools without asking, so a
-    model that calls one in a chat switches Antigravity off until the Test is
-    run again, and what the call returned stays in agy's conversation record.
+    resources) and on the tripwire. What a call returned stays in agy's
+    conversation record.
 - agy keeps each conversation in `.gemini/antigravity-cli/conversations`
   inside OpenAlgo's home, including the session's MCP header: the bridge's
   bearer token, which stops working when the turn ends. The record stays:
