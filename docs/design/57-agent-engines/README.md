@@ -3478,8 +3478,10 @@ The user asked for the recommended, compliant choice on each question (3 Dec
     never logs it.
 12. **DeepSeek Harness key.** Set in dsh by the user. OpenAlgo holds no key for
     a vendor CLI.
-13. **Antigravity's pasted code.** Antigravity stays a terminal sign-in.
-    OpenAlgo never relays a Google authorization code.
+13. **Antigravity's pasted code.** OpenAlgo never relays a Google
+    authorization code. Antigravity signs in through its own browser sign-in
+    on the machine running OpenAlgo, which takes Google's answer itself, and
+    elsewhere with a terminal command.
 14. **NSE's terms.** Each NSE row shows NSE's line about informational and
     educational use. Both NSE servers stay on by default, as the user asked,
     with the tight limits and the breaker from M1.
