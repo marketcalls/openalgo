@@ -95,6 +95,7 @@ from services.agent.engines.procs import (
     user_home,
 )
 from services.agent.engines.spec import (
+    EngineModel,
     EngineSpec,
     InstallStep,
     all_specs,
@@ -1322,15 +1323,20 @@ def _iso(stamp: float | None) -> str | None:
     return datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _model_option(model: EngineModel) -> dict[str, str]:
+    option = {"id": model.id, "label": model.label}
+    if model.group:
+        option["group"] = model.group
+    return option
+
+
 def _models_row(models: EngineModels | None) -> dict[str, Any] | None:
     if models is None:
         return None
     return {
         "source": models.source,
         "default": models.default,
-        "options": [
-            {"id": model.id, "label": model.label, "group": model.group} for model in models.options
-        ],
+        "options": [_model_option(model) for model in models.options],
         "note": models.note,
     }
 

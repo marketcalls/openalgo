@@ -227,6 +227,9 @@ class TestStderrFailure:
         line = FREE_LINE.replace(
             FREE_LINE[FREE_LINE.index("AI_APICallError") : -1],
             "AI_APICallError: The inference service is overloaded",
+        ).replace(
+            "providerID=opencode modelID=muse-ember-1.1-free",
+            "providerID=opencode-go modelID=deepseek-v4.1-flash",
         )
 
         failure = opencode.stderr_failure(line, GO)
