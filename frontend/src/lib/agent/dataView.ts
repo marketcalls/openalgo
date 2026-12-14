@@ -107,7 +107,7 @@ export interface DataSource {
   name: string
 }
 
-export interface DataView {
+export interface ChosenView {
   /** The view drawn: a chart's, or `table`. */
   view: string
   /** The shape the model asked for. */
@@ -141,9 +141,7 @@ function numbers(value: unknown, length?: number): number[] | null {
 
 function gappy(value: unknown, length: number): (number | null)[] | null {
   if (!Array.isArray(value) || value.length !== length) return null
-  return value.every(
-    (item) => item === null || (typeof item === 'number' && Number.isFinite(item))
-  )
+  return value.every((item) => item === null || (typeof item === 'number' && Number.isFinite(item)))
     ? (value as (number | null)[])
     : null
 }
@@ -285,7 +283,7 @@ function readTable(value: unknown, depth = 0): DataTable | null {
  * A chart that cannot be read leaves the view as its table, which every frame
  * carries, so a damaged chart part still shows the stored rows.
  */
-export function readDataView(spec: unknown): DataView | null {
+export function readDataView(spec: unknown): ChosenView | null {
   const record = asRecord(spec)
   const table = readTable(record?.table)
   if (!record || !table) return null
@@ -348,13 +346,16 @@ export function figureText(value: number, shown: FigureFormat): string {
   return columnFormatter({ format: shown }, [value])(value)
 }
 
-type Lang = string | number | null | Lang[] | { [key: string]: Lang } | Call
+type Lang = string | number | boolean | null | Lang[] | { [key: string]: Lang } | Call
 
 class Call {
-  constructor(
-    readonly name: string,
-    readonly args: Lang[]
-  ) {}
+  readonly name: string
+  readonly args: Lang[]
+
+  constructor(name: string, args: Lang[]) {
+    this.name = name
+    this.args = args
+  }
 }
 
 function plainNumber(value: number): string {
@@ -366,6 +367,7 @@ function plainNumber(value: number): string {
 function write(value: Lang): string {
   if (value instanceof Call) return `${value.name}(${value.args.map(write).join(', ')})`
   if (value === null) return 'null'
+  if (typeof value === 'boolean') return String(value)
   if (typeof value === 'number') return Number.isFinite(value) ? plainNumber(value) : 'null'
   if (typeof value === 'string') return JSON.stringify(value)
   if (Array.isArray(value)) return `[${value.map(write).join(', ')}]`
@@ -393,6 +395,9 @@ export const DIVERGING_SIDES = ['Up', 'Down'] as const
 /**
  * The OpenUI Lang the dashboard library draws `chart` from, or `null` for the
  * views drawn by this app's own parts (meter, compare, hero).
+ *
+ * The chart sits in a one-card dashboard: the library's styles are mounted by
+ * its `Dashboard` root, so a chart drawn without it is unstyled.
  *
  * @param chart - The view's chart.
  * @param segmented - For parts of a whole: the segmented bar instead of the donut.
@@ -446,5 +451,6 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
     default:
       return null
   }
-  return `root = ${write(root)}`
+  const card = new Call('Card', ['', [root], 'full'])
+  return `root = ${write(new Call('Dashboard', [[new Call('Section', ['', [new Call('Row', [[card]])]])]]))}`
 }

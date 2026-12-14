@@ -37,9 +37,11 @@
 
 import { lazy, type ReactNode, Suspense } from 'react'
 import type { AgentVizItem } from '@/lib/agent/viz'
+import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
 import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
 import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
+import { DataViewCard } from './DataViewCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
@@ -148,6 +150,15 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
     case 'snapshot':
       return (
         <SnapshotCard
+          spec={item.spec}
+          title={item.title}
+          source={item.source}
+          className={className}
+        />
+      )
+    case DATA_VIEW_VIZ:
+      return (
+        <DataViewCard
           spec={item.spec}
           title={item.title}
           source={item.source}
