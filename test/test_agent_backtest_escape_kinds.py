@@ -286,6 +286,37 @@ ATTEMPTS: dict[str, dict[str, str]] = {
         "a column to roll on": method(f'x = {HISTORY}.rolling(3, on="close").sum()'),
         "a table method": method(f'x = {HISTORY}["close"].ewm(span=3, method="table").mean()'),
         "ewm times": method(f'x = {HISTORY}["close"].ewm(halflife=3, times=None).mean()'),
+        "win_type spread": method(
+            f'x = {HISTORY}["close"].rolling(5, **{{"win_type": "triang"}}).mean()'
+        ),
+        "win_type naming the windows module": method(
+            f'x = {HISTORY}["close"].rolling(5, **{{"win_type": "windows"}}).sum()'
+        ),
+        "a table method and a numba engine spread": method(
+            f'x = {HISTORY}["close"].ewm(**{{"span": 3, "method": "table"}})'
+            '.mean(**{"engine": "numba"})'
+        ),
+        "an engine written on an aggregation": method(
+            f'x = {HISTORY}["close"].rolling(3).sum(engine="numba")'
+        ),
+        "engine_kwargs on an aggregation": method(
+            f'x = {HISTORY}["close"].rolling(3).mean(engine_kwargs={{"nopython": True}})'
+        ),
+        "an engine by position on an aggregation": method(
+            f'x = {HISTORY}["close"].rolling(3).mean(False, "numba")'
+        ),
+        "an engine by position after ddof": method(
+            f'x = {HISTORY}["close"].ewm(span=3).std(False, "numba")'
+        ),
+        "a window stored, then aggregated": method(
+            f'r = {HISTORY}["close"].rolling(3)\nx = r.mean(False, "numba")'
+        ),
+        "the window method stored, then called": method(
+            f'f = {HISTORY}["close"].rolling\nx = f(3, None, False, "triang").sum()'
+        ),
+        "the window method in a list": method(
+            f'x = [{HISTORY}["close"].ewm][0](span=3, method="table").mean()'
+        ),
     },
     "spread keywords": {
         "a dunder key": method("x = dict(**{'__class__': 1})"),
@@ -294,6 +325,11 @@ ATTEMPTS: dict[str, dict[str, str]] = {
         "a number key": method("x = dict(**{1: 2})"),
         "a computed key": method("x = dict(**{'a' + 'b': 1})"),
         "a spread inside the spread": method("x = dict(**{**{'a': 1}})"),
+        "a spread key off the window's list": method(
+            f'x = {HISTORY}.rolling(3, **{{"on": "close"}}).sum()'
+        ),
+        "an engine spread into any call": method('x = dict(**{"engine": "numba"})'),
+        "a method spread into any call": method('x = dict(**{"method": "table"})'),
     },
 }
 
@@ -354,10 +390,41 @@ def test_a_strategy_without_the_attempt_passes() -> None:
         f'x = {HISTORY}["close"].ewm(span=3, adjust=False, min_periods=1).mean()',
         f'x = {HISTORY}["close"].ewm(0.5).mean()',
         'x = dict(**{"window": 5, "label": "a"})',
+        f'x = {HISTORY}["close"].rolling(**{{"window": 5, "min_periods": 1}}).mean()',
+        f'x = {HISTORY}["close"].ewm(**{{"span": 3, "adjust": False}}).mean()',
+        f'x = {HISTORY}["close"].rolling(3).std(1)',
+        f'x = {HISTORY}["close"].rolling(3).mean().iloc[-1]',
     ],
 )
 def test_the_allowed_form_of_each_new_rule_passes(body: str) -> None:
     assert check_strategy(method(body)).problem == ""
+
+
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        ('rolling(5, **{"win_type": "triang"})', "`win_type`"),
+        ('rolling(5, win_type="triang")', "`win_type`"),
+        ('rolling(**{"window": 5, "on": "close"})', "not on"),
+        ('rolling(window=5, on="close")', "not on"),
+        ('ewm(**{"span": 3, "times": None})', "not times"),
+        ("ewm(span=3, times=None)", "not times"),
+    ],
+)
+def test_a_spread_keyword_meets_the_list_a_written_one_does(call: str, refused: str) -> None:
+    problem = check_strategy(method(f'x = {HISTORY}["close"].{call}.mean()')).problem
+
+    assert refused in problem, problem
+
+
+@pytest.mark.parametrize("keyword", sorted(check.LOOKUP_KEYWORDS))
+@pytest.mark.parametrize("spread", [False, True], ids=["written", "spread"])
+def test_a_lookup_keyword_is_refused_on_every_call(keyword: str, spread: bool) -> None:
+    passed = f'**{{"{keyword}": "x"}}' if spread else f'{keyword}="x"'
+    for body in (f"x = dict({passed})", f"x = print({passed})", f"x = bar.close.round({passed})"):
+        problem = check_strategy(method(body)).problem
+
+        assert f"`{keyword}` is not allowed" in problem, body
 
 
 def test_every_name_bt_strategy_holds_is_listed_or_refused_when_set() -> None:

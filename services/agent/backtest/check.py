@@ -34,6 +34,7 @@ import ast
 import builtins
 import math
 import re
+import sys
 from dataclasses import dataclass, field
 
 from services.agent import reordering
@@ -495,6 +496,7 @@ _INHERITED: LazyInit[frozenset[str]] = LazyInit(
 #: The pandas window calls a strategy may make: the keywords each takes, and
 #: how many arguments it takes by position. Every other parameter is refused,
 #: ``win_type`` above all, which pandas looks up by name on another module.
+#: A keyword spread from a dict meets the same list as a written one.
 WINDOW_CALLS: dict[str, tuple[frozenset[str], int]] = {
     "rolling": (frozenset({"window", "min_periods", "center"}), 3),
     "ewm": (
@@ -502,6 +504,17 @@ WINDOW_CALLS: dict[str, tuple[frozenset[str], int]] = {
         1,
     ),
 }
+
+#: Keywords refused on every call, written or spread. pandas 2.3 imports what
+#: they name outside the child's importer: ``engine="numba"`` and
+#: ``method="table"`` import numba, ``win_type`` looks a function up on
+#: scipy.signal.windows.
+LOOKUP_KEYWORDS = frozenset({"engine", "engine_kwargs", "method", "win_type"})
+
+#: Arguments a window's aggregation takes by position. pandas 2.3 takes
+#: ``engine`` by position right after ``numeric_only`` (``mean``, ``sum``) or
+#: after ``ddof`` and ``numeric_only`` (``std``, ``var``).
+WINDOW_AGGREGATION_POSITIONAL = 1
 
 
 @dataclass(frozen=True)
@@ -598,6 +611,47 @@ def _line(node: ast.AST | None) -> int | None:
     return getattr(node, "lineno", None)
 
 
+def _keyword_names(node: ast.Call) -> list[str]:
+    """The keywords a call passes: those written, and the string keys of a dict
+    written in place after ``**``. Any other ``**`` is refused on its own."""
+    names: list[str] = []
+    for keyword in node.keywords:
+        if keyword.arg is not None:
+            names.append(keyword.arg)
+        elif isinstance(keyword.value, ast.Dict):
+            names.extend(
+                key.value
+                for key in keyword.value.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            )
+    return names
+
+
+def _by_position(node: ast.Call) -> int:
+    """How many arguments a call passes by position; a ``*`` spread counts past any limit."""
+    if any(isinstance(argument, ast.Starred) for argument in node.args):
+        return sys.maxsize
+    return len(node.args)
+
+
+def _window_name(node: ast.Call) -> str | None:
+    """``rolling`` for ``s.rolling(5)``: the window call ``node`` makes, if it makes one."""
+    func = node.func
+    return func.attr if isinstance(func, ast.Attribute) and func.attr in WINDOW_CALLS else None
+
+
+def _window_of(node: ast.Call) -> ast.Call | None:
+    """The window call ``node`` aggregates in place: ``s.rolling(5)`` in ``s.rolling(5).mean()``."""
+    func = node.func
+    if (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Call)
+        and _window_name(func.value) is not None
+    ):
+        return func.value
+    return None
+
+
 def _source(node: ast.AST) -> str:
     try:
         text = ast.unparse(node)
@@ -618,6 +672,11 @@ class _Walk:
         self.own = _own_names(strategy) if strategy is not None else frozenset()
         self.selves = _method_selves(strategy) if strategy is not None else frozenset()
         self.bases = frozenset(map(id, strategy.bases)) if strategy is not None else frozenset()
+        self.aggregated = frozenset(
+            id(window)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and (window := _window_of(node)) is not None
+        )
 
     def run(self) -> bool:
         """Walk the tree; False when it nests past :data:`MAX_DEPTH`, the rest unwalked."""
@@ -660,7 +719,7 @@ class _Walk:
         elif isinstance(node, ast.keyword):
             self._keyword(node, line)
         elif isinstance(node, ast.Call):
-            self._window_call(node, line)
+            self._call(node, line)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             self._bound(line, node.name)
         elif isinstance(node, ast.Import | ast.ImportFrom) and parent is not self.tree:
@@ -689,22 +748,45 @@ class _Walk:
                 'such as `**{"window": 5}`',
             )
 
-    def _window_call(self, node: ast.Call, line: int | None) -> None:
-        if not isinstance(node.func, ast.Attribute) or node.func.attr not in WINDOW_CALLS:
+    def _call(self, node: ast.Call, line: int | None) -> None:
+        passed = _keyword_names(node)
+        for name in sorted(set(passed) & LOOKUP_KEYWORDS):
+            self.problems.add(
+                line,
+                f"`{name}` is not allowed in a strategy: pandas imports what it names",
+            )
+        self._window_call(node, passed, line)
+        self._window_aggregation(node, line)
+
+    def _window_call(self, node: ast.Call, passed: list[str], line: int | None) -> None:
+        name = _window_name(node)
+        if name is None:
             return
-        name = node.func.attr
         keywords, positional = WINDOW_CALLS[name]
         refused = sorted(
-            keyword.arg for keyword in node.keywords if keyword.arg and keyword.arg not in keywords
+            {keyword for keyword in passed if keyword not in keywords} - LOOKUP_KEYWORDS
         )
-        if len(node.args) > positional or any(
-            isinstance(argument, ast.Starred) for argument in node.args
-        ):
+        if _by_position(node) > positional:
             refused.append(f"more than {positional} argument(s) by position")
         if refused:
             self.problems.add(
                 line,
                 f"`{name}` here takes only {_listed(keywords)}; not {', '.join(refused)}",
+            )
+        if id(node) not in self.aggregated:
+            self.problems.add(
+                line,
+                f"aggregate `.{name}(...)` in place, such as `.{name}(5).mean()`; "
+                "its window cannot be stored or passed",
+            )
+
+    def _window_aggregation(self, node: ast.Call, line: int | None) -> None:
+        window = _window_of(node)
+        if window is not None and _by_position(node) > WINDOW_AGGREGATION_POSITIONAL:
+            self.problems.add(
+                line,
+                f"an aggregation of `.{_window_name(window)}(...)` takes at most "
+                f"{WINDOW_AGGREGATION_POSITIONAL} argument by position; name the rest",
             )
 
     def _function(self, node: ast.FunctionDef, line: int | None) -> None:
@@ -791,6 +873,12 @@ class _Walk:
                 )
         elif on_self:
             self._self_attribute(node, line)
+        elif name in WINDOW_CALLS and not (isinstance(parent, ast.Call) and parent.func is node):
+            self.problems.add(
+                line,
+                f"call `.{name}(...)` where it is written, such as `.{name}(5).mean()`; "
+                "it cannot be stored or passed",
+            )
         elif name not in VALUE_ATTRIBUTES:
             self.problems.add(
                 line,

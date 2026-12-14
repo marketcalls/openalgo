@@ -43,7 +43,8 @@ Typical use
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+import unicodedata
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -241,9 +242,15 @@ def _neutralise(tag: str, text: str) -> str:
     ``</ Tool_Result >`` sees a closing tag even though a literal string compare
     does not. The closer tolerates whitespace and a repeat **before** the slash
     as well, so ``< /tool_result>`` and ``<//tool_result>`` are disarmed along
-    with the well-formed spelling. The reader here is a language model, not an
-    XML parser: it will read a malformed closer as the end of the block, and a
-    block that can be ended early is a block that can be escaped.
+    with the well-formed spelling. Both match on the tag's name alone, whatever
+    follows it, so a closer with attributes (``</tool_result x="1">``), a
+    self-closing one (``</tool_result/>``) and one cut off before its ``>`` are
+    disarmed too. They match on the text as a model reads it (:func:`_as_read`),
+    so a fullwidth bracket or a zero-width space inside the name does not hide
+    a tag; HTML entities such as ``&lt;/tool_result&gt;`` are left as written.
+    The reader here is a language model, not an XML parser: it will read a
+    malformed closer as the end of the block, and a block that can be ended
+    early is a block that can be escaped.
 
     Args:
         tag: The already-validated tag name of the block being written. It is
@@ -256,12 +263,56 @@ def _neutralise(tag: str, text: str) -> str:
         defanged by a backslash, which is visible to the model as a disarmed tag
         and can no longer act as a boundary or as a label.
     """
-    for name in sorted(RESERVED_TAGS | {tag}):
-        closer = re.compile(rf"<\s*/+\s*{re.escape(name)}\s*>", re.IGNORECASE)
-        opener = re.compile(rf"<\s*{re.escape(name)}(?=[\s/>])", re.IGNORECASE)
-        text = closer.sub(lambda _match, tag=name: f"<\\/{tag}>", text)
-        text = opener.sub(lambda _match, tag=name: f"<\\{tag}", text)
-    return text
+    names = {name.lower(): name for name in RESERVED_TAGS | {tag}}
+    alternatives = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    tags = re.compile(
+        rf"<\s*(?P<close>/+\s*)?(?P<name>{alternatives})(?(close)(?P<end>\s*/?\s*>)?)",
+        re.IGNORECASE,
+    )
+    return _disarm(text, tags, lambda match: _disarmed(match, names[match["name"].lower()]))
+
+
+def _disarmed(match: re.Match[str], name: str) -> str:
+    if not match["close"]:
+        return f"<\\{name}"
+    return f"<\\/{name}>" if match["end"] else f"<\\/{name}"
+
+
+def _as_read(text: str) -> tuple[str, Sequence[int]]:
+    """``text`` as a model reads a tag in it, and where each of its characters came from.
+
+    NFKC folds fullwidth brackets and letters (U+FF1C, U+FF0F, U+FF1E) and other
+    compatibility forms into the ASCII a tag is written in, and format
+    characters (Unicode category Cf: zero-width spaces and joiners, the soft
+    hyphen, the byte order mark) are dropped, since a model reads a closer with
+    a U+200B inside its name as the closer.
+    """
+    if text.isascii():
+        return text, range(len(text))
+    read: list[str] = []
+    places: list[int] = []
+    for place, char in enumerate(text):
+        if unicodedata.category(char) == "Cf":
+            continue
+        for shown in unicodedata.normalize("NFKC", char):
+            read.append(shown)
+            places.append(place)
+    return "".join(read), places
+
+
+def _disarm(text: str, pattern: re.Pattern[str], disarmed: Callable[[re.Match[str]], str]) -> str:
+    """Replace each span of ``text`` that ``pattern`` finds in :func:`_as_read`'s copy."""
+    read, places = _as_read(text)
+    parts: list[str] = []
+    kept = 0
+    for match in pattern.finditer(read):
+        start, end = places[match.start()], places[match.end() - 1] + 1
+        if start < kept:
+            continue
+        parts += (text[kept:start], disarmed(match))
+        kept = end
+    parts.append(text[kept:])
+    return "".join(parts)
 
 
 def wrap_untrusted(tag: str, text: Any, **attributes: Any) -> str:
