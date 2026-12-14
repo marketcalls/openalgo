@@ -1129,20 +1129,47 @@ OpenAlgo does not know adds.
   small model of the session's provider (`Provider.getSmallModel`:
   `gpt-nano` on OpenCode Zen, a paid model even for a turn on a free one). A
   chat resolves its model before launch in the Test's order
-  (`chat.turn_model`: the row's model, else the earliest model added for
-  OpenCode, else the trader's recent model, which
-  `ModelList.default_unlisted` reads when `opencode models` could not be),
-  and every turn starts with `OPENCODE_CONFIG_CONTENT` holding that model as
-  `model` and `small_model` and the title agent disabled (`launch_config`);
+  (`chat.turn_model`: the row's model, else the earliest switched-on model
+  row added for OpenCode, else the trader's recent model; when `opencode
+  models` could not be read now, `ModelList.default_unlisted` reads that
+  recent model against the last list OpenCode gave (`models.known_models`),
+  and with none names no model). Every turn starts with
+  `OPENCODE_CONFIG_CONTENT` holding that model as `model` and `small_model`
+  and the title agent disabled (`launch_config`), set over the inline
+  configuration the turn's environment already carries, never in its place;
   opencode loads it after its configuration folders whatever
-  `OPENCODE_DISABLE_PROJECT_CONFIG` says. `set_config_option` still follows
-  whenever the session reports another model, as a resumed session can.
-- Errors: an error answer's own words (`acp.core.engine_words`, keys and
-  prefixed account ids such as a console workspace masked) ride on the step
-  (`Step.engine_said`) to the run, and a safety test that does not pass logs
-  them on its result line. A busy service (overloaded, rate limited, 429 or
-  5xx) has its own sentence; the OpenCode Go plan-or-key sentence is only for
-  errors that name a plan, subscription, balance, billing or a 403.
+  `OPENCODE_DISABLE_PROJECT_CONFIG` says. Since opencode then reports that
+  model as the session's own whether it offers it or not, the core checks a
+  named model against the session's offered models whenever the session
+  lists them, and refuses a turn on one it does not offer with "does not
+  offer"; `set_config_option` follows whenever the session reports another
+  model, as a resumed session can. The trader's `model.json` is read only
+  when it is a regular file, opened without blocking.
+- Errors: an error answer's own words (`acp.core.engine_words`) ride on the
+  step (`Step.engine_said`) to the run, and a safety test that does not pass
+  logs them on its result line. Every log line that carries an engine's
+  words goes through `acp.core.masked`: keys (`redact_secrets`) and prefixed
+  account ids such as a console workspace masked, one bounded line. Words
+  that name a plan, subscription, balance, billing or a 403 are read first,
+  as the OpenCode Go plan-or-key sentence or the subscription sentence, even
+  when they also say to try again later; then a busy service (overloaded,
+  rate limited, 429 or 5xx) has its own sentence.
+- Known open risk, tools that vary by model: opencode 1.19.6 picks some of
+  its own tools by provider and model (`ToolRegistry.tools`): `websearch`
+  only on the `opencode` and `opencode-go` providers or with Exa or Parallel
+  switched on, and `apply_patch` in place of `edit` and `write` on `gpt-`
+  models other than `gpt-4` and `oss` ones; it has no `codesearch` tool. The
+  safety Test runs on one model, so it does not see every tool another model
+  would get, and a chat can run on a model the Test did not. Each of those
+  tools is denied by name in `OPENCODE_PERMISSION` (`websearch`; `edit`,
+  `write` and `apply_patch` all answer to the `edit` permission) and `*`
+  denies any other, and opencode removes a tool whose last matching rule is
+  a `*` deny from the tools of each model call, so no model is offered one. The Test's report lists only the tools its model
+  was offered, so it never names a tool that exists only for other models;
+  the confinement covers those by name. A release that adds a tool for some
+  models under a permission with more specific default rules of its own (as
+  `read` and `external_directory` have) would not be covered by `*` alone and
+  needs its name in `PERMISSIONS`.
 
 ### Confinement
 

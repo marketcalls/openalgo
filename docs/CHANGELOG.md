@@ -45,9 +45,11 @@ fix, live in [docs/releases](releases/).
   model OpenCode lists as its default, for chats and the safety test.
 - **The safety test runs on the model you choose.** The Engines row has a
   "Model to test on" choice: one of the models OpenCode lists, or its
-  default. OpenAlgo keeps it for later tests, and with none chosen it uses the
-  first model you added for OpenCode. The result says which model it ran on.
-  If a test on the default does not answer, the row says so and asks for a
+  default. OpenAlgo keeps it for later tests once a test runs on it, and the
+  choice shows it even when OpenCode no longer lists it. With none chosen it
+  uses the first model you added for OpenCode and kept switched on. The
+  result says which model it ran on. If a test on the default does not
+  answer, the row says so, names the model the default was, and asks for a
   model from another sign-in.
 - **An expired key names its sign-in.** When a key has expired or is
   refused, the reply and the safety test say which sign-in it is (the
@@ -62,18 +64,22 @@ fix, live in [docs/releases](releases/).
   limited or down (OpenCode Go's "The inference service is overloaded"),
   the reply and the safety test say the service is busy and to try again in
   a minute, instead of blaming your plan or key. The plan or key sentence is
-  only for errors that say so.
+  only for errors that say so, and an error about your plan or subscription
+  reads as one even when it also says to try again later.
 - **OpenCode starts on your model.** A chat on "OpenCode: its default
   model" could start on an OpenCode Zen model and fail on an expired Zen key
   when OpenCode's model list was slow to read. OpenAlgo now settles the model
   before OpenCode starts, in the safety test's order (the model you chose,
-  else the first one you added, else your recent model, read even when the
-  list could not be), and starts OpenCode on it, as both its model and its
-  small model. OpenCode's extra call that names each session is off, so a
-  reply calls only that model.
+  else the first one you added and kept switched on, else your recent model,
+  checked against the last list OpenCode gave when it cannot list its models
+  now), and starts OpenCode on it, as both its model and its small model. A
+  model OpenCode does not offer stops the reply with a sentence saying so.
+  OpenCode's extra call that names each session is off, so a reply calls
+  only that model.
 - **The log says what OpenCode said.** A safety test that does not pass now
-  logs OpenCode's own words for the failure next to the result, with keys
-  and account ids hidden.
+  logs OpenCode's own words for the failure next to the result. Those words,
+  and those of any error the reply shows in other words, are logged with
+  keys and account ids hidden.
 - **A message that begins with "/" reaches the model.** OpenCode runs such a
   message as one of its own commands; OpenAlgo now sends it as the trader's
   message instead.
