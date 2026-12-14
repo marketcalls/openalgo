@@ -285,7 +285,7 @@ def _program(spec: EngineSpec) -> tuple[str, ...]:
             "then try once more."
         )
     if not state.available:
-        raise EngineUnavailable(state.reason or discovery.DOCKER_REASON)
+        raise EngineUnavailable(state.reason or f"{title} is not available on this server.")
     if state.installed is not True or not state.argv:
         raise EngineUnavailable(
             f"{title} is not installed on the machine running OpenAlgo. Install it, choose "

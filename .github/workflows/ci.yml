@@ -34,6 +34,10 @@ jobs:
       # waiting for its code path, and the tree has none.
       - name: No undefined names
         run: uv run ruff check . --select F821
+      # Blocking: the test jobs name their files one by one, so a new test
+      # file would otherwise run nowhere without anything saying so.
+      - name: Every test file runs in CI or is listed as not run
+        run: uv run python scripts/check_ci_test_files.py
       - name: Ruff lint check
         run: uv run ruff check .
         continue-on-error: true  # Pre-existing warnings in broker modules
@@ -97,6 +101,7 @@ jobs:
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
             test/test_lint_changed.py \
             test/test_ci_part.py \
+            test/test_check_ci_test_files.py \
             test/test_ci_runner_retry.py \
             test/test_ci_security_scan.py \
             test/test_manual_scripts_not_collected.py \
@@ -134,6 +139,7 @@ jobs:
             test/test_mcp_oauth_totp_consent.py \
             test/test_mcp_oauth_secure_defaults.py \
             test/test_install_remote_mcp_orders.py \
+            test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
@@ -160,6 +166,7 @@ jobs:
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
             test/test_agent_engine_default.py \
+            test/test_agent_engine_toolkits.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
@@ -543,6 +550,7 @@ jobs:
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py
           test/test_agent_engine_default.py
+          test/test_agent_engine_toolkits.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
@@ -981,6 +989,95 @@ jobs:
           print(f"Kaleido smoke test OK: {len(img)} bytes")
           '
           echo "[smoke] $SUFFIX OK"
+
+      # The engines' safety Test inside the image, natively on each leg:
+      # Claude Code's confinement and canaries, the egress and process
+      # checks, and Codex's Test, with the fake Claude Code CLI and fake Codex
+      # app server from test/fixtures/engines. The first command fails unless
+      # OpenAlgo sees itself inside Docker (/.dockerenv), so the tests below
+      # run with engines on as a Docker install has them. On a push to main it
+      # runs against the image just pushed by digest, before the digest is
+      # exported, so a failure leaves that image untagged.
+      - name: Engine safety tests inside the image
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DIGEST: ${{ steps.build-main.outputs.digest }}
+        run: |
+          if [ -n "$DIGEST" ]; then
+            IMAGE="$REGISTRY_USER/openalgo@$DIGEST"
+          else
+            IMAGE="openalgo-ci:${{ matrix.suffix }}"
+          fi
+          docker run --rm --entrypoint /app/.venv/bin/python "$IMAGE" -c '
+          from utils.install_kind import in_docker
+          assert in_docker(), "OpenAlgo does not see itself inside Docker"
+          print("in_docker() is true")
+          '
+          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
+            test/test_agent_engines_confinement.py \
+            test/test_agent_engines_egress.py \
+            test/test_agent_engines_procs.py \
+            test/test_agent_engines_codex.py::test_the_safety_test_runs_codex_through_the_same_runner \
+            test/test_agent_engines_chat.py::test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere \
+            test/test_agent_commands.py \
+            test/test_agent_commands_run.py \
+            test/test_agent_commands_engines.py \
+            test/test_agent_commands_docker.py \
+            -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      # OpenAlgo's command box is bubblewrap, which the image does not ship.
+      # Installed into it, bubblewrap still cannot start under Docker's default
+      # seccomp profile, which refuses the user namespace it needs, so the
+      # box's own check must read it as refused. This is why commands inside
+      # Docker run only at Full access.
+      - name: Command box inside the image, with bubblewrap installed
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        run: |
+          docker run --rm --user root --entrypoint bash "$IMAGE" -c '
+          set -eu
+          { apt-get update && apt-get install -y --no-install-recommends bubblewrap; } > /tmp/apt.log 2>&1 \
+            || { cat /tmp/apt.log; echo "::error::bubblewrap could not be installed in the image"; exit 1; }
+          command -v bwrap
+          cd /app
+          runuser -u appuser -- env HOME=/home/appuser OA_EXPECT_COMMAND_BOX=userns_refused \
+            /app/.venv/bin/python -m pytest test/test_agent_commands_docker.py \
+            -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-box --timeout 300 -rfEs
+          '
+
+      # The real Codex, signed out, inside the image under Docker's default
+      # seccomp profile, installed as a trader installs it: the vendor's
+      # installer, pinned, as appuser, which puts its bundled bubblewrap next
+      # to the program. `codex sandbox linux` runs a command under the
+      # sandbox with no sign-in. Docker's default seccomp profile refuses the
+      # user namespace bubblewrap needs, so the sandbox must not start, and
+      # OpenAlgo's own check of it, which Agent settings shows, must read it
+      # as blocked. A runner where it starts fails here, because the note and
+      # the docs would then be wrong. OpenAlgo gives Codex no execution
+      # environment either way.
+      - name: Codex sandbox inside the image (real program, signed out)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          CODEX_VERSION: "0.174.0"
+        run: |
+          docker run --rm -e CODEX_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release "$CODEX_VERSION" > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the Codex installer failed"; exit 1; }
+          CODEX="$HOME/.local/bin/codex"
+          "$CODEX" --version
+          OA_REAL_CODEX="$CODEX" OA_REAL_CODEX_SANDBOX=blocked /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_discovery.py::test_the_real_codex_sandbox_reads_as_it_runs \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-codex --timeout 300 -rfEs \
+            || { echo "::error::Agent settings would not say that Codex'"'"'s sandbox cannot start here"; exit 1; }
+          if "$CODEX" sandbox linux -- true > /tmp/start.log 2>&1; then
+            echo "::error::Codex'"'"'s sandbox started in this container; Agent settings'"'"' note and the docs say it does not"
+            exit 1
+          fi
+          cat /tmp/start.log
+          echo "RESULT sandbox=unavailable"
+          '
 
       # Export the per-arch digest so the docker-manifest job can pick it
       # up and assemble the final manifest list.

@@ -43,6 +43,54 @@ fix, live in [docs/releases](releases/).
   Python that asks for more memory than its cap in one go now gets a
   `MemoryError` straight away, instead of using it until the next check.
 
+### Agent: Claude Code and Codex in the Docker install
+
+- **Engines run in the container.** OpenAlgo in Docker no longer turns the
+  engines off. Install Claude Code or Codex inside the container with the
+  vendor's own installer, which needs no Node.js, then sign in once yourself:
+  `docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login`
+  shows a link and takes the code back; Codex signs in with a code from Agent
+  settings. Agent settings, Engines, shows each command already prefixed with
+  `docker exec -it openalgo-web`.
+- **Kept across updates.** The container's home is now the `openalgo_home`
+  volume, in `docker-compose.yaml` and in what `install-docker.sh` writes, so
+  an image update keeps the engines and your sign-in. `install-docker.sh` can
+  install both for you (it asks, default No) and prints the sign-in commands;
+  it never signs in, and `openalgo-backup` never copies that home. As on a
+  direct install, whatever runs as the container's user, an uploaded strategy
+  included, can read that home, and what is written there now outlives an
+  update; `docker compose down -v` deletes it.
+- **Tested in the image.** CI runs the engines' safety Test inside the built
+  image on amd64 and arm64, on pull requests and on the images it publishes,
+  and checks there, with the real Codex signed out, that its own sandbox does
+  not start and that Agent settings says so.
+- **Codex's own sandbox in Docker.** Docker's default settings stop Codex's
+  own sandbox from starting, as do Linux systems that restrict user
+  namespaces, such as Ubuntu 23.10 and later. Codex runs no command unless a
+  bot's commands allow it, and in a container they run only at Full access.
+  Agent settings now says so on Codex's row wherever that sandbox cannot
+  start (Codex 0.174.0 and later).
+- **Commands in a container run only at Full access.** OpenAlgo cannot box a
+  command in a container (Docker, Podman or Kubernetes), and Docker's default
+  settings stop Codex's own sandbox too, so at Ask for approval and Approve
+  for me a bot runs no command there, on any model. Asked for one, it names
+  Full access and opens the bot's Commands page, which says why, or, for a
+  chat with its own level, names that chat's command menu under the message
+  box. Choosing Full access, for a bot or for one chat, first asks you to
+  confirm that commands then run without a sandbox and without approval
+  cards, can read OpenAlgo's own files, `.env` and the broker keys in it, and
+  could place an order without the order approval card. OpenAlgo refuses Full
+  access in a container without that confirmation, and the bot's history
+  records it. With bubblewrap installed in the container, an API model runs
+  no command at all, Full access included, and the Commands page says so.
+- **A replaced engine is noticed by its content.** The safety Test's record of
+  the program now holds what its files contain, not only their size and time:
+  the program, the script its command runs and, for Codex installed with npm,
+  the native Codex that script starts. A program swapped for another of the
+  same size and date still has to pass the Test again. After this update each
+  engine runs its Test once more, by itself when "Re-test engines
+  automatically" is on.
+
 ## [Unreleased]
 
 ### Agent: bots run commands, when you turn it on

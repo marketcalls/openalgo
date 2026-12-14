@@ -59,6 +59,7 @@ STDOUT = _subprocess.STDOUT
 TimeoutExpired = _subprocess.TimeoutExpired
 
 IS_WINDOWS = os.name == "nt"
+IS_LINUX = sys.platform.startswith("linux")
 
 #: Longest argv OpenAlgo starts, counted in characters (Windows caps a command
 #: line at 32,767).
