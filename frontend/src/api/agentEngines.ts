@@ -47,7 +47,7 @@ import { type AgentModel, agentQueryKeys } from './agent'
 import { webClient } from './client'
 
 /** The engines this release serves. */
-export type EngineKind = 'claude_code' | 'codex' | 'grok'
+export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode'
 
 /**
  * How the operator signs an engine's CLI in.
@@ -65,9 +65,10 @@ export type EngineConfinement = 'untested' | 'confined' | 'cannot_confine'
 
 /**
  * How the CLI says it is signed in. `api_key` means what it runs is billed to
- * that API account, never to a subscription.
+ * that API account, never to a subscription. `free` means no sign-in is
+ * stored and the CLI runs its free models (OpenCode).
  */
-export type EngineSignInMethod = 'subscription' | 'api_key'
+export type EngineSignInMethod = 'subscription' | 'api_key' | 'free'
 
 /**
  * The shell every shown command is written for: PowerShell on Windows (the

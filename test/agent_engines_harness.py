@@ -25,7 +25,7 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
 BIN = FIXTURES / "bin"
 SHIMS = FIXTURES / "shims"
-FAKE_NAMES = ("claude", "codex", "grok")
+FAKE_NAMES = ("claude", "codex", "grok", "opencode")
 IS_WINDOWS = os.name == "nt"
 
 #: A product deadline in a test that is not about it. On Windows a fake starts
@@ -39,6 +39,7 @@ _FAKE_SCRIPTS = {
     "claude": ("fake_claude.py", ()),
     "codex": ("fake_codex_app_server.py", ()),
     "grok": ("fake_acp_agent.py", ("--oa-profile=grok",)),
+    "opencode": ("fake_acp_agent.py", ("--oa-profile=opencode",)),
 }
 
 

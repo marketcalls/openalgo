@@ -24,9 +24,11 @@ from services.agent.engines.procs import (
     DEVNULL,
     PIPE,
     ArgvRefused,
+    ProbeCapture,
     Stdio,
     close_pipes,
     kill_tree,
+    run_probe,
 )
 from services.agent.engines.spec import EngineModel, EngineSpec
 from services.agent.engines.status import bounded_text
@@ -119,10 +121,52 @@ def _not_listed(spec: EngineSpec) -> EngineModels:
     )
 
 
+def _too_slow(spec: EngineSpec) -> EngineModels:
+    return EngineModels(
+        None,
+        note=(
+            f"{spec.title} took longer than {MODELS_TIMEOUT_S:g} seconds to list its "
+            "models. The machine may be busy; check again."
+        ),
+    )
+
+
+def _found(spec: EngineSpec, options: tuple[EngineModel, ...], default: str | None) -> EngineModels:
+    if not options:
+        return EngineModels(None, note=f"{spec.title} listed no models for this account.")
+    return EngineModels("cli", options, default)
+
+
+def _read_printed(
+    spec: EngineSpec, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path
+) -> EngineModels:
+    """Run the spec's ``live_args`` and read the models it prints with ``models.parse``."""
+    parse = spec.models.parse
+    if parse is None:
+        return _not_listed(spec)
+    out = run_probe(
+        [*argv, *spec.models.live_args],
+        env=env,
+        cwd=cwd,
+        timeout=MODELS_TIMEOUT_S,
+        purpose="models",
+        capture=ProbeCapture(cap=MODELS_OUTPUT_CAP, stderr=False),
+    )
+    if out.timed_out:
+        return _too_slow(spec)
+    if out.error is not None or out.truncated or out.returncode != 0:
+        logger.warning(f"{spec.title} did not list its models (exit code {out.returncode})")
+        return _not_listed(spec)
+    options, default = parse(out)
+    return _found(spec, options, default)
+
+
 def _read_live(
     spec: EngineSpec, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path
 ) -> EngineModels:
     """Start the CLI with the spec's ``live_args`` and ask it. Call from a real thread."""
+    if spec.models.parse is not None:
+        return _read_printed(spec, argv, env=env, cwd=cwd)
     reader = LIVE_READERS[spec.protocol]
     deadline = time.monotonic() + MODELS_TIMEOUT_S
     try:
@@ -139,22 +183,14 @@ def _read_live(
     try:
         options, default = reader(Channel(proc, output_cap=MODELS_OUTPUT_CAP), deadline)
     except TimeoutError:
-        return EngineModels(
-            None,
-            note=(
-                f"{spec.title} took longer than {MODELS_TIMEOUT_S:g} seconds to list its "
-                "models. The machine may be busy; check again."
-            ),
-        )
+        return _too_slow(spec)
     except (ChannelClosed, RpcError) as exc:
         logger.warning(f"{spec.title} did not list its models: {exc}")
         return _not_listed(spec)
     finally:
         kill_tree(proc)
         close_pipes(proc)
-    if not options:
-        return EngineModels(None, note=f"{spec.title} listed no models for this account.")
-    return EngineModels("cli", options, default)
+    return _found(spec, options, default)
 
 
 @dataclass(frozen=True)

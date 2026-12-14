@@ -28,12 +28,13 @@ if TYPE_CHECKING:
     from services.agent.engines.status import SignInStatus
 
 #: Every engine kind this release defines, in engines.md section 1 order.
-ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok")
+ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode")
 
 _SPEC_MODULES: Mapping[str, str] = {
     "claude_code": "services.agent.engines.claude",
     "codex": "services.agent.engines.codex",
     "grok": "services.agent.engines.acp.grok",
+    "opencode": "services.agent.engines.acp.opencode",
 }
 
 PROTOCOLS = ("claude_stream", "codex_app_server", "acp")
@@ -296,6 +297,12 @@ class Confinement:
     for, such as a bridge tool called without its prefix; with it, such a call
     is a failed step instead of a breach. Without it, any name the turn does
     not allow is a breach.
+
+    ``tool_prefix`` is what the CLI's tool list puts before a bridge tool's
+    name when it is not ``mcp__<server>__`` and the spec has no
+    ``missing_tools``, with ``{server}`` where the bridge's name goes
+    (OpenCode's is ``{server}_``). The prompt, the safety Test and the
+    tripwire read the CLI's names through it.
     """
 
     lever: str = ""
@@ -306,6 +313,7 @@ class Confinement:
     lookup_tools: tuple[str, ...] = ()
     defers_mcp_tools: bool = False
     missing_tools: MissingTools | None = None
+    tool_prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -322,13 +330,15 @@ class ModelList:
 
     With ``live_args`` the CLI itself is asked: those arguments start it to
     answer the model listing of its protocol (Codex's app-server answers
-    ``model/list``). Without them, ``listed`` is OpenAlgo's own list, kept for
-    a CLI that has no way to list its models; the account's plan still decides
-    which of them it can use.
+    ``model/list``), or, with ``parse``, to print its models, which ``parse``
+    reads with the default it names, if any. Without them, ``listed`` is
+    OpenAlgo's own list, kept for a CLI that has no way to list its models;
+    the account's plan still decides which of them it can use.
     """
 
     listed: tuple[EngineModel, ...] = ()
     live_args: tuple[str, ...] = ()
+    parse: Callable[[ProbeOutput], tuple[tuple[EngineModel, ...], str | None]] | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
@@ -337,7 +347,12 @@ class ModelList:
 
 @dataclass(frozen=True)
 class EngineSpec:
-    """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``."""
+    """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``.
+
+    ``memory_cap_mb`` is the most memory a turn's process tree may hold
+    (committed memory on Windows, resident memory elsewhere) before the turn is
+    stopped, for a CLI known to grow without bound; None leaves it unchecked.
+    """
 
     kind: str
     title: str
@@ -360,6 +375,7 @@ class EngineSpec:
     confinement: Confinement = field(default_factory=Confinement)
     models: ModelList = field(default_factory=ModelList)
     mcp_call_timeout: float | None = None
+    memory_cap_mb: int | None = None
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -399,6 +415,13 @@ class EngineSpec:
         """The version in a ``--version`` answer, or None when another program answered."""
         match = self.version_pattern.search(text or "")
         return match.group("version") if match else None
+
+
+def tool_prefix_of(spec: EngineSpec) -> str:
+    """What ``spec``'s tool list puts before each bridge tool's name, ``{server}``
+    standing for the bridge's name; empty when the bridge's names go bare."""
+    missing = spec.confinement.missing_tools
+    return missing.prefix if missing is not None else spec.confinement.tool_prefix
 
 
 class UnknownEngine(KeyError):

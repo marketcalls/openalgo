@@ -1,0 +1,274 @@
+# Partly ported from OpenMausBot (server/drivers/acp/opencode-go.ts, server/drivers/acp/opencode-unreached.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+"""OpenCode: its spec. Its turn protocol is the ACP core (``acp/core.py``).
+
+OpenCode runs its free models with no sign-in, and the models of every
+provider ``opencode auth login`` has stored. Status comes from ``opencode auth
+list`` alone: OpenAlgo never reads OpenCode's own files, and no provider key
+in OpenAlgo's environment reaches it.
+
+Security invariant, the confinement lever: every turn sets
+``OPENCODE_PERMISSION`` to deny every permission OpenCode has, by name and by
+``*``, and to allow only the tools of that turn's bridge, ``<bridge>_*``.
+opencode 1.19.0 then offers its model the bridge's tools alone: its shell,
+file, web, task and todo tools, and the tools of every MCP server in the
+operator's own configuration, are absent, and a call of any of them is
+refused as a tool it does not have (``REFUSAL``). The variable overrides the
+operator's configuration, and project configuration is switched off.
+
+opencode 1.19.0 announces each tool call its model makes as ``in_progress``
+before it looks the tool up, so the tripwire judges its own tools when the
+call ends (``AcpLaunch.own_calls_end_first``).
+
+Known open risk: opencode 1.19.0 on Windows held more than 2 GB, and once
+6.5 GB, while it retried a free model's usage limit without answering the
+prompt, so a turn is stopped at :data:`MEMORY_CAP_MB`.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from services.agent.engines.acp.launch import AcpLaunch
+from services.agent.engines.procs import ProbeOutput
+from services.agent.engines.spec import (
+    Confinement,
+    EngineModel,
+    EngineSpec,
+    Install,
+    ModelList,
+    SignIn,
+    StatusCheck,
+    npm,
+)
+from services.agent.engines.status import SignInStatus
+from services.agent.frames import ErrorKind
+
+TITLE = "OpenCode"
+MEMORY_CAP_MB = 4096
+MAX_MODELS = 500
+
+#: Every permission opencode 1.19.0 asks about, denied by name as well as by
+#: ``*``: a wildcard alone leaves OpenCode's more specific rules for
+#: ``external_directory`` and ``read`` in place.
+PERMISSIONS: tuple[str, ...] = (
+    "*",
+    "external_directory",
+    "read",
+    "edit",
+    "bash",
+    "glob",
+    "grep",
+    "list",
+    "task",
+    "lsp",
+    "skill",
+    "webfetch",
+    "websearch",
+    "codesearch",
+    "todoread",
+    "todowrite",
+    "doom_loop",
+    "question",
+)
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_CREDENTIALS = re.compile(r"^\W*(\d+)\s+credentials?\s*$", re.M)
+_ROW = re.compile(r"^●\s+(?P<name>.+?)\s+(?P<type>api|oauth|wellknown)\s*$")
+_MODEL_LINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+\[\]-]{0,63}/[A-Za-z0-9._:/+\[\]-]{1,127}")
+REFUSAL = re.compile(
+    r"Model tried to call unavailable tool '[^'\n]{0,128}'\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
+)
+
+_FUNDS = re.compile(
+    r"insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|"
+    r"no credits? (?:left|remaining)|payment required|\b402\b",
+    re.I,
+)
+_FREE_LIMIT = re.compile(r"\bfree(?:UsageLimitError|\s+usage\s+limit)\b", re.I)
+_LIMIT = re.compile(
+    r"\bquota\b|usage limit|\b(?:Free|Go)UsageLimitError\b|"
+    r"(?:hourly|daily|weekly|monthly|5-hour) limit",
+    re.I,
+)
+_SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
+_KEY = re.compile(
+    r"invalid api key|api key (?:is )?(?:invalid|missing|revoked|expired)|incorrect api key|"
+    r"unauthori[sz]ed|\b401\b|authentication (?:failed|required)|(?:^|internal error: )user not found\b",
+    re.I,
+)
+_UNREACHED = re.compile(
+    r"\bECONNREFUSED\b|\bConnectionRefused\b|\bCannot connect to API: Unable to connect\b"
+)
+
+
+def permission_policy(bridge_name: str | None) -> dict[str, str]:
+    """``OPENCODE_PERMISSION`` for a turn: everything denied, the bridge's tools allowed.
+
+    OpenCode's last matching rule wins, so the bridge's rule comes after ``*``.
+    """
+    policy = dict.fromkeys(PERMISSIONS, "deny")
+    if bridge_name:
+        policy[f"{bridge_name}_*"] = "allow"
+    return policy
+
+
+def turn_env(bridge_name: str | None, _web: bool) -> dict[str, str]:
+    return {"OPENCODE_PERMISSION": json.dumps(permission_policy(bridge_name))}
+
+
+def refusal_tools(text: str) -> tuple[str, ...] | None:
+    """The tools opencode 1.19.0's refusal of a tool it does not have says it has, or None.
+
+    It answers a call of a tool it does not offer with
+    "Model tried to call unavailable tool 'invalid'. Available tools: a, b."
+    """
+    match = REFUSAL.fullmatch(text.strip())
+    if match is None:
+        return None
+    listed = match.group("tools").strip()
+    return tuple(name.strip() for name in listed.split(",") if name.strip()) if listed else ()
+
+
+def _error_text(error: Mapping[str, Any]) -> str:
+    data = error.get("data")
+    data = data if isinstance(data, dict) else {}
+    parts = (error.get("message"), data.get("message"), data.get("details"), data.get("errorName"))
+    return " ".join(part for part in parts if isinstance(part, str))
+
+
+def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    """The trader's sentence for an error OpenCode answered the prompt with.
+
+    opencode 1.18 and 1.19 wrap a provider's refusal as ``-32603`` with
+    ``data.errorName`` ``APIError``, and the provider's words in the message.
+    """
+    text = _error_text(error)
+    if _FREE_LIMIT.search(text):
+        return (
+            ErrorKind.LIMIT,
+            f"{TITLE}'s free models reached their usage limit. Wait for it to reset, or sign "
+            f"in to {TITLE} and choose a paid model.",
+        )
+    if _FUNDS.search(text):
+        return (
+            ErrorKind.LIMIT,
+            f"The {TITLE} account behind this model has run out of credit. Add credit there, "
+            f"or choose one of {TITLE}'s free models.",
+        )
+    if _LIMIT.search(text):
+        return (
+            ErrorKind.LIMIT,
+            f"{TITLE} says this account's usage limit has been reached. Wait for it to reset, "
+            f"or choose another {TITLE} model.",
+        )
+    if _SUBSCRIPTION.search(text):
+        return (
+            ErrorKind.PROVIDER,
+            f"This model needs an active subscription with its provider. Renew it, or choose "
+            f"another {TITLE} model.",
+        )
+    if _KEY.search(text) or error.get("code") == -32000:
+        return (
+            ErrorKind.SIGNED_OUT,
+            f"{TITLE} has no working sign-in for {model or 'this model'}. Run opencode auth "
+            "login on the machine running OpenAlgo, or choose one of its free models.",
+        )
+    if _UNREACHED.search(text) or (isinstance(error.get("data"), dict) and error["data"].get("errorName") == "provider.no-route"):
+        return (
+            ErrorKind.PROVIDER,
+            f"{TITLE} could not reach the server of {model or 'its model'}. Check the "
+            "machine's connection, or choose another model.",
+        )
+    return None
+
+
+def parse_providers(out: ProbeOutput) -> SignInStatus:
+    """``opencode auth list``, which exits 0 either way.
+
+    opencode 1.19.0 prints a "Credentials" section with one row per stored
+    sign-in, ``<provider> <api|oauth>``, and a count, "4 credentials". None
+    stored still runs OpenCode's free models.
+    """
+    text = _ANSI.sub("", out.stdout or "").replace("\r", "")
+    count = _CREDENTIALS.search(text)
+    if out.returncode not in (0, None) or count is None:
+        return SignInStatus(None)
+    if int(count.group(1)) == 0:
+        return SignInStatus(True, {"method": "free"})
+    types = {match.group("type") for line in text.splitlines() if (match := _ROW.match(line.strip()))}
+    return SignInStatus(True, {"method": "subscription"} if "oauth" in types else {})
+
+
+def parse_models(out: ProbeOutput) -> tuple[tuple[EngineModel, ...], str | None]:
+    """``opencode models``: one ``provider/model`` id per line, in its order."""
+    options: list[EngineModel] = []
+    seen: set[str] = set()
+    for line in _ANSI.sub("", out.stdout or "").splitlines():
+        model = line.strip()
+        if model in seen or not _MODEL_LINE.fullmatch(model):
+            continue
+        seen.add(model)
+        options.append(EngineModel(model, model))
+        if len(options) >= MAX_MODELS:
+            break
+    return tuple(options), None
+
+
+SPEC = EngineSpec(
+    kind="opencode",
+    title=TITLE,
+    protocol="acp",
+    cli_names=("opencode",),
+    known_folders={
+        "posix": ("~/.opencode/bin", "~/.local/bin"),
+        "win32": ("%APPDATA%/npm",),
+    },
+    # `opencode --version` prints "1.19.0".
+    version_pattern=re.compile(
+        r"^\s*(?:opencode\s+)?v?(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)\s*$", re.M
+    ),
+    # The release whose confinement was checked against the real program.
+    min_version="1.19.0",
+    install=Install(
+        steps={"posix": npm("opencode-ai"), "win32": npm("opencode-ai")},
+        docs_url="https://opencode.ai/docs/",
+        update_args=("upgrade",),
+    ),
+    sign_in=SignIn(kind="terminal", terminal_args=("auth", "login"), account_label=TITLE),
+    status=StatusCheck(args=("auth", "list"), parse=parse_providers),
+    project_markers=("AGENTS.md", "opencode.json", "opencode.jsonc", ".opencode"),
+    user_config_dirs=(".opencode",),
+    env_switches={
+        "*": {
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+            "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
+        },
+        "turn": {
+            "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+            "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+        },
+    },
+    launch=AcpLaunch(
+        args=("acp",),
+        turn_env=turn_env,
+        model_option="model",
+        own_calls_end_first=True,
+        refusal=refusal_tools,
+        error_sentence=error_sentence,
+    ),
+    bridge_mount="acp_stdio",
+    confinement=Confinement(
+        lever=(
+            "OPENCODE_PERMISSION denies every permission by name and by *, and allows only "
+            "<bridge>_*; project configuration off; no file system or terminal on offer"
+        ),
+        confinable=True,
+        loads_personal_instructions=True,
+        tool_prefix="{server}_",
+    ),
+    models=ModelList(live_args=("models",), parse=parse_models),
+    memory_cap_mb=MEMORY_CAP_MB,
+)

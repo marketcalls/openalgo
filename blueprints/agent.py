@@ -2403,9 +2403,10 @@ def _account_label(account: Mapping[str, Any] | None) -> str | None:
 
 
 def _sign_in_method(row: Mapping[str, Any]) -> str | None:
-    """``subscription`` or ``api_key`` as the CLI reported it, only while it is signed in."""
+    """``subscription``, ``api_key`` or ``free`` as the CLI reported it, only while it is
+    signed in."""
     method = (row.get("account") or {}).get("method")
-    if row.get("signed_in") is True and method in ("subscription", "api_key"):
+    if row.get("signed_in") is True and method in ("subscription", "api_key", "free"):
         return method
     return None
 

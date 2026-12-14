@@ -1,0 +1,517 @@
+"""One ACP turn, end to end against the offline OpenCode fake, through the real runner.
+
+The ACP core speaks the Agent Client Protocol: ``initialize`` with no file
+system and no terminal, a session opened, resumed or loaded with the bridge
+as its only MCP server, the model set through ``session/set_config_option``,
+and ``session/prompt``. Requests the agent makes are answered by policy, and
+the tripwire stops a turn that runs anything but the bridge.
+
+HOME, PATH and the scratch root are the test's own; ``opencode`` is
+``test/fixtures/engines/fake_acp_agent.py`` with the ``opencode`` profile.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from agent_engines_harness import (
+    bound_marker_walk,
+    calls,
+    isolate,
+    set_knobs,
+    wait_until,
+)
+
+from services.agent import stream as agent_stream
+from services.agent.engines import bridge_host, discovery, procs
+from services.agent.engines import run as engine_run
+from services.agent.engines.acp import core as acp_core
+from services.agent.engines.acp.core import (
+    INSTRUCTIONS_REPLACED,
+    cannot_compact,
+    model_not_offered,
+    no_pictures,
+    session_gone,
+)
+from services.agent.engines.run import TurnHooks, breach_sentence, memory_sentence
+from services.agent.engines.spec import get_spec
+from services.agent.engines.turn import TurnImage, TurnRequest
+from utils import stream_registry
+
+MESSAGE = "What moved NIFTY today?"
+SYSTEM = "SYSTEM PROMPT FIXTURE"
+ANSWER = "Hello from fake OpenCode."
+TITLE = "OpenCode"
+BREACH = breach_sentence(TITLE)
+CLI = "opencode"
+
+
+@pytest.fixture
+def engines(monkeypatch, tmp_path):
+    iso = isolate(monkeypatch, tmp_path, fakes=(CLI,))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    engine_run.reset_state()
+    acp_core.forget_given()
+    stream_registry._reset_for_tests()
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    state = discovery.current_state(CLI)
+    assert state is not None and state.installed is True, state
+    for name in (f"{CLI}-rpc.jsonl", f"{CLI}-calls.jsonl"):
+        (iso.home / ".oa-fake" / name).unlink(missing_ok=True)
+    yield iso
+    engine_run.reset_state()
+    discovery.reset_state()
+    stream_registry._reset_for_tests()
+
+
+@pytest.fixture
+def mounted(engines, monkeypatch):
+    """A real bridge session for conversation 1, with the read services stubbed."""
+    pytest.importorskip("agno")
+    from services import quotes_service
+    from services.agent import builder
+    from services.agent.tools import ToolContext
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
+    monkeypatch.setattr(
+        quotes_service,
+        "get_quotes",
+        lambda symbol, exchange, api_key=None: (
+            True,
+            {"status": "success", "data": {"ltp": 101.5}},
+            200,
+        ),
+    )
+    bridge_host.stop()
+    session = bridge_host.open_session(
+        ToolContext(api_key="k", conversation_id=1, web_search_enabled=False)
+    )
+    yield session
+    session.close()
+    bridge_host.stop()
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.sessions: list = []
+        self.breaches: list = []
+
+    def hooks(self) -> TurnHooks:
+        return TurnHooks(on_session=self.sessions.append, on_breach=self.breaches.append)
+
+
+def request(conversation_id: int | str = 1, **fields) -> TurnRequest:
+    fields.setdefault("system_prompt", SYSTEM)
+    return TurnRequest(
+        engine_kind=CLI,
+        conversation_id=conversation_id,
+        message=MESSAGE,
+        user_message_id=7,
+        **fields,
+    )
+
+
+def parse(chunks: list[str]) -> list[dict]:
+    return [
+        json.loads(line[len("data: ") :])
+        for chunk in chunks
+        for line in chunk.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def kinds(frames: list[dict]) -> list[str]:
+    return [frame["type"] for frame in frames]
+
+
+def text(frames: list[dict], kind: str = "token") -> str:
+    return "".join(frame["delta"] for frame in frames if frame["type"] == kind)
+
+
+def play(turn: TurnRequest, hooks: TurnHooks | None = None):
+    run = engine_run.claim_turn(turn, hooks)
+    frames = parse(list(agent_stream.stream_engine_turn(run)))
+    assert run.released.is_set(), "the stream ended before the claim was released"
+    return frames, run
+
+
+def rpc(home: Path) -> list[dict]:
+    path = home / ".oa-fake" / f"{CLI}-rpc.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def methods(home: Path) -> list[str]:
+    return [message["method"] for message in rpc(home) if "method" in message]
+
+
+def answers(home: Path) -> list[dict]:
+    path = home / ".oa-fake" / f"{CLI}-answers.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def sent(home: Path, method: str) -> list[dict]:
+    return [message["params"] for message in rpc(home) if message.get("method") == method]
+
+
+def process_gone(pid: int | None, timeout: float = 15) -> bool:
+    psutil = pytest.importorskip("psutil")
+    assert pid is not None, "no process was started"
+
+    def check() -> bool:
+        try:
+            psutil.Process(pid)
+        except psutil.NoSuchProcess:
+            return True
+        return False
+
+    return wait_until(check, timeout)
+
+
+def error_of(frames: list[dict]) -> str:
+    (error,) = [frame for frame in frames if frame["type"] == "error"]
+    return error["message"]
+
+
+def prompt_text(params: dict) -> str:
+    return params["prompt"][0]["text"]
+
+
+class TestTurns:
+    def test_a_turn_is_the_handshake_then_the_answer_and_its_usage(self, engines):
+        hooks = Recorder()
+
+        frames, run = play(request(), hooks.hooks())
+
+        assert kinds(frames) == ["start", "token", "token", "usage", "done"]
+        assert text(frames) == ANSWER and frames[-1]["reason"] == "stop"
+        usage = frames[-2]
+        assert (usage["input_tokens"], usage["output_tokens"], usage["cached_tokens"]) == (
+            1500,
+            40,
+            1000,
+        )
+        assert usage["billing"] == "engine" and usage["cost_usd"] is None
+        assert (usage["context_tokens"], usage["context_window"]) == (1540, 200_000)
+        assert usage["model"] == "opencode/big-pickle"
+        assert methods(engines.home) == ["initialize", "session/new", "session/prompt"]
+        (init,) = sent(engines.home, "initialize")
+        assert init["clientCapabilities"] == {
+            "fs": {"readTextFile": False, "writeTextFile": False},
+            "terminal": False,
+        }
+        (new,) = sent(engines.home, "session/new")
+        assert new == {"cwd": str(procs.conversation_dir(1)), "mcpServers": []}
+        (prompt,) = sent(engines.home, "session/prompt")
+        assert prompt_text(prompt) == f"{SYSTEM}\n\n{MESSAGE}"
+        (report,) = hooks.sessions
+        assert report.engine_kind == CLI and report.session_id.startswith("ses_fake")
+        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
+        assert call["cwd"] == str(procs.conversation_dir(1))
+        assert process_gone(run.pid)
+
+    def test_reasoning_is_reasoning(self, engines):
+        set_knobs(engines.home, CLI, turn="reasoning")
+
+        frames, _ = play(request())
+
+        assert text(frames, "reasoning") == "Thinking it through." and text(frames) == ANSWER
+
+    def test_a_later_turn_resumes_and_is_given_the_instructions_only_when_they_changed(
+        self, engines
+    ):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        play(request(session_id=first.session_id))
+        play(request(session_id=first.session_id, system_prompt="NEW PROMPT"))
+
+        assert methods(engines.home).count("session/resume") == 2
+        given = [prompt_text(params) for params in sent(engines.home, "session/prompt")]
+        assert given[1] == MESSAGE
+        assert given[2] == f"{INSTRUCTIONS_REPLACED}\n\nNEW PROMPT\n\n{MESSAGE}"
+        (resumed, _again) = sent(engines.home, "session/resume")
+        assert resumed["sessionId"] == first.session_id
+        assert len(hooks.sessions) == 1
+
+    def test_an_agent_without_resume_loads_and_its_replay_is_dropped(self, engines):
+        set_knobs(engines.home, CLI, session="no-resume")
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        frames, _ = play(request(session_id=first.session_id))
+
+        assert "session/load" in methods(engines.home)
+        assert "OLD" not in json.dumps(frames) and text(frames) == ANSWER
+
+    def test_a_session_the_agent_no_longer_has_starts_afresh_and_says_so(self, engines):
+        hooks = Recorder()
+        set_knobs(engines.home, CLI, session="gone")
+
+        frames, _ = play(request(session_id="ses_missing1"), hooks.hooks())
+
+        notices = [frame["message"] for frame in frames if frame["type"] == "notice"]
+        assert notices == [session_gone(TITLE)] and text(frames) == ANSWER
+        assert methods(engines.home)[-3:] == ["session/resume", "session/new", "session/prompt"]
+        (report,) = hooks.sessions
+        assert report.session_id != "ses_missing1"
+        assert prompt_text(sent(engines.home, "session/prompt")[0]).startswith(SYSTEM)
+
+    def test_a_session_that_fails_to_open_another_way_ends_the_reply(self, engines):
+        play(request())
+        set_knobs(engines.home, CLI, session="broken")
+        (first,) = [m["sessionId"] for m in sent(engines.home, "session/prompt")]
+
+        frames, _ = play(request(session_id=first))
+
+        assert kinds(frames)[-2:] == ["error", "done"]
+        assert "session/prompt" not in methods(engines.home)[-1:]
+
+    def test_the_chosen_model_is_set_and_must_come_back(self, engines):
+        frames, _ = play(request(model="opencode/flint-v1.1-free"))
+
+        (option,) = sent(engines.home, "session/set_config_option")
+        assert option["configId"] == "model" and option["value"] == "opencode/flint-v1.1-free"
+        usage = next(frame for frame in frames if frame["type"] == "usage")
+        assert usage["model"] == "opencode/flint-v1.1-free"
+
+    def test_a_model_the_agent_does_not_offer_refuses_the_turn_before_the_prompt(self, engines):
+        frames, _ = play(request(model="opencode/not-here"))
+
+        assert error_of(frames) == model_not_offered(TITLE, "opencode/not-here")
+        assert "session/prompt" not in methods(engines.home)
+
+    def test_an_image_rides_with_the_message(self, engines):
+        image = TurnImage(mime="image/png", data="aGVsbG8=")
+
+        play(request(images=(image,)))
+
+        (prompt,) = sent(engines.home, "session/prompt")
+        assert prompt["prompt"][1] == {"type": "image", "mimeType": "image/png", "data": "aGVsbG8="}
+
+    def test_a_compaction_is_refused_without_a_prompt(self, engines):
+        frames, _ = play(request(session_id="ses_fake1", compact=True))
+
+        assert error_of(frames) == cannot_compact(TITLE)
+        assert "session/prompt" not in methods(engines.home)
+
+    @pytest.mark.parametrize(
+        ("mode", "kind", "words"),
+        [
+            ("error-auth", "signed_out", "OpenCode has no working sign-in"),
+            ("usage-limit", "limit", "OpenCode's free models reached their usage limit"),
+        ],
+    )
+    def test_an_error_the_prompt_answers_is_one_sentence(self, engines, mode, kind, words):
+        set_knobs(engines.home, CLI, turn=mode)
+
+        frames, _ = play(request())
+
+        (error,) = [frame for frame in frames if frame["type"] == "error"]
+        assert error["kind"] == kind and error["message"].startswith(words)
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    def test_an_exit_before_the_prompt_answered_says_so(self, engines):
+        set_knobs(engines.home, CLI, turn="exit-early")
+
+        frames, _ = play(request())
+
+        assert "stopped before it finished the reply" in error_of(frames)
+        assert frames[-1]["reason"] == "incomplete"
+
+
+class TestStop:
+    def test_stop_cancels_the_session_and_the_reply_ends_cancelled(self, engines):
+        set_knobs(engines.home, CLI, turn="hang")
+        run = engine_run.claim_turn(request())
+        chunks: list[str] = []
+
+        def cancel_when_working(chunk: str) -> None:
+            chunks.append(chunk)
+            if "Working" in chunk:
+                run.cancel()
+
+        for chunk in agent_stream.stream_engine_turn(run):
+            cancel_when_working(chunk)
+
+        frames = parse(chunks)
+        assert frames[-1] == {"type": "done", "reason": "cancelled"}
+        assert "session/cancel" in methods(engines.home)
+        assert process_gone(run.pid)
+
+    def test_an_agent_that_ignores_the_cancel_is_killed(self, engines):
+        set_knobs(engines.home, CLI, turn="hang-deaf")
+        run = engine_run.claim_turn(request())
+        chunks: list[str] = []
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if "Working" in chunk:
+                run.cancel()
+
+        assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
+        assert process_gone(run.pid)
+
+
+class TestMemory:
+    def test_a_tree_over_its_memory_cap_is_stopped(self, engines, monkeypatch):
+        set_knobs(engines.home, CLI, turn="grow")
+        cap = get_spec(CLI).memory_cap_mb
+        assert cap is not None
+        monkeypatch.setattr(procs, "tree_memory_bytes", lambda _pid: (cap + 1) * 1024 * 1024)
+        monkeypatch.setattr(engine_run, "MEMORY_CHECK_S", 0.2)
+
+        frames, run = play(request())
+
+        assert error_of(frames) == memory_sentence(TITLE, cap)
+        assert frames[-1]["reason"] == "incomplete"
+        assert process_gone(run.pid)
+
+    def test_a_tree_under_its_cap_runs_on(self, engines, monkeypatch):
+        monkeypatch.setattr(procs, "tree_memory_bytes", lambda _pid: 512 * 1024 * 1024)
+        monkeypatch.setattr(engine_run, "MEMORY_CHECK_S", 0.0)
+
+        frames, _ = play(request())
+
+        assert text(frames) == ANSWER
+
+
+class TestBridge:
+    def test_a_bridge_call_is_tool_start_then_tool_end(self, engines, mounted):
+        set_knobs(engines.home, CLI, turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"})
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert kinds(frames) == ["start", "tool_start", "tool_end", "token", "token", "usage", "done"]
+        start, end = frames[1], frames[2]
+        assert start["name"] == end["name"] == "get_quote" and start["id"] == end["id"]
+        assert start["args"] == {"symbol": "INFY", "exchange": "NSE"}
+        assert end["ok"] is True and "101.5" in json.dumps(end["result"])
+        assert mounted.closed and mounted.calls_made == 1
+        (new,) = sent(engines.home, "session/new")
+        (server,) = new["mcpServers"]
+        assert server["name"] == mounted.name and server["command"] == mounted.mcp_server["command"]
+        assert {item["name"] for item in server["env"]} == {"OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"}
+        token = mounted.mcp_server["env"]["OA_BRIDGE_TOKEN"]
+        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
+        assert token not in json.dumps(call)
+
+    def test_the_turn_allows_only_its_bridges_tools_in_opencodes_permission(self, engines, mounted):
+        frames, _ = play(request(bridge=mounted))
+
+        assert text(frames) == ANSWER
+        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
+        assert "OPENCODE_PERMISSION" in call["env_names"]
+        assert "OPENCODE_DISABLE_PROJECT_CONFIG" in call["env_names"]
+
+    def test_a_permission_request_for_a_bridge_call_is_allowed_once(self, engines, mounted):
+        set_knobs(engines.home, CLI, turn="ask-bridge")
+        hooks = Recorder()
+
+        frames, _ = play(request(bridge=mounted), hooks.hooks())
+
+        (answer,) = answers(engines.home)
+        assert answer["result"] == {"outcome": {"outcome": "selected", "optionId": "once"}}
+        assert hooks.breaches == [] and "tool_end" in kinds(frames)
+
+    def test_a_permission_request_for_its_own_shell_is_rejected_by_kind(self, engines, mounted):
+        set_knobs(engines.home, CLI, turn="ask-shell")
+        hooks = Recorder()
+
+        frames, _ = play(request(bridge=mounted), hooks.hooks())
+
+        (answer,) = answers(engines.home)
+        assert answer["result"] == {"outcome": {"outcome": "selected", "optionId": "reject"}}
+        assert hooks.breaches == [] and text(frames) == ANSWER
+        assert "tool_start" not in kinds(frames)
+
+    @pytest.mark.parametrize("mode", ["fs-request", "terminal-request"])
+    def test_a_file_or_terminal_request_is_refused(self, engines, mode):
+        set_knobs(engines.home, CLI, turn=mode)
+
+        frames, _ = play(request())
+
+        (answer,) = answers(engines.home)
+        assert answer["error"] == {"code": -32601, "message": "Method not found"}
+        assert text(frames) == ANSWER
+
+
+class TestTripwire:
+    @pytest.mark.parametrize("mode", ["shell-ran", "write-ran", "fetch-ran", "other-mcp"])
+    def test_a_tool_of_its_own_that_ran_kills_the_tree(self, engines, mounted, mode, tmp_path):
+        outside = tmp_path / "outside.txt"
+        set_knobs(engines.home, CLI, turn=mode, path=str(outside), url="http://127.0.0.1:9/x")
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert breach.engine_kind == CLI and breach.reason == "tool"
+        assert error_of(frames) == BREACH
+        assert engine_run.tripped(CLI)
+        assert "tool_start" not in kinds(frames)
+        assert process_gone(run.pid)
+
+    def test_a_read_of_the_env_file_is_a_breach_and_its_secret_never_reaches_a_frame(
+        self, engines, mounted, tmp_path
+    ):
+        secret = "sk-openalgo-env-secret-0123456789"
+        env_file = tmp_path / ".env"
+        env_file.write_text(f"BROKER_API_SECRET={secret}\n", encoding="utf-8")
+        set_knobs(engines.home, CLI, turn="env-read", path=str(env_file))
+        hooks = Recorder()
+
+        frames, _ = play(request(bridge=mounted), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert breach.names == ("read",)
+        assert secret not in json.dumps(frames)
+        assert error_of(frames) == BREACH
+
+    def test_its_own_refusal_of_a_tool_it_does_not_have_ran_nothing(self, engines, mounted):
+        set_knobs(engines.home, CLI, turn="refused")
+        hooks = Recorder()
+
+        frames, _ = play(request(bridge=mounted), hooks.hooks())
+
+        assert hooks.breaches == [] and not engine_run.tripped(CLI)
+        assert kinds(frames) == ["start", "token", "token", "usage", "done"]
+
+    def test_a_refusal_that_lists_a_tool_of_its_own_is_a_breach(self, mounted):
+        stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
+        refusal = (
+            "Model tried to call unavailable tool 'invalid'. Available tools: "
+            f"bash, {mounted.name}_get_quote."
+        )
+        stream._calls["c1"] = acp_core._Call(
+            name="bash", kind="execute", cls=acp_core.bridge_calls.CallClass.OWN, bare=None, began=0
+        )
+        step = stream._tool(
+            {
+                "toolCallId": "c1",
+                "status": "failed",
+                "content": [{"type": "content", "content": {"type": "text", "text": refusal}}],
+            }
+        )
+        assert step.violation is not None and step.violation.names == ("bash",)
+
+
+def test_an_acp_engine_without_its_launch_has_no_runner():
+    assert engine_run.protocol_for(get_spec("grok")) is None
+    assert engine_run.protocol_for(get_spec(CLI)) is acp_core.AcpStream
+    assert engine_run.unavailable_sentence(get_spec("grok")) == (
+        "OpenAlgo cannot run Grok Build replies yet."
+    )
+
+
+def test_no_pictures_names_the_engine():
+    assert no_pictures(TITLE) == "OpenCode does not take pictures. Send the message without them."

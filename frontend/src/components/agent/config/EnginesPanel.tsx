@@ -22,6 +22,9 @@ import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
 
 function signedInText(engine: EngineSnapshot): string {
+  if (engine.signed_in === true && engine.sign_in_method === 'free') {
+    return `No sign-in stored: ${engine.title}'s free models only`
+  }
   if (engine.signed_in === true) {
     const how = engine.sign_in_method === 'api_key' ? 'Yes, with an API key' : 'Yes'
     return engine.account ? `${how}, as ${engine.account}` : how

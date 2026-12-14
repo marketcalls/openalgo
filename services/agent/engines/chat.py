@@ -39,7 +39,7 @@ from services.agent.attachments import Attachment, with_text_files
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
-from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
+from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec, tool_prefix_of
 from services.agent.engines.turn import TurnDocument, TurnImage, TurnRequest
 from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
 from services.agent.safety import audit
@@ -61,7 +61,7 @@ ERROR_KIND_BUSY = "busy"
 CLAIM_WAIT_S = 10.0
 
 #: The engines that may be switched on for chats in this release.
-CHAT_ENGINES = frozenset({"claude_code", "codex"})
+CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode"})
 #: The engines that read a PDF sent with the message. Codex's input takes text
 #: and images only.
 PDF_ENGINES = frozenset({"claude_code"})
@@ -794,7 +794,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         EngineRefusal: 500 when the bridge could not be opened.
     """
     ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
-    missing = spec.confinement.missing_tools
+    prefix = tool_prefix_of(spec)
     own_web = bool(spec.confinement.web_tools)
     web = own_web and bool(context.web_search_enabled)
     if own_web:
@@ -805,7 +805,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             ask_trader=ask_trader,
             defer_tools=bool(spec.confinement.lookup_tools),
             engine_defers=spec.confinement.defers_mcp_tools,
-            tool_prefix=missing.prefix if missing is not None else "",
+            tool_prefix=prefix,
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
@@ -830,7 +830,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         toolkits=context.toolkits,
         switches=told,
         surface=context.surface,
-        tool_prefix=missing.prefix.format(server=bridge.name) if missing is not None else "",
+        tool_prefix=prefix.format(server=bridge.name),
     )
 
 

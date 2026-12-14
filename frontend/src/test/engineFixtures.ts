@@ -59,6 +59,25 @@ export function claudeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineS
   })
 }
 
+export function opencodeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'opencode',
+    title: 'OpenCode',
+    path: 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd',
+    candidates: ['C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd'],
+    version: '1.19.0',
+    sign_in_method: 'free',
+    loads_personal_instructions: true,
+    install_command: 'npm install -g opencode-ai',
+    sign_in_kind: 'terminal',
+    sign_in_command: '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login',
+    can_sign_out: false,
+    link_hosts: [],
+    docs_url: 'https://opencode.ai/docs/',
+    ...overrides,
+  })
+}
+
 export function grokSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
   return codexSnapshot({
     kind: 'grok',

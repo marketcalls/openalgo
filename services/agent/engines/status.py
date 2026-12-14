@@ -36,7 +36,8 @@ class SignInStatus:
     """What the CLI said about its sign-in.
 
     ``account`` holds only ``email``, ``organization`` and ``method``
-    (``subscription`` or ``api_key``) when the CLI reported them. ``reported``
+    (``subscription``, ``api_key``, or ``free`` for a CLI that runs free models
+    with no sign-in stored) when the CLI reported them. ``reported``
     is False for a CLI that has no way to report. ``detail`` is a trader
     sentence for an unknown answer.
     """

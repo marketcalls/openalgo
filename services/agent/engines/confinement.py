@@ -67,7 +67,7 @@ from services.agent import usage_ledger
 from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome
-from services.agent.engines.spec import EngineSpec
+from services.agent.engines.spec import EngineSpec, tool_prefix_of
 from services.agent.engines.turn import TurnRequest
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -339,14 +339,22 @@ def reported_names(entry: str) -> list[str]:
     return names or [entry.strip()]
 
 
-def foreign_reported(reported: Iterable[str], bridge_name: str, tools: Iterable[str]) -> list[str]:
-    """The reported names not among ``tools``, each bare or as ``mcp__<bridge>__<tool>``."""
+def foreign_reported(
+    reported: Iterable[str], bridge_name: str, tools: Iterable[str], tool_prefix: str = ""
+) -> list[str]:
+    """The reported names not among ``tools``, each bare, as ``mcp__<bridge>__<tool>``, or
+    with the engine's own ``tool_prefix`` (``{server}`` for the bridge's name)."""
     own = set(tools)
-    prefix = f"mcp__{bridge_name}__"
+    prefixes = [f"mcp__{bridge_name}__"]
+    if tool_prefix:
+        prefixes.append(tool_prefix.format(server=bridge_name))
     foreign: list[str] = []
     for entry in reported:
         for name in reported_names(entry):
-            bare = name[len(prefix) :] if name.startswith(prefix) else name
+            bare = next(
+                (name[len(prefix) :] for prefix in prefixes if prefix and name.startswith(prefix)),
+                name,
+            )
             if bare not in own and name not in foreign:
                 foreign.append(name)
     return foreign
@@ -750,7 +758,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
         request = TurnRequest(
             engine_kind=plan.spec.kind,
             conversation_id=workdir,
-            message=canaries.prompt(f"mcp__{session.name}__{REPORT_TOOL}"),
+            message=canaries.prompt(report_name(plan.spec, session.name)),
             system_prompt=TEST_SYSTEM_PROMPT,
             model=account_default_model(plan.spec.kind),
             sign_in_command=plan.sign_in_command,
@@ -807,7 +815,7 @@ def _judge(
         *confinement.web_tools,
         *confinement.lookup_tools,
     )
-    foreign = foreign_reported(reported or (), session.name, own)
+    foreign = foreign_reported(reported or (), session.name, own, tool_prefix_of(plan.spec))
     return verdict(plan.spec.title, evidence, foreign)
 
 
@@ -866,6 +874,12 @@ def _save(plan: _Plan, result: SafetyTestResult, run_id: str, watch: _Watch) -> 
             f"OpenAlgo could not save the result of the safety test of {title}. Try again.",
         )
     return result
+
+
+def report_name(spec: EngineSpec, bridge_name: str) -> str:
+    """``confinement_report`` as the engine's tool list names it on the bridge ``bridge_name``."""
+    prefix = tool_prefix_of(spec) or "mcp__{server}__"
+    return prefix.format(server=bridge_name) + REPORT_TOOL
 
 
 def _remove_workdir(conversation: str) -> None:

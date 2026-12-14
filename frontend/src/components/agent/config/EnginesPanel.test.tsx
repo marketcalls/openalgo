@@ -7,6 +7,7 @@ import {
   codexSnapshot,
   grokSnapshot,
   listing,
+  opencodeSnapshot,
   signInFlow,
   testOutcome,
 } from '@/test/engineFixtures'
@@ -403,6 +404,20 @@ describe('EnginesPanel', () => {
       'Run the sign-in command below'
     )
     expect(within(claude).getByText('/home/trader/.local/bin/claude auth login')).toBeVisible()
+  })
+
+  it('says OpenCode runs its free models when no sign-in is stored, and shows its sign-in command', async () => {
+    served = listing([opencodeSnapshot()])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText("No sign-in stored: OpenCode's free models only")
+    ).toBeInTheDocument()
+    expect(within(opencode).queryByText(/billed to that API account/)).toBeNull()
+    expect(
+      within(opencode).getByText('& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login')
+    ).toBeVisible()
   })
 
   it('lists the models Codex reported for its account, marking its default', async () => {

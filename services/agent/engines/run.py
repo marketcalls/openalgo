@@ -51,6 +51,8 @@ from typing import Any
 
 from services.agent import run_queue
 from services.agent.engines import discovery, egress, procs
+from services.agent.engines.acp.core import AcpStream
+from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.codex_stream import CodexStream
 from services.agent.engines.lines import LineReader, OutputOverflow
@@ -112,6 +114,15 @@ TURN_TOO_LONG = "This reply ran past 15 minutes and was stopped."
 PAGE_STALLED = (
     "The page stopped reading this reply, so OpenAlgo stopped it. Send your message again."
 )
+#: Seconds between two reads of a turn's memory, for a spec with ``memory_cap_mb``.
+MEMORY_CHECK_S = 2.0
+
+
+def memory_sentence(title: str, cap_mb: int) -> str:
+    return (
+        f"{title} used more than {cap_mb / 1024:g} GB of memory, so OpenAlgo stopped this reply "
+        "to keep the machine responsive. Try again, or choose another model."
+    )
 
 
 def breach_sentence(title: str) -> str:
@@ -212,7 +223,16 @@ ProtocolFactory = Callable[[EngineSpec, TurnRequest], TurnProtocol]
 PROTOCOLS: Mapping[str, ProtocolFactory] = {
     "claude_stream": ClaudeStream,
     "codex_app_server": CodexStream,
+    "acp": AcpStream,
 }
+
+
+def protocol_for(spec: EngineSpec) -> ProtocolFactory | None:
+    """The runner for ``spec``, or None. An ACP engine runs only once its spec has an
+    :class:`~services.agent.engines.acp.launch.AcpLaunch`: its confinement is built."""
+    if spec.protocol == "acp" and not isinstance(spec.launch, AcpLaunch):
+        return None
+    return PROTOCOLS.get(spec.protocol)
 
 _lock = real_threading.Lock()
 _runs: dict[str, EngineRun] = {}
@@ -305,7 +325,7 @@ def unavailable_sentence(spec: EngineSpec) -> str | None:
     Not checked yet, not available, not installed, outdated, or no runner.
     Sign-in is not part of it: the turn itself reports a signed-out CLI.
     """
-    if spec.protocol not in PROTOCOLS:
+    if protocol_for(spec) is None:
         return f"OpenAlgo cannot run {spec.title} replies yet."
     try:
         _program(spec)
@@ -345,7 +365,7 @@ def claim_turn(
             trader's :data:`MAX_ENGINE_PROCESSES`, or the background's.
     """
     spec = get_spec(request.engine_kind)
-    factory = PROTOCOLS.get(spec.protocol)
+    factory = protocol_for(spec)
     if factory is None:
         raise EngineUnavailable(f"OpenAlgo cannot run {spec.title} replies yet.")
     program = _program(spec)
@@ -642,6 +662,7 @@ class EngineRun:
         self._end_source = TURN_END
         self._relaunch_asked = False
         self._grace_until: float | None = None
+        self._memory_read_at = 0.0
         self._steers: Any = real_threading.Queue()
         if request.bridge is not None:
             request.bridge.attach(self.run_id, spec.kind)
@@ -984,6 +1005,8 @@ class EngineRun:
             now = time.monotonic()
             if self._interrupted(now) or self._settled(proc, now, lines.eof and errors.eof):
                 return False
+            if self._over_memory(proc, now):
+                return False
             if not busy:
                 real_threading.sleep(READ_POLL_S)
 
@@ -1086,6 +1109,25 @@ class EngineRun:
             for line in lines:
                 self._outbox.put(line)
         return now < self._grace_until
+
+    def _over_memory(self, proc: Any, now: float) -> bool:
+        """Stop the turn once its tree holds more than the spec's ``memory_cap_mb``,
+        read every :data:`MEMORY_CHECK_S`. True when it was stopped."""
+        cap = self.spec.memory_cap_mb
+        if cap is None or self._ended or now - self._memory_read_at < MEMORY_CHECK_S:
+            return False
+        self._memory_read_at = now
+        held = procs.tree_memory_bytes(proc.pid)
+        if held is None or held <= cap * 1024 * 1024:
+            return False
+        logger.warning(
+            f"{self.spec.title} reply {self.run_id} held {held // (1024 * 1024)} MB, over its "
+            f"{cap} MB cap; stopping it"
+        )
+        self._stop_with(
+            Error(message=memory_sentence(self.spec.title, cap), kind=ErrorKind.INTERNAL)
+        )
+        return True
 
     def _stop_with(self, error: Error) -> None:
         self._kill()

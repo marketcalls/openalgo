@@ -41,6 +41,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import psutil
+
 from services.agent.engines.spec import PURPOSES
 from utils import real_threading, runtime
 from utils.logging import get_logger
@@ -753,6 +755,27 @@ def _kill_tree_windows(proc: Any, grace: float) -> bool:
         return True
     defer_reap(proc)
     return False
+
+
+def tree_memory_bytes(pid: int) -> int | None:
+    """The memory ``pid`` and every process below it hold, or None when it cannot be read.
+
+    Committed (private) memory on Windows, where a runaway exhausts the page
+    file before the working set shows it; resident memory elsewhere.
+    """
+    try:
+        top = psutil.Process(pid)
+        members = [top, *top.children(recursive=True)]
+    except psutil.Error:
+        return None
+    total = 0
+    for member in members:
+        try:
+            info = member.memory_info()
+        except psutil.Error:
+            continue
+        total += int(getattr(info, "private", 0) or info.rss)
+    return total
 
 
 def kill_tree(proc: Any, *, grace: float = REAP_GRACE_S) -> bool:
