@@ -26,6 +26,11 @@ fix, live in [docs/releases](releases/).
   in a terminal: Antigravity reads Not signed in until you sign in once in
   Agent settings, even when your own `agy` is signed in, and signing in or
   out there never changes your own. Sign out runs `agy logout` there.
+- **A safety test Google's filter lets through.** Google's safety filter
+  sometimes blocked Antigravity's answer to the safety test, whose check
+  files had random names; they now have plain ones. When the filter still
+  blocks the answer, the test says so: it is not a failure, and pressing
+  Test again runs it again.
 - **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites
   Antigravity's settings in its own folder: every action of Antigravity's own
   must ask first, and its shell, file and web actions are denied. It removes
