@@ -49,6 +49,8 @@ class SessionSetup:
 
 #: ``(initialize result, instructions, bridge name or None) -> setup or None``.
 SessionSetupHook = Callable[[Mapping[str, Any], str, str | None], SessionSetup | None]
+#: ``tool call update -> the tool's name``, as :attr:`AcpLaunch.call_name` reads it.
+CallName = Callable[[Mapping[str, Any]], object]
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,11 @@ class AcpLaunch:
             must hold before the prompt. A session that reports another value
             is switched and must echo it; one that does not report the
             option, or does not offer the value, is refused.
+        call_name: Reads a tool call's name from its update, for an engine
+            whose ``title`` is not the tool's name; None reads the title. The
+            name is classified as the title would be: a bridge call only for
+            a tool this turn's bridge offers, by its exact name, and still a
+            breach if it never reaches the bridge.
     """
 
     args: tuple[str, ...]
@@ -98,3 +105,4 @@ class AcpLaunch:
     prepare: Prepare | None = None
     session_setup: SessionSetupHook | None = None
     session_options: Mapping[str, str] = field(default_factory=dict)
+    call_name: CallName | None = None

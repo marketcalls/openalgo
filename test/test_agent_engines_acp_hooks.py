@@ -172,6 +172,78 @@ def open_turn(stream, session_result: dict | None = None) -> list[dict]:
     return [new, *sent(stream.on_line(line({"jsonrpc": "2.0", "id": new["id"], "result": result})))]
 
 
+PERMISSION_OPTIONS = [
+    {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+    {"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+]
+
+
+def by_name(update):
+    return update.get("name")
+
+
+class TestCallName:
+    """An agent that titles a tool call its own way and names the tool in a field of its own."""
+
+    def answer(self, stream, *, title: str, name: str) -> str:
+        update = {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "call_1",
+            "name": name,
+            "title": title,
+            "kind": "other",
+            "status": "pending",
+        }
+        params = {"sessionId": "ses_1", "update": update}
+        step = stream.on_line(
+            line({"jsonrpc": "2.0", "method": "session/update", "params": params})
+        )
+        assert step.violation is None
+        asked = {"sessionId": "ses_1", "toolCall": update, "options": PERMISSION_OPTIONS}
+        request = {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/request_permission",
+            "params": asked,
+        }
+        (answer,) = sent(stream.on_line(line(request)))
+        return answer["result"]["outcome"]["optionId"]
+
+    def test_a_bridge_tool_named_in_the_agents_own_field_is_allowed(self):
+        stream = turn(spec_with(call_name=by_name), bridge=FakeBridge())
+        open_turn(stream)
+
+        assert self.answer(
+            stream, title="Run oa_1234abcd_get_quote", name="oa_1234abcd_get_quote"
+        ) == ("allow")
+
+    def test_without_the_hook_the_title_names_the_call(self):
+        stream = turn(OPENCODE, bridge=FakeBridge())
+        open_turn(stream)
+
+        assert self.answer(
+            stream, title="Run oa_1234abcd_get_quote", name="oa_1234abcd_get_quote"
+        ) == ("deny")
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "oa_1234abcd_get_orderbook",
+            "oa_1234abcd_",
+            "oa_9999ffff_get_quote",
+            "oa_1234abcd_get_quote_x",
+            "read_file",
+            "",
+        ],
+        ids=["not-offered", "prefix-alone", "other-bridge", "longer", "own", "empty"],
+    )
+    def test_a_name_that_is_not_one_the_bridge_offers_is_refused(self, name):
+        stream = turn(spec_with(call_name=by_name), bridge=FakeBridge())
+        open_turn(stream)
+
+        assert self.answer(stream, title="oa_1234abcd_get_quote", name=name) == "deny"
+
+
 class TestPrepare:
     def test_prepare_gets_the_turn_environment_before_the_turn_variables(
         self, scratch, monkeypatch

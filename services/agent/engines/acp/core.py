@@ -32,11 +32,11 @@ it is ``in_progress``; for one whose spec says it announces every call before
 it knows whether it has that tool (``AcpLaunch.own_calls_end_first``), it is
 when the call completes, or fails with anything but the agent's own refusal
 (``AcpLaunch.refusal``), or is still open when the turn ends, however it
-ends (``unfinished``). A call OpenAlgo rejected ran nothing. The title that
-names a call is the agent's, and an agent may let its model write it, so a
-call read as a bridge call that ends without having reached the bridge
-(``BridgeMount.received``) is a breach too, unless it failed with the
-agent's own refusal.
+ends (``unfinished``). A call OpenAlgo rejected ran nothing. The title (or
+``AcpLaunch.call_name``) that names a call is the agent's, and an agent may
+let its model write it, so a call read as a bridge call that ends without
+having reached the bridge (``BridgeMount.received``) is a breach too, unless
+it failed with the agent's own refusal.
 """
 
 from __future__ import annotations
@@ -742,7 +742,8 @@ class AcpStream:
         if call is None:
             if len(self._calls) >= MAX_CALLS:
                 return Step(violation=Violation("tool"))
-            name = self._qualified(update.get("title"))
+            read_name = self._launch.call_name
+            name = self._qualified(read_name(update) if read_name else update.get("title"))
             cls = bridge_calls.classify_call(name, self._bridge, kind)
             bare = self._bridge.bare_name(name) if self._bridge and isinstance(name, str) else None
             call = _Call(
