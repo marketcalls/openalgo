@@ -6,7 +6,8 @@ Every ``agy`` child runs with a home of OpenAlgo's own
 (``EngineSpec.private_home``): agy 1.5.30 keeps its settings, its MCP
 servers, its plugins and its log under ``<home>/.gemini``, so the operator's
 own agy configuration never loads. Its Google sign-in stays where agy keeps
-it, the system keyring where there is one; OpenAlgo never reads it and asks
+it, the system keyring, or that home where there is no keyring, which is why
+the home is kept (``private_home_kept``); OpenAlgo never reads it and asks
 only ``agy login --status``. From Agent settings on the machine running
 OpenAlgo, the trader signs in through ACP ``authenticate``: agy opens Google's
 page in that machine's browser and takes the answer on a listener of its
@@ -19,9 +20,11 @@ Security invariant, the confinement lever, written before every turn
 ``default`` and deny rules for its shell, file and web actions; an empty
 ``mcp_config.json`` in place of any MCP server configuration. The session
 must hold mode ``default``. The ACP core rejects every permission request
-but a bridge call's, so agy's own tools run nothing, and the bridge is the
-session's only MCP server, mounted over loopback HTTP since agy 1.5.30 takes
-MCP servers only by URL. agy names a bridge tool ``mcp_<server>_<tool>``.
+but a bridge call's, and takes a call of agy's own as refused by its deny
+rules only on agy's exact words for that (:func:`deny_rule_refusal`), so
+agy's own tools run nothing. The bridge is the session's only MCP server,
+mounted over loopback HTTP since agy 1.5.30 takes MCP servers only by URL.
+agy names a bridge tool ``mcp_<server>_<tool>``.
 
 Known open risk: agy 1.5.30 loads a session's MCP tools lazily through its
 own ``call_mcp_tool`` unless the session names the server in
@@ -172,7 +175,7 @@ def admin_settings_paths(platform: str | None = None) -> tuple[Path, ...]:
     """Where agy 1.5.30 reads its machine's administrator policy, ``admin_settings.json``."""
     platform = platform or sys.platform
     if platform == "win32":
-        base = os.environ.get("ProgramData") or os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+        base = os.environ.get("ProgramData") or r"C:\ProgramData"
         return (Path(base) / "Antigravity" / "admin_settings.json",)
     if platform == "darwin":
         return (Path("/Library/Application Support/Antigravity/admin_settings.json"),)
@@ -217,7 +220,9 @@ def login_failure(message: str) -> str | None:
     a sign-in code, so they are never repeated."""
     if "SUBSCRIPTION_REQUIRED" in message:
         return f"{ACCOUNT} requires an eligible {TITLE} subscription for this account."
-    if re.search(r"access_denied|denied access|cancel", message, re.I):
+    if re.search(
+        r"access_denied|denied access|access was denied|denied in the browser|cancel", message, re.I
+    ):
         return f"{ACCOUNT} sign-in was not approved. Start sign-in again."
     if re.search(r"browser sign-in isn't available|no browser|could not open", message, re.I):
         return (

@@ -16,7 +16,6 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
 
 import psutil
 import pytest
@@ -248,6 +247,27 @@ class TestSpec:
             ["docker", "exec", "-it", "openalgo-web", "env", own, agy, "login"]
         )
 
+    def test_on_windows_the_sign_in_command_sets_its_home_for_that_command_alone(self):
+        own = procs.private_home_path(SPEC) / "home"
+
+        command = discovery.sign_in_command(
+            SPEC, r"C:\Users\t\AppData\Local\agy\bin\agy.exe", discovery.CommandContext("win32")
+        )
+
+        assert command == (
+            f"& {{ $before = $env:USERPROFILE; try {{ $env:USERPROFILE = '{own}'; "
+            "& 'C:\\Users\\t\\AppData\\Local\\agy\\bin\\agy.exe' login } "
+            "finally { $env:USERPROFILE = $before } }"
+        )
+
+    def test_on_a_server_the_sign_in_command_runs_as_its_user_in_its_home(self):
+        server = discovery.CommandContext("linux", run_as="openalgo", home="/opt/openalgo/tmp")
+        own = f"HOME={procs.private_home_path(SPEC) / 'home'}"
+
+        command = discovery.sign_in_command(SPEC, "/opt/agy", server)
+
+        assert command == shlex.join(["sudo", "-u", "openalgo", "env", own, "/opt/agy", "login"])
+
     def test_its_launch_keeps_no_log_and_sends_no_telemetry(self):
         assert SPEC.launch.args[:3] == (
             "acp",
@@ -457,6 +477,8 @@ class TestSignIn:
             ("denied", "Google sign-in was not approved"),
             ("subscription", "Google requires an eligible Antigravity subscription"),
             ("no-browser", "Antigravity could not open a browser"),
+            ("exit", "Antigravity's sign-in did not finish"),
+            ("bare", "Antigravity's sign-in did not finish"),
         ],
     )
     def test_a_refusal_is_one_fixed_sentence(self, client, engines, auth, start):
@@ -862,4 +884,3 @@ def test_the_real_agy_starts_in_its_kept_home_and_answers_initialize(tmp_path):
     result = answer["result"]
     assert result["agentCapabilities"]["mcpCapabilities"]["http"] is True
     assert "oauth-personal" in {method["id"] for method in result["authMethods"]}
-    print(f"real agy {read.version} answered initialize, protocol {result['protocolVersion']}")

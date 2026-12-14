@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/device-auth.ts, server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts, shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/device-auth.ts, server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts, shared/device-sign-in.ts, server/drivers/antigravity-acp.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """A vendor CLI's own device sign-in and sign-out, started from Agent settings.
 
 Only for a spec whose ``sign_in.started_by_openalgo`` is True: Codex
@@ -253,7 +253,8 @@ class _Op:
     refreshed: bool = False
     expires_mono: float = 0.0
     authenticating: bool = False
-    answer: Mapping[str, Any] | None = None
+    authenticated: bool | None = None
+    refusal: str = ""
 
     @property
     def kind(self) -> str:
@@ -749,6 +750,12 @@ def _send(proc: Any, line: bytes) -> bool:
     return True
 
 
+def _error_text(message: Mapping[str, Any]) -> str:
+    error = message.get("error")
+    text = error.get("message") if isinstance(error, dict) else None
+    return text if isinstance(text, str) else ""
+
+
 def _take_answer(op: _Op, proc: Any) -> str | None:
     """Read the ACP answers so far: after ``initialize``, send ``authenticate``;
     its answer ends the sign-in. The CLI's other lines are never kept."""
@@ -758,15 +765,15 @@ def _take_answer(op: _Op, proc: Any) -> str | None:
             continue
         if message.get("id") == 1 and not op.authenticating:
             if "result" not in message:
-                op.answer = message.get("error") if isinstance(message.get("error"), dict) else {}
+                op.authenticated, op.refusal = False, _error_text(message)
                 return _stop(proc, "answered")
             op.authenticating = True
             method = op.spec.sign_in.acp_method or ""
             if not _send(proc, _rpc(2, "authenticate", {"methodId": method})):
+                op.authenticated = False
                 return _stop(proc, "answered")
         elif message.get("id") == 2:
-            error = message.get("error")
-            op.answer = {} if "result" in message else error if isinstance(error, dict) else {}
+            op.authenticated, op.refusal = "result" in message, _error_text(message)
             return _stop(proc, "answered")
     return None
 
@@ -879,17 +886,16 @@ def _run_browser_sign_in(op: _Op, cwd: Path, tmp: Path) -> None:
     if proc is None:
         return
     _show_waiting(op)
-    outcome = (
-        _watch(
+    if _send(proc, _initialize()):
+        outcome = _watch(
             op,
             proc,
             deadline=min(op.expires_mono, time.monotonic() + BROWSER_SIGN_IN_S),
             prompt_deadline=None,
             scan=True,
         )
-        if _send(proc, _initialize())
-        else "exited"
-    )
+    else:
+        outcome = _stop(proc, "exited")
     if outcome == "deadline":
         _end(
             op,
@@ -900,9 +906,8 @@ def _run_browser_sign_in(op: _Op, cwd: Path, tmp: Path) -> None:
     if outcome not in ("answered", "exited"):
         _end(op, *_sign_in_outcome(spec, outcome))
         return
-    if op.answer != {}:
-        message = op.answer.get("message") if op.answer else None
-        _end(op, "failed", _login_failure(spec, message if isinstance(message, str) else ""))
+    if op.authenticated is not True:
+        _end(op, "failed", _login_failure(spec, op.refusal))
         return
     after = _ask(op, cwd, tmp)
     if after.signed_in is True:

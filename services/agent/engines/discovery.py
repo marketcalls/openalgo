@@ -1275,9 +1275,7 @@ def _own_home_command(ctx: CommandContext, home: str, path: str, args: Iterable[
     script block and put back in ``finally``, which also runs on Ctrl+C.
     """
     if ctx.platform == "win32":
-        program = " ".join(
-            ["&", _powershell_word(path, quote=True), *(_powershell_word(arg) for arg in args)]
-        )
+        program = _program_command(ctx, path, args)
         own = _powershell_word(home, quote=True)
         return (
             "& { $before = $env:USERPROFILE; try { $env:USERPROFILE = "

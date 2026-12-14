@@ -303,6 +303,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
         "codex",
         "grok",
         "opencode",
+        "antigravity",
     ]
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]

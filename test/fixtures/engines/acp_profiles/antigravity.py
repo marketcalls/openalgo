@@ -12,8 +12,9 @@ ACP ``authenticate`` with ``oauth-personal`` plays agy's browser sign-in: it
 writes Google's link, carrying a code, to its stderr as agy logs the browser
 it opens, then by the ``auth`` knob signs in and answers (``ok``, the
 default), refuses with Google's or agy's words (``denied``, ``subscription``,
-``no-browser``) or never answers (``hang``). It writes each attempt's method
-to ``agy-auth-calls.jsonl``.
+``no-browser``), never answers (``hang``), exits (``exit``) or answers with
+neither a result nor an error (``bare``). It writes each attempt's method to
+``agy-auth-calls.jsonl``.
 
 A call a deny rule in ``settings.json`` refuses fails with agy's words for
 it; the ``denied_words`` knob replaces them.
@@ -230,6 +231,12 @@ class Agy(acp_agent_server.Agent):
         outcome = str(self.settings.get("auth") or "ok")
         if outcome == "hang":
             self.wait_cancel()
+            return
+        if outcome == "exit":
+            sys.stdout.flush()
+            os._exit(3)
+        if outcome == "bare":
+            acp_agent_server.send({"jsonrpc": "2.0", "id": request_id})
             return
         words = {
             "denied": f"OAuth failed: access_denied ({SECRET_CODE})",
