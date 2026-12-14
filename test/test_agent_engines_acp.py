@@ -499,12 +499,15 @@ class TestBridge:
         assert {rule for name, rule in policy.items() if name != bridge_rule} == {"deny"}
         for name in ("*", "bash", "read", "edit", "webfetch", "external_directory", "task"):
             assert policy[name] == "deny", name
+        own = procs.scratch_root_path() / "home-opencode"
         assert given["switches"] == {
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
             "OPENCODE_PURE": "1",
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+            "OPENCODE_DB": str(own / "opencode.db"),
+            "OPENCODE_TEST_MANAGED_CONFIG_DIR": str(own / "managed"),
         }
 
     def test_a_permission_request_for_a_bridge_call_is_allowed_once(self, engines, mounted):

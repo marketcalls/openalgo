@@ -211,14 +211,16 @@ def child_env(
         for name in spec.keep_out_env:
             env.pop(name, None)
         if spec.private_home:
-            env.update(_private_home_env(spec.kind, source))
+            env.update(_private_home_env(spec, source))
     return {key: str(value) for key, value in env.items() if value is not None}
 
 
-def _private_home_env(kind: str, source: Mapping[str, str]) -> dict[str, str]:
+def _private_home_env(spec: EngineSpec, source: Mapping[str, str]) -> dict[str, str]:
     """``EngineSpec.private_home``: ``<root>/home-<kind>/home`` and ``.../config``,
-    and the operator's own XDG data folder."""
-    own = _ensure_private_dir(scratch_root(check_markers=False, source=source) / f"home-{kind}")
+    the operator's own XDG data folder, and the spec's ``private_paths``."""
+    own = _ensure_private_dir(
+        scratch_root(check_markers=False, source=source) / f"home-{spec.kind}"
+    )
     home = _ensure_private_dir(own / "home")
     config = _ensure_private_dir(own / "config")
     data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
@@ -227,6 +229,7 @@ def _private_home_env(kind: str, source: Mapping[str, str]) -> dict[str, str]:
         "USERPROFILE": str(home),
         "XDG_CONFIG_HOME": str(config),
         "XDG_DATA_HOME": data,
+        **{name: str(own / path) for name, path in spec.private_paths.items()},
     }
 
 

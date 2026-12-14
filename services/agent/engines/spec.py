@@ -371,6 +371,11 @@ class EngineSpec:
     (``procs.child_env``). Security invariant: for a CLI whose own
     configuration can loosen its tools beyond what OpenAlgo sets for a turn,
     the operator's configuration never loads.
+
+    ``private_paths`` sets each variable it names to that path under the
+    engine's own folder, ``<root>/home-<kind>``, made absolute: for what such a
+    CLI would otherwise take from the operator's data folder or from the
+    machine. Only a ``private_home`` spec has them.
     """
 
     kind: str
@@ -396,6 +401,7 @@ class EngineSpec:
     mcp_call_timeout: float | None = None
     memory_cap_mb: int | None = None
     private_home: bool = False
+    private_paths: Mapping[str, str] = field(default_factory=dict)
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -409,6 +415,8 @@ class EngineSpec:
             raise ValueError(f"{self.kind}'s version pattern needs a 'version' group")
         if self.home_env and self.home_env in self.keep_out_env:
             raise ValueError(f"{self.kind} passes {self.home_env} through and also keeps it out")
+        if self.private_paths and not self.private_home:
+            raise ValueError(f"{self.kind} has private paths but no private home")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""
