@@ -43,6 +43,7 @@ from services.agent.commands.levels import CLAUDE_CODE, CODEX
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
+from services.agent.engines.codex_stream import MAX_MODEL_CHARS, bounded_text
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec, tool_prefix_of
 from services.agent.engines.turn import TurnDocument, TurnImage, TurnRequest
 from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
@@ -349,14 +350,24 @@ UNPICKED = _Unpicked()
 #: The model the trader last chose for each engine's safety Test; None is the
 #: engine's own default.
 _test_models: dict[str, str | None] = {}
-#: Why the last Test on each engine's own default model did not answer.
-_default_refused: dict[str, str] = {}
+
+
+@dataclass(frozen=True)
+class _DefaultRefused:
+    """Why the last Test on an engine's own default did not answer, and the
+    model that default resolved to (None when the program picked it)."""
+
+    sentence: str
+    model: str | None
+
+
+_default_refused: dict[str, _DefaultRefused] = {}
 _test_choice_lock = real_threading.Lock()
 
 
 def first_added_model(kind: str) -> str | None:
-    """The model of the earliest model row added for ``kind`` that names one."""
-    for name in agent_db.model_names(ENGINE_PROVIDER_KIND):
+    """The model of the earliest switched-on model row added for ``kind`` that names one."""
+    for name in agent_db.enabled_model_names(ENGINE_PROVIDER_KIND):
         target = parse_model_name(name)
         if target is not None and target.engine_kind == kind and target.model is not None:
             return target.model
@@ -383,9 +394,14 @@ def safety_test_note(kind: str, test_model: str | None) -> str | None:
         refused = _default_refused.get(kind)
     if refused is None:
         return None
+    title = get_spec(kind).title
+    ran_on = f"{title}'s own default model"
+    if refused.model is not None:
+        label = _model_options(kind).get(refused.model, refused.model)
+        ran_on = f'{ran_on}, "{bounded_text(label, MAX_MODEL_CHARS)}",'
     return (
-        f"The last safety test ran on {get_spec(kind).title}'s own default model, which did "
-        f"not answer. {refused} Choose a model from another sign-in below, then test again."
+        f"The last safety test ran on {ran_on} which did not answer. {refused.sentence} "
+        "Choose a model from another sign-in below, then test again."
     )
 
 
@@ -423,14 +439,10 @@ def run_engine_test(
     refusal = test_refusal(spec)
     if refusal is not None:
         raise EngineRefusal(refusal)
-    if not isinstance(model, _Unpicked):
-        if model is not None and model not in _model_options(kind):
-            raise EngineRefusal(
-                f"Choose one of the models {spec.title} lists, or its default model."
-            )
-        with _test_choice_lock:
-            _test_models[kind] = model
-    chosen = safety_test_model(kind)
+    picked = not isinstance(model, _Unpicked)
+    if picked and model is not None and model not in _model_options(kind):
+        raise EngineRefusal(f"Choose one of the models {spec.title} lists, or its default model.")
+    chosen = model if not isinstance(model, _Unpicked) else safety_test_model(kind)
     switch = agent_engines_db.engine_switch(kind)
     try:
         result = confinement.run_test(
@@ -445,12 +457,13 @@ def run_engine_test(
         raise EngineRefusal(
             exc.sentence, status=exc.status, kind=_refusal_kind(exc.status)
         ) from None
-    if chosen is None:
-        with _test_choice_lock:
-            if result.engine_error is not None:
-                _default_refused[kind] = result.engine_error
-            else:
-                _default_refused.pop(kind, None)
+    with _test_choice_lock:
+        if picked:
+            _test_models[kind] = chosen
+        if chosen is None and result.engine_error is not None:
+            _default_refused[kind] = _DefaultRefused(result.engine_error, result.model)
+        elif chosen is None:
+            _default_refused.pop(kind, None)
     if not after_update:
         retest.forget_outcome(kind)
     record_engine_rows(spec)

@@ -37,6 +37,12 @@ function ranOnSentence(model: string | null, listsModels: boolean, title: string
   return listsModels ? `It ran on ${title}'s own default model.` : ''
 }
 
+/** A model the trader picked in the picker, over the model the server kept then. */
+interface Pick {
+  over: string
+  value: string
+}
+
 export interface EngineSafetyTestProps {
   engine: EngineSnapshot
   /** The engine has been tested before, so the button reads "Test again". */
@@ -48,12 +54,15 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
   const queryClient = useQueryClient()
   const selectId = useId()
   const [outcome, setOutcome] = useState<Outcome | null>(null)
-  const [choice, setChoice] = useState(() => modelValue(engine, engine.test_model))
+  const [pick, setPick] = useState<Pick | null>(null)
   const { kind, title } = engine
   const listsModels = (engine.models?.options.length ?? 0) > 0
+  const kept = modelValue(engine.test_model)
+  const choice = pick?.over === kept ? pick.value : kept
 
   const run = useMutation({
-    mutationFn: () => (listsModels ? testEngine(kind, chosenModel(choice)) : testEngine(kind)),
+    mutationFn: () =>
+      listsModels && choice !== kept ? testEngine(kind, chosenModel(choice)) : testEngine(kind),
     onMutate: () => setOutcome(null),
     onSuccess: (answer) => {
       if (answer.snapshot) storeSnapshot(queryClient, answer.snapshot)
@@ -100,7 +109,7 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
             engine={engine}
             id={selectId}
             value={choice}
-            onValueChange={setChoice}
+            onValueChange={(value) => setPick({ over: kept, value })}
           />
         </div>
       ) : null}

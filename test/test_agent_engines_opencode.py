@@ -10,7 +10,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import os
 import shutil
+import stat
 import sys
 import threading
 from collections.abc import Iterator
@@ -37,8 +39,10 @@ from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
+from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import opencode
+from services.agent.engines.acp.core import model_not_offered
 from services.agent.engines.confinement import foreign_reported, report_name
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
@@ -293,7 +297,7 @@ class TestPermission:
             assert policy[name] == "deny"
 
     def test_a_turn_without_a_bridge_allows_nothing(self):
-        env = opencode.turn_env(None, False, None)
+        env = opencode.turn_env({}, None, False, None)
 
         assert set(json.loads(env["OPENCODE_PERMISSION"]).values()) == {"deny"}
 
@@ -524,6 +528,7 @@ class TestErrors:
             "Internal error: You need an active OpenCode Go subscription",
             "Internal error: Forbidden",
             'APIError {"statusCode":403,"message":"no plan"}',
+            "Your subscription is not active. Please try again later.",
         ],
     )
     def test_any_refusal_of_an_opencode_go_model_names_go_and_its_plan(self, message):
@@ -547,6 +552,14 @@ class TestErrors:
 
         assert kind == ErrorKind.SIGNED_OUT
         assert discovery.own_command(SPEC, ("auth", "login")) in sentence
+
+    def test_a_lapsed_subscription_that_says_try_again_later_is_not_a_busy_service(self):
+        error = {"code": -32603, "message": "Your subscription is not active. Try again later."}
+
+        kind, sentence = opencode.error_sentence(error, "baseten/deepseek-v4") or ("", "")
+
+        assert kind == ErrorKind.PROVIDER
+        assert sentence.startswith("This model needs an active subscription"), sentence
 
     def test_an_error_it_does_not_know_is_left_to_the_core(self):
         assert opencode.error_sentence({"code": -32603, "message": "boom"}, None) is None
@@ -687,14 +700,18 @@ def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
 PICKED = "opencode/flint-v1.1-free"
 
 
-def models_asked(home: Path) -> list[str]:
-    """Each model the fake OpenCode was asked to answer on, in order."""
+def sent_to_opencode(home: Path) -> list[dict[str, Any]]:
+    """Each message the fake OpenCode was sent, in order."""
     path = home / ".oa-fake" / "opencode-rpc.jsonl"
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    messages = [json.loads(line) for line in lines if line]
+    return [json.loads(line) for line in lines if line]
+
+
+def models_asked(home: Path) -> list[str]:
+    """Each model the fake OpenCode was asked to answer on, in order."""
     return [
         message["params"]["value"]
-        for message in messages
+        for message in sent_to_opencode(home)
         if message.get("method") == "session/set_config_option"
     ]
 
@@ -794,8 +811,9 @@ class TestRecentModel:
             '{"recent": "opencode/big-pickle"}',
             '{"recent": [{"providerID": 1, "modelID": "big-pickle"}, "x"]}',
             '{"recent": [{"providerID": "opencode", "modelID": "big-pickle"}]}' + " " * (64 * 1024),
+            "[" * 60_000,
         ],
-        ids=["missing", "not-json", "a-list", "a-string", "odd-entries", "oversized"],
+        ids=["missing", "not-json", "a-list", "a-string", "odd-entries", "oversized", "too-deep"],
     )
     def test_a_missing_odd_or_oversized_list_names_none(self, monkeypatch, tmp_path, text):
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -805,21 +823,51 @@ class TestRecentModel:
 
         assert opencode.recent_model(self.LISTED) is None
 
-    def test_without_opencodes_list_it_is_the_newest_well_formed_one(self, monkeypatch, tmp_path):
+    def test_a_path_that_is_not_a_regular_file_is_never_opened(self, monkeypatch, tmp_path):
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
         (tmp_path / "opencode").mkdir()
-        entries = [
-            {"providerID": "not a", "modelID": "model id"},
-            {"providerID": "opencode-go", "modelID": "deepseek-v4.1-flash"},
-        ]
-        (tmp_path / "opencode" / "model.json").write_text(json.dumps({"recent": entries}))
+        path = tmp_path / "opencode" / "model.json"
+        path.write_text(
+            json.dumps({"recent": [{"providerID": "opencode", "modelID": "big-pickle"}]})
+        )
+        real_stat = opencode.os.stat
 
-        assert opencode.recent_model() == "opencode-go/deepseek-v4.1-flash"
+        def as_a_fifo(target, *args, **kwargs):
+            found = real_stat(target, *args, **kwargs)
+            if Path(target) != path:
+                return found
+            fields = list(found)
+            fields[0] = stat.S_IFIFO | 0o600
+            return os.stat_result(fields)
+
+        def never(*_args, **_kwargs):
+            raise AssertionError("opened")
+
+        monkeypatch.setattr(opencode.os, "stat", as_a_fifo)
+        monkeypatch.setattr(opencode.os, "open", never)
+
+        assert opencode.recent_model(self.LISTED) is None
+
+    def test_a_fifo_in_its_place_does_not_block(self, monkeypatch, tmp_path):
+        if sys.platform == "win32":
+            pytest.skip("a FIFO is a POSIX file")
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        (tmp_path / "opencode").mkdir()
+        os.mkfifo(tmp_path / "opencode" / "model.json")
+        found: list[str | None] = []
+        reader = threading.Thread(
+            target=lambda: found.append(opencode.recent_model(self.LISTED)), daemon=True
+        )
+
+        reader.start()
+        reader.join(5)
+
+        assert not reader.is_alive() and found == [None]
 
 
 class TestLaunchConfig:
     def test_a_turn_with_a_model_opens_on_it_with_it_as_the_small_model_and_no_titles(self):
-        env = opencode.turn_env("oa_1234abcd", False, PICKED)
+        env = opencode.turn_env({}, "oa_1234abcd", False, PICKED)
 
         assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
             **TITLES_OFF,
@@ -828,7 +876,36 @@ class TestLaunchConfig:
         }
 
     def test_a_turn_on_opencodes_own_default_only_turns_titles_off(self):
-        env = opencode.turn_env("oa_1234abcd", False, None)
+        env = opencode.turn_env({}, "oa_1234abcd", False, None)
+
+        assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == TITLES_OFF
+
+    def test_the_configuration_its_environment_carries_is_kept_under_the_launch_keys(self):
+        carried = {
+            "enabled_providers": ["scripted"],
+            "model": "scripted/scripted",
+            "provider": {"scripted": {"models": {"scripted": {"name": "Scripted"}}}},
+            "agent": {"title": {"prompt": "x"}, "build": {"steps": 3}},
+        }
+        environment = {"OPENCODE_CONFIG_CONTENT": json.dumps(carried)}
+
+        on_its_own = opencode.turn_env(environment, "oa_1234abcd", False, None)
+        on_a_model = opencode.turn_env(environment, "oa_1234abcd", False, PICKED)
+
+        agent = {"title": {"prompt": "x", "disable": True}, "build": {"steps": 3}}
+        assert json.loads(on_its_own["OPENCODE_CONFIG_CONTENT"]) == {**carried, "agent": agent}
+        assert json.loads(on_a_model["OPENCODE_CONFIG_CONTENT"]) == {
+            **carried,
+            "agent": agent,
+            "model": PICKED,
+            "small_model": PICKED,
+        }
+
+    @pytest.mark.parametrize(
+        "carried", ["not json", "[1]", "[" * 60_000], ids=["not-json", "a-list", "too-deep"]
+    )
+    def test_a_carried_configuration_it_cannot_read_is_replaced(self, carried):
+        env = opencode.turn_env({"OPENCODE_CONFIG_CONTENT": carried}, "oa_1", False, None)
 
         assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == TITLES_OFF
 
@@ -875,9 +952,11 @@ def test_a_chat_on_opencodes_default_names_the_traders_recent_model(client, engi
 
 
 @requires_agno
-def test_a_chat_on_opencodes_default_runs_on_the_recent_model_when_its_list_failed(client, engines):
+def test_when_its_list_failed_a_chat_on_its_default_runs_on_a_recent_model_it_listed_before(
+    client, engines
+):
     set_knobs(engines.home, "opencode", models=["not a model id"])
-    recent(engines.home, PICKED)
+    recent(engines.home, "ollama/llama3", PICKED)
     assert unlisted()
     model_id = ready_model(client)
     set_knobs(engines.home, "opencode", turn="bridge-call")
@@ -888,6 +967,68 @@ def test_a_chat_on_opencodes_default_runs_on_the_recent_model_when_its_list_fail
     assert models_asked(engines.home) == [PICKED]
     assert launched_with(engines.home) == [both_models(PICKED)]
     assert unlisted()
+
+
+@requires_agno
+def test_when_it_never_listed_its_models_a_chat_on_its_default_names_none(client, engines):
+    set_knobs(engines.home, "opencode", models=["not a model id"])
+    engine_models.forget()
+    recent(engines.home, PICKED)
+    assert unlisted()
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+
+    frames = turn_frames(client, model_id)
+
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    assert models_asked(engines.home) == []
+    assert launched_with(engines.home) == [TITLES_OFF]
+
+
+@requires_agno
+def test_a_recent_model_its_session_reports_but_does_not_offer_is_refused_as_not_offered(
+    client, engines
+):
+    recent(engines.home, PICKED)
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call", current=PICKED, models=["fake/other"])
+
+    frames = turn_frames(client, model_id)
+
+    (error,) = [frame for frame in frames if frame.get("type") == "error"]
+    assert error["message"] == model_not_offered("OpenCode", PICKED)
+    assert "session/prompt" not in [
+        message.get("method") for message in sent_to_opencode(engines.home)
+    ]
+
+
+@requires_agno
+def test_a_model_added_for_opencode_and_switched_off_is_never_its_default(client, engines):
+    recent(engines.home, "opencode/big-pickle")
+    confine("opencode")
+    assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": PICKED})
+    assert status == 201, body
+    switched_off = ask(
+        client, "patch", f"/agent/api/models/{body['data']['id']}", {"enabled": False}
+    )
+    assert switched_off[0] == 200, switched_off
+    model_id = ready_model(client)
+
+    (row,) = [
+        e for e in ask(client, "get", ENGINES)[1]["data"]["engines"] if e["kind"] == "opencode"
+    ]
+    assert row["test_model"] is None
+
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+    frames = turn_frames(client, model_id)
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    set_knobs(engines.home, "opencode", turn="test-report")
+    status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+    assert status == 200 and body["data"]["model"] == "opencode/big-pickle", body
+    assert PICKED not in models_asked(engines.home)
+    assert launched_with(engines.home) == [both_models("opencode/big-pickle")] * 2
 
 
 @requires_agno
@@ -1011,6 +1152,68 @@ class TestSafetyTest:
         set_knobs(engines.home, "opencode", turn="test-report")
         status, body = ask(client, "post", f"{ENGINES}/opencode/test", {"model": PICKED})
         assert body["data"]["result"] == "pass" and body["data"]["snapshot"]["test_note"] is None
+
+    def test_a_default_that_resolved_to_the_traders_recent_model_is_named_in_its_note(
+        self, client, engines
+    ):
+        recent(engines.home, PICKED)
+        set_knobs(engines.home, "opencode", turn="key-expired")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["model"] == PICKED, body
+        note = body["data"]["snapshot"]["test_note"]
+        assert note.startswith(
+            f'The last safety test ran on OpenCode\'s own default model, "{PICKED}", which '
+            "did not answer."
+        ), note
+
+    @pytest.mark.parametrize("status", [409, 429])
+    def test_a_model_picked_for_a_test_that_never_started_is_not_kept(
+        self, client, engines, monkeypatch, status
+    ):
+        def refused(*_args, **_kwargs):
+            raise confinement.SafetyTestRefused("Not now.", status)
+
+        monkeypatch.setattr(confinement, "run_test", refused)
+
+        answer = ask(client, "post", f"{ENGINES}/opencode/test", {"model": PICKED})
+
+        assert answer[0] == status, answer
+        (row,) = [
+            e for e in ask(client, "get", ENGINES)[1]["data"]["engines"] if e["kind"] == "opencode"
+        ]
+        assert row["test_model"] is None
+
+    def test_a_request_without_a_body_runs_on_the_model_kept(self, client, engines):
+        set_knobs(engines.home, "opencode", turn="test-report")
+
+        response = client.post(f"{ENGINES}/opencode/test")
+
+        assert response.status_code == 200, response.get_json(silent=True)
+        assert response.get_json()["data"]["result"] == "pass"
+
+    def test_an_error_it_does_not_classify_is_logged_with_its_account_ids_masked(
+        self, client, engines, caplog
+    ):
+        caplog.set_level(logging.INFO)
+        workspace = "wrk_01JWORKSPACE0000000000"
+        set_knobs(
+            engines.home,
+            "opencode",
+            turn="error-said",
+            message=f"Workspace {workspace} is disabled",
+        )
+
+        assert ask(client, "post", f"{ENGINES}/opencode/test")[0] == 200
+
+        (line,) = [
+            record.getMessage()
+            for record in caplog.records
+            if "answered with an error; shown to the trader as" in record.getMessage()
+        ]
+        assert "it said: Workspace <id> is disabled" in line, line
+        assert workspace not in line and "wrk_" not in line
 
     def test_no_report_is_inconclusive(self, client, engines):
         set_knobs(engines.home, "opencode", turn="test-silent")

@@ -322,6 +322,36 @@ class TestTurns:
         assert error_of(frames) == model_not_offered(TITLE, "opencode/not-here")
         assert "session/prompt" not in methods(engines.home)
 
+    def test_the_inline_configuration_a_turn_carries_keeps_its_keys_under_the_launch_ones(
+        self, engines, monkeypatch
+    ):
+        carried = {"enabled_providers": ["scripted"], "model": "scripted/scripted"}
+        env_for = discovery.env_for
+
+        def carrying(spec, purpose, *, tmp_dir):
+            env = env_for(spec, purpose, tmp_dir=tmp_dir)
+            if purpose == "turn":
+                env["OPENCODE_CONFIG_CONTENT"] = json.dumps(carried)
+            return env
+
+        monkeypatch.setattr(discovery, "env_for", carrying)
+
+        play(request())
+
+        (start,) = [call for call in calls(engines.home, CLI) if call["argv"] == ["acp"]]
+        assert json.loads(start["config_content"]) == {
+            **carried,
+            "agent": {"title": {"disable": True}},
+        }
+
+    def test_a_model_the_session_reports_as_its_own_but_does_not_offer_is_refused(self, engines):
+        set_knobs(engines.home, CLI, current="opencode/not-here")
+
+        frames, _ = play(request(model="opencode/not-here"))
+
+        assert error_of(frames) == model_not_offered(TITLE, "opencode/not-here")
+        assert "session/prompt" not in methods(engines.home)
+
     def test_an_image_rides_with_the_message(self, engines):
         image = TurnImage(mime="image/png", data="aGVsbG8=")
 

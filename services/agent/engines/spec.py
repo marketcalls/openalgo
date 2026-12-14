@@ -18,7 +18,7 @@ from __future__ import annotations
 import importlib
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlsplit
@@ -403,9 +403,9 @@ class ModelList:
     #: A turn on the engine's default names the default ``parse`` read, which
     #: the program run with OpenAlgo's own homes would not choose itself.
     default_named: bool = False
-    #: With ``default_named``: that default read without the listing, for when
-    #: the program's list could not be read.
-    default_unlisted: Callable[[], str | None] | None = None
+    #: With ``default_named``: that default read against the last list the
+    #: program gave, for when its list could not be read now.
+    default_unlisted: Callable[[Collection[str]], str | None] | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:

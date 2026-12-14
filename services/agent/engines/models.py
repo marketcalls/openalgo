@@ -205,6 +205,8 @@ class _Kept:
 _kept_lock = real_threading.Lock()
 #: One answer per engine kind, for the program that gave it.
 _kept: dict[str, _Kept] = {}
+#: The models of the last answer per engine kind that listed some.
+_listed_last: dict[str, tuple[EngineModel, ...]] = {}
 
 
 def _kept_answer(kind: str, argv: tuple[str, ...]) -> EngineModels | None:
@@ -218,25 +220,27 @@ def _kept_answer(kind: str, argv: tuple[str, ...]) -> EngineModels | None:
 def _keep(kind: str, argv: tuple[str, ...], models: EngineModels) -> None:
     with _kept_lock:
         _kept[kind] = _Kept(argv, models, time.monotonic())
+        if models.source == "cli":
+            _listed_last[kind] = models.options
 
 
 def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
     """The models already known for ``spec``, without starting its program.
 
-    The spec's own list, or the last list its program gave; empty when the
-    program has not been asked yet.
+    The spec's own list, or the last list its program gave, kept when a later
+    listing fails; empty when the program has not given one yet.
     """
     if not spec.models.live_args:
         return spec.models.listed
     with _kept_lock:
-        kept = _kept.get(spec.kind)
-    return kept.models.options if kept is not None else ()
+        return _listed_last.get(spec.kind, ())
 
 
 def forget() -> None:
     """Drop every kept answer."""
     with _kept_lock:
         _kept.clear()
+        _listed_last.clear()
 
 
 def _listed(spec: EngineSpec) -> EngineModels:

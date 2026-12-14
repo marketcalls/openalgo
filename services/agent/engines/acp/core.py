@@ -55,7 +55,7 @@ from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.bridge_tools import is_details_answer
-from services.agent.engines.codex_stream import bounded_text, merge, tools_missing
+from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec, tool_prefix_of
 from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
@@ -162,6 +162,11 @@ def _remember_given(session_id: str, digest: str) -> None:
             _given.popitem(last=False)
 
 
+def masked(text: str, limit: int = MAX_ERROR_CHARS) -> str:
+    """``text`` for the log: keys and account ids masked, on one bounded line."""
+    return bounded_text(_ACCOUNT_ID.sub("<id>", redact_secrets(text)), limit)
+
+
 def engine_words(error: Mapping[str, Any]) -> str:
     """What the agent said in an error answer, keys and account ids masked, for the log."""
     data = error.get("data")
@@ -171,7 +176,7 @@ def engine_words(error: Mapping[str, Any]) -> str:
     code = error.get("code")
     if isinstance(code, int) and not isinstance(code, bool):
         said = f"{code} {said}".strip()
-    return bounded_text(_ACCOUNT_ID.sub("<id>", redact_secrets(said)))
+    return masked(said)
 
 
 def forget_given() -> None:
@@ -360,7 +365,9 @@ class AcpStream:
                 raise
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
-            env.update(self._launch.turn_env(bridge_name, self._request.web, self._request.model))
+            env.update(
+                self._launch.turn_env(env, bridge_name, self._request.web, self._request.model)
+            )
         return list(self._launch.args)
 
     def opening(self) -> list[bytes]:
@@ -654,13 +661,13 @@ class AcpStream:
         if found is not None and isinstance(found.get("currentValue"), str):
             self._model = bounded_text(found["currentValue"], MAX_MODEL_CHARS)
         wanted = self._request.model
-        if wanted and option and wanted != self._model:
+        if wanted and option:
             if found is None or wanted not in _offered(found):
                 return merge([step, self._refuse(model_not_offered(title, wanted))])
-            params = {"sessionId": session_id, "configId": option, "value": wanted}
-            return merge(
-                [step, Step(send=[self._ask("session/set_config_option", params, RPC_TIMEOUT_S)])]
-            )
+            if wanted != self._model:
+                params = {"sessionId": session_id, "configId": option, "value": wanted}
+                ask = self._ask("session/set_config_option", params, RPC_TIMEOUT_S)
+                return merge([step, Step(send=[ask])])
         return merge([step, self._held_or_prompt(result.get("configOptions"))])
 
     def _held_or_prompt(self, options: object) -> Step:
@@ -732,7 +739,7 @@ class AcpStream:
             ):
                 logger.info(
                     f"{title} no longer has session {self._request.session_id}: "
-                    f"{bounded_text(str(text), 300)} {bounded_text(repr(error.get('data')), 300)}"
+                    f"{masked(str(text), 300)} {masked(repr(error.get('data')), 300)}"
                 )
                 self._notices.append(Notice(level=NoticeLevel.WARNING, message=session_gone(title)))
                 params = self._session_params()
@@ -765,16 +772,16 @@ class AcpStream:
         if error.get("code") == -32000:
             return Error(message=signed_out(title), kind=ErrorKind.SIGNED_OUT)
         text = error.get("message")
-        detail = str(redact(text)) if isinstance(text, str) else ""
+        detail = text if isinstance(text, str) else ""
         if not detail.strip():
             return Error(
                 message=f"{title} stopped before it finished the reply. Try again.",
                 kind=ErrorKind.PROVIDER,
             )
-        sentence = trader_message(ErrorKind.PROVIDER, (), detail) or ""
+        sentence = trader_message(ErrorKind.PROVIDER, (), str(redact(detail))) or ""
         logger.warning(
             f"{title} answered with an error; shown to the trader as: {sentence} | "
-            f"it said: {bounded_text(detail)}"
+            f"it said: {masked(detail)}"
         )
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
 
