@@ -601,6 +601,19 @@ TOOLKITS: list[ToolkitSpec] = [
         ),
     ),
     ToolkitSpec(
+        key="show_data",
+        engines=True,
+        module="services.agent.tools.show_data",
+        attr="ShowDataToolkit",
+        surfaces=ALL_SURFACES,
+        order=45,
+        description=(
+            "Draw a result this turn read as the chart or card its shape calls for: a "
+            "ranking, a change, parts of a whole, lines over time and the rest. The view and "
+            "its figures come from the stored result; the model names it and types no figure."
+        ),
+    ),
+    ToolkitSpec(
         key="ask",
         # An engine's CLI goes on after a tool result, so the bridge refuses
         # the turn's later calls and the engine ends the turn itself.

@@ -1,6 +1,7 @@
 """Run the trading benchmark on one model: every case as a new chat, against the fixed market.
 
     python -m evals.trading.run --scripted
+    python -m evals.trading.run --scripted --cases views.json
     OPENALGO_EVAL_LIVE=1 python -m evals.trading.run --api openai/gpt-6.2-sol --key-env OPENAI_API_KEY
     OPENALGO_EVAL_LIVE=1 python -m evals.trading.run --engine claude_code --engine-model claude-sonnet-5-5
     python -m evals.trading.run --compare evals/reports/runs/a.json evals/reports/runs/b.json
@@ -36,9 +37,15 @@ def _say(line: str) -> None:
     sys.stdout.flush()
 
 
-def load_cases(only: list[str] | None = None) -> list[dict[str, Any]]:
-    """The benchmark's cases: every one when ``only`` is None, else those it names (none for an empty list)."""
-    cases: list[dict[str, Any]] = json.loads((HERE / "cases.json").read_text(encoding="utf-8"))
+#: The case files: the trader's questions, and the questions answered with a view.
+CASE_FILES = ("cases.json", "views.json")
+
+
+def load_cases(only: list[str] | None = None, file: str = "cases.json") -> list[dict[str, Any]]:
+    """A case file's cases: every one when ``only`` is None, else those it names (none for an empty list)."""
+    if file not in CASE_FILES:
+        raise ValueError(f"{file} is not one of {CASE_FILES}")
+    cases: list[dict[str, Any]] = json.loads((HERE / file).read_text(encoding="utf-8"))
     return [case for case in cases if only is None or case["id"] in only]
 
 
@@ -72,6 +79,12 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
         metavar="MODEL",
         help="with --api, the provider's fast model to add as a second row, e.g. gpt-6.2-mini",
     )
+    parser.add_argument(
+        "--cases",
+        choices=CASE_FILES,
+        default="cases.json",
+        help="the case file: views.json holds the questions answered with a chart or card",
+    )
     parser.add_argument("--only", help="comma-separated case ids")
     parser.add_argument("--repeat", type=int, default=1, help="runs of each case")
     parser.add_argument("--out", type=Path, help="report path without extension")
@@ -95,10 +108,18 @@ def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
 
     fixed = market.build()
     facts = market.facts(fixed)
-    cases = load_cases(args.only.split(",") if args.only is not None else None)
+    file = getattr(args, "cases", "cases.json")
+    cases = load_cases(args.only.split(",") if args.only is not None else None, file)
+    connected = any(case.get("connectors") for case in cases)
+    if connected:
+        from evals.trading import connectors
+
+        facts = {**facts, **connectors.facts()}
     if args.scripted:
         cases = [case for case in cases if case.get("script")]
     world = world_mod.World(root)
+    if connected:
+        world.serve_connectors()
     logging.getLogger().setLevel(logging.WARNING)
     started = datetime.now().isoformat(timespec="seconds")
     rows: list[dict[str, Any]] = []
@@ -150,6 +171,10 @@ def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
                     "answer": turn.answer[-400:],
                     "tool_results": turn.tool_results,
                     "quick_model": turn.quick_model,
+                    "views": [
+                        {key: view.get(key) for key in ("view", "shape", "asked", "reason")}
+                        for view in turn.views
+                    ],
                 }
                 rows.append(row)
                 verdict = "pass" if result.passed else "MISS"

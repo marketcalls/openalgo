@@ -16,6 +16,14 @@ from typing import Any
 from evals.common.context import SuiteContext
 from evals.common.results import CaseResult, Measurement, SuiteResult, Total
 
+#: Each suite's case file.
+CASE_FILE = {
+    "trading": "cases.json",
+    "trading-live": "cases.json",
+    "views": "views.json",
+    "views-live": "views.json",
+}
+
 
 def _arguments(ctx: SuiteContext, ids: Sequence[str], *, scripted: bool) -> argparse.Namespace:
     return argparse.Namespace(
@@ -28,6 +36,7 @@ def _arguments(ctx: SuiteContext, ids: Sequence[str], *, scripted: bool) -> argp
         engine_model=ctx.option("engine_model"),
         quick=False,
         quick_model=ctx.option("quick_model"),
+        cases=CASE_FILE[ctx.suite],
         only=",".join(ids),
         repeat=int(ctx.option("repeat", "1") or "1"),
         out=None,
@@ -46,7 +55,11 @@ def _case(row: Mapping[str, Any], issues: Sequence[int]) -> CaseResult:
             Measurement("input_tokens", float(row["input_tokens"]), "tokens"),
             Measurement("seconds", float(row["seconds"]), "s"),
         ],
-        evidence=f"tools {', '.join(row['tools']) or 'none'}; answer: {str(row['answer'])[-200:]}",
+        evidence=(
+            f"tools {', '.join(row['tools']) or 'none'}; "
+            f"views {', '.join(str(view['view']) for view in row.get('views', [])) or 'none'}; "
+            f"answer: {str(row['answer'])[-200:]}"
+        ),
         seconds=float(row["seconds"]),
     )
 
@@ -93,7 +106,7 @@ def run_live(ctx: SuiteContext) -> SuiteResult:
     if not ids:
         return _nothing_to_run(ctx, f"no case matches {ctx.filter_text}")
     if not (ctx.option("api") or ctx.option("engine")):
-        raise ValueError("trading-live needs --api KIND/MODEL with --key-env, or --engine KIND")
+        raise ValueError(f"{ctx.suite} needs --api KIND/MODEL with --key-env, or --engine KIND")
     key_env = ctx.option("key_env")
     if key_env and not ctx.credential(key_env):
         raise ValueError(f"{key_env} is not set")
