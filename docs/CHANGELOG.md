@@ -93,6 +93,10 @@ fix, live in [docs/releases](releases/).
   model changed kept the old model for good. It now sends a model only when
   one is picked in the panel, as the Agent page does, and the server reads the
   bot's model at each turn.
+- **A skill you switched off stays off under a near name.** A bot that deleted
+  a skill you had switched off and made it again started it off only under the
+  same name. A skill it makes under a near form of that name (trade-plans for
+  trade-plan) or with the same description now starts off too.
 
 ### Agent: see what the bot is doing, and when
 

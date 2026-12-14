@@ -2552,8 +2552,10 @@ bring the order tools: `SkillSpec` refuses `orders` when it is built, and only
 
 **Learned skills switch too.** Each skill a bot learned has its own switch on
 the Skills page. An off one is not in the index and cannot be read, and stays
-editable and deletable in Memory. A new learned skill starts on, unless the
-latest change to its name is the bot deleting it while it was off; then it
+editable and deletable in Memory. A new learned skill starts on, unless it
+remakes one the bot deleted while it was off: the latest change to that name
+is the bot's delete, and the new skill has its name, a near form of it
+(`trade-plans` or `tradeplan` for `trade-plan`) or its description. Then it
 starts off and the bot's reply says so (`agent_db.SKILL_STORED_OFF`). The
 trader's own delete clears that. Its history keeps `enabled` false for an off
 skill, so an Undo of a delete brings it back off.
