@@ -9,7 +9,7 @@ module holds data only and starts no process.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 #: ``(bridge name or None, web on this turn) -> variables``: what the turn's
@@ -76,6 +76,10 @@ class AcpLaunch:
             Security invariant: an engine held off by a settings file in its
             own home writes that file here, every turn.
         session_setup: What each session request carries for this engine.
+        session_options: Each ``configOptions`` id with the value a session
+            must hold before the prompt. A session that reports another value
+            is switched and must echo it; one that does not report the
+            option, or does not offer the value, is refused.
     """
 
     args: tuple[str, ...]
@@ -86,3 +90,4 @@ class AcpLaunch:
     error_sentence: ErrorSentence | None = None
     prepare: Prepare | None = None
     session_setup: SessionSetupHook | None = None
+    session_options: Mapping[str, str] = field(default_factory=dict)

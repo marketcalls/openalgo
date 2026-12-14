@@ -14,6 +14,7 @@ import pytest
 
 from services.agent.engines import procs
 from services.agent.engines.spec import SignIn, get_spec
+from services.agent.frames import Error
 
 
 def test_a_pasted_code_sign_in_is_started_by_openalgo():
@@ -206,3 +207,73 @@ class TestSessionSetup:
 
         assert "_meta" not in new["params"]
         assert prompt["params"]["prompt"][0]["text"].startswith(SYSTEM)
+
+
+class TestSessionOptions:
+    def test_a_session_already_in_the_wanted_mode_is_prompted(self):
+        stream = turn(spec_with(session_options={"mode": "default"}))
+
+        _new, prompt = open_turn(stream, {"configOptions": [mode_option("default")]})
+
+        assert prompt["method"] == "session/prompt"
+
+    def test_another_mode_is_switched_and_checked_in_the_echo(self):
+        stream = turn(spec_with(session_options={"mode": "default"}))
+
+        _new, switch = open_turn(stream, {"configOptions": [mode_option("auto")]})
+
+        assert switch["method"] == "session/set_config_option"
+        assert switch["params"] == {"sessionId": "ses_1", "configId": "mode", "value": "default"}
+        echo = {"configOptions": [mode_option("default")]}
+        answer = {"jsonrpc": "2.0", "id": switch["id"], "result": echo}
+        (prompt,) = sent(stream.on_line(line(answer)))
+        assert prompt["method"] == "session/prompt"
+
+    def test_a_switch_the_echo_does_not_show_stops_the_turn(self):
+        stream = turn(spec_with(session_options={"mode": "default"}))
+        _new, switch = open_turn(stream, {"configOptions": [mode_option("auto")]})
+
+        step = stream.on_line(
+            line(
+                {
+                    "jsonrpc": "2.0",
+                    "id": switch["id"],
+                    "result": {"configOptions": [mode_option("auto")]},
+                }
+            )
+        )
+
+        assert step.finished and step.kill and step.send == []
+        assert isinstance(step.frames[0], Error) and "OpenCode" in step.frames[0].message
+
+    @pytest.mark.parametrize(
+        "options",
+        [[], [mode_option("auto", offered=("auto", "plan"))]],
+        ids=["not reported", "not offered"],
+    )
+    def test_a_session_that_cannot_hold_the_mode_stops_the_turn(self, options):
+        stream = turn(spec_with(session_options={"mode": "default"}))
+        stream.opening()
+        (new,) = sent(stream.on_line(line({"jsonrpc": "2.0", "id": 1, "result": INITIALIZED})))
+
+        step = stream.on_line(
+            line(
+                {
+                    "jsonrpc": "2.0",
+                    "id": new["id"],
+                    "result": {"sessionId": "ses_1", "configOptions": options},
+                }
+            )
+        )
+
+        assert step.finished and step.kill and step.send == []
+
+    def test_a_refused_switch_names_the_settings_not_the_model(self):
+        stream = turn(spec_with(session_options={"mode": "default"}))
+        _new, switch = open_turn(stream, {"configOptions": [mode_option("auto")]})
+
+        step = stream.on_line(
+            line({"jsonrpc": "2.0", "id": switch["id"], "error": {"code": -32602, "message": "x"}})
+        )
+
+        assert step.finished and "model" not in step.frames[0].message.lower()

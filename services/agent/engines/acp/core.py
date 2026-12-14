@@ -177,6 +177,13 @@ def mcp_server_entry(name: str, server: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def options_not_held(title: str) -> str:
+    return (
+        f"{title} did not start in the mode OpenAlgo runs it in, so OpenAlgo stopped the reply. "
+        f"Update {title}, then try again."
+    )
+
+
 def _content_text(update: Mapping[str, Any]) -> str:
     """A tool call's result as text: its content blocks, else its raw output."""
     parts: list[str] = []
@@ -242,6 +249,7 @@ class AcpStream:
         self._capabilities: Mapping[str, Any] = {}
         self._initialize: Mapping[str, Any] = {}
         self._in_session = False
+        self._setting: str | None = None
         self._session_id: str | None = None
         self._reported = request.session_id
         self._loading = False
@@ -535,9 +543,30 @@ class AcpStream:
             return merge(
                 [step, Step(send=[self._ask("session/set_config_option", params, RPC_TIMEOUT_S)])]
             )
-        return merge([step, self._prompt()])
+        return merge([step, self._held_or_prompt(result.get("configOptions"))])
+
+    def _held_or_prompt(self, options: object) -> Step:
+        """Switch the next of ``session_options`` the session does not hold, else prompt.
+
+        An option that was switched and still differs in the echo, or that the
+        session does not report or offer, refuses the turn.
+        """
+        for option_id, wanted in self._launch.session_options.items():
+            found = _model_option(options, option_id)
+            if found is not None and found.get("currentValue") == wanted:
+                continue
+            if found is None or wanted not in _offered(found) or option_id == self._setting:
+                logger.warning(f"{self._spec.title} did not hold its {option_id} option")
+                return self._refuse(options_not_held(self._spec.title))
+            self._setting = option_id
+            params = {"sessionId": self._session_id, "configId": option_id, "value": wanted}
+            return Step(send=[self._ask("session/set_config_option", params, RPC_TIMEOUT_S)])
+        self._setting = None
+        return self._prompt()
 
     def _configured(self, result: Mapping[str, Any]) -> Step:
+        if self._setting is not None:
+            return self._held_or_prompt(result.get("configOptions"))
         option = self._launch.model_option or ""
         found = _model_option(result.get("configOptions"), option)
         current = found.get("currentValue") if found is not None else None
@@ -545,7 +574,7 @@ class AcpStream:
             logger.warning(f"{self._spec.title} did not switch to the chosen model")
             return self._refuse(model_not_offered(self._spec.title, self._request.model or ""))
         self._model = self._request.model
-        return self._prompt()
+        return self._held_or_prompt(result.get("configOptions"))
 
     def _prompt_text(self) -> str:
         message = self._request.message
@@ -581,6 +610,8 @@ class AcpStream:
                 self._notices.append(Notice(level=NoticeLevel.WARNING, message=session_gone(title)))
                 params = self._session_params()
                 return Step(send=[self._ask("session/new", params, START_TIMEOUT_S)])
+        if method == "session/set_config_option" and self._setting is not None:
+            return self._refuse(options_not_held(title))
         if method == "session/set_config_option":
             return self._refuse(model_not_offered(title, self._request.model or ""))
         if method == "session/prompt" and self._stopping:
