@@ -45,6 +45,80 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Agent: bots run commands, when you turn it on
+
+- **Off for every bot until you turn it on.** A bot's Commands page has the
+  switch, with a warning of what a command can reach on this computer, and it
+  sits in the bot's details with its other switches. The built-in bot, which
+  also answers the /trading Assistant panel, has the same switch, off too. Ask
+  a bot with it off to run something and it says the switch is off, with a
+  button to its Commands page.
+- **Four levels.** Ask for approval; Always allow this command (saved exact
+  commands, per bot, model kind and folder, with no prefixes or wildcards);
+  Approve for me (the engine's own reviewer on Claude Code 2.1.345 and Codex
+  0.174.0 or later, which asks you when it cannot decide; an older engine and
+  an API model ask you); Full access, a second choice with its own warning.
+  Turning commands on always starts at Ask for approval. A chat can use
+  another level than its bot. Voice never runs commands, on any model.
+- **Every model kind.** Claude Code gets its Bash tool, with the level as its
+  permission mode and its questions sent to you as cards. Below Full access it
+  asks about every command whatever allow rules your own Claude Code settings
+  hold, and it never reads a project or local settings file, so a file a
+  command writes cannot give it allow rules or hooks; if you turned its
+  sandbox on, the sandbox stays on but no longer approves commands by itself.
+  Codex gets its shell with a matching sandbox and approval policy, and starts
+  in the bot's work folder; at Ask for approval it runs the commands it
+  counts as read-only without asking, which the level says. A Codex turn does
+  not start while Codex would load project settings for the work folder or
+  the chat's folder, or while a file in Codex's own rules folder
+  (`~/.codex/rules`, where its "don't ask again" answers go) holds anything
+  but plain rules that ask or refuse; it names the file to fix. An API model gets a
+  `run_command` tool that runs in PowerShell on Windows and bash or sh
+  elsewhere, streams its output into the step, stops after a time limit, and
+  caps its output at 1 MB and its memory at 2 GB (on macOS, which holds no
+  memory limit for a process, by a check every half second only), and kills
+  the whole process tree on Stop.
+- **Secrets stay hidden.** A command's live output, its result, its step,
+  its record and the card hide OpenAlgo's own keys from `.env` (the pepper,
+  the app key, the broker's key and secret) wherever they appear, also in
+  hex, base64 or cut across lines, any value named as a key, secret, token,
+  TOTP or password, an Authorization or Cookie header, the brokers' session
+  tokens (`susertoken`, `jKey`, `enctoken`, feed and access tokens) and the
+  common key shapes, on every model kind, while instrument tokens, symbols
+  and order ids stay as they are. A `.env` value shorter than 12 characters,
+  or of one kind of character, is hidden only where it is named, and the log
+  says which. A long output is cut to its start and end only after its
+  secrets are hidden. A command holding one cannot be saved. Grok and other ACP engines do not run commands.
+- **A work folder per bot**, in your user's data folder, outside OpenAlgo's
+  own folder, and changeable to any folder that is not inside OpenAlgo's
+  and does not hold the temp folder backtests and routines run in,
+  however its path is written (links, junctions, short names, a trailing dot,
+  `\\?\` and network paths are all seen through or refused). Its `.home`
+  keeps the bot's home between commands; temporary files last one run. A
+  command's environment carries none of OpenAlgo's own settings (API keys,
+  the pepper, broker keys, database URLs).
+- **Linux with bubblewrap hides OpenAlgo** from an API model's commands, after
+  a self-check at start. A broken box refuses commands and says how to fix it.
+  `install.sh` offers to install bubblewrap on Ubuntu and Debian. Windows,
+  macOS, Docker and Linux without bubblewrap say plainly that a command can
+  read OpenAlgo's keys and call its API on 127.0.0.1, so it could place an
+  order without the order card (see SECURITY.md).
+- **Orders still ask.** OpenAlgo's order tools raise the order card at every
+  level, and a routine that may trade alone never runs commands.
+- **Approvals everywhere.** A command card shows the command with numbered
+  lines, its length, and any invisible or reordering character as a marked
+  code (a command holding one of the reordering kind is refused), its folder
+  and the bot, and says that Always allow trusts files the bot can change,
+  with Approve once, Always allow this command and Deny, in the chat,
+  the /trading panel, the Inbox (where a routine's run waits on it until it
+  expires), Telegram (three buttons) and WhatsApp (reply approve, always or
+  deny). Each card is answered once.
+- **A record of every command**: the bot, chat, command, folder, level, who
+  approved it, the exit code and how long it took, in the bot's details.
+- **Migration.** `upgrade/migrate_agent_commands.py` adds the bot, built-in
+  bot and chat columns and the saved-command and record tables; it runs from
+  `migrate_all.py` and is safe to run twice.
+
 ### Agent: see what the bot is doing, and when
 
 - **A live line under the answer.** While a bot works, its mascot appears and

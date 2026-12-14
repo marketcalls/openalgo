@@ -15,6 +15,7 @@ import { formatCountdown } from './config/deviceSignIn'
 import { useSecondsLeft } from './config/useSecondsLeft'
 
 const APPROVED = 'Approved. The result follows below.'
+const SAVED = 'Saved. This exact command runs without asking from now on.'
 const REJECTED = 'Rejected.'
 const EXPIRED = 'Expired.'
 
@@ -39,13 +40,14 @@ function closedSentence(outcome: EngineRequestOutcome): string {
 type AnswerState =
   | { status: 'idle' }
   | { status: 'sending' }
-  | { status: 'sent'; decision: EngineRequestDecision }
+  | { status: 'sent'; decision: EngineRequestDecision; saved: boolean }
   | { status: 'already_answered' }
   | { status: 'failed'; message: string }
 
 function openSentence(answer: AnswerState, remaining: number | null): string {
   switch (answer.status) {
     case 'sent':
+      if (answer.saved) return SAVED
       return answer.decision === 'allow' ? APPROVED : REJECTED
     case 'already_answered':
       return 'This request was already answered.'
@@ -61,11 +63,11 @@ function AnswerControls({ request }: { request: EngineRequest }) {
   const remaining = useSecondsLeft(request.expires_at)
   const [answer, setAnswer] = useState<AnswerState>({ status: 'idle' })
 
-  async function send(decision: EngineRequestDecision) {
+  async function send(decision: EngineRequestDecision, remember = false) {
     setAnswer({ status: 'sending' })
     try {
-      await answerEngineRequest(request.run_id, request.request_id, decision)
-      setAnswer({ status: 'sent', decision })
+      await answerEngineRequest(request.run_id, request.request_id, decision, undefined, remember)
+      setAnswer({ status: 'sent', decision, saved: remember })
     } catch (error) {
       setAnswer(
         isAlreadyAnswered(error)
@@ -79,6 +81,8 @@ function AnswerControls({ request }: { request: EngineRequest }) {
   }
 
   const canAnswer = Boolean(remaining) && (answer.status === 'idle' || answer.status === 'failed')
+  const command = request.kind === 'command'
+  const canSave = command && request.args.may_save === true
 
   return (
     <>
@@ -97,15 +101,26 @@ function AnswerControls({ request }: { request: EngineRequest }) {
         {openSentence(answer, remaining)}
       </p>
       {answer.status === 'failed' && <p className="text-xs text-destructive">{answer.message}</p>}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           type="button"
           size="sm"
           onClick={() => void send('allow')}
           disabled={!canAnswer || request.missing.length > 0}
         >
-          Approve
+          {command ? 'Approve once' : 'Approve'}
         </Button>
+        {canSave && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void send('allow', true)}
+            disabled={!canAnswer || request.missing.length > 0}
+          >
+            Always allow this command
+          </Button>
+        )}
         <Button
           type="button"
           size="sm"
@@ -113,7 +128,7 @@ function AnswerControls({ request }: { request: EngineRequest }) {
           onClick={() => void send('deny')}
           disabled={!canAnswer}
         >
-          Reject
+          {command ? 'Deny' : 'Reject'}
         </Button>
       </div>
     </>
@@ -155,6 +170,7 @@ export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
           args={request.args}
           missing={request.missing}
           connector={request.kind === 'connector'}
+          command={request.kind === 'command'}
         />
       </ul>
       {open ? (

@@ -74,6 +74,25 @@ vi.mock('@/api/agentEngines', async (importOriginal) => ({
     ]),
 }))
 
+vi.mock('@/api/agentCommands', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/api/agentCommands')>()
+  return {
+    ...original,
+    getCommandSettings: async () =>
+      original.readCommandSettings({
+        on: false,
+        level: 'full',
+        folder: '/data/agent_workspaces/builtin',
+        own_folder: true,
+        levels: [{ level: 'full', label: 'Full access', hint: 'Runs every command.' }],
+        warning: 'A command that is not boxed can read OpenAlgo keys.',
+        notes: [],
+      }),
+    getSavedCommands: async () => [],
+    getCommandRuns: async () => [],
+  }
+})
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => server.models,
@@ -557,6 +576,7 @@ describe('BotSidePanel', () => {
     const avatar = await screen.findByRole('button', { name: 'Edit avatar' })
     expect(avatar.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
     expect(screen.getByRole('button', { name: /^Job: Every chat without a bot/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /Commands.*Off/ })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Memory/ }))
     expect(handlers.onOpenMemory).toHaveBeenCalledWith({
@@ -566,6 +586,18 @@ describe('BotSidePanel', () => {
       face_color: null,
       shape: 'hexagon',
     })
+  })
+
+  it("opens the built-in bot's Commands page, off with its warning", async () => {
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: /Commands/ }))
+
+    expect(await screen.findByRole('switch', { name: 'Run commands' })).not.toBeChecked()
+    expect(
+      screen.getByText('A command that is not boxed can read OpenAlgo keys.')
+    ).toBeInTheDocument()
   })
 
   it('edits every field of the built-in bot as it does another bot', async () => {

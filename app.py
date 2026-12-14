@@ -51,6 +51,7 @@ from blueprints.admin import admin_bp  # Import the admin blueprint
 from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.agent_backtests import agent_backtests_bp  # The agent's backtest files
+from blueprints.agent_commands import agent_commands_bp  # Bots run commands
 from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
 from blueprints.agent_transfer import agent_transfer_bp
 from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
@@ -377,6 +378,7 @@ def create_app():
     app.register_blueprint(arbitrage_bp)  # Register Arbitrage blueprint
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
+    app.register_blueprint(agent_commands_bp)  # Bots run commands
     app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
     app.register_blueprint(agent_transfer_bp)
     app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
