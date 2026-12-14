@@ -7965,7 +7965,9 @@ class _TurnBot:
                 lambda: self._context(username),
             )
         )
-        found = [bots.section(replace(self.bot, name=context.name))]
+        found: list[prompts.PromptSection | None] = [
+            bots.section(replace(self.bot, name=context.name))
+        ]
         if self.setup:
             found.append(bot_setup.SECTION)
         if bots.may_use(self.bot, memory.TOOLKIT):
