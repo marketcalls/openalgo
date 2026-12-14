@@ -192,6 +192,14 @@ export interface EngineSnapshot {
    * when the server runs as another user.
    */
   sign_in_command: string | null
+  /** The CLI's own sign-out from a terminal, in the same form, or null when it has none. */
+  sign_out_command: string | null
+  /**
+   * The CLI keeps one sign-in per provider (OpenCode): its sign-in command adds
+   * a provider or replaces a key, so both commands stay useful while it is
+   * signed in.
+   */
+  sign_in_per_provider: boolean
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
   /**
@@ -320,6 +328,11 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
     sandbox_blocked: engine.sandbox_blocked === true,
+    sign_out_command:
+      typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
+        ? engine.sign_out_command
+        : null,
+    sign_in_per_provider: engine.sign_in_per_provider === true,
     test_model: typeof engine.test_model === 'string' ? engine.test_model : null,
     test_note:
       typeof engine.test_note === 'string' && engine.test_note.trim() ? engine.test_note : null,

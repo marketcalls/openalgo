@@ -185,12 +185,52 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
   )
 }
 
+function PerProviderSignIn({
+  engine,
+  signIn,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { engine: EngineSnapshot; signIn: string } & RescanProps) {
+  const where = whereToRun(commandShell)
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {engine.title} keeps a sign-in for each provider. To add one or replace a key, run this{' '}
+        {where} on the machine running OpenAlgo, then check again. OpenAlgo never signs in to{' '}
+        {engine.title} for you.
+      </p>
+      <CommandLine command={signIn} />
+      {engine.sign_out_command ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            To remove one, run this {where} and choose it:
+          </p>
+          <CommandLine command={engine.sign_out_command} />
+        </>
+      ) : null}
+      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+    </div>
+  )
+}
+
 function TerminalSignIn({
   engine,
   onRescan,
   rescanBusy,
   commandShell,
 }: { engine: EngineSnapshot } & RescanProps) {
+  if (engine.sign_in_per_provider && engine.sign_in_command) {
+    return (
+      <PerProviderSignIn
+        engine={engine}
+        signIn={engine.sign_in_command}
+        onRescan={onRescan}
+        rescanBusy={rescanBusy}
+        commandShell={commandShell}
+      />
+    )
+  }
   const another = onApiKey(engine) || onFreeModels(engine)
   if ((engine.signed_in === true && !another) || !engine.sign_in_command) return null
   return (

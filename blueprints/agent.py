@@ -2490,6 +2490,8 @@ def _engine_snapshot(
         "install_command": install,
         "sign_in_kind": sign_in.kind,
         "sign_in_command": row["sign_in_command"],
+        "sign_out_command": row["sign_out_command"],
+        "sign_in_per_provider": sign_in.per_provider,
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],

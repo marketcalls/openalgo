@@ -456,6 +456,29 @@ describe('EnginesPanel', () => {
     ).toBeVisible()
   })
 
+  it.each([
+    ['a subscription', 'subscription' as const],
+    ['API keys', null],
+  ])("keeps both of OpenCode's sign-in commands once it is signed in with %s", async (_name, method) => {
+    served = listing([opencodeSnapshot({ sign_in_method: method })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText(
+        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
+      )
+    ).toBeVisible()
+    expect(
+      within(opencode).getByText(
+        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth logout'
+      )
+    ).toBeVisible()
+    expect(within(opencode).getByText(/keeps a sign-in for each provider/)).toHaveTextContent(
+      'To add one or replace a key, run this'
+    )
+  })
+
   it('lists the models Codex reported for its account, marking its default', async () => {
     served = listing([
       codexSnapshot({

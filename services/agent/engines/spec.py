@@ -181,6 +181,9 @@ class SignIn:
     ``code_pattern`` before either is shown. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
+    ``per_provider`` is set for a CLI that keeps one sign-in per provider
+    (OpenCode): its sign-in adds a provider or replaces a key, so the panel
+    shows its sign-in and sign-out commands whatever sign-ins it has.
     """
 
     kind: str
@@ -188,6 +191,7 @@ class SignIn:
     account_label: str
     login_args: tuple[str, ...] | None = None
     logout_args: tuple[str, ...] | None = None
+    per_provider: bool = False
     link: LinkRule | None = None
     code_pattern: re.Pattern[str] | None = None
 

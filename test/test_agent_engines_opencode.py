@@ -754,6 +754,21 @@ def test_the_listing_says_signed_in_to_the_free_models(client, engines):
     assert row["loads_personal_instructions"] is False
 
 
+def test_signed_in_to_a_provider_it_still_offers_both_sign_in_commands(client, engines):
+    set_knobs(engines.home, "opencode", status="oauth")
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    status, body = ask(client, "get", ENGINES)
+
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    assert row["signed_in"] is True and row["sign_in_method"] == "subscription"
+    assert row["sign_in_per_provider"] is True
+    assert row["sign_in_command"].endswith("auth login")
+    assert row["sign_out_command"] == row["sign_in_command"].replace("auth login", "auth logout")
+    assert row["can_sign_out"] is False
+
+
 def test_a_sign_in_that_serves_configuration_is_why_opencode_cannot_run(client, engines):
     set_knobs(engines.home, "opencode", status="wellknown")
     discovery.request_refresh()

@@ -86,6 +86,8 @@ SNAPSHOT_KEYS = {
     "install_command",
     "sign_in_kind",
     "sign_in_command",
+    "sign_out_command",
+    "sign_in_per_provider",
     "can_sign_out",
     "link_hosts",
     "docs_url",
