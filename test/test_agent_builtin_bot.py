@@ -22,7 +22,7 @@ from sqlalchemy.exc import OperationalError
 
 import blueprints.agent as agent_routes
 from database import agent_db
-from services.agent import automation_switches, bots, memory
+from services.agent import automation_switches, bots, learned_skills, memory
 from services.agent.engines import bridge_host
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
@@ -351,6 +351,41 @@ class TestEditing:
         assert call(routes, "get", "/bots/builtin/skills")[0] == 200
         assert call(routes, "get", "/bots/nobot/memory")[0] == 404
         assert memory.owner_bot(None) == agent_db.BUILTIN_BOT_KEY
+
+    def test_its_notes_and_skills_are_the_ones_under_its_key_and_no_other_bot_s(
+        self, routes: Any
+    ) -> None:
+        desk = int(new_bot(name="Desk")["id"])
+        for key, skill, notes in (
+            (agent_db.BUILTIN_BOT_KEY, "morning-scan", "- trades NIFTY only"),
+            (desk, "desk-scan", "- trades BANKNIFTY only"),
+        ):
+            learned, failure = agent_db.write_learned_skill(
+                USER,
+                key,
+                skill,
+                learned_skills.checked(skill, "Use when scanning", "- Scan first"),
+                expected_revision=0,
+                actor="person",
+                summary="Added by you",
+            )
+            assert learned, failure
+            remembered, failure = agent_db.write_memory(
+                USER,
+                key,
+                agent_db.MemoryState(notes=notes, archive=""),
+                expected_revision=0,
+                actor="person",
+                summary="Edited by you",
+            )
+            assert remembered is not None, failure
+
+        status, read = call(routes, "get", "/bots/builtin/memory")
+        assert (status, read["data"]["notes"]) == (200, "- trades NIFTY only")
+        status, listed = call(routes, "get", "/bots/builtin/skills")
+        assert (status, [skill["name"] for skill in listed["data"]]) == (200, ["morning-scan"])
+        status, read = call(routes, "get", f"/bots/{desk}/memory")
+        assert (status, read["data"]["notes"]) == (200, "- trades BANKNIFTY only")
 
 
 def engine_turn(routes: Any, monkeypatch: pytest.MonkeyPatch, kind: str, **body: Any) -> Any:
