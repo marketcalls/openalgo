@@ -60,6 +60,7 @@ import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
@@ -78,6 +79,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { builtinOf } from '@/lib/agent/builtinBot'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
+import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { prefillComposer } from '@/lib/agent/composer'
 import { conversationPin, useEngineSetupReason } from '@/lib/agent/engines'
 import type { FollowUp } from '@/lib/agent/followUp'
@@ -86,11 +88,13 @@ import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { useStampedIds } from '@/lib/agent/timeStamps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -348,6 +352,7 @@ function PanelThread({
   tradingEnabled,
   onConfirm,
   onAnswer,
+  onUndoFreshStart,
 }: {
   threadRef: RefObject<HTMLDivElement | null>
   messages: AgentMessage[]
@@ -359,7 +364,9 @@ function PanelThread({
   tradingEnabled: boolean
   onConfirm: (decisions: Record<string, boolean>) => void
   onAnswer: (text: string) => void
+  onUndoFreshStart: (dividerId: string) => void
 }) {
+  const undoable = undoableFreshStart(messages, running)
   const lastAssistantIndex = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       if (messages[index].role === 'assistant') return index
@@ -390,6 +397,7 @@ function PanelThread({
                 colorBubble={colorBubble}
                 onConfirm={onConfirm}
                 onAnswer={answerable && index === lastAssistantIndex ? onAnswer : undefined}
+                onUndoFreshStart={message.id === undoable ? onUndoFreshStart : undefined}
               />
             </Fragment>
           ))}
@@ -436,6 +444,11 @@ export interface AgentPanelProps {
    * this surface has a chart to photograph.
    */
   onCaptureChart?: () => Promise<File | null>
+  /**
+   * Put a backtest card's trades on the chart, as the chart's own backtest
+   * does. Answers false when no chart took them.
+   */
+  onMarkBacktest?: (markers: readonly unknown[]) => boolean
   /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
   openConversation?: number | null
   onOpened?: () => void
@@ -445,6 +458,7 @@ export function AgentPanel({
   getChartContext,
   onChartCommand,
   onCaptureChart,
+  onMarkBacktest,
   openConversation = null,
   onOpened,
 }: AgentPanelProps) {
@@ -452,6 +466,21 @@ export function AgentPanel({
   const queryClient = useQueryClient()
   const { configured, loading } = useAgentConfigured()
   const engineReason = useEngineSetupReason(!loading && !configured)
+  const onChart = useMemo<BacktestOnChart | null>(
+    () =>
+      onMarkBacktest
+        ? {
+            chart: () => {
+              const context = getChartContext()
+              return context
+                ? { symbol: context.symbol, exchange: context.exchange, interval: context.interval }
+                : null
+            },
+            mark: onMarkBacktest,
+          }
+        : null,
+    [getChartContext, onMarkBacktest]
+  )
   const threadRef = useRef<HTMLDivElement>(null)
   const waiting = useInbox().view.count
 
@@ -501,6 +530,8 @@ export function AgentPanel({
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chart',
     modelId,
@@ -515,6 +546,16 @@ export function AgentPanel({
     },
   })
 
+  const modelWindow = useModelWindow(modelId)
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId,
+    modelWindow,
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
   const conversationIdRef = useRef<number | null>(conversationId)
   useInsertionEffect(() => {
     conversationIdRef.current = conversationId
@@ -731,18 +772,21 @@ export function AgentPanel({
         <AgentSetupGate compact reason={engineReason} />
       ) : (
         <ViewHostContext.Provider value={viewHost}>
-          <PanelThread
-            threadRef={threadRef}
-            messages={messages}
-            running={running}
-            showUsage={showUsage}
-            showToolCalls={showToolCalls}
-            colorBubble={colorBubble}
-            bot={builtin}
-            tradingEnabled={tradingEnabled}
-            onConfirm={handleConfirm}
-            onAnswer={handleAnswer}
-          />
+          <BacktestOnChartContext.Provider value={onChart}>
+            <PanelThread
+              threadRef={threadRef}
+              messages={messages}
+              running={running}
+              showUsage={showUsage}
+              showToolCalls={showToolCalls}
+              colorBubble={colorBubble}
+              bot={builtin}
+              tradingEnabled={tradingEnabled}
+              onConfirm={handleConfirm}
+              onAnswer={handleAnswer}
+              onUndoFreshStart={context.undoFreshStart}
+            />
+          </BacktestOnChartContext.Provider>
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
             {shownError && (
@@ -791,6 +835,10 @@ export function AgentPanel({
               botName={botName}
               botColor={builtin.color}
               running={running}
+              disabled={context.compacting || context.startingFresh}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
               placeholder={`Ask ${botName} about this chart`}
               modelId={modelId}
               controls={

@@ -133,7 +133,10 @@ orders without asking never runs commands. Read this before you turn it on.
 - **A work folder must name a folder plainly.** On Windows a path through
   `\\?\`, a network or `localhost` share, a name ending in a dot or a space,
   or a colon after the drive is refused, and the folder is compared with
-  OpenAlgo's own after links, junctions and short names are resolved.
+  OpenAlgo's own after links, junctions and short names are resolved. Nor
+  may it hold the system temp folder or lie in a backtest's or Code
+  routine's own folder there, where a confined command could rewrite a
+  running backtest's strategy or result.
 - **Voice never runs commands**, on any model.
 - **Order tools still ask.** OpenAlgo's own order tools raise the order
   approval card at every command level. The risk above is a command that goes

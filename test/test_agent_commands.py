@@ -11,6 +11,7 @@ import itertools
 import json
 import os
 import sys
+import tempfile
 import types
 from collections.abc import Iterator
 from dataclasses import replace
@@ -293,6 +294,27 @@ class TestTheFolderItNames:
         assert settings.folder_refusal(str(into / "work")) is not None
         assert settings.folder_refusal(str(holding / "openalgo" / "db")) is not None
         assert settings.folder_refusal(str(away / "work")) is None
+
+    def test_a_folder_reaching_where_backtests_and_routines_run_is_refused(
+        self, root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import routine_code
+        from services.agent.backtest import runner
+
+        temp = tmp_path / "system" / "temp"
+        temp.mkdir(parents=True)
+        monkeypatch.setattr(tempfile, "tempdir", str(temp))
+        running = temp / f"{runner.SCRATCH_PREFIX}abc123"
+        running.mkdir()
+
+        assert settings.folder_refusal(str(temp)) is not None
+        assert settings.folder_refusal(str(tmp_path / "system")) is not None
+        assert settings.folder_refusal(str(running)) is not None
+        assert (
+            settings.folder_refusal(str(temp / f"{routine_code.SCRATCH_PREFIX}x" / "y")) is not None
+        )
+        assert settings.folder_refusal(str(temp / "pytest-of-trader" / "work")) is None
+        assert settings.folder_refusal(str(tmp_path / "elsewhere")) is None
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows path forms")
     @pytest.mark.parametrize(

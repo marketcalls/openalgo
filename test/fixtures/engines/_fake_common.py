@@ -193,6 +193,33 @@ def hang() -> None:
         time.sleep(3600)
 
 
+def script_of(settings: dict) -> list[dict]:
+    """The ``script`` knob: each ``{"tool", "args"}`` call a ``bridge-script`` turn makes."""
+    script = settings.get("script") or []
+    if isinstance(script, str):
+        script = json.loads(script)
+    return [call for call in script if isinstance(call, dict)]
+
+
+def report_of(content: list, paths: list[str]) -> str:
+    """What a model writes from a tool's last result: each dotted path of its JSON, named.
+
+    ``content`` is the MCP result's content; its first text block holds the JSON.
+    """
+    text = next((block.get("text", "") for block in content if block.get("type") == "text"), "")
+    try:
+        found: object = json.loads(text)
+    except ValueError:
+        return "The tool answered no JSON."
+    said = []
+    for path in paths:
+        value = found
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        said.append(f"{path} {value}")
+    return "From the result: " + "; ".join(said) + "."
+
+
 def answer_version(settings: dict, line: str) -> int:
     """Play the ``--version`` knob. Returns the exit code."""
     mode = settings.get("version_mode", "happy")

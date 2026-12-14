@@ -678,6 +678,20 @@ TOOLKITS: list[ToolkitSpec] = [
         description="Show a button to a bot's Skills settings when a skill it needs is off.",
     ),
     ToolkitSpec(
+        key="backtest",
+        engines=True,
+        module="services.agent.tools.backtest",
+        attr="BacktestToolkit",
+        # The chart panel too: a backtest of the chart's own symbol marks its
+        # trades on that chart. Not voice, which writes no code.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        order=62,
+        description=(
+            "Backtest a strategy the model writes on the trader's bars, in a sandbox, and show "
+            "its result card. Never places an order."
+        ),
+    ),
+    ToolkitSpec(
         key="openscript_gen",
         engines=True,
         module="services.agent.tools.openscript_gen",
@@ -953,12 +967,10 @@ def _allowed(
     skill_owned: Collection[str],
 ) -> bool:
     """Whether a run's bot may use toolkit ``key``: a toolkit a skill brings comes
-    with that skill on, or when the bot's own list names it; any other comes
+    only with that skill on, whatever the bot's own list names; any other comes
     with a list that names it, or with no list at all."""
-    if key in brought:
-        return True
     if key in skill_owned:
-        return allowed is not None and key in allowed
+        return key in brought
     return allowed is None or key in allowed
 
 

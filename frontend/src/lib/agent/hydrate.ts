@@ -166,7 +166,7 @@ function contextOf(
   return { context_tokens: tokens, context_window: toMeasure(entry.context_window) }
 }
 
-const COMPACTED_BY: readonly CompactionBy[] = ['auto', 'manual', 'engine']
+const COMPACTED_BY: readonly CompactionBy[] = ['auto', 'manual', 'engine', 'fresh']
 
 function toCompactedBy(value: unknown): CompactionBy {
   return COMPACTED_BY.find((by) => by === value) ?? 'auto'

@@ -416,3 +416,20 @@ def test_a_routine_that_trades_alone_runs_with_the_shell_off_at_full_access(
     assert "Bash" not in turn[turn.index("--tools") + 1]
     assert turn[turn.index("--permission-mode") + 1] == "default"
     assert "--add-dir" not in turn and "--permission-prompt-tool" not in turn
+
+
+def test_an_engine_run_that_trades_alone_is_offered_no_skill_and_no_code_runner(
+    any_engine: SimpleNamespace,
+) -> None:
+    from services.agent import bots
+
+    bots.set_skills(None, USER, ["backtesting"])
+
+    _run_routine(_engine_chat(any_engine.model_id), ALONE)
+    alone = _taught(any_engine.home, any_engine.fake)
+    _run_routine(_engine_chat(any_engine.model_id), {"trading_enabled": True})
+    both = _taught(any_engine.home, any_engine.fake)
+
+    assert alone, "the engine recorded nothing"
+    assert "run_backtest" not in alone and "backtesting" not in alone
+    assert "run_backtest" in both[len(alone) :]

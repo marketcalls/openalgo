@@ -21,6 +21,7 @@ import ntpath
 import os
 import posixpath
 import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -250,6 +251,27 @@ def folder_refusal(folder: str) -> str | None:
         return "Choose a folder outside OpenAlgo's own folder, not one that holds it."
     if _within(folder, root):
         return "Choose a folder outside OpenAlgo's own folder."
+    return _scratch_refusal(folder)
+
+
+def _scratch_refusal(folder: str) -> str | None:
+    """Why ``folder`` would reach the folders backtests and Code routines run in.
+
+    SECURITY: each run writes its inputs and result in a folder of its own in the
+    system temp folder, and a command confined to a work folder that holds it, or
+    lies in one of those folders, could rewrite a running backtest's strategy or
+    result.
+    """
+    from services.agent import routine_code
+    from services.agent.backtest import runner
+
+    temp = tempfile.gettempdir()
+    if _within(temp, folder):
+        return f"Choose a folder that does not hold {temp}, where backtests and routines run."
+    if _within(folder, temp):
+        first = _real(folder)[len(_real(temp)) :].lstrip("\\/").split(_flavour().sep)[0]
+        if first.startswith((runner.SCRATCH_PREFIX, routine_code.SCRATCH_PREFIX)):
+            return "Choose a folder outside the folders backtests and routines run in."
     return None
 
 

@@ -69,6 +69,7 @@ db/update_check.json
 !all_symbols.csv
 !data/qtyfreeze.csv
 !docs/migration/*.csv
+!test/fixtures/backtest/*.csv
 
 # Environments 
 .env 

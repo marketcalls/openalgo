@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from database import agent_db
-from services.agent import bots, events, inbox, live_turns, prompts, report_delivery
+from services.agent import bots, compaction, events, inbox, live_turns, prompts, report_delivery
 from services.agent import routine_schedule as schedules
 from utils.logging import get_logger
 
@@ -266,10 +266,18 @@ def _write(chat: int, held: Mapping[str, Any]) -> bool:
 
 
 def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptSection | None:
-    """The newest reports written into this chat, as outside text the bot may read."""
+    """The newest reports written into this chat since its fresh start, as outside text the
+    bot may read."""
     if conversation_id is None or not user_id:
         return None
-    rows = agent_db.reports_in(conversation_id, SHOWN_IN_SECTION)
+    try:
+        fresh_start = compaction.fresh_start_id(conversation_id)
+    except Exception:
+        logger.exception(
+            "Left the reports out of chat %s: its fresh start is unknown", conversation_id
+        )
+        return None
+    rows = agent_db.reports_in(conversation_id, SHOWN_IN_SECTION, after_message=fresh_start)
     if not rows:
         return None
     blocks = []

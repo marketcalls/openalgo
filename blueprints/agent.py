@@ -67,6 +67,7 @@ from flask import (
     session,
 )
 from flask.typing import ResponseReturnValue
+from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from database import agent_db, agent_engines_db
@@ -5701,16 +5702,106 @@ def compact_conversation(conversation_id: int):
     if folded is not None:
         return _ok({"data": folded})
     if reason == "busy":
-        return _error(
-            "A summary of this chat is already being written. Try again in a moment.",
-            409,
-            {"kind": "busy"},
-        )
+        return _error(COMPACT_BUSY, 409, {"kind": "busy"})
     return _error(
         "OpenAlgo could not summarize this chat. Try again, or start a new chat.",
         502,
         {"kind": "provider"},
     )
+
+
+FRESH_REFUSALS = {
+    compaction.REFUSED_EMPTY: "There is nothing to start fresh from: this chat is still empty.",
+    compaction.REFUSED_FRESH_ALREADY: "This chat already starts fresh here.",
+    compaction.REFUSED_AWAITING_APPROVAL: (
+        "Answer the order waiting for your approval first, then start fresh."
+    ),
+}
+COMPACT_BUSY = "A summary of this chat is already being written. Try again in a moment."
+STOP_BEFORE_FRESH = "Stop the answer first, then start fresh."
+STOPPED_STILL_SAVING = "The answer you stopped is still being saved. Start fresh in a moment."
+FRESH_SUMMARY_BUSY = "A summary of this chat is being written. Start fresh once it is done."
+UNDO_FRESH_GONE = "This fresh start can no longer be undone: a message came after it."
+UNDO_FRESH_BUSY = "Stop the answer first, then undo the fresh start."
+UNDO_SUMMARY_BUSY = "A summary of this chat is being written. Undo once it is done."
+#: How long an undo waits for a turn that is just registering.
+FRESH_CLAIM_WAIT_S = 2.0
+#: How long a fresh start waits for a turn the trader stopped to store its answer.
+FRESH_SETTLE_WAIT_S = 10.0
+
+
+@agent_bp.route("/api/conversations/<int:conversation_id>/fresh-start", methods=["POST"])
+@check_session_validity
+@_api_limit
+def start_fresh(conversation_id: int) -> ResponseReturnValue:
+    """Start the chat on new sessions for its model, and answer the divider.
+
+    The model no longer reads anything above the divider: an API model replays
+    no run from before it and carries no summary written before it, an engine
+    starts a new session, and no report written before it is read. A turn the
+    trader stopped is waited for until it has stored its answer, so every turn
+    that began before the divider is written above it. Every message stays,
+    and so do the bot's memory and learned skills. Refused while a turn runs,
+    while an order waits for approval and while a summary is being written.
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    with live_turns.while_settled(
+        conversation_id, username, timeout=FRESH_SETTLE_WAIT_S
+    ) as settled:
+        if not settled:
+            busy = live_turns.busy(conversation_id, username) or live_turns.starting(
+                conversation_id
+            )
+            return _error(
+                STOP_BEFORE_FRESH if busy else STOPPED_STILL_SAVING, 409, {"kind": "busy"}
+            )
+        try:
+            row, reason = compaction.start_fresh(conversation_id)
+        except SQLAlchemyError:
+            logger.exception("Could not start conversation %s fresh", conversation_id)
+            return _error("Could not start fresh. Try again.", 500)
+    if row is not None:
+        return _ok({"data": row})
+    if reason == compaction.REFUSED_BUSY:
+        return _error(FRESH_SUMMARY_BUSY, 409, {"kind": "busy"})
+    refusal = FRESH_REFUSALS.get(reason)
+    if refusal is not None:
+        return _error(refusal, 409, {"kind": "input"})
+    return _error("Could not start fresh. Try again.", 500)
+
+
+@agent_bp.route("/api/conversations/<int:conversation_id>/fresh-start/undo", methods=["POST"])
+@check_session_validity
+@_api_limit
+def undo_fresh_start(conversation_id: int) -> ResponseReturnValue:
+    """Remove the chat's fresh start and give it back the sessions it had.
+
+    Body: ``{"message_id": <the divider>}``. Only while no message follows the
+    divider; refused while a turn runs or is starting, and while a summary is
+    written (an engine's compaction included).
+    """
+    username, _row, error = _resolve_conversation(conversation_id)
+    if error:
+        return error
+    body = request.get_json(silent=True) or {}
+    message_id = body.get("message_id")
+    if not isinstance(message_id, int) or isinstance(message_id, bool):
+        return _error("message_id must be a message id", 400)
+    with live_turns.while_idle(conversation_id, username, timeout=FRESH_CLAIM_WAIT_S) as idle:
+        if not idle or live_turns.starting(conversation_id):
+            return _error(UNDO_FRESH_BUSY, 409, {"kind": "busy"})
+        try:
+            reason = compaction.undo_fresh_start(conversation_id, message_id)
+        except SQLAlchemyError:
+            logger.exception("Could not undo the fresh start of conversation %s", conversation_id)
+            return _error("Could not undo the fresh start. Try again.", 500)
+    if not reason:
+        return _ok({"data": {"message_id": message_id}})
+    if reason == compaction.REFUSED_BUSY:
+        return _error(UNDO_SUMMARY_BUSY, 409, {"kind": "busy"})
+    return _error(UNDO_FRESH_GONE, 409, {"kind": "input"})
 
 
 def _compact_engine_chat(conversation_id: int, engine_kind: str, model_id: Any):
@@ -5722,15 +5813,18 @@ def _compact_engine_chat(conversation_id: int, engine_kind: str, model_id: Any):
             409,
             {"kind": "input"},
         )
-    try:
-        compacted = engine_chat.compact_now(
-            row, conversation_id, sign_in_command=_engine_sign_in_command(engine_kind)
-        )
-    except engine_chat.EngineRefusal as exc:
-        return _engine_refusal(exc)
-    except Exception:
-        logger.exception("Could not compact engine conversation %s", conversation_id)
-        return _error("Could not start the engine", 500)
+    with compaction.holding_fold(conversation_id) as held:
+        if not held:
+            return _error(COMPACT_BUSY, 409, {"kind": "busy"})
+        try:
+            compacted = engine_chat.compact_now(
+                row, conversation_id, sign_in_command=_engine_sign_in_command(engine_kind)
+            )
+        except engine_chat.EngineRefusal as exc:
+            return _engine_refusal(exc)
+        except Exception:
+            logger.exception("Could not compact engine conversation %s", conversation_id)
+            return _error("Could not start the engine", 500)
     if compacted.row is not None:
         return _ok({"data": compacted.row})
     return _error(compacted.sentence, 502, {"kind": "provider"})
@@ -5868,6 +5962,7 @@ class _TurnRecorder:
         "_usage",
         "_viz",
         "confirm",
+        "fresh_start",
         "notices",
         "paused",
         "run_id",
@@ -5877,7 +5972,10 @@ class _TurnRecorder:
         "tools",
     )
 
-    def __init__(self) -> None:
+    def __init__(self, fresh_start: int | None = None) -> None:
+        #: The chat's newest fresh start when the turn began reading it, or None
+        #: for a turn that resumes one (:func:`_persist_turn`).
+        self.fresh_start = fresh_start
         self.text: list[str] = []
         self.tools: list[dict[str, Any]] = []
         self.notices: list[dict[str, Any]] = []
@@ -6191,6 +6289,7 @@ def _stream_response(
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
     trading: bool = False,
+    read_mark: object | None = None,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
 
@@ -6220,6 +6319,7 @@ def _stream_response(
         waits_unwatched=unattended is not None,
         cancel=cancel,
         background=unattended is not None,
+        read_mark=read_mark,
     )
     if allowance is not None:
         routine_trading.answer_in(conversation_id, username, allowance)
@@ -6700,14 +6800,34 @@ def _store_steer(recorder: _TurnRecorder, conversation_id: int, payload: dict[st
     )
 
 
+def _crossed_fresh_start(recorder: _TurnRecorder, conversation_id: int) -> bool:
+    """Whether the chat was started fresh after the turn began reading it."""
+    return (
+        recorder.fresh_start is not None
+        and compaction.fresh_start_id(conversation_id) != recorder.fresh_start
+    )
+
+
 def _persist_turn(recorder: _TurnRecorder, conversation_id: int, username: str) -> None:
     """Write the finished turn, and bind the conversation to its agno session.
+
+    Nothing of the chat above a fresh start reaches a turn below it: a turn
+    that began reading the chat before a fresh start stores neither its answer
+    nor its session, and no turn binds the chat to a session a fresh start left
+    (an approval resumed from the Inbox included).
 
     Never raises. A conversation that could not be written is a lost transcript;
     failing the response the operator already received would be worse.
     """
     try:
-        if recorder.session_id:
+        if _crossed_fresh_start(recorder, conversation_id):
+            logger.warning(
+                "A fresh start of conversation %s landed while its turn read the chat; "
+                "the turn's answer and session are not kept",
+                conversation_id,
+            )
+            return
+        if recorder.session_id and not compaction.retired(conversation_id, recorder.session_id):
             row = agent_db.get_conversation(conversation_id, username)
             if row is not None and row.agno_session_id != recorder.session_id:
                 agent_db.update_conversation(
@@ -7299,8 +7419,9 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         payload: One serialised model dict, or a list of them.
 
     Returns:
-        The same shape, with ``supports_reasoning`` resolved and
-        ``supports_pdf``, which has no column, added.
+        The same shape, with ``supports_reasoning`` resolved, and
+        ``supports_pdf`` and ``context_window`` (the catalogue's input window,
+        or None), which have no column, added.
     """
     if isinstance(payload, list):
         return [_with_resolved_capabilities(item) for item in payload]
@@ -7320,7 +7441,12 @@ def _with_resolved_capabilities(payload: Any) -> Any:
         logger.exception("Could not resolve reasoning support for %s/%s", kind, name)
         return payload
 
-    return {**payload, "supports_reasoning": resolved, "supports_pdf": reads_pdf}
+    return {
+        **payload,
+        "supports_reasoning": resolved,
+        "supports_pdf": reads_pdf,
+        "context_window": catalog.input_window(litellm_id),
+    }
 
 
 def _analyzer_mode() -> bool:
@@ -7480,7 +7606,7 @@ def _start_chat_turn(
     allowance: routine_trading.Allowance | None = None,
     switches_off: frozenset[str] = frozenset(),
     also: report_delivery.AlsoSend | None = None,
-):
+) -> ResponseReturnValue:
     """Start one turn from a ``/chat/stream`` body: its SSE response, or an error response.
 
     ``origin`` marks a message the server wrote, such as a check-back's, and
@@ -7488,7 +7614,37 @@ def _start_chat_turn(
     ``allowance`` is a run of a routine that trades on its own; ``also``, a
     check-back's turn whose answer also goes to other channels. ``switches_off``
     names the switches a server turn's starter knows keep an ability off.
+    A fresh start of the chat is refused from when the turn begins reading it
+    until it is running or refused.
     """
+    with live_turns.readings() as readings:
+        return _open_chat_turn(
+            ticket,
+            username,
+            api_key,
+            body,
+            readings,
+            origin=origin,
+            search_words=search_words,
+            allowance=allowance,
+            switches_off=switches_off,
+            also=also,
+        )
+
+
+def _open_chat_turn(
+    ticket: stream_registry.StreamTicket,
+    username: str,
+    api_key: str,
+    body: dict,
+    readings: live_turns.Readings,
+    *,
+    origin: str | None,
+    search_words: str,
+    allowance: routine_trading.Allowance | None,
+    switches_off: frozenset[str],
+    also: report_delivery.AlsoSend | None,
+) -> ResponseReturnValue:
     message = str(body.get("message") or "").strip()
     if not message:
         return _error("A message is required", 400)
@@ -7527,6 +7683,7 @@ def _start_chat_turn(
             api_key,
             body,
             engine_model,
+            readings,
             _EngineAsk(
                 message=message,
                 surface=surface,
@@ -7564,7 +7721,13 @@ def _start_chat_turn(
             return _engine_refusal(pinned)
         if live_turns.busy(conversation_id, username):
             return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
-    session_id = conversation.agno_session_id
+    read_mark = readings.take(conversation_id)
+    try:
+        fresh_start = compaction.fresh_start_id(conversation_id)
+        session_id = agent_db.agno_session_of(conversation_id)
+    except Exception:
+        logger.exception("Could not read the sessions of conversation %s", conversation_id)
+        return _error("Could not start the agent", 500)
     if not conversation.title:
         agent_db.update_conversation(conversation_id, username, title=message[:80])
     history = compaction.History() if opened_here else _history_of(conversation_id, wait=True)
@@ -7672,7 +7835,7 @@ def _start_chat_turn(
         extra_lines=runtime_lines,
     )
 
-    recorder = _TurnRecorder()
+    recorder = _TurnRecorder(fresh_start)
     chunks = agent_stream.stream_run(
         agent,
         model_input,
@@ -7702,6 +7865,7 @@ def _start_chat_turn(
         surface=surface,
         unattended=None if origin is None else _Unattended(origin, message, allowance, also),
         trading=context.trading_enabled,
+        read_mark=read_mark,
     )
 
 
@@ -8330,6 +8494,7 @@ def _signed_out_backup(
     ask: _EngineAsk,
     conversation: Any,
     reason: str,
+    readings: live_turns.Readings,
 ):
     """Answer with the backup when the engine is known to be signed out before the turn.
 
@@ -8349,6 +8514,8 @@ def _signed_out_backup(
     conversation_id = conversation.id
     if live_turns.busy(conversation_id, username):
         return _error(engine_run.BUSY, 409, {"kind": engine_chat.ERROR_KIND_BUSY})
+    read_mark = readings.take(conversation_id)
+    fresh_start = compaction.fresh_start_id(conversation_id)
     try:
         stream = _backup_run(username, api_key, body, ask, conversation_id, backup, before=None)
     except builder.AgentBuildError as exc:
@@ -8399,7 +8566,7 @@ def _signed_out_backup(
 
     return _stream_response(
         announced(),
-        _TurnRecorder(),
+        _TurnRecorder(fresh_start),
         conversation_id,
         username,
         ticket,
@@ -8408,6 +8575,7 @@ def _signed_out_backup(
         unattended=None
         if ask.origin is None
         else _Unattended(ask.origin, ask.message, also=ask.also),
+        read_mark=read_mark,
     )
 
 
@@ -8426,6 +8594,7 @@ def _engine_chat_turn(
     api_key: str,
     body: dict,
     row: agent_db.AgProviderModel,
+    readings: live_turns.Readings,
     ask: _EngineAsk,
 ):
     """A chat or chart turn on an engine row: every refusal, the bridge, the claim, then
@@ -8458,7 +8627,7 @@ def _engine_chat_turn(
     except engine_chat.EngineRefusal as exc:
         if exc.kind == ErrorKind.SIGNED_OUT:
             backed = _signed_out_backup(
-                ticket, username, api_key, body, row, ask, conversation, exc.sentence
+                ticket, username, api_key, body, row, ask, conversation, exc.sentence, readings
             )
             if backed is not None:
                 return backed
@@ -8507,6 +8676,8 @@ def _engine_chat_turn(
         )
     )
     try:
+        read_mark = readings.take(conversation_id)
+        fresh_start = compaction.fresh_start_id(conversation_id)
         effort = None if quick is not None else engine_chat.effort_for(turn, ask.effort, row)
         sign_in_command = _engine_sign_in_command(turn.spec.kind)
         tools = engine_chat.open_tools(context, turn.spec, orders=quick is None)
@@ -8589,7 +8760,7 @@ def _engine_chat_turn(
             )
         response = _stream_response(
             _announced(None, chunks, quick),
-            _TurnRecorder(),
+            _TurnRecorder(fresh_start),
             conversation_id,
             username,
             ticket,
@@ -8604,6 +8775,7 @@ def _engine_chat_turn(
                 else _Unattended(ask.origin, ask.message, ask.allowance, ask.also)
             ),
             trading=context.trading_enabled,
+            read_mark=read_mark,
         )
     except BaseException:
         run.abandon()
