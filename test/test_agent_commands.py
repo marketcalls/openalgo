@@ -743,10 +743,7 @@ class TestTheGrant:
         assert menu.where == "this chat"
         assert menu.path == ""
         told = builder.switches_told(replace(granted, bot_id=bot_id))
-        assert any(
-            '"Full access" [chat_level] in this chat.' in line
-            for line in told.lines
-        )
+        assert any('"Full access" [chat_level] in this chat.' in line for line in told.lines)
 
     def test_the_grant_never_comes_from_a_stored_session_state(self) -> None:
         grant = levels.CommandGrant(level="full", folder="/x", bot_id=None, bot_name="b")
