@@ -91,6 +91,37 @@ fix, live in [docs/releases](releases/).
   engine runs its Test once more, by itself when "Re-test engines
   automatically" is on.
 
+### Agent: Grok Build in the Docker install
+
+- **Install and sign in inside the container.** Install Grok Build in the
+  container with xAI's own installer, `docker exec -it openalgo-web bash -c
+  'curl -fsSL https://x.ai/cli/install.sh | bash'`, then sign in with a code
+  from Agent settings, or with `docker exec -it openalgo-web
+  /home/appuser/.grok/bin/grok login --device-auth`. The program and your
+  sign-in stay on the `openalgo_home` volume across image updates.
+  `install-docker.sh` now offers to install it with Claude Code and Codex
+  (it asks, default No) and prints its sign-in command.
+- **Tested in the image.** CI installs the real Grok Build, signed out, in the
+  built image on amd64 and arm64, checks that OpenAlgo finds it and reads it
+  as signed out, and starts its ACP server the way a turn starts an engine,
+  asking it only to initialize. OpenAlgo does not run Grok Build replies yet.
+- **Grok Build on Windows.** xAI now publishes a Windows installer. OpenAlgo
+  has not been checked against Grok Build on Windows, so Agent settings now
+  says "OpenAlgo does not support Grok Build on Windows yet." and names the engines
+  it does offer there, in place of saying Grok Build is not available there.
+
+### Agent: a chat's own command level from every surface
+
+- **The card opens the chat.** In a container, when a chat's own level is
+  below Full access, the settings card now opens that chat on the Agent page,
+  where its command menu is: from the /trading Assistant panel the card's
+  button does, and Telegram and WhatsApp get the chat's link. On that chat
+  itself the card names the menu under the message box and shows no button.
+- **No Full access by a race.** In a container, a request that does not
+  confirm Full access can no longer put a bot or a chat back at Full access
+  after another request lowered it: the save is one conditional write, and
+  such a request is asked to confirm instead.
+
 ## [Unreleased]
 
 ### Agent: bots run commands, when you turn it on

@@ -10,7 +10,7 @@ interface Card {
   ability: string
   name: string
   where: string
-  /** The page the button opens; null for a control in the chat itself, which has no button. */
+  /** The page the button opens; null when it is not known, and then there is no button. */
   path: string | null
 }
 
@@ -19,10 +19,16 @@ function text(spec: Record<string, unknown>, key: string): string | null {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
-/** Only a page of the agent's own settings is linked: the card never leaves this app. */
+const CHAT_PAGE = /^\/agent\/c\/\d+$/
+
+/** Only a page of the agent's own settings, or one chat on the Agent page, is linked: the
+ * card never leaves this app. */
 function isAgentPage(path: string): boolean {
-  return /^\/agent(?:\/config\/[a-z-]+|\?(?:bot=\d+&)?settings=(?:details|tools|connectors|skills|commands))$/.test(
-    path
+  return (
+    CHAT_PAGE.test(path) ||
+    /^\/agent(?:\/config\/[a-z-]+|\?(?:bot=\d+&)?settings=(?:details|tools|connectors|skills|commands))$/.test(
+      path
+    )
   )
 }
 
@@ -39,7 +45,7 @@ function useTarget(path: string): To {
   return { pathname: location.pathname, search: `?${search}` }
 }
 
-/** The page a card's button opens: null for a control in the chat itself (an empty path),
+/** The page a card's button opens: null when the server knows none (an empty path),
  * undefined for a path that is not an agent page. */
 function cardPath(value: unknown): string | null | undefined {
   if (value === '') return null
@@ -69,7 +75,10 @@ export function SettingOffCard({
 }) {
   const card = cardOf(spec)
   const target = useTarget(card?.path ?? '')
+  const { pathname } = useLocation()
   if (!card) return null
+  const chat = card.path !== null && CHAT_PAGE.test(card.path)
+  const button = card.path !== null && card.path !== pathname
   return (
     <div
       className={cn(
@@ -85,9 +94,12 @@ export function SettingOffCard({
           {card.where}.
         </p>
       </div>
-      {card.path ? (
+      {button ? (
         <Button asChild size="sm" variant="outline" className="self-start">
-          <Link to={target}>Open {card.where}</Link>
+          <Link to={target}>
+            Open {card.where}
+            {chat ? ' on the Agent page' : ''}
+          </Link>
         </Button>
       ) : null}
     </div>
