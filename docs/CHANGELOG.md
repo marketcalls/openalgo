@@ -110,6 +110,17 @@ fix, live in [docs/releases](releases/).
   says "OpenAlgo does not support Grok Build on Windows yet." in place of
   saying Grok Build is not available there.
 
+### Agent: a chat's own command level from every surface
+
+- **The card opens the chat.** In a container, when a chat's own level is
+  below Full access, the settings card now opens that chat on the Agent page,
+  where its command menu is: from the /trading Assistant panel the card's
+  button does, and Telegram and WhatsApp get the chat's link. On that chat
+  itself the card names the menu under the message box and shows no button.
+- **No Full access by a race.** In a container, a request that asks for Full
+  access without confirming it can no longer put a chat back at Full access
+  after another request lowered it: the move is one conditional write.
+
 ## [Unreleased]
 
 ### Agent: bots run commands, when you turn it on

@@ -1009,6 +1009,29 @@ class TestSwitchOff:
 
         assert switches.chat_app_line(spec) is None
 
+    @pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART])
+    def test_a_chat_s_own_level_card_opens_that_chat_on_the_agent_page(
+        self, chat: int, surface: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOST_SERVER", "https://algo.example.com")
+        off = frozenset({switches.Switch.CHAT_COMMAND_LEVEL.value})
+        context = replace(_context(chat, surface), switches_off=off)
+        functions = {name: f for kit in api_toolkits(context) for name, f in kit.functions.items()}
+
+        outcome = bridge_tools.run_function(
+            bridge_tools.prepare(functions[switches.SETTING_TOOL]),
+            {"switch": switches.Switch.CHAT_COMMAND_LEVEL.value},
+        )
+        sink = context.extras[viz_sink.SINK_KEY]
+        frames = viz_sink.frame_hook(sink)(switches.SETTING_TOOL, outcome.text)
+        spec = next(frame.to_dict() for frame in frames)["spec"]
+
+        assert spec["path"] == f"/agent/c/{chat}"
+        assert switches.chat_app_line(spec) == (
+            'Running commands in a container below Full access is off. Turn on "Full access" '
+            f"in this chat on the Agent page: https://algo.example.com/agent/c/{chat}"
+        )
+
     def test_a_chat_app_turn_with_trading_off_names_the_apps_switch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

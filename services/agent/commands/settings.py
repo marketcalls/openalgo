@@ -473,23 +473,36 @@ def set_chat_level(
 ) -> bool:
     """Store a chat's own level, None to follow its bot. False when there is no such chat.
 
+    In a container a move to Full access is one conditional write. Unconfirmed, it
+    matches only a chat already at Full access, so a request that lowered the level
+    in the meantime is never undone; confirmed, it records the confirmation when the
+    level moves.
+
     Raises:
         FullAccessUnconfirmed: The chat moves to Full access in a container, not confirmed.
         SQLAlchemyError: The read or the write failed.
     """
     confirmation = full_access_confirmation()
-    change = None
-    if level == FULL and confirmation is not None:
-        current = agent_commands_db.chat_level(conversation_id, user_id)
-        if current is None:
-            return False
-        if current.level != FULL:
-            if not confirmed_full:
-                raise FullAccessUnconfirmed(confirmation)
-            change = _confirmation_change(
-                f"Full access confirmed in a container for chat {conversation_id}", confirmation
-            )
-    return agent_commands_db.set_conversation_level(conversation_id, user_id, level, change)
+    if level != FULL or confirmation is None:
+        return agent_commands_db.set_conversation_level(conversation_id, user_id, level)
+    if confirmed_full:
+        change = _confirmation_change(
+            f"Full access confirmed in a container for chat {conversation_id}", confirmation
+        )
+        moved = agent_commands_db.set_conversation_level(
+            conversation_id, user_id, FULL, change, from_full=False
+        )
+    else:
+        moved = agent_commands_db.set_conversation_level(
+            conversation_id, user_id, FULL, from_full=True
+        )
+    if moved:
+        return True
+    if agent_commands_db.chat_level(conversation_id, user_id) is None:
+        return False
+    if not confirmed_full:
+        raise FullAccessUnconfirmed(confirmation)
+    return True
 
 
 def grant_for(
