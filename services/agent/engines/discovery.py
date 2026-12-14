@@ -22,7 +22,7 @@ waits on a probe and returns::
       "checked_at": str | None,   # ISO 8601 UTC of the snapshot shown
       "engines": [                # every spec, in engines.md order
         {
-          "kind": "claude_code" | "codex" | "grok",
+          "kind": "claude_code" | "codex" | "grok" | "opencode",
           "title": "Claude Code",
           "installed": bool | None,       # None: could not tell (timeout, permission, ...)
           "path": str | None,             # the copy in use, absolute

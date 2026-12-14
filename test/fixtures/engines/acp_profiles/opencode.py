@@ -20,6 +20,7 @@ is refused with opencode 1.19.0's own words.
 
 from __future__ import annotations
 
+import io
 import sys
 
 import _fake_common as fake
@@ -94,7 +95,8 @@ def models(settings: dict) -> int:
 
 
 def handle(argv: list[str], settings: dict) -> int | None:
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if argv in (["providers", "list"], ["auth", "list"]):
         return providers(settings)
     if argv == ["models"]:

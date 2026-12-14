@@ -419,7 +419,9 @@ describe('EnginesPanel', () => {
       'Run the sign-in command below'
     )
     expect(
-      within(opencode).getByText('& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login')
+      within(opencode).getByText(
+        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
+      )
     ).toBeVisible()
   })
 

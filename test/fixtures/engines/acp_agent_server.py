@@ -567,7 +567,8 @@ def serve(shape: Shape, settings: dict) -> int:
                 return 0
             method = message.get("method")
             request_id = message.get("id")
-            params = message.get("params") if isinstance(message.get("params"), dict) else {}
+            given = message.get("params")
+            params: dict = given if isinstance(given, dict) else {}
             if method == "initialize":
                 agent.initialize(request_id)
             elif method in ("session/new", "session/load", "session/resume"):
