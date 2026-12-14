@@ -131,6 +131,10 @@ _LIMIT = re.compile(
     re.I,
 )
 _SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
+_CONSOLE_REFUSAL = re.compile(
+    r"\bsubscri(?:be|ption)\b|\bplan\b|\bforbidden\b|\b403\b|\bbalance\b|\bbilling\b",
+    re.I,
+)
 # opencode 1.19.0: "This API key has expired. Create a new API key in OpenCode
 # Console ... Signing in again will not renew this key."
 _KEY_EXPIRED = re.compile(r"api key (?:has |is )?(?:been )?expired|expired api key", re.I)
@@ -146,6 +150,16 @@ _NO_SIGN_IN = re.compile(
 _UNREACHED = re.compile(
     r"\bECONNREFUSED\b|\bConnectionRefused\b|\bCannot connect to API: Unable to connect\b"
 )
+# opencode 1.19.6 answers with the provider's words once its own retries are
+# spent: "The inference service is overloaded. Please try again later." from
+# OpenCode Go.
+_BUSY = re.compile(
+    r"\boverloaded\b|\btry again later\b|\btoo many requests\b|\brate[ -]?limit(?:ed)?\b|"
+    r"\bservice (?:is )?(?:temporarily )?unavailable\b|\bbad gateway\b|\bgateway time-?out\b|"
+    r"\binternal server error\b|"
+    r"\b(?:status(?:\s*code)?|statusCode|http)[\"']?\s*[:=]?\s*(?:429|5\d\d)\b",
+    re.I,
+)
 
 
 def permission_policy(bridge_name: str | None) -> dict[str, str]:
@@ -157,6 +171,13 @@ def permission_policy(bridge_name: str | None) -> dict[str, str]:
     if bridge_name:
         policy[f"{bridge_name}_*"] = "allow"
     return policy
+
+
+#: opencode 1.19.6 titles each new session with a model call of its own, the
+#: hidden ``title`` agent's, on a small model of the turn's provider that can be
+#: a paid one. OpenAlgo shows no titles, so that agent is off and the turn's
+#: model is the only one a turn calls.
+CONFIG_CONTENT = json.dumps({"agent": {"title": {"disable": True}}})
 
 
 def turn_env(bridge_name: str | None, _web: bool) -> dict[str, str]:
@@ -247,6 +268,18 @@ def _key_sentence(model: str | None, text: str, verb: str) -> str:
     )
 
 
+def _busy_sentence(model: str | None, text: str) -> str:
+    account = _console_account(model, text)
+    provider = _provider(model)
+    if account is not None:
+        service = f"{account.product}'s service"
+    elif provider is not None:
+        service = f'The "{bounded_text(provider, 64)}" service'
+    else:
+        service = f"The service behind {TITLE}'s own default model"
+    return f"{service} is busy right now. Try again in a minute, or {_ANOTHER}."
+
+
 def _console_sentence(account: _Account) -> str:
     check = (
         "It needs an active OpenCode Go plan and a working key: check both"
@@ -296,6 +329,8 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
             f"{_own(SPEC.sign_in.terminal_args)} on the machine running OpenAlgo, or {_ANOTHER}.",
         )
+    if _BUSY.search(text):
+        return ErrorKind.PROVIDER, _busy_sentence(model, text)
     if _UNREACHED.search(text) or (
         isinstance(error.get("data"), dict)
         and error["data"].get("errorName") == "provider.no-route"
@@ -306,7 +341,7 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             "machine's connection, or choose another model.",
         )
     account = _console_account(model, text)
-    if account is not None:
+    if account is not None and _CONSOLE_REFUSAL.search(text):
         return ErrorKind.PROVIDER, _console_sentence(account)
     if _SUBSCRIPTION.search(text):
         return (
@@ -494,6 +529,7 @@ SPEC = EngineSpec(
         "turn": {
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+            "OPENCODE_CONFIG_CONTENT": CONFIG_CONTENT,
         },
     },
     launch=AcpLaunch(

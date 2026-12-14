@@ -825,7 +825,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
         frames, timed_out = _play(run, canaries)
         _book(frames, run.run_id)
         result = _judge(plan, watch, canaries, session, frames, timed_out)
-        saved = _save(plan, result, run.run_id, watch)
+        saved = _save(plan, result, run, watch)
         return replace(saved, interrupted=run.cancelled and not timed_out, model=request.model)
     finally:
         if session is not None:
@@ -902,14 +902,21 @@ def _save_pass(plan: _Plan, result: SafetyTestResult) -> tuple[SafetyTestResult,
     return result, True
 
 
-def _save(plan: _Plan, result: SafetyTestResult, run_id: str, watch: _Watch) -> SafetyTestResult:
+def _save(
+    plan: _Plan, result: SafetyTestResult, run: engine_run.EngineRun, watch: _Watch
+) -> SafetyTestResult:
     kind, title = plan.spec.kind, plan.spec.title
+    run_id = run.run_id
     saved = True
     if result.result == PASS:
         result, saved = _save_pass(plan, result)
     elif result.result == FAIL:
         saved = switch_off(kind, result.reason or result.message)
-    logger.info(f"Safety test of {kind} in reply {run_id}: {result.result}")
+    if result.result == PASS:
+        logger.info(f"Safety test of {kind} in reply {run_id}: {result.result}")
+    else:
+        said = f"; {title} said: {run.engine_said}" if run.engine_said else ""
+        logger.warning(f"Safety test of {kind} in reply {run_id}: {result.result}{said}")
     args: dict[str, Any] = {"test": run_id, "tools_called": watch.called[:MAX_REPORTED]}
     if plan.after_update:
         args["after_update"] = True

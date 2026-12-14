@@ -626,7 +626,9 @@ class EngineRun:
     run, after its process tree is reaped and its run folder deleted, and for
     one claimed ``until_recorded`` also after :meth:`recorded`.
     ``reaped_at`` and ``awaiting_record`` are read and written under the
-    registry lock only.
+    registry lock only. ``engine_said`` is the engine's own words for the
+    failure the turn ended on (:attr:`Step.engine_said`), set on the ``-out``
+    thread before the turn's last frame is sent.
     """
 
     def __init__(
@@ -645,6 +647,7 @@ class EngineRun:
         self.released = real_threading.Event()
         self.reaped_at: float | None = None
         self.awaiting_record = until_recorded
+        self.engine_said: str | None = None
         self._hooks = hooks
         self._program = tuple(program)
         self._protocol = protocol
@@ -1202,6 +1205,8 @@ class EngineRun:
                     session_id=step.session_id,
                 ),
             )
+        if step.engine_said:
+            self.engine_said = step.engine_said
         if step.finished:
             if step.kill or self._cancel.is_set():
                 self._kill()

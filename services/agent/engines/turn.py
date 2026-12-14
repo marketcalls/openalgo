@@ -225,6 +225,9 @@ class Step:
             order before stdin closes.
         relaunch: Stop this process and start the CLI again with what
             :meth:`TurnProtocol.launch` returns next; the frames are dropped.
+        engine_said: The engine's own words for the failure an error frame in
+            ``frames`` explains, keys and account ids masked: for the log,
+            never for the trader.
     """
 
     frames: list[Frame] = field(default_factory=list)
@@ -234,6 +237,7 @@ class Step:
     kill: bool = False
     send: list[bytes] = field(default_factory=list)
     relaunch: bool = False
+    engine_said: str | None = None
 
 
 class TurnProtocol(Protocol):

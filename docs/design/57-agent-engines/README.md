@@ -1122,6 +1122,19 @@ OpenAlgo does not know adds.
 - Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
   with `-32603` "OpenCode service failure" from its `session` service, which
   `AcpLaunch.session_gone` reads as gone, so the turn starts a new session.
+- Titles: opencode 1.19.6 names each new session with a call of its hidden
+  `title` agent, forked and its failure ignored, on a small model of the
+  turn's provider (`Provider.getSmallModel`: `gpt-nano` on OpenCode Zen, a
+  paid model even for a turn on a free one). Every OpenCode child gets
+  `OPENCODE_CONFIG_CONTENT` `{"agent":{"title":{"disable":true}}}`, which
+  opencode loads after its configuration folders whatever
+  `OPENCODE_DISABLE_PROJECT_CONFIG` says, so a turn calls only its own model.
+- Errors: an error answer's own words (`acp.core.engine_words`, keys and
+  prefixed account ids such as a console workspace masked) ride on the step
+  (`Step.engine_said`) to the run, and a safety test that does not pass logs
+  them on its result line. A busy service (overloaded, rate limited, 429 or
+  5xx) has its own sentence; the OpenCode Go plan-or-key sentence is only for
+  errors that name a plan, subscription, balance, billing or a 403.
 
 ### Confinement
 
@@ -1346,7 +1359,7 @@ engine's batch must show against the real CLI before its spec ships
 | Claude Code | `--tools` with only `ToolSearch`, and `WebSearch,WebFetch` when the chat has the web (`""` on a turn without the bridge), `--strict-mcp-config`, hooks off, every connection through the egress guard; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
 | Codex | features, subagents and questions off, `web_search="live"` (`"disabled"` when the chat has no web) with `standalone_web_search` off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off, every connection through the egress guard; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
 | Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools | ACP `mcpServers` | the profile holds on the installed version (verified only on 1.0.41); `search_tool` reaches only MCP tools |
-| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_PURE=1`; a home, `XDG_CONFIG_HOME`, database and managed folder of OpenAlgo's own; no turn while a `wellknown` sign-in or managed configuration is there | ACP `mcpServers` | a shell and a file read are denied; the operator's configuration, plugins and MCP servers never load |
+| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_PURE=1`, `OPENCODE_CONFIG_CONTENT` with its title agent off; a home, `XDG_CONFIG_HOME`, database and managed folder of OpenAlgo's own; no turn while a `wellknown` sign-in or managed configuration is there | ACP `mcpServers` | a shell and a file read are denied; the operator's configuration, plugins and MCP servers never load |
 | GitHub Copilot | `allow_all` stays off and `COPILOT_ALLOW_ALL` never reaches it, so every tool asks | launch file, `--additional-mcp-config @<run>/copilot-mcp.json`, with `mcpServers: []` over ACP | reads ask; servers from Copilot's own config are absent or ask |
 | Cursor | no `--force`, no `--auto-review` | ACP `mcpServers` | reads ask; whether the bridge needs `--approve-mcps`, and whether that flag also approves servers from Cursor's own config |
 | Kimi Code | `session/set_mode` to the advertised asking mode on every session, because a session reports `default` while running config.toml's yolo | ACP `mcpServers` | reads ask in that mode |

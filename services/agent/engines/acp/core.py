@@ -76,7 +76,7 @@ from services.agent.frames import (
     Usage,
     for_call,
 )
-from services.agent.safety.audit import redact
+from services.agent.safety.audit import redact, redact_secrets
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -98,6 +98,8 @@ ENDS = frozenset({"completed", "failed"})
 _SESSION_GONE_WORDS = ("not found", "no session", "unknown session", "does not exist")
 #: The session ids a later turn can carry (``turn.TurnRequest``).
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+#: An account's opaque id, as the workspace in an OpenCode Console address.
+_ACCOUNT_ID = re.compile(r"\b[a-z]{2,8}_[A-Za-z0-9]{12,}\b")
 
 INSTRUCTIONS_REPLACED = (
     "OpenAlgo's instructions for this conversation have changed. Follow these from now on, "
@@ -125,6 +127,18 @@ def _remember_given(session_id: str, digest: str) -> None:
         _given.move_to_end(session_id)
         while len(_given) > MAX_GIVEN:
             _given.popitem(last=False)
+
+
+def engine_words(error: Mapping[str, Any]) -> str:
+    """What the agent said in an error answer, keys and account ids masked, for the log."""
+    data = error.get("data")
+    data = data if isinstance(data, Mapping) else {}
+    parts = (error.get("message"), data.get("message"), data.get("details"), data.get("errorName"))
+    said = " | ".join(dict.fromkeys(part.strip() for part in parts if isinstance(part, str)))
+    code = error.get("code")
+    if isinstance(code, int) and not isinstance(code, bool):
+        said = f"{code} {said}".strip()
+    return bounded_text(_ACCOUNT_ID.sub("<id>", redact_secrets(said)))
 
 
 def forget_given() -> None:
@@ -604,7 +618,12 @@ class AcpStream:
             self._ended = True
             return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
         self._ended = self._explained = True
-        return Step([self._error_frame(error), _incomplete()], finished=True, kill=True)
+        return Step(
+            [self._error_frame(error), _incomplete()],
+            finished=True,
+            kill=True,
+            engine_said=engine_words(error) or None,
+        )
 
     def _error_frame(self, error: Mapping[str, Any]) -> Error:
         title = self._spec.title

@@ -24,8 +24,9 @@ Knobs, all optional:
   app-server turn; see ``fake_codex_app_server.py``.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
-the environment's variable **names** (never values), cwd, pid, and whether the
-process leads its own session.
+the environment's variable **names** (never values; the one value kept is
+OpenCode's inline configuration, ``config_content``, which OpenAlgo writes and
+which holds no secret), cwd, pid, and whether the process leads its own session.
 
 A login or sign-out the fake plays writes ``in`` or ``out`` to
 ``$HOME/.oa-fake/<cli>-session``; while that file exists it decides what the
@@ -107,6 +108,7 @@ def record(cli: str, argv: list[str]) -> None:
     line = {
         "argv": argv,
         "env_names": sorted(os.environ),
+        "config_content": os.environ.get("OPENCODE_CONFIG_CONTENT"),
         "cwd": os.getcwd(),
         "pid": os.getpid(),
         "session_leader": leader,
