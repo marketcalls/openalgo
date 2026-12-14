@@ -1141,12 +1141,13 @@ bridge's bearer token included, so it goes to the null device.
   `/browser`, its skills), and `agy acp` takes no `--disable-slash-commands`
   (1.5.30 exits with its usage). The ACP core never sends a prompt that begins
   with "/": its fixed line goes first.
-- Workspace folders: agy reads `.agents`, `.agent`, `_agents`, `_agent`,
-  `AGENTS.md` and `GEMINI.md` in its working folder and each folder above it
-  up to the repository root, and only its working folder where there is no
-  repository (checked with `session/new`, no prompt). They are project
-  markers, so one above the scratch root keeps turns off; the operator's own
-  copies in the home are exempt, as `.gemini` is.
+- Workspace folders: agy's own guide says it reads `.agents`, `.agent`,
+  `_agents`, `_agent`, `AGENTS.md` and `GEMINI.md` in its working folder and
+  each folder above it up to the repository root. With no repository it read
+  only its working folder's skills (checked with `session/new` and skills
+  planted at three levels, no prompt). They are project markers, so one above
+  the scratch root keeps turns off; the operator's own copies in the home are
+  exempt, as `.gemini` is.
 - Calls: a permission request is allowed only for a bridge call. A call agy's
   deny rules refused, answered with exactly agy's words (`'<tool> <action>' is
   denied by your permission settings (Matches user-configured deny rule.)`,

@@ -112,10 +112,10 @@ SETTINGS: Mapping[str, Any] = {
     },
 }
 MCP_CONFIG: Mapping[str, Any] = {"mcpServers": {}}
-#: The folders agy 1.5.30 reads skills, rules, workflows and plugins from in
-#: its working folder and each folder above it up to the repository root (the
-#: nearest one holding ``.git``); with no repository it reads only its working
-#: folder (checked with ``session/new``, no prompt).
+#: The folders agy 1.5.30 reads skills, rules and workflows from in its working
+#: folder and each folder above it up to the repository root (the nearest one
+#: holding ``.git``), as its own guide says; with no repository it read only its
+#: working folder's skills (checked with ``session/new``, no prompt).
 WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 #: Where agy 1.5.30 keeps plugins under ``<home>/.gemini``.
 PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins"))
