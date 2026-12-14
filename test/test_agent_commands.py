@@ -27,7 +27,7 @@ from database.agent_commands_db import CommandRun
 from limiter import limiter
 from services.agent import bots, builder, inbox, live_turns, switches
 from services.agent import tools as agent_tools
-from services.agent.commands import asking, levels, rules, sandbox, settings
+from services.agent.commands import asking, codex_turn, levels, rules, runner, sandbox, settings
 from services.agent.commands import engine as command_engine
 from services.agent.commands.output import MAX_HELD_CHARS, HeldLines
 from services.agent.engines import approvals
@@ -86,6 +86,15 @@ class TestTheLevels:
 
     def test_an_api_model_asks_at_every_level_but_full_access(self) -> None:
         assert [levels.api_asks(level) for level in levels.LEVELS] == [True, True, False]
+
+    @pytest.mark.parametrize("level", ["ask", "auto"])
+    def test_a_codex_command_below_full_access_writes_in_its_folder_and_not_in_temp(
+        self, level: str
+    ) -> None:
+        policy = levels.CODEX_POLICIES[level].turn_sandbox("/work")
+
+        assert policy["type"] == "workspaceWrite" and policy["writableRoots"] == ["/work"]
+        assert policy["excludeSlashTmp"] is True and policy["excludeTmpdirEnvVar"] is True
 
 
 @pytest.mark.usefixtures("store")
@@ -351,9 +360,66 @@ class TestTheFolderItNames:
 
 
 PEPPER = "5f3c" * 16
+CUT_VALUE = "K7M2P9R4T6V3X8Z5" * 4
+
+
+def _shows_part_of(value: str, text: str) -> bool:
+    return any(value[at : at + 4] in text for at in range(len(value) - 3))
 
 
 class TestSecretsAreHidden:
+    @pytest.mark.parametrize("cut", ["start", "end"])
+    def test_a_secret_across_the_cut_of_a_finished_command_shows_none_of_itself(
+        self, monkeypatch: pytest.MonkeyPatch, cut: str
+    ) -> None:
+        monkeypatch.setenv("API_KEY_PEPPER", CUT_VALUE)
+        monkeypatch.setattr(runner, "HEAD_BYTES", 64)
+        monkeypatch.setattr(runner, "TAIL_BYTES", 64)
+        for inside in range(1, len(CUT_VALUE)):
+            if cut == "start":
+                written = "h" * (64 - inside) + CUT_VALUE + "m" * 300
+            else:
+                written = "h" * 300 + CUT_VALUE + "t" * (64 - len(CUT_VALUE) + inside)
+            output = runner._Output(None)
+            try:
+                output._keep(written.encode())
+                shown = output.shown()
+            finally:
+                output.discard()
+
+            assert "bytes cut" in shown
+            assert not _shows_part_of(CUT_VALUE, shown), (inside, shown)
+
+    def test_a_secret_across_the_cut_of_a_codex_command_s_result_shows_none_of_itself(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("API_KEY_PEPPER", CUT_VALUE)
+        for inside in range(1, len(CUT_VALUE)):
+            written = CUT_VALUE + "y" * (codex_turn.MAX_SHOWN_OUTPUT - inside)
+
+            shown = codex_turn.shown_output(written)
+
+            assert not _shows_part_of(CUT_VALUE, shown), (inside, shown[:80])
+
+    @pytest.mark.parametrize(
+        ("ends", "begins"),
+        [
+            (" api_key=", "ZZsecretvalue123456\n"),
+            (' {"api_key": "', 'ZZsecretvalue123456"}\n'),
+            (" Authorization: Bearer ", "abcdefghijklmnop1234\n"),
+        ],
+        ids=["equals", "json", "header"],
+    )
+    def test_a_name_ending_a_line_cut_at_the_length_held_still_hides_its_value(
+        self, ends: str, begins: str
+    ) -> None:
+        held = HeldLines()
+
+        shown = [held.feed("x" * MAX_HELD_CHARS + ends), held.feed(begins), held.flush()]
+
+        assert begins.strip('"}\n')[:8] not in "".join(shown)
+        assert "".join(shown).startswith("x" * 100) and shown[1].endswith("\n")
+
     def test_a_secret_cut_across_two_pieces_of_output_is_hidden_whole(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

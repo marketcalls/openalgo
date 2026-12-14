@@ -209,6 +209,12 @@ def _inside(folder: str, cwd: object) -> bool:
         return False
 
 
+def shown_output(output: object) -> str:
+    """The end of a finished command's output that its step and the model get, secrets hidden
+    before the cut, so a secret the cut splits shows none of itself."""
+    return redact_secrets(output)[-MAX_SHOWN_OUTPUT:] if isinstance(output, str) else ""
+
+
 class CodexCommands:
     """The commands of one Codex turn. Used on the turn's ``-out`` thread."""
 
@@ -282,8 +288,7 @@ class CodexCommands:
         code = exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None
         ok = item.get("status") == "completed" and code in (0, None)
         self.commands.finished(item_id, ok=ok, exit_code=code)
-        output = item.get("aggregatedOutput")
-        text = output[-MAX_SHOWN_OUTPUT:] if isinstance(output, str) else ""
+        text = shown_output(item.get("aggregatedOutput"))
         said = f"Exit code {code}.\n{text}" if code is not None else text
         frames.append(
             ToolEnd(

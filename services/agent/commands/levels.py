@@ -81,9 +81,22 @@ class CodexPolicy:
     sandbox_policy: str
 
     def turn_sandbox(self, folder: str) -> dict[str, object]:
-        """``sandboxPolicy`` for ``turn/start``: writes only in ``folder`` below Full access."""
+        """``sandboxPolicy`` for ``turn/start``: writes only in ``folder`` below Full access.
+
+        SECURITY: codex-cli 0.174.0 also lets a workspace-write command write in
+        ``/tmp`` and ``$TMPDIR`` unless told not to, and backtests and Code
+        routines run in folders there (``openalgo-backtest-*``,
+        ``openalgo-routine-*``), where a command could rewrite a running
+        backtest's strategy or result.
+        """
         if self.sandbox_policy == "workspaceWrite":
-            return {"type": "workspaceWrite", "writableRoots": [folder], "networkAccess": True}
+            return {
+                "type": "workspaceWrite",
+                "writableRoots": [folder],
+                "networkAccess": True,
+                "excludeSlashTmp": True,
+                "excludeTmpdirEnvVar": True,
+            }
         return {"type": self.sandbox_policy}
 
 

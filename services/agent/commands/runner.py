@@ -3,9 +3,9 @@
 A command runs in the bot's working folder with :func:`shell.environment` as
 its whole environment, a time limit, and an output cap. Its output (stdout and
 stderr together, in the order written) is read by a real thread that counts
-every byte: past :data:`OUTPUT_BYTES` the command is stopped. The start and the
-end of the output are kept for the model and the trader; while it runs, each
-piece is handed to ``on_output`` for the tool step.
+every byte: past :data:`OUTPUT_BYTES` the command is stopped. The model and
+the trader get the start and the end of the output, cut once its secrets are
+hidden; while it runs, each piece is handed to ``on_output`` for the tool step.
 
 The command and everything it starts are one :class:`ProcessTree`: a Job
 Object on Windows, a process group of its own elsewhere. :func:`stop_run`
@@ -41,6 +41,7 @@ from typing import Any
 from services.agent import process_tree
 from services.agent.commands import sandbox, shell
 from services.agent.process_tree import ProcessTree
+from services.agent.safety.audit import redact_secrets
 from utils import real_threading, runtime
 from utils.logging import get_logger
 
@@ -98,8 +99,8 @@ class Result:
 
     Attributes:
         exit_code: Its exit code, None when it did not start or was stopped.
-        output: The start and end of what it wrote, with a line where the
-            middle was cut.
+        output: The start and end of what it wrote, secrets hidden, with a
+            line where the middle was cut.
         seconds: How long it ran.
         stopped: Why it was stopped, one of the ``STOPPED_*`` values, or empty.
         not_started: Why it did not start, or empty.
@@ -122,9 +123,7 @@ class _Output:
         self.over = real_threading.Event()
         self.total = 0
         self._streamed = 0
-        self._head = bytearray()
-        self._tail = bytearray()
-        self._dropped = 0
+        self._kept = bytearray()
         self._on_output = on_output
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._reader: object | None = None
@@ -161,15 +160,7 @@ class _Output:
             real_os.close(self.read_end)
 
     def _keep(self, chunk: bytes) -> None:
-        room = HEAD_BYTES - len(self._head)
-        if room > 0:
-            self._head += chunk[:room]
-            chunk = chunk[room:]
-        self._tail += chunk
-        over = len(self._tail) - TAIL_BYTES
-        if over > 0:
-            self._dropped += over
-            del self._tail[:over]
+        self._kept += chunk
 
     def _streamable(self, chunk: bytes) -> bytes:
         """The part of ``chunk`` still to stream; called holding the lock."""
@@ -198,10 +189,18 @@ class _Output:
             logger.warning("A command's output pipe stayed open after it was killed")
 
     def shown(self) -> str:
+        """Its start and end, cut from the whole output once its secrets are hidden.
+
+        SECURITY: hidden before the cut, since a secret the cut splits shows all but
+        the part cut away, and neither part is then known as a secret.
+        """
         with self._lock:
-            head, tail, dropped = bytes(self._head), bytes(self._tail), self._dropped
-        if not dropped:
-            return _text(head + tail).strip()
+            raw = bytes(self._kept)
+        hidden = redact_secrets(_text(raw)).encode("utf-8")
+        dropped = len(hidden) - HEAD_BYTES - TAIL_BYTES
+        if dropped <= 0:
+            return _text(hidden).strip()
+        head, tail = hidden[:HEAD_BYTES], hidden[-TAIL_BYTES:]
         return f"{_text(head)}\n... ({dropped:,} bytes cut) ...\n{_text(tail)}".strip()
 
 

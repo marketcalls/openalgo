@@ -4329,7 +4329,11 @@ A bot can run commands on the computer OpenAlgo runs on
   output (`HeldLines`) goes on a line at a time, and holds the end of what it
   passes on while that end begins one of those values
   (`audit.secret_may_start`), even across line breaks or past the 4,096
-  characters held, so no piece shows part of one. A name counts by its whole
+  characters held, so no piece shows part of one; a line passed on
+  unfinished is carried into the next piece's redaction, so a name it ends
+  with still hides the value the next piece begins with. A finished
+  command's result (the runner's start and end, Codex's last 4,000
+  characters) is cut only after its secrets are hidden. A name counts by its whole
   segments: `api_key`, `*_secret`, `password`, `pass`, `pwd`, `totp`,
   `mpin`, `jKey`, an upper-case `*_KEY`, and every name ending in a token but
   the instrument's, page's and count's (`access_token`, `susertoken`,
@@ -4355,7 +4359,10 @@ A bot can run commands on the computer OpenAlgo runs on
   and never a folder holding the system temp folder or inside a backtest's
   (`openalgo-backtest-`) or Code routine's (`openalgo-routine-`) run folder
   there, so a confined command cannot rewrite a running backtest's strategy
-  or result (`settings._scratch_refusal`). A
+  or result (`settings._scratch_refusal`); for the same reason a Codex
+  command below Full access is sent `excludeSlashTmp` and
+  `excludeTmpdirEnvVar`, since codex-cli 0.174.0's workspace-write sandbox
+  otherwise lets it write in `/tmp` and `$TMPDIR`. A
   stored folder inside OpenAlgo's folder runs no command. Folders are
   compared after links, junctions, short names and case are resolved, and on
   Windows a `\\?\` or network path, a name ending in a dot or a space, or a

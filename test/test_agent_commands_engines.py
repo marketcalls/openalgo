@@ -361,6 +361,8 @@ class TestAsking:
             assert (started["approvalPolicy"], started["approvalsReviewer"]) == policy
             assert started["sandboxPolicy"]["type"] == "workspaceWrite"
             assert started["sandboxPolicy"]["writableRoots"] == [str(work)]
+            assert started["sandboxPolicy"]["excludeSlashTmp"] is True
+            assert started["sandboxPolicy"]["excludeTmpdirEnvVar"] is True
 
     def test_approve_for_me_asks_on_an_engine_older_than_the_one_checked(
         self,

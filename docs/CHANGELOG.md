@@ -86,7 +86,8 @@ fix, live in [docs/releases](releases/).
   common key shapes, on every model kind, while instrument tokens, symbols
   and order ids stay as they are. A `.env` value shorter than 12 characters,
   or of one kind of character, is hidden only where it is named, and the log
-  says which. A command holding one cannot be saved. Grok and other ACP engines do not run commands.
+  says which. A long output is cut to its start and end only after its
+  secrets are hidden. A command holding one cannot be saved. Grok and other ACP engines do not run commands.
 - **A work folder per bot**, in your user's data folder, outside OpenAlgo's
   own folder, and changeable to any folder that is not inside OpenAlgo's
   and does not hold the temp folder backtests and routines run in,

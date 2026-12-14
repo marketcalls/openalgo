@@ -136,7 +136,9 @@ orders without asking never runs commands. Read this before you turn it on.
   OpenAlgo's own after links, junctions and short names are resolved. Nor
   may it hold the system temp folder or lie in a backtest's or Code
   routine's own folder there, where a confined command could rewrite a
-  running backtest's strategy or result.
+  running backtest's strategy or result. For the same reason a Codex
+  command below Full access writes in its work folder only, not in `/tmp`
+  or `$TMPDIR`, which Codex's own sandbox would otherwise allow.
 - **Voice never runs commands**, on any model.
 - **Order tools still ask.** OpenAlgo's own order tools raise the order
   approval card at every command level. The risk above is a command that goes
