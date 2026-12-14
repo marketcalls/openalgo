@@ -174,16 +174,26 @@ def permission_policy(bridge_name: str | None) -> dict[str, str]:
     return policy
 
 
-def launch_config(model: str | None) -> str:
-    """``OPENCODE_CONFIG_CONTENT`` for a child: the title agent off, and with
-    ``model`` that model as both the session's and the small one.
+def _json_object(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def launch_config(model: str | None, carried: str | None = None) -> str:
+    """``OPENCODE_CONFIG_CONTENT`` for a child: ``carried``, the inline
+    configuration its environment holds already, with the title agent off and,
+    with ``model``, that model as both the session's and the small one.
 
     opencode 1.19.6 titles each new session with a model call of its own, the
     hidden ``title`` agent's, on a small model of the session's provider that
     can be a paid one, and opens a session on its own default, an OpenCode Zen
     model under OpenAlgo's homes, until ``session/set_config_option`` arrives.
     """
-    config: dict[str, Any] = {"agent": {"title": {"disable": True}}}
+    try:
+        config = _json_object(json.loads(carried)) if carried else {}
+    except (ValueError, RecursionError):
+        config = {}
+    agent = config["agent"] = _json_object(config.get("agent"))
+    agent["title"] = {**_json_object(agent.get("title")), "disable": True}
     if model:
         config |= {"model": model, "small_model": model}
     return json.dumps(config)
@@ -192,10 +202,12 @@ def launch_config(model: str | None) -> str:
 CONFIG_CONTENT = launch_config(None)
 
 
-def turn_env(bridge_name: str | None, _web: bool, model: str | None) -> dict[str, str]:
+def turn_env(
+    env: Mapping[str, str], bridge_name: str | None, _web: bool, model: str | None
+) -> dict[str, str]:
     return {
         "OPENCODE_PERMISSION": json.dumps(permission_policy(bridge_name)),
-        "OPENCODE_CONFIG_CONTENT": launch_config(model),
+        "OPENCODE_CONFIG_CONTENT": launch_config(model, env.get("OPENCODE_CONFIG_CONTENT")),
     }
 
 

@@ -297,7 +297,7 @@ class TestPermission:
             assert policy[name] == "deny"
 
     def test_a_turn_without_a_bridge_allows_nothing(self):
-        env = opencode.turn_env(None, False, None)
+        env = opencode.turn_env({}, None, False, None)
 
         assert set(json.loads(env["OPENCODE_PERMISSION"]).values()) == {"deny"}
 
@@ -866,7 +866,7 @@ class TestRecentModel:
 
 class TestLaunchConfig:
     def test_a_turn_with_a_model_opens_on_it_with_it_as_the_small_model_and_no_titles(self):
-        env = opencode.turn_env("oa_1234abcd", False, PICKED)
+        env = opencode.turn_env({}, "oa_1234abcd", False, PICKED)
 
         assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
             **TITLES_OFF,
@@ -875,7 +875,36 @@ class TestLaunchConfig:
         }
 
     def test_a_turn_on_opencodes_own_default_only_turns_titles_off(self):
-        env = opencode.turn_env("oa_1234abcd", False, None)
+        env = opencode.turn_env({}, "oa_1234abcd", False, None)
+
+        assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == TITLES_OFF
+
+    def test_the_configuration_its_environment_carries_is_kept_under_the_launch_keys(self):
+        carried = {
+            "enabled_providers": ["scripted"],
+            "model": "scripted/scripted",
+            "provider": {"scripted": {"models": {"scripted": {"name": "Scripted"}}}},
+            "agent": {"title": {"prompt": "x"}, "build": {"steps": 3}},
+        }
+        environment = {"OPENCODE_CONFIG_CONTENT": json.dumps(carried)}
+
+        on_its_own = opencode.turn_env(environment, "oa_1234abcd", False, None)
+        on_a_model = opencode.turn_env(environment, "oa_1234abcd", False, PICKED)
+
+        agent = {"title": {"prompt": "x", "disable": True}, "build": {"steps": 3}}
+        assert json.loads(on_its_own["OPENCODE_CONFIG_CONTENT"]) == {**carried, "agent": agent}
+        assert json.loads(on_a_model["OPENCODE_CONFIG_CONTENT"]) == {
+            **carried,
+            "agent": agent,
+            "model": PICKED,
+            "small_model": PICKED,
+        }
+
+    @pytest.mark.parametrize(
+        "carried", ["not json", "[1]", "[" * 60_000], ids=["not-json", "a-list", "too-deep"]
+    )
+    def test_a_carried_configuration_it_cannot_read_is_replaced(self, carried):
+        env = opencode.turn_env({"OPENCODE_CONFIG_CONTENT": carried}, "oa_1", False, None)
 
         assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == TITLES_OFF
 
