@@ -43,6 +43,13 @@ def turn() -> tuple[ToolContext, list[Any], data_results.TurnResults]:
     return context, sink, results
 
 
+def drawn(sink: list[Any]) -> Viz:
+    """The one view frame a call queued."""
+    (frame,) = viz_sink.drain(sink)
+    assert isinstance(frame, Viz)
+    return frame
+
+
 def show(context: ToolContext, *args: Any, **kwargs: Any) -> str:
     from services.agent.tools.show_data import ShowDataToolkit
 
@@ -196,8 +203,8 @@ class TestShowData:
 
         answer = show(context, "ranking", R1, {"value": "ltp"}, title="By price")
 
-        (frame,) = viz_sink.drain(sink)
-        assert isinstance(frame, Viz) and frame.kind == data_shapes.VIEW_KIND
+        frame = drawn(sink)
+        assert frame.kind == data_shapes.VIEW_KIND
         assert frame.title == "By price"
         assert frame.spec["view"] == "rank_bars"
         assert frame.spec["chart"]["values"] == [4100.0, 1890.0, 812.5]
@@ -210,7 +217,7 @@ class TestShowData:
 
         answer = show(context, "composition", R1)
 
-        (frame,) = viz_sink.drain(sink)
+        frame = drawn(sink)
         assert frame.spec["view"] == "table" and frame.spec["asked"] == "composition"
         assert frame.spec["reason"].startswith("it does not fit parts of a whole")
         assert "table_because" in answer
@@ -227,7 +234,7 @@ class TestShowData:
 
         show(context, "series", [R1, R2])
 
-        (frame,) = viz_sink.drain(sink)
+        frame = drawn(sink)
         chart = frame.spec["chart"]
         assert [line["name"] for line in chart["series"]] == ["SBIN", "TCS"]
         assert [line["values"] for line in chart["series"]] == [[100.0, 105.0], [100.0, 95.0]]
@@ -309,7 +316,7 @@ class TestShowData:
 
         show(context, "ranking", R1)
 
-        (frame,) = viz_sink.drain(sink)
+        frame = drawn(sink)
         assert frame.spec["view"] == "table" and frame.spec["chart"] is None
         assert frame.spec["table"]["rows"] == [["SBIN", "NSE"], ["TCS", "NSE"]]
 
@@ -328,7 +335,7 @@ class TestShowData:
         context, sink, results = turn()
         results.stamp("top_movers", block(GAINERS))
         show(context, "ranking", R1, {"value": "ltp"}, title="By price")
-        (frame,) = viz_sink.drain(sink)
+        frame = drawn(sink)
         wire = frame.to_dict()
 
         reading = chat_bridge.read([wire, {"type": "done"}], messenger=None, turn=None)  # type: ignore[arg-type]
