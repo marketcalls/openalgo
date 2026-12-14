@@ -962,11 +962,20 @@ jobs:
       # checks, and Codex's Test, with the fake Claude Code CLI and fake Codex
       # app server from test/fixtures/engines. The first command fails unless
       # OpenAlgo sees itself inside Docker (/.dockerenv), so the tests below
-      # run with engines on as a Docker install has them.
+      # run with engines on as a Docker install has them. On a push to main it
+      # runs against the image just pushed by digest, before the digest is
+      # exported, so a failure leaves that image untagged.
       - name: Engine safety tests inside the image
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DIGEST: ${{ steps.build-main.outputs.digest }}
         run: |
-          IMAGE="openalgo-ci:${{ matrix.suffix }}"
+          if [ -n "$DIGEST" ]; then
+            IMAGE="$REGISTRY_USER/openalgo@$DIGEST"
+          else
+            IMAGE="openalgo-ci:${{ matrix.suffix }}"
+          fi
           docker run --rm --entrypoint /app/.venv/bin/python "$IMAGE" -c '
           from utils.install_kind import in_docker
           assert in_docker(), "OpenAlgo does not see itself inside Docker"
@@ -979,6 +988,59 @@ jobs:
             test/test_agent_engines_codex.py::test_the_safety_test_runs_codex_through_the_same_runner \
             test/test_agent_engines_chat.py::test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere \
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      # The real Codex binary, signed out, inside the image under Docker's
+      # default seccomp profile: does its own sandbox start here, and when it
+      # does, are a write and a network connection refused? `codex sandbox
+      # linux` runs a command under the sandbox with no sign-in. OpenAlgo
+      # gives Codex no execution environment, so this sandbox is a second
+      # layer; its read-only policy allows reads by design, so whether
+      # /app/.env is readable is reported, not asserted.
+      - name: Codex sandbox inside the image (real binary, signed out)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          CODEX_VERSION: "0.174.0"
+        run: |
+          case "${{ matrix.suffix }}" in
+            amd64) TRIPLE=x86_64-unknown-linux-musl ;;
+            arm64) TRIPLE=aarch64-unknown-linux-musl ;;
+          esac
+          BIN="$RUNNER_TEMP/codex-bin"
+          mkdir -p "$BIN"
+          curl -fsSL "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-${TRIPLE}.tar.gz" \
+            | tar -xz -C "$BIN"
+          mv "$BIN/codex-${TRIPLE}" "$BIN/codex"
+          docker run --rm -v "$BIN:/opt/codex:ro" --entrypoint bash "$IMAGE" -c '
+          set -u
+          CODEX=/opt/codex/codex
+          "$CODEX" --version
+          if ! "$CODEX" sandbox linux -- true > /tmp/start.log 2>&1; then
+            echo "::warning::Codex'"'"'s sandbox does not start in this container:"
+            cat /tmp/start.log
+            echo "RESULT sandbox=unavailable"
+            exit 0
+          fi
+          echo "RESULT sandbox=starts"
+          echo x > /app/tmp/codex-control || { echo "::error::appuser cannot write /app/tmp"; exit 1; }
+          if "$CODEX" sandbox linux -- sh -c "echo x > /app/tmp/codex-sandbox-probe" 2>/dev/null; then
+            echo "::error::Codex'"'"'s sandbox let a command write /app/tmp"
+            exit 1
+          fi
+          echo "RESULT write=refused"
+          CONNECT="import socket; socket.create_connection((\"1.1.1.1\", 443), 5)"
+          /app/.venv/bin/python -c "$CONNECT" || { echo "::error::the container cannot connect out at all"; exit 1; }
+          if "$CODEX" sandbox linux -- /app/.venv/bin/python -c "import socket; socket.create_connection((\"1.1.1.1\", 443), 5)" 2>/dev/null; then
+            echo "::error::Codex'"'"'s sandbox let a command connect out"
+            exit 1
+          fi
+          echo "RESULT network=refused"
+          if "$CODEX" sandbox linux -- cat /app/.env > /dev/null 2>&1; then
+            echo "RESULT read_app_env=allowed"
+          else
+            echo "RESULT read_app_env=refused"
+          fi
+          '
 
       # Export the per-arch digest so the docker-manifest job can pick it
       # up and assemble the final manifest list.
