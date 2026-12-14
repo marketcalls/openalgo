@@ -23,9 +23,9 @@ fix, live in [docs/releases](releases/).
 - **Only OpenAlgo's tools.** Each reply runs OpenCode with every permission of
   its own denied and only that reply's OpenAlgo tools allowed, so its shell,
   file, web and task tools and any MCP server of your own are not offered.
-  Anything else that runs stops the reply and switches OpenCode off. A
-  folder's OpenCode settings are ignored. Web search uses OpenAlgo's own web
-  tools.
+  It runs no commands, even for a bot whose commands are on. Anything else
+  that runs stops the reply and switches OpenCode off. A folder's OpenCode
+  settings are ignored. Web search uses OpenAlgo's own web tools.
 - **Any model OpenCode lists.** The model picker shows what `opencode models`
   prints.
 - **Held to 4 GB.** A reply whose OpenCode grows past 4 GB of memory is
