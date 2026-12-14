@@ -98,6 +98,8 @@ BRIDGE_PREFIX = "oa_"
 LONGEST_CALL_S = 180.0
 MCP_TOOL_TIMEOUT_MS = int((LONGEST_CALL_S + 60.0) * 1000)
 MAX_FRAME_BYTES = 4 * 1024 * 1024
+#: The most an HTTP connection may have sent and not yet been served: one request.
+MAX_HTTP_INBOX_BYTES = bridge_http.HEAD_MAX_BYTES + MAX_FRAME_BYTES
 #: The largest frame a connection may send before it proves a token; a hello is
 #: about 90 bytes.
 HELLO_MAX_BYTES = 256
@@ -1125,6 +1127,10 @@ def _read(host: _Host, conn: _Conn) -> None:
         return
     conn.inbox += data
     if conn.endpoint is not None:
+        if len(conn.inbox) > MAX_HTTP_INBOX_BYTES:
+            _warn_peer(host, "The engine bridge closed an HTTP connection that sent past a request")
+            _close(host, conn)
+            return
         _read_requests(host, conn, conn.endpoint)
         return
     while not conn.closed and len(conn.inbox) >= _HEADER.size:

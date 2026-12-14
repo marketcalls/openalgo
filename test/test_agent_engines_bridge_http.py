@@ -381,6 +381,46 @@ def test_a_call_still_running_when_the_turn_ends_is_cut_off(bridge, monkeypatch)
         client.close()
 
 
+def test_a_connection_that_sends_on_while_its_call_runs_is_closed_past_one_request(
+    bridge, monkeypatch
+):
+    from services import quotes_service
+
+    release = threading.Event()
+
+    def slow(symbol, exchange, api_key=None):
+        release.wait(30)
+        return True, {"status": "success", "data": {"ltp": 1}}, 200
+
+    monkeypatch.setattr(quotes_service, "get_quotes", slow)
+    monkeypatch.setattr(bridge_host, "MAX_HTTP_INBOX_BYTES", 65536)
+    session = open_http()
+    client = Client(session)
+    try:
+        client.sock.sendall(
+            post(
+                client.port,
+                rpc(
+                    1,
+                    "tools/call",
+                    {"name": "get_quote", "arguments": {"symbol": "A", "exchange": "NSE"}},
+                ),
+                bearer=client.bearer,
+            )
+        )
+        assert wait_until(lambda: session.calls_made == 1, 10)
+        client.sock.settimeout(10)
+        try:
+            client.sock.sendall(b"x" * (2 * 65536))
+            assert client.sock.recv(4096) == b""
+        except ConnectionError:
+            pass
+    finally:
+        release.set()
+        client.close()
+        session.close()
+
+
 def test_the_token_reaches_no_log_and_no_answer(bridge, caplog):
     caplog.set_level(logging.DEBUG)
     with open_http() as session:
