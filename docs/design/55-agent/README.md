@@ -4531,7 +4531,14 @@ A bot can run commands on the computer OpenAlgo runs on
   `Switch.BOT_COMMAND_LEVEL` ("Full access", on the bot's Commands page)
   instead of the commands switch, which is on, and the Commands page says
   so ("Inside Docker, commands run only at Full access. ...") in place of the
-  advice to install bubblewrap.
+  advice to install bubblewrap. Full access's own hint there is
+  `settings.DOCKER_FULL_RISK`: no sandbox, no approval cards, and a command
+  runs as `appuser`, which owns `/app`, so it can read OpenAlgo's own files,
+  `.env` and the broker keys in it. The same sentence comes back as
+  `confirm_full` on the bot's settings and on a chat's level, and choosing
+  Full access, on the Commands page or in a chat's level menu, asks first
+  with it (`FullAccessConfirm`); outside Docker `confirm_full` is null and
+  Full access is chosen at once.
 - **What the Commands page says.** Besides the warning and the box state: Stop
   and an engine's own children, that Always allow trusts files the bot can
   change (a saved `git status` runs what `.home/.gitconfig` names; the card

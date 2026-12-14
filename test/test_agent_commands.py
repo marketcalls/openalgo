@@ -517,6 +517,8 @@ class TestTheWarning:
         assert "without the order approval card" in shown["warning"]
         (full,) = [level for level in shown["levels"] if level["level"] == "full"]
         assert settings.UNBOXED_RISK in full["hint"]
+        assert (settings.DOCKER_FULL_RISK in full["hint"]) is docker
+        assert shown["confirm_full"] == (settings.DOCKER_FULL_RISK if docker else None)
         notes = shown["notes"]
         assert settings.ENGINES_NOT_BOXED in notes
         for risk in (
@@ -537,6 +539,16 @@ class TestTheWarning:
         assert (settings.INSTALL_BWRAP in notes) is (no_bwrap and not docker)
         if box.state == sandbox.REFUSING:
             assert settings.REFUSING[box.reason or ""] in notes
+
+    def test_inside_docker_full_access_says_what_a_command_can_read(self) -> None:
+        for words in (
+            "without a sandbox",
+            "without approval cards",
+            "OpenAlgo's own files",
+            ".env",
+            "broker keys",
+        ):
+            assert words in settings.DOCKER_FULL_RISK
 
     def test_a_box_that_cannot_start_refuses_and_never_runs_unboxed(
         self, monkeypatch: pytest.MonkeyPatch
@@ -893,8 +905,19 @@ class TestTheRoutes:
             "command_level": "ask",
             "bot_on": True,
             "bot_level": "full",
+            "confirm_full": None,
         }
         assert theirs.status_code == 404
+
+    def test_inside_docker_a_chat_s_level_carries_what_full_access_must_confirm(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(discovery, "in_docker", lambda: True)
+        conversation = chat()
+
+        read = client.get(f"{API}/conversations/{conversation}/level")
+
+        assert read.get_json()["data"]["confirm_full"] == settings.DOCKER_FULL_RISK
 
     def test_the_runs_route_lists_the_record(self, client: Any) -> None:
         agent_commands_db.record_run(_run(None))

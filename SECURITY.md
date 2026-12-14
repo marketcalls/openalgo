@@ -70,6 +70,10 @@ orders without asking never runs commands. Read this before you turn it on.
   holds `.env` and the database. Docker does not let OpenAlgo box a command,
   or let Codex use its own sandbox, so inside Docker commands run only at Full
   access: at Ask for approval and Approve for me a bot runs no command there.
+  At Full access a command runs without a sandbox and without approval cards
+  as `appuser`, which owns `/app`, so it can read OpenAlgo's own files, `.env`
+  and the broker keys in it; choosing Full access asks the trader to confirm
+  exactly that.
 - **Linux with bubblewrap.** An API model's commands run in a box that hides
   the OpenAlgo folder, `.env` and the database. The box checks itself when
   OpenAlgo starts and the setting says the keys are hidden only when that

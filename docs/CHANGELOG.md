@@ -76,7 +76,10 @@ fix, live in [docs/releases](releases/).
   OpenAlgo box a command, or let Codex use its own sandbox, even with
   bubblewrap installed in the container, so at Ask for approval and Approve
   for me a bot runs no command there, on any model. Asked for one, it names
-  Full access and opens the bot's Commands page, which says why.
+  Full access and opens the bot's Commands page, which says why. Choosing
+  Full access there, or for one chat, first asks you to confirm that
+  commands then run without a sandbox and without approval cards, and can
+  read OpenAlgo's own files, `.env` and the broker keys in it.
 - **A replaced engine is noticed by its content.** The safety Test's record of
   the program now holds what its files contain, not only their size and time:
   the program, the script its command runs and, for Codex installed with npm,

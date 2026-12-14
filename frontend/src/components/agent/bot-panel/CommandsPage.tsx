@@ -18,6 +18,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { FullAccessConfirm } from '../FullAccessConfirm'
 import { approverLabel, durationLabel, engineLabel, levelLabel } from '@/lib/agent/commands'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
@@ -116,8 +117,16 @@ interface LevelPickerProps {
 
 function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
   const id = useId()
+  const [confirming, setConfirming] = useState(false)
+  const pick = (level: CommandSettings['level']) =>
+    level === 'full' && settings.confirm_full ? setConfirming(true) : onPick(level)
   return (
     <section>
+      <FullAccessConfirm
+        sentence={confirming ? settings.confirm_full : null}
+        onConfirm={() => onPick('full')}
+        onCancel={() => setConfirming(false)}
+      />
       <SectionLabel>
         <span id={id}>Level</span>
       </SectionLabel>
@@ -144,7 +153,7 @@ function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
                 disabled={disabled}
                 aria-labelledby={`${id}-${choice.level}`}
                 aria-describedby={`${id}-${choice.level}-hint`}
-                onChange={() => onPick(choice.level)}
+                onChange={() => pick(choice.level)}
                 className="sr-only"
               />
               <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-foreground">

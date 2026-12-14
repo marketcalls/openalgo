@@ -236,6 +236,7 @@ def get_conversation_level(conversation_id: int) -> ResponseReturnValue:
             "command_level": found.level,
             "bot_on": bot.on,
             "bot_level": bot.level,
+            "confirm_full": settings.full_access_confirm(),
         }
     )
 

@@ -135,6 +135,13 @@ DOCKER_FULL_ONLY = (
     "bot runs no command here, in any chat. Choose Full access for the bot, and for a chat "
     "that has its own level, to run commands in the container."
 )
+#: SECURITY: the known open risk of Full access inside Docker, where appuser,
+#: which every command runs as, owns /app.
+DOCKER_FULL_RISK = (
+    "Inside Docker, Full access runs every command without a sandbox and without approval "
+    "cards, as the user that owns OpenAlgo's folder in the container, so a command can read "
+    "OpenAlgo's own files, .env and the broker keys in it included."
+)
 ENGINE_CHILDREN = (
     "Stop ends the command Claude Code or Codex is running, but not a process that command "
     "started on its own to outlive it (Start-Process, nohup, setsid)."
@@ -330,14 +337,29 @@ def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
             {
                 "level": level,
                 "label": LEVEL_LABELS[level],
-                "hint": FULL_RISK if level == FULL else LEVEL_HINTS[level],
+                "hint": full_risk() if level == FULL else LEVEL_HINTS[level],
             }
             for level in LEVELS
         ],
         "warning": WARNING,
         "notes": platform_notes(),
         "sandbox": sandbox.status().state,
+        "confirm_full": full_access_confirm(),
     }
+
+
+def full_access_confirm() -> str | None:
+    """What the trader confirms before choosing Full access, for a bot or a chat;
+    None where choosing it needs no confirmation."""
+    from services.agent.engines import discovery
+
+    return DOCKER_FULL_RISK if discovery.in_docker() else None
+
+
+def full_risk() -> str:
+    """Full access's hint on the level picker."""
+    confirm = full_access_confirm()
+    return f"{confirm} {UNBOXED_RISK}" if confirm else FULL_RISK
 
 
 def _checked(body: Mapping[str, Any], stored: StoredCommands) -> StoredCommands:

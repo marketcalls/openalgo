@@ -27,6 +27,8 @@ export interface CommandSettings {
   /** Where commands run here and what is hidden from them, one sentence each. */
   notes: string[]
   sandbox: string
+  /** What the trader confirms before choosing Full access (inside Docker); null when nothing. */
+  confirm_full: string | null
 }
 
 export interface CommandSettingsChange {
@@ -102,7 +104,12 @@ export function readCommandSettings(value: unknown): CommandSettings {
       ? raw.notes.filter((note): note is string => typeof note === 'string')
       : [],
     sandbox: text(raw.sandbox),
+    confirm_full: confirmFull(raw.confirm_full),
   }
+}
+
+function confirmFull(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null
 }
 
 function readSaved(value: unknown): SavedCommand | null {
@@ -179,6 +186,8 @@ export interface ChatCommandLevel {
   command_level: CommandLevel | null
   bot_on: boolean
   bot_level: CommandLevel
+  /** What the trader confirms before choosing Full access for this chat; null when nothing. */
+  confirm_full: string | null
 }
 
 export async function getChatCommandLevel(conversationId: number): Promise<ChatCommandLevel> {
@@ -188,6 +197,7 @@ export async function getChatCommandLevel(conversationId: number): Promise<ChatC
     command_level: isCommandLevel(raw.command_level) ? raw.command_level : null,
     bot_on: raw.bot_on === true,
     bot_level: isCommandLevel(raw.bot_level) ? raw.bot_level : 'ask',
+    confirm_full: confirmFull(raw.confirm_full),
   }
 }
 
