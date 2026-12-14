@@ -240,6 +240,8 @@ class AcpStream:
         self._next_id = 1
         self._waiting: dict[int, tuple[str, float]] = {}
         self._capabilities: Mapping[str, Any] = {}
+        self._initialize: Mapping[str, Any] = {}
+        self._in_session = False
         self._session_id: str | None = None
         self._reported = request.session_id
         self._loading = False
@@ -459,6 +461,7 @@ class AcpStream:
             )
         capabilities = result.get("agentCapabilities")
         self._capabilities = capabilities if isinstance(capabilities, dict) else {}
+        self._initialize = result
         if self._request.images and not self._takes_images():
             return self._refuse(no_pictures(title), ErrorKind.INPUT)
         return Step(send=[self._open_session()])
@@ -473,8 +476,22 @@ class AcpStream:
             return []
         return [mcp_server_entry(bridge.name, bridge.mcp_server)]
 
-    def _open_session(self) -> bytes:
+    def _session_params(self) -> dict[str, Any]:
         params: dict[str, Any] = {"cwd": self._cwd, "mcpServers": self._servers()}
+        hook = self._launch.session_setup
+        bridge_name = self._bridge.name if self._bridge is not None else None
+        setup = (
+            hook(self._initialize, self._request.system_prompt, bridge_name)
+            if hook is not None
+            else None
+        )
+        self._in_session = setup is not None and setup.carries_instructions
+        if setup is not None:
+            params["_meta"] = dict(setup.meta)
+        return params
+
+    def _open_session(self) -> bytes:
+        params = self._session_params()
         resumed = self._request.session_id
         if resumed is None:
             return self._ask("session/new", params, START_TIMEOUT_S)
@@ -533,6 +550,8 @@ class AcpStream:
     def _prompt_text(self) -> str:
         message = self._request.message
         session_id = self._session_id or ""
+        if self._in_session:
+            return message
         if self._fresh:
             return f"{self._request.system_prompt}\n\n{message}"
         if _given_digest(session_id) == self._instructions:
@@ -560,7 +579,7 @@ class AcpStream:
             if any(word in str(text).lower() for word in _SESSION_GONE_WORDS):
                 logger.info(f"{title} no longer has session {self._request.session_id}")
                 self._notices.append(Notice(level=NoticeLevel.WARNING, message=session_gone(title)))
-                params = {"cwd": self._cwd, "mcpServers": self._servers()}
+                params = self._session_params()
                 return Step(send=[self._ask("session/new", params, START_TIMEOUT_S)])
         if method == "session/set_config_option":
             return self._refuse(model_not_offered(title, self._request.model or ""))

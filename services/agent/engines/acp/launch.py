@@ -32,6 +32,24 @@ Refusal = Callable[[str], tuple[str, ...] | None]
 
 
 @dataclass(frozen=True)
+class SessionSetup:
+    """What a session is opened, resumed or loaded with beside its folder and MCP servers.
+
+    Attributes:
+        meta: Sent as the request's ``_meta``.
+        carries_instructions: ``meta`` holds OpenAlgo's instructions, so the
+            prompt carries the trader's message alone.
+    """
+
+    meta: Mapping[str, Any]
+    carries_instructions: bool
+
+
+#: ``(initialize result, instructions, bridge name or None) -> setup or None``.
+SessionSetupHook = Callable[[Mapping[str, Any], str, str | None], SessionSetup | None]
+
+
+@dataclass(frozen=True)
 class AcpLaunch:
     """How the ACP core starts and reads one engine.
 
@@ -57,6 +75,7 @@ class AcpLaunch:
         prepare: Called with the turn's environment before ``turn_env``.
             Security invariant: an engine held off by a settings file in its
             own home writes that file here, every turn.
+        session_setup: What each session request carries for this engine.
     """
 
     args: tuple[str, ...]
@@ -66,3 +85,4 @@ class AcpLaunch:
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
     prepare: Prepare | None = None
+    session_setup: SessionSetupHook | None = None

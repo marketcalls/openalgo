@@ -174,3 +174,35 @@ class TestPrepare:
 
         with pytest.raises(OSError, match="disk full"):
             turn(spec_with(prepare=fail)).launch(scratch, {})
+
+
+class TestSessionSetup:
+    def test_the_session_carries_the_instructions_and_the_prompt_only_the_message(self):
+        from services.agent.engines.acp.launch import SessionSetup
+
+        def setup(initialized, system_prompt, bridge_name):
+            assert initialized["agentInfo"]["version"] == "1.5.30"
+            meta = {"fake": {"systemPrompt": {"append": system_prompt}, "eager": [bridge_name]}}
+            return SessionSetup(meta=meta, carries_instructions=True)
+
+        new, prompt = open_turn(turn(spec_with(session_setup=setup), bridge=FakeBridge()))
+
+        assert new["params"]["_meta"] == {
+            "fake": {"systemPrompt": {"append": SYSTEM}, "eager": ["oa_1234abcd"]}
+        }
+        assert prompt["method"] == "session/prompt"
+        assert prompt["params"]["prompt"] == [{"type": "text", "text": MESSAGE}]
+
+    def test_without_a_setup_the_prompt_carries_the_instructions(self):
+        new, prompt = open_turn(turn(OPENCODE, bridge=FakeBridge()))
+
+        assert "_meta" not in new["params"]
+        assert prompt["params"]["prompt"] == [{"type": "text", "text": f"{SYSTEM}\n\n{MESSAGE}"}]
+
+    def test_a_setup_that_declines_leaves_the_instructions_in_the_prompt(self):
+        new, prompt = open_turn(
+            turn(spec_with(session_setup=lambda *_args: None), bridge=FakeBridge())
+        )
+
+        assert "_meta" not in new["params"]
+        assert prompt["params"]["prompt"][0]["text"].startswith(SYSTEM)
