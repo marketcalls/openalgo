@@ -9,17 +9,32 @@ import broker.nubra.database.master_contract_db as mcd
 
 def instrument(ref_id, asset, stock_name, exchange="NSE", derivative="STOCK", expiry=None):
     return {
-        "ref_id": ref_id, "lot_size": 1, "tick_size": 5, "asset": asset,
-        "stock_name": stock_name, "exchange": exchange, "derivative_type": derivative,
-        "option_type": None, "expiry": expiry, "strike_price": 0,
+        "ref_id": ref_id,
+        "lot_size": 1,
+        "tick_size": 5,
+        "asset": asset,
+        "stock_name": stock_name,
+        "exchange": exchange,
+        "derivative_type": derivative,
+        "option_type": None,
+        "expiry": expiry,
+        "strike_price": 0,
     }
 
 
 def row(symbol, token, exchange="NSE"):
     return {
-        "symbol": symbol, "brsymbol": symbol, "name": symbol, "exchange": exchange,
-        "brexchange": "NSE", "token": token, "expiry": "", "strike": 0.0,
-        "lotsize": 1, "instrumenttype": "EQ", "tick_size": 0.05,
+        "symbol": symbol,
+        "brsymbol": symbol,
+        "name": symbol,
+        "exchange": exchange,
+        "brexchange": "NSE",
+        "token": token,
+        "expiry": "",
+        "strike": 0.0,
+        "lotsize": 1,
+        "instrumenttype": "EQ",
+        "tick_size": 0.05,
     }
 
 
@@ -74,7 +89,9 @@ class FakeAuth:
 def nubra(monkeypatch, tmp_path):
     mcd.init_db()
     mcd.SymToken.query.delete()
-    mcd.db_session.bulk_insert_mappings(mcd.SymToken, [row("OLD1", "900001"), row("OLD2", "900002")])
+    mcd.db_session.bulk_insert_mappings(
+        mcd.SymToken, [row("OLD1", "900001"), row("OLD2", "900002")]
+    )
     mcd.db_session.commit()
     socket = Socket()
     monkeypatch.setattr(mcd, "socketio", socket)
@@ -105,7 +122,9 @@ def test_a_failed_or_empty_exchange_download_keeps_the_existing_symbols(nubra, m
 def test_a_segment_that_parses_to_no_rows_keeps_the_existing_symbols(nubra, monkeypatch):
     # Every file is non-empty but nothing parses into MCX or the index segments.
     monkeypatch.setattr(mcd, "download_nubra_indexes", lambda path: None)
-    monkeypatch.setattr(mcd, "process_nubra_indexes", lambda path: pd.DataFrame([row("NIFTY", "n", "NSE_INDEX")]))
+    monkeypatch.setattr(
+        mcd, "process_nubra_indexes", lambda path: pd.DataFrame([row("NIFTY", "n", "NSE_INDEX")])
+    )
 
     with pytest.raises(Exception, match="no usable rows"):
         mcd.master_contract_download()
@@ -131,12 +150,14 @@ def test_the_newest_listing_wins_a_duplicate_symbol(nubra):
 
 
 def test_only_the_eq_suffix_is_stripped_and_never_into_a_duplicate(tmp_path):
-    frame = pd.DataFrame([
-        instrument(1, "RELIANCE", "RELIANCE-EQ"),
-        instrument(2, "ABC", "ABC-EQ"),
-        instrument(3, "ABC", "ABC"),
-        instrument(4, "HFCL", "HFCL-BE"),
-    ])
+    frame = pd.DataFrame(
+        [
+            instrument(1, "RELIANCE", "RELIANCE-EQ"),
+            instrument(2, "ABC", "ABC-EQ"),
+            instrument(3, "ABC", "ABC"),
+            instrument(4, "HFCL", "HFCL-BE"),
+        ]
+    )
     path = tmp_path / "i.json"
     frame.to_json(path, orient="records")
 
@@ -150,12 +171,60 @@ def test_only_the_eq_suffix_is_stripped_and_never_into_a_duplicate(tmp_path):
 
 def test_indices_are_typed_eq(tmp_path):
     path = tmp_path / "idx.csv"
-    pd.DataFrame({
-        "EXCHANGE": ["NSE"], "INDEX_SYMBOL": ["NIFTY"],
-        "ZANSKAR_INDEX_SYMBOL": ["NIFTY"], "INDEX_NAME": ["Nifty 50"],
-    }).to_csv(path, index=False)
+    pd.DataFrame(
+        {
+            "EXCHANGE": ["NSE"],
+            "INDEX_SYMBOL": ["NIFTY"],
+            "ZANSKAR_INDEX_SYMBOL": ["NIFTY"],
+            "INDEX_NAME": ["Nifty 50"],
+        }
+    ).to_csv(path, index=False)
 
     out = mcd.process_nubra_indexes(str(path))
 
     assert out["instrumenttype"].tolist() == ["EQ"]
     assert out["exchange"].tolist() == ["NSE_INDEX"]
+
+
+def test_the_file_order_is_kept_because_the_symbol_search_reads_the_table_in_order(nubra):
+    mcd.replace_symtoken_table(
+        pd.DataFrame([row("ZED", "5"), row("NIFTY", "NIFTY", "NSE_INDEX"), row("ABC", "7")])
+    )
+
+    assert [r.symbol for r in mcd.SymToken.query.order_by(mcd.SymToken.id).all()] == [
+        "ZED",
+        "NIFTY",
+        "ABC",
+    ]
+
+
+def test_a_refresh_lists_the_indices_first_with_the_shortest_symbol_first(nubra, monkeypatch):
+    index = lambda s: {**row(s, s, "NSE_INDEX"), "name": s}  # noqa: E731
+    monkeypatch.setattr(mcd, "download_nubra_instruments", lambda path: None)
+    monkeypatch.setattr(mcd, "download_nubra_indexes", lambda path: None)
+    monkeypatch.setattr(mcd, "delete_nubra_temp_data", lambda path: None)
+    monkeypatch.setattr(
+        mcd,
+        "process_nubra_json",
+        lambda path: pd.DataFrame(
+            [
+                row("NIFTYCASE", "11"),
+                row("TCS", "12", "BSE"),
+                row("NIFTYFUT", "13", "NFO"),
+                row("CRUDE", "14", "MCX"),
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        mcd,
+        "process_nubra_indexes",
+        lambda path: pd.DataFrame(
+            [index("NIFTYMFG"), index("NIFTY"), {**index("SENSEX"), "exchange": "BSE_INDEX"}]
+        ),
+    )
+
+    mcd.master_contract_download()
+
+    names = [r.symbol for r in mcd.SymToken.query.order_by(mcd.SymToken.id).all()]
+    assert names[:3] == ["NIFTY", "SENSEX", "NIFTYMFG"]
+    assert names[3:] == ["NIFTYCASE", "TCS", "NIFTYFUT", "CRUDE"]

@@ -56,7 +56,13 @@ def replace_symtoken_table(df):
     """
     logger.info("Replacing symtoken table")
     df = df.assign(_tok=df['token'].astype(str))
-    df = df.sort_values('_tok').drop_duplicates(subset=['symbol', 'exchange'], keep='last')
+    # The table is read back in insertion order (the symbol search has no
+    # ranking), so the file's order is restored after the duplicates are removed.
+    df = (
+        df.sort_values('_tok', kind='stable')
+        .drop_duplicates(subset=['symbol', 'exchange'], keep='last')
+        .sort_index()
+    )
     records = df.drop(columns=['_tok']).to_dict(orient='records')
 
     try:
@@ -460,8 +466,12 @@ def master_contract_download():
         indexes_df = process_nubra_indexes(indexes_path)
         delete_nubra_temp_data(indexes_path)
 
-        # Combine both dataframes
-        combined_df = pd.concat([instruments_df, indexes_df], ignore_index=True)
+        # Indices go first, shortest symbol first. The symbol search returns
+        # rows in table order, so this is what puts NIFTY and SENSEX at the top
+        # of a search for "nifty" or "sensex" instead of after every stock.
+        indexes_df = indexes_df.assign(_len=indexes_df['symbol'].str.len())
+        indexes_df = indexes_df.sort_values(['_len', 'symbol'], kind='stable').drop(columns=['_len'])
+        combined_df = pd.concat([indexes_df, instruments_df], ignore_index=True)
 
         check_required_exchanges(combined_df)
         replace_symtoken_table(combined_df)
