@@ -293,7 +293,7 @@ class TestPermission:
             assert policy[name] == "deny"
 
     def test_a_turn_without_a_bridge_allows_nothing(self):
-        env = opencode.turn_env(None, False)
+        env = opencode.turn_env(None, False, None)
 
         assert set(json.loads(env["OPENCODE_PERMISSION"]).values()) == {"deny"}
 
@@ -805,6 +805,52 @@ class TestRecentModel:
 
         assert opencode.recent_model(self.LISTED) is None
 
+    def test_without_opencodes_list_it_is_the_newest_well_formed_one(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        (tmp_path / "opencode").mkdir()
+        entries = [
+            {"providerID": "not a", "modelID": "model id"},
+            {"providerID": "opencode-go", "modelID": "deepseek-v4.1-flash"},
+        ]
+        (tmp_path / "opencode" / "model.json").write_text(json.dumps({"recent": entries}))
+
+        assert opencode.recent_model() == "opencode-go/deepseek-v4.1-flash"
+
+
+class TestLaunchConfig:
+    def test_a_turn_with_a_model_opens_on_it_with_it_as_the_small_model_and_no_titles(self):
+        env = opencode.turn_env("oa_1234abcd", False, PICKED)
+
+        assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
+            **TITLES_OFF,
+            "model": PICKED,
+            "small_model": PICKED,
+        }
+
+    def test_a_turn_on_opencodes_own_default_only_turns_titles_off(self):
+        env = opencode.turn_env("oa_1234abcd", False, None)
+
+        assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == TITLES_OFF
+
+
+def launched_with(home: Path) -> list[dict[str, Any]]:
+    """The inline configuration each OpenCode turn started with, in order."""
+    return [
+        json.loads(call["config_content"])
+        for call in calls(home, "opencode")
+        if call["argv"] == ["acp"]
+    ]
+
+
+def unlisted() -> bool:
+    """OpenCode's model list could not be read."""
+    state = discovery.current_state("opencode")
+    return state is not None and state.models is not None and state.models.source is None
+
+
+def both_models(model: str) -> dict[str, Any]:
+    return {**TITLES_OFF, "model": model, "small_model": model}
+
 
 def test_opencodes_default_is_the_traders_most_recent_listed_model(client, engines):
     recent(engines.home, "openai/gone-model", PICKED)
@@ -825,6 +871,38 @@ def test_a_chat_on_opencodes_default_names_the_traders_recent_model(client, engi
 
     assert [frame for frame in frames if frame.get("type") == "error"] == []
     assert models_asked(engines.home) == [PICKED]
+    assert launched_with(engines.home) == [both_models(PICKED)]
+
+
+@requires_agno
+def test_a_chat_on_opencodes_default_runs_on_the_recent_model_when_its_list_failed(client, engines):
+    set_knobs(engines.home, "opencode", models=["not a model id"])
+    recent(engines.home, PICKED)
+    assert unlisted()
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+
+    frames = turn_frames(client, model_id)
+
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    assert models_asked(engines.home) == [PICKED]
+    assert launched_with(engines.home) == [both_models(PICKED)]
+    assert unlisted()
+
+
+@requires_agno
+def test_a_chat_on_opencodes_default_runs_on_the_first_model_added_for_it(client, engines):
+    recent(engines.home, "opencode/big-pickle")
+    model_id = ready_model(client)
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": PICKED})
+    assert status == 201, body
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+
+    frames = turn_frames(client, model_id)
+
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    assert models_asked(engines.home) == [PICKED]
+    assert launched_with(engines.home) == [both_models(PICKED)]
 
 
 @requires_agno

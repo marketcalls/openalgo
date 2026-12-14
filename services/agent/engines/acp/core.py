@@ -289,7 +289,7 @@ class AcpStream:
         self._launched_at = time.monotonic()
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
-            env.update(self._launch.turn_env(bridge_name, self._request.web))
+            env.update(self._launch.turn_env(bridge_name, self._request.web, self._request.model))
         return list(self._launch.args)
 
     def opening(self) -> list[bytes]:

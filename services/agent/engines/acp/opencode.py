@@ -173,15 +173,29 @@ def permission_policy(bridge_name: str | None) -> dict[str, str]:
     return policy
 
 
-#: opencode 1.19.6 titles each new session with a model call of its own, the
-#: hidden ``title`` agent's, on a small model of the turn's provider that can be
-#: a paid one. OpenAlgo shows no titles, so that agent is off and the turn's
-#: model is the only one a turn calls.
-CONFIG_CONTENT = json.dumps({"agent": {"title": {"disable": True}}})
+def launch_config(model: str | None) -> str:
+    """``OPENCODE_CONFIG_CONTENT`` for a child: the title agent off, and with
+    ``model`` that model as both the session's and the small one.
+
+    opencode 1.19.6 titles each new session with a model call of its own, the
+    hidden ``title`` agent's, on a small model of the session's provider that
+    can be a paid one, and opens a session on its own default, an OpenCode Zen
+    model under OpenAlgo's homes, until ``session/set_config_option`` arrives.
+    """
+    config: dict[str, Any] = {"agent": {"title": {"disable": True}}}
+    if model:
+        config |= {"model": model, "small_model": model}
+    return json.dumps(config)
 
 
-def turn_env(bridge_name: str | None, _web: bool) -> dict[str, str]:
-    return {"OPENCODE_PERMISSION": json.dumps(permission_policy(bridge_name))}
+CONFIG_CONTENT = launch_config(None)
+
+
+def turn_env(bridge_name: str | None, _web: bool, model: str | None) -> dict[str, str]:
+    return {
+        "OPENCODE_PERMISSION": json.dumps(permission_policy(bridge_name)),
+        "OPENCODE_CONFIG_CONTENT": launch_config(model),
+    }
 
 
 def refusal_tools(text: str) -> tuple[str, ...] | None:
@@ -451,9 +465,9 @@ def recent_file() -> Path:
     return Path(state) / "opencode" / "model.json"
 
 
-def recent_model(listed: Collection[str]) -> str | None:
+def recent_model(listed: Collection[str] | None = None) -> str | None:
     """The newest model of the trader's own OpenCode recent list that is in
-    ``listed``, or None.
+    ``listed`` (any model, with None), or None.
 
     opencode 1.19 takes its default model from that list, which it cannot see
     under OpenAlgo's homes; without it, it falls back to a model of its own
@@ -469,8 +483,13 @@ def recent_model(listed: Collection[str]) -> str | None:
         if not isinstance(entry, dict):
             continue
         provider, model = entry.get("providerID"), entry.get("modelID")
-        if isinstance(provider, str) and isinstance(model, str) and f"{provider}/{model}" in listed:
-            return f"{provider}/{model}"
+        if not (isinstance(provider, str) and isinstance(model, str)):
+            continue
+        named = f"{provider}/{model}"
+        if listed is None and model_id_ok(named) and _MODEL_LINE.fullmatch(named):
+            return named
+        if listed is not None and named in listed:
+            return named
     return None
 
 
@@ -550,7 +569,12 @@ SPEC = EngineSpec(
         confinable=True,
         tool_prefix="{server}_",
     ),
-    models=ModelList(live_args=("models",), parse=parse_models, default_named=True),
+    models=ModelList(
+        live_args=("models",),
+        parse=parse_models,
+        default_named=True,
+        default_unlisted=recent_model,
+    ),
     # opencode 1.19.0 calls an MCP tool with resetTimeoutOnProgress and no total
     # limit, and the bridge reports progress while a call waits for the trader.
     mcp_call_timeout=math.inf,

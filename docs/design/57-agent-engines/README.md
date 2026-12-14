@@ -1122,13 +1122,21 @@ OpenAlgo does not know adds.
 - Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
   with `-32603` "OpenCode service failure" from its `session` service, which
   `AcpLaunch.session_gone` reads as gone, so the turn starts a new session.
-- Titles: opencode 1.19.6 names each new session with a call of its hidden
-  `title` agent, forked and its failure ignored, on a small model of the
-  turn's provider (`Provider.getSmallModel`: `gpt-nano` on OpenCode Zen, a
-  paid model even for a turn on a free one). Every OpenCode child gets
-  `OPENCODE_CONFIG_CONTENT` `{"agent":{"title":{"disable":true}}}`, which
-  opencode loads after its configuration folders whatever
-  `OPENCODE_DISABLE_PROJECT_CONFIG` says, so a turn calls only its own model.
+- The launch model: opencode 1.19.6 opens a session on its own default, an
+  OpenCode Zen model under OpenAlgo's homes, until
+  `session/set_config_option` arrives, and names each new session with a
+  call of its hidden `title` agent, forked and its failure ignored, on a
+  small model of the session's provider (`Provider.getSmallModel`:
+  `gpt-nano` on OpenCode Zen, a paid model even for a turn on a free one). A
+  chat resolves its model before launch in the Test's order
+  (`chat.turn_model`: the row's model, else the earliest model added for
+  OpenCode, else the trader's recent model, which
+  `ModelList.default_unlisted` reads when `opencode models` could not be),
+  and every turn starts with `OPENCODE_CONFIG_CONTENT` holding that model as
+  `model` and `small_model` and the title agent disabled (`launch_config`);
+  opencode loads it after its configuration folders whatever
+  `OPENCODE_DISABLE_PROJECT_CONFIG` says. `set_config_option` still follows
+  whenever the session reports another model, as a resumed session can.
 - Errors: an error answer's own words (`acp.core.engine_words`, keys and
   prefixed account ids such as a console workspace masked) ride on the step
   (`Step.engine_said`) to the run, and a safety test that does not pass logs

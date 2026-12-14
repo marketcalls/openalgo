@@ -768,10 +768,15 @@ def account_default_model(kind: str) -> str | None:
 
     The Test runs on it: the model the operator's own configuration chooses may
     not be offered for the account, and the Test is of the program, not a model.
+    When the program's list could not be read, the spec's
+    ``ModelList.default_unlisted`` reads it.
     """
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
-    return models.default if models is not None and models.source == "cli" else None
+    if models is not None and models.source == "cli":
+        return models.default
+    unlisted = get_spec(kind).models.default_unlisted
+    return unlisted() if unlisted is not None else None
 
 
 def _test(plan: _Plan) -> SafetyTestResult:

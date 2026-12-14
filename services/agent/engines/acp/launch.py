@@ -12,9 +12,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-#: ``(bridge name or None, web on this turn) -> variables``: what the turn's
-#: environment gets on top of the spec's ``env_switches``.
-TurnEnv = Callable[[str | None, bool], Mapping[str, str]]
+#: ``(bridge name or None, web on this turn, model or None) -> variables``: what
+#: the turn's environment gets on top of the spec's ``env_switches``.
+TurnEnv = Callable[[str | None, bool, str | None], Mapping[str, str]]
 
 #: ``(error object, model or None) -> (kind, sentence) or None``: the trader's
 #: sentence for an error the CLI answered ``session/prompt`` with. Only
@@ -34,7 +34,7 @@ class AcpLaunch:
     Attributes:
         args: The arguments after the program that start its ACP server.
         turn_env: Variables a turn's environment gets, built from the turn's
-            bridge name. Security invariant: this is where an engine that holds
+            bridge name and model. Security invariant: this is where an engine that holds
             its tools off by configuration (OpenCode's ``OPENCODE_PERMISSION``)
             gets that configuration, every turn.
         model_option: The ``configOptions`` id ``session/set_config_option``
