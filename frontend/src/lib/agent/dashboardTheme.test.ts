@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { RETURN_COLORS } from '@/lib/trading/returnTone'
-import { dashboardTheme } from './DashboardChart'
+import { dashboardTheme } from './dashboardTheme'
 
-const STYLES = readFileSync(path.resolve(__dirname, '../../../index.css'), 'utf-8')
+const STYLES = readFileSync(path.resolve(__dirname, '../../index.css'), 'utf-8')
 
 /** The declarations of one theme block written at the top level of the stylesheet. */
 function block(selector: string): Map<string, string> {
