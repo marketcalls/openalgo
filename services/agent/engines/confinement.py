@@ -743,6 +743,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
                 ),
                 extra_tools=[watch.report_tool()],
                 defer_tools=bool(plan.spec.confinement.lookup_tools),
+                http=plan.spec.bridge_mount == "acp_http",
             )
         except bridge_host.BridgeUnavailable as exc:
             raise SafetyTestRefused(exc.sentence, 500) from None

@@ -586,8 +586,8 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
 }
 
 
-def serve(shape: Shape, settings: dict) -> int:
-    agent = Agent(shape, settings)
+def serve(shape: Shape, settings: dict, agent: Agent | None = None) -> int:
+    agent = agent if agent is not None else Agent(shape, settings)
     try:
         while True:
             message = agent.read()

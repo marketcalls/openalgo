@@ -22,7 +22,7 @@ waits on a probe and returns::
       "checked_at": str | None,   # ISO 8601 UTC of the snapshot shown
       "engines": [                # every spec, in engines.md order
         {
-          "kind": "claude_code" | "codex" | "grok" | "opencode",
+          "kind": "claude_code" | "codex" | "grok" | "opencode" | "antigravity",
           "title": "Claude Code",
           "installed": bool | None,       # None: could not tell (timeout, permission, ...)
           "path": str | None,             # the copy in use, absolute
@@ -38,7 +38,7 @@ waits on a probe and returns::
           "install_command": str | None,  # copyable; server form when needed
           "install_note": str | None,     # e.g. "Grok Build is not available on Windows."
           "update_command": str | None,   # set when outdated
-          "sign_in_kind": "terminal" | "device",
+          "sign_in_kind": "terminal" | "device" | "pasted_code",
           "sign_in_command": str | None,  # absolute path, server prefix when needed
           "sign_out_command": str | None,
           "docs_url": str,

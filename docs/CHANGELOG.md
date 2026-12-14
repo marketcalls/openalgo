@@ -8,6 +8,39 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Agent: Antigravity as an engine
+
+- **Google Antigravity answers chats.** Install Google's Antigravity CLI
+  (`agy`, 1.5.30 or newer) on the machine running OpenAlgo, find it in Agent
+  settings under Engines, sign in with Google, run its safety test, turn it
+  on and add it as a model. It answers in the Agent chat, bots, routines and
+  the /trading Assistant panel with the same tool steps, usage lines and Stop
+  as the other engines.
+- **Sign in from Agent settings.** Sign in with Google opens Google's own
+  page. Paste the code that page shows into the box under it. OpenAlgo hands
+  the code to Antigravity once, and never keeps it, logs it or sees your
+  password. Antigravity keeps this sign-in in a folder of OpenAlgo's own,
+  apart from the `agy` you use in a terminal. Sign out runs `agy logout`
+  there.
+- **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites
+  Antigravity's settings in its own folder: every action of Antigravity's own
+  must ask first, and its shell, file and web actions are denied. OpenAlgo
+  refuses each request Antigravity makes for itself, so only that reply's
+  OpenAlgo tools run. A tool of its own that runs anyway stops the reply and
+  switches Antigravity off. Its log is turned off and its usage reports are
+  not sent.
+- **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
+  servers, plugins and rules are not loaded. A policy your administrator sets
+  for the whole machine, or your organisation sets in Google's admin
+  controls, still applies. The safety test reports any tool it adds.
+- **Orders are not offered.** Antigravity's wait for a tool call is unknown,
+  so it gets no tools that need your approval: no orders, and no connector
+  tools set to Ask first.
+- **Held to 4 GB.** A reply whose Antigravity grows past 4 GB of memory is
+  stopped, with a sentence saying why.
+- Antigravity runs on Windows, macOS and Linux. It is not in the Docker image
+  yet.
+
 ### Agent: OpenCode as an engine
 
 - **OpenCode answers chats.** Install OpenCode (`npm install -g opencode-ai`)

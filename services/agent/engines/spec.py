@@ -28,13 +28,14 @@ if TYPE_CHECKING:
     from services.agent.engines.status import SignInStatus
 
 #: Every engine kind this release defines, in engines.md section 1 order.
-ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode")
+ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode", "antigravity")
 
 _SPEC_MODULES: Mapping[str, str] = {
     "claude_code": "services.agent.engines.claude",
     "codex": "services.agent.engines.codex",
     "grok": "services.agent.engines.acp.grok",
     "opencode": "services.agent.engines.acp.opencode",
+    "antigravity": "services.agent.engines.acp.antigravity",
 }
 
 PROTOCOLS = ("claude_stream", "codex_app_server", "acp")

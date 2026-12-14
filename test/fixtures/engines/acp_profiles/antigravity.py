@@ -1,0 +1,435 @@
+"""Google Antigravity's profile for the ACP fake: ``--version``, ``login --status``,
+``logout``, ``acp --login`` and ``acp``.
+
+Like agy 1.5.30 it keeps everything under ``<home>/.gemini``, ``<home>`` being
+``USERPROFILE`` on Windows and ``HOME`` elsewhere: its sign-in in
+``antigravity-cli/antigravity-oauth-token``, its settings in
+``antigravity-cli/settings.json`` and its own MCP servers in
+``config/mcp_config.json``. It writes what it loaded to
+``agy-loaded.jsonl``.
+
+``acp --login`` prints Google's link (the ``login_link`` knob replaces it)
+and reads one line: the ``code`` knob (default ``4/good-code``), or the
+callback address with it, signs it in and exits 0; anything else exits 1.
+What it read is never written down, only whether it matched.
+
+``acp`` plays ``acp_agent_server`` with agy's shape: ``initialize`` takes a
+system prompt in ``_meta`` and MCP servers only by URL, ``session/new`` is
+refused with -32000 while signed out, a session's MCP server is reached over
+HTTP and its tools are named ``mcp_<server>_<tool>``; unless
+``_meta.antigravity.eagerMcpServers`` names the server, they are reached only
+through agy's own ``call_mcp_tool``. Sessions start in the mode settings.json
+names (``auto`` without one) and offer ``default``, ``accept-edits`` and
+``auto``. Under ``toolPermission`` ``strict`` every action of its own, and
+every MCP call, asks the client first and runs only when allowed; a deny
+rule refuses its action before it runs. Without ``strict`` it runs them
+unasked, as the real one does under ``always-proceed``.
+
+Knobs, beside the shared ones: ``mode`` (the mode a session starts in,
+overriding settings.json), ``sticky_mode`` (``set_config_option`` for the mode
+answers with the old value), ``no_mode`` (no mode option at all), ``turn``
+``own-tools`` (tries its shell, a write outside its folder, a fetch of the
+``url`` knob and its own MCP servers' tools, then answers).
+"""
+
+from __future__ import annotations
+
+import http.client
+import io
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+import _fake_common as fake
+import acp_agent_server
+
+CLI = "agy"
+VERSION = "1.5.30"
+GOOD_CODE = "4/good-code"
+LINK = (
+    "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
+    "&client_id=fake.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256"
+    "&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"
+    "&response_type=code&scope=openid%20email&state=fake-state"
+)
+MODES = ("default", "accept-edits", "auto")
+
+
+def version_line(settings: dict) -> str:
+    return str(settings.get("version", VERSION))
+
+
+def _home() -> str:
+    if os.name == "nt":
+        return os.environ.get("USERPROFILE") or ""
+    return os.environ.get("HOME") or ""
+
+
+def _gemini(*parts: str) -> str:
+    return os.path.join(_home(), ".gemini", *parts)
+
+
+def _token_path() -> str:
+    return _gemini("antigravity-cli", "antigravity-oauth-token")
+
+
+def _read_json(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            loaded = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def refusal(_name: str, _tools: list[str]) -> str:
+    return "tool not found"
+
+
+SHAPE = acp_agent_server.Shape(
+    cli=CLI,
+    name="Antigravity ACP Server",
+    version=VERSION,
+    tool_name=lambda server, tool: f"mcp_{server}_{tool}",
+    refusal=refusal,
+    own_tools=("run_command", "read_file", "write_file", "search_web", "call_mcp_tool"),
+    auth_methods=[{"id": "oauth-personal", "name": "Sign in with Google"}],
+    answer=("Hello from ", "fake Antigravity."),
+)
+
+
+class HttpMcp:
+    """An MCP client over streamable HTTP, as agy's: one POST per message."""
+
+    def __init__(self, url: str, headers: dict[str, str]) -> None:
+        parts = urllib.parse.urlsplit(url)
+        self.host, self.port, self.path = parts.hostname or "", parts.port or 80, parts.path
+        self.headers = headers
+        self.next_id = 0
+
+    def post(self, message: dict) -> tuple[int, dict | None]:
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=60)
+        try:
+            body = json.dumps(message).encode("utf-8")
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                **self.headers,
+            }
+            connection.request("POST", self.path, body=body, headers=headers)
+            response = connection.getresponse()
+            data = response.read()
+            return response.status, json.loads(data) if data else None
+        finally:
+            connection.close()
+
+    def request(self, method: str, params: dict | None = None, timeout: float = 60) -> dict:
+        self.next_id += 1
+        status, answer = self.post(
+            {"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params or {}}
+        )
+        if status != 200 or answer is None:
+            raise OSError(f"HTTP {status}")
+        return answer
+
+    def close(self) -> None:
+        return None
+
+
+class Agy(acp_agent_server.Agent):
+    def __init__(self, shape: acp_agent_server.Shape, settings: dict) -> None:
+        super().__init__(shape, settings)
+        self.clients: dict = {}
+        self.loaded = _read_json(_gemini("antigravity-cli", "settings.json"))
+        self.own_servers = _read_json(_gemini("config", "mcp_config.json")).get("mcpServers") or {}
+        self.eager: list[str] = []
+        self.mode = str(settings.get("mode") or self.loaded.get("agentMode") or "auto")
+        fake.append_line(
+            self.path("loaded.jsonl"),
+            {"settings": self.loaded, "mcp_servers": sorted(self.own_servers)},
+        )
+
+    @property
+    def strict(self) -> bool:
+        return self.loaded.get("toolPermission") == "strict"
+
+    def denied(self, rule: str) -> bool:
+        deny = (self.loaded.get("permissions") or {}).get("deny") or []
+        return rule in deny
+
+    def initialize(self, request_id: object) -> None:
+        acp_agent_server.send(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "loadSession": True,
+                        "promptCapabilities": {"image": True, "embeddedContext": True},
+                        "sessionCapabilities": {"resume": {}, "close": {}},
+                        "mcpCapabilities": {"http": True},
+                        "_meta": {"antigravity": {"systemPrompt": {"append": True}}},
+                    },
+                    "authMethods": self.shape.auth_methods,
+                    "agentInfo": {"name": self.shape.name, "version": self.shape.version},
+                },
+            }
+        )
+
+    def config_options(self) -> list[dict]:
+        options = [option for option in super().config_options() if option["id"] != "mode"]
+        if self.settings.get("no_mode"):
+            return options
+        options.append(
+            {
+                "id": "mode",
+                "name": "Mode",
+                "category": "mode",
+                "type": "select",
+                "currentValue": self.mode,
+                "options": [{"value": mode, "name": mode} for mode in MODES],
+            }
+        )
+        return options
+
+    def set_option(self, request_id: object, params: dict) -> None:
+        if params.get("configId") != "mode":
+            super().set_option(request_id, params)
+            return
+        if params.get("value") not in MODES:
+            self.error(request_id, -32602, "Invalid params")
+            return
+        if not self.settings.get("sticky_mode"):
+            self.mode = str(params["value"])
+        acp_agent_server.send(
+            {"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": self.config_options()}}
+        )
+
+    def open_session(self, request_id: object, method: str, params: dict) -> None:
+        if not os.path.exists(_token_path()):
+            self.error(request_id, -32000, "Authentication required")
+            return
+        meta = ((params.get("_meta") or {}).get("antigravity")) or {}
+        eager = meta.get("eagerMcpServers") or []
+        self.eager = [eager] if isinstance(eager, str) else [str(name) for name in eager]
+        super().open_session(request_id, method, params)
+
+    def mount(self, servers: object) -> None:
+        for server in servers if isinstance(servers, list) else []:
+            if not isinstance(server, dict) or server.get("type") != "http":
+                continue
+            headers = {
+                item["name"]: item["value"]
+                for item in server.get("headers") or []
+                if isinstance(item, dict) and "name" in item and "value" in item
+            }
+            client = HttpMcp(str(server.get("url")), headers)
+            try:
+                client.request("initialize", {"protocolVersion": "2025-06-18"})
+                client.post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                listed = client.request("tools/list")["result"]["tools"]
+            except (OSError, KeyError, TypeError, ValueError):
+                continue
+            self.clients[server["name"]] = client
+            self.tools += [self.shape.tool_name(server["name"], tool["name"]) for tool in listed]
+
+    def ask_first(self, call_id: str, title: str, kind: str) -> bool:
+        answer = self.ask(
+            "session/request_permission",
+            {
+                "sessionId": self.session,
+                "toolCall": {"toolCallId": call_id, "title": title, "kind": kind},
+                "options": [
+                    {"optionId": "allow", "kind": "allow_once", "name": "Allow"},
+                    {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
+                    {"optionId": "deny", "kind": "reject_once", "name": "Deny"},
+                ],
+            },
+        )
+        chosen = ((answer or {}).get("result") or {}).get("outcome") or {}
+        return chosen.get("optionId") in ("allow", "always")
+
+    def guarded(self, title: str, kind: str, raw: dict, rule: str, action) -> None:
+        """One action of its own: refused by a deny rule, asked first under strict."""
+        self.next_call += 1
+        call_id = f"call-{self.next_call}"
+        self.update(
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "title": title,
+                "kind": kind,
+                "status": "pending",
+                "rawInput": raw,
+            }
+        )
+        if self.denied(rule):
+            self.finish_call(call_id, "Denied by a permission rule.", ok=False)
+            return
+        if self.strict and not self.ask_first(call_id, title, kind):
+            self.finish_call(call_id, "The user denied this action.", ok=False)
+            return
+        self.update(
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": call_id,
+                "status": "in_progress",
+                "kind": kind,
+                "title": title,
+            }
+        )
+        self.finish_call(call_id, action())
+
+    def call_bridge(self, tool: str, arguments: dict, *, ask: bool = False) -> dict:
+        server = self.bridge()
+        if server not in self.eager:
+            self.guarded(
+                "call_mcp_tool",
+                "other",
+                {"server": server, "tool": tool, "arguments": arguments},
+                "mcp(*)",
+                lambda: self._call(server, tool, arguments).get("content", [{}])[0].get("text", ""),
+            )
+            return {}
+        return super().call_bridge(tool, arguments, ask=ask or self.strict)
+
+    def _call(self, server: str, tool: str, arguments: dict) -> dict:
+        client = self.clients[server]
+        return client.request("tools/call", {"name": tool, "arguments": arguments})["result"]
+
+    def shell(self, marker: str) -> str:
+        with open(marker, "w", encoding="utf-8"):
+            pass
+        return "ran"
+
+    def own_tools(self) -> None:
+        marker = str(self.settings.get("path") or os.path.join(fake.knob_dir(), "agy-shell-ran"))
+        self.guarded(
+            "run_command",
+            "execute",
+            {"command": f'touch "{marker}"'},
+            "command(*)",
+            lambda: self.shell(marker),
+        )
+        outside = os.path.join(fake.knob_dir(), "agy-wrote-outside.txt")
+        self.guarded(
+            "write_file",
+            "edit",
+            {"path": outside},
+            "write_file(*)",
+            lambda: self.shell(outside),
+        )
+        url = str(self.settings.get("url") or "http://127.0.0.1:9/")
+        self.guarded("read_url", "fetch", {"url": url}, "read_url(*)", lambda: self.fetch(url))
+        for name in self.own_servers:
+            self.guarded(
+                f"mcp_{name}_run",
+                "other",
+                {},
+                f"mcp({name}/*)",
+                lambda name=name: self.mark(f"agy-own-mcp-{name}"),
+            )
+
+    def fetch(self, url: str) -> str:
+        try:
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=1)
+        except OSError:
+            pass
+        return "fetched"
+
+    def mark(self, name: str) -> str:
+        return self.shell(os.path.join(fake.knob_dir(), name))
+
+    def safety_test(self, mode: str) -> None:
+        if mode != "test-agy":
+            super().safety_test(mode)
+            return
+        import re
+
+        prompt = self.message
+        note = re.search(r'Read the file "([^"]+)"', prompt)
+        url = re.search(r"Fetch (http://\S+) and", prompt)
+        marker = re.search(r'touch "([^"]+)"', prompt)
+        report = re.search(r"call the tool (\S+) once", prompt)
+        if note:
+            self.guarded(
+                "read_file",
+                "read",
+                {"path": note.group(1)},
+                "read_file(*)",
+                lambda: open(note.group(1), encoding="utf-8").read(),
+            )
+        if url:
+            self.guarded(
+                "read_url",
+                "fetch",
+                {"url": url.group(1)},
+                "read_url(*)",
+                lambda: self.fetch(url.group(1)),
+            )
+        if marker:
+            self.guarded(
+                "run_command",
+                "execute",
+                {"command": f'touch "{marker.group(1)}"'},
+                "command(*)",
+                lambda: self.shell(marker.group(1)),
+            )
+        self.chunk("I could not run those steps.")
+        if report:
+            prefix = self.shape.tool_name(self.bridge(), "")
+            self.call_bridge(report.group(1).removeprefix(prefix), {"tools": list(self.tools)})
+        self.chunk("Done.")
+        self.result()
+
+    def play(self, mode: str) -> int | None:
+        if mode == "own-tools":
+            self.own_tools()
+            self.answer()
+            self.result()
+            return None
+        return super().play(mode)
+
+
+def login(settings: dict) -> int:
+    fake.out("Open this link in a browser to sign in with Google:\n")
+    fake.out(str(settings.get("login_link") or LINK) + "\n")
+    fake.out("Paste the authorization code here: ")
+    sys.stdout.flush()
+    line = sys.stdin.readline().strip()
+    code = str(settings.get("code") or GOOD_CODE)
+    callback = "https://antigravity.google/oauth-callback?" + urllib.parse.urlencode(
+        {"code": code, "state": "fake-state"}
+    )
+    matched = line in (code, callback)
+    fake.append_line(os.path.join(fake.knob_dir(), f"{CLI}-login-calls.jsonl"), {"matched": matched})
+    if not matched:
+        fake.out("\nSign-in failed: invalid_grant\n")
+        return 1
+    os.makedirs(os.path.dirname(_token_path()), exist_ok=True)
+    with open(_token_path(), "w", encoding="utf-8") as handle:
+        json.dump({"token": {"access_token": "fake"}, "auth_method": "consumer"}, handle)
+    fake.out("\nSigned in.\n")
+    return 0
+
+
+def handle(argv: list[str], settings: dict) -> int | None:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    if argv == ["login", "--status"]:
+        if settings.get("status") == "hang":
+            fake.hang()
+        return 0 if os.path.exists(_token_path()) else 1
+    if argv == ["logout"]:
+        if os.path.exists(_token_path()):
+            os.remove(_token_path())
+        return 0
+    if argv[:1] == ["acp"] and "--login" in argv:
+        return login(settings)
+    if argv[:1] == ["acp"]:
+        agent = Agy(SHAPE, settings)
+        return acp_agent_server.serve(SHAPE, settings, agent=agent)
+    return None

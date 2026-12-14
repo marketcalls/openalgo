@@ -67,7 +67,7 @@ COMMAND_ENGINES = frozenset({CLAUDE_CODE, CODEX})
 CLAIM_WAIT_S = 10.0
 
 #: The engines that may be switched on for chats in this release.
-CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode"})
+CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode", "antigravity"})
 #: The engines that read a PDF sent with the message. Codex's input takes text
 #: and images only.
 PDF_ENGINES = frozenset({"claude_code"})
@@ -817,6 +817,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             engine_defers=spec.confinement.defers_mcp_tools,
             tool_prefix=prefix,
             needs_progress=bridge_host.waits_only_with_progress(spec.mcp_call_timeout),
+            http=spec.bridge_mount == "acp_http",
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
