@@ -10,6 +10,7 @@ import {
   type InboxAnswer,
   type InboxItem,
   type InboxView,
+  type StoppedChannel,
 } from '@/api/agent'
 import { notifyIfHidden } from '@/lib/trading/alertNotify'
 
@@ -92,6 +93,8 @@ const NOTICE_TITLES: Record<InboxItem['kind'], string> = {
   sign_in: 'A run waits on a sign-in',
   failed: 'A routine could not run',
   engine: 'An engine needs you',
+  offer: 'Skills are now turned on per bot',
+  channel: 'An alert channel stopped',
 }
 
 /**
@@ -121,9 +124,12 @@ export function useInboxNotices(view: InboxView, ready: boolean): void {
 /** Who an engine's item is from: no bot, but the engines' safety test. */
 export const ENGINE_SENDER = 'Engine safety test'
 
+const CHANNEL_SENDERS: Record<StoppedChannel, string> = { whatsapp: 'WhatsApp' }
+
 /** The name of the bot an item came from; the built-in bot's for none. */
 export function senderOf(item: InboxItem, bots: BotListing): string {
   if (item.origin === 'engine') return ENGINE_SENDER
+  if (item.origin === 'channel' && item.card.channel) return CHANNEL_SENDERS[item.card.channel]
   if (item.bot_id === null) return bots.builtin.name
   return bots.bots.find((bot) => bot.id === item.bot_id)?.name ?? 'A bot'
 }

@@ -306,6 +306,7 @@ class BridgeSession:
         self._closed = False
         self._connections: set[_Conn] = set()
         self._frames: deque[_CallFrames] = deque()
+        self._declined: deque[tuple[str, str]] = deque(maxlen=MAX_CONNECTIONS)
         self._in_flight = 0
         self._waiting: deque[_Job] = deque()
         self._turn: tuple[str, str] | None = None
@@ -370,6 +371,22 @@ class BridgeSession:
                 return []
             self._frames.remove(found)
         return list(found.frames)
+
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        """Whether the finished call of ``tool`` with ``arguments`` ran nothing
+        because its request was declined, expired or ended unanswered. Found like
+        :meth:`take_frames`, and answered once. Never blocks."""
+        key = (tool, _arguments_key(arguments))
+        with _lock:
+            if key not in self._declined:
+                return False
+            self._declined.remove(key)
+        return True
+
+    def note_declined(self, call: BridgeCall) -> None:
+        """Remember that ``call``'s request ended without the trader's yes."""
+        with _lock:
+            self._declined.append((call.tool, _arguments_key(call.arguments)))
 
     def attach(self, run_id: str, engine_kind: str) -> None:
         """Name the turn this session serves, so its gated calls can ask the trader
@@ -1309,6 +1326,7 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
         if decision.allow:
             outcome = job.session.run_allowed(job.call, decision.request)
         else:
+            job.session.note_declined(job.call)
             outcome = ToolOutcome(approvals.denial_text(decision), is_error=True)
     except Exception:
         logger.exception("Engine bridge call %s failed after its decision", decision.request.tool)

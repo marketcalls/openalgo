@@ -18,6 +18,7 @@ import re
 import shlex
 import stat
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -302,6 +303,21 @@ def confine(kind: str = "claude_code") -> str:
     return fingerprint
 
 
+def statuses_of(frames) -> list[tuple[str, str]]:
+    """The ``(phrase, step)`` a turn's frames show on its live line, a second apart."""
+    from services.agent.live_status import TurnStatus
+
+    seconds = iter(range(1, 1_000_000))
+    status = TurnStatus(1, clock=lambda: float(next(seconds)), publish=lambda *_: None)
+    said = []
+    for frame in frames:
+        chunk = status.observe(frame)
+        if chunk is not None:
+            payload = json.loads(chunk[len("data: ") :])
+            said.append((payload["phrase"], payload["step"]))
+    return said
+
+
 def wait_until(predicate, timeout: float = 30.0, poll: float = 0.05) -> bool:
     import time
 
@@ -323,6 +339,60 @@ PICTURE = {
     "url": f"/agent/api/media/1/{'p' * 22}",
     "bytes": 68,
 }
+
+
+def refusing_toolkit(said):
+    """A stand-in for the ``viz`` toolkit whose ``refuse_stub`` returns ``said``, as
+    the toolkit that refused a call returned it."""
+    from services.agent.tools.base import OpenAlgoToolkit
+
+    class Refusing(OpenAlgoToolkit):
+        def __init__(self, context):
+            super().__init__(context, name="viz", tools=[self.refuse_stub])
+
+        def refuse_stub(self, symbol: str) -> str:
+            """Refuse a stub order.
+
+            Args:
+                symbol: The symbol.
+            """
+            return said
+
+    return Refusing
+
+
+def decline_when_asked(timeout: float = 30.0) -> threading.Thread:
+    """Declines, as the trader would from the card, the first approval a call opens."""
+    from services.agent.engines import approvals
+
+    def decline() -> None:
+        if wait_until(lambda: bool(approvals.pending()), timeout):
+            (waiting,) = approvals.pending()
+            approvals.answer(
+                waiting.run_id, waiting.request_id, user_id=waiting.user_id, allow=False
+            )
+
+    thread = threading.Thread(target=decline, name="trader-declines", daemon=True)
+    thread.start()
+    return thread
+
+
+def asking_session():
+    """A bridge session for conversation 1 whose orders wait for the trader. Use
+    with ``test_agent_engines_approvals``'s ``switches`` and ``placed``."""
+    from services.agent.engines import bridge_host
+    from services.agent.tools import ToolContext
+
+    return bridge_host.open_session(
+        ToolContext(
+            api_key="k",
+            conversation_id=1,
+            user_id="trader",
+            trading_enabled=True,
+            web_search_enabled=False,
+        ),
+        ask_trader=True,
+    )
 
 
 def drawing_toolkit(drawn=None, hold=None):

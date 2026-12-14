@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import type { BotListing, InboxAnswer, InboxItem, InboxView } from '@/api/agent'
 import type { UseInboxResult } from '@/lib/agent/inbox'
+import { builtinBot } from '@/test/botFixtures'
 import { InboxButton, InboxPanel } from './Inbox'
 
 const listed = vi.hoisted(() => ({ view: { rows: [], count: 0 } as InboxView }))
@@ -16,7 +17,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 
 const BOTS = {
   bots: [{ id: 3, name: 'Desk' }],
-  builtin: { id: null, name: 'OpenAlgo' },
+  builtin: builtinBot(),
   toolkits: [],
 } as unknown as BotListing
 
@@ -257,6 +258,34 @@ describe('InboxPanel', () => {
     expect(onLeave).toHaveBeenCalled()
   })
 
+  it('says WhatsApp logged OpenAlgo out, links to the page that pairs it again and dismisses it', async () => {
+    const lost = item(1, {
+      kind: 'channel',
+      origin: 'channel',
+      bot_id: null,
+      conversation_id: null,
+      subject: 'WhatsApp logged OpenAlgo out',
+      text: 'Nothing reaches WhatsApp until you pair the device again.',
+      link: '/whatsapp',
+      card: { fix: '/whatsapp', channel: 'whatsapp' },
+      request_id: 'channel:whatsapp',
+    })
+    const state = inbox([lost])
+    const { onLeave } = panel(state)
+
+    const [row] = screen.getAllByRole('listitem')
+    expect(within(row).getByText('WhatsApp')).toBeInTheDocument()
+    expect(within(row).getByText('Alerts stopped')).toBeInTheDocument()
+    await openArmed(/WhatsApp logged OpenAlgo out/, 'Dismiss')
+    expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull()
+    const link = screen.getByRole('link', { name: 'Open the WhatsApp page' })
+    expect(link).toHaveAttribute('href', '/whatsapp')
+    await userEvent.click(link)
+    expect(onLeave).toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(state.dismiss).toHaveBeenCalledWith(lost)
+  })
+
   it('opens the chat an item belongs to', async () => {
     const { onOpenChat } = panel(inbox([item(1)]))
 
@@ -289,6 +318,46 @@ describe('InboxPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
 
     expect(state.dismiss).toHaveBeenCalledWith(failed)
+  })
+
+  it('offers the skills once, answered in place for the built-in bot or not now', async () => {
+    const offer = item(9, {
+      kind: 'offer',
+      bot_id: null,
+      conversation_id: null,
+      origin: 'setup',
+      subject: 'Skills are now turned on per bot',
+      text: 'Skills are now turned on per bot. Turn on OpenScript and Flow for a bot?',
+      link: '/agent?settings=skills',
+      card: {
+        offer: 'skills',
+        skills: [
+          { name: 'openscript', title: 'OpenScript' },
+          { name: 'flow-builder', title: 'Flow' },
+        ],
+      },
+    })
+    const state = inbox([offer])
+    const { onLeave } = panel(state)
+
+    await open(/Skills are now turned on per bot/)
+    expect(screen.getByText('Turn on OpenScript and Flow for a bot?')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Bot' })).toHaveTextContent('OpenAlgo')
+    const link = screen.getByRole('link', { name: "Open OpenAlgo's Skills settings" })
+    expect(link).toHaveAttribute('href', '/agent?settings=skills')
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+
+    await armed('Turn on')
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    expect(state.answer).toHaveBeenCalledWith(offer, { turn_on: true, bot_id: null })
+
+    await openArmed(/Skills are now turned on per bot/, 'Not now')
+    await userEvent.click(screen.getByRole('button', { name: 'Not now' }))
+    expect(state.answer).toHaveBeenLastCalledWith(offer, { turn_on: false })
+
+    await open(/Skills are now turned on per bot/)
+    await userEvent.click(screen.getByRole('link', { name: "Open OpenAlgo's Skills settings" }))
+    expect(onLeave).toHaveBeenCalled()
   })
 
   it('says what shows up here when nothing waits', () => {

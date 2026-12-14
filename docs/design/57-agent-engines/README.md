@@ -107,10 +107,77 @@ what breaks the compliance rules.
 - **Outside the three families:** `pi` and Muse Code (engines.md, "Not in these
   families") are listed under **Later**. The HTTP chat-completions drivers are
   already covered by LiteLLM.
-- **No engines inside the Docker image in v1.** The runtime image has no Node
-  and no CLI (`Dockerfile:23-28`, `Dockerfile:32`). The Engines section says so
-  and offers nothing. Docker installs keep ChatGPT plan access through the
-  transferred sign-in (M7).
+- **Engines inside the Docker image, installed by the trader.** The image
+  ships no Node and no CLI. The trader installs Claude Code's or Codex's
+  self-contained native build in the container with the vendor's own installer
+  (`curl -fsSL https://claude.ai/install.sh | bash`,
+  `curl -fsSL https://chatgpt.com/codex/install.sh | sh`, `Install.native` in
+  each spec), and Grok Build with xAI's (`curl -fsSL https://x.ai/cli/install.sh
+  | bash`, into `~/.grok/bin`), and signs in once: `docker exec -it
+  openalgo-web /home/appuser/.local/bin/claude auth login` (a link, then the
+  code pasted back), and Codex and Grok Build with their device logins. All
+  land in appuser's home, which
+  every Docker starter (`docker-compose.yaml`, `docker-build.sh`, the compose
+  files `install/install-docker.sh` and `install-docker-multi-custom-ssl.sh`
+  write, `install/docker-run.sh` and `.bat`) keeps on the `openalgo_home`
+  volume, so an image update keeps the program and the sign-in. A starter
+  whose container is not `openalgo-web` names it in `OPENALGO_CONTAINER`. Inside the container (`/.dockerenv`, `discovery.command_context`)
+  every command the Engines section shows starts `docker exec -it
+  openalgo-web`, an engine whose only installer needs Node.js says so instead
+  of offering one, and the listing carries `docker: {container, volume}` for
+  the note above the commands. `install-docker.sh` asks (default No) and then
+  runs only the three installers after the container starts; it prints the
+  sign-in commands and never runs one, and `openalgo-backup` never copies that
+  home. Credential rules 1 and 2 hold unchanged: OpenAlgo runs no Claude
+  sign-in, its code reads no login file and it handles no token. Everything in
+  the container runs as `appuser`, as on a direct install, so an uploaded
+  Python strategy (and a bot's command, where commands are on) can read that
+  home, sign-ins included. Anything written to the home survives an image
+  update (a replaced `~/.local/bin/claude`, `~/.claude/settings.json` or
+  `~/.profile`; an update used to reset them), `docker compose down -v` deletes
+  the sign-ins, Claude Code's transcripts under `~/.claude/projects` stay on
+  the volume and are not in `openalgo-backup`, the installers are the vendors'
+  unpinned `curl | bash` run as `appuser` (the trust of their own
+  instructions), and the volume hides whatever a later image puts in
+  `/home/appuser`. Codex's standalone build
+  links `~/.local/bin/codex` into `~/.codex/packages/standalone`; the saved
+  path check reads the path text only and the fingerprint stats and hashes
+  only the program's own files, so neither touches `~/.codex/auth.json`. CI's
+  docker-build job runs the confinement, canary, egress and process tests and
+  Codex's Test inside the built image on amd64 and arm64, on pull requests and
+  on the digests a push to main publishes (before they are tagged). The same
+  job installs the real Grok Build there, pinned and signed out, and requires
+  that discovery finds it in `~/.grok/bin` and reads it as signed out on the
+  first status read after the install, and that `procs.spawn` with
+  `child_env(spec, "acp_probe")` starts `grok --permission-mode default
+  agent stdio`, gets an answer to ACP `initialize` over `jsonrpc.Channel`,
+  and `procs.kill_tree` leaves no process in its group; no prompt and no
+  sign-in. The step fails unless that test ran and passed, so a skip fails
+  it too. xAI's Windows installer (`install.ps1`) is not offered: Grok Build
+  has not been checked on Windows, and its row names the engines OpenAlgo
+  offers there. Docker installs keep ChatGPT plan access through the
+  transferred sign-in (M7) as well.
+- *Codex's own sandbox in Docker.* Codex 0.174.0 sandboxes its commands with
+  a bundled bubblewrap, which needs an unprivileged user namespace; Docker's
+  default seccomp profile refuses it ("bwrap: No permissions to create a new
+  namespace"), as CI shows on both arches with the real program installed by
+  the vendor's installer, signed out. OpenAlgo's confinement of Codex does not
+  rely on that sandbox: a turn whose bot's commands are off has no execution
+  environment, so Codex runs no command and changes no file, and every
+  approval it asks for is answered by policy. A bot's commands give Codex its
+  shell at the bot's level (design 55), and in a container only at Full
+  access. On Linux, discovery runs `codex sandbox linux -- true`
+  (`EngineSpec.linux_sandbox_probe`, `discovery.own_sandbox_blocked`) on a
+  Codex at `linux_sandbox_probe_since` (0.174.0) or later, since an older one
+  may lack the command; a refusal sets the listing's `sandbox_blocked`, and
+  Agent settings says so on Codex's row: "Codex's own sandbox cannot start on
+  this server, as is usual inside Docker and on Linux systems that restrict
+  user namespaces, such as Ubuntu 23.10 and later. Codex runs no command
+  unless a bot's commands allow it, and in a container they run only at Full
+  access." A check
+  that cannot run or times out says nothing. CI runs that check against the
+  real program in the image and fails unless it reads blocked and the
+  sandbox indeed does not start.
 
 ### Deployment model
 
@@ -1011,8 +1078,19 @@ engines is new work, proven per engine by its batch spike.
      reads Claude Code through the same stream reader, so a bare lowercase
      name refused as above is a failed step there too, not a fail.
    - A pass records `confined_fingerprint`: a hash of the resolved program
-     path, version, size and mtime. At every turn start a cheap `stat` is
-     compared against it, and a mismatch refuses the turn with "<title> changed
+     path, version, and each program file's target, size, mtime and sha256.
+     The program files are the resolved program, every absolute file in its
+     command, and the program a launcher among them starts (the spec's
+     `launched_files` hook: for npm's Codex, the native
+     `vendor/<triple>/bin/codex` its `bin/codex.js` runs). Anything running
+     as the same user can set a size and mtime back, so the content counts
+     too; the `stat` and the sha256 both come from the one handle opened
+     (`os.fstat`), so a swap between them cannot pair one file's stamp with
+     another's digest, and the sha256 is read again whenever that `stat`
+     changes, change time included, which no process can set back on POSIX
+     (`confinement._read_program_file`). Windows reports no change time, so
+     there a rewrite in place that keeps the size and mtime is read again only
+     after a restart. At every turn start a cheap `stat` is compared against it, and a mismatch refuses the turn with "<title> changed
      since its safety test. Run Test again". Auto-updaters are switched off in
      the child environment, but a CLI the trader runs updates itself (Claude
      Code does, often at night), so OpenAlgo also runs the Test again by
@@ -2109,7 +2187,7 @@ SQL CHECKs (`database/agent_db.py:95-103`).
 | | `command_json` JSON null | Custom ACP only: the argv, split without a shell; an argument that looks like a key is refused, because argv is logged |
 | | `confinement` text | `untested`, `confined` or `cannot_confine` |
 | | `confinement_reason` text null | the sentence the panel shows |
-| | `confined_fingerprint` text null | path, version, size and mtime of the program that passed the Test |
+| | `confined_fingerprint` text null | path, version, size, mtime and sha256 of the program that passed the Test |
 | | `confined_at`, `created_at`, `updated_at` | |
 | `ag_engine_session` | `id` PK | |
 | | `conversation_id` FK `ag_conversation` | unique: one engine per conversation |
@@ -2236,7 +2314,7 @@ either.
     (`frontend/src/pages/agent/AgentConfig.tsx:9-19`).
   - Rows: all 20 engines, in engines.md 1 order, by plain-text title.
   - State: a pure, exported `engineRowState()` with `loading`, `unavailable`
-    (Docker), `not_installed`, `signed_out`, `untested`, `cannot_confine`,
+    (a platform with no vendor installer), `not_installed`, `signed_out`, `untested`, `cannot_confine`,
     `ready` and `error`, pinned by tests the way `chatGptPanelState` is.
   - Actions by state:
 
@@ -2833,9 +2911,8 @@ filled in, with its confinement verdict beside it; and these cases:
     remove its run folder, which holds that turn's launch files. Each turn
     start removes the `r-*` and `canary-*` folders in the scratch root that
     are older than twice the longest turn; conversation folders stay.
-  - **Docker and platforms first.** Inside Docker, or on a platform with no
-    vendor installer, Enable, Add as model, the Test and a turn answer that
-    sentence before any other check, and the setup gate does not count the
+  - **Platforms first.** On a platform with no vendor installer, Enable, Add
+    as model, the Test and a turn answer that sentence before any other check, and the setup gate does not count the
     engine, without waiting for discovery's first check.
   - **The fingerprint** is a SHA-256 of discovery's resolved path, the
     version, and the link target, size and `mtime_ns` of the program and of
@@ -3196,8 +3273,10 @@ The user asked for the recommended, compliant choice on each question (3 Dec
    client, and the banner in decision 3 asks for a new sign-in.
 5. **Approval timeout.** Five minutes for an order or connector approval on an
    engine turn, then deny.
-6. **Docker.** No CLIs in the image in v1. ChatGPT plan access works there
-   through the transferred sign-in.
+6. **Docker.** No CLIs in the image; the trader installs Claude Code, Codex or
+   Grok Build in the container, on the `openalgo_home` volume, and signs in there
+   (Deployment model). ChatGPT plan access also works through the transferred
+   sign-in.
 7. **OpenAlgo Desktop.** Decided at run time, not by product: the direct sign-in
    starts only for a request from loopback; anything else is offered the
    transferred sign-in.

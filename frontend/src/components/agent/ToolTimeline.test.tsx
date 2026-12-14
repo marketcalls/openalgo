@@ -109,6 +109,29 @@ describe('ToolTimeline', () => {
     expect(screen.queryByText(/Failed/)).toBeNull()
   })
 
+  it('shows an order the trader declined as a grey step that was not approved', () => {
+    render(
+      <ToolTimeline
+        tools={[
+          {
+            id: 'a',
+            name: 'place_order',
+            args: { symbol: 'SBIN' },
+            ok: false,
+            declined: true,
+            result: 'The trader declined this request, so no order was sent to the broker.',
+            duration: 61.2,
+          },
+        ]}
+      />
+    )
+    const button = screen.getByLabelText(/ · Not approved · Tool details$/)
+    expect(button).not.toHaveClass('text-destructive')
+    expect(button).toHaveClass('text-muted-foreground')
+    expect(screen.queryByText(/Failed/)).toBeNull()
+    expect(screen.queryByText(/1m 1s|61/)).toBeNull()
+  })
+
   it("keeps a refused call red when the engine's refusal was not its exact answer", () => {
     render(
       <ToolTimeline

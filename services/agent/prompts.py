@@ -43,7 +43,8 @@ Typical use
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+import unicodedata
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -79,6 +80,7 @@ __all__ = [
     "LIVE_SECTION",
     "MAX_CHART_CONTEXT_LINES",
     "PromptSection",
+    "SHOW_DATA_SECTION",
     "SURFACE_SECTIONS",
     "VISUALIZATION_SECTION",
     "VOICE_SURFACE_SECTION",
@@ -118,6 +120,11 @@ ASSISTANT_NAME = "OpenAlgo Assistant"
 
 #: Wrapper for anything a tool returned from the platform's own service layer.
 TAG_TOOL_RESULT = "tool_result"
+
+#: The ``outcome`` on a tool result's opening tag when the call did not do what
+#: it was asked: the platform, the broker or a connector refused it, or it
+#: failed. Written by the toolkit that knows it (:func:`wrap_tool_result`).
+OUTCOME_FAILED = "failed"
 
 #: Wrapper for search results and page text, which are lower trust than
 #: platform data and are labelled separately so the model does not hand a random
@@ -236,9 +243,15 @@ def _neutralise(tag: str, text: str) -> str:
     ``</ Tool_Result >`` sees a closing tag even though a literal string compare
     does not. The closer tolerates whitespace and a repeat **before** the slash
     as well, so ``< /tool_result>`` and ``<//tool_result>`` are disarmed along
-    with the well-formed spelling. The reader here is a language model, not an
-    XML parser: it will read a malformed closer as the end of the block, and a
-    block that can be ended early is a block that can be escaped.
+    with the well-formed spelling. Both match on the tag's name alone, whatever
+    follows it, so a closer with attributes (``</tool_result x="1">``), a
+    self-closing one (``</tool_result/>``) and one cut off before its ``>`` are
+    disarmed too. They match on the text as a model reads it (:func:`_as_read`),
+    so a fullwidth bracket or a zero-width space inside the name does not hide
+    a tag; HTML entities such as ``&lt;/tool_result&gt;`` are left as written.
+    The reader here is a language model, not an XML parser: it will read a
+    malformed closer as the end of the block, and a block that can be ended
+    early is a block that can be escaped.
 
     Args:
         tag: The already-validated tag name of the block being written. It is
@@ -251,12 +264,56 @@ def _neutralise(tag: str, text: str) -> str:
         defanged by a backslash, which is visible to the model as a disarmed tag
         and can no longer act as a boundary or as a label.
     """
-    for name in sorted(RESERVED_TAGS | {tag}):
-        closer = re.compile(rf"<\s*/+\s*{re.escape(name)}\s*>", re.IGNORECASE)
-        opener = re.compile(rf"<\s*{re.escape(name)}(?=[\s/>])", re.IGNORECASE)
-        text = closer.sub(lambda _match, tag=name: f"<\\/{tag}>", text)
-        text = opener.sub(lambda _match, tag=name: f"<\\{tag}", text)
-    return text
+    names = {name.lower(): name for name in RESERVED_TAGS | {tag}}
+    alternatives = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
+    tags = re.compile(
+        rf"<\s*(?P<close>/+\s*)?(?P<name>{alternatives})(?(close)(?P<end>\s*/?\s*>)?)",
+        re.IGNORECASE,
+    )
+    return _disarm(text, tags, lambda match: _disarmed(match, names[match["name"].lower()]))
+
+
+def _disarmed(match: re.Match[str], name: str) -> str:
+    if not match["close"]:
+        return f"<\\{name}"
+    return f"<\\/{name}>" if match["end"] else f"<\\/{name}"
+
+
+def _as_read(text: str) -> tuple[str, Sequence[int]]:
+    """``text`` as a model reads a tag in it, and where each of its characters came from.
+
+    NFKC folds fullwidth brackets and letters (U+FF1C, U+FF0F, U+FF1E) and other
+    compatibility forms into the ASCII a tag is written in, and format
+    characters (Unicode category Cf: zero-width spaces and joiners, the soft
+    hyphen, the byte order mark) are dropped, since a model reads a closer with
+    a U+200B inside its name as the closer.
+    """
+    if text.isascii():
+        return text, range(len(text))
+    read: list[str] = []
+    places: list[int] = []
+    for place, char in enumerate(text):
+        if unicodedata.category(char) == "Cf":
+            continue
+        for shown in unicodedata.normalize("NFKC", char):
+            read.append(shown)
+            places.append(place)
+    return "".join(read), places
+
+
+def _disarm(text: str, pattern: re.Pattern[str], disarmed: Callable[[re.Match[str]], str]) -> str:
+    """Replace each span of ``text`` that ``pattern`` finds in :func:`_as_read`'s copy."""
+    read, places = _as_read(text)
+    parts: list[str] = []
+    kept = 0
+    for match in pattern.finditer(read):
+        start, end = places[match.start()], places[match.end() - 1] + 1
+        if start < kept:
+            continue
+        parts += (text[kept:start], disarmed(match))
+        kept = end
+    parts.append(text[kept:])
+    return "".join(parts)
 
 
 def wrap_untrusted(tag: str, text: Any, **attributes: Any) -> str:
@@ -301,20 +358,49 @@ def wrap_untrusted(tag: str, text: Any, **attributes: Any) -> str:
     return f"{opening}\n{body}\n</{tag}>"
 
 
-def wrap_tool_result(tool: str, result: Any, **attributes: Any) -> str:
+def wrap_tool_result(tool: str, result: Any, *, failed: bool = False, **attributes: Any) -> str:
     """Wrap one tool result for the model, labelled with the tool that produced it.
 
     Args:
         tool: The tool's registered name, escaped into the opening tag.
         result: The tool's return value, already serialised by the toolkit
             (``OpenAlgoToolkit.to_json`` caps and normalises it).
+        failed: The call did not do what it was asked; the tag says
+            ``outcome="failed"`` (:data:`OUTCOME_FAILED`), which the chat reads
+            on every model kind (:func:`reports_failure`).
         **attributes: Extra labels, such as the symbol or exchange the result is
             about. Escaped like every other attribute.
 
     Returns:
         A ``<tool_result>`` block.
     """
-    return wrap_untrusted(TAG_TOOL_RESULT, result, tool=tool, **attributes)
+    outcome = OUTCOME_FAILED if failed else None
+    return wrap_untrusted(TAG_TOOL_RESULT, result, tool=tool, outcome=outcome, **attributes)
+
+
+_TOOL_RESULT_OPENING = re.compile(rf"\A\s*<{TAG_TOOL_RESULT}\b(?P<attributes>[^>]*)>")
+_TOOL_RESULT_BLOCK = re.compile(
+    rf"\A\s*<{TAG_TOOL_RESULT}\b(?P<attributes>[^>]*)>\n?(?P<body>.*?)\n?</{TAG_TOOL_RESULT}>\s*\Z",
+    re.DOTALL,
+)
+_FAILED_OUTCOME = re.compile(rf'(?:^|\s)outcome="{OUTCOME_FAILED}"(?:\s|$)')
+
+
+def reports_failure(result: Any) -> bool:
+    """Whether ``result`` is a :func:`wrap_tool_result` block its toolkit marked failed.
+
+    Only the block's own opening tag counts: what a block wraps is neutralised
+    by :func:`wrap_untrusted`, so a result cannot mark itself. The tag alone
+    decides, so a block cut short keeps its mark.
+    """
+    found = _TOOL_RESULT_OPENING.match(result) if isinstance(result, str) else None
+    return found is not None and _FAILED_OUTCOME.search(found["attributes"]) is not None
+
+
+def tool_result_body(result: Any) -> str | None:
+    """What a :func:`wrap_tool_result` block wraps, or None when ``result`` is not one."""
+    found = _TOOL_RESULT_BLOCK.match(result) if isinstance(result, str) else None
+    return found["body"] if found is not None else None
 
 
 def wrap_web_result(query_source: str, result: Any, **attributes: Any) -> str:
@@ -814,45 +900,42 @@ VISUALIZATION_SECTION = PromptSection(
     order=55,
     toolkits=frozenset({"instrument", "market", "openui", "viz"}),
     body="""
-Four renderers, chosen by what the data is. Pick by domain, not by preference.
+Pick the renderer by what the data is:
 
-- **A price, a quote, or "how is X doing" gets show_instrument.** It draws the
-  instrument card: last price and the move, the day's range and volume, an
-  intraday chart, the 52 week high and low, the order book, and the operator's
-  own position in that instrument. Reach for it instead of answering with a
-  bare number in prose, and instead of get_quote, whose card is the bare
-  quote.
-- **A question about price over time gets the candle tool.** plot_price_chart
-  draws candles, OHLC and price with indicators. Anything about a trend, a
-  level, a pattern or a named date range is this one.
-- **An option analytics question gets its own tool.** plot_open_interest,
-  plot_gamma_exposure and plot_volatility_surface cover OI walls, gamma and the
-  IV surface.
-- **A view the operator will use is render_ui, where it is offered.** Several
-  panels in one card, a picker that switches the timeframe, a table of
-  positions or a connector's screener that sorts, a straddle and its legs
-  live. Its markup is OpenUI Lang, read with the guide tool. Its numbers come
-  from Query reads and market components, which fetch or stream their own
-  data. The chart panel has no render_ui: answer there in a short table or in
-  prose.
+- A price, a quote, or "how is X doing": show_instrument, not a bare number
+  or get_quote's bare quote card.
+- Price over time, a trend, a level or a pattern: plot_price_chart.
+- OI walls, gamma, the IV surface: plot_open_interest, plot_gamma_exposure,
+  plot_volatility_surface.
+- A view the operator will use again (pickers, several panels, live legs):
+  render_ui, where offered; its figures come from its own reads. The chart
+  panel has none: answer there in a short table or in prose.
 
-Never draw a chart from numbers you remember, were told, or worked out. The
-chart tools and a view's reads fetch their own data, which is why they can be
-trusted; never type a price, a candle, an open interest or a Greek into a view.
-A chart of invented prices is worse than no chart, because it reads as
-authoritative. The same rule covers company fundamentals: OpenAlgo has no
-source for a price/earnings ratio, a market capitalisation, an earnings per
-share figure or a dividend yield, so never state one beside broker data, where
-a remembered figure reads as though the broker returned it.
+Never type a price, candle, open interest or Greek into a view: a chart of
+invented figures reads as authoritative. OpenAlgo has no source for
+fundamentals (P/E, market cap, EPS, dividend yield): never state one beside
+broker data.
+""",
+)
 
-Never draw a chart out of characters, and never draw one as an image. A row of
-blocks, hashes, bars or asterisks in a code block is not a chart: it is worse
-than the table it replaced, and it is what these tools exist to stop. If none
-of them fits, write the numbers as a markdown table and say so.
+SHOW_DATA_SECTION = PromptSection(
+    key="show_data",
+    title="DRAWING WHAT A TOOL READ",
+    order=56,
+    toolkits=frozenset({"show_data"}),
+    body="""
+Every read's tool_result carries a label such as result="r1-kqd". For a
+ranking, a change up or down, parts of a whole, a before and after, several
+instruments over time or side by side, or one headline figure, call show_data
+with that label and the shape, or auto: code draws the view from the stored
+result, or a table that says why it does not fit. A read that left rows out is
+shown only as a table that says so: to chart a year of history read weekly
+candles, for longer monthly.
 
-A chart tool answers you with one line, not the series. That is deliberate.
-Describe what the chart shows; do not list the bars, do not repeat them as a
-table underneath, and do not fetch the same range again to read them.
+Never draw a chart out of characters or as an image, and never from figures
+you remember, were told, worked out or read in web text. If nothing fits,
+write a markdown table. A drawing tool answers with one line: say what it
+shows, never list its figures again.
 """,
 )
 
@@ -1013,6 +1096,7 @@ BASE_SECTIONS: tuple[PromptSection, ...] = (
     OPENALGO_SDK_SECTION,
     CODE_OUTPUT_SECTION,
     VISUALIZATION_SECTION,
+    SHOW_DATA_SECTION,
     DATA_CARDS_SECTION,
     LIVE_SECTION,
     ANSWER_STYLE_SECTION,
@@ -1334,6 +1418,16 @@ def with_turn_context(
     return f"{text}\n\n{block}" if block else text
 
 
+#: Where :func:`with_turn_context` puts the block after the operator's words.
+TURN_CONTEXT_START = "\n\nRIGHT NOW\n- "
+
+
+def without_turn_context(text: str) -> str:
+    """The operator's own words of a model copy :func:`with_turn_context` made."""
+    words, start, _block = text.rpartition(TURN_CONTEXT_START)
+    return words if start else text
+
+
 #: The chart context's scalar fields that reach the RIGHT NOW block, at most.
 MAX_CHART_CONTEXT_LINES = 10
 
@@ -1582,6 +1676,7 @@ ENGINE_EXCLUDED_KEYS: frozenset[str] = frozenset(
         TOOL_USE_SECTION.key,
         INDICATORS_SECTION.key,
         VISUALIZATION_SECTION.key,
+        SHOW_DATA_SECTION.key,
         DATA_CARDS_SECTION.key,
         LIVE_SECTION.key,
         OPENUI_LANG_SECTION.key,
@@ -1687,6 +1782,7 @@ ENGINE_PREFIX_LINE = "- Call OpenAlgo's tools by their full names, {prefix}<name
 
 SKILL_INSTRUCTIONS_TOOL = "get_skill_instructions"
 SKILL_REFERENCE_TOOL = "get_skill_reference"
+SKILL_SETTING_TOOL = "show_skill_setting"
 
 #: The tools a prompt tells the model to call by name.
 CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL, SKILL_INSTRUCTIONS_TOOL, SKILL_REFERENCE_TOOL)

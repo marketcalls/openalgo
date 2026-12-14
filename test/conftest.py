@@ -62,6 +62,10 @@ os.environ.pop("AGENT_VAULT_DIR", None)
 # httpx for the whole process.
 os.environ["AGNO_TELEMETRY"] = "false"
 
+# Importing app.py starts the update check, which asks GitHub for the latest
+# release. A test that wants it on sets the switch itself.
+os.environ["OPENALGO_UPDATE_CHECK"] = "False"
+
 # utils.broker_keys reads the .env file itself to learn which broker .env sets
 # (os.environ holds whichever broker was logged in last). Point it at a file
 # that does not exist, so no test reads the operator's broker keys and every
@@ -73,6 +77,27 @@ import utils.broker_keys as _broker_keys  # noqa: E402
 
 _broker_keys.env_file_path = lambda: Path(__file__).resolve().parent / "__no_env_file_for_tests__"
 _broker_keys._STARTUP_VALUES = dict.fromkeys(_broker_keys.ENV_VARS.values())
+
+
+def _line_feed_tokenizers() -> None:
+    """Point every test's LiteLLM at the LF copies of its tiktoken encodings the app uses.
+
+    LiteLLM's Windows wheel ships them with CRLF line endings; tiktoken 0.14
+    deletes each on its hash check and downloads it again, which CI's runners
+    reach unreliably. Found without importing LiteLLM, which would read them.
+    """
+    import importlib.util
+
+    from services.agent import litellm_tokenizers
+
+    spec = importlib.util.find_spec("litellm")
+    if spec is None or not spec.submodule_search_locations:
+        return
+    bundled = Path(spec.submodule_search_locations[0]) / "litellm_core_utils" / "tokenizers"
+    litellm_tokenizers.use_line_feed_copies(bundled, litellm_tokenizers.CACHE_DIR)
+
+
+_line_feed_tokenizers()
 
 
 @pytest.fixture(autouse=True)
@@ -151,6 +176,61 @@ def background_starts_not_spaced(monkeypatch):
     monkeypatch.setattr(run_queue, "START_SPACING", timedelta(0))
 
 
+def _is_loopback(host) -> bool:
+    import ipaddress
+
+    if host is None:
+        return True
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture
+def offline(monkeypatch):
+    """No name lookup or connection past loopback; a test that tried one fails.
+
+    A broker's real API answered CI's runners with a Cloudflare 504 a minute
+    late, long enough for a test's rate window to reopen and send an order.
+    """
+    import socket
+
+    reached: list[str] = []
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def refuse(host) -> None:
+        reached.append(str(host))
+        raise OSError(f"tests do not reach the network: {host}")
+
+    def getaddrinfo(host, *args, **kwargs):
+        if not _is_loopback(host):
+            refuse(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    def connect(sock, address):
+        if isinstance(address, tuple) and not _is_loopback(address[0]):
+            refuse(address[0])
+        return real_connect(sock, address)
+
+    def connect_ex(sock, address):
+        if isinstance(address, tuple) and not _is_loopback(address[0]):
+            refuse(address[0])
+        return real_connect_ex(sock, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    yield
+    assert not reached, f"the test reached the network: {sorted(set(reached))}"
+
+
 @pytest.fixture
 def rollover_half_a_day_away(monkeypatch):
     """The daily session rollover twelve hours from now, so a sign-in stamped
@@ -185,7 +265,10 @@ def _free_the_broker_login_slot():
 # ordinary arguments rather than fixtures. The order scripts place real orders,
 # or switch analyzer mode, on the running instance with the operator's
 # OPENALGO_API_KEY, and the Telegram chart script writes a linked user, so a
-# pytest run must never start them.
+# pytest run must never start them. The others call whatever answers on
+# 127.0.0.1:5000 with a placeholder key, often the trader's own app, where it
+# can trip the invalid-key IP ban, or a broker's real API;
+# test_manual_scripts_not_collected.py finds new ones.
 #
 # Keep the scripts runnable directly while preventing collection from starting
 # external services or misclassifying their function parameters as fixtures.
@@ -193,7 +276,21 @@ collect_ignore = [
     "test_all_order_types_execution.py",
     "test_analyzer_toggle_restriction.py",
     "test_bot_web.py",
+    "test_broker.py",
+    "test_broker_integration.py",
+    "test_broker_protocol.py",
+    "test_csrf.py",
+    "test_flattrade_protocol.py",
+    "test_greeks_live.py",
+    "test_http_protocol.py",
+    "test_mstock.py",
+    "test_multi_option_greeks_api.py",
+    "test_option_greeks_api.py",
+    "test_option_symbol_api.py",
     "test_options_multiorder_api.py",
+    "test_options_order_api.py",
+    "test_python_editor.py",
+    "test_telegram_alert_api.py",
     "test_telegram_charts.py",
     "test_websocket.py",
     "test_websocket_service.py",

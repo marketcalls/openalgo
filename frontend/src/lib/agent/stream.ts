@@ -101,6 +101,8 @@ export interface ToolStartFrame {
   id: string
   name: string
   args: Record<string, unknown>
+  /** The call changes something the trader owns; see `ToolCall.writes`. */
+  writes?: boolean
 }
 
 /**
@@ -122,6 +124,19 @@ export interface ToolEndFrame {
   loaded?: boolean
   /** True when the engine's CLI had no tool by the name called (`ToolCall.misnamed`). */
   misnamed?: boolean
+  /** True when the trader declined the call or it expired (`ToolCall.declined`). */
+  declined?: boolean
+  /** The call did not do what it was asked; see `ToolCall.failed`. */
+  failed?: boolean
+  /** Why it did not; see `ToolCall.reason`. */
+  reason?: string | null
+}
+
+/** Output a running call wrote so far: a command's next piece, appended in order. */
+export interface ToolOutputFrame {
+  type: 'tool_output'
+  id: string
+  text: string
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */
@@ -227,6 +242,39 @@ export interface NoticeFrame {
   message: string
 }
 
+/** The kind of step a running turn is on; a fixed word, never a symbol or query. */
+export type StatusStep =
+  | 'thinking'
+  | 'writing'
+  | 'waiting'
+  | 'asking'
+  | 'prices'
+  | 'options'
+  | 'account'
+  | 'orders'
+  | 'charts'
+  | 'analysis'
+  | 'symbols'
+  | 'web'
+  | 'connector'
+  | 'memory'
+  | 'building'
+  | 'planning'
+  | 'reading'
+  | 'working'
+
+/**
+ * What the bot is doing now, for the line under the answer. Live only.
+ *
+ * `phrase` is plain words with secrets masked, at most 60 characters, or empty
+ * when the page should use its own words for `step`.
+ */
+export interface StatusFrame {
+  type: 'status'
+  phrase: string
+  step: StatusStep
+}
+
 /**
  * What the turn has consumed so far, in tokens and money.
  *
@@ -313,6 +361,7 @@ export type AgentFrame =
   | TokenFrame
   | ToolStartFrame
   | ToolEndFrame
+  | ToolOutputFrame
   | ReasoningFrame
   | UiFrame
   | VizFrame
@@ -322,6 +371,7 @@ export type AgentFrame =
   | EngineRequestFrame
   | EngineRequestResolvedFrame
   | NoticeFrame
+  | StatusFrame
   | UsageFrame
   | CompactionFrame
   | QuickModelFrame

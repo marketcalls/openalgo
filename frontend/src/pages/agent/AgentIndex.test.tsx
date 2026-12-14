@@ -14,6 +14,7 @@ import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
+import { builtinBot } from '@/test/botFixtures'
 import { claudeSnapshot, engineModelRow, listing } from '@/test/engineFixtures'
 import { render, screen } from '@/test/test-utils'
 import AgentIndex from './AgentIndex'
@@ -36,7 +37,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   },
   listModels: async () => models,
   listConversations: async () => [],
-  listBots: async () => ({ bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }),
+  listBots: async () => ({ bots: [], builtin: builtinBot(), toolkits: [] }),
   getChatGptStatus: async () => ({
     authorised: false,
     email: null,

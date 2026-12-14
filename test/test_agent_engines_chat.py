@@ -252,9 +252,11 @@ def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, re
 
     assert status == 200
     frames = parse(text)
-    assert kinds(frames) == ["start", "token", "token", "usage", "done"]
+    said = [frame for frame in frames if frame["type"] != "status"]
+    assert kinds(said) == ["start", "token", "token", "usage", "done"]
+    assert {frame["step"] for frame in frames if frame["type"] == "status"} <= {"writing"}
     assert "".join(frame["delta"] for frame in frames if frame["type"] == "token") == ANSWER
-    usage = frames[3]
+    usage = said[3]
     assert usage["billing"] == "engine" and usage["cost_usd"] is None
     conversation_id = frames[0]["conversation_id"]
 
@@ -400,22 +402,29 @@ def test_stop_ends_the_turn_and_the_process_is_gone(app, client, engines, ready)
     assert open_streams() == 0
 
 
-def test_a_second_stream_into_a_running_conversation_is_refused(app, client, engines, ready):
+def test_a_second_tab_sending_into_a_running_conversation_steers_into_it(
+    app, client, engines, ready
+):
     set_knobs(engines.home, "claude", turn="hang")
     response, chunks, start = open_stream(app, ready["id"])
     conversation_id = start["conversation_id"]
+    until_hanging(chunks)
 
     status, _response, text = send(
         client, ready["id"], message="Second tab", conversation_id=conversation_id
     )
 
-    assert status == 409
-    assert json.loads(text) == {"status": "error", "message": BUSY, "kind": "busy"}
+    assert status == 202
+    body = json.loads(text)
+    assert body["follow_up"]["action"] == "steer"
+    assert [(row["content"], row["steering"]) for row in body["queue"]] == [("Second tab", True)]
     stored = [row["content"] for row in agent_db.list_messages(conversation_id)]
     assert stored == ["Wait for me"]
 
+    set_knobs(engines.home, "claude")
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     drain(response, chunks)
+    assert wait_until(lambda: not agent_routes.live_turns.busy(conversation_id, USER), 15)
     assert wait_until(lambda: engine_run.running() == [], 15)
 
 
@@ -538,6 +547,30 @@ def test_compact_now_is_refused_while_an_answer_runs(app, client, engines, ready
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     drain(response, chunks)
     assert wait_until(lambda: engine_run.running() == [], 15)
+
+
+def test_a_fresh_start_waits_for_the_compaction(client, engines, ready, monkeypatch):
+    conversation_id, _before = first_turn(client, ready)
+    fresh_start = f"{API}/conversations/{conversation_id}/fresh-start"
+    drained = engine_chat.agent_stream.drain_engine_turn
+    landed: list[tuple[int, Any]] = []
+
+    def drain_while_another_tab_starts_fresh(*args: Any, **kwargs: Any) -> Any:
+        other_tab = threading.Thread(target=lambda: landed.append(ask(client, "post", fresh_start)))
+        other_tab.start()
+        other_tab.join(10)
+        return drained(*args, **kwargs)
+
+    monkeypatch.setattr(
+        engine_chat.agent_stream, "drain_engine_turn", drain_while_another_tab_starts_fresh
+    )
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 200, body
+    assert landed[0][0] == 409 and landed[0][1]["message"] == agent_routes.FRESH_SUMMARY_BUSY
+    stored = agent_db.list_messages(conversation_id)
+    assert stored[-1]["notices"] == [{"type": "compaction", "by": "engine"}]
+    assert ask(client, "post", fresh_start)[0] == 200
 
 
 def test_compact_now_before_the_engine_answered_is_refused(client, engines, ready):
@@ -989,31 +1022,18 @@ def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(clien
     assert row.last_test_error == confinement.untested_turn_sentence("Claude Code")
 
 
-def test_in_docker_every_step_names_docker_before_the_first_check(client, monkeypatch, ready):
+def test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere(
+    client, monkeypatch, engines
+):
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
-    discovery.reset_state()
+    refresh()
 
-    status, body = ask(client, "get", f"{API}/status")
-    assert status == 200 and body["configured"] is False
-    for method, path, payload in (
-        ("put", f"{ENGINES}/claude_code", {"enabled": True}),
-        ("post", f"{ENGINES}/claude_code/test", {}),
-        ("post", f"{ENGINES}/claude_code/models", {"model": None}),
-    ):
-        status, body = ask(client, method, path, payload)
-        assert (status, body["message"]) == (400, discovery.DOCKER_REASON), path
-    _status, _response, text = send(client, ready["id"])
-    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+    model = (switch_on(client), add_model(client))[1]
+    status, _response, text = send(client, model["id"])
 
-
-def test_in_docker_a_turn_on_a_switched_off_engine_names_docker(client, monkeypatch, ready):
-    ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
-    monkeypatch.setattr(discovery, "in_docker", lambda: True)
-    discovery.reset_state()
-
-    _status, _response, text = send(client, ready["id"])
-
-    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+    assert status == 200, text
+    assert kinds(parse(text))[-1] == "done"
+    assert turn_dumps(engines.home)
 
 
 def test_grok_chats_come_later(client):
@@ -1360,19 +1380,25 @@ def test_a_message_sent_right_after_stop_is_stored_after_the_stopped_answer(
     assert wait_until(lambda: engine_run.running() == [] and open_streams() == 0, 15)
 
 
-def test_a_refused_claim_stores_no_question(app, client, engines, ready):
+def test_a_message_queued_from_a_second_tab_waits_unstored(app, client, engines, ready):
     set_knobs(engines.home, "claude", turn="hang")
     response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
 
-    status, _response, _text = send(
-        client, ready["id"], message="Too soon", conversation_id=start["conversation_id"]
+    status, _response, text = send(
+        client, ready["id"], message="Too soon", conversation_id=conversation_id, follow_up="queue"
     )
 
-    assert status == 409
-    contents = [row["content"] for row in agent_db.list_messages(start["conversation_id"])]
+    assert status == 202
+    body = json.loads(text)
+    assert body["follow_up"]["action"] == "queue"
+    assert [(row["content"], row["steering"]) for row in body["queue"]] == [("Too soon", False)]
+    contents = [row["content"] for row in agent_db.list_messages(conversation_id)]
     assert "Too soon" not in contents
+    agent_db.take_queued(conversation_id)
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     drain(response, chunks)
+    assert wait_until(lambda: engine_run.running() == [], 15)
 
 
 # ---------------------------------------------------------------------------
@@ -1864,8 +1890,10 @@ def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
 
     body = steer(client, conversation_id, "And BANKNIFTY?")
 
-    assert body["steered"] is True and body["data"] == []
+    assert body["steered"] is True
+    assert [(row["content"], row["steering"]) for row in body["data"]] == [("And BANKNIFTY?", True)]
     frames = parse(seen) + drain(response, chunks)
+    assert agent_db.list_queued(conversation_id) == []
     steered = next(frame for frame in frames if frame["type"] == "steered")
     after = frames[frames.index(steered) + 1 :]
     assert steered["content"] == "And BANKNIFTY?"
@@ -1881,6 +1909,7 @@ def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
         ("assistant", "Answering: And BANKNIFTY?"),
     ]
     assert (steered["answer_id"], steered["message_id"]) == (rows[1]["id"], rows[2]["id"])
+    assert [row["sent_mid_turn"] for row in rows] == [False, False, True, False]
     assert wait_until(lambda: engine_run.running() == [], 15)
 
 

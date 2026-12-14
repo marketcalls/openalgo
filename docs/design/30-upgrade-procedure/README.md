@@ -1,5 +1,27 @@
 # 30 - Upgrade Procedure
 
+## Knowing A Release Is Out
+
+OpenAlgo checks GitHub for its latest release when it starts and every 12 hours after (`services/update_check`). When a newer release is out:
+
+- the dashboard header shows a `v<version> available` badge (`Update` on phones, an arrow icon from md to 2xl where the tabs need the room). Its panel lists the release name and date, the first few points of the release notes as plain text, the steps to update this install, and links to the release notes and the [upgrade guide](https://docs.openalgo.in/installation-guidelines/getting-started/upgrade). **Not now** hides it until the next release;
+- the log says so once per start;
+- the alert channels send one message per release, in the **OpenAlgo updates** group on `/alerts` (see [alerts](../../alerts.md)).
+
+The version is the one the release name starts with (`v2.0.4.3`), since release tags are slugs, and is compared number by number with `utils/version.py`. The release notes' first points are kept as plain text with every link and address taken out, so the only link a chat message carries is the release page (and the upgrade guide). The steps follow how this copy was installed (`utils/install_kind.py`):
+
+| Install | Told apart by | Steps |
+|---------|---------------|-------|
+| Docker, Podman or Kubernetes | `/.dockerenv`, `/run/.containerenv`, or `KUBERNETES_SERVICE_HOST` | `./docker-run.sh pull` and `restart`, or `git pull` and `docker compose build --no-cache` then `up -d`; on Podman or Kubernetes, the new image and a restart or rollout |
+| Termux | `TERMUX_VERSION`, or `/data/data/com.termux` | back up `db/`, `git pull`, `uv sync`, `uv run upgrade/migrate_all.py`, restart |
+| Ubuntu server | a git checkout under `/var/python` on Linux | `sudo bash install/update.sh` |
+| Git checkout | a `.git` folder | `bash install/update.sh` (`install\update.bat` on Windows), restart |
+| Downloaded copy | no `.git` folder | download, copy `.env`, `db/`, `strategies/` and `keys/` across, `uv sync`, migrate, restart |
+
+The request sends nothing about the install (a fixed `User-Agent`, no version), waits at most 10 seconds, and runs on its own background task, never in a request. A failed check shows nothing and tries again an hour later. OpenAlgo never downloads or installs a release itself. Set `OPENALGO_UPDATE_CHECK = 'False'` in `.env` and restart to turn it off: no request is made. A `.env` without the line keeps it on.
+
+OpenAlgo Desktop has updates of its own and does not run this check.
+
 ## Supported Update Path
 
 Use `install/update.sh` for an existing native/server installation or a local checkout. The script detects the current deployment layout and branch; do not replace it with ad hoc database initialization commands.

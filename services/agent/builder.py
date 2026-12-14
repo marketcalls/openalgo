@@ -57,6 +57,8 @@ from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
 from services.agent import chatgpt_oauth, chatgpt_plan, litellm_model, prompts, settings
 from services.agent import tools as agent_tools
+from services.agent.commands import levels as command_levels
+from services.agent.commands import prompt as command_prompt
 from services.agent.frames import ErrorKind
 from services.agent.providers import (
     litellm_kwargs,
@@ -1020,7 +1022,7 @@ def tool_prompt_sections(
         The sections for the toolkits the run is offered, in prompt order.
     """
     return [
-        *skill_prompt_sections(context.surface, saves=context.turn_origin is None),
+        *skill_prompt_sections(context, saves=context.turn_origin is None),
         *_tool_sections(
             context.surface,
             build_session_state(context),
@@ -1055,19 +1057,32 @@ def switches_told(context: ToolContext) -> SwitchesTold:
     )
 
 
-def skill_prompt_sections(surface: str, *, saves: bool = True) -> list[prompts.PromptSection]:
-    """The skills offered on ``surface``, read from disk on every build so an edited
-    SKILL.md applies on the next message. A skill that cannot be read costs its
-    own line, never the run. ``saves`` is False on a turn not offered the saves
-    the skills end in."""
+def skill_prompt_sections(
+    context: ToolContext, *, saves: bool = True
+) -> list[prompts.PromptSection]:
+    """The skills on for the run's bot, read from disk on every build so an edited
+    SKILL.md applies on the next message, and the names of those off. A skill
+    that cannot be read costs its own line, never the run. ``saves`` is False on
+    a turn not offered the saves the skills end in."""
+    sections: list[prompts.PromptSection] = []
     try:
-        from services.agent.skills.prompt import skills_section
+        from services.agent.skills import catalog
+        from services.agent.skills.prompt import off_section, skills_section
 
-        section = skills_section(surface, saves=saves)
+        on = skills_section(catalog.loaded(context.skills, context.surface), saves=saves)
+        off = off_section(
+            context.skills_off,
+            card=bool(context.skills_off) and _offers(context, "skill_card"),
+        )
+        sections.extend(section for section in (on, off) if section is not None)
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
-        return []
-    return [section] if section is not None else []
+    return sections
+
+
+def _offers(context: ToolContext, key: str) -> bool:
+    """Whether a run's bot may be offered toolkit ``key`` on its surface."""
+    return any(spec.key == key for spec in agent_tools.select_specs(context, only=(key,)))
 
 
 def _tool_sections(
@@ -1139,6 +1154,21 @@ def _effective_trading_enabled(session_flag: Any) -> bool:
         return False
 
 
+def tool_hooks(context: ToolContext) -> list[Callable[..., Any]]:
+    """The hooks every tool of an API model's run goes through, outermost first.
+
+    The turn's result recorder, when the turn keeps results, comes before the
+    argument guard, so it keeps the answer the model is shown: a refusal of
+    the call's arguments already rewritten as a named correction, a saved key
+    already masked.
+    """
+    from services.agent import data_results, tool_guard
+
+    results = data_results.results_of(context)
+    recorder = [] if results is None else [data_results.recorder(results)]
+    return [*recorder, tool_guard.argument_guard, tool_guard.asking_guard]
+
+
 def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
     """Build the callable agno calls to decide which tools a run gets.
 
@@ -1196,8 +1226,12 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             connectors=context.connectors,
             bot_id=context.bot_id,
             bot_setup=context.bot_setup,
+            commands=context.commands,
             turn_origin=context.turn_origin,
             switches_off=context.switches_off,
+            skills=context.skills,
+            skill_toolkits=context.skill_toolkits,
+            skills_off=context.skills_off,
         )
         from services.agent import tool_directory
 
@@ -1293,7 +1327,6 @@ def build_agent(
             and an HTTP status.
     """
     agent_cls, _litellm_cls, _db_cls = _require_agno()
-    from services.agent import tool_guard
 
     requested = model_id if model_id is not None else context.extras.get("model_id")
     resolved = resolve_model(requested)
@@ -1316,8 +1349,11 @@ def build_agent(
 
     state = build_session_state(context)
 
-    skill_sections = skill_prompt_sections(context.surface)
+    skill_sections = skill_prompt_sections(context)
     tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
+    taught = command_prompt.section(context.commands, command_levels.API)
+    if taught is not None:
+        tool_sections.append(taught)
 
     told = switches_told(context)
     system_prompt = prompts.build_system_prompt(
@@ -1361,9 +1397,7 @@ def build_agent(
         add_history_to_context=True,
         num_history_runs=num_history_runs,
         max_tool_calls_from_history=DEFAULT_MAX_TOOL_CALLS_FROM_HISTORY,
-        # Outermost on every tool: a call whose arguments pydantic refuses comes
-        # back to the model as a named correction rather than pydantic's text.
-        tool_hooks=[tool_guard.argument_guard, tool_guard.asking_guard],
+        tool_hooks=tool_hooks(context),
         markdown=True,
         # A verbatim system message, so the anti-injection rule is first and
         # stays first. Agno composes its own message from description and

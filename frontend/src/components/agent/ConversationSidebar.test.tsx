@@ -8,13 +8,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   Bot,
+  BuiltinBot,
   Conversation,
   ConversationDetail,
   ListConversationsParams,
   MessageHit,
   SearchMessagesParams,
 } from '@/api/agent'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { _resetLiveStatusForTests, putChatStep } from '@/lib/agent/liveStatus'
+import { builtinBot } from '@/test/botFixtures'
+import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ConversationSidebar, type ConversationSidebarProps } from './ConversationSidebar'
 
 function conversation(
@@ -61,9 +64,14 @@ const deskChats = Array.from({ length: 8 }, (_, index) =>
 
 const asked = vi.hoisted(() => [] as Array<ListConversationsParams | undefined>)
 const answering = vi.hoisted(() => new Set<number>())
+const waiting = vi.hoisted(() => new Map<number, number>())
 const searched = vi.hoisted(() => [] as SearchMessagesParams[])
 const opened = vi.hoisted(() => [] as Array<[number, number | undefined]>)
-const shelf = vi.hoisted(() => ({ bots: [] as Bot[], updated: [] as Array<[number, unknown]> }))
+const shelf = vi.hoisted(() => ({
+  bots: [] as Bot[],
+  builtin: null as BuiltinBot | null,
+  updated: [] as Array<[number, unknown]>,
+}))
 const builtinExtra = vi.hoisted(() => [] as Conversation[])
 
 function hit(conversationId: number, messageId: number, role: MessageHit['role']): MessageHit {
@@ -85,7 +93,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listBots: async () => ({
     bots: [OPTIONS_DESK, ...shelf.bots],
-    builtin: { id: null, name: 'OpenAlgo' },
+    builtin: shelf.builtin ?? builtinBot(),
     toolkits: [],
   }),
   listConversations: async (params?: ListConversationsParams) => {
@@ -98,7 +106,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
             conversation(2, 'On GPT'),
             ...builtinExtra,
           ]
-    return rows.map((row) => ({ ...row, running: answering.has(row.id) }))
+    return rows.map((row) => ({
+      ...row,
+      running: answering.has(row.id),
+      queued: waiting.get(row.id) ?? 0,
+    }))
   },
   searchMessages: async (params: SearchMessagesParams) => {
     searched.push(params)
@@ -116,11 +128,14 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 }))
 
 beforeEach(() => {
+  _resetLiveStatusForTests()
   asked.length = 0
   answering.clear()
+  waiting.clear()
   searched.length = 0
   opened.length = 0
   shelf.bots = []
+  shelf.builtin = null
   shelf.updated = []
   builtinExtra.length = 0
 })
@@ -134,6 +149,7 @@ function renderSidebar(props: Partial<ConversationSidebarProps> = {}) {
     onSelect: vi.fn(),
     onFocusMessage: vi.fn(),
     onEditBot: vi.fn(),
+    onCreateBot: vi.fn(),
   }
   const view = (next: Partial<ConversationSidebarProps>) => (
     <QueryClientProvider client={client}>
@@ -216,16 +232,19 @@ describe('ConversationSidebar bots', () => {
     expect(handlers.onEditBot).toHaveBeenLastCalledWith(OPTIONS_DESK)
 
     await user.click(screen.getByRole('button', { name: 'New bot' }))
-    expect(handlers.onEditBot).toHaveBeenLastCalledWith(null)
+    expect(handlers.onCreateBot).toHaveBeenCalledTimes(1)
 
-    expect(screen.queryByRole('button', { name: 'Actions for OpenAlgo' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Actions for OpenAlgo' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Edit profile' }))
+    expect(handlers.onEditBot).toHaveBeenLastCalledWith(builtinBot())
   })
 
   it("opens a bot's actions from its row with a right-click, and asks to delete it", async () => {
     const user = userEvent.setup()
     const onDeleteBot = vi.fn()
+    const onArchiveBot = vi.fn()
     const onOpenMemory = vi.fn()
-    renderSidebar({ onDeleteBot, onOpenMemory })
+    renderSidebar({ onDeleteBot, onArchiveBot, onOpenMemory })
 
     const desk = await screen.findByRole('region', { name: 'Options desk' })
     await user.pointer({
@@ -237,7 +256,7 @@ describe('ConversationSidebar bots', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent)
-    ).toEqual(['Edit profile', 'Memory', 'Delete'])
+    ).toEqual(['Edit profile', 'Memory', 'Archive', 'Delete'])
     await user.click(within(menu).getByRole('menuitem', { name: 'Delete' }))
     expect(onDeleteBot).toHaveBeenCalledWith(OPTIONS_DESK)
 
@@ -247,10 +266,11 @@ describe('ConversationSidebar bots', () => {
       within(await screen.findByRole('menu'))
         .getAllByRole('menuitem')
         .map((item) => item.textContent)
-    ).toEqual(['Memory'])
+    ).toEqual(['Edit profile', 'Memory'])
   })
 
-  it('draws each bot in its own shape, and the built-in bot as the candle', async () => {
+  it('draws each bot in its own look, the built-in bot in the one it keeps', async () => {
+    shelf.builtin = builtinBot({ color: 'purple', shape: 'star' })
     renderSidebar()
 
     const desk = await screen.findByRole('button', { name: 'Options desk' })
@@ -258,7 +278,17 @@ describe('ConversationSidebar bots', () => {
     const builtin = screen.getByRole('button', { name: 'OpenAlgo' })
     expect(builtin.querySelector('[data-mascot-shape]')).toHaveAttribute(
       'data-mascot-shape',
-      'candle'
+      'star'
+    )
+  })
+
+  it('draws the built-in bot as the green hexagon on a new install', async () => {
+    renderSidebar()
+
+    const builtin = await screen.findByRole('button', { name: 'OpenAlgo' })
+    expect(builtin.querySelector('[data-mascot-shape]')).toHaveAttribute(
+      'data-mascot-shape',
+      'hexagon'
     )
   })
 
@@ -351,18 +381,45 @@ describe('ConversationSidebar bots', () => {
 })
 
 describe('ConversationSidebar answering', () => {
+  it("says what a running chat's bot is doing, in plain words", async () => {
+    answering.add(2)
+    renderSidebar({ activeId: 1 })
+    const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
+
+    act(() => putChatStep(2, 'prices'))
+
+    await waitFor(() =>
+      expect(within(answeringRow).getByText('Checking prices')).toBeInTheDocument()
+    )
+  })
+
   it('leaves every chat to use while the one on screen answers, and marks those answering', async () => {
     answering.add(2)
     renderSidebar({ activeId: 1, answering: true })
 
     const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
     expect(answeringRow).toBeEnabled()
-    expect(within(answeringRow).getByText('Answering')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /^On Claude Code/ })).not.toHaveTextContent(
-      'Answering'
-    )
+    expect(within(answeringRow).getByText('Thinking')).toBeInTheDocument()
+    expect(within(answeringRow).getByTestId('working-dots')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('button', { name: /^On Claude Code/ })).queryByTestId(
+        'chat-row-status'
+      )
+    ).toBeNull()
     expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Delete On GPT' })).toBeEnabled()
+  })
+
+  it('says how many messages wait in a chat, answering or not', async () => {
+    answering.add(2)
+    waiting.set(2, 2)
+    waiting.set(1, 1)
+    renderSidebar({ activeId: 1 })
+
+    const answeringRow = await screen.findByRole('button', { name: /^On GPT/ })
+    expect(within(answeringRow).getByText('Thinking · 2 queued')).toBeInTheDocument()
+    const idleRow = screen.getByRole('button', { name: /^On Claude Code/ })
+    expect(within(idleRow).getByText('1 queued')).toBeInTheDocument()
   })
 
   it('reads the chats again as the chat on screen starts and stops answering', async () => {

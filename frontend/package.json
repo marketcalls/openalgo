@@ -27,6 +27,7 @@
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",
     "@codemirror/lang-python": "^6.2.1",
+    "@openuidev/dashboard-library": "1.1.1",
     "@openuidev/intelligent-ui-library": "^0.0.6",
     "@openuidev/react-components": "^0.0.6",
     "@openuidev/react-lang": "^1.3.0",

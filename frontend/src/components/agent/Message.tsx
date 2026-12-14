@@ -65,11 +65,13 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { istTime } from '@/lib/agent/istTime'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { turnMedia } from '@/lib/agent/media'
+import { failedActions } from '@/lib/agent/failedActions'
 import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentReport } from '@/lib/agent/reports'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
+import { userBubbleStyle } from '@/lib/agent/userBubble'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
 import {
@@ -83,15 +85,16 @@ import {
 } from './AnswerTable'
 import { MissingDetails, ParkedCall } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
-import { BotAvatar } from './BotAvatar'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
 import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
+import { ExactTimeLine, useExactTime } from './MessageTime'
 import { MessageEditor } from './MessageEditor'
 import { QuestionCard } from './QuestionCard'
 import { ToolTimeline } from './ToolTimeline'
+import { TurnStatusLine } from './TurnStatusLine'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
 
@@ -286,6 +289,17 @@ function blocksInArrivalOrder(
 }
 
 /**
+ * The blocks with a bare cut wherever a tool step began inside the prose, so
+ * what the bot said before a step and after it stand as two messages.
+ */
+function withStepCuts(blocks: TurnBlock[], steps: readonly number[], length: number): TurnBlock[] {
+  const inside = [...new Set(steps)].filter((at) => at > 0 && at < length)
+  if (inside.length === 0) return blocks
+  const cuts = inside.map((at) => ({ key: `step-${at}`, at, viz: null, request: null }))
+  return [...blocks, ...cuts].sort((a, b) => a.at - b.at)
+}
+
+/**
  * Cut the finished prose at each block's anchor.
  *
  * The anchors are non-decreasing because prose only grows, but they are read
@@ -302,9 +316,10 @@ function blocksInArrivalOrder(
 export function splitTurn(
   prose: string,
   viz: readonly AgentVizItem[],
-  requests: readonly AgentEngineRequest[] = []
+  requests: readonly AgentEngineRequest[] = [],
+  steps: readonly number[] = []
 ): TurnPart[] {
-  const blocks = blocksInArrivalOrder(viz, requests)
+  const blocks = withStepCuts(blocksInArrivalOrder(viz, requests), steps, prose.length)
   if (blocks.length === 0) {
     return prose ? [{ key: 'prose-0', text: prose, viz: null, request: null }] : []
   }
@@ -330,34 +345,6 @@ export function splitTurn(
 // ---------------------------------------------------------------------------
 // Turn parts
 // ---------------------------------------------------------------------------
-
-interface MascotLook {
-  color: string | null
-  faceColor: 'white' | 'black' | null
-  shape: string | null
-}
-
-/**
- * The bot's mascot while its turn has shown nothing yet, saying it is thinking,
- * and while a tool runs, beside the tool's own step.
- */
-function TurnPresence({ look, working }: { look: MascotLook; working: boolean }) {
-  return (
-    <div
-      className="mascot-in flex items-center gap-2 py-1 text-xs text-muted-foreground"
-      data-testid="turn-presence"
-    >
-      <BotAvatar
-        color={look.color}
-        faceColor={look.faceColor}
-        shape={look.shape}
-        size={28}
-        state={working ? 'working' : 'thinking'}
-      />
-      {working ? null : <span>Thinking</span>}
-    </div>
-  )
-}
 
 function Reasoning({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
@@ -520,15 +507,25 @@ export interface MessageProps {
    * on the newest message, so a card nothing has been said after.
    */
   onAnswer?: (text: string) => void
+  /** Undo this fresh start. Offered only while no message follows it and nothing runs. */
+  onUndoFreshStart?: (dividerId: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
   /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
   showUsage?: boolean
-  /** The colour of the bot answering, for its mascot while the turn runs. */
+  /** The colour of the bot answering, for its mascot while the turn runs; the built-in bot's look by default. */
   mascotColor?: string | null
   /** The face ink and body of the bot answering, for the same mascot. */
   mascotFace?: 'white' | 'black' | null
   mascotShape?: string | null
+  /**
+   * Whether the turn's tool steps and reasoning show: the `show_tool_calls`
+   * agent setting. Off, the turn shows its live status line and its answer;
+   * approvals, questions, charts, errors and failed actions show either way.
+   */
+  showToolCalls?: boolean
+  /** Whether the trader's own message wears the bot's colour: `color_user_bubbles`. */
+  colorBubble?: boolean
   className?: string
 }
 
@@ -543,21 +540,36 @@ export const Message = memo(function Message({
   onEdit,
   onRetry,
   onAnswer,
+  onUndoFreshStart,
   busy = false,
   showUsage = false,
-  mascotColor = BUILTIN_COLOR,
-  mascotFace = null,
-  mascotShape = null,
+  mascotColor = BUILTIN_LOOK.color,
+  mascotFace = BUILTIN_LOOK.face_color,
+  mascotShape = BUILTIN_LOOK.shape,
+  showToolCalls = true,
+  colorBubble = false,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
+  const time = useExactTime(message.at)
   const split = useMemo(
     () => (message.role === 'assistant' ? splitAtOpenFence(message.content) : null),
     [message.role, message.content]
   )
+  const steps = useMemo(
+    () => message.tools.flatMap((tool) => (typeof tool.at === 'number' ? [tool.at] : [])),
+    [message.tools]
+  )
   const parts = useMemo(
-    () => splitTurn(split?.closed ?? '', message.viz, message.engineRequests),
-    [split?.closed, message.viz, message.engineRequests]
+    () => splitTurn(split?.closed ?? '', message.viz, message.engineRequests, steps),
+    [split?.closed, message.viz, message.engineRequests, steps]
+  )
+  const waitsOnRequest = message.engineRequests.some(
+    (request) => request.outcome.status === 'pending'
+  )
+  const failed = useMemo(
+    () => (showToolCalls ? [] : failedActions(message.tools)),
+    [showToolCalls, message.tools]
   )
   const media = useMemo(() => turnMedia(message.tools), [message.tools])
 
@@ -567,6 +579,7 @@ export const Message = memo(function Message({
         id={message.id}
         summary={message.compaction?.summary ?? message.content}
         by={message.compaction?.by}
+        onUndo={onUndoFreshStart}
         className={className}
       />
     )
@@ -580,6 +593,7 @@ export const Message = memo(function Message({
       <div
         className={cn('px-4 text-xs text-muted-foreground', className)}
         data-message-id={message.id}
+        {...time.props}
       >
         <div className="flex items-start justify-center gap-1.5">
           <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -595,6 +609,7 @@ export const Message = memo(function Message({
             </pre>
           </details>
         ) : null}
+        <ExactTimeLine text={time.shown} className="mt-1 text-center" />
       </div>
     )
   }
@@ -622,6 +637,7 @@ export const Message = memo(function Message({
       <div
         className={cn('group flex flex-col items-end gap-1', className)}
         data-message-id={message.id}
+        {...time.props}
       >
         {/* Above the bubble, because a file is context for the question rather
             than part of it. There is no image to show: the server records what
@@ -638,9 +654,27 @@ export const Message = memo(function Message({
             ))}
           </div>
         )}
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words text-primary-foreground">
+        <div
+          className={cn(
+            'max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words',
+            !colorBubble && 'bg-primary text-primary-foreground'
+          )}
+          style={colorBubble ? userBubbleStyle(mascotColor) : undefined}
+          data-testid="user-bubble"
+        >
           {message.content}
+          {message.sentMidTurn && (
+            <div
+              className={cn(
+                'mt-1 text-xs leading-4',
+                colorBubble ? 'opacity-90' : 'text-primary-foreground/75'
+              )}
+            >
+              sent mid-turn
+            </div>
+          )}
         </div>
+        <ExactTimeLine text={time.shown} />
         <MessageActions
           text={message.content}
           onEdit={onEdit ? () => setEditing(true) : undefined}
@@ -650,22 +684,14 @@ export const Message = memo(function Message({
     )
   }
 
-  const empty =
-    !message.content &&
-    !message.reasoning &&
-    message.tools.length === 0 &&
-    message.viz.length === 0 &&
-    message.engineRequests.length === 0 &&
-    message.questions.length === 0
-  const working = message.tools.some((tool) => tool.ok === undefined)
-  const presence = message.streaming && (empty || working)
-
   return (
-    <div className={cn('group space-y-3', className)} data-message-id={message.id}>
+    <div className={cn('group space-y-3', className)} data-message-id={message.id} {...time.props}>
       <ReportCaption report={message.report} />
       {message.compaction?.by === 'engine' && <EngineCompactionNote />}
-      {message.reasoning && <Reasoning text={message.reasoning} />}
-      {message.tools.length > 0 && <ToolTimeline tools={message.tools} live={message.streaming} />}
+      {showToolCalls && message.reasoning && <Reasoning text={message.reasoning} />}
+      {showToolCalls && message.tools.length > 0 && (
+        <ToolTimeline tools={message.tools} live={message.streaming} />
+      )}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
           so a div per part would move every gap one level down. */}
       {parts.map((part) => (
@@ -679,10 +705,24 @@ export const Message = memo(function Message({
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
       <MediaItems items={media} />
-      {presence && (
-        <TurnPresence
-          look={{ color: mascotColor, faceColor: mascotFace, shape: mascotShape }}
-          working={working}
+      {failed.map((item) => (
+        <p
+          key={item.id}
+          className={cn(
+            'rounded-md border px-2.5 py-1.5 text-xs leading-relaxed',
+            NOTICE_CLASSES.error
+          )}
+          data-testid="failed-action"
+        >
+          {item.text}
+        </p>
+      ))}
+      {message.streaming && !waitsOnRequest && (
+        <TurnStatusLine
+          answerId={message.id}
+          color={mascotColor}
+          faceColor={mascotFace}
+          shape={mascotShape}
         />
       )}
       <Notices notices={message.notices} />
@@ -709,6 +749,7 @@ export const Message = memo(function Message({
       {!message.streaming && (
         <MessageActions text={message.content} onRetry={onRetry} disabled={busy} />
       )}
+      <ExactTimeLine text={time.shown} />
     </div>
   )
 })

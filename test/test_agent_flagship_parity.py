@@ -28,6 +28,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta, timezone
@@ -42,6 +43,7 @@ from test_agent_chart_surface import CHART_CONTEXT, history_rows
 from services.agent import (
     approval_views,
     builder,
+    data_results,
     prompts,
     stream,
     tool_directory,
@@ -51,6 +53,7 @@ from services.agent import (
 )
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.frames import ChartCommand, Question, Ui, Viz
+from services.agent.skills import registry as skill_registry
 from services.agent.tools import ToolContext, agno_available, snapshot_cards, websearch
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
@@ -270,7 +273,7 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
         intervals_service,
         quotes_service,
     )
-    from services.agent.tools import market
+    from services.agent.tools import chart, indicators, market
     from services.agent.tools.price_reference import forget_previous_closes
 
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
@@ -315,7 +318,8 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
             200,
         ),
     )
-    monkeypatch.setattr(history_service, "get_history", _history)
+    for reader in (history_service, chart, indicators):
+        monkeypatch.setattr(reader, "get_history", _history)
     monkeypatch.setattr(
         intervals_service,
         "get_intervals",
@@ -354,8 +358,12 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
 def _context(
     chat: int, sink: list[Any] | None = None, cards: bool = True, surface: str = "chat"
 ) -> ToolContext:
-    """A turn's context; ``cards`` False for a turn a chat app started."""
-    extras: dict[str, Any] = {web_sources.KEY: web_sources.WebPageLog()}
+    """A turn of a bot with every skill turned on; ``cards`` False for a turn a chat app
+    started."""
+    extras: dict[str, Any] = {
+        web_sources.KEY: web_sources.WebPageLog(),
+        data_results.KEY: data_results.TurnResults(),
+    }
     if sink is not None:
         extras[viz_sink.SINK_KEY] = sink
     if cards:
@@ -369,6 +377,7 @@ def _context(
         web_search_enabled=False,
         surface=surface,
         extras=extras,
+        skills=frozenset(skill_registry.builtin_names()),
     )
 
 
@@ -399,7 +408,8 @@ class ApiChat:
         else:
             function = self.functions[tool_directory.CALL_TOOL]
             called = {"name": tool, "arguments": arguments}
-        outcome = bridge_tools.run_function(bridge_tools.prepare(function), called)
+        prepared = bridge_tools.prepare(function, builder.tool_hooks(self.context))
+        outcome = bridge_tools.run_function(prepared, called)
         shown_tool, _shown = tool_directory.shown(function.name, called)
         frames = list(viz_sink.frame_hook(self.sink)(shown_tool, outcome.text))
         return not outcome.is_error, outcome.text, frames
@@ -416,7 +426,7 @@ class ApiChat:
 
     def skills_taught(self) -> bool:
         return any(
-            section.key == "skills" for section in builder.skill_prompt_sections(self.surface)
+            section.key == "skills" for section in builder.skill_prompt_sections(self.context)
         )
 
     def read(self, tool: str, arguments: dict[str, Any]) -> str:
@@ -846,7 +856,7 @@ def test_every_model_draws_on_the_chart_beside_it_with_one_frame(
 def test_every_model_reads_the_chart_it_was_sent_as_a_tool_result(beside_the_chart: Any) -> None:
     read = beside_the_chart.read("read_chart", {})
 
-    assert read.startswith('<tool_result tool="read_chart"')
+    assert re.match(r'<tool_result (result="r1-[a-z]{3}" )?tool="read_chart"', read), read
     assert '"symbol":"RELIANCE"' in read
 
 

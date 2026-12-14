@@ -8,7 +8,12 @@ from services.agent.tools import TOOLKITS, NotForEngines, ToolkitSpec, engine_ke
 
 #: The toolkits engines are not offered today, with the reason each spec gives.
 #: A change here changes what Claude Code and Codex can do in OpenAlgo.
-NOT_FOR_ENGINES: dict[str, str] = {}
+NOT_FOR_ENGINES: dict[str, str] = {
+    "commands": (
+        "Claude Code and Codex run commands with their own shell tool, which the bot's "
+        "command level governs (services.agent.commands.levels)"
+    ),
+}
 
 
 def test_every_toolkit_says_whether_engines_get_it() -> None:

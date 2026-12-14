@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentQueryKeys } from '@/api/agent'
 import { engineQueryKeys } from '@/api/agentEngines'
 import { testSocket as socket } from '@/test/fakeSocket'
+import { _resetLiveStatusForTests, useChatStep } from './liveStatus'
 import { useAgentEvents } from './pageEvents'
 
 vi.mock('@/components/socket/SocketProvider', async () => {
@@ -29,6 +30,8 @@ const KEYS = {
   otherWatches: agentQueryKeys.watches(8),
   inbox: agentQueryKeys.inbox(),
   channels: agentQueryKeys.channels(),
+  queue: agentQueryKeys.queue(7),
+  otherQueue: agentQueryKeys.queue(8),
 }
 
 function mountAll() {
@@ -99,6 +102,16 @@ describe('useAgentEvents', () => {
 
     await waitFor(() => expect(reads.channels).toBe(2))
     expect(reads).toMatchObject({ inbox: 1, bots: 1, list: 1 })
+  })
+
+  it("reads a chat's waiting messages and the chat lists again, and no other chat's queue", async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.queue).toBe(1))
+
+    socket.push('agent_queue', { conversation_id: 7 })
+
+    await waitFor(() => expect(reads).toMatchObject({ queue: 2, list: 2 }))
+    expect(reads).toMatchObject({ otherQueue: 1, open: 1, inbox: 1 })
   })
 
   it("reads every bot's routines again when one changes, and no chat", async () => {
@@ -178,13 +191,28 @@ describe('useAgentEvents', () => {
         otherWatches: 2,
         inbox: 2,
         channels: 2,
+        queue: 2,
+        otherQueue: 2,
       })
     )
   })
 
+  it("puts a chat's step on its sidebar row while its turn runs, and clears it once it ends", async () => {
+    _resetLiveStatusForTests()
+    mountAll()
+    const row = renderHook(() => useChatStep(7))
+
+    socket.push('agent_status', { conversation_id: 7, step: 'prices' })
+    socket.push('agent_status', { conversation_id: 7, step: 'get_quotes' })
+    await waitFor(() => expect(row.result.current).toBe('prices'))
+
+    socket.push('agent_conversations', { conversation_id: 7, running: false })
+    await waitFor(() => expect(row.result.current).toBeNull())
+  })
+
   it('stops listening when the page goes', async () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(10)
+    expect(socket.listeners()).toBe(12)
 
     view.unmount()
 

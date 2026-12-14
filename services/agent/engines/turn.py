@@ -9,12 +9,15 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Iterable, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from services.agent.frames import Frame
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from services.agent.commands.engine import EngineCommands
 
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,127}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -46,6 +49,12 @@ class BridgeMount(Protocol):
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
         """The viz, ui and media frames of the finished call of ``tool`` with
         ``arguments``; every other call's frames stay. Never blocks."""
+        ...
+
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        """Whether the finished call of ``tool`` with ``arguments`` ran nothing
+        because the trader declined it, it expired, or the turn moved on while it
+        waited. Answers once per such call. Never blocks."""
         ...
 
     def attach(self, run_id: str, engine_kind: str) -> None:
@@ -132,6 +141,8 @@ class TurnRequest:
         background: The server started the turn on its own (a routine's run,
             a check-back, a safety Test after an update), so it takes a
             background engine slot, never one of the trader's (``engines.run``).
+        commands: The commands the turn may run with the engine's own shell
+            tool, and the cards that ask for them; None keeps the shell off.
 
     Raises:
         ValueError: A model or session id that could be read as a flag, or a
@@ -154,6 +165,7 @@ class TurnRequest:
     web: bool = False
     compact: bool = False
     background: bool = False
+    commands: EngineCommands | None = None
 
     def __post_init__(self) -> None:
         if self.model is not None and not _MODEL_ID.fullmatch(self.model):
@@ -233,7 +245,10 @@ class TurnProtocol(Protocol):
         kill; empty when it has no such request."""
         ...
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
+    #: Whether :meth:`steer` passes pictures on; one that does not is never given any.
+    steers_images: bool
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         """The stdin lines that give the running turn ``text`` to take in, or None
         when it cannot take one now. A :class:`~services.agent.frames.Steered`
         frame follows once the CLI has taken it in."""

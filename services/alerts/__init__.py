@@ -2,7 +2,9 @@
 
 How an alert travels, end to end, all on the event bus:
 
-1. An order service publishes an order event (``order.placed`` and so on).
+1. An order service publishes an order event (``order.placed`` and so on);
+   the agent and the update check (``services/update_check``) publish
+   needs-you pings and newer releases the same way.
 2. ``subscribers/alert_subscriber.py`` maps it to an alert group
    (``categories.py``) and, when at least one channel receives that group,
    publishes one ``AlertRaisedEvent``.

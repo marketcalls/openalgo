@@ -520,7 +520,7 @@ def test_an_old_cli_is_refused_before_anything_starts(engines, cli):
     assert LOGIN not in argvs(engines.home, cli)
 
 
-@pytest.mark.skipif(not IS_WINDOWS, reason="xAI has a POSIX installer")
+@pytest.mark.skipif(not IS_WINDOWS, reason="OpenAlgo offers Grok Build on macOS and Linux")
 def test_grok_on_windows_is_unavailable_and_never_started(engines):
     set_knobs(engines.home, "grok", status="out", login="happy")
     refreshed()
@@ -531,7 +531,7 @@ def test_grok_on_windows_is_unavailable_and_never_started(engines):
         device_login.sign_out("grok")
 
     assert sign_in.value.reason == sign_out.value.reason == "unavailable"
-    assert "not available on Windows" in sign_in.value.sentence
+    assert "does not support Grok Build on Windows" in sign_in.value.sentence
     assert calls(engines.home, "grok") == []
     assert engines.foreign == []
 
