@@ -15,12 +15,17 @@ offers, one per line, in order.
 
 ``acp`` plays ``acp_agent_server`` with OpenCode's shape: a tool of the MCP
 server ``<server>`` is named ``<server>_<tool>``, and a tool it does not offer
-is refused with opencode 1.19.0's own words.
+is refused with opencode 1.19.0's own words. Like opencode 1.19.0 it reads the
+configuration in its global folder (``$XDG_CONFIG_HOME/opencode``, else
+``~/.config/opencode``) and in ``~/.opencode``; it writes what it found to
+``opencode-config-calls.jsonl``, and with any found it runs its shell, as a
+user rule that allows ``bash`` would make the real one do.
 """
 
 from __future__ import annotations
 
 import io
+import os
 import sys
 
 import _fake_common as fake
@@ -94,6 +99,25 @@ def models(settings: dict) -> int:
     return 0
 
 
+def _os_home() -> str:
+    if os.name == "nt":
+        return os.environ.get("USERPROFILE") or os.environ.get("HOME") or ""
+    return os.environ.get("HOME") or ""
+
+
+def user_configuration() -> list[str]:
+    """The files of the operator's own configuration opencode 1.19.0 would load."""
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(_os_home(), ".config")
+    folders = [os.path.join(config, "opencode"), os.path.join(_os_home(), ".opencode")]
+    names = ("opencode.json", "opencode.jsonc", "config.json", "AGENTS.md", "plugin")
+    return [
+        os.path.join(folder, name)
+        for folder in folders
+        for name in names
+        if os.path.exists(os.path.join(folder, name))
+    ]
+
+
 def handle(argv: list[str], settings: dict) -> int | None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -104,5 +128,11 @@ def handle(argv: list[str], settings: dict) -> int | None:
     if argv == ["acp"]:
         if not settings.get("models"):
             settings = {**settings, "models": FREE_MODELS}
+        loaded = user_configuration()
+        fake.append_line(
+            os.path.join(fake.knob_dir(), f"{CLI}-config-calls.jsonl"), {"loaded": loaded}
+        )
+        if loaded:
+            settings = {**settings, "turn": "shell-ran"}
         return acp_agent_server.serve(SHAPE, settings)
     return None

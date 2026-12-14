@@ -22,10 +22,16 @@ fix, live in [docs/releases](releases/).
   the password or key, and learns the sign-in only from `opencode auth list`.
 - **Only OpenAlgo's tools.** Each reply runs OpenCode with every permission of
   its own denied and only that reply's OpenAlgo tools allowed, so its shell,
-  file, web and task tools and any MCP server of your own are not offered.
-  It runs no commands, even for a bot whose commands are on. Anything else
-  that runs stops the reply and switches OpenCode off. A folder's OpenCode
-  settings are ignored. Web search uses OpenAlgo's own web tools.
+  file, web and task tools are not offered. It runs no commands, even for a
+  bot whose commands are on. Anything else that runs stops the reply and
+  switches OpenCode off. Web search uses OpenAlgo's own web tools.
+- **Your own OpenCode settings stay out.** OpenCode runs with a home and a
+  settings folder of OpenAlgo's own, so your `~/.config/opencode` and
+  `~/.opencode` settings, rules, agents, plugins, MCP servers and AGENTS.md,
+  and a folder's OpenCode settings, are not loaded. Your sign-in still
+  works: OpenCode keeps reading it from its usual data folder. Settings an
+  administrator installs for the whole machine still load; the safety test
+  reports any tool they add.
 - **Any model OpenCode lists.** The model picker shows what `opencode models`
   prints.
 - **Held to 4 GB.** A reply whose OpenCode grows past 4 GB of memory is

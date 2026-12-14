@@ -952,16 +952,36 @@ the plan above:
 **OpenCode** (`acp/opencode.py`, opencode 1.19.0). `opencode acp` in the
 conversation folder. Confinement lever: every turn sets
 `OPENCODE_PERMISSION` to deny each permission OpenCode has, by name and by
-`*`, and to allow `<bridge>_*` last (its last matching rule wins). With it,
-OpenCode offers its model only the bridge's tools: bash, read, edit, webfetch,
-task and the tools of the operator's own MCP servers are absent, and a call of
-one is answered "Model tried to call unavailable tool 'invalid'. Available
-tools: ...". `OPENCODE_DISABLE_PROJECT_CONFIG` keeps a folder's
-`opencode.json` out. OpenCode announces each call as `in_progress` before it
-looks the tool up, so its own calls are judged when they end. Checked against
-the real program offline: a scripted local model asked in turn for bash, read,
-write, webfetch, a user MCP tool and a bridge tool; only the bridge tool ran,
-no canary was touched and nothing reached the loopback listener.
+`*`, and to allow `<bridge>_*` last (its last matching rule wins). OpenCode
+merges that policy over its configuration's own rules, which keep their
+place, so a rule in the operator's configuration (`"github_*": "allow"` after
+`"*"`, an agent's own `permission` or `tools`) would allow a tool again. No
+configuration of the operator's loads: every OpenCode child runs with a home
+and an `XDG_CONFIG_HOME` of OpenAlgo's own, `<scratch root>/home-opencode/`,
+and the operator's `XDG_DATA_HOME` (else `~/.local/share`), where OpenCode
+keeps its sign-in and sessions (`EngineSpec.private_home`).
+`OPENCODE_DISABLE_PROJECT_CONFIG` keeps a folder's `opencode.json` out and
+`OPENCODE_PURE` keeps plugins from loading. With these, OpenCode offers its
+model only the bridge's tools: bash, read, edit, webfetch, task and the tools
+of the operator's own MCP servers are absent, and a call of one is answered
+"Model tried to call unavailable tool 'invalid'. Available tools: ...".
+OpenCode announces each call as `in_progress` before it looks the tool up, so
+its own calls are judged when they end. Checked against the real program
+offline, in a home holding a hostile `~/.config/opencode` and `~/.opencode`
+(`"*"` then allow rules, an agent allowing bash and webfetch, a user MCP
+server, an AGENTS.md): a scripted local model asked in turn for bash, read,
+write, webfetch, the user MCP tool and a bridge tool; only the bridge tool
+ran, no canary was touched, nothing reached the loopback listener and the
+AGENTS.md never reached the model. Started with the operator's home instead,
+the same run offered bash, read, write, webfetch and the user MCP tools, ran
+bash and fetched the canary.
+
+Known open risk: a machine-wide managed configuration
+(`%ProgramData%\opencode`, `/etc/opencode`,
+`/Library/Application Support/opencode`, macOS managed preferences), the
+remote configuration of a `wellknown` sign-in and an OpenCode console
+account's organisation configuration still load. The safety test reports any
+tool they add.
 
 - Tool names are `<server>_<tool>` (`Confinement.tool_prefix`), which the
   bridge, the prompt and the safety test use.
@@ -1179,7 +1199,7 @@ engine's batch must show against the real CLI before its spec ships
 | Claude Code | `--tools` with only `ToolSearch`, and `WebSearch,WebFetch` when the chat has the web (`""` on a turn without the bridge), `--strict-mcp-config`, hooks off, every connection through the egress guard; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
 | Codex | features, subagents and questions off, `web_search="live"` (`"disabled"` when the chat has no web) with `standalone_web_search` off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off, every connection through the egress guard; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
 | Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools | ACP `mcpServers` | the profile holds on the installed version (verified only on 1.0.41); `search_tool` reaches only MCP tools |
-| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1` | ACP `mcpServers` | a shell and a file read are denied; servers from OpenCode's own config fall under `*` |
+| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_PURE=1`; a home and `XDG_CONFIG_HOME` of OpenAlgo's own | ACP `mcpServers` | a shell and a file read are denied; the operator's configuration, plugins and MCP servers never load |
 | GitHub Copilot | `allow_all` stays off and `COPILOT_ALLOW_ALL` never reaches it, so every tool asks | launch file, `--additional-mcp-config @<run>/copilot-mcp.json`, with `mcpServers: []` over ACP | reads ask; servers from Copilot's own config are absent or ask |
 | Cursor | no `--force`, no `--auto-review` | ACP `mcpServers` | reads ask; whether the bridge needs `--approve-mcps`, and whether that flag also approves servers from Cursor's own config |
 | Kimi Code | `session/set_mode` to the advertised asking mode on every session, because a session reports `default` while running config.toml's yolo | ACP `mcpServers` | reads ask in that mode |

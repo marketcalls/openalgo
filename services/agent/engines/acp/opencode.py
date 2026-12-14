@@ -9,11 +9,22 @@ in OpenAlgo's environment reaches it.
 Security invariant, the confinement lever: every turn sets
 ``OPENCODE_PERMISSION`` to deny every permission OpenCode has, by name and by
 ``*``, and to allow only the tools of that turn's bridge, ``<bridge>_*``.
-opencode 1.19.0 then offers its model the bridge's tools alone: its shell,
-file, web, task and todo tools, and the tools of every MCP server in the
-operator's own configuration, are absent, and a call of any of them is
-refused as a tool it does not have (``REFUSAL``). The variable overrides the
-operator's configuration, and project configuration is switched off.
+opencode 1.19.0 merges that over its configuration's own rules, which keep
+their place, and the last matching rule wins, so a rule of the operator's
+own could allow a tool again. No configuration of the operator's loads: every
+OpenCode child runs with a home and a configuration folder of OpenAlgo's own
+(``EngineSpec.private_home``), project configuration is off, and
+``OPENCODE_PURE`` keeps plugins from loading. opencode 1.19.0 then offers its
+model the bridge's tools alone: its shell, file, web, task and todo tools
+are absent, no MCP server of the operator's starts, and a call of any other
+tool is refused as a tool it does not have (``REFUSAL``).
+
+Known open risk: three sources of configuration remain that OpenAlgo does not
+hold off: a machine-wide managed configuration (``%ProgramData%\\opencode``,
+``/etc/opencode``, ``/Library/Application Support/opencode`` and macOS
+managed preferences), the remote configuration a ``wellknown`` sign-in
+fetches, and an active OpenCode console account's organisation
+configuration. The safety Test reports any tool they add.
 
 opencode 1.19.0 announces each tool call its model makes as ``in_progress``
 before it looks the tool up, so the tripwire judges its own tools when the
@@ -252,6 +263,7 @@ SPEC = EngineSpec(
         "*": {
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
+            "OPENCODE_PURE": "1",
         },
         "turn": {
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
@@ -273,7 +285,6 @@ SPEC = EngineSpec(
             "<bridge>_*; project configuration off; no file system or terminal on offer"
         ),
         confinable=True,
-        loads_personal_instructions=True,
         tool_prefix="{server}_",
     ),
     models=ModelList(live_args=("models",), parse=parse_models),
@@ -281,4 +292,5 @@ SPEC = EngineSpec(
     # limit, and the bridge reports progress while a call waits for the trader.
     mcp_call_timeout=math.inf,
     memory_cap_mb=MEMORY_CAP_MB,
+    private_home=True,
 )
