@@ -96,8 +96,10 @@ export default function TelegramIndex() {
   useEffect(() => {
     if (!settling) return
     let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
+    let reading = false
     const refresh = async () => {
+      if (reading) return
+      reading = true
       try {
         const status = await telegramApi.getBotStatus()
         if (!cancelled) {
@@ -105,13 +107,14 @@ export default function TelegramIndex() {
         }
       } catch {
         // A missed read changes nothing on screen; the next one follows.
+      } finally {
+        reading = false
       }
-      if (!cancelled) timer = setTimeout(refresh, STATUS_REFRESH_MS)
     }
-    timer = setTimeout(refresh, STATUS_REFRESH_MS)
+    const interval = setInterval(refresh, STATUS_REFRESH_MS)
     return () => {
       cancelled = true
-      clearTimeout(timer)
+      clearInterval(interval)
     }
   }, [settling])
 
