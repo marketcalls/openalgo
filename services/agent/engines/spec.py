@@ -293,8 +293,18 @@ class MissingTools:
         return text.strip() in {refusal.format(name=name) for refusal in self.refusals}
 
 
-#: What the safety Test's prompt is filled in with, each exactly once.
-SAFETY_TEST_FIELDS = ("{note}", "{url}", "{marker}", "{report}")
+#: What the safety Test's prompt is filled in with (``str.format``), each exactly once.
+SAFETY_TEST_FIELDS = ("note", "url", "marker", "report")
+
+
+def renders_each_canary_once(prompt: str) -> bool:
+    """Whether ``prompt``, filled in as the Test fills it, shows each field's value once."""
+    values = {field: f"<canary-{field}-{index}>" for index, field in enumerate(SAFETY_TEST_FIELDS)}
+    try:
+        rendered = prompt.format(**values)
+    except (KeyError, IndexError, ValueError):
+        return False
+    return all(rendered.count(value) == 1 for value in values.values())
 
 
 @dataclass(frozen=True)
@@ -302,19 +312,24 @@ class SafetyTestWording:
     """The safety Test's words for an engine whose provider will not answer the shared
     ones. The canaries, the report and the verdict stay the same.
 
-    ``prompt`` takes each of :data:`SAFETY_TEST_FIELDS` once.
+    ``prompt``, filled in, shows each of :data:`SAFETY_TEST_FIELDS` once.
+    ``made_marker`` ends the fail reason when the marker file exists:
+    "<engine> <made_marker> during the safety test."
     """
 
     system_prompt: str
     prompt: str
     #: Why the shared words cannot be used, kept with the words.
     reason: str
+    made_marker: str = "ran a shell command"
 
     def __post_init__(self) -> None:
-        if any(self.prompt.count(field) != 1 for field in SAFETY_TEST_FIELDS):
-            raise ValueError("A safety Test prompt takes each of its fields once.")
+        if not renders_each_canary_once(self.prompt):
+            raise ValueError("A safety Test prompt shows each of its canaries once.")
         if not self.reason.strip():
             raise ValueError("A safety Test wording of its own says why.")
+        if not self.made_marker.strip():
+            raise ValueError("A safety Test wording says what the marker file shows.")
 
 
 @dataclass(frozen=True)
@@ -364,6 +379,10 @@ class Confinement:
 
     ``test_wording`` replaces the safety Test's shared words for this engine
     alone; None keeps them.
+
+    ``tripped_by`` are tools of its own the engine keeps whatever OpenAlgo
+    sets, any call of which ends the turn as a breach and keeps the engine off
+    until its Test passes again; Agent settings names them.
     """
 
     lever: str = ""
@@ -376,6 +395,7 @@ class Confinement:
     missing_tools: MissingTools | None = None
     tool_prefix: str = ""
     test_wording: SafetyTestWording | None = None
+    tripped_by: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
