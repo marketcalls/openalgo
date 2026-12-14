@@ -139,6 +139,7 @@ jobs:
             test/test_mcp_oauth_totp_consent.py \
             test/test_mcp_oauth_secure_defaults.py \
             test/test_install_remote_mcp_orders.py \
+            test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
