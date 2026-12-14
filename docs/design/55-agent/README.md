@@ -3615,8 +3615,12 @@ job and instructions, and a new chat names its bot with `bot_id`, in its first
 
 ### The chat page
 
-The sidebar lists the bots, the built-in bot first, each with its chats under
-it, newest first. A bot's chats are fetched with `?bot_id=` when its row is
+The sidebar's top row is the button that collapses it, a Search pill, then
+round icons for the Inbox, Automations and New chat (`SidebarTopRow.tsx`),
+each with its words in a tooltip and an `aria-label`. Collapsed, the same
+icons stand in a column and Search is an icon that expands the sidebar with
+the pill focused. Under the row, the sidebar lists the bots, the built-in bot
+first, each with its chats under it, newest first. A bot's chats are fetched with `?bot_id=` when its row is
 opened, so a long history under a closed bot costs nothing; the bot of the chat
 on screen is always open. Six chats show, the rest behind "Show all", and the
 open chat stays in view past the first six. A row's "+" starts a new chat with
@@ -3747,13 +3751,15 @@ does not move.
 
 #### Finding a message in past chats
 
-The search box above the bots finds a question or an answer in any of the
-user's chats. From two characters, and once typing pauses for 250 ms, the list
+The Search pill at the top of the sidebar finds a question or an answer in
+any of the user's chats. Ctrl+K, or Cmd+K on a Mac, focuses it from anywhere
+on the page, expanding a collapsed sidebar first. From two characters, and once typing pauses for 250 ms, the list
 shows what `GET /conversations/search?q=` found in place of the bots: newest
 first, at most 40, each row naming its chat, who wrote the message (you, or
 the bot) and when, with the line around the match and the match marked.
 Choosing one opens the chat on that message, centred and outlined for a
-moment; Escape or the clear button brings the bots back.
+moment. Escape empties the pill and leaves it; its clear button empties it and
+keeps it focused; either brings the bots back.
 
 - **A substring match that ignores case**, `ILIKE` with `%`, `_` and `\`
   escaped, so it reads the same on SQLite and PostgreSQL and needs no index
@@ -4408,8 +4414,9 @@ chat apps and the phone pings read; nothing keeps a second copy.
   to is skipped for that report's question. An item from a chat the trader is
   in pings nothing, and the page's browser notification fires only for items
   that arrive while the tab is hidden.
-- **The page**: an Inbox row at the top of the sidebar shows the count of open
-  items and opens the list, newest first: the bot, what it asks, the subject,
+- **The page**: an Inbox icon at the top of the sidebar, badged with the count
+  of open items (9+ above nine) and filled while the list is open, opens the
+  list, newest first: the bot, what it asks, the subject,
   the text and when. An item opens to be answered in place: Approve or Reject
   with an optional note, the question card, or Dismiss with the link that
   fixes it; once answered the next item opens, or the list when none is left.
