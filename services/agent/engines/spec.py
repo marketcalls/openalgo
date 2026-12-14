@@ -188,9 +188,10 @@ class SignIn:
     sees neither a link nor a code. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
-    ``terminal_in_own_home`` makes the shown terminal command run with the
-    engine's own home (``EngineSpec.private_home``), where its turns look
-    for the sign-in.
+    ``terminal_in_own_home`` makes the shown terminal commands run as
+    OpenAlgo runs that sign-in or sign-out: with the engine's own home
+    (``EngineSpec.private_home``), where its turns look for the sign-in, and
+    the engine's ``env_switches`` for it.
 
     ``per_provider`` is set for a CLI that keeps one sign-in per provider
     (OpenCode): its sign-in adds a provider or replaces a key, so the panel

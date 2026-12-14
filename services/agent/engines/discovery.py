@@ -1297,35 +1297,42 @@ def sign_in_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> 
     """The terminal sign-in, with the absolute path: a per-user install's folder
     (``~/.local/bin``) is not on sudo's ``secure_path``. With
     ``sign_in.terminal_in_own_home`` it runs in the engine's own home, where its
-    turns look for the sign-in."""
+    turns look for the sign-in, with the switches OpenAlgo's own sign-in sets."""
     if not path:
         return None
     if spec.sign_in.terminal_in_own_home:
-        own = procs.private_home_path(spec) / "home"
-        return _own_home_command(ctx, str(own), path, spec.sign_in.terminal_args)
+        return _own_home_command(spec, "login", ctx, path, spec.sign_in.terminal_args)
     return _program_command(ctx, path, spec.sign_in.terminal_args)
 
 
-def _own_home_command(ctx: CommandContext, home: str, path: str, args: Iterable[str]) -> str:
-    """``path`` and ``args`` run with ``home`` as the home folder, for that command alone.
+def _own_home_command(
+    spec: EngineSpec, purpose: str, ctx: CommandContext, path: str, args: Iterable[str]
+) -> str:
+    """``path`` and ``args`` run with the engine's own home and its switches for
+    ``purpose``, for that command alone.
 
-    PowerShell has no per-command environment, so the home is set inside a
-    script block and put back in ``finally``, which also runs on Ctrl+C.
+    PowerShell has no per-command environment, so each variable is set inside
+    a script block and put back in ``finally``, which also runs on Ctrl+C.
     """
+    home = str(procs.private_home_path(spec) / "home")
+    switches = sorted(spec.env_switches_for(purpose).items())
     if ctx.platform == "win32":
         program = _program_command(ctx, path, args)
-        own = _powershell_word(home, quote=True)
-        return (
-            "& { $before = $env:USERPROFILE; try { $env:USERPROFILE = "
-            f"{own}; {program} }} finally {{ $env:USERPROFILE = $before }} }}"
+        names = [("USERPROFILE", home), *switches]
+        kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
+        given = "; ".join(
+            f"$env:{name} = {_powershell_word(value, quote=True)}" for name, value in names
         )
+        back = "; ".join(f"$env:{name} = $before{i}" for i, (name, _) in enumerate(names))
+        return f"& {{ {kept}; try {{ {given}; {program} }} finally {{ {back} }} }}"
     if ctx.container is not None:
         prefix = ["docker", "exec", "-it", ctx.container]
     elif ctx.run_as is not None:
         prefix = ["sudo", "-u", ctx.run_as]
     else:
         prefix = []
-    return shlex.join([*prefix, "env", f"HOME={home}", path, *args])
+    variables = [f"{name}={value}" for name, value in switches]
+    return shlex.join([*prefix, "env", f"HOME={home}", *variables, path, *args])
 
 
 def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
@@ -1338,12 +1345,12 @@ def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
 
 
 def sign_out_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
-    """The terminal sign-out, in the engine's own home where its sign-in is."""
+    """The terminal sign-out, in the engine's own home where its sign-in is, with the
+    switches OpenAlgo's own sign-out sets."""
     if not path or not spec.sign_in.logout_args:
         return None
     if spec.sign_in.terminal_in_own_home:
-        own = procs.private_home_path(spec) / "home"
-        return _own_home_command(ctx, str(own), path, spec.sign_in.logout_args)
+        return _own_home_command(spec, "logout", ctx, path, spec.sign_in.logout_args)
     return _program_command(ctx, path, spec.sign_in.logout_args)
 
 
