@@ -125,6 +125,13 @@ def memory_sentence(title: str, cap_mb: int) -> str:
     )
 
 
+def memory_unread_sentence(title: str) -> str:
+    return (
+        f"OpenAlgo could not read how much memory {title} was using, so it stopped this reply. "
+        "Try again."
+    )
+
+
 def breach_sentence(title: str) -> str:
     return (
         f"{title} used one of its own tools, which OpenAlgo does not allow. "
@@ -1132,7 +1139,17 @@ class EngineRun:
         if cap is None or self._ended or now - self._memory_read_at < MEMORY_CHECK_S:
             return False
         self._memory_read_at = now
-        held = procs.tree_memory_bytes(proc.pid)
+        try:
+            held = procs.tree_memory_bytes(proc.pid)
+        except procs.MemoryUnreadable as exc:
+            logger.warning(
+                f"{self.spec.title} reply {self.run_id}: its memory could not be read ({exc}); "
+                "stopping it"
+            )
+            self._stop_with(
+                Error(message=memory_unread_sentence(self.spec.title), kind=ErrorKind.INTERNAL)
+            )
+            return True
         if held is None or held <= cap * 1024 * 1024:
             return False
         logger.warning(
