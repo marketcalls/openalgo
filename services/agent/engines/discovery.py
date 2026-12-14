@@ -37,6 +37,7 @@ waits on a probe and returns::
           "install_command": str | None,  # copyable; server form when needed
           "install_note": str | None,     # e.g. "Grok Build is not available on Windows."
           "update_command": str | None,   # set when outdated
+          "sandbox_blocked": bool,        # the CLI's own sandbox refused to start (Linux)
           "sign_in_kind": "terminal" | "device",
           "sign_in_command": str | None,  # absolute path, server prefix when needed
           "sign_out_command": str | None,
@@ -72,7 +73,7 @@ import re
 import shlex
 import sys
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -653,6 +654,7 @@ class EngineState:
     cli_path: str | None = None
     available: bool = True
     update_in_place: bool = True
+    sandbox_blocked: bool = False
     models: EngineModels | None = None
     checked_at: float = field(default_factory=time.time)
 
@@ -670,6 +672,26 @@ def can_update_in_place(program: Path) -> bool:
         return True
     real = Path(os.path.realpath(program))
     return all(os.access(folder, os.W_OK) for folder in (program.parent, real.parent))
+
+
+def own_sandbox_blocked(
+    spec: EngineSpec, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path
+) -> bool:
+    """Whether the program's own sandbox refused to start on this Linux server.
+
+    False when it starts, when the engine has no such check, off Linux, and
+    when the check could not run or timed out: only a refusal says so.
+    """
+    if not procs.IS_LINUX or not spec.linux_sandbox_probe:
+        return False
+    out = run_probe(
+        [*argv, *spec.linux_sandbox_probe],
+        env=env,
+        cwd=cwd,
+        timeout=VERSION_TIMEOUT_S,
+        purpose="sandbox",
+    )
+    return out.error is None and not out.timed_out and out.returncode != 0
 
 
 @dataclass(frozen=True)
@@ -806,6 +828,7 @@ def probe_engine(
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
     status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
+    sandbox_blocked = own_sandbox_blocked(spec, chosen.argv, env=version_env, cwd=cwd)
     if chosen.outdated:
         models = outdated_models(spec)
     else:
@@ -829,6 +852,7 @@ def probe_engine(
         reason=reason,
         cli_path=cli_path,
         update_in_place=in_place,
+        sandbox_blocked=sandbox_blocked,
         models=models,
     )
 
@@ -1258,6 +1282,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         "install_command": install,
         "install_note": note,
         "update_command": None,
+        "sandbox_blocked": False,
         "sign_in_kind": spec.sign_in.kind,
         "sign_in_command": None,
         "sign_out_command": None,
@@ -1284,6 +1309,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
             if state.outdated
             else None
         ),
+        sandbox_blocked=state.sandbox_blocked,
         sign_in_command=sign_in_command(spec, state.path, ctx) if state.installed else None,
         sign_out_command=sign_out_command(spec, state.path, ctx) if state.installed else None,
         models=_models_row(state.models),

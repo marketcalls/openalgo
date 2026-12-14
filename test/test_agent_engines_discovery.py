@@ -61,6 +61,7 @@ ROW_KEYS = {
     "install_command",
     "install_note",
     "update_command",
+    "sandbox_blocked",
     "sign_in_kind",
     "sign_in_command",
     "sign_out_command",
@@ -178,6 +179,49 @@ def test_a_wrong_program_earlier_on_the_path_is_passed_over(monkeypatch, tmp_pat
     assert state.installed is True
     assert norm(state.path) == norm(launcher(good, "claude"))
     assert len(state.candidates) == 2
+
+
+@pytest.mark.parametrize(("knob", "blocked"), [("blocked", True), ("starts", False)])
+def test_on_linux_codex_is_asked_whether_its_own_sandbox_starts(
+    engines, monkeypatch, knob, blocked
+):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", True)
+    set_knobs(engines.home, "codex", own_sandbox=knob)
+
+    codex = probe("codex")
+
+    assert codex.sandbox_blocked is blocked
+    assert ["sandbox", "linux", "--", "true"] in [c["argv"] for c in calls(engines.home, "codex")]
+    assert probe("claude_code").sandbox_blocked is False
+    row = discovery._row(get_spec("codex"), codex, discovery.command_context(remote_client=False))
+    assert row["sandbox_blocked"] is blocked
+
+
+def test_off_linux_no_sandbox_is_asked_for(engines, monkeypatch):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", False)
+    set_knobs(engines.home, "codex", own_sandbox="blocked")
+
+    assert probe("codex").sandbox_blocked is False
+    assert all(c["argv"][:1] != ["sandbox"] for c in calls(engines.home, "codex"))
+
+
+REAL_CODEX = os.environ.get("OA_REAL_CODEX")
+
+
+@pytest.mark.skipif(not REAL_CODEX, reason="CI installs the real Codex in the image for this")
+def test_the_real_codex_sandbox_reads_as_it_runs(tmp_path):
+    spec = get_spec("codex")
+    started = subprocess.run(
+        [str(REAL_CODEX), *spec.linux_sandbox_probe], capture_output=True, timeout=60
+    )
+    env = discovery.procs.child_env(
+        spec, "version", search_path=os.environ.get("PATH", ""), tmp_dir=tmp_path
+    )
+
+    blocked = discovery.own_sandbox_blocked(spec, [str(REAL_CODEX)], env=env, cwd=tmp_path)
+
+    assert blocked is (started.returncode != 0)
+    print(f"real Codex sandbox blocked: {blocked}")
 
 
 def test_the_wrong_program_knob_is_refused_too(engines):

@@ -74,6 +74,10 @@ SPEC = EngineSpec(
         r"^\s*codex-cli\s+(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)\s*$", re.M
     ),
     min_version="0.169.0",
+    # codex-cli 0.174.0: `codex sandbox linux -- <command>` runs the command
+    # under Codex's own bubblewrap sandbox, signed out. Docker's default
+    # seccomp profile refuses the user namespace it needs.
+    linux_sandbox_probe=("sandbox", "linux", "--", "true"),
     install=Install(
         steps={"posix": npm("@openai/codex"), "win32": npm("@openai/codex")},
         docs_url="https://github.com/openai/codex",

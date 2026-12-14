@@ -918,6 +918,21 @@ describe('EnginesPanel safety test', () => {
     ).toBeVisible()
     expect(within(await row('Codex')).queryByText(/personal instructions/)).toBeNull()
   })
+
+  it("says when Codex's own sandbox cannot start on this server", async () => {
+    served = listing([
+      claudeSnapshot({ confinement: 'confined' }),
+      codexSnapshot({ confinement: 'confined', sandbox_blocked: true }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Codex')).getByText(
+        "Codex's own sandbox cannot start on this server, as is usual inside Docker. OpenAlgo never lets Codex run commands or change files, so its chats keep the same limits."
+      )
+    ).toBeVisible()
+    expect(within(await row('Claude Code')).queryByText(/own sandbox/)).toBeNull()
+  })
 })
 
 describe('EnginesPanel chats', () => {

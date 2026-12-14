@@ -173,6 +173,12 @@ export interface EngineSnapshot {
    * instructions file out of its chats. False when the server does not say.
    */
   loads_personal_instructions: boolean
+  /**
+   * True when the program's own sandbox refused to start on this Linux
+   * server, as inside Docker. OpenAlgo's limits on the engine do not rely on
+   * it. False when the server does not say.
+   */
+  sandbox_blocked: boolean
   /** A trader-facing sentence about whatever is not right, or null. */
   reason: string | null
   /** The vendor's install command, complete and copyable, or null when there is none. */
@@ -298,6 +304,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
+    sandbox_blocked: engine.sandbox_blocked === true,
   }
 }
 

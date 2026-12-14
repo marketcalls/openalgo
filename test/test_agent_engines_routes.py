@@ -80,6 +80,7 @@ SNAPSHOT_KEYS = {
     "last_retest",
     "confinement_reason",
     "loads_personal_instructions",
+    "sandbox_blocked",
     "enabled",
     "reason",
     "install_command",
@@ -316,6 +317,17 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
     assert codex["link_hosts"] == ["auth.openai.com"] and codex["signed_in"] is False
     assert codex["sign_in_method"] is None
     assert by_kind["grok"]["link_hosts"] == ["x.ai", "grok.com"]
+    assert all(row["sandbox_blocked"] is False for row in listing["engines"])
+
+
+def test_the_listing_says_when_codexs_own_sandbox_cannot_start(client, engines, monkeypatch):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", True)
+    set_knobs(engines.home, "codex", own_sandbox="blocked")
+
+    by_kind = rows(checked(client))
+
+    assert by_kind["codex"]["sandbox_blocked"] is True
+    assert by_kind["claude_code"]["sandbox_blocked"] is False
 
 
 @pytest.mark.parametrize(

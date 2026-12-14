@@ -27,8 +27,11 @@ fix, live in [docs/releases](releases/).
   update; `docker compose down -v` deletes it.
 - **Tested in the image.** CI runs the engines' safety Test inside the built
   image on amd64 and arm64, on pull requests and on the images it publishes,
-  and tries Codex's own sandbox there with the real program, signed out: where
-  it starts, it must refuse a write and a connection.
+  and tries Codex's own sandbox there with the real program, signed out.
+- **Codex's own sandbox in Docker.** Docker's default settings stop Codex's
+  own sandbox from starting. OpenAlgo never lets Codex run commands or change
+  files in the first place, so chats keep the same limits, and Agent settings
+  now says so on Codex's row wherever that sandbox cannot start.
 - **A replaced engine is noticed by its content.** The safety Test's record of
   the program now holds what the file contains, not only its size and time, so
   a program swapped for another of the same size and date still has to pass

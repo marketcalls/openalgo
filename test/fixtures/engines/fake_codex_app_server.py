@@ -48,6 +48,8 @@ when none were named, and always on ``thread/resume``, as Codex does).
   on unless switched off), ``ambient-stays`` (the ambient server stays on),
   ``bridge-moved`` (the bridge's arguments differ), ``unreadable`` (an error
   carrying :data:`CONFIG_SECRET`).
+- ``own_sandbox``: ``blocked`` makes ``sandbox linux -- true`` fail as bubblewrap
+  does under Docker's default seccomp profile; it starts otherwise.
 - ``sandbox``: ``read-only`` (default), ``loose`` (``workspaceWrite``),
   ``network``, ``never`` (``approvalPolicy: never``) or ``reviewer``
   (``approvalsReviewer: auto_review``).
@@ -890,6 +892,17 @@ def serve(session: Session, mode: str) -> int:
             send({"jsonrpc": "2.0", "id": request_id, "result": page})
 
 
+def sandbox(settings: dict) -> int:
+    """``codex sandbox linux -- true``: Docker's default seccomp profile refuses bubblewrap."""
+    if settings.get("own_sandbox") == "blocked":
+        fake.err(
+            "bwrap: No permissions to create a new namespace, likely because the kernel "
+            "does not allow non-privileged user namespaces.\n"
+        )
+        return 1
+    return 0
+
+
 def main(argv: list[str]) -> int:
     fake.record(CLI, argv)
     settings = fake.knobs(CLI)
@@ -908,6 +921,8 @@ def main(argv: list[str]) -> int:
         )
     if argv == ["logout"]:
         return fake_device_login.logout(CLI, settings)
+    if argv[:3] == ["sandbox", "linux", "--"]:
+        return sandbox(settings)
     if argv[:1] == ["app-server"]:
         return app_server(argv, settings)
     return fake.unsupported()

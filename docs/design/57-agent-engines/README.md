@@ -139,11 +139,28 @@ what breaks the compliance rules.
   instructions), and the volume hides whatever a later image puts in
   `/home/appuser`. Codex's standalone build
   links `~/.local/bin/codex` into `~/.codex/packages/standalone`; the saved
-  path check reads the path text only and the fingerprint stats the program's
-  own resolved file, so neither touches `~/.codex/auth.json`. CI's
+  path check reads the path text only and the fingerprint stats and hashes
+  only the program's own files, so neither touches `~/.codex/auth.json`. CI's
   docker-build job runs the confinement, canary, egress and process tests and
-  Codex's Test inside the built image on amd64 and arm64. Docker installs keep
-  ChatGPT plan access through the transferred sign-in (M7) as well.
+  Codex's Test inside the built image on amd64 and arm64, on pull requests and
+  on the digests a push to main publishes (before they are tagged). Docker
+  installs keep ChatGPT plan access through the transferred sign-in (M7) as
+  well.
+- *Codex's own sandbox in Docker.* Codex 0.174.0 sandboxes its commands with
+  a bundled bubblewrap, which needs an unprivileged user namespace; Docker's
+  default seccomp profile refuses it ("bwrap: No permissions to create a new
+  namespace"), as CI shows on both arches with the real program installed by
+  the vendor's installer, signed out. OpenAlgo's confinement of Codex does not
+  rely on that sandbox: every turn has no execution environment, so Codex
+  runs no command and changes no file, and every approval it asks for is
+  answered by policy. On Linux, discovery runs `codex sandbox linux -- true`
+  (`EngineSpec.linux_sandbox_probe`, `discovery.own_sandbox_blocked`); a
+  refusal sets the listing's `sandbox_blocked`, and Agent settings says so on
+  Codex's row: "Codex's own sandbox cannot start on this server, as is usual
+  inside Docker. OpenAlgo never lets Codex run commands or change files, so
+  its chats keep the same limits." A check that cannot run or times out says
+  nothing. CI runs that check against the real program in the image and
+  fails when it disagrees with what the sandbox did.
 
 ### Deployment model
 

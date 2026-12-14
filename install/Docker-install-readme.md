@@ -150,6 +150,7 @@ What to know before you install them:
 - **Engine transcripts stay too.** Claude Code keeps its own record of each session under `~/.claude/projects` on the volume. `openalgo-backup` does not copy the volume.
 - **The installers are the vendors' own** (`curl | bash` and `curl | sh`, the latest version, run as `appuser`), the same trust as following their install instructions on a computer.
 - **The volume hides `/home/appuser` in the image.** Anything a future image puts there is not seen while the volume is mounted.
+- **Codex's own sandbox does not start inside Docker**, which blocks what it needs. OpenAlgo never lets Codex run commands or change files, so its chats keep the same limits; Agent settings says so on Codex's row.
 
 ---
 
