@@ -26,7 +26,14 @@ fix, live in [docs/releases](releases/).
   included, can read that home, and what is written there now outlives an
   update; `docker compose down -v` deletes it.
 - **Tested in the image.** CI runs the engines' safety Test inside the built
-  image on amd64 and arm64.
+  image on amd64 and arm64, on pull requests and on the images it publishes,
+  and tries Codex's own sandbox there with the real program, signed out: where
+  it starts, it must refuse a write and a connection.
+- **A replaced engine is noticed by its content.** The safety Test's record of
+  the program now holds what the file contains, not only its size and time, so
+  a program swapped for another of the same size and date still has to pass
+  the Test again. After this update each engine runs its Test once more, by
+  itself when "Re-test engines automatically" is on.
 
 ### Agent: see what the bot is doing, and when
 

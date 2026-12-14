@@ -1044,8 +1044,13 @@ engines is new work, proven per engine by its batch spike.
      reads Claude Code through the same stream reader, so a bare lowercase
      name refused as above is a failed step there too, not a fail.
    - A pass records `confined_fingerprint`: a hash of the resolved program
-     path, version, size and mtime. At every turn start a cheap `stat` is
-     compared against it, and a mismatch refuses the turn with "<title> changed
+     path, version, and each program file's target, size, mtime and sha256.
+     Anything running as the same user can set a size and mtime back, so the
+     content counts too; the sha256 is read again whenever the file's `stat`
+     changes, change time included, which no process can set back on POSIX
+     (`confinement._content_digest`). Windows reports no change time, so there
+     a rewrite in place that keeps the size and mtime is read again only after
+     a restart. At every turn start a cheap `stat` is compared against it, and a mismatch refuses the turn with "<title> changed
      since its safety test. Run Test again". Auto-updaters are switched off in
      the child environment, but a CLI the trader runs updates itself (Claude
      Code does, often at night), so OpenAlgo also runs the Test again by
@@ -2142,7 +2147,7 @@ SQL CHECKs (`database/agent_db.py:95-103`).
 | | `command_json` JSON null | Custom ACP only: the argv, split without a shell; an argument that looks like a key is refused, because argv is logged |
 | | `confinement` text | `untested`, `confined` or `cannot_confine` |
 | | `confinement_reason` text null | the sentence the panel shows |
-| | `confined_fingerprint` text null | path, version, size and mtime of the program that passed the Test |
+| | `confined_fingerprint` text null | path, version, size, mtime and sha256 of the program that passed the Test |
 | | `confined_at`, `created_at`, `updated_at` | |
 | `ag_engine_session` | `id` PK | |
 | | `conversation_id` FK `ag_conversation` | unique: one engine per conversation |

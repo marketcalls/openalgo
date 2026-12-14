@@ -11,6 +11,7 @@ real CLI.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -1124,6 +1125,56 @@ class TestFingerprint:
         stamp = program.stat().st_mtime_ns + 5_000_000_000
         os.utime(program, ns=(stamp, stamp))
         assert confinement.program_fingerprint(self.state(program)) != size_only
+
+    def forge(self, program: Path, like: os.stat_result) -> None:
+        os.utime(program, ns=(like.st_atime_ns, like.st_mtime_ns))
+
+    def test_a_program_replaced_with_its_size_and_time_forged_changes_it(self, tmp_path):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        before = program.stat()
+        first = confinement.program_fingerprint(self.state(program))
+
+        other = tmp_path / "other"
+        other.write_text("two", encoding="utf-8")
+        self.forge(other, before)
+        os.replace(other, program)
+
+        assert program.stat().st_size == before.st_size
+        assert program.stat().st_mtime_ns == before.st_mtime_ns
+        assert confinement.program_fingerprint(self.state(program)) != first
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows reports no change time")
+    def test_a_program_rewritten_in_place_with_its_size_and_time_forged_changes_it(self, tmp_path):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        before = program.stat()
+        first = confinement.program_fingerprint(self.state(program))
+
+        program.write_text("two", encoding="utf-8")
+        self.forge(program, before)
+
+        assert program.stat().st_ino == before.st_ino
+        assert confinement.program_fingerprint(self.state(program)) != first
+
+    def test_an_unchanged_program_is_read_once(self, tmp_path, monkeypatch):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        reads: list[object] = []
+        real_digest = hashlib.file_digest
+
+        def counted(handle, digest):
+            reads.append(handle)
+            return real_digest(handle, digest)
+
+        monkeypatch.setattr(hashlib, "file_digest", counted)
+        first = confinement.program_fingerprint(self.state(program))
+        assert confinement.program_fingerprint(self.state(program)) == first
+        assert len(reads) == 1
+
+        program.write_text("three", encoding="utf-8")
+        assert confinement.program_fingerprint(self.state(program)) != first
+        assert len(reads) == 2
 
     def test_a_script_the_launcher_runs_counts_too(self, tmp_path):
         launcher = tmp_path / "node"

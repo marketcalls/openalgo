@@ -228,8 +228,34 @@ def _program_files(state: discovery.EngineState) -> list[str]:
     return files
 
 
+_FileStamp = tuple[int, int, int, int, int]
+_digests: dict[str, tuple[_FileStamp, str]] = {}
+_digests_lock = real_threading.Lock()
+
+
+def _content_digest(file: str, info: os.stat_result) -> str:
+    """The sha256 of ``file``, read again whenever its stat changes.
+
+    Anything running as the same user can set a file's size and mtime back, but
+    not its change time, so on POSIX every rewrite is read again. Windows
+    reports no change time: there a rewrite in place that keeps the size and
+    mtime is read again only when OpenAlgo restarts.
+    """
+    stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    with _digests_lock:
+        cached = _digests.get(file)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    with open(file, "rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    with _digests_lock:
+        _digests[file] = (stamp, digest)
+    return digest
+
+
 def program_fingerprint(state: discovery.EngineState | None) -> str | None:
-    """A hash of the program's resolved path, version, and each file's target, size and mtime.
+    """A hash of the program's resolved path, version, and each file's target,
+    size, mtime and sha256.
 
     None when the engine is not installed or a file cannot be read.
     """
@@ -239,9 +265,10 @@ def program_fingerprint(state: discovery.EngineState | None) -> str | None:
     for file in _program_files(state):
         try:
             info = os.stat(file)
+            digest = _content_digest(file, info)
         except OSError:
             return None
-        parts += [file, os.path.realpath(file), info.st_size, info.st_mtime_ns]
+        parts += [file, os.path.realpath(file), info.st_size, info.st_mtime_ns, digest]
     return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 
