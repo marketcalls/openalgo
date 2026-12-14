@@ -36,9 +36,11 @@ class ConnectionState(StrEnum):
     """Where the bot stands with Telegram."""
 
     STOPPED = "stopped"
+    STOPPING = "stopping"
     CONNECTING = "connecting"
     RUNNING = "running"
     RETRYING = "retrying"
+    FLOOD_CONTROL = "flood_control"
     TOKEN_REJECTED = "token_rejected"
 
 
@@ -48,7 +50,8 @@ class ConnectionStatus(TypedDict):
     ``state`` is a :class:`ConnectionState` value. ``attempt`` counts the
     failed attempts to reach Telegram since the bot was started, and
     ``retry_in_seconds`` is the wait until the next one while ``state`` is
-    ``retrying``, else None.
+    ``retrying`` or ``flood_control`` (Telegram asked the bot to wait), else
+    None.
     """
 
     state: str
@@ -63,10 +66,12 @@ class RetryWait:
     Attributes:
         attempt: Failed attempts so far, this one included.
         retry_at: The ``time.monotonic()`` reading of the next attempt.
+        flood_control: Telegram named the wait, so Start Bot cannot shorten it.
     """
 
     attempt: int
     retry_at: float
+    flood_control: bool = False
 
 
 def retry_delay(attempt: int) -> float:
@@ -118,15 +123,30 @@ def retry_warning(*, resumed: bool, flood_control: bool, attempt: int, seconds: 
         One sentence naming the cause, the next attempt and what the trader
         can do now.
     """
-    cause = (
-        "was told by Telegram to wait before connecting"
-        if flood_control
-        else "could not reach Telegram"
-    )
     subject = "Telegram bot was running before the restart and" if resumed else "Telegram bot"
+    if flood_control:
+        return (
+            f"{subject} was told by Telegram to wait before connecting (attempt {attempt}). "
+            f"Trying again in {round(seconds)} s, as Telegram asked."
+        )
     return (
-        f"{subject} {cause} (attempt {attempt}). Trying again in {round(seconds)} s; "
-        "Start Bot on /telegram tries now."
+        f"{subject} could not reach Telegram (attempt {attempt}). Trying again in "
+        f"{round(seconds)} s; Start Bot on /telegram tries now."
+    )
+
+
+def flood_control_answer(seconds_left: float) -> str:
+    """What Start Bot answers while Telegram's flood control holds the bot back.
+
+    Args:
+        seconds_left: The time left before the attempt Telegram allows.
+
+    Returns:
+        One sentence with the wait left, in whole seconds.
+    """
+    return (
+        "Telegram asked the bot to wait before connecting again. It tries again on its "
+        f"own in {max(1, math.ceil(seconds_left))} s."
     )
 
 
@@ -134,6 +154,7 @@ def describe_connection(
     *,
     running: bool,
     thread_alive: bool,
+    stopping: bool,
     wait: RetryWait | None,
     token_rejected: bool,
     now: float,
@@ -144,6 +165,7 @@ def describe_connection(
         running: The bot is polling Telegram.
         thread_alive: The bot's thread is alive: connecting, waiting to try
             again, or stopping.
+        stopping: Stop Bot was pressed for the bot this thread runs.
         wait: The wait between two attempts, when the bot is in one.
         token_rejected: Telegram refused the token, which ended the attempts.
         now: The current ``time.monotonic()`` reading.
@@ -151,9 +173,12 @@ def describe_connection(
     Returns:
         The state, the failed attempts so far and the seconds to the next one.
     """
+    if thread_alive and stopping:
+        return {"state": ConnectionState.STOPPING.value, "attempt": 0, "retry_in_seconds": None}
     if thread_alive and not running and wait is not None:
+        state = ConnectionState.FLOOD_CONTROL if wait.flood_control else ConnectionState.RETRYING
         return {
-            "state": ConnectionState.RETRYING.value,
+            "state": state.value,
             "attempt": wait.attempt,
             "retry_in_seconds": max(0, math.ceil(wait.retry_at - now)),
         }

@@ -20,8 +20,10 @@ import ast
 import asyncio
 import inspect
 import logging
+import re
 import threading
 import time
+import types
 from datetime import timedelta
 from pathlib import Path
 
@@ -325,8 +327,7 @@ def test_flood_control_at_boot_waits_as_long_as_telegram_says(store, fake, start
     assert 36 < waits[0] <= 37
     assert (
         "Telegram bot was running before the restart and was told by Telegram to wait "
-        "before connecting (attempt 1). Trying again in 37 s; Start Bot on /telegram "
-        "tries now."
+        "before connecting (attempt 1). Trying again in 37 s, as Telegram asked."
     ) in _messages(caplog, logging.WARNING)
     assert len(fake.polling()) == 1
 
@@ -470,6 +471,203 @@ def test_many_starts_during_a_wait_leave_one_poller(store, fake, started, monkey
     assert set(answers) <= allowed, answers
 
 
+def _seconds_left_in_flood_answer(message):
+    answer = re.fullmatch(
+        r"Telegram asked the bot to wait before connecting again\. It tries again on its "
+        r"own in (\d+) s\.",
+        message,
+    )
+    assert answer, message
+    return int(answer.group(1))
+
+
+def test_start_bot_during_flood_control_keeps_the_wait_and_says_how_long(store, fake, started):
+    fake.answers = [(429, LONG_WAIT_S)]
+    svc = _service(started)
+    boot(svc)
+    wait_until(
+        lambda: svc.connection_status()["state"] in ("retrying", "flood_control"),
+        "the wait Telegram named",
+    )
+    requests = fake.requests
+
+    ok, message = svc.start_bot()
+
+    assert not ok
+    assert LONG_WAIT_S - 60 < _seconds_left_in_flood_answer(message) <= LONG_WAIT_S
+    assert fake.requests == requests, "Start cut Telegram's wait short"
+    assert svc.connection_status()["state"] == "flood_control"
+
+
+def test_start_bot_told_to_wait_by_telegram_says_how_long(store, fake, started):
+    store.saved["is_active"] = False
+    fake.answers = [(429, LONG_WAIT_S)]
+    svc = _service(started)
+
+    ok, message = svc.start_bot()
+
+    assert not ok
+    assert LONG_WAIT_S - 60 < _seconds_left_in_flood_answer(message) <= LONG_WAIT_S
+    assert svc.connection_status()["state"] == "flood_control"
+
+
+def test_a_stop_during_an_attempt_does_not_announce_the_next_one(store, fake, started, caplog):
+    caplog.set_level(logging.INFO)
+    fake.gate = threading.Event()
+    fake.answers = ["unreachable"]
+    svc = _service(started)
+    boot(svc)
+    wait_until(lambda: len(fake.apps) == 1, "the first attempt")
+
+    svc._gen_stop.set()
+    fake.gate.set()
+    svc.bot_thread.join(WAIT_LIMIT_S)
+
+    assert not any("Trying again" in m for m in _messages(caplog, logging.WARNING))
+
+
+def _stop_in_background(svc):
+    stopper = threading.Thread(target=svc.stop_bot)
+    stopper.start()
+    wait_until(svc._gen_stop.is_set, "the stop")
+    return stopper
+
+
+def test_start_bot_while_a_waiting_bot_stops_says_it_is_busy(store, fake, started, monkeypatch):
+    monkeypatch.setattr(tg, "retry_delay", lambda attempt: LONG_WAIT_S)
+    monkeypatch.setattr(tg, "_BACKOFF_STEP_SECONDS", 3.0)
+    fake.answers = ["unreachable"]
+    svc = _service(started)
+    boot(svc)
+    _wait_for_retry(svc)
+    requests = fake.requests
+
+    stopper = _stop_in_background(svc)
+    assert svc.connection_status()["state"] == "stopping"
+    assert svc.start_bot() == (False, tg.BOT_BUSY_MESSAGE)
+    stopper.join(WAIT_LIMIT_S)
+
+    assert svc.connection_status()["state"] == "stopped"
+    assert fake.requests == requests
+
+
+def test_start_bot_while_a_running_bot_stops_says_it_is_busy(store, fake, started, monkeypatch):
+    svc = _service(started)
+    assert svc.start_bot() == (True, "Bot started successfully")
+    release = threading.Event()
+    clear_running = svc._clear_running
+
+    def held(gen):
+        release.wait(WAIT_LIMIT_S)
+        clear_running(gen)
+
+    monkeypatch.setattr(svc, "_clear_running", held)
+
+    stopper = _stop_in_background(svc)
+    try:
+        assert svc.connection_status()["state"] == "stopping"
+        assert svc.start_bot() == (False, tg.BOT_BUSY_MESSAGE)
+    finally:
+        release.set()
+    stopper.join(WAIT_LIMIT_S)
+
+    assert svc.connection_status()["state"] == "stopped"
+    assert fake.polling() == []
+
+
+def test_a_conflict_while_polling_leaves_the_bot_running(store, fake, started, caplog):
+    """THE DEFECT: a 409 marked a polling bot stopped, and the page read connecting for good."""
+    svc = _service(started)
+    assert svc.start_bot() == (True, "Bot started successfully")
+    context = types.SimpleNamespace(
+        error=telegram.error.Conflict("terminated by other getUpdates request")
+    )
+
+    asyncio.run(svc.handle_error(None, context))
+
+    assert svc.is_running is True
+    assert svc.connection_status()["state"] == "running"
+    assert any("another copy of this bot" in m for m in _messages(caplog, logging.ERROR))
+
+
+def test_a_boot_that_cannot_read_the_settings_says_so(store, fake, started, monkeypatch, caplog):
+    monkeypatch.setattr(tg, "get_bot_config", lambda: {})
+    svc = _service(started)
+
+    boot(svc)
+
+    assert svc.bot_thread is None
+    assert _messages(caplog, logging.WARNING) == [
+        "The Telegram bot's settings could not be read at startup, so it was not resumed. "
+        "If it should run, press Start Bot on /telegram."
+    ]
+
+
+# --- Start Bot when Telegram does not answer the token check ---------------------------
+
+
+def _press_start(svc, monkeypatch):
+    """The /telegram Start Bot route, on this service and the test's saved settings."""
+    from flask import Flask
+
+    import blueprints.telegram as telegram_bp
+
+    monkeypatch.setattr(telegram_bp, "telegram_bot_service", svc)
+    monkeypatch.setattr(telegram_bp, "get_bot_config", tg.get_bot_config)
+    view = inspect.unwrap(telegram_bp.start_bot)
+    with Flask(__name__).test_request_context("/telegram/bot/start", method="POST"):
+        answer = view()
+    response, status = answer if isinstance(answer, tuple) else (answer, 200)
+    return status, response.get_json()["message"]
+
+
+NO_ANSWER = pytest.mark.parametrize("token_check", [502, 500, (429, 5)], ids=["502", "500", "429"])
+
+
+@NO_ANSWER
+def test_start_bot_tries_a_waiting_bot_now_when_the_token_check_gets_no_answer(
+    store, fake, started, monkeypatch, token_check
+):
+    """THE DEFECT: a 5xx or 429 to the token check answered 500 and left the bot waiting."""
+    monkeypatch.setattr(tg, "retry_delay", lambda attempt: LONG_WAIT_S)
+    fake.answers = ["unreachable"]
+    svc = _service(started)
+    boot(svc)
+    _wait_for_retry(svc)
+    thread = svc.bot_thread
+    fake.answers = [token_check]
+
+    assert _press_start(svc, monkeypatch) == (200, "Bot started successfully")
+
+    assert svc.bot_thread is thread
+    assert len(fake.polling()) == 1
+
+
+@NO_ANSWER
+def test_start_bot_starts_a_stopped_bot_when_the_token_check_gets_no_answer(
+    store, fake, started, monkeypatch, token_check
+):
+    store.saved["is_active"] = False
+    fake.answers = [token_check]
+    svc = _service(started)
+
+    assert _press_start(svc, monkeypatch) == (200, "Bot started successfully")
+
+    assert len(fake.polling()) == 1
+    assert store.saved["is_active"] is True
+
+
+@pytest.mark.parametrize("token_check", [401, 404])
+def test_start_bot_refuses_a_token_telegram_refuses(store, fake, started, monkeypatch, token_check):
+    store.saved["is_active"] = False
+    fake.answers = [token_check]
+    svc = _service(started)
+
+    assert _press_start(svc, monkeypatch) == (500, tg.TOKEN_REJECTED_MESSAGE)
+
+    assert svc.bot_thread is None
+
+
 # --- the running state is saved, or the trader hears why not ---------------------------
 
 
@@ -521,6 +719,74 @@ def test_a_save_that_fails_twice_is_warned_twice(store, fake, started, monkeypat
     assert store.saved["is_active"] is False
 
 
+def test_a_failed_save_of_the_stopped_state_is_warned_and_tried_again(
+    store, fake, started, monkeypatch, caplog
+):
+    """THE DEFECT: the stop's save failed unnoticed, and the next restart started the bot."""
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(tg, "ACTIVE_FLAG_RECHECK_SECONDS", 0.05)
+    svc = _service(started)
+    assert svc.start_bot() == (True, "Bot started successfully")
+    store.refusals.append({"is_active": False})
+
+    assert svc.stop_bot() == (True, "Bot stopped successfully")
+
+    assert (
+        "The Telegram bot is stopped, but its stopped state could not be saved, so it would "
+        "start again after a restart. Trying to save it again in 30 s."
+    ) in _messages(caplog, logging.WARNING)
+    _wait_for_log(
+        caplog,
+        logging.INFO,
+        "The Telegram bot's stopped state is saved now, so it stays stopped after a restart.",
+    )
+    assert store.saved["is_active"] is False
+    second = _service(started)
+    boot(second)
+    assert second.bot_thread is None
+
+
+def test_a_stopped_state_save_that_fails_twice_is_warned_twice(
+    store, fake, started, monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(tg, "ACTIVE_FLAG_RECHECK_SECONDS", 0.05)
+    svc = _service(started)
+    assert svc.start_bot() == (True, "Bot started successfully")
+    store.refusals += [{"is_active": False}, {"is_active": False}]
+
+    svc.stop_bot()
+
+    _wait_for_log(
+        caplog,
+        logging.WARNING,
+        "The Telegram bot is stopped, but its stopped state still could not be saved, so it "
+        "will start again after a restart. Press Start Bot and then Stop Bot on /telegram "
+        "to save it again.",
+    )
+    assert store.saved["is_active"] is True
+
+
+def test_a_retried_stopped_state_leaves_a_newer_start_alone(
+    store, fake, started, monkeypatch, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(tg, "ACTIVE_FLAG_RECHECK_SECONDS", 0.3)
+    svc = _service(started)
+    assert svc.start_bot() == (True, "Bot started successfully")
+    store.refusals.append({"is_active": False})
+    svc.stop_bot()
+
+    assert svc.start_bot() == (True, "Bot started successfully")
+
+    _wait_for_log(
+        caplog,
+        logging.DEBUG,
+        "The Telegram bot was started again, so its stopped state is not saved.",
+    )
+    assert store.saved["is_active"] is True
+
+
 # --- what the Telegram page reads ------------------------------------------------------
 
 
@@ -547,21 +813,34 @@ def test_the_status_route_says_when_the_next_attempt_is(store, fake, started, mo
     assert 0 < data["connection"]["retry_in_seconds"] <= LONG_WAIT_S
 
 
+NETWORK_WAIT = reconnect.RetryWait(attempt=3, retry_at=141.2)
+FLOOD_WAIT = reconnect.RetryWait(attempt=2, retry_at=137.0, flood_control=True)
+
+
 @pytest.mark.parametrize(
-    ("running", "alive", "wait", "rejected", "expected"),
+    ("running", "alive", "stopping", "wait", "rejected", "expected"),
     [
-        (False, False, None, False, ("stopped", 0, None)),
-        (False, True, None, False, ("connecting", 0, None)),
-        (False, True, reconnect.RetryWait(attempt=3, retry_at=141.2), False, ("retrying", 3, 42)),
-        (False, True, reconnect.RetryWait(attempt=3, retry_at=90.0), False, ("retrying", 3, 0)),
-        (True, True, None, False, ("running", 0, None)),
-        (False, False, None, True, ("token_rejected", 0, None)),
-        (False, False, reconnect.RetryWait(attempt=2, retry_at=150.0), False, ("stopped", 0, None)),
+        (False, False, False, None, False, ("stopped", 0, None)),
+        (False, True, False, None, False, ("connecting", 0, None)),
+        (False, True, False, NETWORK_WAIT, False, ("retrying", 3, 42)),
+        (False, True, False, reconnect.RetryWait(3, 90.0), False, ("retrying", 3, 0)),
+        (False, True, False, FLOOD_WAIT, False, ("flood_control", 2, 37)),
+        (True, True, False, None, False, ("running", 0, None)),
+        (False, False, False, None, True, ("token_rejected", 0, None)),
+        (False, False, False, NETWORK_WAIT, False, ("stopped", 0, None)),
+        (False, True, True, NETWORK_WAIT, False, ("stopping", 0, None)),
+        (True, True, True, None, False, ("stopping", 0, None)),
+        (False, False, True, None, False, ("stopped", 0, None)),
     ],
 )
-def test_the_connection_state(running, alive, wait, rejected, expected):
+def test_the_connection_state(running, alive, stopping, wait, rejected, expected):
     status = reconnect.describe_connection(
-        running=running, thread_alive=alive, wait=wait, token_rejected=rejected, now=100.0
+        running=running,
+        thread_alive=alive,
+        stopping=stopping,
+        wait=wait,
+        token_rejected=rejected,
+        now=100.0,
     )
     assert (status["state"], status["attempt"], status["retry_in_seconds"]) == expected
 

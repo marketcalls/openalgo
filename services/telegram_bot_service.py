@@ -46,6 +46,7 @@ from services.telegram_bot_reconnect import (
     ConnectionStatus,
     RetryWait,
     describe_connection,
+    flood_control_answer,
     flood_control_delay,
     retry_delay,
     retry_warning,
@@ -105,6 +106,13 @@ ACTIVE_FLAG_RECHECK_SECONDS = 30.0
 ACTIVE_FLAG_UNSAVED_WARNING = (
     "The Telegram bot is running, but its running state could not be saved, so it "
     "will not resume after a restart. Trying to save it again in "
+    f"{round(ACTIVE_FLAG_RECHECK_SECONDS)} s."
+)
+
+#: The warning for a stopped bot whose stopped state was not saved.
+STOPPED_FLAG_UNSAVED_WARNING = (
+    "The Telegram bot is stopped, but its stopped state could not be saved, so it "
+    "would start again after a restart. Trying to save it again in "
     f"{round(ACTIVE_FLAG_RECHECK_SECONDS)} s."
 )
 
@@ -774,8 +782,10 @@ class TelegramBotService:
         thread that serves every later request too. A running bot is left
         running.
 
-        A token Telegram rejects is refused. When Telegram cannot be reached
-        the token is stored anyway, and the bot retries on start.
+        Only a token Telegram refuses (401 or 404) is refused. Any other
+        failure, from no answer to a server error or a 429, stores the token
+        anyway, so the start that follows tries Telegram itself and keeps
+        trying until it gets through.
 
         Args:
             token: The bot token from BotFather.
@@ -812,17 +822,15 @@ class TelegramBotService:
             logger.info(f"Bot validated: @{bot_username}")
             return True, f"Bot initialized successfully: @{bot_username}"
 
-        logger.warning(
-            f"Telegram refused the bot token check (HTTP {response.status_code}: "
-            f"{data.get('description', '') if isinstance(data, dict) else ''})"
-        )
         if response.status_code in (401, 404):
+            logger.warning(f"Telegram refused the bot token (HTTP {response.status_code}).")
             return False, TOKEN_REJECTED_MESSAGE
-        return (
-            False,
-            "Telegram did not confirm the bot token. Try again in a few minutes, and "
-            "if it keeps failing, copy the token again from BotFather.",
+        logger.warning(
+            f"Telegram did not confirm the bot token (HTTP {response.status_code}); "
+            "the bot checks it again when it connects."
         )
+        self.bot_token = token
+        return True, "Token stored (will validate on start)"
 
     def _run_bot_in_thread(self, gen: int | None = None, stop=None):
         """Run one bot generation on this real thread, with its own event loop.
@@ -879,8 +887,10 @@ class TelegramBotService:
         if isinstance(error, telegram.error.NetworkError):
             logger.warning(f"Telegram NetworkError: {error}. Will retry automatically.")
         elif isinstance(error, telegram.error.Conflict):
-            logger.error("Another instance of the bot is running! Please stop other instances.")
-            self.is_running = False
+            logger.error(
+                "Telegram reports another copy of this bot running with the same token, so "
+                "this one can miss messages. Stop the other copy."
+            )
         elif isinstance(error, telegram.error.TimedOut):
             logger.warning("Request to Telegram timed out. Will retry automatically.")
         elif isinstance(error, telegram.error.BadRequest):
@@ -1125,8 +1135,9 @@ class TelegramBotService:
         for as long as this generation is not stopped, since the bot runs
         because the trader started it: after a wait that doubles from 10
         seconds to five minutes, or the wait flood control names. Start Bot
-        ends a wait at once. Only a token Telegram refuses, an unexpected error
-        or Stop Bot ends the attempts.
+        ends a network wait at once, never a flood-control one. A token
+        Telegram refuses (401 or 404), any other error (403 Forbidden among
+        them) or Stop Bot ends the attempts.
         """
         import telegram.error
 
@@ -1172,12 +1183,16 @@ class TelegramBotService:
                 return
 
             await self._close_application(application)
+            if stop.is_set():
+                break
             logger.warning(
                 retry_warning(
                     resumed=resumed, flood_control=flood_control, attempt=failed, seconds=seconds
                 )
             )
-            wait = RetryWait(attempt=failed, retry_at=time.monotonic() + seconds)
+            wait = RetryWait(
+                attempt=failed, retry_at=time.monotonic() + seconds, flood_control=flood_control
+            )
             if await self._wait_to_retry(gen, stop, wake, wait):
                 break
 
@@ -1190,7 +1205,7 @@ class TelegramBotService:
         """
         if not self._bot_thread_alive():
             return None
-        if self.is_running:
+        if self.is_running and not self._gen_stop.is_set():
             return False, "Bot is already running"
         return False, BOT_BUSY_MESSAGE
 
@@ -1241,21 +1256,25 @@ class TelegramBotService:
                     self.bot_thread = None
             raise
 
-    def _try_waiting_retry_now(self) -> tuple[Thread, int] | None:
-        """End the wait before the next attempt to reach Telegram, if there is one.
+    def _start_waiting_bot(self) -> tuple[bool, str] | None:
+        """Answer a start pressed while the bot waits between two attempts, else None.
 
-        Returns:
-            ``(thread, failed attempts so far)`` when a waiting bot was told to
-            try now, else None.
+        A network wait ends at once and the answer is that attempt's outcome.
+        A flood-control wait is Telegram's to set, so it goes on and the answer
+        says how long is left. A bot being stopped is busy.
         """
         with self._lifecycle_lock:
             wait = self._retry_wait
             thread = self.bot_thread
             if wait is None or thread is None or not self._bot_thread_alive():
                 return None
+            if self._gen_stop.is_set():
+                return False, BOT_BUSY_MESSAGE
+            if wait.flood_control:
+                return False, flood_control_answer(wait.retry_at - time.monotonic())
             self._gen_wake.set()
         logger.info("Start Bot pressed while the Telegram bot waits to reconnect; trying now.")
-        return thread, wait.attempt
+        return self._await_polling(thread, wait.attempt)
 
     def _start_outcome(self, thread: Thread, failed_before: int) -> tuple[bool, str] | None:
         """What a start answers once its attempt has an outcome, else None."""
@@ -1263,6 +1282,8 @@ class TelegramBotService:
             return True, "Bot started successfully"
         wait = self._retry_wait
         if wait is not None and wait.attempt > failed_before:
+            if wait.flood_control:
+                return False, flood_control_answer(wait.retry_at - time.monotonic())
             return False, BOT_RECONNECTING_MESSAGE
         if thread.is_alive():
             return None
@@ -1292,15 +1313,15 @@ class TelegramBotService:
         answering, /closeall included. The check and the new thread's
         registration happen in one hold of the lifecycle lock; the
         configuration read happens before it. A bot waiting to try Telegram
-        again is told to try now instead.
+        again after a network error is told to try now instead.
 
         Returns:
             ``(success, message)``.
         """
         try:
-            woken = self._try_waiting_retry_now()
-            if woken is not None:
-                return self._await_polling(*woken)
+            answer = self._start_waiting_bot()
+            if answer is not None:
+                return answer
 
             with self._lifecycle_lock:
                 busy = self._busy_answer()
@@ -1330,7 +1351,13 @@ class TelegramBotService:
         while Telegram cannot be reached, until Stop Bot.
         """
         config = get_bot_config()
-        if not config or not config.get("is_active") or not config.get("bot_token"):
+        if not config:
+            logger.warning(
+                "The Telegram bot's settings could not be read at startup, so it was not "
+                "resumed. If it should run, press Start Bot on /telegram."
+            )
+            return
+        if not config.get("is_active") or not config.get("bot_token"):
             return
         with self._lifecycle_lock:
             if self._bot_thread_alive():
@@ -1344,11 +1371,13 @@ class TelegramBotService:
         with self._lifecycle_lock:
             running = self.is_running
             alive = self._bot_thread_alive()
+            stopping = self._gen_stop.is_set()
             wait = self._retry_wait
             rejected = self._token_rejected
         return describe_connection(
             running=running,
             thread_alive=alive,
+            stopping=stopping,
             wait=wait,
             token_rejected=rejected,
             now=time.monotonic(),
@@ -1405,8 +1434,9 @@ class TelegramBotService:
                         self.application = None
                         self.bot_loop = None  # Clear the loop reference
 
-            # Update database
-            update_bot_config({"is_active": False})
+            if not update_bot_config({"is_active": False}):
+                logger.warning(STOPPED_FLAG_UNSAVED_WARNING)
+                self._save_stopped_flag_later(gen)
 
             logger.info("Telegram bot stopped")
             return True, "Bot stopped successfully"
@@ -1414,6 +1444,35 @@ class TelegramBotService:
         except Exception as e:
             logger.exception(f"Failed to stop bot: {e}")
             return False, "The bot could not be stopped. Check the server logs for the cause."
+
+    def _save_stopped_flag_later(self, gen: int) -> None:
+        """Try the stopped state's save again from a short-lived real thread."""
+        real_threading.Thread(
+            target=self._confirm_stopped_flag,
+            args=(gen,),
+            daemon=True,
+            name="TelegramStoppedFlagSave",
+        ).start()
+
+    def _confirm_stopped_flag(self, gen: int) -> None:
+        """Save the stopped state once more, unless the bot was started since."""
+        real_threading.sleep(ACTIVE_FLAG_RECHECK_SECONDS)
+        with self._lifecycle_lock:
+            started_again = self._gen != gen
+        if started_again:
+            logger.debug("The Telegram bot was started again, so its stopped state is not saved.")
+            return
+        if update_bot_config({"is_active": False}):
+            logger.info(
+                "The Telegram bot's stopped state is saved now, so it stays stopped after a "
+                "restart."
+            )
+        else:
+            logger.warning(
+                "The Telegram bot is stopped, but its stopped state still could not be saved, "
+                "so it will start again after a restart. Press Start Bot and then Stop Bot "
+                "on /telegram to save it again."
+            )
 
     # Alias for compatibility
     stop_bot_sync = stop_bot
