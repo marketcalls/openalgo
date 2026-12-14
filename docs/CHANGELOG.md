@@ -97,6 +97,10 @@ fix, live in [docs/releases](releases/).
   a skill you had switched off and made it again started it off only under the
   same name. A skill it makes under a near form of that name (trade-plans for
   trade-plan) or with the same description now starts off too.
+- **Replacing an uploaded skill takes only its own pack.** An upload you named
+  with the -uploaded ending, such as notes-uploaded, could be replaced by a pack
+  named notes. Only an upload OpenAlgo renamed because its name ships with
+  OpenAlgo takes a pack under the name it had.
 
 ### Agent: see what the bot is doing, and when
 
