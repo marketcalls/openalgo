@@ -32,6 +32,8 @@ const RETRYING = status({ state: 'retrying', attempt: 2, retry_in_seconds: 42 })
 const RUNNING = status({ state: 'running', attempt: 0, retry_in_seconds: null }, true)
 const STOPPED = status({ state: 'stopped', attempt: 0, retry_in_seconds: null })
 const REJECTED = status({ state: 'token_rejected', attempt: 0, retry_in_seconds: null })
+const TOLD_TO_WAIT = status({ state: 'flood_control', attempt: 1, retry_in_seconds: 37 })
+const STOPPING = status({ state: 'stopping', attempt: 0, retry_in_seconds: null })
 
 function serveIndex(botStatus: TelegramBotStatus) {
   client.get.mockImplementation(async () => ({
@@ -133,6 +135,39 @@ describe('Telegram page while the bot reconnects', () => {
     expect(screen.queryByRole('button', { name: 'Stop Bot' })).not.toBeInTheDocument()
     await afterSeconds(20)
     expect(telegram.getBotStatus).not.toHaveBeenCalled()
+    page.unmount()
+  })
+
+  it('shows the wait Telegram asked for without offering to cut it short', async () => {
+    serveIndex(TOLD_TO_WAIT)
+    telegram.getBotStatus.mockResolvedValue(RUNNING)
+    const page = await open()
+
+    expect(
+      screen.getByText('Telegram asked the bot to wait. Next attempt in 37 s.')
+    ).toBeInTheDocument()
+    expect(screen.getByText('Reconnecting')).toBeInTheDocument()
+    await afterSeconds(2)
+    expect(telegram.getBotStatus).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Bot is running')).toBeInTheDocument()
+    page.unmount()
+  })
+
+  it('shows a bot being stopped until it has stopped', async () => {
+    serveIndex(STOPPING)
+    telegram.getBotStatus.mockResolvedValueOnce(STOPPING).mockResolvedValue(STOPPED)
+    const page = await open()
+
+    expect(screen.getByText('Stopping the bot...')).toBeInTheDocument()
+    expect(screen.getByText('Stopping')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop Bot' })).not.toBeInTheDocument()
+
+    await afterSeconds(4)
+    expect(telegram.getBotStatus).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Bot is stopped')).toBeInTheDocument()
+    expect(screen.getByText('Offline')).toBeInTheDocument()
+    await afterSeconds(20)
+    expect(telegram.getBotStatus).toHaveBeenCalledTimes(2)
     page.unmount()
   })
 

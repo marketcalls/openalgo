@@ -40,19 +40,28 @@ import { Textarea } from '@/components/ui/textarea'
 import type { CommandStats, TelegramBotStatus, TelegramUser } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
 
-/** How often the page reads the bot status while the bot is still reaching Telegram. */
+/** How often the page reads the bot status while the bot is reaching Telegram or stopping. */
 const STATUS_REFRESH_MS = 2000
 
 function isSettling(status: TelegramBotStatus): boolean {
   const state = status.connection?.state
-  return state === 'connecting' || state === 'retrying'
+  return (
+    state === 'connecting' ||
+    state === 'retrying' ||
+    state === 'flood_control' ||
+    state === 'stopping'
+  )
 }
 
 function connectionLine(status: TelegramBotStatus): string {
   const connection = status.connection
+  if (connection?.state === 'stopping') return 'Stopping the bot...'
   if (status.is_running) return 'Bot is running'
   if (connection?.state === 'retrying') {
     return `Reconnecting to Telegram. Next attempt in ${connection.retry_in_seconds ?? 0} s; Start Bot tries now.`
+  }
+  if (connection?.state === 'flood_control') {
+    return `Telegram asked the bot to wait. Next attempt in ${connection.retry_in_seconds ?? 0} s.`
   }
   if (connection?.state === 'connecting') return 'Connecting to Telegram...'
   if (connection?.state === 'token_rejected') {
@@ -92,6 +101,7 @@ export default function TelegramIndex() {
   }, [])
 
   const settling = data !== null && isSettling(data.bot_status)
+  const stopping = data?.bot_status.connection?.state === 'stopping'
 
   useEffect(() => {
     if (!settling) return
@@ -266,7 +276,7 @@ export default function TelegramIndex() {
               {isStarting ? 'Starting...' : 'Start Bot'}
             </Button>
           )}
-          {(bot_status.is_running || settling) && (
+          {(bot_status.is_running || settling) && !stopping && (
             <Button variant="destructive" onClick={handleStopBot} disabled={isStopping}>
               <PowerOff className="h-4 w-4 mr-2" />
               {isStopping ? 'Stopping...' : 'Stop Bot'}
@@ -302,7 +312,7 @@ export default function TelegramIndex() {
             </div>
             {settling ? (
               <Badge variant="outline" className="border-amber-500 text-amber-600">
-                Reconnecting
+                {stopping ? 'Stopping' : 'Reconnecting'}
               </Badge>
             ) : (
               <Badge

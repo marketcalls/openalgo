@@ -60,6 +60,7 @@ Charts are generated on the server. See [Telegram chart rendering](../../telegra
 |---|---|
 | Bot does not answer | Saved token, bot running state, outbound network access, application logs |
 | Telegram page shows Reconnecting | The server cannot reach Telegram yet; the bot keeps trying on its own (up to five minutes between attempts) and Start Bot tries at once. Check outbound network access |
+| Telegram page says Telegram asked the bot to wait | Telegram's flood control. The bot tries again when the wait ends; Start Bot cannot shorten it and says how long is left |
 | Account commands refuse | `/status`, valid OpenAlgo key/host, broker session; relink after replacing the key |
 | No notifications | `/start` registration, linked account, active user and notification preferences |
 | Rate-limit message | Wait for the configured window; avoid repeatedly sending the same command |
