@@ -22,6 +22,7 @@ from agent_engines_harness import (
     PROVIDER_KEYS,
     agent_app,
     bound_marker_walk,
+    calls,
     confine,
     isolate,
     sample_env_names,
@@ -397,3 +398,38 @@ def test_an_engine_run_that_trades_alone_is_not_given_an_uploaded_skill(
     assert alone, "the engine recorded nothing"
     assert UPLOADED_CANARY not in alone
     assert UPLOADED_CANARY in both[len(alone) :]
+
+
+def test_a_routine_that_trades_alone_runs_with_the_shell_off_at_full_access(
+    engines: Path, orders: SimpleNamespace, chat: int, tmp_path: Path
+) -> None:
+    from services.agent.commands import settings as command_settings
+
+    work = tmp_path / "work"
+    work.mkdir()
+    command_settings.update(None, USER, {"on": True, "level": "full", "folder": str(work)})
+    set_knobs(engines, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+
+    run_alone(chat)
+
+    (turn,) = [call["argv"] for call in calls(engines, "claude") if "-p" in call["argv"]]
+    assert "Bash" not in turn[turn.index("--tools") + 1]
+    assert turn[turn.index("--permission-mode") + 1] == "default"
+    assert "--add-dir" not in turn and "--permission-prompt-tool" not in turn
+
+
+def test_an_engine_run_that_trades_alone_is_offered_no_skill_and_no_code_runner(
+    any_engine: SimpleNamespace,
+) -> None:
+    from services.agent import bots
+
+    bots.set_skills(None, USER, ["backtesting"])
+
+    _run_routine(_engine_chat(any_engine.model_id), ALONE)
+    alone = _taught(any_engine.home, any_engine.fake)
+    _run_routine(_engine_chat(any_engine.model_id), {"trading_enabled": True})
+    both = _taught(any_engine.home, any_engine.fake)
+
+    assert alone, "the engine recorded nothing"
+    assert "run_backtest" not in alone and "backtesting" not in alone
+    assert "run_backtest" in both[len(alone) :]

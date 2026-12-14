@@ -82,10 +82,11 @@ describe('SettingOffCard', () => {
 })
 
 describe('viewForSettings', () => {
-  it('opens the details tab, or the tools and connectors pages over it', () => {
+  it('opens the details tab, or the tools, connectors and commands pages over it', () => {
     expect(viewForSettings('details')).toEqual({ tab: 'details', pages: [] })
     expect(viewForSettings('tools')).toEqual({ tab: 'details', pages: ['tools'] })
     expect(viewForSettings('connectors')).toEqual({ tab: 'details', pages: ['connectors'] })
+    expect(viewForSettings('commands')).toEqual({ tab: 'details', pages: ['commands'] })
     expect(viewForSettings('history')).toBeNull()
     expect(viewForSettings(null)).toBeNull()
   })

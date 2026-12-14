@@ -57,7 +57,7 @@
  *   answer is assembled rather than read off the model row.
  */
 
-import { Camera, Globe, Loader2, Paperclip, Plus, Send } from 'lucide-react'
+import { Camera, Globe, Loader2, Mic, Paperclip, Plus, Send } from 'lucide-react'
 import type { ChangeEvent, ClipboardEvent, DragEvent, ReactNode } from 'react'
 import {
   type KeyboardEvent,
@@ -100,6 +100,7 @@ import {
 } from '@/lib/agent/followUp'
 import { BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { asTyped, insertIntoBox, pastedText } from '@/lib/agent/pastedText'
+import { NO_DICTATION, useDictation } from '@/lib/agent/useDictation'
 import { useVisionCapable } from '@/lib/agent/useVisionCapable'
 import { cn } from '@/lib/utils'
 import { AttachmentChip } from './AttachmentChip'
@@ -108,6 +109,8 @@ import { StopTurnButton } from './StopTurnButton'
 
 /** The textarea stops growing here and scrolls inside itself. */
 const MAX_HEIGHT_PX = 200
+/** Keys that type nothing on their own, so dictation keeps listening through them. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'])
 
 /** Everything a turn carries besides its text. */
 export interface ComposerTurn {
@@ -154,6 +157,10 @@ export interface ComposerProps {
    * them, and a control three regions away does not read as part of it.
    */
   controls?: ReactNode
+  /** The context ring, beside the send control on every surface. */
+  contextControl?: ReactNode
+  /** A key this chat's box takes before typing, such as Ctrl+Shift+K; true when taken. */
+  onShortcut?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
   /**
    * Whether a turn sent from here can reach an order tool.
    *
@@ -190,6 +197,8 @@ export function Composer({
   onCommand,
   running,
   controls,
+  contextControl,
+  onShortcut,
   canOrder = true,
   disabled = false,
   modelId = null,
@@ -247,6 +256,9 @@ export function Composer({
       setHasText(filled)
     }
   }, [resize])
+
+  const dictation = useDictation({ box: textareaRef, onWrite: handleInput })
+  const haltDictation = dictation.halt
 
   /**
    * Take files from a pick, a drop or a paste.
@@ -315,6 +327,7 @@ export function Composer({
       if (!element || disabled || (running && !onFollowUp)) return
       const text = element.value.trim()
       if (!text) return
+      haltDictation()
       const command = attachmentsRef.current.length === 0 ? composerCommand(text) : null
       if (onCommand && command) {
         const refusal = onCommand(command)
@@ -337,7 +350,17 @@ export function Composer({
       if (running && choice) onFollowUp?.(text, { attachments: carried, webSearch }, choice)
       else onSend(text, { attachments: carried, webSearch })
     },
-    [disabled, followUpFor, onCommand, onFollowUp, onSend, resize, running, webSearch]
+    [
+      disabled,
+      followUpFor,
+      haltDictation,
+      onCommand,
+      onFollowUp,
+      onSend,
+      resize,
+      running,
+      webSearch,
+    ]
   )
 
   useEffect(
@@ -361,13 +384,18 @@ export function Composer({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (!MODIFIER_KEYS.has(event.key)) haltDictation()
+      if (onShortcut?.(event)) {
+        event.preventDefault()
+        return
+      }
       if (event.key !== 'Enter' || event.shiftKey) return
       // An open IME composition owns this Enter: it commits the candidate.
       if (event.nativeEvent.isComposing) return
       event.preventDefault()
       submit(followUpFor(isAlternateSend(event)))
     },
-    [followUpFor, submit]
+    [followUpFor, haltDictation, onShortcut, submit]
   )
 
   /**
@@ -564,6 +592,13 @@ export function Composer({
             </DropdownMenu>
             {controls}
           </div>
+          {contextControl}
+          <DictateButton
+            supported={dictation.supported}
+            listening={dictation.listening}
+            disabled={disabled}
+            onToggle={dictation.toggle}
+          />
           <ComposerSend
             running={running}
             followingUp={Boolean(onFollowUp)}
@@ -597,6 +632,11 @@ export function Composer({
       )}
       {commandRefusal && (
         <output className="block px-1 text-[11px] text-muted-foreground">{commandRefusal}</output>
+      )}
+      {dictation.error && (
+        <p className="px-1 text-[11px] text-destructive" role="alert">
+          {dictation.error}
+        </p>
       )}
 
       <p className="px-1 text-[11px] text-muted-foreground">
@@ -633,6 +673,36 @@ function composerPlaceholder(
   enterDoes: FollowUp | null
 ): string {
   return enterDoes ? followUpPlaceholder(botName ?? '', enterDoes) : idle
+}
+
+/** Dictation into the box; it fills the box and never sends. */
+function DictateButton({
+  supported,
+  listening,
+  disabled,
+  onToggle,
+}: {
+  supported: boolean
+  listening: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  const label = listening ? 'Stop dictating' : 'Dictate into the message'
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      onClick={onToggle}
+      disabled={disabled || !supported}
+      aria-label={label}
+      aria-pressed={listening}
+      title={supported ? label : NO_DICTATION}
+      className={cn(listening && 'text-destructive')}
+    >
+      <Mic className={cn('h-4 w-4', listening && 'animate-pulse')} aria-hidden />
+    </Button>
+  )
 }
 
 interface ComposerSendProps {

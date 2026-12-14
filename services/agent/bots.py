@@ -27,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_db
 from services.agent import prompts
 from services.agent import tools as agent_tools
+from services.agent.skills import registry as skill_registry
 from services.agent.switches import SETTING_TOOLKIT, Switch
 from services.agent.tools import ToolContext
 from utils.logging import get_logger
@@ -48,10 +49,13 @@ ORDERS_TOOLKIT = "orders"
 ACCOUNT_TOOLKIT = "account"
 SKILLS_TOOLKIT = "skills"
 SKILL_CARD_TOOLKIT = "skill_card"
+#: Follows the bot's command switch (``services.agent.commands``), not its
+#: toolkit list.
+COMMANDS_TOOLKIT = "commands"
 #: Draws only what the turn's own reads returned, so it adds nothing a bot may reach.
 SHOW_DATA_TOOLKIT = "show_data"
 #: Offered to every bot, never listed among the tools a bot is set up with.
-ALWAYS_OFFERED = frozenset({ORDERS_TOOLKIT, SETTING_TOOLKIT, SHOW_DATA_TOOLKIT})
+ALWAYS_OFFERED = frozenset({ORDERS_TOOLKIT, SETTING_TOOLKIT, COMMANDS_TOOLKIT, SHOW_DATA_TOOLKIT})
 
 
 @dataclass(frozen=True)
@@ -250,11 +254,12 @@ def scoped(context: ToolContext, bot: Bot, *, trades_alone: bool = False) -> Too
     context (:func:`switches_off`).
 
     SECURITY: a run that places orders without asking (``trades_alone``) is
-    offered no uploaded skill.
+    offered no skill and no toolkit a skill brings, such as the backtest code
+    runner, which runs without asking the trader first.
     """
     from services.agent.skills import catalog
 
-    skills = catalog.for_run(bot.skills, context.surface, uploaded=not trades_alone)
+    skills = catalog.NO_SKILLS if trades_alone else catalog.for_run(bot.skills, context.surface)
     brought = (
         skills.toolkits
         | ({SKILLS_TOOLKIT} if skills.on else frozenset())
@@ -323,8 +328,10 @@ def section(bot: Bot) -> prompts.PromptSection:
 
 
 #: Toolkits a bot's Tools page does not list: those offered to every bot, and the
-#: skill tools, which come with a skill turned on.
-NOT_CHOSEN = ALWAYS_OFFERED | {SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT}
+#: skill tools, a skill's own toolkits among them, which come with a skill turned on.
+NOT_CHOSEN = (
+    ALWAYS_OFFERED | {SKILLS_TOOLKIT, SKILL_CARD_TOOLKIT} | skill_registry.brought_toolkits()
+)
 
 
 def toolkit_choices() -> dict[str, str]:

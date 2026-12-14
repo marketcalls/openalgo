@@ -756,6 +756,31 @@ class TestTurns:
         assert f'<attachment name="{UPLOADED}"' in taught(asking)
         assert UPLOADED_CANARY in taught(asking)
 
+    def test_a_run_that_trades_alone_is_offered_no_skill_and_no_code_runner(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import bots
+
+        bots.set_skills(None, USER, ["backtesting"])
+        asked: list[ToolContext] = []
+
+        def build_agent(context: ToolContext, **_kwargs: Any) -> object:
+            asked.append(context)
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+        answered = [data({"type": "token", "delta": "Checked."}), DONE]
+
+        turns.scripts.append(list(answered))
+        run(turns, ALONE)
+        turns.scripts.append(list(answered))
+        run(turns, {"trading_enabled": True})
+
+        alone, asking = asked
+        assert alone.skills == frozenset() and alone.skill_toolkits == frozenset()
+        assert alone.skills_off == ()
+        assert "backtesting" in asking.skills and "backtest" in asking.skill_toolkits
+
     def test_a_trading_routine_s_run_approves_its_order_and_answers(self, turns: Any) -> None:
         turns.scripts.extend([paused(requirement("call-a")), PLACED])
 

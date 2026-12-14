@@ -140,10 +140,10 @@ def memory_hits(
     state: agent_db.MemoryState, patterns: Sequence[re.Pattern[str]], *, today: date
 ) -> list[Hit]:
     """Entries the prompt does not show: the archive's, and struck or expired notes."""
-    shown = set(memory.visible(state.notes, today).splitlines())
+    shown = set(memory.note_lines(memory.visible(state.notes, today)))
     lines = [
-        *(line for line in state.notes.splitlines() if line.strip() and line not in shown),
-        *(line for line in state.archive.splitlines() if line.strip()),
+        *(line for line in memory.note_lines(state.notes) if line.strip() and line not in shown),
+        *(line for line in memory.note_lines(state.archive) if line.strip()),
     ]
     needed = _needed(len(patterns))
     hits: list[Hit] = []

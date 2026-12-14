@@ -273,7 +273,7 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
         intervals_service,
         quotes_service,
     )
-    from services.agent.tools import market
+    from services.agent.tools import chart, indicators, market
     from services.agent.tools.price_reference import forget_previous_closes
 
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
@@ -318,7 +318,8 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
             200,
         ),
     )
-    monkeypatch.setattr(history_service, "get_history", _history)
+    for reader in (history_service, chart, indicators):
+        monkeypatch.setattr(reader, "get_history", _history)
     monkeypatch.setattr(
         intervals_service,
         "get_intervals",

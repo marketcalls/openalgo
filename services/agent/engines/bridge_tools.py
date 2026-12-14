@@ -80,6 +80,8 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "memory_search",
         "skill_manage",
         "profile_update",
+        "run_backtest",
+        "indicator_help",
     }
 )
 OPENING_TOOLS: frozenset[str] = frozenset(

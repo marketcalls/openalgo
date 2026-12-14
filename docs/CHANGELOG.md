@@ -6,7 +6,118 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.4.3] - not yet released
+
+### Agent: describe a strategy and the agent backtests it on your data
+
+- **Backtest in plain words.** Ask "backtest a supertrend long only strategy
+  on SBIN for 5 years, daily, 10 lakh capital, 95 percent". The agent writes
+  the strategy, runs it on your own bars (Historify first, then the broker),
+  fixes its own mistakes up to 3 times, and explains the result from the
+  run's own numbers. Defaults it chose are named, and it asks only when the
+  test cannot run without an answer.
+- **A result card.** The strategy, symbol, interval, period, capital and
+  position size; net profit, return, CAGR, max drawdown in percent and
+  rupees, trades, win rate, profit factor, Sharpe, exposure and charges; the
+  equity curve against NIFTY, the drawdown, each year's return in green or
+  red, the best and worst trades, and buttons for the tearsheet, the trades
+  CSV and the code that ran. In the /trading Assistant panel, a backtest of
+  the chart's own symbol and interval can put its trades on the chart. On
+  Telegram and WhatsApp you get the main figures and the tearsheet's link.
+- **Every model.** API models, Claude Code and Codex all backtest the same
+  way, through the new Backtesting skill. Turn it on in a bot's Skills page;
+  for the /trading panel, turn it on for the built-in bot.
+- **Safe to run without asking.** The strategy is checked against a strict
+  allowlist before it runs: every part of the code is checked, and any kind of
+  Python statement or expression not on the list is refused, type annotations
+  among them. It then runs in a separate process with no API key and no
+  secrets, under a time limit and memory and output caps. It cannot place an
+  order, reach the network or read your files. Your last 200 runs are kept,
+  up to 500 MB, and only you can open their tearsheets and trades.
+- **Backtesting comes only with its switch.** The Tools page never lists the
+  backtest tools, and a bot gets them only when its Backtesting skill is on.
+- **Code routines say why a busy script stopped.** On Linux and macOS, a
+  routine's Python that keeps the processor busy past its time limit is
+  reported as past its time limit, not as a bare exit code.
+- **Code routines hold to their memory cap on Windows at once.** A routine's
+  Python that asks for more memory than its cap in one go now gets a
+  `MemoryError` straight away, instead of using it until the next check.
+
 ## [Unreleased]
+
+### Agent: bots run commands, when you turn it on
+
+- **Off for every bot until you turn it on.** A bot's Commands page has the
+  switch, with a warning of what a command can reach on this computer, and it
+  sits in the bot's details with its other switches. The built-in bot, which
+  also answers the /trading Assistant panel, has the same switch, off too. Ask
+  a bot with it off to run something and it says the switch is off, with a
+  button to its Commands page.
+- **Four levels.** Ask for approval; Always allow this command (saved exact
+  commands, per bot, model kind and folder, with no prefixes or wildcards);
+  Approve for me (the engine's own reviewer on Claude Code 2.1.345 and Codex
+  0.174.0 or later, which asks you when it cannot decide; an older engine and
+  an API model ask you); Full access, a second choice with its own warning.
+  Turning commands on always starts at Ask for approval. A chat can use
+  another level than its bot. Voice never runs commands, on any model.
+- **Every model kind.** Claude Code gets its Bash tool, with the level as its
+  permission mode and its questions sent to you as cards. Below Full access it
+  asks about every command whatever allow rules your own Claude Code settings
+  hold, and it never reads a project or local settings file, so a file a
+  command writes cannot give it allow rules or hooks; if you turned its
+  sandbox on, the sandbox stays on but no longer approves commands by itself.
+  Codex gets its shell with a matching sandbox and approval policy, and starts
+  in the bot's work folder; at Ask for approval it runs the commands it
+  counts as read-only without asking, which the level says. A Codex turn does
+  not start while Codex would load project settings for the work folder or
+  the chat's folder, or while a file in Codex's own rules folder
+  (`~/.codex/rules`, where its "don't ask again" answers go) holds anything
+  but plain rules that ask or refuse; it names the file to fix. An API model gets a
+  `run_command` tool that runs in PowerShell on Windows and bash or sh
+  elsewhere, streams its output into the step, stops after a time limit, and
+  caps its output at 1 MB and its memory at 2 GB (on macOS, which holds no
+  memory limit for a process, by a check every half second only), and kills
+  the whole process tree on Stop.
+- **Secrets stay hidden.** A command's live output, its result, its step,
+  its record and the card hide OpenAlgo's own keys from `.env` (the pepper,
+  the app key, the broker's key and secret) wherever they appear, also in
+  hex, base64 or cut across lines, any value named as a key, secret, token,
+  TOTP or password, an Authorization or Cookie header, the brokers' session
+  tokens (`susertoken`, `jKey`, `enctoken`, feed and access tokens) and the
+  common key shapes, on every model kind, while instrument tokens, symbols
+  and order ids stay as they are. A `.env` value shorter than 12 characters,
+  or of one kind of character, is hidden only where it is named, and the log
+  says which. A long output is cut to its start and end only after its
+  secrets are hidden. A command holding one cannot be saved. Grok and other ACP engines do not run commands.
+- **A work folder per bot**, in your user's data folder, outside OpenAlgo's
+  own folder, and changeable to any folder that is not inside OpenAlgo's
+  and does not hold the temp folder backtests and routines run in,
+  however its path is written (links, junctions, short names, a trailing dot,
+  `\\?\` and network paths are all seen through or refused). Its `.home`
+  keeps the bot's home between commands; temporary files last one run. A
+  command's environment carries none of OpenAlgo's own settings (API keys,
+  the pepper, broker keys, database URLs).
+- **Linux with bubblewrap hides OpenAlgo** from an API model's commands, after
+  a self-check at start. A broken box refuses commands and says how to fix it.
+  `install.sh` offers to install bubblewrap on Ubuntu and Debian. Windows,
+  macOS, Docker and Linux without bubblewrap say plainly that a command can
+  read OpenAlgo's keys and call its API on 127.0.0.1, so it could place an
+  order without the order card (see SECURITY.md).
+- **Orders still ask.** OpenAlgo's order tools raise the order card at every
+  level, and a routine that may trade alone never runs commands.
+- **Approvals everywhere.** A command card shows the command with numbered
+  lines, its length, and any invisible or reordering character as a marked
+  code (a command holding one of the reordering kind is refused), its folder
+  and the bot, and says that Always allow trusts files the bot can change,
+  with Approve once, Always allow this command and Deny, in the chat,
+  the /trading panel, the Inbox (where a routine's run waits on it until it
+  expires), Telegram (three buttons) and WhatsApp (reply approve, always or
+  deny). Each card is answered once.
+- **A record of every command**: the bot, chat, command, folder, level, who
+  approved it, the exit code and how long it took, in the bot's details.
+- **Migration.** `upgrade/migrate_agent_commands.py` adds the bot, built-in
+  bot and chat columns and the saved-command and record tables; it runs from
+  `migrate_all.py` and is safe to run twice.
 
 ### Agent: see what the bot is doing, and when
 
@@ -34,6 +145,30 @@ fix, live in [docs/releases](releases/).
 - **Your messages in the bot's colour.** Your messages wear a shade of the
   colour of the bot you talk to, with text kept easy to read. Agent settings,
   Behaviour, "Your messages in the bot's colour" turns it off.
+
+### Agent: the composer's context ring, Start fresh and dictation
+
+- **A context ring in the composer.** Always beside Send, in the Agent chat
+  and the /trading Assistant panel: it fills as the model's context fills, and
+  its popover gives the share used and the tokens of the model's real window,
+  on API models, Claude Code and Codex alike. Where a model's window is not
+  known it gives the tokens and says so. After you pick another model it reads
+  against that model's window. Compact context is there too, and `/context`
+  opens it; when the chat cannot compact or start fresh, the ring opens and
+  says why.
+- **Start fresh.** Ctrl+Shift+K in the message box, or Start fresh in the ring,
+  gives the chat new sessions under a "Fresh start" line: the bot no longer
+  reads what is above it, routine reports included, even after you stop an
+  answer or it fails, and nothing is deleted. Memory and learned skills
+  stay. It waits while an order of the chat waits for your approval in the
+  Inbox, and while a message is on its way into the chat from another tab, a
+  chat app or a check-back, or while Claude Code or Codex compacts the chat; an
+  approval answered later never brings the old session back. Undo on the line
+  puts the chat back as it was, until you send the next message, and it too
+  waits for a message on its way.
+- **Dictation.** The microphone in the composer fills the box with what you
+  say, in browsers that take dictation; it never sends on its own, and it works
+  while the bot answers. Typing or sending stops it at once.
 
 ### WhatsApp: a logout by WhatsApp is announced on your other channels
 
@@ -159,6 +294,69 @@ fix, live in [docs/releases](releases/).
   off, or saved since, is left alone, and a group you untick afterwards stays
   unticked: each channel offered the group is recorded in the new
   `alert_channel_offers` table.
+
+### Agent: move your agent: export and import everything
+
+- **One file holds your whole agent.** Agent settings has a new section, Move
+  your agent. Export saves every bot, the built-in bot too, with its look,
+  job, instructions and tools, its memory and archive, its learned skills with
+  their history, its journal, routines and price watches, plus your uploaded
+  skills, your custom connectors without their keys, and the agent settings
+  that hold no secret. The section counts what the file will hold first.
+  Chats stay out unless you tick them, and the tick shows how many there are
+  and about how large they are.
+- **Never in the file:** API keys, the vault, broker sessions, chat app
+  pairings, passwords, webhook addresses, or anything that looks like a key.
+  Every text is masked for secrets on the way out and again on the way in.
+  That now covers JWTs, GitHub, AWS, Slack, Google and GitLab keys, a password
+  in an address, a value named as a key, token, secret, TOTP or password, an
+  Authorization or Cookie header, the brokers' session tokens (`susertoken`,
+  `jKey`, `enctoken`, feed and access tokens) and long random-looking runs,
+  wherever the agent hides secrets, while instrument tokens, symbols, ISINs,
+  order ids and page tokens stay as they are, and ten times the text takes
+  about ten times as long. A line
+  break inside a file's line (such as U+2028) becomes a space, so a file's
+  line never reads as a note of your bot's own. A connector's or
+  watched page's address leaves as its scheme and host only, since anything
+  after the host may be a token, and a part of the host that reads as a token
+  (or a tunnel's made-up name) is hidden too; the import tells you which ones
+  need their real address again before you test or turn them on.
+- **You read what an import brings before anything is saved.** Choose a file
+  and the review shows, for each bot, whether it becomes a new bot (always the
+  default, whatever its name) or merges into one here (only if you choose it),
+  how many facts, skills, routines, watches,
+  journal entries and chats it adds and how many are already here, any skill
+  renamed because its name is taken, the connectors to set up again and the
+  settings it could apply. Then Import adds it all at once, or nothing.
+- **Nothing imported acts on its own.** A new bot may not trade, skills arrive
+  off, routines and watches arrive paused, connectors need their keys again,
+  and the file's own switches are shown, never applied. Settings are applied
+  only when you tick them, and only those that keep the agent as safe or
+  safer. Import a file again and the review names the bots it went into last
+  time; merge it there and only what is new is added.
+- **Nothing in a file changes a bot you have unless you say so.** A bot that
+  merges into one of yours keeps its own name, look, job, instructions, tools
+  and switches; the file's job and instructions go into its memory archive.
+  The review shows them word for word, and only if you tick them for that bot
+  do they replace its own, as a change in its History you can take back. The
+  file's memories go into its archive, each shown word for word with a tick
+  box; only the ones you tick join the notes it reads in every chat. None of
+  your connectors goes to a bot from a file unless you tick "Use your
+  connector" for it. Memories from a file are marked as imported from it, and
+  the bot reads them as data from that file, never as its own notes or as
+  instructions.
+- **The built-in bot moves like any bot.** Its name, job, instructions, look,
+  tools and connectors go in the file. On import it becomes a new bot that may
+  not trade, unless you choose to merge it into your built-in bot; a bot named
+  like your built-in bot is never merged into it on its own either.
+- **Bring your memory from another assistant.** Copy the prompt from the
+  section into the assistant you are moving from, then paste its reply or
+  upload it. The reply is cleaned up if the chat window mangled it, refused if
+  it carries a key or password, and goes through the same review. A folder or
+  zip of Agent Skills (SKILL.md) imports as uploaded skills.
+- **A bot's own Export and Import use the same file.** Export in a bot's panel
+  saves that one bot, with its memory and chats when ticked; bot files from
+  earlier versions still import.
 
 ### Agent: skills, automations, alerts and chat links switch on and off per bot, and skills start off
 

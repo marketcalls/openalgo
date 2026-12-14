@@ -192,6 +192,8 @@ export interface AgentModel {
   supports_vision: boolean
   /** Whether the model reads a PDF, as LiteLLM says; absent on an engine row. */
   supports_pdf?: boolean
+  /** The model's input window from the catalogue; absent on an engine row, null when unknown. */
+  context_window?: number | null
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -993,9 +995,10 @@ export interface Usage {
 
 /**
  * Who condensed earlier turns: OpenAlgo's own summary after a turn (`auto`) or
- * on Compact now (`manual`), or an engine condensing its own session.
+ * on Compact now (`manual`), or an engine condensing its own session. `fresh`
+ * is a fresh start: no summary, and the model reads nothing above it.
  */
-export type CompactionBy = 'auto' | 'manual' | 'engine'
+export type CompactionBy = 'auto' | 'manual' | 'engine' | 'fresh'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -1028,10 +1031,11 @@ export interface ConfirmDecision {
 
 /**
  * What an engine's parked call would do: place, change or cancel an order,
- * write to a connector, or a call an API turn asks to confirm too (a routine's
- * code or its resume), shown as that turn's card shows it.
+ * write to a connector, run a command on this computer, or a call an API turn
+ * asks to confirm too (a routine's code or its resume), shown as that turn's
+ * card shows it.
  */
-export type EngineRequestKind = 'order' | 'connector' | 'confirmation'
+export type EngineRequestKind = 'order' | 'connector' | 'command' | 'confirmation'
 
 export type EngineRequestDecision = 'allow' | 'deny'
 
@@ -1816,6 +1820,25 @@ export async function compactConversation(
     modelId == null ? {} : { model_id: modelId }
   )
   return response.data.data
+}
+
+/**
+ * Start the chat on a new session for its model, in the same chat, and answer
+ * the divider. Nothing is deleted; memory and learned skills stay.
+ */
+export async function startFresh(conversationId: number): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/fresh-start`,
+    {}
+  )
+  return response.data.data
+}
+
+/** Remove the chat's fresh start `messageId` and give back what it replaced, while no message follows it. */
+export async function undoFreshStart(conversationId: number, messageId: number): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/conversations/${conversationId}/fresh-start/undo`, {
+    message_id: messageId,
+  })
 }
 
 /**
@@ -2683,60 +2706,6 @@ export async function deleteBot(id: number): Promise<AgentAck> {
 /** A bot's id, or `builtin` for the built-in bot, in a memory route. */
 export type MemoryOwner = BotRef
 
-/** A bot's file, as the server names it for download. */
-export interface BotFile {
-  fileName: string
-  text: string
-}
-
-/**
- * A bot's definition as a file: its name, look, job, instructions, tools and
- * skills, and its notes only when `withMemory`. Never its model, connectors,
- * trading or chats.
- */
-export async function exportBot(owner: MemoryOwner, withMemory: boolean): Promise<BotFile> {
-  const response = await webClient.get<string>(`${AGENT_API_BASE}/bots/${owner}/export`, {
-    params: withMemory ? { memory: '1' } : {},
-    responseType: 'text',
-  })
-  const named = /filename="([^"]+)"/.exec(String(response.headers['content-disposition'] ?? ''))
-  return { fileName: named?.[1] ?? 'bot.openalgo-bot.json', text: response.data }
-}
-
-/** What importing a bot file would store, checked by the server. */
-export interface BotFilePreview {
-  name: string
-  description: string | null
-  instructions: string | null
-  color: string | null
-  face_color: Bot['face_color']
-  shape: string | null
-  /** Null is every tool; a toolkit this install lacks is already dropped. */
-  toolkits: string[] | null
-  skills: string[]
-  memory_lines: number
-}
-
-const BOT_FILE_HEADERS = { 'Content-Type': 'application/json' }
-
-/** Check a bot file without storing anything. */
-export async function checkBotFile(file: Blob): Promise<BotFilePreview> {
-  const response = await webClient.post<{ data: BotFilePreview }>(
-    `${AGENT_API_BASE}/bots/import/check`,
-    file,
-    { headers: BOT_FILE_HEADERS }
-  )
-  return response.data.data
-}
-
-/** Add the bot in a file, with its skills and notes. It arrives with trading off. */
-export async function importBot(file: Blob): Promise<Bot> {
-  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots/import`, file, {
-    headers: BOT_FILE_HEADERS,
-  })
-  return response.data.data
-}
-
 /** A bot's memory: the notes every chat turn of that bot reads, as stored. */
 export interface BotMemory {
   notes: string
@@ -2870,6 +2839,8 @@ export interface JournalCall {
   conversation_id: number | null
   chat: string | null
   chat_deleted: boolean
+  /** Brought from another OpenAlgo with an agent file; `chat` is its title there. */
+  imported: boolean
 }
 
 export interface JournalReply {
@@ -2978,16 +2949,23 @@ export async function cancelRun(runId: string): Promise<CancelRunResult> {
 /**
  * Answer an engine's parked call. No stream opens: the turn's own stream,
  * still running, carries the outcome back as `engine_request_resolved`.
+ *
+ * `remember` allows a command and saves it, exactly as written, for its bot,
+ * model kind and folder.
  */
 export async function answerEngineRequest(
   runId: string,
   requestId: string,
   decision: EngineRequestDecision,
-  note?: string
+  note?: string,
+  remember = false
 ): Promise<EngineRequestAnswer> {
+  const body: { decision: EngineRequestDecision; note?: string; remember?: true } = { decision }
+  if (note) body.note = note
+  if (remember && decision === 'allow') body.remember = true
   const response = await webClient.post<EngineRequestAnswer>(
     `${AGENT_API_BASE}/chat/${encodeURIComponent(runId)}/requests/${encodeURIComponent(requestId)}`,
-    note ? { decision, note } : { decision }
+    body
   )
   return response.data
 }

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
   SquarePen,
+  SquareTerminal,
   Wrench,
 } from 'lucide-react'
 import { useNavigate } from 'react-router'
@@ -25,6 +26,7 @@ import {
   listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
+import { commandQueryKeys, getCommandSettings } from '@/api/agentCommands'
 import { getSkillSwitches, skillQueryKeys } from '@/api/agentSkills'
 import {
   DropdownMenu,
@@ -34,6 +36,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { automationsPath } from '@/lib/agent/automations'
+import { type CommandLevel, levelLabel } from '@/lib/agent/commands'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useRoutinesOn } from '@/lib/agent/routines'
@@ -112,6 +115,7 @@ export function DetailsTab({
         value={scopeValue(bot.connectors)}
         onClick={() => onOpen('connectors')}
       />
+      <CommandsRow owner={botRef(bot)} onOpen={() => onOpen('commands')} />
       <SwitchRow
         flat
         icon={ShieldCheck}
@@ -173,6 +177,29 @@ function AutomationsRow({ bot }: { bot: BotRef }) {
       onClick={() => navigate(automationsPath(bot))}
     />
   )
+}
+
+function CommandsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const settings = useQuery({
+    queryKey: commandQueryKeys.settings(owner),
+    queryFn: () => getCommandSettings(owner),
+    staleTime: 30_000,
+  })
+  const value = settings.data ? commandsValue(settings.data.on, settings.data.level) : undefined
+  return (
+    <NavRow
+      flat
+      icon={SquareTerminal}
+      title="Commands"
+      hint="Runs commands on this computer"
+      value={value}
+      onClick={onOpen}
+    />
+  )
+}
+
+function commandsValue(on: boolean, level: CommandLevel): string {
+  return on ? levelLabel(level) : 'Off'
 }
 
 function ModelSection({

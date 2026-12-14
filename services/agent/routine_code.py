@@ -14,9 +14,15 @@ real threads read and count, so it is stopped as soon as the two together pass
 :data:`OUTPUT_BYTES`, and no more than that is ever read. It is also stopped
 past its time limit, or past :data:`MEMORY_MB` of memory, which is also set as
 ``RLIMIT_AS`` and ``RLIMIT_DATA`` where the OS has them, hard limit equal to
-soft. Whether it ends by itself or is stopped, everything it started is killed
+soft. The time limit is also its ``RLIMIT_CPU`` soft limit, with the hard limit
+a second later: Linux sends a run at its soft limit ``SIGXCPU``, read as past its
+time limit, where equal limits would send ``SIGKILL``, which says nothing of why.
+Whether it ends by itself or is stopped, everything it started is killed
 with it: on Windows every process it starts is in a Job Object that is ended
-then and lets it run at most :data:`PROCESSES` at once. Its first process
+then, lets it run at most :data:`PROCESSES` at once, and refuses to commit
+more than :data:`MEMORY_MB` of memory to them together, so an allocation past
+it fails (a ``MemoryError`` in Python) before any of it is committed, where the
+memory poll alone would see it only after. Its first process
 starts suspended and runs only once it is in the job, since a venv's
 ``python.exe`` is a launcher that starts the real interpreter at once; a run
 that cannot be put in a job does not run. Elsewhere it leads a session of its
@@ -63,7 +69,7 @@ from typing import Any
 
 import psutil
 
-from services.agent import reordering
+from services.agent import process_tree, reordering
 from utils import real_threading, runtime
 from utils.logging import get_logger
 
@@ -85,6 +91,8 @@ SHOWN_ERRORS = 1000
 KEPT_OUTPUT_BYTES = SHOWN_OUTPUT * 4
 KEPT_ERROR_BYTES = SHOWN_ERRORS * 4
 #: The strategy host's memory limit, read from the same setting.
+#: The start of the name of each run's folder in the system temp folder.
+SCRATCH_PREFIX = "openalgo-routine-"
 MEMORY_MB = int(os.getenv("STRATEGY_MEMORY_LIMIT_MB", "1024") or 1024)
 FILES_OPEN = 256
 PROCESSES = 256
@@ -117,21 +125,21 @@ try:
 except ImportError:
     resource = None
 if resource is not None:
-    for name, value in (
-        ("RLIMIT_AS", megabytes * 1024 * 1024),
-        ("RLIMIT_DATA", megabytes * 1024 * 1024),
-        ("RLIMIT_CPU", seconds),
-        ("RLIMIT_NOFILE", files),
-        ("RLIMIT_NPROC", processes),
+    for name, soft, hard in (
+        ("RLIMIT_AS", megabytes * 1024 * 1024, megabytes * 1024 * 1024),
+        ("RLIMIT_DATA", megabytes * 1024 * 1024, megabytes * 1024 * 1024),
+        ("RLIMIT_CPU", seconds, seconds + 1),
+        ("RLIMIT_NOFILE", files, files),
+        ("RLIMIT_NPROC", processes, processes),
     ):
         limit = getattr(resource, name, None)
         if limit is None:
             continue
         try:
-            hard = resource.getrlimit(limit)[1]
-            if hard != resource.RLIM_INFINITY:
-                value = min(value, hard)
-            resource.setrlimit(limit, (value, value))
+            ceiling = resource.getrlimit(limit)[1]
+            if ceiling != resource.RLIM_INFINITY:
+                soft, hard = min(soft, ceiling), min(hard, ceiling)
+            resource.setrlimit(limit, (soft, hard))
         except (ValueError, OSError):
             pass
 routine = types.ModuleType("openalgo_routine")
@@ -260,20 +268,36 @@ def run(code: str, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
         handed: What the script finds in the ``openalgo_routine`` module, as
             JSON values: ``api_key`` and ``host`` for its ``client()`` among them.
     """
-    folder = Path(tempfile.mkdtemp(prefix="openalgo-routine-"))
-    started = time.monotonic()
+    folder = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
     try:
         (folder / SCRIPT_FILE).write_text(code, encoding="utf-8", newline="")
-        return _run_in(folder, seconds, handed, started)
+        return run_script(folder, folder / SCRIPT_FILE, seconds=seconds, handed=handed)
     finally:
         _remove(folder)
 
 
-def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: float) -> Outcome:
+def run_script(folder: Path, script: Path, *, seconds: int, handed: Mapping[str, Any]) -> Outcome:
+    """Run ``script`` in ``folder``, under the same limits as a routine; blocks the caller until it ends.
+
+    ``folder`` is the run's working directory, home and temp folder, and stays
+    the caller's to read and remove.
+
+    Args:
+        folder: A folder of the caller's own, empty but for what the run reads.
+        script: The Python file to run, in ``folder`` or a module of this server.
+        seconds: Its time limit.
+        handed: What the script finds in the ``openalgo_routine`` module, as JSON values.
+    """
+    return _run_in(folder, script, seconds, handed, time.monotonic())
+
+
+def _run_in(
+    folder: Path, script: Path, seconds: int, handed: Mapping[str, Any], started: float
+) -> Outcome:
     output = _Output()
     marker = secrets.token_hex(16)
     given_read, given_write = os.pipe()
-    process = _spawn(folder, seconds, output, given_read, marker)
+    process = _spawn(folder, script, seconds, output, given_read, marker)
     os.close(given_read)
     if process is None:
         output.discard()
@@ -304,25 +328,16 @@ def _run_in(folder: Path, seconds: int, handed: Mapping[str, Any], started: floa
         output=output.shown(),
         errors=output.errors(),
         seconds=time.monotonic() - started,
-        stopped=stopped,
+        stopped=stopped or _past_cpu_time(process.returncode),
         limit=seconds,
         written=output.total,
     )
 
 
-def _user_tasks() -> int:
-    """What ``RLIMIT_NPROC`` counts for the OS user now: its processes, on Linux their threads."""
-    if sys.platform == "win32":
-        return 0
-    user = os.getuid()
-    threads = sys.platform.startswith("linux")
-    count = 0
-    for process in psutil.process_iter(["uids", "num_threads"]):
-        uids = process.info.get("uids")
-        if uids is None or uids.real != user:
-            continue
-        count += (process.info.get("num_threads") or 1) if threads else 1
-    return count
+def _past_cpu_time(exit_code: int | None) -> str:
+    """:data:`STOPPED_FOR_TIME` when the OS ended the run at its ``RLIMIT_CPU`` soft limit."""
+    cpu_signal = getattr(signal, "SIGXCPU", None)
+    return STOPPED_FOR_TIME if cpu_signal is not None and exit_code == -cpu_signal else ""
 
 
 def _environment(folder: Path, marker: str) -> dict[str, str]:
@@ -334,7 +349,7 @@ def _environment(folder: Path, marker: str) -> dict[str, str]:
 
 
 def _spawn(
-    folder: Path, seconds: int, output: _Output, given: int, marker: str
+    folder: Path, script: Path, seconds: int, output: _Output, given: int, marker: str
 ) -> subprocess.Popen[bytes] | None:
     command = [
         sys.executable,
@@ -344,16 +359,18 @@ def _spawn(
         "utf8",
         "-c",
         CHILD_BOOTSTRAP,
-        str(folder / SCRIPT_FILE),
+        str(script),
         str(seconds),
         str(MEMORY_MB),
         str(FILES_OPEN),
-        str(PROCESSES + _user_tasks()),
+        str(PROCESSES + process_tree.user_tasks()),
     ]
     extra: dict[str, Any] = {}
     if sys.platform == "win32":
         extra["creationflags"] = (
-            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW | _CREATE_SUSPENDED
+            subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.CREATE_NO_WINDOW
+            | process_tree.CREATE_SUSPENDED
         )
     else:
         extra["start_new_session"] = True
@@ -476,104 +493,11 @@ def _text(raw: bytearray) -> str:
     return bytes(raw).decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
-class _Tree:
+class _Tree(process_tree.ProcessTree):
     """A run's process and every process it starts, killed together."""
 
     def __init__(self, process: subprocess.Popen[bytes], marker: str) -> None:
-        self.process = process
-        self.marker = marker
-        self.job = _job_for(process.pid)
-        self.held = sys.platform != "win32" or self.job is not None
-        self.seen: dict[int, psutil.Process] = {}
-
-    def resume(self) -> bool:
-        """Let its first process run, started suspended on Windows until it is in its job.
-
-        False when it could not be resumed: the run is killed then, rather than
-        held suspended in a slot until its time limit.
-        """
-        if sys.platform != "win32":
-            return True
-        try:
-            psutil.Process(self.process.pid).resume()
-        except psutil.Error:
-            logger.warning("Could not resume a routine's run %s", self.process.pid)
-            return False
-        return True
-
-    def ended(self) -> bool:
-        """Whether its first process ended, left unreaped where the OS can wait without reaping."""
-        if sys.platform == "win32" or not hasattr(os, "waitid"):
-            return self.process.poll() is not None
-        try:
-            ended = os.waitid(os.P_PID, self.process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-        except ChildProcessError:
-            return True
-        return ended is not None
-
-    def weigh(self) -> float:
-        """Its memory in MB, noting each process in it so the kill reaches it."""
-        try:
-            parent = psutil.Process(self.process.pid)
-            family = [parent, *parent.children(recursive=True)]
-        except psutil.Error:
-            return 0.0
-        total = 0
-        for member in family:
-            self.seen.setdefault(member.pid, member)
-            try:
-                total += member.memory_info().rss
-            except psutil.Error:
-                continue
-        return total / (1024 * 1024)
-
-    def kill(self) -> bool:
-        """Kill the run and everything it started, ended by itself or not; True once it is gone."""
-        if self.job is not None:
-            _end_job(self.job)
-            self.job = None
-        if sys.platform != "win32":
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except OSError:
-                logger.debug("The process group of %s was already gone", self.process.pid)
-        try:
-            family = psutil.Process(self.process.pid).children(recursive=True)
-        except psutil.Error:
-            family = []
-        for member in [*family, *self.seen.values(), *_marked(self.marker)]:
-            if member.pid == self.process.pid:
-                continue
-            try:
-                member.kill()
-            except psutil.Error:
-                continue
-        try:
-            self.process.kill()
-        except OSError:
-            logger.debug("Process %s was already gone", self.process.pid)
-        deadline = time.monotonic() + KILL_WAIT_SECONDS
-        while self.process.poll() is None and time.monotonic() < deadline:
-            time.sleep(POLL_SECONDS)
-        return self.process.poll() is not None
-
-
-def _marked(marker: str) -> list[psutil.Process]:
-    """The user's processes whose environment carries ``marker``; none on Windows, where the job holds them."""
-    if sys.platform == "win32":
-        return []
-    user = os.getuid()
-    found: list[psutil.Process] = []
-    for process in psutil.process_iter(["uids"]):
-        uids = process.info.get("uids")
-        if uids is None or uids.real != user:
-            continue
-        try:
-            if process.environ().get(MARKER_ENV) == marker:
-                found.append(process)
-        except psutil.Error:
-            continue
-    return found
+        super().__init__(process, marker, MARKER_ENV, _job_for(process.pid))
 
 
 def _watch(tree: _Tree, output: _Output, deadline: float) -> str:
@@ -614,106 +538,5 @@ def stop_all() -> None:
         tree.kill()
 
 
-if sys.platform == "win32":
-    import ctypes
-    from ctypes import wintypes
-
-    _CREATE_SUSPENDED = 0x00000004
-    _JOB_KILL_ON_CLOSE = 0x2000
-    _JOB_ACTIVE_PROCESSES = 0x0008
-    _JOB_EXTENDED_LIMITS = 9
-    _PROCESS_SET_QUOTA = 0x0100
-    _PROCESS_TERMINATE = 0x0001
-
-    class _BasicLimits(ctypes.Structure):
-        _fields_ = (
-            ("PerProcessUserTimeLimit", ctypes.c_int64),
-            ("PerJobUserTimeLimit", ctypes.c_int64),
-            ("LimitFlags", wintypes.DWORD),
-            ("MinimumWorkingSetSize", ctypes.c_size_t),
-            ("MaximumWorkingSetSize", ctypes.c_size_t),
-            ("ActiveProcessLimit", wintypes.DWORD),
-            ("Affinity", ctypes.c_size_t),
-            ("PriorityClass", wintypes.DWORD),
-            ("SchedulingClass", wintypes.DWORD),
-        )
-
-    class _IoCounters(ctypes.Structure):
-        _fields_ = (
-            ("ReadOperationCount", ctypes.c_uint64),
-            ("WriteOperationCount", ctypes.c_uint64),
-            ("OtherOperationCount", ctypes.c_uint64),
-            ("ReadTransferCount", ctypes.c_uint64),
-            ("WriteTransferCount", ctypes.c_uint64),
-            ("OtherTransferCount", ctypes.c_uint64),
-        )
-
-    class _ExtendedLimits(ctypes.Structure):
-        _fields_ = (
-            ("BasicLimitInformation", _BasicLimits),
-            ("IoInfo", _IoCounters),
-            ("ProcessMemoryLimit", ctypes.c_size_t),
-            ("JobMemoryLimit", ctypes.c_size_t),
-            ("PeakProcessMemoryUsed", ctypes.c_size_t),
-            ("PeakJobMemoryUsed", ctypes.c_size_t),
-        )
-
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
-    _kernel32.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
-    _kernel32.SetInformationJobObject.restype = wintypes.BOOL
-    _kernel32.SetInformationJobObject.argtypes = (
-        wintypes.HANDLE,
-        ctypes.c_int,
-        ctypes.POINTER(_ExtendedLimits),
-        wintypes.DWORD,
-    )
-    _kernel32.OpenProcess.restype = wintypes.HANDLE
-    _kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    _kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
-    _kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
-    _kernel32.TerminateJobObject.restype = wintypes.BOOL
-    _kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
-    _kernel32.CloseHandle.restype = wintypes.BOOL
-    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-
-    def _job_for(pid: int) -> int | None:
-        """A Job Object holding process ``pid``, which kills all it holds when closed; None when not made."""
-        job = _kernel32.CreateJobObjectW(None, None)
-        if not job:
-            logger.warning("Could not make a Job Object for a routine's run")
-            return None
-        limits = _ExtendedLimits()
-        limits.BasicLimitInformation.LimitFlags = _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESSES
-        limits.BasicLimitInformation.ActiveProcessLimit = PROCESSES
-        process = _kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
-        try:
-            held = bool(
-                process
-                and _kernel32.SetInformationJobObject(
-                    job, _JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)
-                )
-                and _kernel32.AssignProcessToJobObject(job, process)
-            )
-        finally:
-            if process:
-                _kernel32.CloseHandle(process)
-        if not held:
-            logger.warning(
-                "Could not put a routine's run in a Job Object (error %s)", ctypes.get_last_error()
-            )
-            _kernel32.CloseHandle(job)
-            return None
-        return int(job)
-
-    def _end_job(job: int) -> None:
-        _kernel32.TerminateJobObject(job, 1)
-        _kernel32.CloseHandle(job)
-
-else:
-
-    def _job_for(pid: int) -> int | None:
-        return None
-
-    def _end_job(job: int) -> None:
-        return None
+def _job_for(pid: int) -> int | None:
+    return process_tree.job_for(pid, PROCESSES, MEMORY_MB * 1024 * 1024)
