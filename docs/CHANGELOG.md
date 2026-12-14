@@ -35,6 +35,48 @@ fix, live in [docs/releases](releases/).
   colour of the bot you talk to, with text kept easy to read. Agent settings,
   Behaviour, "Your messages in the bot's colour" turns it off.
 
+### Agent: the composer's context ring, Start fresh and dictation
+
+- **A context ring in the composer.** Always beside Send, in the Agent chat
+  and the /trading Assistant panel: it fills as the model's context fills, and
+  its popover gives the share used and the tokens of the model's real window,
+  on API models, Claude Code and Codex alike. Where a model's window is not
+  known it gives the tokens and says so. After you pick another model it reads
+  against that model's window. Compact context is there too, and `/context`
+  opens it; when the chat cannot compact or start fresh, the ring opens and
+  says why.
+- **Start fresh.** Ctrl+Shift+K in the message box, or Start fresh in the ring,
+  gives the chat new sessions under a "Fresh start" line: the bot no longer
+  reads what is above it, routine reports included, even after you stop an
+  answer or it fails, and nothing is deleted. Memory and learned skills
+  stay. It waits while an order of the chat waits for your approval in the
+  Inbox, and while a message is on its way into the chat from another tab, a
+  chat app or a check-back, or while Claude Code or Codex compacts the chat; an
+  approval answered later never brings the old session back. Undo on the line
+  puts the chat back as it was, until you send the next message, and it too
+  waits for a message on its way.
+- **Dictation.** The microphone in the composer fills the box with what you
+  say, in browsers that take dictation; it never sends on its own, and it works
+  while the bot answers. Typing or sending stops it at once.
+
+### WhatsApp: a logout by WhatsApp is announced on your other channels
+
+- **Told unasked, once.** When WhatsApp logs out the linked device OpenAlgo
+  sends from, the Agent's Inbox shows it and every other alert channel that is
+  switched on gets one message (Telegram while its bot runs, Slack, Discord),
+  with the link to `/whatsapp` where the device is paired again. Before, it
+  reached only the server log, the `/whatsapp` page, the send API and Flow,
+  so an unattended server stopped WhatsApp alerts without a word.
+- **Not a group.** The message goes whatever event groups a channel has
+  ticked on `/alerts`, since it says the alerts themselves stopped. A channel
+  switched off stays silent, and WhatsApp is never asked to carry it.
+- **Once per logout.** Pairing the device again, or unlinking it, closes the
+  Inbox item; only a later logout is announced again, even when that closing
+  could not be stored.
+- **SIM rule.** The WhatsApp guide says what India's SIM binding rule means
+  from 1 January 2027: the phone must hold the paired number's SIM, and a
+  logged-out phone account drops OpenAlgo with it.
+
 ### Agent: a spoken question and the Trading page's Assistant run on the bot's model
 
 - **Voice follows the chat's model.** A spoken question runs on the model a
@@ -46,7 +88,6 @@ fix, live in [docs/releases](releases/).
   `/trading` lets the server pick the built-in bot's model at each turn, so a
   model changed in the bot's panel takes effect in an open chat, and a model
   the page read earlier never becomes that chat's own.
-
 ### Agent: the built-in bot is a bot like any other, and wears the green hexagon
 
 - **Change the built-in bot like your own bots.** Its panel edits its name,
