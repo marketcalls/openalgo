@@ -4,6 +4,7 @@ import {
   codexSnapshot,
   engineModelRow,
   listing,
+  opencodeSnapshot,
   signInFlow,
   testOutcome,
 } from '@/test/engineFixtures'
@@ -130,6 +131,34 @@ describe('engine routes', () => {
     expect(read.engines.map((engine) => engine.sandbox_blocked)).toEqual([true, false, false])
     expect(read.engines.map((engine) => engine.signs_in_own_home)).toEqual([true, false, false])
     expect(read.engines.map((engine) => engine.changed_since_test)).toEqual([true, false, false])
+  })
+
+  it('reads the sign-out command and a per-provider sign-in, and anything odd as none', async () => {
+    const {
+      sign_out_command: _signOut,
+      sign_in_per_provider: _perProvider,
+      ...older
+    } = opencodeSnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [
+            opencodeSnapshot(),
+            older,
+            claudeSnapshot({ sign_out_command: '  ', sign_in_per_provider: 'yes' as never }),
+          ],
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.engines.map((engine) => engine.sign_out_command)).toEqual([
+      '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth logout',
+      null,
+      null,
+    ])
+    expect(read.engines.map((engine) => engine.sign_in_per_provider)).toEqual([true, false, false])
   })
 
   it('reads an automatic re-test while it runs, and how the last one ended', async () => {

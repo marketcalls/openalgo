@@ -568,7 +568,13 @@ SPEC = EngineSpec(
         update_args=("upgrade",),
         native=script("https://opencode.ai/install"),
     ),
-    sign_in=SignIn(kind="terminal", terminal_args=("auth", "login"), account_label=TITLE),
+    sign_in=SignIn(
+        kind="terminal",
+        terminal_args=("auth", "login"),
+        account_label=TITLE,
+        logout_args=("auth", "logout"),
+        per_provider=True,
+    ),
     status=StatusCheck(
         args=("auth", "list"),
         parse=parse_providers,

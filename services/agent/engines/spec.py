@@ -190,6 +190,10 @@ class SignIn:
     ``terminal_in_own_home`` makes the shown terminal command run with the
     engine's own home (``EngineSpec.private_home``), where its turns look
     for the sign-in.
+
+    ``per_provider`` is set for a CLI that keeps one sign-in per provider
+    (OpenCode): its sign-in adds a provider or replaces a key, so the panel
+    shows its sign-in and sign-out commands whatever sign-ins it has.
     """
 
     kind: str
@@ -197,6 +201,7 @@ class SignIn:
     account_label: str
     login_args: tuple[str, ...] | None = None
     logout_args: tuple[str, ...] | None = None
+    per_provider: bool = False
     link: LinkRule | None = None
     code_pattern: re.Pattern[str] | None = None
     acp_method: str | None = None

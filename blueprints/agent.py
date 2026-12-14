@@ -2507,6 +2507,8 @@ def _engine_snapshot(
             "terminal" if sign_in.kind == "acp_browser" and not browser_here else sign_in.kind
         ),
         "sign_in_command": row["sign_in_command"],
+        "sign_out_command": row["sign_out_command"],
+        "sign_in_per_provider": sign_in.per_provider,
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
         "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],

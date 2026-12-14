@@ -99,6 +99,11 @@ fix, live in [docs/releases](releases/).
   (the `docker exec` form in a container), or a model from another sign-in.
   OpenCode Go with no active plan or a bad key says to check the plan and
   the key. The key and your workspace are never shown.
+- **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
+  for each provider, so its Engines row shows `opencode auth login` (to add
+  a provider or replace a key) and `opencode auth logout` (to remove one)
+  whenever OpenCode is installed, also once a provider is signed in, in the
+  `docker exec` form in a container.
 - **A busy service says so.** When the model's service is overloaded, rate
   limited or down (OpenCode Go's "The inference service is overloaded"),
   the reply and the safety test say the service is busy and to try again in

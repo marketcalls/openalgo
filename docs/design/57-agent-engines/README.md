@@ -681,8 +681,8 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), retesting,
-     last_retest, reason, install_command, sign_in_command, docs_url,
-     checked_at`. "Installed" and "signed in" stay separate fields.
+     last_retest, reason, install_command, sign_in_command, sign_out_command,
+     sign_in_per_provider, docs_url, checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
      lock.
    - `GET /engines` answers from it at once. When stale, it starts a
@@ -1095,7 +1095,11 @@ OpenAlgo does not know adds.
 - Sign-in: `opencode auth list`, which never prints a secret. No credential
   stored is "signed in, free models only" (`sign_in_method` `free`); an
   `oauth` row is a subscription. Signing in is `opencode auth login` in a
-  terminal. Errors: the free models' usage limit, an exhausted balance, a
+  terminal. OpenCode keeps a sign-in per provider (`SignIn.per_provider`), so
+  the row shows that command and `opencode auth logout`
+  (`sign_out_command`) whatever its sign-ins are: adding a provider or
+  replacing an expired key needs them most once one is signed in. OpenAlgo
+  never runs either. Errors: the free models' usage limit, an exhausted balance, a
   provider's limit, a lapsed subscription, a refused key (`-32000`) and an
   unreachable provider each have their own sentence.
 - Models: `opencode models`, one `provider/model` per line, at most 500.
