@@ -76,3 +76,47 @@ def test_a_symbol_held_in_two_modes_keeps_its_queued_subscribe(adapter):
     adapter._process_batch_subscriptions()
 
     assert ("subscribe_index", ["RELIANCE"]) in adapter.ws_client.calls
+
+
+class Tick:
+    """The fields of an index message that the adapter reads."""
+
+    def __init__(self, name, value=2_595_230):
+        self.indexname = name
+        self.index_value = value
+        self.prev_close = 2_601_670
+        self.timestamp = 1_797_000_000_000
+        self.high_index_value = value + 500
+        self.low_index_value = value - 500
+        self.volume = 0
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "sent_as"),
+    [
+        ("NIFTY", "NSE_INDEX", "NIFTY"),
+        ("NIFTY", "NSE_INDEX", "Nifty 50"),
+        ("SENSEX", "BSE_INDEX", "SENSEX"),
+        ("SENSEX", "BSE_INDEX", "Bse Sensex"),
+    ],
+)
+def test_an_index_tick_streams_under_the_name_nubra_sent_it_with(
+    adapter, monkeypatch, symbol, exchange, sent_as
+):
+    published = []
+    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: published.append(topic))
+    adapter.subscribe(symbol, exchange, mode=2)
+
+    adapter._on_index_data(Tick(sent_as))
+
+    assert published == [f"{exchange}_{symbol}_QUOTE"]
+
+
+def test_a_tick_for_an_index_nobody_subscribed_is_ignored(adapter, monkeypatch):
+    published = []
+    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: published.append(topic))
+    adapter.subscribe("NIFTY", "NSE_INDEX", mode=2)
+
+    adapter._on_index_data(Tick("SENSEX"))
+
+    assert published == []

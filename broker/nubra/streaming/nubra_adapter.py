@@ -466,8 +466,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Register the subscription name for data routing
             self.index_name_to_sub[sub_name.upper()] = (symbol, exchange)
 
-            # For known indices, also register all name variations
+            # For known indices, also register all name variations. Nubra
+            # sends the tick under the short name ("NIFTY", "SENSEX", seen
+            # 14-12-2026), not the subscription name ("Nifty 50"), so the
+            # symbol itself is a name too; without it every index tick was
+            # dropped and the index never streamed.
             if is_index:
+                self.index_name_to_sub[symbol.upper()] = (symbol, exchange)
                 for ws_name, oa_sym in INDEX_NAME_MAP.items():
                     if oa_sym == symbol:
                         self.index_name_to_sub[ws_name] = (symbol, exchange)
