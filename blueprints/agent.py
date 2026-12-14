@@ -2489,6 +2489,8 @@ def _engine_snapshot(
         "docs_url": row["docs_url"],
         "models": _engine_models(row["models"]),
         "models_note": (row["models"] or {}).get("note"),
+        "test_model": engine_chat.safety_test_model(spec.kind),
+        "test_note": engine_chat.safety_test_note(spec.kind),
         "checked_at": _unix_seconds(row["checked_at"]),
     }
 
@@ -2782,14 +2784,17 @@ def test_engine(kind: str):
 
     The program runs on the account it is signed in to, which the request
     costs, through the same runner as a chat turn with OpenAlgo's read tools,
-    and the request answers when the Test has finished. A pass saves the
+    and the request answers when the Test has finished. The body may name the
+    ``model`` to test on, one the engine lists or null for its own default,
+    which later Tests keep. A pass saves the
     engine as confined for the program installed now; a fail switches it off
     with the reason; an inconclusive Test changes nothing.
 
     Returns:
-        ``{data: {result, message, snapshot}, message}`` with ``result`` one
-        of ``pass``, ``inconclusive`` or ``fail``; 400 for an engine that
-        cannot be tested now, 409 while a Test of it runs or with no OpenAlgo
+        ``{data: {result, message, model, snapshot}, message}`` with ``result``
+        one of ``pass``, ``inconclusive`` or ``fail`` and ``model`` the model
+        it ran on, null for the one the program picks itself; 400 for an
+        engine that cannot be tested now or a model it does not list, 409 while a Test of it runs or with no OpenAlgo
         API key, 429 when every engine slot is taken.
     """
     spec, refusal = _engine_spec_or_404(kind)
@@ -2801,9 +2806,18 @@ def test_engine(kind: str):
     api_key = _openalgo_api_key(username)
     if not api_key:
         return _no_api_key()
+    body, refusal = _json_body()
+    if refusal:
+        return refusal
+    model = body.get("model", engine_chat.UNPICKED)
+    if not (model is None or model is engine_chat.UNPICKED or isinstance(model, str)):
+        return _error(f"Name the {spec.title} model to test on, or null for its default.", 400)
     try:
         result = engine_chat.run_engine_test(
-            spec.kind, api_key=api_key, sign_in_command=_engine_sign_in_command(spec.kind)
+            spec.kind,
+            api_key=api_key,
+            sign_in_command=_engine_sign_in_command(spec.kind),
+            model=model,
         )
     except engine_chat.EngineRefusal as exc:
         return _engine_refusal(exc)
@@ -2818,7 +2832,12 @@ def test_engine(kind: str):
             snapshot = _one_engine(settings, spec.kind)
         except Exception:
             logger.exception("Could not read engine %s after its safety test", spec.kind)
-    data = {"result": result.result, "message": result.message, "snapshot": snapshot}
+    data = {
+        "result": result.result,
+        "message": result.message,
+        "model": result.model,
+        "snapshot": snapshot,
+    }
     return _ok({"data": data, "message": result.message})
 
 

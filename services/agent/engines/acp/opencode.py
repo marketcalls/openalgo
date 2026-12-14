@@ -3,8 +3,10 @@
 
 OpenCode runs its free models with no sign-in, and the models of every
 provider ``opencode auth login`` has stored. Status comes from ``opencode auth
-list`` alone: OpenAlgo never reads OpenCode's own files, and no provider key
-in OpenAlgo's environment reaches it.
+list`` alone: OpenAlgo never reads OpenCode's sign-in files, and no provider
+key in OpenAlgo's environment reaches it. The one file of OpenCode's it reads
+is the trader's list of recent models (:func:`recent_model`), for the model
+OpenCode's default stands for.
 
 Security invariant, the confinement lever: every turn sets
 ``OPENCODE_PERMISSION`` to deny every permission OpenCode has, by name and by
@@ -53,13 +55,14 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from services.agent.engines import discovery
 from services.agent.engines.acp.launch import AcpLaunch
-from services.agent.engines.procs import ProbeOutput
+from services.agent.engines.procs import ProbeOutput, user_home
 from services.agent.engines.spec import (
     Confinement,
     EngineModel,
@@ -177,8 +180,80 @@ def _error_text(error: Mapping[str, Any]) -> str:
     return " ".join(part for part in parts if isinstance(part, str))
 
 
-def _sign_in_command() -> str:
-    return discovery.own_command(SPEC, SPEC.sign_in.terminal_args)
+def _own(args: tuple[str, ...]) -> str:
+    return discovery.own_command(SPEC, args)
+
+
+@dataclass(frozen=True)
+class _Account:
+    """An OpenCode sign-in of OpenCode's own, whose keys OpenCode Console makes:
+    ``product`` as OpenCode sells it, ``name`` as ``opencode auth list`` shows it."""
+
+    product: str
+    name: str
+
+    @property
+    def label(self) -> str:
+        if self.product == self.name:
+            return self.product
+        return f'{self.product} (listed as "{self.name}")'
+
+
+_ZEN = _Account("OpenCode Zen", "OpenCode")
+_GO = _Account("OpenCode Go", "OpenCode Go")
+_CONSOLE_ACCOUNTS = {"opencode": _ZEN, "opencode-go": _GO}
+_NAMES_GO = re.compile(r"\bOpenCode Go\b|\bopencode-go\b", re.I)
+_NAMES_CONSOLE = re.compile(r"\bOpenCode (?:Console|Zen)\b|\bopencode\.ai\b", re.I)
+_ANOTHER = "choose a model from another sign-in for OpenCode in Agent settings"
+
+
+def _provider(model: str | None) -> str | None:
+    return model.split("/", 1)[0] if model and "/" in model else None
+
+
+def _console_account(model: str | None, text: str) -> _Account | None:
+    """The sign-in of OpenCode's own that ``model`` answers through. OpenCode's
+    own default model (None) is read from the error's words."""
+    provider = _provider(model)
+    if provider is not None:
+        return _CONSOLE_ACCOUNTS.get(provider)
+    if _NAMES_GO.search(text):
+        return _GO
+    return _ZEN if _NAMES_CONSOLE.search(text) else None
+
+
+def _key_sentence(model: str | None, text: str, verb: str) -> str:
+    login = _own(SPEC.sign_in.terminal_args)
+    account = _console_account(model, text)
+    if account is not None:
+        return (
+            f"The key of {account.label} {verb}. To drop only that key, run "
+            f"{_own(('auth', 'logout'))} and choose {account.name}; your other sign-ins stay. "
+            "Or create a new key in OpenCode Console (opencode.ai/console) and add it with "
+            f"{login}. Or {_ANOTHER}."
+        )
+    provider = _provider(model)
+    if provider is not None:
+        return (
+            f'The key of the "{bounded_text(provider, 64)}" sign-in {verb}. Make a new key with '
+            f"that provider and add it with {login}, or {_ANOTHER}."
+        )
+    return (
+        f"The key {TITLE}'s own default model uses {verb}. Add a working key with {login}, "
+        f"or {_ANOTHER}."
+    )
+
+
+def _console_sentence(account: _Account) -> str:
+    check = (
+        "It needs an active OpenCode Go plan and a working key: check both"
+        if account is _GO
+        else "Check its key and balance"
+    )
+    return (
+        f"{account.label} did not answer. {check} in OpenCode Console (opencode.ai/console), "
+        f"or {_ANOTHER}."
+    )
 
 
 def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
@@ -186,6 +261,8 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
 
     opencode 1.18 and 1.19 wrap a provider's refusal as ``-32603`` with
     ``data.errorName`` ``APIError``, and the provider's words in the message.
+    A key or plan sentence names the sign-in the model answers through, and
+    never repeats the provider's words, which can carry a key or an account.
     """
     text = _error_text(error)
     if _FREE_LIMIT.search(text):
@@ -206,26 +283,10 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             f"{TITLE} says this account's usage limit has been reached. Wait for it to reset, "
             f"or choose another {TITLE} model.",
         )
-    if _SUBSCRIPTION.search(text):
-        return (
-            ErrorKind.PROVIDER,
-            f"This model needs an active subscription with its provider. Renew it, or choose "
-            f"another {TITLE} model.",
-        )
     if _KEY_EXPIRED.search(text):
-        return (
-            ErrorKind.SIGNED_OUT,
-            f"{TITLE}'s API key has expired. Create a new key in {TITLE} Console "
-            f"(opencode.ai/console), then run {_sign_in_command()} on the machine running "
-            "OpenAlgo and paste it, or choose one of its free models.",
-        )
+        return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "has expired")
     if _KEY.search(text) or error.get("code") == -32000:
-        return (
-            ErrorKind.SIGNED_OUT,
-            f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
-            f"{_sign_in_command()} on the machine running OpenAlgo, or choose one of its free "
-            "models.",
-        )
+        return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "was refused")
     if _UNREACHED.search(text) or (
         isinstance(error.get("data"), dict)
         and error["data"].get("errorName") == "provider.no-route"
@@ -234,6 +295,14 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             ErrorKind.PROVIDER,
             f"{TITLE} could not reach the server of {model or 'its model'}. Check the "
             "machine's connection, or choose another model.",
+        )
+    account = _console_account(model, text)
+    if account is not None:
+        return ErrorKind.PROVIDER, _console_sentence(account)
+    if _SUBSCRIPTION.search(text):
+        return (
+            ErrorKind.PROVIDER,
+            f"This model needs an active subscription with its provider. Renew it, or {_ANOTHER}.",
         )
     return None
 
@@ -288,7 +357,7 @@ def _serves_configuration(names: list[str]) -> str:
     return (
         f"{TITLE} has a sign-in for {server} that loads settings from that server into "
         f"every {TITLE} session, and they could give {TITLE} tools OpenAlgo does not allow. "
-        f"Remove it with {discovery.own_command(SPEC, ('auth', 'logout'))} on the machine "
+        f"Remove it with {_own(('auth', 'logout'))} on the machine "
         "running OpenAlgo, then choose Check again in Agent settings."
     )
 
@@ -327,8 +396,43 @@ def parse_providers(out: ProbeOutput) -> SignInStatus:
     return SignInStatus(True, {"method": "subscription"} if "oauth" in types else {})
 
 
+#: The most of the trader's recent-model list OpenAlgo reads.
+RECENT_MAX_BYTES = 64 * 1024
+
+
+def recent_file() -> Path:
+    """Where opencode 1.19 keeps the trader's recent models: ``opencode/model.json``
+    in ``XDG_STATE_HOME``, else in ``~/.local/state`` (on Windows too)."""
+    state = os.environ.get("XDG_STATE_HOME") or str(user_home() / ".local" / "state")
+    return Path(state) / "opencode" / "model.json"
+
+
+def recent_model(listed: Collection[str]) -> str | None:
+    """The newest model of the trader's own OpenCode recent list that is in
+    ``listed``, or None.
+
+    opencode 1.19 takes its default model from that list, which it cannot see
+    under OpenAlgo's homes; without it, it falls back to a model of its own
+    (an OpenCode Zen model), which a stored Zen key that has expired fails.
+    """
+    try:
+        with recent_file().open("rb") as handle:
+            raw = handle.read(RECENT_MAX_BYTES + 1)
+        recent = json.loads(raw).get("recent") if len(raw) <= RECENT_MAX_BYTES else None
+    except (OSError, ValueError, AttributeError):
+        return None
+    for entry in recent if isinstance(recent, list) else ():
+        if not isinstance(entry, dict):
+            continue
+        provider, model = entry.get("providerID"), entry.get("modelID")
+        if isinstance(provider, str) and isinstance(model, str) and f"{provider}/{model}" in listed:
+            return f"{provider}/{model}"
+    return None
+
+
 def parse_models(out: ProbeOutput) -> tuple[tuple[EngineModel, ...], str | None]:
-    """``opencode models``: one ``provider/model`` id per line, in its order."""
+    """``opencode models``: one ``provider/model`` id per line, in its order. The
+    default is the trader's most recent of them (:func:`recent_model`)."""
     options: list[EngineModel] = []
     seen: set[str] = set()
     for line in _ANSI.sub("", out.stdout or "").splitlines():
@@ -339,7 +443,7 @@ def parse_models(out: ProbeOutput) -> tuple[tuple[EngineModel, ...], str | None]
         options.append(EngineModel(model, model))
         if len(options) >= MAX_MODELS:
             break
-    return tuple(options), None
+    return tuple(options), recent_model(seen)
 
 
 SPEC = EngineSpec(
@@ -401,7 +505,7 @@ SPEC = EngineSpec(
         confinable=True,
         tool_prefix="{server}_",
     ),
-    models=ModelList(live_args=("models",), parse=parse_models),
+    models=ModelList(live_args=("models",), parse=parse_models, default_named=True),
     # opencode 1.19.0 calls an MCP tool with resetTimeoutOnProgress and no total
     # limit, and the bridge reports progress while a call waits for the trader.
     mcp_call_timeout=math.inf,
