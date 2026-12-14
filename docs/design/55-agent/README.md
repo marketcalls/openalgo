@@ -4374,8 +4374,9 @@ A bot can run commands on the computer OpenAlgo runs on
   settings reach it. It has a time limit (120 seconds unless the model asks,
   5 to 900), a 1 MB output cap, a 2 GB memory cap (its tree's resident memory
   weighed while it runs; the Job Object's committed memory on Windows;
-  `RLIMIT_DATA` elsewhere, not `RLIMIT_AS`, which Node and Go tools do not
-  start under), at most 64 processes on Windows or 512 more tasks of its user
+  `RLIMIT_DATA` on Linux, not `RLIMIT_AS`, which Node and Go tools do not
+  start under; on macOS, which refuses `RLIMIT_DATA` under about 418 GB, only
+  the weighing), at most 64 processes on Windows or 512 more tasks of its user
   elsewhere (`RLIMIT_NPROC`), and its whole process tree (a Job Object on
   Windows, a process group elsewhere) is killed on Stop, on the limit and when
   OpenAlgo stops. Its output, live and in its result, has secret-shaped values
@@ -4398,7 +4399,7 @@ A bot can run commands on the computer OpenAlgo runs on
   or `env` a command writes there runs at every later start, for every bot
   and the trader's own use), that disk use is not capped, and off Windows that
   the memory cap does not count shared memory or files in `/tmp` or
-  `/dev/shm`, and that macOS does not enforce it.
+  `/dev/shm`, and that on macOS only the check every half second holds it.
 - **The record.** Every command run or refused is an `ag_command_run` row,
   shown in the bot's details.
 

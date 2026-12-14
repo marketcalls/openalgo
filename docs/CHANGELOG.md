@@ -75,8 +75,9 @@ fix, live in [docs/releases](releases/).
   but plain rules that ask or refuse; it names the file to fix. An API model gets a
   `run_command` tool that runs in PowerShell on Windows and bash or sh
   elsewhere, streams its output into the step, stops after a time limit, and
-  caps its output at 1 MB and its memory at 2 GB, and kills the whole process
-  tree on Stop.
+  caps its output at 1 MB and its memory at 2 GB (on macOS, which holds no
+  memory limit for a process, by a check every half second only), and kills
+  the whole process tree on Stop.
 - **Secrets stay hidden.** A command's live output, its result, its step,
   its record and the card hide OpenAlgo's own keys from `.env` (the pepper,
   the app key, the broker's key and secret) wherever they appear, also in

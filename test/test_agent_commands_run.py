@@ -28,6 +28,7 @@ from services.agent.tools.commands import CommandsToolkit
 from utils import real_threading
 
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 USER = "run-tests"
 SECRETS = {
     "API_KEY_PEPPER": "pepper-0123456789abcdef",
@@ -213,7 +214,8 @@ class TestTheRunner:
             assert line == ["sh", "-c", "true"]
         else:
             assert line[:5] == [sys.executable, "-I", "-S", "-c", runner.LIMITS_BOOTSTRAP]
-            assert line[5] == str(runner.MEMORY_BYTES) and int(line[6]) >= runner.TASKS
+            data = runner.NO_DATA_LIMIT if MACOS else runner.MEMORY_BYTES
+            assert line[5] == str(data) and int(line[6]) >= runner.TASKS
             assert line[7:] == ["sh", "-c", "true"]
 
     @pytest.mark.skipif(not WINDOWS, reason="the Job Object's memory limit is Windows only")
@@ -233,13 +235,35 @@ class TestTheRunner:
 
     @pytest.mark.skipif(WINDOWS, reason="Windows holds the limits in the Job Object")
     def test_the_limits_reach_the_command(self, folder: Path) -> None:
+        import resource
+
         python = sys.executable
         read = "import resource as r; print(r.getrlimit(r.RLIMIT_DATA)[0], r.getrlimit(r.RLIMIT_NPROC)[0])"
 
         result = runner.run(f"'{python}' -c '{read}'", str(folder), seconds=30, run_id="l")
 
-        data, tasks = result.output.split()
-        assert int(data) == runner.MEMORY_BYTES and int(tasks) >= runner.TASKS
+        data, tasks = (int(value) for value in result.output.split())
+        assert tasks >= runner.TASKS
+        if MACOS:
+            assert data == resource.getrlimit(resource.RLIMIT_DATA)[0]
+        else:
+            assert data == runner.MEMORY_BYTES
+
+    @pytest.mark.skipif(not MACOS, reason="the kernel that refuses a data limit is macOS's")
+    def test_macos_refuses_a_data_limit_so_none_is_claimed(self) -> None:
+        import resource
+
+        own = resource.getrlimit(resource.RLIMIT_DATA)
+        try:
+            resource.setrlimit(resource.RLIMIT_DATA, (runner.MEMORY_BYTES, own[1]))
+        except (ValueError, OSError):
+            refused = True
+        else:
+            refused = False
+            resource.setrlimit(resource.RLIMIT_DATA, own)
+
+        assert refused, "this macOS holds a data limit: ask for it in runner.limited"
+        assert runner.KERNEL_HOLDS_DATA_LIMIT is False
 
     def test_a_missing_folder_runs_nothing(self, tmp_path: Path) -> None:
         result = runner.run(say("x"), str(tmp_path / "nowhere"), seconds=5, run_id="f")

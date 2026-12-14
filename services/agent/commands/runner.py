@@ -14,10 +14,12 @@ every tree (OpenAlgo is stopping).
 
 Its memory is capped three ways: the tree's resident memory, weighed while it
 runs, stops it past :data:`MEMORY_MB`; on Windows its Job Object commits no
-more than that; elsewhere :data:`LIMITS_BOOTSTRAP` sets ``RLIMIT_DATA`` to it
-and ``RLIMIT_NPROC`` to the user's tasks plus :data:`TASKS` before the shell
-starts. ``RLIMIT_AS`` is left alone: V8 and Go reserve far more address space
-than they use, so Node or a Go tool would not start under it.
+more than that; on Linux :data:`LIMITS_BOOTSTRAP` sets ``RLIMIT_DATA`` to it
+before the shell starts. Off Windows the bootstrap also sets ``RLIMIT_NPROC``
+to the user's tasks plus :data:`TASKS`. ``RLIMIT_AS`` is left alone: V8 and Go
+reserve far more address space than they use, so Node or a Go tool would not
+start under it. macOS holds no memory limit for a process (see
+:data:`KERNEL_HOLDS_DATA_LIMIT`), so there only the weighing stops a command.
 
 On Linux, when the sandbox passed its self-check, the command runs inside it
 (:mod:`.sandbox`); when the self-check failed, no command runs.
@@ -63,10 +65,21 @@ PROCESSES = 64
 TASKS = 512
 MEMORY_MB = 2048
 MEMORY_BYTES = MEMORY_MB * 1024 * 1024
+#: SECURITY: whether the kernel holds ``RLIMIT_DATA`` for the command. XNU on Apple
+#: silicon refuses it below about 418 GB with EINVAL (macOS 12 to 15, Apple developer
+#: forums thread 702803), and macOS enforces no other per-process memory limit, so
+#: there no limit is asked for and only the weighing every
+#: :data:`MEMORY_EVERY_SECONDS` stops a command; memory taken between two weighings
+#: is not held.
+KERNEL_HOLDS_DATA_LIMIT = sys.platform != "darwin"
+#: The data limit the bootstrap is given where the kernel holds none: it sets nothing.
+NO_DATA_LIMIT = 0
 MEMORY_EVERY_SECONDS = 0.5
 LIMITS_BOOTSTRAP = """
 import os, resource, sys
 for name, value in ((resource.RLIMIT_DATA, int(sys.argv[1])), (resource.RLIMIT_NPROC, int(sys.argv[2]))):
+    if value <= 0:
+        continue
     try:
         hard = resource.getrlimit(name)[1]
         if hard != resource.RLIM_INFINITY:
@@ -307,12 +320,14 @@ class _Launch:
 
 def limited(argv: list[str]) -> list[str]:
     """``argv`` started under the memory and task limits of :data:`LIMITS_BOOTSTRAP`; as it
-    is on Windows, whose Job Object holds them."""
+    is on Windows, whose Job Object holds them. The memory limit is asked for only where
+    :data:`KERNEL_HOLDS_DATA_LIMIT`."""
     if os.name == "nt":
         return argv
     tasks = TASKS + process_tree.user_tasks()
+    data = MEMORY_BYTES if KERNEL_HOLDS_DATA_LIMIT else NO_DATA_LIMIT
     bootstrap = [sys.executable, "-I", "-S", "-c", LIMITS_BOOTSTRAP]
-    return [*bootstrap, str(MEMORY_BYTES), str(tasks), *argv]
+    return [*bootstrap, str(data), str(tasks), *argv]
 
 
 def _launch(command: str, folder: str, own: str) -> _Launch | str:

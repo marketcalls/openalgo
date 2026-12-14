@@ -125,10 +125,13 @@ orders without asking never runs commands. Read this before you turn it on.
 - **Limits.** An API model's command is stopped past its time limit, 1 MB of
   output or 2 GB of memory, and may start at most 64 processes (Windows) or
   512 more tasks (elsewhere). Nothing caps how much it writes in the work
-  folder. Off Windows the memory cap (`RLIMIT_DATA`) does not count memory a
+  folder. On Linux the memory cap (`RLIMIT_DATA`) does not count memory a
   command shares or files it writes to a memory-backed folder (`/tmp` inside
-  bubblewrap, `/dev/shm`, which outlives the command), and macOS does not
-  enforce it, so there only the check every half second stops a command.
+  bubblewrap, `/dev/shm`, which outlives the command). macOS holds no memory
+  limit for a process (it refuses `RLIMIT_DATA` under about 418 GB on Apple
+  silicon), so OpenAlgo asks for none there and only the check of the
+  command's memory every half second stops it: memory a command takes between
+  two checks is not held.
   Claude Code and Codex apply their own limits to their commands.
 - **A work folder must name a folder plainly.** On Windows a path through
   `\\?\`, a network or `localhost` share, a name ending in a dot or a space,
