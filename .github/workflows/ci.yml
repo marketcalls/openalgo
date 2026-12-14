@@ -99,11 +99,12 @@ jobs:
             test/test_ci_part.py \
             test/test_ci_runner_retry.py \
             test/test_ci_security_scan.py \
+            test/test_manual_scripts_not_collected.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
             test/test_gthread_historify_writes.py \
             test/test_gthread_hosts_historify_jobs.py \
-            test/test_python_editor.py test/test_rate_limits_simple.py \
+            test/test_rate_limits_simple.py \
             test/test_logout_csrf.py test/test_auth_logout.py \
             test/test_auth_resume.py test/test_auth_upsert_multisession.py \
             test/sandbox/test_execution_backlog.py test/test_event_bus_bounded.py \

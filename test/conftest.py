@@ -244,7 +244,10 @@ def _free_the_broker_login_slot():
 # ordinary arguments rather than fixtures. The order scripts place real orders,
 # or switch analyzer mode, on the running instance with the operator's
 # OPENALGO_API_KEY, and the Telegram chart script writes a linked user, so a
-# pytest run must never start them.
+# pytest run must never start them. The others call whatever answers on
+# 127.0.0.1:5000 with a placeholder key, often the trader's own app, where it
+# can trip the invalid-key IP ban, or a broker's real API;
+# test_manual_scripts_not_collected.py finds new ones.
 #
 # Keep the scripts runnable directly while preventing collection from starting
 # external services or misclassifying their function parameters as fixtures.
@@ -252,7 +255,21 @@ collect_ignore = [
     "test_all_order_types_execution.py",
     "test_analyzer_toggle_restriction.py",
     "test_bot_web.py",
+    "test_broker.py",
+    "test_broker_integration.py",
+    "test_broker_protocol.py",
+    "test_csrf.py",
+    "test_flattrade_protocol.py",
+    "test_greeks_live.py",
+    "test_http_protocol.py",
+    "test_mstock.py",
+    "test_multi_option_greeks_api.py",
+    "test_option_greeks_api.py",
+    "test_option_symbol_api.py",
     "test_options_multiorder_api.py",
+    "test_options_order_api.py",
+    "test_python_editor.py",
+    "test_telegram_alert_api.py",
     "test_telegram_charts.py",
     "test_websocket.py",
     "test_websocket_service.py",
