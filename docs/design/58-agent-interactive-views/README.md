@@ -598,17 +598,18 @@ tool like any other). A failure, a tool that changes something and show_data's
 own answer get none. A turn keeps at most 100 results.
 
 **Choosing.** `show_data(shape, source, options, title)` reads the stored JSON
-as a table (`services/agent/data_shapes.py`) and the view is chosen in code:
+as a table (`services/agent/data_table.py`) and the view is chosen in code
+(`services/agent/data_shapes.py`):
 
 | Shape | View |
 |---|---|
-| ranking | rank bars |
+| ranking | rank bars, or diverging bars when a figure is below zero |
 | change | diverging bars |
 | composition | donut, with a segmented bar beside it on the toggle |
 | composition_over_time | stacked bars |
 | range (before and after, low and high) | dumbbell |
 | meter (one value within its range) | meter |
-| series (one to five over time; two or more rebased to 100) | lines |
+| series (one instrument's close in its own units; two to five indexed to 100) | lines |
 | compare (two to four rows of figures) | compare card |
 | headline | hero number |
 | anything else, or `auto` with no single fit | styled table |
@@ -621,23 +622,42 @@ and picks the one shape they plainly fit. Figures a broker sends as text
 (`"342.50"`) are figures, except in id, token, code and symbol columns. A time
 is an epoch, an ISO date, a broker's order book clock (`17-Dec-2025 10:54:03`)
 or a month or quarter (`Mar 2026`); a time column whose figures are shares
-adding up to 100 at each time is parts over time. A connector read is read from
+adding up to 100 at each time is parts over time. Rows that each name a
+different thing (a symbol, a company, an order id) are entries, never points on
+a line, so an order book, positions with their expiry and a results calendar
+stay tables whatever their times. A record nested in a row is read beside it;
+when two nested records share a name, as an option chain's CE and PE sides do,
+each is named by its side (CE LTP, PE LTP). A figure's format (percent, count,
+money) is read from the whole words of its key, so `pivot_point` is not open
+interest and `share_qty` is a count. A percent change is never a share of a
+whole. A connector read is read from
 the server's own answer, never the page around it, so prose is never drawn. A connector answer whose text is
 prose beside its `structuredContent` (the data its `outputSchema` declares)
 reaches the model as `{"summary": <text>, "data": <structuredContent>}`, so its
-rows are read and drawn like any other. A result that does not fit the shape
+rows are read and drawn like any other; a long answer's page, and a query over
+it, send their rows as `{"columns", "rows"}`, which is read as rows too. A result that does not fit the shape
 asked for is drawn as the table, with one line saying why. A dumbbell keeps
 every row on one axis from zero, so a before and after whose widest gap is
 under 3% of that axis (five stocks' day lows and highs at very different
 prices) is a table too: its two marks would read as one. `options` name columns (`value`, `values`), a `limit` and a
-`sort`, never a figure. The only figures computed are a series rebased to 100,
-the Other slice, a whole's total and a day's move in percent from a previous
-close and a price (shown on the Table side beside them), each from the stored
-values. A chat app
-gets the view's table as text, grouped the Indian way. A routine run draws in a
-chat of its own, so its report, written into the bot's chat and sent to its
+`sort`, never a figure. The only figures computed are several instruments'
+lines indexed to 100 at their first shared date (the card says "Indexed to 100
+at" that date, and the Table side keeps the stored prices), the Other slice, a
+whole's total and a day's move in percent from a previous close and a price
+(shown on the Table side beside them), each from the stored values.
+
+A read that says it left rows out (`truncated`, a `rows_omitted`,
+`results_omitted` or `strikes_omitted` count, a connector page of several, a
+query that matched more rows than it returned) or holds more rows than the
+reader takes (500) is never ranked, totalled or traced: it is shown as a table
+whose line says what was left out. Views of several results lead their table
+with a Source column; results with different columns are a table each, named
+by their result. A chat app gets the view's table as text, grouped the Indian
+way, times as dates, with rows of every result. A routine run draws in a chat
+of its own, so its report, written into the bot's chat and sent to its
 channels, and a check-back's answer sent on carry each view's table in
-Markdown after the text (`data_shapes.tables_drawn`).
+Markdown after the text (`data_text.tables_drawn`), escaped so a connector's
+label cannot become a link.
 
 **Limits.**
 
@@ -648,10 +668,8 @@ Markdown after the text (`data_shapes.tables_drawn`).
   in the browser.
 - Figures from web search, the engines' own web search included, are text, not
   a stored result, and are never drawn: they would be figures the model typed.
-  A read whose answer is text, or one its tool cut short (`truncated`, or a
-  `rows_omitted` count above zero, as a long history sends), is refused the
-  same way; the refusal asks for a larger interval. A table in the answer may still be styled when its cells come from a
-  stored result.
+  A read whose answer is text is refused the same way. A table in the answer
+  may still be styled when its cells come from a stored result.
 
 **Evals.** The `views` suite (hermetic) and `views-live` (each model kind) ask
 40 view questions on the fixed market, NSE's connector and a custom server, and

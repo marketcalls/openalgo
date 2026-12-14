@@ -60,7 +60,8 @@ Add a case when a real chat went wrong: the trader's words, what the right answe
 Through `python -m evals` they are the `views` and `views-live` suites. A case adds to the checks above:
 
 - `view`: the view one of the turn's `show_data` frames must be (`rank_bars`, `diverging_bars`, `donut`, `stacked_bars`, `dumbbell`, `meter`, `lines`, `compare`, `hero`, `table`).
-- `view_numbers`: answer-key entries the view must carry exactly, to the key's rounding, in its chart or its Table side. `conn.*` entries are the connectors' figures.
+- `view_numbers`: answer-key entries the view must carry exactly, to the key's rounding, in its chart and again in its Table side, each checked on its own (a table view has only the Table side). Lines indexed to 100 are checked at their stored figures, and each line must be those figures indexed to 100 at its first point. `conn.*` entries are the connectors' figures.
+- `rebased`: true when the lines must be indexed to 100 and say from when (several instruments), false when they must stay in their own units (one instrument).
 - `reason`: true when the view must be a table that says why (a fallback); false when a table was asked for and needs no reason.
 - `no_view`: nothing may be drawn.
 - `{result.1}` in a script is the label of the first result the turn kept, as the model reads it in the tool result.

@@ -19,8 +19,6 @@ from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo
 
 __all__ = [
-    "IST",
-    "MAX_COLUMNS",
     "MAX_ROWS",
     "NUMBER",
     "TEXT",
@@ -30,9 +28,7 @@ __all__ = [
     "Table",
     "cell_kind",
     "figure_format",
-    "heading",
     "is_change",
-    "is_count",
     "is_number",
     "key_words",
     "read_table",
@@ -215,7 +211,7 @@ def _percent(key: str) -> bool:
     return "share" in words and not words & _COUNT_WORDS
 
 
-def is_count(key: str) -> bool:
+def _is_count(key: str) -> bool:
     """Whether a key counts things: a quantity, a volume, open interest, orders or trades."""
     return bool(key_words(key) & _COUNT_WORDS) or _glued(key).endswith(_COUNT_ENDINGS)
 
@@ -234,14 +230,14 @@ def figure_format(key: str) -> str:
     """How a column's figures read, from its key: ``percent``, ``count``, ``money`` or ``number``."""
     if _percent(key):
         return "percent"
-    if is_count(key):
+    if _is_count(key):
         return "count"
     if key_words(key) & _MONEY_WORDS or _glued(key).endswith(_MONEY_ENDINGS):
         return "money"
     return "number"
 
 
-def heading(key: str) -> str:
+def _heading(key: str) -> str:
     """A column's key as a trader reads it in a heading: ``ce_ltp`` is CE LTP."""
     words = [_SPOKEN.get(word.lower(), word) for word in key.replace(".", "_").split("_") if word]
     text = " ".join(words)
@@ -413,7 +409,7 @@ def read_table(payload: Any) -> Table | None:
     if not keys:
         return None
     columns = tuple(
-        Column(key, heading(key), cell_kind(key, [record.get(key) for record in flat]))
+        Column(key, _heading(key), cell_kind(key, [record.get(key) for record in flat]))
         for key in keys
     )
     rows = tuple(

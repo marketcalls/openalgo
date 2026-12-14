@@ -902,7 +902,8 @@ VISUALIZATION_SECTION = PromptSection(
     body="""
 Pick the renderer by what the data is:
 
-- A price, a quote, or "how is X doing": show_instrument, not a bare number.
+- A price, a quote, or "how is X doing": show_instrument, not a bare number
+  or get_quote's bare quote card.
 - Price over time, a trend, a level or a pattern: plot_price_chart.
 - OI walls, gamma, the IV surface: plot_open_interest, plot_gamma_exposure,
   plot_volatility_surface.

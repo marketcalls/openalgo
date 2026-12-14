@@ -32,7 +32,6 @@ from services.agent.data_table import (
     cell_kind,
     figure_format,
     is_change,
-    is_count,
     is_number,
     key_words,
     time_labels,

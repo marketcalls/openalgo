@@ -87,21 +87,35 @@ function DataViewFrame({
       ) : (
         <TableSide table={view.table} />
       )}
-      {charted &&
-        side === 'chart' &&
-        view.chart?.view === 'lines' &&
-        view.chart.rebased &&
-        view.chart.indexedAt && <Note>Indexed to 100 at {view.chart.indexedAt}</Note>}
+      <ViewNotes view={view} onChart={charted && side === 'chart'} failed={failed} />
+    </SnapshotFrame>
+  )
+}
+
+/** The lines under a view: what its lines are indexed to, why it is a table, what it left out. */
+function ViewNotes({
+  view,
+  onChart,
+  failed,
+}: {
+  view: ChosenView
+  onChart: boolean
+  failed: boolean
+}) {
+  const indexedAt = onChart && view.chart?.view === 'lines' ? view.chart.indexedAt : null
+  const { cut, dropped } = view.table
+  return (
+    <>
+      {indexedAt && <Note>Indexed to 100 at {indexedAt}</Note>}
       {view.reason && <Note>Shown as a table: {view.reason}</Note>}
-      {view.table.cut && !view.reason && <Note>{sentence(view.table.cut)}</Note>}
+      {cut && !view.reason && <Note>{sentence(cut)}</Note>}
       {failed && <Note>The chart could not be drawn, so the stored rows are shown.</Note>}
-      {view.table.dropped > 0 && (
+      {dropped > 0 && (
         <Note>
-          {view.table.dropped} more {view.table.dropped === 1 ? 'row was' : 'rows were'} read than
-          this view holds.
+          {dropped} more {dropped === 1 ? 'row was' : 'rows were'} read than this view holds.
         </Note>
       )}
-    </SnapshotFrame>
+    </>
   )
 }
 
