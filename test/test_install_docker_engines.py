@@ -22,9 +22,15 @@ ROOT = Path(__file__).resolve().parents[1]
 HOME = "/home/appuser"
 DOCKER = CommandContext("linux", home=HOME, container=discovery.DOCKER_CONTAINER)
 QUESTION = (
-    "Install Claude Code and Codex in the container for the Agent's engines? "
+    "Install Claude Code, Codex and Grok Build in the container for the Agent's engines? "
     "You sign in to each yourself. [y/N]: "
 )
+ENGINES = ("claude_code", "codex", "grok")
+PROGRAMS = {
+    "claude_code": f"{HOME}/.local/bin/claude",
+    "codex": f"{HOME}/.local/bin/codex",
+    "grok": f"{HOME}/.grok/bin/grok",
+}
 
 
 def _installer() -> str:
@@ -82,7 +88,7 @@ def test_the_installer_asks_first_and_installs_as_agent_settings_says() -> None:
         r'(?m)^\s*if \[ "\$ENGINES_WANTED" = "true" \]; then\n\s*install_engines$', script
     )
     assert installs is not None
-    for kind in ("claude_code", "codex"):
+    for kind in ENGINES:
         command, _note = install_command(get_spec(kind), DOCKER)
         assert command is not None
         assert f"sudo {command.replace(' -it ', ' ')}" in installs.group(0)
@@ -94,8 +100,20 @@ def test_the_installer_runs_no_sign_in_and_shows_the_one_agent_settings_does() -
 
     assert run, "the installer runs the engines' installers"
     assert not [line for line in run if re.search(r"\b(login|logout|auth)\b", line)]
-    claude = sign_in_command(get_spec("claude_code"), f"{HOME}/.local/bin/claude", DOCKER)
-    assert claude is not None and f"sudo {claude}" in script
+    for kind in ENGINES:
+        shown = sign_in_command(get_spec(kind), PROGRAMS[kind], DOCKER)
+        assert shown is not None and f"sudo {shown}" in script, kind
+
+
+def test_the_readme_shows_each_engine_s_commands_as_agent_settings_does() -> None:
+    readme = (ROOT / "install" / "Docker-install-readme.md").read_text(encoding="utf-8")
+
+    for kind in ENGINES:
+        spec = get_spec(kind)
+        command, _note = install_command(spec, DOCKER)
+        assert command is not None and command in readme, kind
+    grok = sign_in_command(get_spec("grok"), PROGRAMS["grok"], DOCKER)
+    assert grok is not None and grok in readme
 
 
 def test_the_backup_never_copies_appusers_home() -> None:

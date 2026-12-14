@@ -35,7 +35,7 @@ waits on a probe and returns::
           "confinement": "untested",      # the routes replace it from ag_engine
           "reason": str | None,           # a sentence for the trader, when one applies
           "install_command": str | None,  # copyable; server form when needed
-          "install_note": str | None,     # e.g. "Grok Build is not available on Windows."
+          "install_note": str | None,     # e.g. "OpenAlgo does not support Grok Build on Windows yet. ..."
           "update_command": str | None,   # set when outdated
           "sandbox_blocked": bool,        # the CLI's own sandbox refused to start (Linux)
           "sign_in_kind": "terminal" | "device",
@@ -918,9 +918,20 @@ def saved_cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]
 
 def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
     """Why ``spec`` cannot run on this platform at all (no vendor installer), or None."""
-    if spec.install.step_for(platform or current_platform()) is not None:
+    platform = platform or current_platform()
+    if spec.install.step_for(platform) is not None:
         return None
-    return spec.install.unavailable or f"{spec.title} is not available on this system."
+    return _not_offered(spec, platform, f"{spec.title} is not available on this system.")
+
+
+def _not_offered(spec: EngineSpec, platform: str, fallback: str) -> str:
+    """``spec``'s sentence for a system it has no installer for, naming the engines that do."""
+    sentence = spec.install.unavailable or fallback
+    offered = [other.title for other in all_specs() if other.install.step_for(platform)]
+    if not offered:
+        return sentence
+    names = offered[0] if len(offered) == 1 else f"{', '.join(offered[:-1])} and {offered[-1]}"
+    return f"{sentence} On this system OpenAlgo offers {names}."
 
 
 def never_runs_here(spec: EngineSpec, platform: str | None = None) -> str | None:
@@ -1240,7 +1251,9 @@ def install_command(spec: EngineSpec, ctx: CommandContext) -> tuple[str | None, 
             return None, (
                 f"{spec.title} installs with Node.js, which OpenAlgo's Docker image does not have."
             )
-        return None, spec.install.unavailable or f"{spec.title} has no installer for this system."
+        return None, _not_offered(
+            spec, ctx.platform, f"{spec.title} has no installer for this system."
+        )
     if step.method == "npm":
         return _npm_install(step.package or "", ctx), None
     if ctx.container is not None:

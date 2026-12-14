@@ -78,7 +78,7 @@ ask_engines() {
     ENGINES_WANTED="false"
     [ -t 0 ] || return 0
     local answer=""
-    read -r -p "Install Claude Code and Codex in the container for the Agent's engines? You sign in to each yourself. [y/N]: " answer || answer=""
+    read -r -p "Install Claude Code, Codex and Grok Build in the container for the Agent's engines? You sign in to each yourself. [y/N]: " answer || answer=""
     case "$answer" in
         [Yy]|[Yy][Ee][Ss]) ENGINES_WANTED="true" ;;
     esac
@@ -86,11 +86,13 @@ ask_engines() {
 }
 
 install_engines() {
-    log "\n=== Installing Claude Code and Codex in the container ===" "$BLUE"
+    log "\n=== Installing Claude Code, Codex and Grok Build in the container ===" "$BLUE"
     sudo docker exec openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
         || log "Claude Code did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
     sudo docker exec openalgo-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' \
         || log "Codex did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    sudo docker exec openalgo-web bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash' \
+        || log "Grok Build did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
 }
 
 ask_remote_mcp_orders() {
@@ -1105,9 +1107,10 @@ log "\nNext Steps:" "$YELLOW"
 log "1. Visit https://$DOMAIN to access OpenAlgo" "$GREEN"
 log "2. Create your admin account and login" "$GREEN"
 log "3. Open Broker Configuration and add your broker's keys. The page shows the redirect URL to register in your broker's developer console." "$GREEN"
-log "4. Optional: Agent settings > Engines shows how to install Claude Code or Codex in the container and sign in. You run each sign-in yourself, for example:" "$GREEN"
+log "4. Optional: Agent settings > Engines shows how to install Claude Code, Codex or Grok Build in the container and sign in. You run each sign-in yourself, for example:" "$GREEN"
 log "   sudo docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login" "$BLUE"
 log "   Codex signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth" "$BLUE"
+log "   Grok Build signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.grok/bin/grok login --device-auth" "$BLUE"
 
 log "\nUseful Commands:" "$YELLOW"
 log "View status:  openalgo-status" "$BLUE"

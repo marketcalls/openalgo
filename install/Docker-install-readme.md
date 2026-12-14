@@ -174,6 +174,17 @@ Agent settings shows these same commands for your container. The program and you
 - **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout`.
 - **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode`, so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
 
+### Grok Build for the Agent (optional)
+
+The image does not include it either. Install it inside the container with xAI's own installer, then sign in once yourself. Run these on the machine that runs Docker (add `sudo` if your Docker needs it):
+
+```bash
+docker exec -it openalgo-web bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash'
+docker exec -it openalgo-web /home/appuser/.grok/bin/grok login --device-auth
+```
+
+The sign-in shows a page and a code; open the page, enter the code and approve. Grok Build also signs in from **Agent settings > Engines** with a code. The program (`~/.grok/bin/grok`) and your sign-in (under `~/.grok`) live on the `openalgo_home` volume, so updating the image keeps them, and Agent settings shows these same commands for your container. What to know above applies to it too: OpenAlgo never signs in for you, the installer is xAI's own (`curl | bash`, the latest version, run as `appuser`), and `docker compose down -v` deletes it with your sign-in. OpenAlgo finds Grok Build, reads its sign-in and lists its models, but does not run Grok Build replies yet.
+
 ---
 
 ## Server Installation (Ubuntu/Debian with SSL)
@@ -233,7 +244,7 @@ The script will ask you for:
 - Whether to enable Remote MCP (optional)
 - Whether AI clients connected through Remote MCP may place, modify and cancel live orders (asked only when you enable it; defaults to No)
 - Whether to set up fail2ban (optional, default No)
-- Whether to install Claude Code and Codex in the container for the Agent (optional, default No). It installs them only; you run each sign-in yourself, and the script prints the commands at the end
+- Whether to install Claude Code, Codex and Grok Build in the container for the Agent (optional, default No). It installs them only; you run each sign-in yourself, and the script prints the commands at the end
 - Confirmation to proceed
 
 It does not ask for your broker. After installation, sign in, open **Broker Configuration**, choose your broker and add its keys. Register `https://<your-domain>/<broker>/callback` in your broker's developer console; Broker Configuration shows it when you choose the broker. Reinstalling over an existing `/opt/openalgo` keeps its `.env` and keys.

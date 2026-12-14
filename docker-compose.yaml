@@ -17,8 +17,9 @@ services:
       - openalgo_strategies:/app/strategies  # Python strategies (named volume)
       - openalgo_keys:/app/keys          # API keys/certificates (named volume)
       - openalgo_tmp:/app/tmp            # Temporary directory for numba/scipy (named volume)
-      # appuser's home: the Claude Code and Codex programs you install in the
-      # container and their sign-ins live here, so image updates keep them.
+      # appuser's home: the Claude Code, Codex and Grok Build programs you
+      # install in the container and their sign-ins live here, so image updates
+      # keep them.
       - openalgo_home:/home/appuser
       # Long form with create_host_path off on purpose: when .env is missing
       # on the host, Docker stops with "bind source path does not exist"

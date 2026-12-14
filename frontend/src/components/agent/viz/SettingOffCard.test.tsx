@@ -77,17 +77,33 @@ describe('SettingOffCard', () => {
     )
   })
 
-  it('names a control in the chat itself, with no button', () => {
-    renderAt('/agent/c/12', {
-      switch: 'chat_level',
-      ability: 'Running commands in a container below Full access',
-      name: 'Full access',
-      where: 'this chat',
-      path: '',
-    })
+  const CHAT_LEVEL = {
+    switch: 'chat_level',
+    ability: 'Running commands in a container below Full access',
+    name: 'Full access',
+    where: 'this chat',
+    path: '/agent/c/12',
+  }
+
+  it("opens a chat's own level on the Agent page from the /trading panel", () => {
+    renderAt('/trading', CHAT_LEVEL)
     expect(screen.getByTestId('setting-off-card')).toHaveTextContent(
       'Running commands in a container below Full access is off. Turn on Full access in this chat.'
     )
+    expect(screen.getByRole('link', { name: 'Open this chat on the Agent page' })).toHaveAttribute(
+      'href',
+      '/agent/c/12'
+    )
+  })
+
+  it("names a chat's own level with no button on that chat, where its menu is", () => {
+    renderAt('/agent/c/12', CHAT_LEVEL)
+    expect(screen.getByTestId('setting-off-card')).toHaveTextContent(
+      'Turn on Full access in this chat.'
+    )
+    expect(screen.queryByRole('link')).toBeNull()
+    renderAt('/agent/c/12', { ...CHAT_LEVEL, path: '' })
+    expect(screen.getAllByTestId('setting-off-card')).toHaveLength(2)
     expect(screen.queryByRole('link')).toBeNull()
   })
 
