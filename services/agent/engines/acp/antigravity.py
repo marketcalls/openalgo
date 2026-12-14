@@ -18,15 +18,19 @@ Security invariant, the confinement lever, written before every turn
 (:func:`prepare`): ``settings.json`` replaced whole with ``toolPermission``
 ``strict``, which asks before every action of agy's own, ``agentMode``
 ``default`` and deny rules for its shell, file and web actions; an empty
-``mcp_config.json`` in place of any MCP server configuration. The session
-must hold mode ``default``. The ACP core rejects every permission request
+``mcp_config.json`` in place of any MCP server configuration; and
+``config/agents`` holding only OpenAlgo's own agent (:data:`AGENT`), which
+every session runs (``--agent``), so agy has none of its built-in tools.
+agy 1.5.30 runs its default agent, built-in tools included, when the agent
+it is given is not there. The session must hold mode ``default``. The ACP core rejects every permission request
 but a bridge call's, and takes a call of agy's own as refused by its deny
 rules only on agy's exact words for that (:func:`deny_rule_refusal`), so
 agy's own tools run nothing. agy 1.5.30 reports a call of its own as
 ``in_progress`` before its permission check, so the tripwire judges that
 call when it ends (``AcpLaunch.own_calls_end_first``). The bridge is the
 session's only MCP server, mounted over loopback HTTP since agy 1.5.30 takes
-MCP servers only by URL. agy names a bridge tool ``mcp_<server>_<tool>``.
+MCP servers only by URL. agy names a bridge tool ``mcp_<server>_<tool>``,
+in a call's ``name``; its title is ``Run <tool>`` (:func:`call_name`).
 
 Known open risk: agy 1.5.30 loads a session's MCP tools lazily through its
 own ``call_mcp_tool`` unless the session names the server in
@@ -92,6 +96,7 @@ from services.agent.frames import ErrorKind
 TITLE = "Antigravity"
 ACCOUNT = "Google"
 
+AGENT_NAME = "openalgo"
 #: agy's log records every ACP message, the bridge's bearer token included.
 LAUNCH_ARGS = (
     "acp",
@@ -99,6 +104,8 @@ LAUNCH_ARGS = (
     "--include-default-customizations=false",
     "--log-file",
     os.devnull,
+    "--agent",
+    AGENT_NAME,
 )
 
 #: What every turn's ``settings.json`` holds, replacing whatever was there.
@@ -117,6 +124,21 @@ SETTINGS: Mapping[str, Any] = {
     },
 }
 MCP_CONFIG: Mapping[str, Any] = {"mcpServers": {}}
+#: The agent every session runs (``--agent``). agy 1.5.30 keeps its built-in
+#: tools for its default agent even when ``session/new`` asks it to drop them;
+#: a custom agent with ``excludeDefaultComponents`` runs without its built-in
+#: tools, skills and commands, and lists no tools of its own.
+AGENT = (
+    "---\n"
+    f"name: {AGENT_NAME}\n"
+    "description: OpenAlgo's assistant, with OpenAlgo's tools only.\n"
+    "excludeDefaultComponents: true\n"
+    "tools: []\n"
+    "---\n"
+    "Answer the trader with the tools OpenAlgo gives you.\n"
+)
+#: Where agy 1.5.30 reads custom agents under ``<home>/.gemini``.
+AGENTS_FOLDER = ("config", "agents")
 #: The folders agy 1.5.30 reads skills, rules and workflows from in its working
 #: folder and each folder above it up to the repository root (the nearest one
 #: holding ``.git``), as its own guide says; with no repository it read only its
@@ -131,12 +153,15 @@ PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins
 _LIMIT = re.compile(r"RESOURCE_EXHAUSTED|quota|rate limit|too many requests", re.I)
 
 
-def _write_atomic(path: Path, value: Mapping[str, Any]) -> None:
+def _write_atomic(path: Path, value: Mapping[str, Any] | str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix=".openalgo-", dir=path.parent)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump(value, out)
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as out:
+            if isinstance(value, str):
+                out.write(value)
+            else:
+                json.dump(value, out)
             out.flush()
             os.fsync(out.fileno())
         os.replace(temporary, path)
@@ -170,13 +195,23 @@ def _remove(path: Path) -> None:
 
 
 def prepare(env: Mapping[str, str]) -> None:
-    """Replace agy's settings and MCP server configuration in the turn's home, and
-    remove the plugins agy would load there."""
+    """Replace agy's settings, MCP server configuration and custom agents in the turn's
+    home with OpenAlgo's, and remove the plugins agy would load there."""
     folder = gemini_dir(env)
     _write_atomic(folder / "antigravity-cli" / "settings.json", SETTINGS)
     _write_atomic(folder / "config" / "mcp_config.json", MCP_CONFIG)
     for plugins in PLUGIN_FOLDERS:
         _remove(folder.joinpath(*plugins))
+    agents = folder.joinpath(*AGENTS_FOLDER)
+    _remove(agents)
+    _write_atomic(agents / f"{AGENT_NAME}.md", AGENT)
+
+
+def call_name(update: Mapping[str, Any]) -> object:
+    """The tool a call is of: agy 1.5.30 titles a call after its action (``Run <tool>``,
+    ``File <path>``) and names the tool in ``name``."""
+    name = update.get("name")
+    return name if isinstance(name, str) and name else update.get("title")
 
 
 def session_setup(
@@ -423,14 +458,16 @@ SPEC = EngineSpec(
         prepare=prepare,
         session_setup=session_setup,
         session_options={"mode": "default"},
+        call_name=call_name,
     ),
     bridge_mount="acp_http",
     confinement=Confinement(
         lever=(
             "settings.json replaced every turn: toolPermission strict, agentMode default, "
             "deny command, read_file, write_file, read_url and execute_url; no MCP server of "
-            "its own; session mode default; every permission request but a bridge call's "
-            "rejected"
+            "its own; OpenAlgo's own agent, without agy's built-in tools, the only custom "
+            "agent and the one every session runs; session mode default; every permission "
+            "request but a bridge call's rejected"
         ),
         confinable=True,
         tool_prefix="mcp_{server}_",

@@ -1138,9 +1138,22 @@ bridge's bearer token included, so it goes to the null device.
   `toolPermission: strict`, `agentMode: default` and deny rules for
   `command(*)`, `read_file(*)`, `write_file(*)`, `read_url(*)` and
   `execute_url(*)`; replaces `.gemini/config/mcp_config.json` with no servers;
-  and removes `antigravity-cli/builtin/plugins` and `config/plugins` (a link or
-  junction is removed itself, never followed). A hostile file there is
-  replaced, never merged.
+  removes `antigravity-cli/builtin/plugins` and `config/plugins` (a link or
+  junction is removed itself, never followed); and replaces `config/agents`
+  with OpenAlgo's own agent alone (`openalgo.md`: `excludeDefaultComponents:
+  true`, `tools: []`), which every session runs (`agy acp --agent openalgo`).
+  A hostile file there is replaced, never merged.
+- Built-in tools: in a real safety Test the default agent reported 17 tools
+  of its own (`read_file`, `run_command`, `write_file`, `edit_file`,
+  `search_web`, subagents, workflows, `swarm`, `schedule` and more), and agy
+  1.5.30 ignores `session/new`'s `disableBuiltInTools` for that agent (its
+  binary logs "Session asked to disable built-in tools; not supported by the
+  default agent yet, keeping them"). A custom agent with
+  `excludeDefaultComponents: true` drops them: with it, a real `session/new`
+  (no prompt) offered only the `learn` and `plan` commands in place of the
+  default agent's eleven. An agent name agy cannot find runs the default agent
+  without a word, so the Test, which lists what agy reports, is what shows the
+  agent held.
 - Session: the bridge is mounted over loopback HTTP (agy takes MCP servers
   only by URL), named in `_meta.antigravity.eagerMcpServers` (else its tools
   load lazily through `call_mcp_tool`), with OpenAlgo's instructions in
@@ -1176,7 +1189,11 @@ bridge's bearer token included, so it goes to the null device.
   then refused by `read_file(*)`, as agy's record of that session says), so
   the tripwire judges such a call when it ends (`own_calls_end_first`): one
   that completes, fails in any other words or is still open when the turn
-  ends is a breach.
+  ends is a breach. agy titles a call after its action (`Run <tool>`, `File
+  <path>`) and names the tool in a `name` field of its own, which the core
+  reads (`AcpLaunch.call_name`): a bridge call only by the exact
+  `mcp_<this turn's bridge>_<tool>` of a tool the bridge offers, and still a
+  breach if it never reaches the bridge.
 - Saved memories: `agy acp` takes no `--disable-memory` (1.5.30 exits with its
   usage). agy reads and writes its memories with tools of its own, so a call
   of them the session reports asks and is rejected, or ends the turn as a

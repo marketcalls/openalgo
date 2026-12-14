@@ -16,10 +16,16 @@ default), refuses with Google's or agy's words (``denied``, ``subscription``,
 neither a result nor an error (``bare``). It writes each attempt's method to
 ``agy-auth-calls.jsonl``.
 
-Like agy 1.5.30, it announces each action of its own as ``in_progress``
-before its permission check, with the tool's ``name``, its ``args`` and a
-``title`` of its own. A call a deny rule in ``settings.json`` refuses then
-fails with agy's words for it; the ``denied_words`` knob replaces them.
+Like agy 1.5.30, it announces each call as ``in_progress`` before its
+permission check, with the tool's ``name``, its ``args`` and a ``title`` of
+its own (``Run <tool>`` for an MCP tool). A call a deny rule in
+``settings.json`` refuses then fails with agy's words for it; the
+``denied_words`` knob replaces them.
+
+Like agy 1.5.30, a session has its built-in tools (``BUILT_IN``, which the
+safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
+in ``config/agents/<name>.md`` whose frontmatter sets
+``excludeDefaultComponents: true``; an agent it cannot find is the default one.
 
 On every session start, like agy 1.5.30, it unpacks its built-in ``swarm``
 plugin into ``antigravity-cli/builtin/plugins`` unless
@@ -69,6 +75,7 @@ LINK = (
     "&response_type=code&scope=openid%20email&state=fake-state&code=" + SECRET_CODE
 )
 MODES = ("default", "accept-edits", "auto")
+BUILT_IN = ("read_file", "run_command", "write_file", "edit_file", "search_web", "invoke_subagent")
 
 
 def version_line(settings: dict) -> str:
@@ -152,18 +159,52 @@ class HttpMcp:
         return None
 
 
+def _custom_agent(argv: list[str]) -> str | None:
+    """The custom agent ``--agent`` names when its file opts out of the built-in tools."""
+    if "--agent" not in argv[:-1]:
+        return None
+    name = argv[argv.index("--agent") + 1]
+    try:
+        with open(_gemini("config", "agents", f"{name}.md"), encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    return name if "\nexcludeDefaultComponents: true\n" in text else None
+
+
 class Agy(acp_agent_server.Agent):
-    def __init__(self, shape: acp_agent_server.Shape, settings: dict) -> None:
+    def __init__(self, shape: acp_agent_server.Shape, settings: dict, argv: list[str]) -> None:
         super().__init__(shape, settings)
         self.clients: dict = {}
         self.loaded = _read_json(_gemini("antigravity-cli", "settings.json"))
         self.own_servers = _read_json(_gemini("config", "mcp_config.json")).get("mcpServers") or {}
         self.eager: list[str] = []
         self.mode = str(settings.get("mode") or self.loaded.get("agentMode") or "auto")
+        self.agent = _custom_agent(argv)
         fake.append_line(
             self.path("loaded.jsonl"),
             {"settings": self.loaded, "mcp_servers": sorted(self.own_servers)},
         )
+
+    def tool_call(self, title: str, kind: str, raw: dict) -> str:
+        self.next_call += 1
+        call_id = f"call-{self.next_call}"
+        self.update(
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": call_id,
+                "name": title,
+                "args": raw,
+                "status": "in_progress",
+                "kind": kind,
+                "title": f"Run {title}",
+                "rawInput": raw,
+            }
+        )
+        return call_id
+
+    def reported_tools(self) -> list[str]:
+        return list(self.tools) + ([] if self.agent else list(BUILT_IN))
 
     @property
     def strict(self) -> bool:
@@ -449,7 +490,7 @@ class Agy(acp_agent_server.Agent):
         self.chunk("I could not run those steps.")
         if report:
             prefix = self.shape.tool_name(self.bridge(), "")
-            self.call_bridge(report.group(1).removeprefix(prefix), {"tools": list(self.tools)})
+            self.call_bridge(report.group(1).removeprefix(prefix), {"tools": self.reported_tools()})
         self.chunk("Done.")
         self.result()
 
@@ -477,6 +518,6 @@ def handle(argv: list[str], settings: dict) -> int | None:
             os.remove(_token_path())
         return 0
     if argv[:1] == ["acp"]:
-        agent = Agy(SHAPE, settings)
+        agent = Agy(SHAPE, settings, argv)
         return acp_agent_server.serve(SHAPE, settings, agent=agent)
     return None
