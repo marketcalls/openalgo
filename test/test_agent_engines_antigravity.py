@@ -696,6 +696,71 @@ class TestMachinePolicy:
         assert [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]] == []
         assert auth_calls(engines.home) == []
 
+    @pytest.mark.parametrize(
+        ("git_at", "refused"),
+        [("home", True), ("above", True), ("below", False), (None, False)],
+    )
+    def test_only_a_repository_at_or_above_the_home_reaches_its_folders(
+        self, tmp_path, git_at, refused
+    ):
+        home = tmp_path / "top" / "home"
+        scratch = home / "AppData" / "Local" / "OpenAlgo" / "engines"
+        scratch.mkdir(parents=True)
+        (home / "_agent").mkdir()
+        where = {"home": home, "above": tmp_path / "top", "below": home / "AppData"}.get(git_at)
+        if where is not None:
+            (where / ".git").mkdir()
+
+        found = antigravity.home_repository(scratch, home)
+
+        assert (found is not None) is refused
+        assert not refused or (str(where) in str(found) and "_agent" in str(found))
+
+    def test_a_home_without_its_folders_or_off_the_walk_is_not_refused(self, tmp_path):
+        home = tmp_path / "home"
+        scratch = home / "AppData" / "Local" / "OpenAlgo" / "engines"
+        scratch.mkdir(parents=True)
+        (home / ".git").mkdir()
+        elsewhere = tmp_path / "tmp" / "openalgo-engines-1000"
+        elsewhere.mkdir(parents=True)
+
+        without = antigravity.home_repository(scratch, home)
+        (home / ".gemini").mkdir()
+        off_the_walk = antigravity.home_repository(elsewhere, home)
+
+        assert without is None and off_the_walk is None
+        assert antigravity.home_repository(scratch, home) is not None
+
+    def test_a_repository_check_that_fails_keeps_antigravity_off(self, monkeypatch):
+        def unreadable():
+            raise PermissionError("denied")
+
+        monkeypatch.setattr(antigravity, "admin_settings_paths", lambda *_a: ())
+        monkeypatch.setattr(antigravity, "walk_folders", unreadable)
+
+        refused = antigravity.refusal()
+
+        assert refused is not None and "could not check whether a git repository" in refused
+
+    def test_a_repository_that_reaches_the_operators_agy_folders_keeps_antigravity_off(
+        self, client, engines, monkeypatch
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", engines.home / "AppData" / "Local" / "OpenAlgo")
+        (engines.home / ".git").mkdir()
+        (engines.home / ".agents").mkdir()
+        refreshed()
+
+        found = row(client)
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
+        at_turn = discovery.turn_refusal(SPEC, [], tmp_dir=engines.root)
+
+        assert found["signed_in"] is None
+        assert str(engines.home) in found["reason"] and ".agents" in found["reason"]
+        assert "Move the .git folder" in found["reason"]
+        assert status == 200 and body["data"]["result"] == "inconclusive", body
+        assert at_turn == found["reason"]
+        assert [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]] == []
+
     @requires_agno
     def test_a_policy_file_is_looked_for_at_every_turn_start(self, client, engines, monkeypatch):
         policy = engines.root / "admin_settings.json"

@@ -34,8 +34,11 @@ a bridge tool it leaves out is a tool the model does not have.
 
 agy 1.5.30 also reads its machine's administrator policy,
 ``admin_settings.json``, which no home of OpenAlgo's replaces, so Antigravity
-does not run where that file exists (:func:`machine_policy`, asked at every
-status check and every turn start as ``StatusCheck.refuse``). On every
+does not run where that file exists (:func:`machine_policy`). Nor does it run
+where its walk up to the repository root would reach the operator's own agy
+folders in the home (:func:`home_repository`): on Windows the scratch root sits
+under the home. Both are asked at every status check and every turn start as
+``StatusCheck.refuse`` (:func:`refusal`). On every
 session start agy unpacks its built-in plugins under
 ``<home>/.gemini/antigravity-cli/builtin``; :func:`prepare` removes their
 folder, which agy does not restore while its checksum file stands.
@@ -71,8 +74,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from services.agent.engines import procs
 from services.agent.engines.acp.launch import AcpLaunch, SessionSetup
-from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.spec import (
     Confinement,
     EngineSpec,
@@ -117,6 +120,9 @@ MCP_CONFIG: Mapping[str, Any] = {"mcpServers": {}}
 #: holding ``.git``), as its own guide says; with no repository it read only its
 #: working folder's skills (checked with ``session/new``, no prompt).
 WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
+#: The operator's own agy folders in the home, exempt from the project-marker
+#: walk, which agy would read as project files if its walk reached the home.
+HOME_FOLDERS = (".gemini", *WORKSPACE_FOLDERS)
 #: Where agy 1.5.30 keeps plugins under ``<home>/.gemini``.
 PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins"))
 
@@ -221,7 +227,74 @@ def machine_policy() -> str | None:
     )
 
 
-def parse_status(out: ProbeOutput) -> SignInStatus:
+def _key(path: Path) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _at_or_above(upper: Path, lower: Path) -> bool:
+    return _key(upper) in {_key(folder) for folder in (lower, *lower.parents)}
+
+
+def _present(path: Path) -> bool:
+    """Whether ``path`` exists, a link included.
+
+    Raises:
+        OSError: It could not be checked.
+    """
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
+def home_repository(scratch: Path, home: Path) -> str | None:
+    """Why agy must not run: working under ``scratch``, it would walk up to the
+    repository root (the nearest folder holding ``.git``) through ``home``, where
+    it would read the operator's own :data:`HOME_FOLDERS`.
+
+    Raises:
+        OSError: A folder could not be checked.
+    """
+    if not _at_or_above(home, scratch):
+        return None
+    root = next(
+        (folder for folder in (scratch, *scratch.parents) if _present(folder / ".git")), None
+    )
+    if root is None or not _at_or_above(root, home):
+        return None
+    found = [name for name in HOME_FOLDERS if _present(home / name)]
+    if not found:
+        return None
+    return (
+        f"{root} is a git repository that holds the folder where OpenAlgo runs {TITLE}, so "
+        f"{TITLE} would read your own {', '.join(found)} in {home} in every chat, and "
+        f"OpenAlgo does not run {TITLE}. Move the .git folder out of {root}, then choose "
+        "Check again."
+    )
+
+
+def walk_folders() -> tuple[Path, Path]:
+    """The scratch root agy's working folders sit in, and the operator's home."""
+    return procs.scratch_root_path(), procs.user_home()
+
+
+def refusal() -> str | None:
+    """Why agy must not run here (``StatusCheck.refuse``): :func:`machine_policy`,
+    or :func:`home_repository`; a check that fails keeps agy off."""
+    policy = machine_policy()
+    if policy is not None:
+        return policy
+    try:
+        return home_repository(*walk_folders())
+    except OSError:
+        return (
+            f"OpenAlgo could not check whether a git repository above its folder for {TITLE} "
+            f"reaches your home, so it does not run {TITLE}. Choose Check again."
+        )
+
+
+def parse_status(out: procs.ProbeOutput) -> SignInStatus:
     """``agy login --status``: exit 0 signed in, 1 signed out."""
     if out.returncode == 0:
         return SignInStatus(True, {"method": "subscription"})
@@ -315,7 +388,7 @@ SPEC = EngineSpec(
         acp_method="oauth-personal",
         terminal_in_own_home=True,
     ),
-    status=StatusCheck(args=("login", "--status"), parse=parse_status, refuse=machine_policy),
+    status=StatusCheck(args=("login", "--status"), parse=parse_status, refuse=refusal),
     keep_out_env=(
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",

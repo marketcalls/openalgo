@@ -1147,7 +1147,12 @@ bridge's bearer token included, so it goes to the null device.
   only its working folder's skills (checked with `session/new` and skills
   planted at three levels, no prompt). They are project markers, so one above
   the scratch root keeps turns off; the operator's own copies in the home are
-  exempt, as `.gemini` is.
+  exempt, as `.gemini` is. On Windows the scratch root sits under the home, so
+  where the nearest `.git` above it is at or above a home holding `.gemini`,
+  `.agents`, `.agent`, `_agents` or `_agent`, agy's walk would reach those, and
+  Antigravity is refused with a sentence naming the repository and the fix,
+  through the same `StatusCheck.refuse` as the machine policy; a check that
+  fails refuses too.
 - Calls: a permission request is allowed only for a bridge call. A call agy's
   deny rules refused, answered with exactly agy's words (`'<tool> <action>' is
   denied by your permission settings (Matches user-configured deny rule.)`,
