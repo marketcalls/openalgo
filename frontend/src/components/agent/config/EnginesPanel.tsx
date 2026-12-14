@@ -33,6 +33,10 @@ function signedInText(engine: EngineSnapshot): string {
   return 'Unknown'
 }
 
+function startsSignIn(engine: EngineSnapshot): boolean {
+  return engine.sign_in_kind === 'device' || engine.sign_in_kind === 'acp_browser'
+}
+
 function onApiKey(engine: EngineSnapshot): boolean {
   return engine.signed_in === true && engine.sign_in_method === 'api_key'
 }
@@ -43,10 +47,9 @@ function onFreeModels(engine: EngineSnapshot): boolean {
 
 function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
   if (!onApiKey(engine)) return null
-  const next =
-    engine.sign_in_kind === 'device'
-      ? ' Choose Sign in again to replace it with a subscription sign-in.'
-      : ' Run the sign-in command below to replace it with a subscription sign-in.'
+  const next = startsSignIn(engine)
+    ? ' Choose Sign in again to replace it with a subscription sign-in.'
+    : ' Run the sign-in command below to replace it with a subscription sign-in.'
   return (
     <p className="text-sm text-muted-foreground">
       {engine.title} is signed in with an API key, so whatever it runs is billed to that API
@@ -307,7 +310,7 @@ function RowBody({
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
           <FreeModelsNote engine={engine} />
-          {engine.sign_in_kind === 'device' ? (
+          {startsSignIn(engine) ? (
             <EngineDeviceSignIn engine={engine} />
           ) : (
             <TerminalSignIn

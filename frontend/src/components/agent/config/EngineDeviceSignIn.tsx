@@ -92,6 +92,7 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
           title={title}
           flow={current}
           linkHosts={engine.link_hosts}
+          inBrowser={engine.sign_in_kind === 'acp_browser'}
           onCancel={() => cancel.mutate()}
           cancelling={cancel.isPending}
         />
@@ -149,8 +150,9 @@ function SignInActions({
     return (
       <div className="space-y-2">
         <p className="text-sm text-muted-foreground">
-          This starts {title}'s own sign-in on the machine running OpenAlgo. OpenAlgo shows only the
-          link and code {title} prints, and never reads what {title} stores once it is signed in.
+          {engine.sign_in_kind === 'acp_browser'
+            ? `This starts ${title}'s own sign-in, which opens its sign-in page in this computer's browser. ${title} takes the answer itself: OpenAlgo sees no code and never reads what ${title} stores once it is signed in.`
+            : `This starts ${title}'s own sign-in on the machine running OpenAlgo. OpenAlgo shows only the link and code ${title} prints, and never reads what ${title} stores once it is signed in.`}
         </p>
         <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
           {starting ? 'Starting' : `Sign in to ${title}`}

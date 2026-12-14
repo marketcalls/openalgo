@@ -145,6 +145,32 @@ describe('DeviceCodeCard', () => {
     expect(screen.getByRole('button', { name: 'Cancel sign-in' })).toBeInTheDocument()
   })
 
+  it('tells a browser sign-in to finish in the window the CLI opened, with no link, code or countdown', () => {
+    render(
+      <DeviceCodeCard
+        title="Antigravity"
+        flow={signInFlow({
+          kind: 'antigravity',
+          verification_url: null,
+          user_code: null,
+          expires_at: Date.now() / 1000 + 300,
+        })}
+        linkHosts={[]}
+        inBrowser
+        onCancel={vi.fn()}
+        cancelling={false}
+      />
+    )
+
+    expect(
+      screen.getByText(/Finish signing in in the browser window Antigravity opened/)
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.queryByText(/Expires in/)).toBeNull()
+    expect(screen.queryByText(/Waiting for Antigravity/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Cancel sign-in' })).toBeInTheDocument()
+  })
+
   it('offers the link alone when the vendor prints no code', () => {
     renderCard({ user_code: null })
 

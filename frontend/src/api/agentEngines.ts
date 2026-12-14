@@ -47,7 +47,7 @@ import { type AgentModel, agentQueryKeys } from './agent'
 import { webClient } from './client'
 
 /** The engines this release serves. */
-export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode'
+export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode' | 'antigravity'
 
 /**
  * How the operator signs an engine's CLI in.
@@ -56,7 +56,11 @@ export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode'
  *   is always this kind.
  * - `device`: OpenAlgo starts the vendor CLI's own device login and shows only
  *   the vendor's link and code.
- * - `acp_browser`, `pasted_code`, `none`: later engines.
+ * - `acp_browser`: OpenAlgo starts the CLI's own sign-in, which opens the
+ *   vendor's page in the browser of the machine running OpenAlgo; the flow
+ *   carries neither a link nor a code. Offered only to a browser on that
+ *   machine; any other gets the row as `terminal`.
+ * - `pasted_code`, `none`: later engines.
  */
 export type EngineSignInKind = 'terminal' | 'device' | 'acp_browser' | 'pasted_code' | 'none'
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
 import { AgentEvents } from '@/components/agent/AgentEvents'
 import {
+  antigravitySnapshot,
   claudeSnapshot,
   codexSnapshot,
   grokSnapshot,
@@ -290,6 +291,39 @@ describe('EnginesPanel', () => {
     expect(await within(grok).findByText('QWER-TYUI')).toBeInTheDocument()
     expect(api.startEngineSignIn).toHaveBeenCalledWith('grok', false)
     expect(within(grok).getByRole('link', { name: 'accounts.x.ai/device' })).toBeInTheDocument()
+  })
+
+  it('starts Antigravity, which opens Google in this browser and shows no link or code', async () => {
+    served = listing([antigravitySnapshot()])
+    startsWith(
+      signInFlow({
+        kind: 'antigravity',
+        verification_url: null,
+        user_code: null,
+        expires_at: null,
+      })
+    )
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    expect(within(agy).getByText(/OpenAlgo sees no code/)).toBeInTheDocument()
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in to Antigravity' }))
+
+    expect(
+      await within(agy).findByText(/Finish signing in in the browser window Antigravity opened/)
+    ).toBeInTheDocument()
+    expect(api.startEngineSignIn).toHaveBeenCalledWith('antigravity', false)
+    expect(within(agy).queryByRole('link', { name: /google/i })).toBeNull()
+  })
+
+  it('gives a browser on another machine the command in OpenAlgo home, not a button', async () => {
+    const command = antigravitySnapshot().sign_in_command
+    served = listing([antigravitySnapshot({ sign_in_kind: 'terminal' })])
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    expect(within(agy).getByText(command as string)).toBeVisible()
+    expect(within(agy).queryByRole('button', { name: 'Sign in to Antigravity' })).toBeNull()
   })
 
   it('shows a sign-in that is already running when the page opens', async () => {

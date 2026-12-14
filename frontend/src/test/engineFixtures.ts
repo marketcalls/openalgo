@@ -78,6 +78,27 @@ export function opencodeSnapshot(overrides: Partial<EngineSnapshot> = {}): Engin
   })
 }
 
+export function antigravitySnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'antigravity',
+    title: 'Antigravity',
+    path: 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe',
+    candidates: ['C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe'],
+    version: '1.5.30',
+    signed_in: false,
+    account: null,
+    sign_in_method: null,
+    install_command: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    sign_in_kind: 'acp_browser',
+    sign_in_command:
+      "& { $before = $env:USERPROFILE; try { $env:USERPROFILE = 'C:\\Users\\trader\\AppData\\Local\\OpenAlgo\\engines\\home-antigravity\\home'; & 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe' login } finally { $env:USERPROFILE = $before } }",
+    can_sign_out: true,
+    link_hosts: [],
+    docs_url: 'https://antigravity.google/docs/getting-started?tab=cli',
+    ...overrides,
+  })
+}
+
 export function grokSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
   return codexSnapshot({
     kind: 'grok',
