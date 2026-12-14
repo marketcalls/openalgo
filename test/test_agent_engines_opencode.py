@@ -36,6 +36,7 @@ from services.agent.engines.confinement import foreign_reported, report_name
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
 from services.agent.engines.spec import ModelList, get_spec, tool_prefix_of
+from services.agent.engines.turn import TurnRequest
 from services.agent.frames import ErrorKind
 from services.agent.tools import TOOLKITS, agno_available
 from utils import stream_registry
@@ -100,6 +101,17 @@ class TestModels:
 
         assert [option.id for option in options] == ["opencode/big-pickle", "openai/gpt-6"]
         assert default is None
+
+    def test_an_id_a_turn_would_refuse_is_not_listed(self):
+        longest = "p/" + "m" * 126
+        printed = f"{longest}\n{longest}x\n"
+
+        options, _ = opencode.parse_models(out(printed))
+
+        assert [option.id for option in options] == [longest]
+        TurnRequest(
+            engine_kind="opencode", conversation_id=1, message="hi", system_prompt="", model=longest
+        )
 
     def test_the_list_is_bounded(self):
         printed = "".join(f"p/m{index}\n" for index in range(opencode.MAX_MODELS + 20))

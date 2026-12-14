@@ -45,6 +45,7 @@ from services.agent.engines.spec import (
     npm,
 )
 from services.agent.engines.status import SignInStatus
+from services.agent.engines.turn import model_id_ok
 from services.agent.frames import ErrorKind
 
 TITLE = "OpenCode"
@@ -214,7 +215,7 @@ def parse_models(out: ProbeOutput) -> tuple[tuple[EngineModel, ...], str | None]
     seen: set[str] = set()
     for line in _ANSI.sub("", out.stdout or "").splitlines():
         model = line.strip()
-        if model in seen or not _MODEL_LINE.fullmatch(model):
+        if model in seen or not (_MODEL_LINE.fullmatch(model) and model_id_ok(model)):
             continue
         seen.add(model)
         options.append(EngineModel(model, model))

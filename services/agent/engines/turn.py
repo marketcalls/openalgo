@@ -23,6 +23,11 @@ _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{0,127}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
+def model_id_ok(model: str) -> bool:
+    """Whether a turn takes ``model``: no flag lookalike, at most 128 characters."""
+    return _MODEL_ID.fullmatch(model) is not None
+
+
 class BridgeMount(Protocol):
     """The OpenAlgo bridge as one turn mounts it: ``bridge_host.BridgeSession``.
 
@@ -168,7 +173,7 @@ class TurnRequest:
     commands: EngineCommands | None = None
 
     def __post_init__(self) -> None:
-        if self.model is not None and not _MODEL_ID.fullmatch(self.model):
+        if self.model is not None and not model_id_ok(self.model):
             raise ValueError("bad engine model id")
         if self.session_id is not None and not _SESSION_ID.fullmatch(self.session_id):
             raise ValueError("bad engine session id")
