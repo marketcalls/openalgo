@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 from services.agent import data_results, data_shapes
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument
-from services.agent.viz_sink import emit, not_drawn, sink_of
+from services.agent.viz_sink import emit, sink_of, view_not_drawn
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from services.agent.tools import ToolContext
@@ -136,7 +136,7 @@ class ShowDataToolkit(OpenAlgoToolkit):
             title=heading,
             source=f"Data: {named}",
         ):
-            return wrap_tool_result(SHOW_TOOL, not_drawn(self._sink, "the view", named))
+            return wrap_tool_result(SHOW_TOOL, view_not_drawn(self._sink, named))
         answer: dict[str, Any] = {"drawn": drawn.view, "shape": drawn.shape, "from": named}
         if drawn.reason:
             answer["table_because"] = drawn.reason
@@ -199,7 +199,7 @@ def _table(kept: data_results.Kept) -> data_shapes.Table:
             f"{kept.label} was cut short, so it is not drawn as if it were whole.",
             "Read fewer rows, or query just the rows that matter, and draw that result.",
         )
-    table = data_shapes.read_table(kept.payload)
+    table = data_shapes.read_table(_answer(kept))
     if table is None:
         invalid_argument(
             "source",
@@ -207,6 +207,14 @@ def _table(kept: data_results.Kept) -> data_shapes.Table:
             "Draw a result whose answer lists rows; text, such as a web page's, is never drawn.",
         )
     return table
+
+
+def _answer(kept: data_results.Kept) -> Any:
+    """What the read answered: a connector's answer without the page and server around it."""
+    payload = kept.payload
+    if kept.tool == data_results.CONNECTOR_READ and isinstance(payload, Mapping):
+        return payload.get("content")
+    return payload
 
 
 def _options(options: Any) -> dict[str, Any]:

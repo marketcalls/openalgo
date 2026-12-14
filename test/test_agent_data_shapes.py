@@ -86,6 +86,15 @@ class TestReadingAResult:
         assert table is not None and table.kind_of("date") == "time"
         assert epochs is not None and epochs.kind_of("timestamp") == "time"
 
+    @pytest.mark.parametrize(
+        "stamp", ["17-Dec-2025 10:54:03", "10:54:03 17-12-2025", "17-12-2025 10:54:03"]
+    )
+    def test_a_broker_s_book_clock_is_a_time_in_ist(self, stamp: str) -> None:
+        table = read_table([{"timestamp": stamp, "price": 1.0}, {"timestamp": stamp, "price": 2.0}])
+
+        assert table is not None and table.kind_of("timestamp") == "time"
+        assert shapes._time_value(stamp) == 1765949043.0
+
     def test_rows_past_the_cap_are_counted_not_kept(self) -> None:
         rows = [{"symbol": f"S{i}", "ltp": float(i)} for i in range(shapes.MAX_ROWS + 7)]
 
@@ -127,6 +136,23 @@ class TestDetecting:
 
     def test_several_figures_with_none_named_is_a_table_with_why(self) -> None:
         found, why = detect([named(GAINERS)])
+
+        assert found == "table" and why
+
+    def test_an_order_book_is_a_table_not_a_comparison(self) -> None:
+        stamp = "14-Dec-2026 09:32:00"
+        orders = [
+            {"symbol": "SBIN", "orderid": "1", "quantity": "50", "price": 0.0, "timestamp": stamp},
+            {
+                "symbol": "RELIANCE",
+                "orderid": "2",
+                "quantity": "5",
+                "price": 4520.0,
+                "timestamp": stamp,
+            },
+        ]
+
+        found, why = detect([named({"orders": orders})])
 
         assert found == "table" and why
 
@@ -178,6 +204,33 @@ class TestChoosing:
         assert drawn.view == "diverging_bars"
         assert chart["value_key"] == "change_pct" and chart["format"] == "percent"
         assert chart["values"] == [2.4, 1.8, 0.6, -0.3, -1.1]
+
+    def test_quotes_move_from_their_previous_close_and_the_table_shows_the_move(self) -> None:
+        quotes = [
+            {"symbol": "SBIN", "data": {"ltp": 856.86, "prev_close": 860.49, "volume": 10}},
+            {"symbol": "TCS", "data": {"ltp": 4100.0, "prev_close": 4000.0, "volume": 20}},
+            {"symbol": "INFY", "data": {"ltp": 1600.0, "prev_close": 0.0, "volume": 30}},
+        ]
+
+        drawn = choose("change", [named({"results": quotes})])
+
+        chart, table = drawn.spec["chart"], drawn.spec["table"]
+        assert drawn.view == "diverging_bars"
+        assert (chart["labels"], chart["values"]) == (["TCS", "SBIN"], [2.5, -0.42])
+        assert (chart["value_label"], chart["format"]) == ("Change %", "percent")
+        assert table["columns"][-1]["key"] == "change_pct"
+        assert [row[-1] for row in table["rows"]] == [-0.42, 2.5, None]
+
+    def test_a_named_figure_is_drawn_rather_than_the_move(self) -> None:
+        quotes = [
+            {"symbol": "SBIN", "ltp": 856.86, "prev_close": 860.49, "pnl": 120.0},
+            {"symbol": "TCS", "ltp": 4100.0, "prev_close": 4000.0, "pnl": -40.0},
+        ]
+
+        drawn = choose("change", [named(quotes)], {"value": "pnl"})
+
+        assert drawn.spec["chart"]["values"] == [120.0, -40.0]
+        assert [column["key"] for column in drawn.spec["table"]["columns"]][-1] == "pnl"
 
     def test_parts_of_a_whole_are_a_donut_and_shares_off_100_are_a_table(self) -> None:
         drawn = choose("composition", [named(HOLDERS)])

@@ -118,7 +118,7 @@ _LABEL_KEYS = (
     "sector",
     "exchange",
 )
-_TIME_KEYS = {"time", "timestamp", "date", "datetime", "ts", "day", "month", "period"}
+_TIME_KEYS = {"time", "timestamp", "date", "datetime", "ts", "day", "month", "period", "quarter"}
 _IGNORED_NUMBERS = re.compile(r"(?:^|_)(?:id|token|lotsize|lot_size|tick_size|ticksize|strike)$")
 _CHANGE_WORDS = re.compile(r"chg|change|pnl|p&l|return|gain|loss|growth|diff|delta|move", re.I)
 _PERCENT_WORDS = re.compile(r"pct|percent|perc|share|weight|%", re.I)
@@ -127,7 +127,24 @@ _MONEY_WORDS = re.compile(
     r"pnl|value|amount|cash|margin|collateral|investment|cost|turnover|payout|charges", re.I
 )
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}(?:-\d{2})?(?:[ T]\d{2}:\d{2}(?::\d{2})?.*)?$")
+#: Order and trade books carry the broker's own clock, such as AngelOne's
+#: ``17-Dec-2025 10:54:03`` or Flattrade's ``09:41:01 17-12-2025``, in IST.
+_BOOK_TIMES = ("%d-%b-%Y %H:%M:%S", "%H:%M:%S %d-%m-%Y", "%d-%m-%Y %H:%M:%S")
+#: A month or a quarter as filings and shareholding patterns name it: ``Mar 2026``.
+_MONTHS = ("%b %Y", "%b-%Y", "%B %Y")
 
+#: Brokers send many figures as text ("342.50"); such a column is read as figures.
+_FIGURE_TEXT = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+#: Columns whose digits name a thing rather than count one: an order id, a
+#: token, a scrip code or a BSE symbol stay text.
+_NAMES_A_THING = re.compile(
+    r"(?:^|_)(?:id|orderid|tradeid|token|code|isin|symbol|tradingsymbol|scrip)$", re.I
+)
+#: A previous and a current price, by name: their move in percent is a change.
+_MOVES = (("prev_close", "ltp"), ("previous_close", "ltp"), ("previous", "current"))
+#: The heading and key of a move worked out from a previous and a current price.
+MOVE_LABEL = "Change %"
+MOVE_KEY = "change_pct"
 #: Two columns that make a before and after, or a low and a high, by name.
 _PAIRS = (
     ("before", "after"),
@@ -255,6 +272,10 @@ def _kind(key: str, cells: Sequence[Any]) -> str:
         return TIME
     if all(_is_number(cell) for cell in present):
         return NUMBER
+    if not _NAMES_A_THING.search(lowered) and all(
+        _is_number(cell) or _figure_text(cell) for cell in present
+    ):
+        return NUMBER
     if all(isinstance(cell, str) and _ISO_DATE.match(cell) for cell in present):
         return TIME
     return TEXT
@@ -294,8 +315,18 @@ def read_table(payload: Any) -> Table | None:
     columns = tuple(
         Column(key, _label(key), _kind(key, [record.get(key) for record in flat])) for key in keys
     )
-    rows = tuple(tuple(record.get(key) for key in keys) for record in flat)
+    rows = tuple(
+        tuple(
+            float(cell) if column.kind == NUMBER and _figure_text(cell) else cell
+            for column, cell in zip(columns, (record.get(key) for key in keys), strict=True)
+        )
+        for record in flat
+    )
     return Table(columns, rows, dropped=max(0, len(records) - MAX_ROWS))
+
+
+def _figure_text(cell: Any) -> bool:
+    return isinstance(cell, str) and _FIGURE_TEXT.match(cell) is not None
 
 
 def _label_column(table: Table) -> Column | None:
@@ -381,12 +412,22 @@ def _time_value(value: Any) -> float | None:
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=IST)
         return moment.timestamp()
+    if isinstance(value, str):
+        for pattern in (*_BOOK_TIMES, *_MONTHS):
+            try:
+                return datetime.strptime(value.strip(), pattern).replace(tzinfo=IST).timestamp()
+            except ValueError:
+                continue
     return None
 
 
 def _time_labels(seconds: Sequence[float]) -> list[str]:
     """Times as the labels a time axis reads: a date, or a date and an IST clock."""
     moments = [datetime.fromtimestamp(second, IST) for second in seconds]
+    if len(moments) > 1 and all(
+        (moment.day, moment.hour, moment.minute) == (1, 0, 0) for moment in moments
+    ):
+        return [moment.strftime("%b %Y") for moment in moments]
     daily = len({(moment.hour, moment.minute) for moment in moments}) <= 1 and (
         len(moments) < 2 or (seconds[-1] - seconds[0]) / max(1, len(moments) - 1) >= 20 * 3600
     )
@@ -454,9 +495,26 @@ def _ranking(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _moved(table: Table) -> list[float | None] | None:
+    """Each row's move in percent from its previous price to its current one, when it holds both."""
+    found = _pair(table, _MOVES)
+    if found is None:
+        return None
+    before, after = found
+    return [
+        round((end / start - 1) * 100, 2) if start and end is not None else None
+        for start, end in zip(
+            _floats(table.values(before.key)), _floats(table.values(after.key)), strict=True
+        )
+    ]
+
+
 def _change(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     label, labels = _labelled(table)
     value = _pick(table, options.get("value"), _CHANGE_WORDS)
+    moved = None if value is not None or options.get("value") else _moved(table)
+    if moved is not None:
+        return _bars_of_change(labels, moved, MOVE_LABEL, MOVE_KEY, label.key, options)
     if value is None:
         raise Misfit("no figure that moves up and down: name one with options.value")
     numbers = _floats(table.values(value.key))
@@ -466,9 +524,22 @@ def _change(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     signed = any(number < 0 for number in present) and any(number > 0 for number in present)
     if not signed and not _CHANGE_WORDS.search(value.key):
         raise Misfit(f"{value.label} is not a change: no figure is below zero")
+    return _bars_of_change(labels, numbers, value.label, value.key, label.key, options)
+
+
+def _bars_of_change(
+    labels: Sequence[str],
+    numbers: Sequence[float | None],
+    value_label: str,
+    value_key: str,
+    label_key: str,
+    options: Mapping[str, Any],
+) -> dict[str, Any]:
     pairs = [
         (name, number) for name, number in zip(labels, numbers, strict=True) if number is not None
     ]
+    if not pairs:
+        raise Misfit(f"{value_label} has no figures")
     pairs.sort(key=lambda pair: pair[1], reverse=True)
     limit = _limit(options, MAX_BARS)
     if len(pairs) > limit:
@@ -477,10 +548,10 @@ def _change(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "labels": [name for name, _ in pairs],
         "values": [number for _, number in pairs],
-        "value_label": value.label,
-        "value_key": value.key,
-        "format": _format(value.key),
-        "label_key": label.key,
+        "value_label": value_label,
+        "value_key": value_key,
+        "format": _format(value_key),
+        "label_key": label_key,
     }
 
 
@@ -765,12 +836,25 @@ def _drawn_for(shape: str, sources: Sequence[Named], options: Mapping[str, Any])
     raise Misfit("it is a table")
 
 
+def _shares_each_time(table: Table, measures: Sequence[Column]) -> bool:
+    """Whether every row's figures are two or more shares that add up to 100."""
+    if len(measures) < 2:
+        return False
+    columns = [_floats(table.values(column.key)) for column in measures]
+    for shares in zip(*columns, strict=True):
+        present = [share for share in shares if share is not None]
+        if len(present) != len(shares) or abs(math.fsum(present) - 100.0) > PERCENT_SLACK:
+            return False
+    return True
+
+
 def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
     """The one shape a result plainly fits, or the table and why none or several do.
 
     Deterministic, in this order: one figure is a headline; one row with a
-    value inside its low and high is a meter; a time column with one to five
-    series is lines; two to four rows of two or more figures is a comparison;
+    value inside its low and high is a meter; a time column whose figures are
+    shares adding up to 100 at each time is parts over time, and with one to
+    five series it is lines; two to four rows of two or more figures is a comparison;
     one label and one figure is a change when it has both signs, parts of a
     whole when its shares add up to 100, and a ranking otherwise.
     """
@@ -785,6 +869,13 @@ def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
             return TABLE, "it is one row of several figures; name the one to show"
         return METER, None
     if _time_column(table) is not None:
+        if _shares_each_time(table, measures):
+            try:
+                _parts_over_time(table, {})
+            except Misfit:
+                pass
+            else:
+                return COMPOSITION_OVER_TIME, None
         try:
             _series(sources, {})
         except Misfit as why:
@@ -843,19 +934,31 @@ def choose(
             asked = shape
             shape, reason = TABLE, f"it does not fit {_spoken(asked)}: {why}"
         else:
-            return Drawn(shape, VIEW_OF[shape], {"chart": chart, "table": table_spec(sources)})
+            return _drawn(shape, chart, sources)
     return Drawn(TABLE, VIEW_OF[TABLE], {"chart": None, "table": table_spec(sources)}, reason)
 
 
 def _fitted(shape: str, sources: Sequence[Named], options: Mapping[str, Any]) -> Drawn | None:
     """``sources`` drawn as ``shape``, or None when they do not fit it."""
-    table = table_spec(sources)
     if shape == TABLE:
-        return Drawn(TABLE, VIEW_OF[TABLE], {"chart": None, "table": table})
+        return Drawn(TABLE, VIEW_OF[TABLE], {"chart": None, "table": table_spec(sources)})
     try:
         chart = _drawn_for(shape, sources, options)
     except Misfit:
         return None
+    return _drawn(shape, chart, sources)
+
+
+def _drawn(shape: str, chart: dict[str, Any], sources: Sequence[Named]) -> Drawn:
+    """The view with its Table side, which carries a move worked out for the chart beside its prices."""
+    table = table_spec(sources)
+    if chart.get("value_key") == MOVE_KEY and "parts" not in table:
+        moved = _moved(_joined(sources)) or []
+        table["columns"].append(
+            {"key": MOVE_KEY, "label": MOVE_LABEL, "kind": NUMBER, "format": "percent"}
+        )
+        for row, move in zip(table["rows"], moved, strict=False):
+            row.append(move)
     return Drawn(shape, VIEW_OF[shape], {"chart": chart, "table": table})
 
 

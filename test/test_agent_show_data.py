@@ -32,6 +32,12 @@ def block(payload: Any, tool: str = "top_movers", failed: bool = False) -> str:
     return prompts.wrap_tool_result(tool, json.dumps(payload), failed=failed)
 
 
+def connector_block(content: Any) -> str:
+    """A connector read's block as the MCP toolkit answers: the server's answer inside its page."""
+    page = {"ok": True, "server": "exdata", "tool": "holders", "page": 1, "pages": 1}
+    return block({**page, "content": content}, tool="call_mcp_tool")
+
+
 def turn() -> tuple[ToolContext, list[Any], data_results.TurnResults]:
     sink = viz_sink.new_sink()
     results = data_results.TurnResults(TAG)
@@ -253,13 +259,43 @@ class TestShowData:
         assert frame.spec["reason"].startswith("it does not fit parts of a whole")
         assert "table_because" in answer
 
+    def test_a_connector_s_prose_is_never_drawn_and_its_page_is_no_figure(self) -> None:
+        from agno.exceptions import RetryAgentRun
+
+        context, sink, results = turn()
+        results.stamp("call_mcp_tool", connector_block("Margins should hold."), {"tool": "note"})
+        results.stamp("call_mcp_tool", connector_block({"pe": 22.41}), {"tool": "pe"})
+
+        with pytest.raises(RetryAgentRun, match="holds no rows to draw"):
+            show(context, "auto", R1)
+        show(context, "auto", R2)
+
+        frame = drawn(sink)
+        assert frame.spec["view"] == "hero"
+        assert [column["key"] for column in frame.spec["table"]["columns"]] == ["pe"]
+
+    def test_a_view_has_room_of_its_own_after_the_reads_drew_their_charts(self) -> None:
+        context, sink, results = turn()
+        results.stamp("top_movers", block(GAINERS))
+        assert isinstance(sink, viz_sink.VizSink)
+        while sink.claim_chart():
+            pass
+
+        drawn_now = [show(context, "ranking", R1, {"value": "ltp"}) for _ in range(5)]
+
+        assert data_shapes.VIEW_KIND == viz_sink.DATA_VIEW_KIND
+        assert len(viz_sink.drain(sink)) == viz_sink.MAX_TURN_VIEWS
+        assert drawn_now[-1].count("left out: an answer shows at most 4 views") == 1
+        assert "The the" not in drawn_now[-1]
+
     def test_auto_draws_the_shape_the_connector_names(self) -> None:
         context, sink, results = turn()
         holders = {
             "data": [{"category": "FII", "share_pct": 40.0}, {"category": "DII", "share_pct": 60.0}]
         }
-        results.stamp("call_mcp_tool", block(holders), {"tool": "holders"}, hint="ranking")
-        results.stamp("call_mcp_tool", block(holders), {"tool": "holders"})
+        read = connector_block(holders)
+        results.stamp("call_mcp_tool", read, {"tool": "holders"}, hint="ranking")
+        results.stamp("call_mcp_tool", read, {"tool": "holders"})
 
         show(context, "auto", R1)
         hinted = drawn(sink)
