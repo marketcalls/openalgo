@@ -88,6 +88,7 @@ SNAPSHOT_KEYS = {
     "sign_in_command",
     "sign_out_command",
     "sign_in_per_provider",
+    "sign_ins",
     "can_sign_out",
     "link_hosts",
     "docs_url",

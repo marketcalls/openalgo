@@ -478,6 +478,39 @@ class TestQuietTurns:
         )
         assert "session/cancel" in methods(engines.home)
 
+    def test_a_model_that_answered_counts_its_next_failure_from_one(self):
+        busy = (
+            b'timestamp=x level=ERROR message="stream error" providerID=opencode-go '
+            b"modelID=deepseek-v4.1-flash session.id=ses_1 small=false "
+            b'error.error="AI_APICallError: The inference service is overloaded"'
+        )
+        answer = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": "ses_1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Reading INFY"},
+                    },
+                },
+            }
+        ).encode()
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent = "ses_1", True
+
+        told = []
+        for _ in range(2):
+            stream.on_stderr(busy)
+            told += stream.on_tick(time.monotonic() + 5).frames
+            stream.on_line(answer)
+
+        assert [frame.message for frame in told] == [
+            "OpenCode Go is busy, retrying (attempt 1).",
+            "OpenCode Go is busy, retrying (attempt 1).",
+        ]
+
     def test_a_tool_call_still_open_is_not_silence(self, monkeypatch):
         monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 1.0)
         stream = AcpStream(get_spec(CLI), request(model=GO))

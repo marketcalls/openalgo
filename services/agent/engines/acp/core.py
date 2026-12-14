@@ -438,6 +438,10 @@ class AcpStream:
             return self._give_up(ErrorKind.PROVIDER, self._silent_sentence(), self._last_said)
         return None
 
+    def _model_answered(self) -> None:
+        self._failure = self._failing_since = None
+        self._failures = self._told = 0
+
     def _silent_sentence(self) -> str:
         span = (
             f"{NO_PROGRESS_S:.0f} seconds"
@@ -773,7 +777,7 @@ class AcpStream:
             return Step()
         kind = update.get("sessionUpdate")
         if kind in ("tool_call", "tool_call_update"):
-            self._failure = self._failing_since = None
+            self._model_answered()
             title = update.get("title")
             if kind == "tool_call" and isinstance(title, str) and title:
                 self._last_said = f"The last thing it did was call {bounded_text(title, 64)}"
@@ -783,7 +787,7 @@ class AcpStream:
             text = content.get("text") if isinstance(content, dict) else None
             if not isinstance(text, str) or not text:
                 return Step()
-            self._failure = self._failing_since = None
+            self._model_answered()
             if kind == "agent_thought_chunk":
                 return Step([Reasoning(delta=text)])
             if self._first_token_at is None:
