@@ -29,7 +29,7 @@ PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
 #: chat surface, a chat app's turn of a bot with its orders, account tools and
 #: connectors off while the platform's trading and connectors are off too.
 EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
-ENGINE_PROMPT_CEILINGS = {"chat": 19_000, "chart": 20_500}
+ENGINE_PROMPT_CEILINGS = {"chat": 18_000, "chart": 20_500}
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 80_500, "voice": 82_500}
 CLAUDE_CODE_TOOLS_CEILING = 33_798

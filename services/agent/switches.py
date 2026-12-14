@@ -37,7 +37,7 @@ class Switch(StrEnum):
     BOT_CONNECTORS = "bot_connectors"
     BOT_COMMANDS = "bot_commands"
     BOT_COMMAND_LEVEL = "bot_command_level"
-    CHAT_COMMAND_LEVEL = "chat_command_level"
+    CHAT_COMMAND_LEVEL = "chat_level"
 
 
 #: The switches that keep a bot's commands off: its commands switch, or, in a
@@ -145,7 +145,7 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
         Switch.CHAT_COMMAND_LEVEL: Place(
             "Running commands in a container below Full access",
             "Full access",
-            "this chat's command menu, under the message box",
+            "this chat",
             "",
         ),
     }[switch]

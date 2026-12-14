@@ -79,14 +79,14 @@ describe('SettingOffCard', () => {
 
   it('names a control in the chat itself, with no button', () => {
     renderAt('/agent/c/12', {
-      switch: 'chat_command_level',
+      switch: 'chat_level',
       ability: 'Running commands in a container below Full access',
       name: 'Full access',
-      where: "this chat's command menu, under the message box",
+      where: 'this chat',
       path: '',
     })
     expect(screen.getByTestId('setting-off-card')).toHaveTextContent(
-      "Running commands in a container below Full access is off. Turn on Full access in this chat's command menu, under the message box."
+      'Running commands in a container below Full access is off. Turn on Full access in this chat.'
     )
     expect(screen.queryByRole('link')).toBeNull()
   })

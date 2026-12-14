@@ -740,11 +740,11 @@ class TestTheGrant:
         assert granted.switches_off >= {switches.Switch.CHAT_COMMAND_LEVEL.value}
         assert switches.Switch.BOT_COMMAND_LEVEL.value not in granted.switches_off
         menu = switches.place(switches.Switch.CHAT_COMMAND_LEVEL, bot_id)
-        assert menu.where == "this chat's command menu, under the message box"
+        assert menu.where == "this chat"
         assert menu.path == ""
         told = builder.switches_told(replace(granted, bot_id=bot_id))
         assert any(
-            '"Full access" [chat_command_level] in this chat\'s command menu' in line
+            '"Full access" [chat_level] in this chat.' in line
             for line in told.lines
         )
 
