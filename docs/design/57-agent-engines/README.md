@@ -127,7 +127,17 @@ what breaks the compliance rules.
   runs only the two installers after the container starts; it prints the
   sign-in commands and never runs one, and `openalgo-backup` never copies that
   home. Credential rules 1 and 2 hold unchanged: OpenAlgo runs no Claude
-  sign-in, reads no login file and handles no token. Codex's standalone build
+  sign-in, its code reads no login file and it handles no token. Everything in
+  the container runs as `appuser`, as on a direct install, so an uploaded
+  Python strategy (and a bot's command, where commands are on) can read that
+  home, sign-ins included. Anything written to the home survives an image
+  update (a replaced `~/.local/bin/claude`, `~/.claude/settings.json` or
+  `~/.profile`; an update used to reset them), `docker compose down -v` deletes
+  the sign-ins, Claude Code's transcripts under `~/.claude/projects` stay on
+  the volume and are not in `openalgo-backup`, the installers are the vendors'
+  unpinned `curl | bash` run as `appuser` (the trust of their own
+  instructions), and the volume hides whatever a later image puts in
+  `/home/appuser`. Codex's standalone build
   links `~/.local/bin/codex` into `~/.codex/packages/standalone`; the saved
   path check reads the path text only and the fingerprint stats the program's
   own resolved file, so neither touches `~/.codex/auth.json`. CI's

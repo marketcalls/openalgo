@@ -140,7 +140,16 @@ docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login
 docker exec -it openalgo-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'
 ```
 
-Claude Code's sign-in shows a link; open it, approve, and paste the code back into the terminal. Codex signs in from **Agent settings > Engines** with a code, or with `docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth`. Agent settings shows these same commands for your container. Both programs and your sign-ins live on the `openalgo_home` volume, so updating the image keeps them. OpenAlgo never signs in for you and never reads the sign-in files.
+Claude Code's sign-in shows a link; open it, approve, and paste the code back into the terminal. Codex signs in from **Agent settings > Engines** with a code, or with `docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth`. Agent settings shows these same commands for your container. Both programs and your sign-ins live on the `openalgo_home` volume, so updating the image keeps them.
+
+What to know before you install them:
+
+- **OpenAlgo never signs in for you, and its code never reads the sign-in files.** Everything in the container runs as the same user, `appuser`, as on a direct install: the Python strategies you upload can read appuser's home, sign-ins included. Upload only strategies you trust.
+- **Anything written to that home now survives an image update**: a replaced `~/.local/bin/claude`, `~/.claude/settings.json` or `~/.profile` stays until you change it back. Before this volume, an update reset the home.
+- **`docker compose down -v` deletes the volume**, and with it the engines and your sign-ins. `docker compose down` without `-v` keeps them.
+- **Engine transcripts stay too.** Claude Code keeps its own record of each session under `~/.claude/projects` on the volume. `openalgo-backup` does not copy the volume.
+- **The installers are the vendors' own** (`curl | bash` and `curl | sh`, the latest version, run as `appuser`), the same trust as following their install instructions on a computer.
+- **The volume hides `/home/appuser` in the image.** Anything a future image puts there is not seen while the volume is mounted.
 
 ---
 

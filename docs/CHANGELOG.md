@@ -21,7 +21,10 @@ fix, live in [docs/releases](releases/).
   volume, in `docker-compose.yaml` and in what `install-docker.sh` writes, so
   an image update keeps the engines and your sign-in. `install-docker.sh` can
   install both for you (it asks, default No) and prints the sign-in commands;
-  it never signs in, and `openalgo-backup` never copies that home.
+  it never signs in, and `openalgo-backup` never copies that home. As on a
+  direct install, whatever runs as the container's user, an uploaded strategy
+  included, can read that home, and what is written there now outlives an
+  update; `docker compose down -v` deletes it.
 - **Tested in the image.** CI runs the engines' safety Test inside the built
   image on amd64 and arm64.
 
