@@ -27,6 +27,7 @@ prompt, so a turn is stopped at :data:`MEMORY_CAP_MB`.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -176,7 +177,10 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             f"{TITLE} has no working sign-in for {model or 'this model'}. Run opencode auth "
             "login on the machine running OpenAlgo, or choose one of its free models.",
         )
-    if _UNREACHED.search(text) or (isinstance(error.get("data"), dict) and error["data"].get("errorName") == "provider.no-route"):
+    if _UNREACHED.search(text) or (
+        isinstance(error.get("data"), dict)
+        and error["data"].get("errorName") == "provider.no-route"
+    ):
         return (
             ErrorKind.PROVIDER,
             f"{TITLE} could not reach the server of {model or 'its model'}. Check the "
@@ -198,7 +202,9 @@ def parse_providers(out: ProbeOutput) -> SignInStatus:
         return SignInStatus(None)
     if int(count.group(1)) == 0:
         return SignInStatus(True, {"method": "free"})
-    types = {match.group("type") for line in text.splitlines() if (match := _ROW.match(line.strip()))}
+    types = {
+        match.group("type") for line in text.splitlines() if (match := _ROW.match(line.strip()))
+    }
     return SignInStatus(True, {"method": "subscription"} if "oauth" in types else {})
 
 
@@ -270,5 +276,8 @@ SPEC = EngineSpec(
         tool_prefix="{server}_",
     ),
     models=ModelList(live_args=("models",), parse=parse_models),
+    # opencode 1.19.0 calls an MCP tool with resetTimeoutOnProgress and no total
+    # limit, and the bridge reports progress while a call waits for the trader.
+    mcp_call_timeout=math.inf,
     memory_cap_mb=MEMORY_CAP_MB,
 )

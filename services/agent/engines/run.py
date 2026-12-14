@@ -234,6 +234,7 @@ def protocol_for(spec: EngineSpec) -> ProtocolFactory | None:
         return None
     return PROTOCOLS.get(spec.protocol)
 
+
 _lock = real_threading.Lock()
 _runs: dict[str, EngineRun] = {}
 _conversations: dict[str, EngineRun] = {}

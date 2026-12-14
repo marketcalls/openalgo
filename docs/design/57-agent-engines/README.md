@@ -919,6 +919,72 @@ dropped (engines.md 1, Hermes); Grok's `session/load` that never answers is
 treated as loaded after 2 s of quiet; and each engine's `-32000` meaning is
 classified as signed out or rate limited.
 
+**As built in 2.0.4.3** (`acp/core.py`, `acp/launch.py`). The core is one
+`AcpStream` that every ACP engine shares; an engine's module gives it an
+`AcpLaunch` (its arguments, its per-turn environment, the model option's id,
+how it refuses a tool it does not have, and its own error sentences). An ACP
+spec without one has no runner, so its chats stay "a later update". Against
+the plan above:
+
+- Opening: `session/resume` when `sessionCapabilities.resume` is advertised,
+  else `session/load` (its replay is dropped until the load answers), else
+  `session/new`. A resume or load refused as not found starts a new session
+  and says so in a notice; any other refusal ends the reply.
+- Instructions ride in the first message of a session, alone. A resumed
+  session is given them again only when they changed, after a line saying
+  they replace the earlier ones.
+- The model is set with `session/set_config_option` when it differs from the
+  session's, refused before the prompt when the session does not offer it, and
+  checked in the echo.
+- A permission request is allowed once only when its call was announced as a
+  bridge call and the request's own kind is still a bridge kind; anything else
+  is rejected once (never always).
+- A bridge call is `tool_start` at `in_progress` and `tool_end` at
+  `completed` or `failed`. Any other call is judged by the engine's rule: a
+  call the CLI refuses as a tool it does not have ran nothing, provided the
+  tools the refusal lists are all the bridge's; any other own call that
+  starts, or is still open when the prompt answers, is a breach.
+- Compaction on request is refused; the CLI compacts its own sessions.
+- Steering is not offered.
+- A spec may set `memory_cap_mb`: the runner reads the turn's process tree
+  every 2 s (committed memory on Windows) and stops a reply past the cap.
+
+**OpenCode** (`acp/opencode.py`, opencode 1.19.0). `opencode acp` in the
+conversation folder. Confinement lever: every turn sets
+`OPENCODE_PERMISSION` to deny each permission OpenCode has, by name and by
+`*`, and to allow `<bridge>_*` last (its last matching rule wins). With it,
+OpenCode offers its model only the bridge's tools: bash, read, edit, webfetch,
+task and the tools of the operator's own MCP servers are absent, and a call of
+one is answered "Model tried to call unavailable tool 'invalid'. Available
+tools: ...". `OPENCODE_DISABLE_PROJECT_CONFIG` keeps a folder's
+`opencode.json` out. OpenCode announces each call as `in_progress` before it
+looks the tool up, so its own calls are judged when they end. Checked against
+the real program offline: a scripted local model asked in turn for bash, read,
+write, webfetch, a user MCP tool and a bridge tool; only the bridge tool ran,
+no canary was touched and nothing reached the loopback listener.
+
+- Tool names are `<server>_<tool>` (`Confinement.tool_prefix`), which the
+  bridge, the prompt and the safety test use.
+- Sign-in: `opencode auth list`, which never prints a secret. No credential
+  stored is "signed in, free models only" (`sign_in_method` `free`); an
+  `oauth` row is a subscription. Signing in is `opencode auth login` in a
+  terminal. Errors: the free models' usage limit, an exhausted balance, a
+  provider's limit, a lapsed subscription, a refused key (`-32000`) and an
+  unreachable provider each have their own sentence.
+- Models: `opencode models`, one `provider/model` per line, at most 500.
+- Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
+  resets, with no total limit. The bridge child sends
+  `notifications/progress` every 20 s for each waiting call that passed a
+  `progressToken`, so an order waits for the trader's card like on Claude Code
+  and Codex (`mcp_call_timeout` is unbounded for OpenCode).
+- Web: OpenAlgo's own web tools; OpenCode's webfetch and websearch stay
+  denied.
+- Memory: opencode 1.19.0 on Windows grew past 2 GB, and once to 6.5 GB, while
+  it retried a free model's usage limit without answering the prompt, so its
+  turns are capped at 4 GB.
+- Platforms: Windows, macOS and Linux through npm (`opencode-ai`). Not in the
+  Docker image (engines refuse to run in Docker for now).
+
 ### Confinement
 
 This section implements non-negotiables 22 and 23 for every engine. Claude

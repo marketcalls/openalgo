@@ -500,7 +500,9 @@ class AcpStream:
         title = self._spec.title
         if not isinstance(session_id, str) or not session_id or len(session_id) > 256:
             logger.warning(f"{title} opened a session without a usable id")
-            return self._refuse(f"{title}'s reply failed in OpenAlgo. Try again.", ErrorKind.INTERNAL)
+            return self._refuse(
+                f"{title}'s reply failed in OpenAlgo. Try again.", ErrorKind.INTERNAL
+            )
         self._session_id = session_id
         self._fresh = session_id != self._request.session_id
         step = Step(list(self._notices))
@@ -675,7 +677,9 @@ class AcpStream:
         name = call.bare or call.name
         if call.status in RUNS and not call.started:
             call.started = True
-            frames.append(ToolStart(id=call_id, name=name, args=agent_stream._safe_args(call.arguments)))
+            frames.append(
+                ToolStart(id=call_id, name=name, args=agent_stream._safe_args(call.arguments))
+            )
         if call.status not in ENDS:
             return Step(frames)
         del self._calls[call_id]

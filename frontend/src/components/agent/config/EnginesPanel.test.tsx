@@ -415,6 +415,9 @@ describe('EnginesPanel', () => {
       within(opencode).getByText("No sign-in stored: OpenCode's free models only")
     ).toBeInTheDocument()
     expect(within(opencode).queryByText(/billed to that API account/)).toBeNull()
+    expect(within(opencode).getByText(/runs only its free models/)).toHaveTextContent(
+      'Run the sign-in command below'
+    )
     expect(
       within(opencode).getByText('& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login')
     ).toBeVisible()

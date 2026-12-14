@@ -9,6 +9,12 @@ TCP before it reads stdin, answers ``initialize`` and ``ping`` itself, forwards
 answers any other request with -32601, ignores notifications, and exits when
 stdin closes. Requests are newline-delimited JSON-RPC 2.0, as MCP's stdio
 transport defines them.
+
+While a ``tools/call`` that carries ``_meta.progressToken`` waits for the host,
+every :data:`PROGRESS_EVERY_S` it sends ``notifications/progress`` for it: an
+MCP client that gives up on a call after a fixed time unless progress comes
+(opencode 1.19.0 calls with ``resetTimeoutOnProgress`` and a 60 s timeout)
+then waits through the trader's approval.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ MAX_LINE_BYTES = 1024 * 1024
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 CONNECT_LIMIT_S = 10.0
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+PROGRESS_EVERY_S = 20.0
 SERVER_INFO = {"name": "openalgo", "version": "1"}
 
 PARSE_ERROR = -32700
@@ -154,8 +161,10 @@ class Server:
         self._write_lock = threading.Lock()
         self._lock = threading.Lock()
         self._pending: dict[int, tuple[Any, str]] = {}
+        self._progress: dict[int, tuple[str | int, int]] = {}
         self._seq = 0
         self._host_gone = False
+        self._stopped = threading.Event()
 
     def write(self, message: JsonObject) -> None:
         line = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -207,17 +216,26 @@ class Server:
             if not isinstance(name, str) or not isinstance(arguments, dict | None):
                 self.write(_error(request_id, INVALID_PARAMS, "Invalid params"))
                 return
-            self._forward(request_id, "call", {"name": name, "arguments": arguments or {}})
+            self._forward(
+                request_id,
+                "call",
+                {"name": name, "arguments": arguments or {}},
+                _progress_token(params),
+            )
         else:
             self.write(_error(request_id, METHOD_NOT_FOUND, f"Method not found: {method}"))
 
-    def _forward(self, request_id: Any, kind: str, payload: JsonObject) -> None:
+    def _forward(
+        self, request_id: Any, kind: str, payload: JsonObject, token: str | int | None = None
+    ) -> None:
         with self._lock:
             gone = self._host_gone
             if not gone:
                 self._seq += 1
                 seq = self._seq
                 self._pending[seq] = (request_id, kind)
+                if token is not None:
+                    self._progress[seq] = (token, 0)
         if gone:
             self.write(_gone_answer(request_id, kind))
             return
@@ -243,6 +261,7 @@ class Server:
         seq = message.get("id")
         with self._lock:
             entry = self._pending.pop(seq, None) if isinstance(seq, int) else None
+            self._progress.pop(seq, None)
         if entry is None:
             return
         request_id, kind = entry
@@ -258,8 +277,38 @@ class Server:
             self._host_gone = True
             pending = list(self._pending.values())
             self._pending.clear()
+            self._progress.clear()
         for request_id, kind in pending:
             self.write(_gone_answer(request_id, kind))
+
+    def report_progress(self) -> None:
+        """Send progress for every waiting call that asked for it, until :meth:`stop`.
+
+        Sent under the lock an answer takes its call out under, so no progress
+        for a call follows its answer.
+        """
+        while not self._stopped.wait(PROGRESS_EVERY_S):
+            with self._lock:
+                for seq, (token, sent) in list(self._progress.items()):
+                    self._progress[seq] = (token, sent + 1)
+                    self.write(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "notifications/progress",
+                            "params": {"progressToken": token, "progress": sent + 1},
+                        }
+                    )
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+
+def _progress_token(params: JsonObject) -> str | int | None:
+    meta = params.get("_meta")
+    token = meta.get("progressToken") if isinstance(meta, dict) else None
+    if isinstance(token, bool) or not isinstance(token, str | int):
+        return None
+    return token
 
 
 def serve(stdin: BinaryIO, server: Server) -> None:
@@ -287,9 +336,11 @@ def main() -> int:
     server = Server(link, sys.stdout.buffer)
     reader = threading.Thread(target=server.read_host, name="bridge-host", daemon=True)
     reader.start()
+    threading.Thread(target=server.report_progress, name="bridge-progress", daemon=True).start()
     try:
         serve(sys.stdin.buffer, server)
     finally:
+        server.stop()
         link.close()
     return 0
 

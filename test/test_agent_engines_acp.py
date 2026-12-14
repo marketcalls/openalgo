@@ -391,7 +391,15 @@ class TestBridge:
 
         frames, _ = play(request(bridge=mounted))
 
-        assert kinds(frames) == ["start", "tool_start", "tool_end", "token", "token", "usage", "done"]
+        assert kinds(frames) == [
+            "start",
+            "tool_start",
+            "tool_end",
+            "token",
+            "token",
+            "usage",
+            "done",
+        ]
         start, end = frames[1], frames[2]
         assert start["name"] == end["name"] == "get_quote" and start["id"] == end["id"]
         assert start["args"] == {"symbol": "INFY", "exchange": "NSE"}

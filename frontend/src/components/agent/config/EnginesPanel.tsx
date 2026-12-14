@@ -22,7 +22,7 @@ import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
 
 function signedInText(engine: EngineSnapshot): string {
-  if (engine.signed_in === true && engine.sign_in_method === 'free') {
+  if (onFreeModels(engine)) {
     return `No sign-in stored: ${engine.title}'s free models only`
   }
   if (engine.signed_in === true) {
@@ -37,6 +37,10 @@ function onApiKey(engine: EngineSnapshot): boolean {
   return engine.signed_in === true && engine.sign_in_method === 'api_key'
 }
 
+function onFreeModels(engine: EngineSnapshot): boolean {
+  return engine.signed_in === true && engine.sign_in_method === 'free'
+}
+
 function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
   if (!onApiKey(engine)) return null
   const next =
@@ -47,6 +51,16 @@ function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
     <p className="text-sm text-muted-foreground">
       {engine.title} is signed in with an API key, so whatever it runs is billed to that API
       account, not to a subscription.{next}
+    </p>
+  )
+}
+
+function FreeModelsNote({ engine }: { engine: EngineSnapshot }) {
+  if (!onFreeModels(engine)) return null
+  return (
+    <p className="text-sm text-muted-foreground">
+      {engine.title} has no sign-in stored, so it runs only its free models, which have a usage
+      limit. Run the sign-in command below to use a provider you have an account with.
     </p>
   )
 }
@@ -176,7 +190,8 @@ function TerminalSignIn({
   rescanBusy,
   commandShell,
 }: { engine: EngineSnapshot } & RescanProps) {
-  if ((engine.signed_in === true && !onApiKey(engine)) || !engine.sign_in_command) return null
+  const another = onApiKey(engine) || onFreeModels(engine)
+  if ((engine.signed_in === true && !another) || !engine.sign_in_command) return null
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
@@ -291,6 +306,7 @@ function RowBody({
           <EngineModels engine={engine} />
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
+          <FreeModelsNote engine={engine} />
           {engine.sign_in_kind === 'device' ? (
             <EngineDeviceSignIn engine={engine} />
           ) : (

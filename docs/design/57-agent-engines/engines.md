@@ -54,7 +54,7 @@ Search order: the app's npm prefix, `OMB_EXTRA_PATH`, `PATH`, the login-shell
 | Kimi Code `kimiAgent` | `kimi [-m model] acp`; `-m` ignored in ACP | `curl -fsSL https://code.kimi.com/kimi-code/install.sh \| bash`; Windows `irm .../install.ps1 \| iex` | `~/.kimi-code/bin` | `kimi login` device code (kimi.com or kimi.ai); ACP `login` is terminal-type, never sent | Parses `credentials/kimi-code*.json` (DO NOT COPY) | `set_config_option model` | Always `session/set_mode`, tolerate only -32601; `-32000 Authentication required` means signed out; strip `MOONSHOT_API_KEY`, `KIMI_API_KEY` |
 | Factory Droid `droidAgent` | `droid exec -o acp` | `curl -fsSL https://app.factory.ai/cli \| sh`; Windows `irm https://app.factory.ai/cli/windows \| iex` | `%USERPROFILE%\bin` | Run `droid` once and log in, or `FACTORY_API_KEY`; no ACP authenticate | Env key, else `~/.factory/auth.v2.*` exist (DO NOT COPY) | `session/set_model` | Argv sets neither model nor autonomy; always `session/set_mode` `auto-high` (full) or `normal` |
 | Cursor `cursorAgent` | `cursor-agent [--force \| --auto-review] --approve-mcps [--model slug] acp` | `curl https://cursor.com/install -fsS \| bash`; Windows `irm 'https://cursor.com/install?win32=true' \| iex` | `%LOCALAPPDATA%\cursor-agent` | `cursor-agent login` with `NO_OPEN_BROWSER=1` prints a `cursor.com/loginDeepControl` link; ACP `cursor_login` unless `CURSOR_API_KEY` or `CURSOR_AUTH_TOKEN` | `cursor-agent status --format json`, then `cursor-agent status`. Clean | `--model`, `session/set_model` with parameterised ids, `set_config_option fast` | Re-running `cursor_login` wipes the login, check first; `clientCapabilities._meta.parameterizedModelPicker`; `cursor/ask_question`; a final "Error:" chunk is a failure |
-| OpenCode `opencodeGo` | `opencode acp` | `npm install -g @opencode/cli`, or the standalone release from github.com/anomalyco/opencode | `~/.opencode/bin`, `~/.npm-global/bin` | `opencode auth login` in a terminal, or `OPENCODE_API_KEY`; no ACP authenticate | Env key, else parses `opencode/auth.json` (DO NOT COPY), else model discovery | `set_config_option model` plus effort | Approval only through the `OPENCODE_PERMISSION` env; a running process never re-reads its login, restart after a change; sessions kept until `session/delete`; Stop is fork, delete, close; `-32000` means invalid credentials |
+| OpenCode `opencodeGo` | `opencode acp` | `npm install -g opencode-ai`, or the standalone release from github.com/anomalyco/opencode | `~/.opencode/bin`, `~/.npm-global/bin` | `opencode auth login` in a terminal, or `OPENCODE_API_KEY`; no ACP authenticate | Env key, else parses `opencode/auth.json` (DO NOT COPY), else model discovery | `set_config_option model` plus effort | Approval only through the `OPENCODE_PERMISSION` env; a running process never re-reads its login, restart after a change; sessions kept until `session/delete`; Stop is fork, delete, close; `-32000` means invalid credentials |
 | Qwen Code `qwenAgent` | `qwen --acp` plus `--yolo` or `--approval-mode auto\|auto-edit\|default` | Standalone install script from Alibaba's OSS bucket; Windows `.ps1` | PATH | None from the app | None (always true) | `set_config_option model`, route ids `model(protocol)` | Send `--approval-mode default` explicitly, 0.24 starts in auto; a live load ignores new MCP credentials, restart |
 | Hermes `hermesAgent` | `hermes acp` | `curl -fsSL https://hermes-agent.nousresearch.com/install.sh \| bash`; Windows `.ps1` | PATH; a wrapper resolved by its first word | `hermes setup` in a terminal; no ACP auth | None (always true); the model probe reads `~/.hermes/.env` (DO NOT COPY) | `session/set_model` with `provider:model`; `hermes-default` sends nothing | Approval via `session/set_mode`; drop the re-sent reply that carries a reasoning block under the same messageId; restart on an MCP change; strip `OPENAI_API_KEY` |
 | Cline `clineAgent` | `cline --acp --auto-approve false [--thinking e]` | `npm install -g cline` | PATH | `cline auth` in a terminal, or `CLINE_API_KEY`; ACP method is the provider id | Env key, else parses `providers.json` tokens (DO NOT COPY) | `set_config_option provider`, then `model` or `session/set_model` | `CLINE_PROVIDER` env blocks `set_config_option provider`; ACP `mcpServers` are not connected, write a file and set `CLINE_MCP_SETTINGS_PATH` |
@@ -162,7 +162,7 @@ warm pools, launch slots and shared homes.
 | Gemini | `oauth_creds.json` exists | ACP probe |
 | Kimi | parses `credentials/kimi-code*.json` | ACP probe, `-32000 Authentication required` |
 | Droid | `auth.v2.*` exist | ACP probe |
-| OpenCode | parses `auth.json` | model discovery or ACP probe |
+| OpenCode | parses `auth.json` | `opencode auth list` (2.0.4.3): its credential count and each row's type |
 | Hermes | reads `~/.hermes/.env` | `session/new` model list |
 | Cline | parses `providers.json` tokens | ACP probe |
 | Command Code | reads `auth.json` `apiKey` | ACP probe, `-32000 Not authenticated` |
@@ -196,7 +196,7 @@ and once against the real CLI.
 | Kimi Code | | | | | |
 | Factory Droid | | | | | |
 | Cursor | | | | | |
-| OpenCode | | | | | |
+| OpenCode | yes | yes | yes | fake CLI only | fake CLI only |
 | Qwen Code | | | | | |
 | Hermes | | | | | |
 | Cline | | | | | |

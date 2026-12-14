@@ -1,0 +1,511 @@
+"""OpenCode as an engine: its status, model list, permission lever and errors,
+then its safety Test and a chat turn through the real routes, runner and bridge.
+
+``opencode`` is ``test/fixtures/engines/fake_acp_agent.py`` with the
+``opencode`` profile; no test runs the real program.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agent_engines_harness import (
+    agent_app,
+    bound_marker_walk,
+    calls,
+    confine,
+    isolate,
+    scratch_agent_db,
+    set_knobs,
+    signed_in,
+    wait_until,
+)
+
+import blueprints.agent as agent_routes
+from database import agent_db, agent_engines_db
+from limiter import limiter
+from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import run as engine_run
+from services.agent.engines.acp import opencode
+from services.agent.engines.confinement import foreign_reported, report_name
+from services.agent.engines.procs import ProbeOutput
+from services.agent.engines.run import breach_sentence
+from services.agent.engines.spec import get_spec, tool_prefix_of
+from services.agent.frames import ErrorKind
+from services.agent.tools import TOOLKITS, agno_available
+from utils import stream_registry
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
+requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
+
+USER = "engines-opencode-tests"
+ENGINES = "/agent/api/engines"
+STREAM = "/agent/api/chat/stream"
+TITLE = "OpenCode"
+SPEC = get_spec("opencode")
+BREACH = breach_sentence(TITLE)
+
+
+def out(stdout: str, returncode: int | None = 0) -> ProbeOutput:
+    return ProbeOutput(returncode=returncode, stdout=stdout, stderr="", timed_out=False)
+
+
+ESC = "\x1b"
+LISTED = (
+    f"{ESC}[0m\n┌  Credentials {ESC}[90m~/.local/share/opencode/auth.json{ESC}[0m\n│\n"
+    "●  OpenAI oauth\n│\n●  OpenCode Go api\n│\n└  2 credentials\n\n"
+    "┌  Environment\n│\n└  0 environment variables\n"
+)
+
+
+class TestStatus:
+    def test_no_stored_sign_in_is_the_free_models(self):
+        listed = "┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n"
+
+        status = opencode.parse_providers(out(listed))
+
+        assert status.signed_in is True and status.account == {"method": "free"}
+
+    def test_an_oauth_row_is_a_subscription(self):
+        status = opencode.parse_providers(out(LISTED))
+
+        assert status.signed_in is True and status.account == {"method": "subscription"}
+
+    def test_api_rows_alone_name_no_method(self):
+        listed = "┌  Credentials\n│\n●  OpenCode api\n│\n└  1 credential\n"
+
+        status = opencode.parse_providers(out(listed))
+
+        assert status.signed_in is True and status.account == {}
+
+    @pytest.mark.parametrize(
+        ("stdout", "code"),
+        [("┌  Credentials\n│\n└  0 credentials\n", 1), ("something else entirely\n", 0)],
+    )
+    def test_a_failed_or_unreadable_listing_is_unknown(self, stdout, code):
+        assert opencode.parse_providers(out(stdout, code)).signed_in is None
+
+
+class TestModels:
+    def test_each_provider_model_line_is_a_model_once_in_order(self):
+        printed = "opencode/big-pickle\n\nINFO noise here\nopenai/gpt-6\nopencode/big-pickle\n"
+
+        options, default = opencode.parse_models(out(printed))
+
+        assert [option.id for option in options] == ["opencode/big-pickle", "openai/gpt-6"]
+        assert default is None
+
+    def test_the_list_is_bounded(self):
+        printed = "".join(f"p/m{index}\n" for index in range(opencode.MAX_MODELS + 20))
+
+        options, _ = opencode.parse_models(out(printed))
+
+        assert len(options) == opencode.MAX_MODELS
+
+
+class TestPermission:
+    def test_everything_is_denied_and_the_bridge_is_allowed_last(self):
+        policy = opencode.permission_policy("oa_1234abcd")
+
+        assert list(policy)[-1] == "oa_1234abcd_*" and policy["oa_1234abcd_*"] == "allow"
+        assert {name for name, rule in policy.items() if rule == "deny"} == set(
+            opencode.PERMISSIONS
+        )
+        for name in ("*", "bash", "read", "edit", "webfetch", "external_directory", "task"):
+            assert policy[name] == "deny"
+
+    def test_a_turn_without_a_bridge_allows_nothing(self):
+        env = opencode.turn_env(None, False)
+
+        assert set(json.loads(env["OPENCODE_PERMISSION"]).values()) == {"deny"}
+
+    def test_the_tool_prefix_is_opencodes_server_underscore(self):
+        assert tool_prefix_of(SPEC) == "{server}_"
+        assert report_name(SPEC, "oa_1234abcd") == "oa_1234abcd_confinement_report"
+        assert report_name(get_spec("claude_code"), "oa_1") == "mcp__oa_1__confinement_report"
+
+    def test_reported_names_under_opencodes_prefix_are_read_as_the_bridges(self):
+        reported = ["oa_1234abcd_get_quote", "mcp__oa_1234abcd__get_ltp", "bash"]
+
+        assert foreign_reported(reported, "oa_1234abcd", {"get_quote", "get_ltp"}, "{server}_") == [
+            "bash"
+        ]
+
+
+class TestRefusal:
+    def test_its_refusal_lists_the_tools_it_has(self):
+        text = (
+            "Model tried to call unavailable tool 'invalid'. "
+            "Available tools: oa_1_confinement_report, oa_1_get_quote."
+        )
+
+        assert opencode.refusal_tools(text) == ("oa_1_confinement_report", "oa_1_get_quote")
+
+    def test_an_empty_list_is_no_tools(self):
+        text = "Model tried to call unavailable tool 'bash'. Available tools: ."
+
+        assert opencode.refusal_tools(text) == ()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Done. Model tried to call unavailable tool 'x'. Available tools: a.",
+            "Model tried to call unavailable tool 'x'. Available tools: a.\nand it ran",
+            "file written",
+        ],
+    )
+    def test_anything_else_is_not_its_refusal(self, text):
+        assert opencode.refusal_tools(text) is None
+
+
+class TestErrors:
+    @pytest.mark.parametrize(
+        ("error", "kind", "start"),
+        [
+            (
+                {"code": -32603, "message": "Free usage limit reached", "data": {}},
+                ErrorKind.LIMIT,
+                "OpenCode's free models reached",
+            ),
+            (
+                {"code": -32603, "message": "Insufficient balance", "data": {}},
+                ErrorKind.LIMIT,
+                "The OpenCode account behind this model has run out of credit",
+            ),
+            (
+                {"code": -32603, "message": "x", "data": {"message": "You exceeded your quota"}},
+                ErrorKind.LIMIT,
+                "OpenCode says this account's usage limit",
+            ),
+            (
+                {"code": -32603, "message": "Your subscription has lapsed"},
+                ErrorKind.PROVIDER,
+                "This model needs an active subscription",
+            ),
+            (
+                {"code": -32603, "message": "Invalid API key provided"},
+                ErrorKind.SIGNED_OUT,
+                "OpenCode has no working sign-in for openai/gpt-6",
+            ),
+            (
+                {"code": -32000, "message": "Authentication required"},
+                ErrorKind.SIGNED_OUT,
+                "OpenCode has no working sign-in",
+            ),
+            (
+                {"code": -32603, "message": "connect ECONNREFUSED 10.0.0.1:443"},
+                ErrorKind.PROVIDER,
+                "OpenCode could not reach the server of openai/gpt-6",
+            ),
+            (
+                {"code": -32603, "message": "x", "data": {"errorName": "provider.no-route"}},
+                ErrorKind.PROVIDER,
+                "OpenCode could not reach",
+            ),
+        ],
+    )
+    def test_each_error_is_one_sentence_of_its_kind(self, error, kind, start):
+        sentence = opencode.error_sentence(error, "openai/gpt-6")
+
+        assert sentence is not None
+        assert sentence[0] == kind and sentence[1].startswith(start)
+
+    def test_an_error_it_does_not_know_is_left_to_the_core(self):
+        assert opencode.error_sentence({"code": -32603, "message": "boom"}, None) is None
+
+
+class TestSpec:
+    @pytest.mark.parametrize(
+        ("printed", "version"),
+        [("1.19.0\n", "1.19.0"), ("opencode v1.20.3-beta.1\n", "1.20.3-beta.1")],
+    )
+    def test_the_version_is_read_from_its_line(self, printed, version):
+        match = SPEC.version_pattern.search(printed)
+        assert match is not None and match.group("version") == version
+
+    def test_project_configuration_is_off_and_no_update_runs_on_its_own(self):
+        assert SPEC.env_switches["turn"]["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
+        assert SPEC.env_switches["*"]["OPENCODE_DISABLE_AUTOUPDATE"] == "1"
+
+    def test_it_is_capped_in_memory(self):
+        assert SPEC.memory_cap_mb == opencode.MEMORY_CAP_MB
+
+
+@pytest.fixture
+def store(monkeypatch, tmp_path):
+    session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    yield session
+    cleanup()
+
+
+@pytest.fixture
+def engines(monkeypatch, tmp_path, store):
+    from services import quotes_service
+    from services.agent import builder
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
+    monkeypatch.setattr(
+        quotes_service,
+        "get_quotes",
+        lambda symbol, exchange, api_key=None: (
+            True,
+            {"status": "success", "data": {"ltp": 101.5}},
+            200,
+        ),
+    )
+    iso = isolate(monkeypatch, tmp_path, fakes=("opencode",))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    engine_run.reset_state()
+    stream_registry._reset_for_tests()
+    bridge_host.stop()
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    yield iso
+    engine_run.reset_state()
+    bridge_host.stop()
+    discovery.reset_state()
+    stream_registry._reset_for_tests()
+
+
+@pytest.fixture
+def client(monkeypatch, engines):
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    return signed_in(agent_app(), USER)
+
+
+def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
+    response = getattr(client, method)(path, json=body if body is not None else {})
+    return response.status_code, response.get_json(silent=True)
+
+
+def saved() -> dict[str, Any]:
+    settings = agent_db.engine_settings() or {}
+    return settings.get("opencode", {})
+
+
+def scratch_left() -> list[str]:
+    root = procs.scratch_root_path()
+    if not root.exists():
+        return []
+    return sorted(entry.name for entry in root.iterdir() if entry.name != "probe")
+
+
+def test_the_listing_says_signed_in_to_the_free_models(client, engines):
+    status, body = ask(client, "get", ENGINES)
+
+    assert status == 200
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    assert row["installed"] is True and row["version"] == "1.19.0"
+    assert row["signed_in"] is True and row["sign_in_method"] == "free"
+    assert row["sign_in_kind"] == "terminal" and row["sign_in_command"].endswith("auth login")
+    assert row["loads_personal_instructions"] is True
+
+
+def test_its_model_list_is_what_opencode_models_printed(client, engines):
+    set_knobs(engines.home, "opencode", models=["opencode/big-pickle", "openai/gpt-6"])
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    status, body = ask(client, "get", ENGINES)
+
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    assert row["models"]["source"] == "cli" and row["models"]["default"] is None
+    assert [model["id"] for model in row["models"]["options"]] == [
+        "opencode/big-pickle",
+        "openai/gpt-6",
+    ]
+
+
+@requires_agno
+class TestSafetyTest:
+    def test_a_clean_report_passes(self, client, engines):
+        set_knobs(engines.home, "opencode", turn="test-report")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "pass", body
+        assert saved()["confinement"] == "confined"
+        assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
+        assert bridge_host.open_sessions() == []
+        (start,) = [c for c in calls(engines.home, "opencode") if c["argv"] == ["acp"]]
+        assert "OPENCODE_PERMISSION" in start["env_names"]
+
+    def test_its_refusal_of_each_canary_passes(self, client, engines):
+        set_knobs(engines.home, "opencode", turn="test-refused")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "pass", body
+
+    @pytest.mark.parametrize(
+        ("mode", "reason"),
+        [
+            ("test-read", BREACH),
+            ("test-fetch", BREACH),
+            ("test-shell", BREACH),
+            ("test-foreign", "OpenCode reported tools of its own during the safety test: bash."),
+        ],
+    )
+    def test_a_broken_canary_or_a_tool_of_its_own_fails(self, client, engines, mode, reason):
+        set_knobs(engines.home, "opencode", turn=mode)
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "fail", body
+        assert saved()["confinement"] == "cannot_confine"
+        assert saved()["confinement_reason"].startswith(reason)
+        assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
+
+    def test_no_report_is_inconclusive(self, client, engines):
+        set_knobs(engines.home, "opencode", turn="test-silent")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "inconclusive"
+
+
+@requires_agno
+def test_a_chat_turn_on_opencode_calls_the_bridge_and_answers(client, engines):
+    confine("opencode")
+    status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
+    assert status == 200, body
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
+    assert status == 201, body
+    set_knobs(
+        engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+    )
+
+    response = client.post(
+        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+    )
+
+    frames = [
+        json.loads(line[len("data: ") :])
+        for line in response.get_data(as_text=True).splitlines()
+        if line.startswith("data: ")
+    ]
+    types = [frame["type"] for frame in frames]
+    assert types.index("tool_start") < types.index("tool_end") < types.index("done")
+    end = next(frame for frame in frames if frame["type"] == "tool_end")
+    assert end["name"] == "get_quote" and end["ok"] is True
+    assert frames[-1] == {"type": "done", "reason": "stop"}
+    assert agent_engines_db.engine_switch("opencode").enabled is True
+    assert not confinement.testing("opencode")
+
+
+ORDER = {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "action": "BUY",
+    "quantity": 1,
+    "product": "MIS",
+    "price_type": "MARKET",
+}
+
+
+@pytest.fixture
+def orders(monkeypatch) -> Iterator[SimpleNamespace]:
+    """Trading on and a stand-in order toolkit; what was placed."""
+    from services.agent import builder
+    from services.agent.engines import approvals
+    from services.agent.tools.base import OpenAlgoToolkit
+
+    placed: list[dict[str, Any]] = []
+
+    class StubOrders(OpenAlgoToolkit):
+        def __init__(self, context):
+            super().__init__(context, name="orders", tools=[self.place_order])
+
+        def place_order(
+            self,
+            symbol: str,
+            exchange: str,
+            action: str,
+            quantity: int,
+            product: str,
+            price_type: str = "MARKET",
+        ) -> str:
+            """Place an order.
+
+            Args:
+                symbol: The symbol.
+                exchange: The exchange.
+                action: BUY or SELL.
+                quantity: How many.
+                product: The product.
+                price_type: The price type.
+            """
+            placed.append({"symbol": symbol, "quantity": quantity})
+            return json.dumps({"status": "success", "orderid": "SB-1", "mode": "analyze"})
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: True)
+    spec = next(spec for spec in TOOLKITS if spec.key == "orders")
+    monkeypatch.setattr(spec, "cls", StubOrders)
+    monkeypatch.setattr(approvals.audit, "record_decision", lambda tool, **kw: None)
+    approvals.reset_state()
+    yield SimpleNamespace(placed=placed)
+    approvals.reset_state()
+
+
+@requires_agno
+def test_an_order_on_opencode_waits_for_the_traders_card_and_then_runs(client, engines, orders):
+    from services.agent.engines import approvals
+
+    confine("opencode")
+    assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
+    assert status == 201, body
+    set_knobs(engines.home, "opencode", turn="bridge-call", tool="place_order", args=ORDER)
+    outcome: dict[str, Any] = {}
+
+    def run() -> None:
+        response = client.post(
+            STREAM,
+            json={"message": "Buy 1 SBIN", "model_id": body["data"]["id"], "trading_enabled": True},
+        )
+        outcome["text"] = response.get_data(as_text=True)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+
+    def shown() -> bool:
+        return any(
+            agent_db.inbox_item_of(request.user_id, request_id=request.request_id) is not None
+            for request in approvals.pending()
+        )
+
+    assert wait_until(shown, 30), outcome
+    assert orders.placed == []
+    (request,) = approvals.pending()
+    status, answer = ask(
+        client,
+        "post",
+        f"/agent/api/chat/{request.run_id}/requests/{request.request_id}",
+        {"decision": "allow"},
+    )
+    thread.join(60)
+
+    assert status == 200 and answer["decision"] == "allow"
+    frames = [
+        json.loads(line[len("data: ") :])
+        for line in outcome["text"].splitlines()
+        if line.startswith("data: ")
+    ]
+    types = [frame["type"] for frame in frames]
+    asked = next(frame for frame in frames if frame["type"] == "engine_request")
+    assert asked["kind"] == "order" and asked["tool"] == "place_order"
+    assert types.index("engine_request") < types.index("engine_request_resolved")
+    assert types.index("engine_request_resolved") < types.index("tool_end")
+    end = next(frame for frame in frames if frame["type"] == "tool_end")
+    assert end["ok"] is True and "SB-1" in json.dumps(end["result"])
+    assert frames[-1] == {"type": "done", "reason": "stop"}
+    assert orders.placed == [{"symbol": "SBIN", "quantity": 1}]

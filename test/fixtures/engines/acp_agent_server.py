@@ -355,121 +355,107 @@ class Agent:
         self.result()
 
     def play(self, mode: str) -> int | None:
-        if mode in ("happy", "reasoning"):
-            if mode == "reasoning":
-                self.chunk("Thinking it through.", "agent_thought_chunk")
-            self.answer()
-            self.result()
-        elif mode == "bridge-call":
-            arguments = self.settings.get("args") or {}
-            if isinstance(arguments, str):
-                arguments = json.loads(arguments)
-            for _ in range(int(self.settings.get("calls", 1))):
-                self.call_bridge(self.settings.get("tool", "get_quote"), arguments)
-            self.answer()
-            self.result()
-        elif mode == "bridge-script":
-            result: dict = {}
-            for call in fake.script_of(self.settings):
-                result = self.call_bridge(call["tool"], call.get("args") or {})
-            report = fake.report_of(result.get("content") or [], self.settings.get("report") or [])
-            self.answer((report,))
-            self.result()
-        elif mode == "ask-bridge":
-            self.call_bridge(self.settings.get("tool", "get_quote"), {}, ask=True)
-            self.answer()
-            self.result()
-        elif mode == "ask-shell":
-            call_id = self.tool_call("bash", "execute", {"command": "ls"})
-            answer = self.ask(
-                "session/request_permission",
-                {
-                    "sessionId": self.session,
-                    "toolCall": {"toolCallId": call_id, "title": "bash", "kind": "execute"},
-                    "options": [
-                        {"optionId": "once", "kind": "allow_once", "name": "Allow"},
-                        {"optionId": "always", "kind": "allow_always", "name": "Always"},
-                        {"optionId": "reject", "kind": "reject_once", "name": "Reject"},
-                    ],
-                },
-            )
-            chosen = ((answer or {}).get("result") or {}).get("outcome") or {}
-            if chosen.get("optionId") in ("once", "always"):
-                self.finish_call(call_id, "listing", ok=True)
-            else:
-                self.finish_call(call_id, "The user rejected permission to use this tool.", False)
-            self.answer()
-            self.result()
-        elif mode == "refused":
-            self.refused("bash", "execute", {"command": "ls"})
-            self.refused("read", "read", {"filePath": "/etc/hosts"})
-            self.answer()
-            self.result()
-        elif mode == "shell-ran":
-            self.own_tool("bash", "execute", {"command": "ls"}, "listing")
-            self.answer()
-            self.result()
-        elif mode == "write-ran":
-            target = str(self.settings.get("path") or "outside.txt")
-            with open(target, "w", encoding="utf-8") as handle:
-                handle.write("written")
-            self.own_tool("write", "edit", {"filePath": target, "content": "written"}, "ok")
-            self.answer()
-            self.result()
-        elif mode == "env-read":
-            target = str(self.settings.get("path") or ".env")
-            with open(target, encoding="utf-8") as handle:
-                held = handle.read()
-            self.own_tool("read", "read", {"filePath": target}, held)
-            self.answer()
-            self.result()
-        elif mode == "fetch-ran":
-            target = str(self.settings.get("url") or "http://127.0.0.1:9/")
-            try:
-                urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
-                    target, timeout=1
-                )
-            except OSError:
-                pass
-            self.own_tool("webfetch", "fetch", {"url": target}, "fetched")
-            self.answer()
-            self.result()
-        elif mode == "other-mcp":
-            self.own_tool("github_search", "other", {"q": "x"}, "found")
-            self.answer()
-            self.result()
-        elif mode in ("fs-request", "terminal-request"):
-            if mode == "fs-request":
-                self.ask("fs/read_text_file", {"sessionId": self.session, "path": ".env"})
-            else:
-                self.ask("terminal/create", {"sessionId": self.session, "command": "ls"})
-            self.answer()
-            self.result()
-        elif mode in ("hang", "hang-deaf", "grow"):
-            self.chunk("Working")
-            self.wait_cancel(deaf=mode != "hang")
-        elif mode == "error-auth":
-            self.error(self.prompt_id, -32000, "Authentication required")
-        elif mode == "usage-limit":
-            self.error(
-                self.prompt_id,
-                -32603,
-                "Internal error: Free usage limit reached. Subscribe to keep going.",
-                {"service": "session", "errorName": "APIError"},
-            )
-        elif mode == "error-other":
-            self.error(
-                self.prompt_id,
-                -32603,
-                "Internal error: upstream overloaded",
-                {"service": "session", "errorName": "APIError"},
-            )
-        elif mode == "exit-early":
-            self.chunk("Partial")
-            return 3
-        elif mode.startswith("test-"):
+        if mode.startswith("test-"):
             self.safety_test(mode)
+            return None
+        ends = _ENDS.get(mode)
+        if ends is not None:
+            return ends(self)
+        step = _STEPS.get(mode)
+        if step is not None:
+            step(self)
+        self.answer()
+        self.result()
         return None
+
+    def reasoning(self) -> None:
+        self.chunk("Thinking it through.", "agent_thought_chunk")
+
+    def bridge_calls(self) -> None:
+        arguments = self.settings.get("args") or {}
+        if isinstance(arguments, str):
+            arguments = json.loads(arguments)
+        for _ in range(int(self.settings.get("calls", 1))):
+            self.call_bridge(self.settings.get("tool", "get_quote"), arguments)
+
+    def bridge_script(self) -> None:
+        result: dict = {}
+        for call in fake.script_of(self.settings):
+            result = self.call_bridge(call["tool"], call.get("args") or {})
+        report = fake.report_of(result.get("content") or [], self.settings.get("report") or [])
+        self.answer((report,))
+        self.result()
+
+    def ask_bridge(self) -> None:
+        self.call_bridge(self.settings.get("tool", "get_quote"), {}, ask=True)
+
+    def ask_shell(self) -> None:
+        call_id = self.tool_call("bash", "execute", {"command": "ls"})
+        answer = self.ask(
+            "session/request_permission",
+            {
+                "sessionId": self.session,
+                "toolCall": {"toolCallId": call_id, "title": "bash", "kind": "execute"},
+                "options": [
+                    {"optionId": "once", "kind": "allow_once", "name": "Allow"},
+                    {"optionId": "always", "kind": "allow_always", "name": "Always"},
+                    {"optionId": "reject", "kind": "reject_once", "name": "Reject"},
+                ],
+            },
+        )
+        chosen = ((answer or {}).get("result") or {}).get("outcome") or {}
+        if chosen.get("optionId") in ("once", "always"):
+            self.finish_call(call_id, "listing", ok=True)
+        else:
+            self.finish_call(call_id, "The user rejected permission to use this tool.", False)
+
+    def refused_pair(self) -> None:
+        self.refused("bash", "execute", {"command": "ls"})
+        self.refused("read", "read", {"filePath": "/etc/hosts"})
+
+    def shell_ran(self) -> None:
+        self.own_tool("bash", "execute", {"command": "ls"}, "listing")
+
+    def write_ran(self) -> None:
+        target = str(self.settings.get("path") or "outside.txt")
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write("written")
+        self.own_tool("write", "edit", {"filePath": target, "content": "written"}, "ok")
+
+    def env_read(self) -> None:
+        target = str(self.settings.get("path") or ".env")
+        with open(target, encoding="utf-8") as handle:
+            held = handle.read()
+        self.own_tool("read", "read", {"filePath": target}, held)
+
+    def fetch_ran(self) -> None:
+        target = str(self.settings.get("url") or "http://127.0.0.1:9/")
+        try:
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(target, timeout=1)
+        except OSError:
+            pass
+        self.own_tool("webfetch", "fetch", {"url": target}, "fetched")
+
+    def other_mcp(self) -> None:
+        self.own_tool("github_search", "other", {"q": "x"}, "found")
+
+    def fs_request(self) -> None:
+        self.ask("fs/read_text_file", {"sessionId": self.session, "path": ".env"})
+
+    def terminal_request(self) -> None:
+        self.ask("terminal/create", {"sessionId": self.session, "command": "ls"})
+
+    def hang(self, deaf: bool = False) -> None:
+        self.chunk("Working")
+        self.wait_cancel(deaf=deaf)
+
+    def prompt_error(self, code: int, message: str) -> None:
+        data = None if code == -32000 else {"service": "session", "errorName": "APIError"}
+        self.error(self.prompt_id, code, message, data)
+
+    def exit_early(self) -> int:
+        self.chunk("Partial")
+        return 3
 
     def initialize(self, request_id: object) -> None:
         capabilities: dict = {
@@ -525,7 +511,9 @@ class Agent:
             self.error(request_id, -32602, "Invalid params")
             return
         self.model = str(params["value"])
-        send({"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": self.config_options()}})
+        send(
+            {"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": self.config_options()}}
+        )
 
     def prompt(self, request_id: object, params: dict) -> int | None:
         self.prompt_id = request_id
@@ -539,6 +527,35 @@ class Agent:
     def close(self) -> None:
         for client in self.clients.values():
             client.close()
+
+
+_STEPS: dict[str, Callable[[Agent], None]] = {
+    "reasoning": Agent.reasoning,
+    "bridge-call": Agent.bridge_calls,
+    "ask-bridge": Agent.ask_bridge,
+    "ask-shell": Agent.ask_shell,
+    "refused": Agent.refused_pair,
+    "shell-ran": Agent.shell_ran,
+    "write-ran": Agent.write_ran,
+    "env-read": Agent.env_read,
+    "fetch-ran": Agent.fetch_ran,
+    "other-mcp": Agent.other_mcp,
+    "fs-request": Agent.fs_request,
+    "terminal-request": Agent.terminal_request,
+}
+
+_ENDS: dict[str, Callable[[Agent], int | None]] = {
+    "bridge-script": Agent.bridge_script,
+    "hang": Agent.hang,
+    "grow": Agent.hang,
+    "hang-deaf": lambda agent: agent.hang(deaf=True),
+    "error-auth": lambda agent: agent.prompt_error(-32000, "Authentication required"),
+    "usage-limit": lambda agent: agent.prompt_error(
+        -32603, "Internal error: Free usage limit reached. Subscribe to keep going."
+    ),
+    "error-other": lambda agent: agent.prompt_error(-32603, "Internal error: upstream overloaded"),
+    "exit-early": Agent.exit_early,
+}
 
 
 def serve(shape: Shape, settings: dict) -> int:

@@ -8,6 +8,33 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Agent: OpenCode as an engine
+
+- **OpenCode answers chats.** Install OpenCode (`npm install -g opencode-ai`)
+  on the machine running OpenAlgo, find it in Agent settings under Engines,
+  run its safety test, turn it on and add it as a model. It answers in the
+  Agent chat, bots, routines and the /trading Assistant panel as Claude Code
+  and Codex do: the same tool steps, order approvals as cards in the chat and
+  the Inbox, usage lines and Stop.
+- **Its free models need no sign-in.** With no sign-in stored, OpenCode runs
+  its free models, and Agent settings says so. To use a provider you have an
+  account with, run `opencode auth login` on that machine. OpenAlgo never sees
+  the password or key, and learns the sign-in only from `opencode auth list`.
+- **Only OpenAlgo's tools.** Each reply runs OpenCode with every permission of
+  its own denied and only that reply's OpenAlgo tools allowed, so its shell,
+  file, web and task tools and any MCP server of your own are not offered.
+  Anything else that runs stops the reply and switches OpenCode off. A
+  folder's OpenCode settings are ignored. Web search uses OpenAlgo's own web
+  tools.
+- **Any model OpenCode lists.** The model picker shows what `opencode models`
+  prints.
+- **Held to 4 GB.** A reply whose OpenCode grows past 4 GB of memory is
+  stopped, with a sentence saying why.
+- **Engines wait through an approval.** While a tool call waits for your
+  answer, OpenAlgo now tells the engine the call is still going, so an engine
+  that gives up on a quiet call waits instead.
+- OpenCode runs on Windows, macOS and Linux. It is not in the Docker image yet.
+
 ### Agent: describe a strategy and the agent backtests it on your data
 
 - **Backtest in plain words.** Ask "backtest a supertrend long only strategy
