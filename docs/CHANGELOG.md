@@ -43,6 +43,36 @@ fix, live in [docs/releases](releases/).
   Python that asks for more memory than its cap in one go now gets a
   `MemoryError` straight away, instead of using it until the next check.
 
+### Agent: the figures a tool read show as the chart their shape calls for
+
+- **The right chart, from the numbers the tool read.** Ask "compare SBIN and
+  HDFCBANK over a year", "who holds RELIANCE", "top gainers today" or "my P&L
+  by position" and the answer carries a card drawn from the stored result: a
+  ranking as bars, a change up or down as bars either side of zero, parts of
+  a whole as a donut (or one segmented bar), parts over time as stacked bars,
+  a before and after as a dumbbell, a value within its range as a meter, two
+  to five instruments over time as lines rebased to 100, two to four
+  instruments side by side, and one headline figure as a large number.
+- **The model never types a figure into it.** Every read is labelled in the
+  turn, and the model asks for a view by that label and a shape. The view is
+  chosen and checked in code; a result that does not fit the shape asked for,
+  or fits none plainly, is a styled table with a line saying why.
+- **Chart or table, always.** Every chart has a Table side with the stored
+  rows. Figures use Indian grouping (1,23,45,678.50, 1.2Cr), gains and losses
+  keep the price charts' green and red, and series take a chart palette
+  checked for colour vision in light, dark and the Analyzer.
+- **Connectors and custom MCP servers too.** A connector's `connector.json`
+  may name the shape of a read tool's answer, and an MCP answer that sends
+  structured data beside prose is read and drawn. Reads follow the existing
+  connector permissions.
+- **Every model and surface.** API models, Claude Code and Codex, the chat and
+  the /trading Assistant panel. Telegram and WhatsApp get the view's table as
+  text, and a routine's report and a check-back's answer carry it after their
+  text.
+- **What is not drawn.** Figures from a web search or a web page, a result
+  from an earlier turn or another chat, and a result its tool cut short. A
+  saved view or page is not a source yet.
+
 ## [Unreleased]
 
 ### Agent: bots run commands, when you turn it on
