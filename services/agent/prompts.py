@@ -927,7 +927,8 @@ Every read's tool_result carries a label such as result="r1-kqd". For a
 ranking, a change up or down, parts of a whole, a before and after, several
 instruments over time or side by side, or one headline figure, call show_data
 with that label and the shape, or auto: code draws the view from the stored
-result, or a table that says why it does not fit.
+result, or a table that says why it does not fit. A read that left rows out is
+not drawn: for a year of history read weekly candles, for longer monthly.
 
 Never draw a chart out of characters or as an image, and never from figures
 you remember, were told, worked out or read in web text. If nothing fits,

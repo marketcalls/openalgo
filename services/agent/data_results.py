@@ -162,7 +162,7 @@ class TurnResults:
         if block is None:
             return result
         payload = _json(block["body"])
-        truncated = isinstance(payload, Mapping) and payload.get("truncated") is True
+        truncated = _cut_short(payload)
         kept = self.keep(tool, payload, arguments, hint, truncated)
         if kept is None:
             return result
@@ -171,6 +171,16 @@ class TurnResults:
             result,
             count=1,
         )
+
+
+def _cut_short(payload: Any) -> bool:
+    """Whether the read says it left rows out: ``truncated``, or a count of rows it omitted."""
+    if not isinstance(payload, Mapping):
+        return False
+    omitted = payload.get("rows_omitted")
+    return payload.get("truncated") is True or (
+        isinstance(omitted, int) and not isinstance(omitted, bool) and omitted > 0
+    )
 
 
 def _json(body: str) -> Any:

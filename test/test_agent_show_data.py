@@ -114,13 +114,24 @@ class TestKeepingResults:
         kept = results.get(R1)
         assert kept is not None and kept.payload == payload and not kept.truncated
 
-    def test_a_read_its_tool_cut_short_is_labelled_and_marked_cut(self) -> None:
+    @pytest.mark.parametrize(
+        ("payload", "cut"),
+        [
+            ({"ok": True, "truncated": True, "rows": [[1]]}, True),
+            ({"rows_total": 261, "rows_omitted": 172, "candles": [{"close": 1.0}]}, True),
+            ({"rows_total": 52, "rows_omitted": 0, "candles": [{"close": 1.0}]}, False),
+            ({"rows_omitted": True, "candles": [{"close": 1.0}]}, False),
+        ],
+    )
+    def test_a_read_that_says_it_left_rows_out_is_marked_cut(
+        self, payload: dict[str, Any], cut: bool
+    ) -> None:
         results = data_results.TurnResults(TAG)
 
-        results.stamp("t", block({"ok": True, "truncated": True, "rows": [[1]]}))
+        results.stamp("t", block(payload))
 
         kept = results.get(R1)
-        assert kept is not None and kept.truncated
+        assert kept is not None and kept.truncated is cut
 
     @pytest.mark.parametrize(
         "result",
@@ -379,6 +390,10 @@ class TestShowData:
                 "holds no rows to draw",
             ),
             (block({"ok": True, "truncated": True, "rows": [[1, 2]]}), "was cut short"),
+            (
+                block({"rows_total": 261, "rows_omitted": 172, "candles": [{"close": 1.0}]}),
+                "W for a year",
+            ),
         ],
     )
     def test_a_kept_read_it_cannot_draw_whole_is_refused(self, result: str, says: str) -> None:
@@ -425,7 +440,7 @@ class TestShowData:
         reading = chat_bridge.read([wire, {"type": "done"}], messenger=None, turn=None)  # type: ignore[arg-type]
 
         assert reading.answer() == (
-            "By price\nSymbol | Ltp | Change pct\nSBIN | 812.5 | 2.4\n"
+            "By price\nSymbol | LTP | Change %\nSBIN | 812.5 | 2.4\n"
             "TCS | 4,100 | -1.1\nINFY | 1,890 | 0.6"
         )
 

@@ -133,6 +133,31 @@ _BOOK_TIMES = ("%d-%b-%Y %H:%M:%S", "%H:%M:%S %d-%m-%Y", "%d-%m-%Y %H:%M:%S")
 #: A month or a quarter as filings and shareholding patterns name it: ``Mar 2026``.
 _MONTHS = ("%b %Y", "%b-%Y", "%B %Y")
 
+#: Words in column keys as a trader reads them in a heading.
+_SPOKEN = {
+    "ltp": "LTP",
+    "pnl": "P&L",
+    "pnlpercent": "P&L %",
+    "pct": "%",
+    "pchange": "Change %",
+    "oi": "OI",
+    "fii": "FII",
+    "dii": "DII",
+    "pe": "P/E",
+    "pb": "P/B",
+    "eps": "EPS",
+    "roe": "ROE",
+    "nav": "NAV",
+    "iv": "IV",
+    "rsi": "RSI",
+    "sma": "SMA",
+    "ema": "EMA",
+    "vwap": "VWAP",
+    "atr": "ATR",
+    "isin": "ISIN",
+    "ce": "CE",
+    "52w": "52 week",
+}
 #: Brokers send many figures as text ("342.50"); such a column is read as figures.
 _FIGURE_TEXT = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 #: Columns whose digits name a thing rather than count one: an order id, a
@@ -282,8 +307,9 @@ def _kind(key: str, cells: Sequence[Any]) -> str:
 
 
 def _label(key: str) -> str:
-    words = key.replace("_", " ").replace(".", " ").strip()
-    return words[:1].upper() + words[1:] if words else key
+    words = [_SPOKEN.get(word.lower(), word) for word in key.replace(".", "_").split("_") if word]
+    text = " ".join(words)
+    return text[:1].upper() + text[1:] if text else key
 
 
 def read_table(payload: Any) -> Table | None:

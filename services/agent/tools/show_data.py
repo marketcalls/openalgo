@@ -197,7 +197,8 @@ def _table(kept: data_results.Kept) -> data_shapes.Table:
         invalid_argument(
             "source",
             f"{kept.label} was cut short, so it is not drawn as if it were whole.",
-            "Read fewer rows, or query just the rows that matter, and draw that result.",
+            "Read fewer rows (for history, a larger interval: W for a year, M for longer), "
+            "or query just the rows that matter, and draw that result.",
         )
     table = data_shapes.read_table(_answer(kept))
     if table is None:

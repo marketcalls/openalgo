@@ -95,6 +95,21 @@ class TestReadingAResult:
         assert table is not None and table.kind_of("timestamp") == "time"
         assert shapes._time_value(stamp) == 1765949043.0
 
+    def test_headings_read_as_a_trader_says_them(self) -> None:
+        table = read_table(
+            [{"ltp": 1.0, "change_pct": 2.0, "pnl": 3.0, "fii": 4.0, "pe": 5.0, "low_52w": 6.0}]
+        )
+
+        assert table is not None
+        assert [column.label for column in table.columns] == [
+            "LTP",
+            "Change %",
+            "P&L",
+            "FII",
+            "P/E",
+            "Low 52 week",
+        ]
+
     def test_rows_past_the_cap_are_counted_not_kept(self) -> None:
         rows = [{"symbol": f"S{i}", "ltp": float(i)} for i in range(shapes.MAX_ROWS + 7)]
 
@@ -332,7 +347,7 @@ class TestChoosing:
         assert drawn.view == "hero"
         assert drawn.spec["chart"] == {
             "value": 1250.5,
-            "value_label": "Total pnl",
+            "value_label": "Total P&L",
             "format": "money",
         }
 
@@ -372,7 +387,7 @@ class TestChoosing:
         assert len(table["rows"]) == shapes.MAX_TABLE_ROWS and table["dropped"] == 3
         assert table["columns"][1] == {
             "key": "ltp",
-            "label": "Ltp",
+            "label": "LTP",
             "kind": "number",
             "format": "number",
         }
@@ -407,7 +422,7 @@ class TestAsMarkdown:
         assert text.splitlines()[:5] == [
             "**By \\| price**",
             "",
-            "| Symbol | Ltp | Change pct |",
+            "| Symbol | LTP | Change % |",
             "|---|---|---|",
             "| SBIN | 812.5 | 2.4 |",
         ]
