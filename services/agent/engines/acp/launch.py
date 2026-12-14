@@ -21,6 +21,10 @@ TurnEnv = Callable[[str | None, bool], Mapping[str, str]]
 #: classifies; the error's text is never repeated, since it can carry a key.
 ErrorSentence = Callable[[Mapping[str, Any], str | None], tuple[str, str] | None]
 
+#: ``(turn environment) -> None``: writes what the engine reads from its own
+#: home before a turn starts. Raises ``OSError`` when it cannot.
+Prepare = Callable[[Mapping[str, str]], None]
+
 #: ``text -> tools or None``: when a failed call's whole text is the CLI's own
 #: answer that it has no such tool, so nothing ran, the tools that answer says
 #: it does have; None for any other text.
@@ -50,6 +54,9 @@ class AcpLaunch:
             has is one of the turn's bridge tools; one that is not is a breach.
         error_sentence: The trader's sentence for an error the engine
             answered the prompt with, by its code and words.
+        prepare: Called with the turn's environment before ``turn_env``.
+            Security invariant: an engine held off by a settings file in its
+            own home writes that file here, every turn.
     """
 
     args: tuple[str, ...]
@@ -58,3 +65,4 @@ class AcpLaunch:
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
+    prepare: Prepare | None = None

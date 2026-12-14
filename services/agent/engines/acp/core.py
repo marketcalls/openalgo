@@ -262,6 +262,8 @@ class AcpStream:
     def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
         self._launched_at = time.monotonic()
+        if self._launch.prepare is not None:
+            self._launch.prepare(env)
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
             env.update(self._launch.turn_env(bridge_name, self._request.web))

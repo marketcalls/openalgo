@@ -57,3 +57,120 @@ def line(message: dict) -> bytes:
 
 def sent(step) -> list[dict]:
     return [json.loads(raw) for raw in step.send]
+
+
+MESSAGE = "What moved NIFTY today?"
+SYSTEM = "SYSTEM PROMPT FIXTURE"
+OPENCODE = get_spec("opencode")
+
+
+class FakeBridge:
+    name = "oa_1234abcd"
+    tool_names = ("get_quote",)
+    listed = True
+    mcp_server = {"type": "stdio", "command": "python", "args": ["bridge.py"], "env": {"K": "v"}}
+    mcp_http = {
+        "url": "http://127.0.0.1:4321/mcp",
+        "headers": {"Authorization": "Bearer per-turn-token"},
+    }
+
+    @property
+    def allowed_tools(self):
+        return ("mcp__oa_1234abcd__get_quote",)
+
+    def bare_name(self, qualified):
+        return "get_quote" if qualified == "mcp__oa_1234abcd__get_quote" else None
+
+    def take_frames(self, tool, arguments):
+        return []
+
+    def take_declined(self, tool, arguments):
+        return False
+
+    def attach(self, run_id, engine_kind):
+        return None
+
+    def take_live_frames(self):
+        return []
+
+    def note_web(self, urls):
+        return None
+
+    def close(self, source="turn_end"):
+        return None
+
+
+def spec_with(**launch_fields):
+    return dataclasses.replace(
+        OPENCODE, launch=dataclasses.replace(OPENCODE.launch, **launch_fields)
+    )
+
+
+def turn(spec, *, bridge=None, model=None):
+    from services.agent.engines.acp.core import AcpStream
+    from services.agent.engines.turn import TurnRequest
+
+    request = TurnRequest(
+        engine_kind=spec.kind,
+        conversation_id=1,
+        message=MESSAGE,
+        system_prompt=SYSTEM,
+        user_message_id=7,
+        bridge=bridge,
+        model=model,
+    )
+    return AcpStream(spec, request)
+
+
+INITIALIZED = {
+    "protocolVersion": 1,
+    "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"resume": {}}},
+    "agentInfo": {"name": "Fake", "version": "1.5.30"},
+}
+
+
+def mode_option(current: str, offered=("default", "accept-edits", "auto")) -> dict:
+    return {
+        "id": "mode",
+        "type": "select",
+        "currentValue": current,
+        "options": [{"value": value, "name": value} for value in offered],
+    }
+
+
+def open_turn(stream, session_result: dict | None = None) -> list[dict]:
+    """Initialize and open the session; what the core sent after the session opened."""
+    (opening,) = stream.opening()
+    assert json.loads(opening)["method"] == "initialize"
+    (new,) = sent(stream.on_line(line({"jsonrpc": "2.0", "id": 1, "result": INITIALIZED})))
+    assert new["method"] == "session/new"
+    result = {"sessionId": "ses_1", **(session_result or {})}
+    return [new, *sent(stream.on_line(line({"jsonrpc": "2.0", "id": new["id"], "result": result})))]
+
+
+class TestPrepare:
+    def test_prepare_gets_the_turn_environment_before_the_turn_variables(
+        self, scratch, monkeypatch
+    ):
+        from agent_engines_harness import bound_marker_walk
+
+        bound_marker_walk(monkeypatch, scratch)
+        seen: list[dict] = []
+        stream = turn(spec_with(prepare=lambda env: seen.append(dict(env))))
+        env = {"HOME": str(scratch / "home")}
+
+        stream.launch(scratch, env)
+
+        assert seen == [{"HOME": str(scratch / "home")}]
+        assert "OPENCODE_PERMISSION" in env
+
+    def test_a_prepare_that_fails_stops_the_launch(self, scratch, monkeypatch):
+        from agent_engines_harness import bound_marker_walk
+
+        bound_marker_walk(monkeypatch, scratch)
+
+        def fail(_env):
+            raise OSError("disk full")
+
+        with pytest.raises(OSError, match="disk full"):
+            turn(spec_with(prepare=fail)).launch(scratch, {})
