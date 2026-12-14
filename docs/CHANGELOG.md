@@ -80,6 +80,10 @@ fix, live in [docs/releases](releases/).
   strikes far from spot just before expiry, the strike profile reported a
   gamma flip at the price nearest spot. A flip is now reported only where the
   total really changes sign.
+- **Crypto and global index prices without stray decimals.** A price with no
+  tick that float arithmetic left long, such as 0.30000000000000004, showed
+  eight decimals. It is now read to twelve significant digits first, so it
+  shows 0.3000.
 
 ### Agent: see what the bot is doing, and when
 

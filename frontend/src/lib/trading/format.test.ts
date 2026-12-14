@@ -78,6 +78,12 @@ describe('fmtShownPrice', () => {
     expect(shownDecimals(undefined, -0.000123)).toBe(7)
   })
 
+  it('reads a price left long by float arithmetic as the price it is', () => {
+    expect(shownDecimals(undefined, 24400.15 + 1e-11)).toBe(2)
+    expect(shownDecimals(undefined, 0.1 + 0.2)).toBe(4)
+    expect(fmtShownPrice(0.1 + 0.2, quoteTick('CRYPTO'), 0.1 + 0.2)).toBe('0.3000')
+  })
+
   it('gives a crypto price of one or more the decimals it is written with, at least two', () => {
     expect(fmtShownPrice(2.1234, undefined, 2.1234)).toBe('2.1234')
     expect(fmtShownPrice(2.1235, quoteTick('CRYPTO'), 2.1234)).toBe('2.1235')
