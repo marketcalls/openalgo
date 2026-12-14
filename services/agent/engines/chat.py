@@ -368,10 +368,11 @@ def safety_test_model(kind: str) -> str | None:
     return None
 
 
-def safety_test_note(kind: str) -> str | None:
-    """Why the next Test should run on another model: its last Test ran on the
-    engine's own default model, which did not answer."""
-    if safety_test_model(kind) is not None:
+def safety_test_note(kind: str, test_model: str | None) -> str | None:
+    """Why the next Test should run on another model: it would run on the
+    engine's own default (``test_model``, from :func:`safety_test_model`, is
+    None), on which the last Test did not answer."""
+    if test_model is not None:
         return None
     with _test_choice_lock:
         refused = _default_refused.get(kind)

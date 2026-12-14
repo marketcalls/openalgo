@@ -2458,6 +2458,7 @@ def _engine_snapshot(
         row["update_command"] if outdated and row["update_command"] else row["install_command"]
     )
     started = sign_in.started_by_openalgo
+    test_model = engine_chat.safety_test_model(spec.kind)
     return {
         "kind": spec.kind,
         "title": spec.title,
@@ -2491,8 +2492,8 @@ def _engine_snapshot(
         "docs_url": row["docs_url"],
         "models": _engine_models(row["models"]),
         "models_note": (row["models"] or {}).get("note"),
-        "test_model": engine_chat.safety_test_model(spec.kind),
-        "test_note": engine_chat.safety_test_note(spec.kind),
+        "test_model": test_model,
+        "test_note": engine_chat.safety_test_note(spec.kind, test_model),
         "checked_at": _unix_seconds(row["checked_at"]),
     }
 
