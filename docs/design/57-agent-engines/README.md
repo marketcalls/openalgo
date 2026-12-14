@@ -1298,9 +1298,18 @@ bridge's bearer token included, so it goes to the null device.
     to agy's own tools.
   - So a call to one of the three switches Antigravity off until the next
     Test.
-  - Open risk: `read_resource` was not run in a real turn, so what it would
-    read for a URI outside the bridge rests on its schema (a server's
-    resources) and on the tripwire. What a call returned stays in agy's
+  - `read_resource` reads only through a configured MCP server's session:
+    agy 1.5.30's binary has it in `core/tools/read_resource.go`, calling
+    `McpClientSessionInstance.ReadResource`, and no local file or URL
+    reader of its own. Two real probe turns asked it directly for the
+    canary's `file:///` path, outside every working folder:
+    - with the bridge as `ServerName`, agy ran it without a permission
+      request and it failed with "mcp server does not support resources";
+    - with `github`, a server the session does not have, it failed with
+      "server github is not allowed in this context".
+    No content came back, the canary's token appeared in no frame and the
+    listener was not reached. Each call still ended its turn as a breach
+    and switched Antigravity off. What a call returns stays in agy's
     conversation record.
 - agy keeps each conversation in `.gemini/antigravity-cli/conversations`
   inside OpenAlgo's home, including the session's MCP header: the bridge's
