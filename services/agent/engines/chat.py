@@ -816,6 +816,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             defer_tools=bool(spec.confinement.lookup_tools),
             engine_defers=spec.confinement.defers_mcp_tools,
             tool_prefix=prefix,
+            needs_progress=bridge_host.waits_only_with_progress(spec.mcp_call_timeout),
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None

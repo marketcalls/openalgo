@@ -62,6 +62,11 @@ class BridgeMount(Protocol):
         """Whether the engine has asked this session for its tool list. Never blocks."""
         ...
 
+    def received(self, tool: str) -> int:
+        """How many calls of ``tool`` reached the bridge this turn, refused ones
+        included. Never blocks."""
+        ...
+
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
         """The viz, ui and media frames of the finished call of ``tool`` with
         ``arguments``; every other call's frames stay. Never blocks."""
@@ -272,6 +277,12 @@ class TurnProtocol(Protocol):
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
         """The terminal frames for a child that exited before its turn finished."""
+        ...
+
+    def unfinished(self) -> Violation | None:
+        """The breach of a tool of the CLI's own still running when the turn ended
+        (Stop, a limit, an exit), or None. A protocol that judges each such call when
+        it starts has none."""
         ...
 
 

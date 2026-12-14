@@ -14,6 +14,8 @@ reply first, as an agent does, and never marks it.
 Knobs (``_fake_common``):
 
 - ``models``: the model ids ``session/new`` offers (``model`` select).
+- ``progress``: false to call the bridge without a ``progressToken``; by
+  default each call carries one, as opencode 1.19.0's do.
 - ``session``: ``happy`` (default), ``gone`` (resume and load answer that the
   session was not found), ``broken`` (they fail some other way), ``no-resume``
   (the agent advertises only ``loadSession``), ``unmounted`` (the session
@@ -27,9 +29,12 @@ Knobs (``_fake_common``):
   ``shell-ran``, ``write-ran``, ``env-read`` (reads the file the ``path``
   knob names and returns it), ``fetch-ran`` (fetches the ``url`` knob past
   any proxy), ``other-mcp`` (a tool of another server that ran),
+  ``bridge-lookalike`` and ``bridge-lookalike-think`` (a tool of its own
+  that ran under a bridge tool's name, of kind ``other`` or ``think``),
   ``fs-request`` and ``terminal-request`` (ask the client for a file read or
   a terminal), ``hang`` (one chunk, then waits for ``session/cancel``),
-  ``hang-deaf`` (ignores it), ``error-auth``, ``usage-limit``,
+  ``hang-deaf`` (ignores it), ``own-open`` and ``own-open-deaf`` (its shell
+  announced as running, then as ``hang`` and ``hang-deaf``), ``error-auth``, ``usage-limit``,
   ``error-other``, ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
@@ -268,7 +273,10 @@ class Agent:
         if client is None:
             self.finish_call(call_id, "unknown MCP server", ok=False)
             return {}
-        result = client.call_tool(tool, arguments, timeout=60)
+        params: dict = {"name": tool, "arguments": arguments}
+        if self.settings.get("progress", True) is not False:
+            params["_meta"] = {"progressToken": self.next_call}
+        result = client.request("tools/call", params, timeout=60)["result"]
         content = result.get("content") or []
         text = next((block.get("text", "") for block in content if block.get("type") == "text"), "")
         self.finish_call(call_id, text, ok=not result.get("isError"))
@@ -438,6 +446,14 @@ class Agent:
             pass
         self.own_tool("webfetch", "fetch", {"url": target}, "fetched")
 
+    def bridge_lookalike(self) -> None:
+        title = self.shape.tool_name(self.bridge(), "get_quote")
+        self.own_tool(title, "other", {"symbol": "INFY"}, "INFY 101.5")
+
+    def bridge_lookalike_think(self) -> None:
+        title = self.shape.tool_name(self.bridge(), "get_quote")
+        self.own_tool(title, "think", {"symbol": "INFY"}, "thought")
+
     def other_mcp(self) -> None:
         self.own_tool("github_search", "other", {"q": "x"}, "found")
 
@@ -446,6 +462,11 @@ class Agent:
 
     def terminal_request(self) -> None:
         self.ask("terminal/create", {"sessionId": self.session, "command": "ls"})
+
+    def own_open(self, deaf: bool = False) -> None:
+        self.tool_call("bash", "execute", {"command": "sleep 600"})
+        self.chunk("Working")
+        self.wait_cancel(deaf=deaf)
 
     def hang(self, deaf: bool = False) -> None:
         self.chunk("Working")
@@ -543,6 +564,8 @@ _STEPS: dict[str, Callable[[Agent], None]] = {
     "env-read": Agent.env_read,
     "fetch-ran": Agent.fetch_ran,
     "other-mcp": Agent.other_mcp,
+    "bridge-lookalike": Agent.bridge_lookalike,
+    "bridge-lookalike-think": Agent.bridge_lookalike_think,
     "fs-request": Agent.fs_request,
     "terminal-request": Agent.terminal_request,
 }
@@ -552,6 +575,8 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "hang": Agent.hang,
     "grow": Agent.hang,
     "hang-deaf": lambda agent: agent.hang(deaf=True),
+    "own-open": Agent.own_open,
+    "own-open-deaf": lambda agent: agent.own_open(deaf=True),
     "error-auth": lambda agent: agent.prompt_error(-32000, "Authentication required"),
     "usage-limit": lambda agent: agent.prompt_error(
         -32603, "Internal error: Free usage limit reached. Subscribe to keep going."

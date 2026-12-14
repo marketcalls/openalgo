@@ -657,6 +657,7 @@ class EngineRun:
         self._pending: deque[Frame] = deque()
         self._deadline = 0.0
         self._ended = False
+        self._breached = False
         self._run_folder: Path | None = None
         self._guard: egress.Guard | None = None
         self._log = _StderrLog(spec.kind, self.run_id)
@@ -849,6 +850,11 @@ class EngineRun:
     def _end(self, frames: Sequence[Frame]) -> None:
         if self._ended:
             return
+        if not self._breached:
+            unfinished = self._protocol.unfinished()
+            if unfinished is not None:
+                self._breach(unfinished)
+                return
         self._ended = True
         self._revoke_access()
         self._pending.extend(self._live_frames())
@@ -1186,6 +1192,7 @@ class EngineRun:
                 self._emit(frame)
 
     def _breach(self, violation: Violation) -> None:
+        self._breached = True
         title = self.spec.title
         sentence = breach_sentence(title)
         logger.warning(

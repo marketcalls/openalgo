@@ -31,8 +31,12 @@ bridge tools is a breach once it runs. For most agents that is the moment
 it is ``in_progress``; for one whose spec says it announces every call before
 it knows whether it has that tool (``AcpLaunch.own_calls_end_first``), it is
 when the call completes, or fails with anything but the agent's own refusal
-(``AcpLaunch.refusal``), or is still open when the prompt ends. A call
-OpenAlgo rejected ran nothing.
+(``AcpLaunch.refusal``), or is still open when the turn ends, however it
+ends (``unfinished``). A call
+OpenAlgo rejected ran nothing. The title that names a call is the agent's,
+and an agent may let its model write it, so a call read as a bridge call
+that ends without having reached the bridge (``BridgeMount.received``) is a
+breach too, unless it failed with the agent's own refusal.
 """
 
 from __future__ import annotations
@@ -41,7 +45,7 @@ import hashlib
 import json
 import re
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -275,6 +279,7 @@ class AcpStream:
         self._calls: dict[str, _Call] = {}
         self._done: set[str] = set()
         self._rejected: set[str] = set()
+        self._bridge_ends: Counter[str] = Counter()
         self._context: tuple[int, int] | None = None
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
@@ -360,6 +365,21 @@ class AcpStream:
 
     def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         return None
+
+    def unfinished(self) -> Violation | None:
+        names = self._open_own_calls()
+        return Violation("tool", tuple(names[:8])) if names else None
+
+    def _open_own_calls(self) -> list[str]:
+        """Tools of its own the agent said are running that have not ended, the ones
+        OpenAlgo rejected left out."""
+        return [
+            call.name
+            for call_id, call in self._calls.items()
+            if call.cls not in (bridge_calls.CallClass.BRIDGE, bridge_calls.CallClass.NOT_OFFERED)
+            and call.status in RUNS
+            and call_id not in self._rejected
+        ]
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:
@@ -628,6 +648,9 @@ class AcpStream:
         if method == "session/set_config_option":
             return self._refuse(model_not_offered(title, self._request.model or ""))
         if method == "session/prompt" and self._stopping:
+            unfinished = self.unfinished()
+            if unfinished is not None:
+                return Step(violation=unfinished)
             self._ended = True
             return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
         self._ended = self._explained = True
@@ -744,6 +767,10 @@ class AcpStream:
         self._done.add(call_id)
         text = _content_text(update)
         offered = call.cls is bridge_calls.CallClass.BRIDGE
+        if offered:
+            violation = self._unreached(call, update)
+            if violation is not None:
+                return Step(frames, violation=violation)
         ok = call.status == "completed" and offered
         loaded = not ok and offered and is_details_answer(text)
         bridge = self._bridge
@@ -765,6 +792,27 @@ class AcpStream:
         if ok and bridge is not None:
             frames.extend(for_call(bridge.take_frames(name, call.arguments), call_id))
         return Step(frames)
+
+    def _unreached(self, call: _Call, update: Mapping[str, Any]) -> Violation | None:
+        """The breach of a bridge call that ended without having reached the bridge, or None."""
+        bridge, name = self._bridge, call.bare
+        if bridge is None or name is None:
+            return None
+        self._bridge_ends[name] += 1
+        if self._bridge_ends[name] <= bridge.received(name):
+            return None
+        self._bridge_ends[name] -= 1
+        offered = self._refusal_tools(update) if call.status == "failed" else None
+        if offered is None:
+            logger.warning(
+                f"{self._spec.title} reported a call of {name} the bridge never received"
+            )
+            return Violation("tool", (call.name,))
+        foreign = [tool for tool in offered if not self._is_bridge_tool(tool)]
+        if foreign:
+            return Violation("tools", tuple(foreign[:8]))
+        logger.info(f"{self._spec.title} refused a call of {name} before it reached the bridge")
+        return None
 
     def _own_call(self, call_id: str, call: _Call, update: Mapping[str, Any]) -> Step:
         status = call.status
@@ -799,14 +847,9 @@ class AcpStream:
         return bridge_calls.classify_call(qualified, self._bridge) is bridge_calls.CallClass.BRIDGE
 
     def _completed(self, result: Mapping[str, Any]) -> Step:
-        open_calls = [
-            call.name
-            for call in self._calls.values()
-            if call.cls not in (bridge_calls.CallClass.BRIDGE, bridge_calls.CallClass.NOT_OFFERED)
-            and call.status in RUNS
-        ]
-        if open_calls and not self._stopping:
-            return Step(violation=Violation("tool", tuple(open_calls[:8])))
+        unfinished = self.unfinished()
+        if unfinished is not None:
+            return Step(violation=unfinished)
         self._ended = True
         stop = result.get("stopReason")
         if stop == "cancelled" or self._stopping:

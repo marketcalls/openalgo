@@ -89,15 +89,20 @@ PERMISSIONS: tuple[str, ...] = (
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _CREDENTIALS = re.compile(r"^\W*(\d+)\s+credentials?\s*$", re.M)
-_ROW = re.compile(r"^●\s+(?P<name>.+?)\s+(?P<type>api|oauth|wellknown)\s*$")
-_MODEL_LINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+\[\]-]{0,63}/[A-Za-z0-9._:/+\[\]-]{1,127}")
+# opencode 1.19.0 prints each credential after clack's bullet, U+25CF, or "•"
+# on a terminal without unicode.
+_ROW = re.compile(r"^[●•]\s+(?P<name>.+?)\s+(?P<type>api|oauth|wellknown)\s*$")
+_MODEL_LINE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._+\[\]-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{0,126}"
+)
 REFUSAL = re.compile(
     r"Model tried to call unavailable tool '[^'\n]{0,128}'\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
 )
 
 _FUNDS = re.compile(
     r"insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|"
-    r"no credits? (?:left|remaining)|payment required|\b402\b",
+    r"no credits? (?:left|remaining)|payment required|"
+    r"\b(?:status(?:\s*code)?|statusCode|http)[\"']?\s*[:=]?\s*402\b",
     re.I,
 )
 _FREE_LIMIT = re.compile(r"\bfree(?:UsageLimitError|\s+usage\s+limit)\b", re.I)

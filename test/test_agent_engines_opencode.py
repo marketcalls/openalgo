@@ -79,11 +79,18 @@ class TestStatus:
         assert status.signed_in is True and status.account == {"method": "subscription"}
 
     def test_api_rows_alone_name_no_method(self):
-        listed = "┌  Credentials\n│\n●  OpenCode api\n│\n└  1 credential\n"
+        listed = "┌  Credentials\n│\n●  OpenCode api\n│\n└  1 credentials\n"
 
         status = opencode.parse_providers(out(listed))
 
         assert status.signed_in is True and status.account == {}
+
+    def test_a_terminal_without_unicode_gets_its_ascii_bullet(self):
+        listed = "+  Credentials\n|\n•  OpenAI oauth\n|\n+  1 credentials\n"
+
+        status = opencode.parse_providers(out(listed))
+
+        assert status.signed_in is True and status.account == {"method": "subscription"}
 
     @pytest.mark.parametrize(
         ("stdout", "code"),
@@ -112,6 +119,16 @@ class TestModels:
         TurnRequest(
             engine_kind="opencode", conversation_id=1, message="hi", system_prompt="", model=longest
         )
+
+    def test_an_address_it_prints_is_not_a_model(self):
+        printed = (
+            "https://opencode.ai/docs/models\nhttp://127.0.0.1:4096/x\n"
+            "openrouter/meta-llama/llama-4:free\n"
+        )
+
+        options, _ = opencode.parse_models(out(printed))
+
+        assert [option.id for option in options] == ["openrouter/meta-llama/llama-4:free"]
 
     def test_the_list_is_bounded(self):
         printed = "".join(f"p/m{index}\n" for index in range(opencode.MAX_MODELS + 20))
@@ -271,6 +288,23 @@ class TestErrors:
 
     def test_an_error_it_does_not_know_is_left_to_the_core(self):
         assert opencode.error_sentence({"code": -32603, "message": "boom"}, None) is None
+
+    @pytest.mark.parametrize(
+        "message",
+        ["Request failed with status code 402", 'APIError {"statusCode":402}', "HTTP 402"],
+    )
+    def test_a_402_status_is_out_of_credit(self, message):
+        sentence = opencode.error_sentence({"code": -32603, "message": message}, None)
+
+        assert sentence is not None and "run out of credit" in sentence[1]
+
+    @pytest.mark.parametrize(
+        "message", ["Context of 402 tokens exceeded the window", "port 4021 is busy", "boom 402"]
+    )
+    def test_a_402_that_is_not_a_status_is_not_out_of_credit(self, message):
+        sentence = opencode.error_sentence({"code": -32603, "message": message}, None)
+
+        assert sentence is None or "run out of credit" not in sentence[1]
 
 
 class TestSpec:
@@ -604,3 +638,35 @@ def test_an_order_on_opencode_waits_for_the_traders_card_and_then_runs(client, e
     assert end["ok"] is True and "SB-1" in json.dumps(end["result"])
     assert frames[-1] == {"type": "done", "reason": "stop"}
     assert orders.placed == [{"symbol": "SBIN", "quantity": 1}]
+
+
+@requires_agno
+def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked(
+    client, engines, orders, monkeypatch
+):
+    from services.agent.engines import approvals
+
+    monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 2.0)
+    confine("opencode")
+    assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
+    assert status == 201, body
+    set_knobs(
+        engines.home, "opencode", turn="bridge-call", tool="place_order", args=ORDER, progress=False
+    )
+
+    response = client.post(
+        STREAM,
+        json={"message": "Buy 1 SBIN", "model_id": body["data"]["id"], "trading_enabled": True},
+    )
+
+    frames = [
+        json.loads(line[len("data: ") :])
+        for line in response.get_data(as_text=True).splitlines()
+        if line.startswith("data: ")
+    ]
+    assert "engine_request" not in [frame["type"] for frame in frames]
+    end = next(frame for frame in frames if frame["type"] == "tool_end")
+    assert end["ok"] is False
+    assert bridge_host.NO_PROGRESS_TEXT.format(name="place_order") in json.dumps(end["result"])
+    assert orders.placed == [] and approvals.pending() == []

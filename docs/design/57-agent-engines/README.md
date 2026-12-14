@@ -996,7 +996,10 @@ tool they add.
   resets, with no total limit. The bridge child sends
   `notifications/progress` every 20 s for each waiting call that passed a
   `progressToken`, so an order waits for the trader's card like on Claude Code
-  and Codex (`mcp_call_timeout` is unbounded for OpenCode).
+  and Codex (`mcp_call_timeout` is unbounded for OpenCode). A gated call
+  without a `progressToken` is refused without asking the trader, since
+  OpenCode would give up on it, and `notifications/cancelled` for a waiting
+  call withdraws its request (denied, source `disconnect`).
 - Web: OpenAlgo's own web tools; OpenCode's webfetch and websearch stay
   denied.
 - Memory: opencode 1.19.0 on Windows grew past 2 GB, and once to 6.5 GB, while

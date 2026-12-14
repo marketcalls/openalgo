@@ -6,15 +6,17 @@ The CLI starts it as ``<python> -I bridge_child.py`` with ``OA_BRIDGE_ADDR``
 nothing from OpenAlgo. It proves the token to the bridge host over loopback
 TCP before it reads stdin, answers ``initialize`` and ``ping`` itself, forwards
 ``tools/list`` and ``tools/call`` to the host as length-prefixed JSON frames,
-answers any other request with -32601, ignores notifications, and exits when
-stdin closes. Requests are newline-delimited JSON-RPC 2.0, as MCP's stdio
-transport defines them.
+answers any other request with -32601, and exits when stdin closes. Requests
+are newline-delimited JSON-RPC 2.0, as MCP's stdio transport defines them.
 
 While a ``tools/call`` that carries ``_meta.progressToken`` waits for the host,
 every :data:`PROGRESS_EVERY_S` it sends ``notifications/progress`` for it: an
 MCP client that gives up on a call after a fixed time unless progress comes
 (opencode 1.19.0 calls with ``resetTimeoutOnProgress`` and a 60 s timeout)
-then waits through the trader's approval.
+then waits through the trader's approval. Each ``call`` frame says whether the
+call carried one (``progress``). ``notifications/cancelled`` for a call still
+waiting goes to the host as a ``cancel`` frame, and the call is never
+answered, as MCP's cancellation asks; every other notification is ignored.
 """
 
 from __future__ import annotations
@@ -183,6 +185,9 @@ class Server:
             return
         method = message.get("method")
         if "id" not in message:
+            if method == "notifications/cancelled":
+                params = message.get("params")
+                self._cancel(params.get("requestId") if isinstance(params, dict) else None)
             return
         request_id = message["id"]
         if not isinstance(method, str):
@@ -216,11 +221,12 @@ class Server:
             if not isinstance(name, str) or not isinstance(arguments, dict | None):
                 self.write(_error(request_id, INVALID_PARAMS, "Invalid params"))
                 return
+            token = _progress_token(params)
             self._forward(
                 request_id,
                 "call",
-                {"name": name, "arguments": arguments or {}},
-                _progress_token(params),
+                {"name": name, "arguments": arguments or {}, "progress": token is not None},
+                token,
             )
         else:
             self.write(_error(request_id, METHOD_NOT_FOUND, f"Method not found: {method}"))
@@ -241,6 +247,28 @@ class Server:
             return
         try:
             self._link.send({"type": kind, "id": seq, **payload})
+        except OSError:
+            self.host_lost()
+
+    def _cancel(self, request_id: Any) -> None:
+        """Withdraw the waiting call the engine sent as ``request_id``, if there is one."""
+        if request_id is None or isinstance(request_id, bool):
+            return
+        with self._lock:
+            seq = next(
+                (
+                    seq
+                    for seq, (waiting, kind) in self._pending.items()
+                    if kind == "call" and waiting == request_id
+                ),
+                None,
+            )
+            if seq is None or self._host_gone:
+                return
+            del self._pending[seq]
+            self._progress.pop(seq, None)
+        try:
+            self._link.send({"type": "cancel", "id": seq})
         except OSError:
             self.host_lost()
 

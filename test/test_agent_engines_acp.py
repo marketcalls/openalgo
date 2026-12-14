@@ -39,6 +39,7 @@ from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.run import TurnHooks, breach_sentence, memory_sentence
 from services.agent.engines.spec import get_spec
 from services.agent.engines.turn import TurnImage, TurnRequest
+from services.agent.frames import ToolEnd
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -363,6 +364,60 @@ class TestStop:
         assert process_gone(run.pid)
 
 
+class TestUnfinished:
+    @staticmethod
+    def stopped(mode: str, hooks: Recorder) -> tuple[list[dict], engine_run.EngineRun]:
+        run = engine_run.claim_turn(request(), hooks.hooks())
+        chunks: list[str] = []
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if "Working" in chunk:
+                run.cancel()
+        return parse(chunks), run
+
+    @pytest.mark.parametrize("mode", ["own-open", "own-open-deaf"])
+    def test_its_own_call_still_running_when_stopped_is_a_breach(self, engines, mode):
+        set_knobs(engines.home, CLI, turn=mode)
+        hooks = Recorder()
+
+        frames, run = self.stopped(mode, hooks)
+
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool" and breach.names == ("bash",)
+        assert error_of(frames) == BREACH and engine_run.tripped(CLI)
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+        assert process_gone(run.pid)
+
+    def test_its_own_call_still_running_at_a_memory_stop_is_a_breach(self, engines, monkeypatch):
+        set_knobs(engines.home, CLI, turn="own-open-deaf")
+        cap = get_spec(CLI).memory_cap_mb
+        assert cap is not None
+        held = {"bytes": 0}
+        monkeypatch.setattr(procs, "tree_memory_bytes", lambda _pid: held["bytes"])
+        monkeypatch.setattr(engine_run, "MEMORY_CHECK_S", 0.2)
+        hooks = Recorder()
+        run = engine_run.claim_turn(request(), hooks.hooks())
+        chunks: list[str] = []
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if "Working" in chunk:
+                held["bytes"] = (cap + 1) * 1024 * 1024
+
+        (breach,) = hooks.breaches
+        assert breach.names == ("bash",)
+        assert error_of(parse(chunks)) == BREACH
+        assert process_gone(run.pid)
+
+    def test_a_stop_with_nothing_of_its_own_running_is_no_breach(self, engines):
+        set_knobs(engines.home, CLI, turn="hang")
+        hooks = Recorder()
+
+        frames, _ = self.stopped("hang", hooks)
+
+        assert hooks.breaches == [] and not engine_run.tripped(CLI)
+        assert frames[-1] == {"type": "done", "reason": "cancelled"}
+
+
 class TestMemory:
     def test_a_tree_over_its_memory_cap_is_stopped(self, engines, monkeypatch):
         set_knobs(engines.home, CLI, turn="grow")
@@ -481,6 +536,52 @@ class TestTripwire:
         assert engine_run.tripped(CLI)
         assert "tool_start" not in kinds(frames)
         assert process_gone(run.pid)
+
+    @pytest.mark.parametrize("mode", ["bridge-lookalike", "bridge-lookalike-think"])
+    def test_a_call_under_a_bridge_name_the_bridge_never_received_is_a_breach(
+        self, engines, mounted, mode
+    ):
+        set_knobs(engines.home, CLI, turn=mode)
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool" and breach.names == (f"mcp__{mounted.name}__get_quote",)
+        assert error_of(frames) == BREACH and engine_run.tripped(CLI)
+        assert "INFY 101.5" not in json.dumps(frames)
+        assert mounted.calls_made == 0 and process_gone(run.pid)
+
+    @pytest.mark.parametrize("kind", ["think", "switch_mode"])
+    def test_a_think_or_mode_switch_is_never_a_bridge_call(self, mounted, kind):
+        name = f"mcp__{mounted.name}__get_quote"
+
+        assert acp_core.bridge_calls.classify_call(name, mounted, kind) is (
+            acp_core.bridge_calls.CallClass.OWN
+        )
+        assert acp_core.bridge_calls.classify_call(name, mounted, "other") is (
+            acp_core.bridge_calls.CallClass.BRIDGE
+        )
+
+    def test_a_bridge_call_it_refused_before_it_reached_the_bridge_ran_nothing(self, mounted):
+        stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
+        refusal = (
+            "Model tried to call unavailable tool 'invalid'. Available tools: "
+            f"{mounted.name}_get_quote."
+        )
+        title = f"{mounted.name}_get_quote"
+        stream._tool({"toolCallId": "c1", "title": title, "kind": "other", "status": "pending"})
+        step = stream._tool(
+            {
+                "toolCallId": "c1",
+                "status": "failed",
+                "content": [{"type": "content", "content": {"type": "text", "text": refusal}}],
+            }
+        )
+
+        assert step.violation is None
+        _start, end = step.frames
+        assert isinstance(end, ToolEnd) and end.name == "get_quote" and end.ok is False
 
     def test_a_read_of_the_env_file_is_a_breach_and_its_secret_never_reaches_a_frame(
         self, engines, mounted, tmp_path
