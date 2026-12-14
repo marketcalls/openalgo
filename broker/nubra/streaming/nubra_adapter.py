@@ -428,7 +428,15 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     )
         else:
             # For instruments, use the symbol name directly
-            # (API docs show "TCS", "RELIANCE" in the indexes array)
+            # (API docs show "TCS", "RELIANCE" in the indexes array).
+            # Nubra acknowledges any name on this channel and then sends
+            # nothing, so a symbol missing from the master contract is
+            # refused here instead of being reported as subscribed.
+            if not get_token(symbol, exchange):
+                return self._create_error_response(
+                    "SYMBOL_NOT_FOUND",
+                    f"{symbol} is not listed on {exchange}",
+                )
             sub_name = symbol
 
         # Hold lock for entire subscribe + tracking to prevent race with callbacks
@@ -597,6 +605,16 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     )
 
                 sub_info = self.subscribed_symbols[key]
+
+                # A subscribe still waiting in the coalescing window would be
+                # sent to Nubra after this unsubscribe and leave the server
+                # streaming a symbol nobody holds.
+                if mode in self.symbol_modes.get(key, set()) and len(
+                    self.symbol_modes[key]
+                ) == 1:
+                    self.subscription_queue[:] = [
+                        item for item in self.subscription_queue if item["key"] != key
+                    ]
 
                 # Remove mode
                 if key in self.symbol_modes:

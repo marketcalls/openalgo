@@ -5314,35 +5314,42 @@ def sec_websocket(run: Runner) -> None:
 
         def partial():
             syms = base[:1] + [{"symbol": "ZZNOTREAL99", "exchange": "NSE"}]
-            ack, _ = subscribe("LTP", syms, seconds=5.0)
-            need(ack is not None, "no subscribe acknowledgement")
-            need(ack.get("status") in ("partial", "error", "success"),
-                 f"unexpected ack status {ack.get('status')!r}")
-            subs = ack.get("subscriptions") or []
-            need(subs, "ack carries no per-symbol subscriptions array")
-            bad = [s for s in subs if s.get("symbol") == "ZZNOTREAL99"]
-            need(bad and bad[0].get("status") == "error",
-                 "invalid symbol not reported as a per-symbol error")
-            need(bad[0].get("message"), "failing symbol carries no message")
-            unsubscribe("LTP", syms)
+            try:
+                ack, _ = subscribe("LTP", syms, seconds=5.0)
+                need(ack is not None, "no subscribe acknowledgement")
+                need(ack.get("status") in ("partial", "error", "success"),
+                     f"unexpected ack status {ack.get('status')!r}")
+                subs = ack.get("subscriptions") or []
+                need(subs, "ack carries no per-symbol subscriptions array")
+                bad = [s for s in subs if s.get("symbol") == "ZZNOTREAL99"]
+                need(bad and bad[0].get("status") == "error",
+                     "invalid symbol not reported as a per-symbol error")
+                need(bad[0].get("message"), "failing symbol carries no message")
+            finally:
+                # A failed check must not leave its subscriptions on the shared
+                # session: WS-18 and WS-19 then read the leftover as a fault of
+                # their own.
+                unsubscribe("LTP", syms)
 
         run.check("WS-17", partial, endpoint="ws.subscribe",
                   expected="status=partial with per-symbol error")
 
         def unsub_one():
-            subscribe("LTP", base, seconds=4.0)
-            ack = unsubscribe("LTP", base[:1])
-            need(ack is not None, "no unsubscribe acknowledgement")
-            ok = ack.get("successful") or []
-            need(ok, f"unsubscribe reported nothing successful: {ack}")
-            need(ok[0].get("mode") == "LTP",
-                 f"canonical mode label missing, got {ok[0].get('mode')!r}")
-            time.sleep(1)
-            frames = c.market_frames(5.0)
-            still = {f.get("symbol") for f in frames}
-            need(base[0]["symbol"] not in still,
-                 f"{base[0]['symbol']} still streaming after unsubscribe")
-            unsubscribe("LTP", base)
+            try:
+                subscribe("LTP", base, seconds=4.0)
+                ack = unsubscribe("LTP", base[:1])
+                need(ack is not None, "no unsubscribe acknowledgement")
+                ok = ack.get("successful") or []
+                need(ok, f"unsubscribe reported nothing successful: {ack}")
+                need(ok[0].get("mode") == "LTP",
+                     f"canonical mode label missing, got {ok[0].get('mode')!r}")
+                time.sleep(1)
+                frames = c.market_frames(5.0)
+                still = {f.get("symbol") for f in frames}
+                need(base[0]["symbol"] not in still,
+                     f"{base[0]['symbol']} still streaming after unsubscribe")
+            finally:
+                unsubscribe("LTP", base)
 
         run.check("WS-18", unsub_one, endpoint="ws.unsubscribe",
                   expected="that symbol stops, ack carries canonical mode")
@@ -5355,7 +5362,8 @@ def sec_websocket(run: Runner) -> None:
             need(len(ok) >= len(base),
                  f"{len(base)} unsubscribed, {len(ok)} acknowledged")
             time.sleep(1)
-            need(not c.market_frames(5.0), "frames continue after unsubscribing all symbols")
+            left = {f.get("symbol") for f in c.market_frames(5.0)}
+            need(not left, f"frames continue after unsubscribing all symbols: {sorted(left)}")
 
         run.check("WS-19", unsub_many, endpoint="ws.unsubscribe", expected="all listed stop")
 
