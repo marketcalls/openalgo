@@ -688,7 +688,7 @@ describe('EnginesPanel', () => {
     ).toBeInTheDocument()
   })
 
-  it("says an own-home sign-out reaches the trader's own sign-in only through the keyring", async () => {
+  it("says an own-home sign-out signs out OpenAlgo's sign-in alone", async () => {
     served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
     renderPanel()
 
@@ -698,10 +698,36 @@ describe('EnginesPanel', () => {
     expect(await screen.findByText('Sign Antigravity out')).toBeInTheDocument()
     const said = screen.getByText(/sign-out in OpenAlgo's home for Antigravity/)
     expect(said.textContent).toContain(
-      "Where Antigravity keeps its sign-in in that machine's keyring"
+      "That sign-in is OpenAlgo's own: your own Antigravity, a terminal included, stays signed in."
     )
+    expect(screen.queryByText(/keyring/)).toBeNull()
     expect(screen.queryByText(/everywhere it runs/)).toBeNull()
     expect(api.signOutEngine).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'acp_browser',
+    'terminal',
+  ] as const)('says an own-home engine reads signed out until it is signed in here once (%s)', async (kind) => {
+    served = listing([
+      antigravitySnapshot({ sign_in_kind: kind }),
+      codexSnapshot({ signed_in: false }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Antigravity')).getByText(
+        "OpenAlgo's sign-in to Antigravity is its own, apart from your own Antigravity: it reads Not signed in until you sign in here once, even where Antigravity is signed in on the machine running OpenAlgo, and signing in or out here never changes your own."
+      )
+    ).toBeInTheDocument()
+    expect(within(await row('Codex')).queryByText(/is its own, apart from/)).toBeNull()
+  })
+
+  it('says nothing of a separate sign-in once an own-home engine is signed in', async () => {
+    served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
+    renderPanel()
+
+    expect(within(await row('Antigravity')).queryByText(/is its own, apart from/)).toBeNull()
   })
 
   it('starts over only when asked, with force', async () => {

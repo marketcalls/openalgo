@@ -248,6 +248,18 @@ function TerminalSignIn({
   )
 }
 
+function OwnSignInNote({ engine }: { engine: EngineSnapshot }) {
+  if (!engine.signs_in_own_home || engine.signed_in === true) return null
+  const { title } = engine
+  return (
+    <p className="text-sm text-muted-foreground">
+      OpenAlgo's sign-in to {title} is its own, apart from your own {title}: it reads Not signed in
+      until you sign in here once, even where {title} is signed in on the machine running OpenAlgo,
+      and signing in or out here never changes your own.
+    </p>
+  )
+}
+
 function Reason({ text }: { text: string | undefined }) {
   return text ? <p className="text-sm text-muted-foreground">{text}</p> : null
 }
@@ -351,6 +363,7 @@ function RowBody({
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
           <FreeModelsNote engine={engine} />
+          <OwnSignInNote engine={engine} />
           {startsSignIn(engine) ? (
             <EngineDeviceSignIn engine={engine} />
           ) : (

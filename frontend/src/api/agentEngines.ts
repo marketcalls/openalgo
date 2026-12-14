@@ -213,9 +213,10 @@ export interface EngineSnapshot {
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
   /**
-   * The engine signs in inside OpenAlgo's own home for it, so its sign-out
-   * reaches the operator's own sign-in only where the CLI keeps it in the
-   * system keyring. False when the server does not say.
+   * The engine signs in inside OpenAlgo's own home for it, apart from the
+   * operator's own sign-in: it reads signed out until it is signed in from
+   * OpenAlgo once, and its sign-in and sign-out never change the operator's.
+   * False when the server does not say.
    */
   signs_in_own_home: boolean
   /**

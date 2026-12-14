@@ -101,7 +101,7 @@ export function antigravitySnapshot(overrides: Partial<EngineSnapshot> = {}): En
     sign_in_kind: 'acp_browser',
     signs_in_own_home: true,
     sign_in_command:
-      "& { $before = $env:USERPROFILE; try { $env:USERPROFILE = 'C:\\Users\\trader\\AppData\\Local\\OpenAlgo\\engines\\home-antigravity\\home'; & 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe' login } finally { $env:USERPROFILE = $before } }",
+      "& { $before0 = $env:USERPROFILE; $before1 = $env:AGY_CLI_DISABLE_AUTO_UPDATE; $before2 = $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE; try { $env:USERPROFILE = 'C:\\Users\\trader\\AppData\\Local\\OpenAlgo\\engines\\home-antigravity\\home'; $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; & 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe' login } finally { $env:USERPROFILE = $before0; $env:AGY_CLI_DISABLE_AUTO_UPDATE = $before1; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = $before2 } }",
     can_sign_out: true,
     link_hosts: [],
     docs_url: 'https://antigravity.google/docs/getting-started?tab=cli',
