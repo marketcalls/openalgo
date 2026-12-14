@@ -1,10 +1,27 @@
 // Telegram types
 
+export type TelegramConnectionState =
+  | 'stopped'
+  | 'connecting'
+  | 'running'
+  | 'retrying'
+  | 'token_rejected'
+
+/** Where the bot stands with Telegram, from the bot status. */
+export interface TelegramConnection {
+  state: TelegramConnectionState
+  /** Failed attempts to reach Telegram since the bot was started. */
+  attempt: number
+  /** Seconds to the next attempt while retrying, else null. */
+  retry_in_seconds: number | null
+}
+
 export interface TelegramBotStatus {
   is_running: boolean
   is_configured: boolean
   bot_username: string | null
   is_active: boolean
+  connection: TelegramConnection
 }
 
 export interface TelegramConfig {
