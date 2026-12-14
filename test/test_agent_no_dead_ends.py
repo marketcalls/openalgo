@@ -339,9 +339,11 @@ def tool_directory_names(tools: list[Any]) -> set[str]:
 class ClaudeChat:
     """A Claude Code turn: calls through the real bridge, read by its stream reader."""
 
-    def __init__(self, chat: int) -> None:
+    def __init__(self, chat: int, surface: str = SURFACE_CHAT) -> None:
         self.chat = chat
-        self.session = bridge_host.open_session(_context(chat), ask_trader=True, defer_tools=True)
+        self.session = bridge_host.open_session(
+            _context(chat, surface), ask_trader=True, defer_tools=True
+        )
         self.client = StdioMcpClient.from_entry(self.session.mcp_server)
         self.client.initialize()
         self.calls = 0
@@ -418,14 +420,18 @@ class ClaudeChat:
 class CodexChat:
     """A Codex turn: the fake app-server makes the calls through the real bridge."""
 
-    def __init__(self, chat: int, home: Path) -> None:
+    def __init__(self, chat: int, home: Path, surface: str = SURFACE_CHAT) -> None:
         self.chat = chat
         self.home = home
+        self.surface = surface
         self.session: bridge_host.BridgeSession | None = None
 
     def _open(self) -> bridge_host.BridgeSession:
         return bridge_host.open_session(
-            _context(self.chat), ask_trader=True, defer_tools=False, engine_defers=True
+            _context(self.chat, self.surface),
+            ask_trader=True,
+            defer_tools=False,
+            engine_defers=True,
         )
 
     def held(self, tool: str) -> bool:
@@ -549,6 +555,25 @@ class TestFirstCall:
 
         assert turn.steps == [(GREY, tool), (GREEN, tool), (RED, tool)]
 
+    @pytest.mark.parametrize("kind", ["claude_code", "codex"])
+    def test_beside_the_chart_a_guess_at_an_option_tool_is_grey_and_a_wrong_call_red(
+        self, kind: str, chat: int, request: pytest.FixtureRequest
+    ) -> None:
+        tool = "get_option_chain"
+        engine: ClaudeChat | CodexChat = (
+            ClaudeChat(chat, SURFACE_CHART)
+            if kind == "claude_code"
+            else CodexChat(chat, request.getfixturevalue("codex_home"), SURFACE_CHART)
+        )
+        right = {"underlying": "NIFTY", "exchange": "NSE_INDEX", "expiry_date": "28NOV25"}
+        try:
+            assert engine.reaches(tool) and not engine.held(tool)
+            turn = engine.turn([(tool, {}), (tool, right), (tool, {"sym": "NIFTY"})])
+        finally:
+            engine.close()
+
+        assert turn.steps == [(GREY, tool), (GREEN, tool), (RED, tool)]
+
     def test_a_bare_call_that_would_mean_nothing_runs_nothing(self, model: Any) -> None:
         turn = model.turn([("plot_payoff", {})])
 
@@ -644,6 +669,26 @@ class TestFirstCall:
         assert f"{tools.tool_prefix}{prompts.UI_GUIDE_TOOL}" in called
         assert set(called) <= listed, f"named bare: {sorted(set(called) - listed)}"
         assert f"by their full names, {tools.tool_prefix}<name>." in prompt
+
+    def test_codex_gets_no_prefix_and_is_told_the_names_its_tool_list_ends_in(
+        self, chat: int
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+        from services.agent.engines.codex import SPEC as CODEX_SPEC
+
+        tools = engine_chat.open_tools(_context(chat), CODEX_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            bare = set(tools.bridge.tool_names)
+        finally:
+            tools.bridge.close()
+        called = {name for name in re.findall(r"`(\w+)`", prompt) if name in bare}
+
+        assert tools.tool_prefix == ""
+        assert prompts.UI_GUIDE_TOOL in called
+        assert prompts.ENGINE_TOOL_NAMES_LINE in prompt
+        assert "mcp__" not in prompt
+        assert "by their full names" not in prompt
 
     def test_claude_code_is_told_to_read_a_skill_by_the_names_in_its_tool_list(
         self, chat: int

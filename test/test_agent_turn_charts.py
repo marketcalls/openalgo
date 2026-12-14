@@ -190,10 +190,23 @@ class TestAnEngineTurnDrawsAtMostFourCharts:
 
     def test_workers_racing_for_the_last_chart_draw_exactly_four(self):
         import threading
+        import time
 
         from services.agent.engines.bridge_host import _SharedSink
 
-        sink = _SharedSink()
+        class _SlowCount(_SharedSink):
+            """Each read of the count lets the other workers run before it answers."""
+
+            @property
+            def charts(self) -> int:
+                time.sleep(0.005)
+                return self._count
+
+            @charts.setter
+            def charts(self, value: int) -> None:
+                self._count = value
+
+        sink = _SlowCount()
         start = threading.Barrier(8)
         drawn: list[bool] = []
 
