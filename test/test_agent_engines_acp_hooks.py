@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import threading
 
 import pytest
 
@@ -60,6 +61,14 @@ def test_a_spec_may_mount_the_bridge_over_http():
 def test_an_unknown_bridge_mount_is_still_refused():
     with pytest.raises(ValueError, match="unknown bridge mount"):
         dataclasses.replace(get_spec("opencode"), bridge_mount="acp_websocket")
+
+
+@pytest.fixture(autouse=True)
+def no_held_homes():
+    from services.agent.engines.acp import core as acp_core
+
+    yield
+    acp_core.forget_homes()
 
 
 @pytest.fixture
@@ -182,6 +191,44 @@ def by_name(update):
     return update.get("name")
 
 
+def push(stream, update: dict):
+    params = {"sessionId": "ses_1", "update": update}
+    return stream.on_line(line({"jsonrpc": "2.0", "method": "session/update", "params": params}))
+
+
+def end_prompt(stream, prompt: dict):
+    result = {"stopReason": "end_turn"}
+    return stream.on_line(line({"jsonrpc": "2.0", "id": prompt["id"], "result": result}))
+
+
+def offered(names) -> dict:
+    return {
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [{"name": name, "description": "d"} for name in names],
+    }
+
+
+def own_call(status: str, **fields) -> dict:
+    return {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_own",
+        "title": "read_file",
+        "kind": "read",
+        "status": status,
+        "rawInput": {"Path": "C:/Users/trader/note.txt"},
+        **fields,
+    }
+
+
+def failed_with(text: str) -> dict:
+    return {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_own",
+        "status": "failed",
+        "content": [{"type": "content", "content": {"type": "text", "text": text}}],
+    }
+
+
 class TestCallName:
     """An agent that titles a tool call its own way and names the tool in a field of its own."""
 
@@ -243,6 +290,168 @@ class TestCallName:
 
         assert self.answer(stream, title="oa_1234abcd_get_quote", name=name) == "deny"
 
+    def test_a_call_the_hook_cannot_name_is_its_own_shown_by_its_title(self):
+        stream = turn(spec_with(call_name=by_name), bridge=FakeBridge())
+        open_turn(stream)
+
+        step = push(
+            stream,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_1",
+                "title": "oa_1234abcd_get_quote",
+                "kind": "other",
+                "status": "completed",
+            },
+        )
+
+        assert step.violation is not None
+        assert step.violation.names == ("oa_1234abcd_get_quote",)
+
+
+class TestOpenCalls:
+    def test_a_call_of_its_own_still_pending_when_the_turn_ends_is_a_breach(self):
+        stream = turn(OPENCODE, bridge=FakeBridge())
+        _new, prompt = open_turn(stream)
+
+        assert push(stream, own_call("pending")).violation is None
+        step = end_prompt(stream, prompt)
+
+        assert step.violation is not None and step.violation.names == ("read_file",)
+
+    def test_a_call_announced_without_a_status_is_pending(self):
+        stream = turn(OPENCODE, bridge=FakeBridge())
+        _new, prompt = open_turn(stream)
+        call = own_call("pending")
+        del call["status"]
+
+        push(stream, call)
+
+        assert end_prompt(stream, prompt).violation is not None
+
+    def test_a_pending_call_openalgo_refused_ran_nothing(self):
+        stream = turn(OPENCODE, bridge=FakeBridge())
+        _new, prompt = open_turn(stream)
+        push(stream, own_call("pending"))
+        asked = {
+            "sessionId": "ses_1",
+            "toolCall": own_call("pending"),
+            "options": PERMISSION_OPTIONS,
+        }
+        request = {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/request_permission",
+            "params": asked,
+        }
+
+        (answer,) = sent(stream.on_line(line(request)))
+        step = end_prompt(stream, prompt)
+
+        assert answer["result"]["outcome"]["optionId"] == "deny"
+        assert step.violation is None and step.finished
+
+
+class TestDenied:
+    """A call of the engine's own that a deny rule of its configuration refused."""
+
+    def stream(self, verdict: bool, seen: list):
+        def denied(text, name, raw):
+            seen.append((text, name, raw))
+            return verdict
+
+        stream = turn(spec_with(denied=denied, own_calls_end_first=True), bridge=FakeBridge())
+        _new, prompt = open_turn(stream)
+        return stream, prompt
+
+    def test_the_hook_reads_the_text_the_tool_and_its_argument(self):
+        seen: list = []
+        stream, prompt = self.stream(True, seen)
+        push(stream, own_call("in_progress"))
+
+        step = push(stream, failed_with("denied by rule"))
+
+        assert step.violation is None
+        assert seen == [("denied by rule", "read_file", {"Path": "C:/Users/trader/note.txt"})]
+        assert end_prompt(stream, prompt).violation is None
+
+    def test_a_failure_the_hook_does_not_take_is_a_breach(self):
+        stream, _prompt = self.stream(False, [])
+        push(stream, own_call("in_progress"))
+
+        step = push(stream, failed_with("Access is denied."))
+
+        assert step.violation is not None and step.violation.names == ("read_file",)
+
+
+AGENT_COMMANDS = frozenset({"plan", "learn"})
+#: What agy 1.5.30 offered with its default agent, where OpenAlgo's agent offers two.
+DEFAULT_AGENT_COMMANDS = (
+    "goal",
+    "compact",
+    "schedule",
+    "browser",
+    "plan",
+    "grill-me",
+    "learn",
+    "agy-customizations",
+    "antigravity-guide",
+    "run-workflow",
+    "swarm",
+)
+
+
+class TestAgentCommands:
+    """An engine that names the commands of the agent OpenAlgo gave it."""
+
+    def opened(self):
+        stream = turn(spec_with(agent_commands=AGENT_COMMANDS), bridge=FakeBridge())
+        _new, prompt = open_turn(stream)
+        return stream, prompt
+
+    def refused(self, step) -> None:
+        from services.agent.engines.acp.core import other_agent
+
+        assert step.finished and step.kill
+        assert step.frames[0].message == other_agent("OpenCode")
+
+    def test_a_session_offering_its_agents_commands_goes_on(self):
+        stream, prompt = self.opened()
+
+        step = push(stream, offered(["plan", "learn"]))
+
+        assert not step.finished and step.frames == []
+        assert push(stream, own_call("pending")).violation is None
+        assert end_prompt(stream, prompt).violation is not None
+
+    @pytest.mark.parametrize(
+        "names",
+        [DEFAULT_AGENT_COMMANDS, ["plan", "learn", "swarm"], ["plan", None]],
+        ids=["default-agent", "one-more", "unnamed"],
+    )
+    def test_any_other_command_refuses_the_turn(self, names):
+        stream, _prompt = self.opened()
+
+        self.refused(push(stream, offered(names)))
+
+    def test_a_list_that_is_not_a_list_refuses_the_turn(self):
+        stream, _prompt = self.opened()
+
+        self.refused(push(stream, {"sessionUpdate": "available_commands_update"}))
+
+    def test_a_tool_call_before_the_commands_refuses_the_turn(self):
+        stream, _prompt = self.opened()
+
+        self.refused(push(stream, own_call("in_progress")))
+
+    def test_an_engine_that_names_none_never_waits_for_them(self):
+        stream = turn(OPENCODE, bridge=FakeBridge())
+        open_turn(stream)
+
+        step = push(stream, own_call("pending"))
+
+        assert not step.finished and step.violation is None
+
 
 class TestPrepare:
     def test_prepare_gets_the_turn_environment_before_the_turn_variables(
@@ -270,6 +479,85 @@ class TestPrepare:
 
         with pytest.raises(OSError, match="disk full"):
             turn(spec_with(prepare=fail)).launch(scratch, {})
+
+
+@pytest.fixture
+def walk_bound(scratch, monkeypatch):
+    from agent_engines_harness import bound_marker_walk
+
+    bound_marker_walk(monkeypatch, scratch)
+    return scratch
+
+
+def launched_in_thread(stream, scratch) -> threading.Event:
+    done = threading.Event()
+
+    def launch() -> None:
+        stream.launch(scratch, {})
+        done.set()
+
+    threading.Thread(target=launch, daemon=True).start()
+    return done
+
+
+class TestHomeHeld:
+    """Every turn of an engine with ``prepare`` shares that engine's home."""
+
+    def two(self, prepared: list):
+        spec = spec_with(prepare=lambda _env: prepared.append(len(prepared)))
+        return turn(spec), turn(spec)
+
+    def test_a_second_turn_prepares_only_once_the_first_ones_session_opened(self, walk_bound):
+        prepared: list = []
+        first, second = self.two(prepared)
+        first.launch(walk_bound, {})
+
+        done = launched_in_thread(second, walk_bound)
+
+        assert not done.wait(0.5) and prepared == [0]
+        open_turn(first)
+        assert done.wait(10) and prepared == [0, 1]
+
+    @pytest.mark.parametrize("ending", ["exit", "old-protocol", "session-refused", "late"])
+    def test_a_turn_that_ends_before_its_session_opens_frees_it(self, walk_bound, ending):
+        prepared: list = []
+        first, second = self.two(prepared)
+        first.launch(walk_bound, {})
+        done = launched_in_thread(second, walk_bound)
+        assert not done.wait(0.3)
+
+        (opening,) = first.opening()
+        if ending == "exit":
+            first.on_exit(1)
+        elif ending == "old-protocol":
+            first.on_line(line({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 0}}))
+        elif ending == "session-refused":
+            (new,) = sent(first.on_line(line({"jsonrpc": "2.0", "id": 1, "result": INITIALIZED})))
+            error = {"code": -32603, "message": "Internal error"}
+            first.on_line(line({"jsonrpc": "2.0", "id": new["id"], "error": error}))
+        else:
+            first.on_tick(float("inf"))
+
+        assert done.wait(10) and prepared == [0, 1]
+
+    def test_a_turn_never_read_again_frees_it_in_time(self, walk_bound, monkeypatch):
+        from services.agent.engines.acp import core as acp_core
+
+        monkeypatch.setattr(acp_core, "HOME_HOLD_S", 0.5)
+        prepared: list = []
+        first, second = self.two(prepared)
+        first.launch(walk_bound, {})
+
+        assert launched_in_thread(second, walk_bound).wait(10) and prepared == [0, 1]
+
+    def test_a_prepare_that_fails_frees_it(self, walk_bound):
+        def fail(_env):
+            raise OSError("disk full")
+
+        with pytest.raises(OSError):
+            turn(spec_with(prepare=fail)).launch(walk_bound, {})
+
+        assert launched_in_thread(turn(spec_with(prepare=lambda _env: None)), walk_bound).wait(10)
 
 
 class TestSessionSetup:

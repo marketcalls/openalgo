@@ -115,6 +115,39 @@ TRADER_MESSAGE = "The trader's message:"
 _given_lock = real_threading.Lock()
 _given: OrderedDict[str, str] = OrderedDict()
 
+#: The longest a turn holds its engine's home: a turn whose runner stopped before
+#: its process started is never read again.
+HOME_HOLD_S = 2 * START_TIMEOUT_S
+_homes = real_threading.Condition()
+_home_holders: dict[str, tuple[object, float]] = {}
+
+
+def _hold_home(kind: str, holder: object) -> None:
+    """Wait until no other turn holds ``kind``'s home, then hold it."""
+    with _homes:
+        while True:
+            now = time.monotonic()
+            held = _home_holders.get(kind)
+            if held is None or held[0] is holder or held[1] <= now:
+                _home_holders[kind] = (holder, now + HOME_HOLD_S)
+                return
+            _homes.wait(held[1] - now)
+
+
+def _free_home(kind: str, holder: object) -> None:
+    with _homes:
+        held = _home_holders.get(kind)
+        if held is not None and held[0] is holder:
+            del _home_holders[kind]
+            _homes.notify_all()
+
+
+def forget_homes() -> None:
+    """Free every engine home a turn holds. For tests."""
+    with _homes:
+        _home_holders.clear()
+        _homes.notify_all()
+
 
 def _given_digest(session_id: str) -> str | None:
     with _given_lock:
@@ -174,6 +207,13 @@ def cannot_compact(title: str) -> str:
 
 def no_pictures(title: str) -> str:
     return f"{title} does not take pictures. Send the message without them."
+
+
+def other_agent(title: str) -> str:
+    return (
+        f"{title} did not start with OpenAlgo's own agent, so OpenAlgo stopped the reply "
+        f"before {title} could use tools of its own. Try again."
+    )
 
 
 @dataclass
@@ -304,12 +344,20 @@ class AcpStream:
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
         self._notices: list[Frame] = []
+        self._holds_home = False
+        self._commands: tuple[str, ...] | None = None
 
     def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
         self._launched_at = time.monotonic()
         if self._launch.prepare is not None:
-            self._launch.prepare(env)
+            _hold_home(self._spec.kind, self)
+            self._holds_home = True
+            try:
+                self._launch.prepare(env)
+            except BaseException:
+                self._free_home()
+                raise
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
             env.update(self._launch.turn_env(bridge_name, self._request.web, self._request.model))
@@ -333,7 +381,21 @@ class AcpStream:
             )
         ]
 
+    def _free_home(self) -> None:
+        if self._holds_home:
+            self._holds_home = False
+            _free_home(self._spec.kind, self)
+
+    def _settled(self, step: Step) -> Step:
+        """``step``, the engine's home freed once the session opened or the turn ended."""
+        if self._ended or self._session_id is not None:
+            self._free_home()
+        return step
+
     def on_line(self, line: bytes) -> Step:
+        return self._settled(self._on_line(line))
+
+    def _on_line(self, line: bytes) -> Step:
         if self._ended:
             return Step()
         message = decode_object(line)
@@ -354,6 +416,9 @@ class AcpStream:
         return self._reply(message)
 
     def on_tick(self, now: float) -> Step:
+        return self._settled(self._on_tick(now))
+
+    def _on_tick(self, now: float) -> Step:
         if self._ended:
             return Step()
         if self._request.compact:
@@ -391,17 +456,17 @@ class AcpStream:
         return Violation("tool", tuple(names[:8])) if names else None
 
     def _open_own_calls(self) -> list[str]:
-        """Tools of its own the agent said are running that have not ended, the ones
-        OpenAlgo rejected left out."""
+        """Tools of its own the agent announced that have not ended, pending ones
+        included, the ones OpenAlgo rejected left out."""
         return [
             call.name
             for call_id, call in self._calls.items()
             if call.cls not in (bridge_calls.CallClass.BRIDGE, bridge_calls.CallClass.NOT_OFFERED)
-            and call.status in RUNS
             and call_id not in self._rejected
         ]
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
+        self._free_home()
         if self._ended:
             return []
         self._ended = True
@@ -714,15 +779,23 @@ class AcpStream:
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
 
     def _update(self, params: Mapping[str, Any]) -> Step:
-        if self._loading:
-            return Step()
         if self._session_id is not None and params.get("sessionId") != self._session_id:
             return Step()
         update = params.get("update")
         if not isinstance(update, dict):
             return Step()
         kind = update.get("sessionUpdate")
+        if kind == "available_commands_update":
+            return self._offered_commands(update.get("availableCommands"))
+        if self._loading:
+            return Step()
         if kind in ("tool_call", "tool_call_update"):
+            if not self._agent_named():
+                logger.warning(
+                    f"{self._spec.title} reported a tool call before it said which commands "
+                    "it offers; reply stopped"
+                )
+                return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
             return self._tool(update)
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             content = update.get("content")
@@ -738,6 +811,25 @@ class AcpStream:
             used, size = _count(update.get("used")), _count(update.get("size"))
             if used or size:
                 self._context = (used, size)
+        return Step()
+
+    def _agent_named(self) -> bool:
+        return self._launch.agent_commands is None or self._commands is not None
+
+    def _offered_commands(self, offered: object) -> Step:
+        wanted = self._launch.agent_commands
+        if wanted is None:
+            return Step()
+        items = offered if isinstance(offered, list) else []
+        names = [item.get("name") if isinstance(item, dict) else None for item in items]
+        if not isinstance(offered, list) or any(name not in wanted for name in names):
+            shown = ", ".join(bounded_text(str(name), MAX_NAME_CHARS) for name in names[:16])
+            logger.warning(
+                f"{self._spec.title} offered {len(names)} commands ({shown}) where OpenAlgo's "
+                f"agent offers {len(wanted)}; reply stopped"
+            )
+            return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
+        self._commands = tuple(str(name) for name in names)
         return Step()
 
     def _qualified(self, title: object) -> object:
@@ -765,8 +857,9 @@ class AcpStream:
             name = self._qualified(read_name(update) if read_name else update.get("title"))
             cls = bridge_calls.classify_call(name, self._bridge, kind)
             bare = self._bridge.bare_name(name) if self._bridge and isinstance(name, str) else None
+            shown = name if name is not None else update.get("title")
             call = _Call(
-                name=bounded_text(str(name), MAX_NAME_CHARS),
+                name=bounded_text(str(shown), MAX_NAME_CHARS),
                 kind=kind,
                 cls=cls,
                 bare=bare,
@@ -837,7 +930,7 @@ class AcpStream:
         if self._bridge_ends[name] <= bridge.received(name):
             return None
         self._bridge_ends[name] -= 1
-        offered = self._refusal_tools(update) if call.status == "failed" else None
+        offered = self._refusal_tools(call, update) if call.status == "failed" else None
         if offered is None:
             logger.warning(
                 f"{self._spec.title} reported a call of {name} the bridge never received"
@@ -857,7 +950,7 @@ class AcpStream:
             if status in ENDS:
                 self._settle(call_id)
             return Step()
-        offered = self._refusal_tools(update) if status == "failed" else None
+        offered = self._refusal_tools(call, update) if status == "failed" else None
         if offered is not None:
             foreign = [name for name in offered if not self._is_bridge_tool(name)]
             if foreign:
@@ -873,9 +966,13 @@ class AcpStream:
         self._calls.pop(call_id, None)
         self._done.add(call_id)
 
-    def _refusal_tools(self, update: Mapping[str, Any]) -> tuple[str, ...] | None:
+    def _refusal_tools(self, call: _Call, update: Mapping[str, Any]) -> tuple[str, ...] | None:
+        text = _content_text(update).strip()
+        denied = self._launch.denied
+        if denied is not None and denied(text, call.name, call.arguments):
+            return ()
         refusal = self._launch.refusal
-        return refusal(_content_text(update).strip()) if refusal is not None else None
+        return refusal(text) if refusal is not None else None
 
     def _is_bridge_tool(self, name: str) -> bool:
         qualified = self._qualified(name)

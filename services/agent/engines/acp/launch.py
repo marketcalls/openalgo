@@ -30,6 +30,11 @@ Prepare = Callable[[Mapping[str, str]], None]
 #: it does have; None for any other text.
 Refusal = Callable[[str], tuple[str, ...] | None]
 
+#: ``(failed call's whole text, its tool's name, its raw input) -> bool``: whether
+#: the text is exactly the CLI's answer that a deny rule of its own refused that
+#: very call, for that very argument, before it ran.
+Denied = Callable[[str, str, object], bool]
+
 
 @dataclass(frozen=True)
 class SessionSetup:
@@ -82,7 +87,9 @@ class AcpLaunch:
             not say so; the turn then starts a new session.
         prepare: Called with the turn's environment before ``turn_env``.
             Security invariant: an engine held off by a settings file in its
-            own home writes that file here, every turn.
+            own home writes that file here, every turn. That home is shared
+            by every turn of the engine, so from ``prepare`` until its session
+            opens or it ends, a turn holds it and no other turn prepares.
         session_setup: What each session request carries for this engine.
         session_options: Each ``configOptions`` id with the value a session
             must hold before the prompt. A session that reports another value
@@ -92,7 +99,16 @@ class AcpLaunch:
             whose ``title`` is not the tool's name; None reads the title. The
             name is classified as the title would be: a bridge call only for
             a tool this turn's bridge offers, by its exact name, and still a
-            breach if it never reaches the bridge.
+            breach if it never reaches the bridge. A call the hook names None
+            is a call of the engine's own, shown by its title.
+        denied: Reads the engine's answer for a call of its own that a deny
+            rule of its configuration refused: a call that failed with exactly
+            that answer ran nothing. Any other failure is a breach.
+        agent_commands: The commands the engine offers when it runs the agent
+            OpenAlgo gave it. Security invariant: a session that offers any
+            other command runs another agent, with tools of its own, and a
+            tool call before the engine has said which commands it offers
+            comes from an agent OpenAlgo cannot name; either refuses the turn.
     """
 
     args: tuple[str, ...]
@@ -106,3 +122,5 @@ class AcpLaunch:
     session_setup: SessionSetupHook | None = None
     session_options: Mapping[str, str] = field(default_factory=dict)
     call_name: CallName | None = None
+    denied: Denied | None = None
+    agent_commands: frozenset[str] | None = None
