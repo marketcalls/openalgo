@@ -3,6 +3,7 @@
 import pytest
 
 import websocket_proxy  # noqa: F401  (loads the adapters in the order the app does)
+from broker.nubra.api import nubrawebsocket as nubra_websocket
 from broker.nubra.streaming import nubra_adapter
 from broker.nubra.streaming.nubra_adapter import NubraWebSocketAdapter
 
@@ -120,3 +121,96 @@ def test_a_tick_for_an_index_nobody_subscribed_is_ignored(adapter, monkeypatch):
     adapter._on_index_data(Tick("SENSEX"))
 
     assert published == []
+
+
+def flushed(adapter):
+    adapter.ws_client.calls.clear()
+    adapter._process_batch_subscriptions()
+    return adapter.ws_client.calls
+
+
+def settle(adapter):
+    """Subscribe once and let the window close, as a symbol held for a while is."""
+    adapter._process_batch_subscriptions()
+    adapter.ws_client.calls.clear()
+
+
+def test_unsubscribing_many_symbols_sends_one_call_per_channel(adapter):
+    for symbol in ("RELIANCE", "TCS"):
+        adapter.subscribe(symbol, "NSE", mode=1)
+    settle(adapter)
+
+    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
+    adapter.unsubscribe("TCS", "NSE", mode=1)
+
+    assert adapter.ws_client.calls == []
+    assert flushed(adapter) == [
+        ("unsubscribe_index", ["RELIANCE", "TCS"]),
+        ("unsubscribe_ohlcv", ["RELIANCE", "TCS"]),
+    ]
+
+
+def test_a_symbol_unsubscribed_and_subscribed_again_in_one_window_ends_up_subscribed(adapter):
+    adapter.subscribe("RELIANCE", "NSE", mode=1)
+    settle(adapter)
+
+    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
+    adapter.subscribe("RELIANCE", "NSE", mode=1)
+
+    calls = flushed(adapter)
+    assert calls.index(("unsubscribe_index", ["RELIANCE"])) < calls.index(
+        ("subscribe_index", ["RELIANCE"])
+    )
+    assert "NSE:RELIANCE" in adapter.index_channel_subscribed
+
+
+def test_a_subscribe_that_never_left_needs_no_unsubscribe(adapter):
+    adapter.subscribe("RELIANCE", "NSE", mode=1)
+
+    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
+
+    assert flushed(adapter) == []
+
+
+class RecordingSocket(nubra_websocket.NubraWebSocket):
+    """The real batch bookkeeping with the network cut off."""
+
+    is_connected = True
+
+    def __init__(self):
+        self.subscriptions_batch = set()
+        self.sent = []
+        self.last_quotes = {}
+
+    def _send_subscribe_batch(self, *args, **kwargs):
+        return True
+
+    def _send_unsubscribe_batch(self, *args, **kwargs):
+        self.sent.append(kwargs)
+        return True
+
+
+def test_a_reconnect_does_not_bring_back_a_symbol_taken_out_of_a_batch():
+    socket = RecordingSocket()
+    socket.subscribe_index(["RELIANCE", "TCS", "INFY"], exchange="NSE")
+    socket.subscribe_ohlcv(["RELIANCE", "TCS", "INFY"], interval="1d", exchange="NSE")
+    socket.subscribe_orderbook([11, 22])
+
+    socket.unsubscribe_index(["TCS"], exchange="NSE")
+    socket.unsubscribe_ohlcv(["TCS", "INFY"], interval="1d", exchange="NSE")
+    socket.unsubscribe_orderbook([22])
+
+    assert socket.subscriptions_batch == {
+        (("RELIANCE", "INFY"), "index", "NSE"),
+        (("RELIANCE",), "ohlcv", "NSE", "1d"),
+        (("11",), "orderbook", None),
+    }
+
+
+def test_unsubscribing_every_symbol_of_a_batch_leaves_nothing_to_bring_back():
+    socket = RecordingSocket()
+    socket.subscribe_index(["RELIANCE", "TCS"], exchange="NSE")
+
+    socket.unsubscribe_index(["RELIANCE", "TCS"], exchange="NSE")
+
+    assert socket.subscriptions_batch == set()

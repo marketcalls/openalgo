@@ -130,6 +130,9 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # adapted for Nubra's three call sites: subscribe_index,
         # subscribe_ohlcv, subscribe_orderbook.
         self.subscription_queue: list[dict] = []
+        # Unsubscribes wait in the same window and go out grouped too: three
+        # messages per symbol became three per exchange.
+        self.unsubscribe_queue: list[dict] = []
         self.batch_timer: threading.Timer | None = None
         self.batch_delay = 0.5  # seconds — fleet norm
 
@@ -218,7 +221,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         sections of _subscribe_via_index_channel and _subscribe_via_orderbook_channel.
         """
         self.subscription_queue.append(item)
-        if len(self.subscription_queue) == 1:
+        if self.batch_timer is None:
+            self._start_batch_timer()
+
+    def _enqueue_unsubscribe(self, item: dict) -> None:
+        """Queue an unsubscribe for the next flush. Caller MUST hold self.lock."""
+        self.unsubscribe_queue.append(item)
+        if self.batch_timer is None:
             self._start_batch_timer()
 
     def _start_batch_timer(self) -> None:
@@ -248,19 +257,25 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         the next subscribe() retry will re-enqueue.
         """
         with self.lock:
-            if not self.subscription_queue:
-                self.batch_timer = None
+            self.batch_timer = None
+            if not self.subscription_queue and not self.unsubscribe_queue:
                 return
             pending = list(self.subscription_queue)
+            pending_unsubscribes = list(self.unsubscribe_queue)
             self.subscription_queue.clear()
-            self.batch_timer = None
+            self.unsubscribe_queue.clear()
             ws_client = self.ws_client
 
         if not ws_client:
             self.logger.warning(
-                f"Dropping batch of {len(pending)} subscriptions — ws_client gone"
+                f"Dropping batch of {len(pending) + len(pending_unsubscribes)} "
+                "subscription changes — ws_client gone"
             )
             return
+
+        # Unsubscribes go first: a symbol unsubscribed and subscribed again
+        # inside one window must end up subscribed.
+        self._send_unsubscribes(ws_client, pending_unsubscribes)
 
         # Group: index/OHLCV by nubra_exchange, orderbook ref_ids in one bucket
         index_by_exchange: dict[str, list[str]] = {}
@@ -299,6 +314,35 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             except Exception as e:
                 self.logger.error(f"Batch orderbook subscribe failed: {e}")
 
+    def _send_unsubscribes(self, ws_client, pending: list[dict]) -> None:
+        """Send queued unsubscribes: one call per channel and exchange."""
+        index_by_exchange: dict[str, list[str]] = {}
+        ohlcv_by_exchange: dict[str, list[str]] = {}
+        ref_ids: list[int] = []
+        for item in pending:
+            if item["channel"] == "index":
+                index_by_exchange.setdefault(item["nubra_exchange"], []).append(item["sub_name"])
+            elif item["channel"] == "ohlcv":
+                ohlcv_by_exchange.setdefault(item["nubra_exchange"], []).append(item["sub_name"])
+            elif item["channel"] == "orderbook":
+                ref_ids.append(item["ref_id"])
+
+        for nubra_exchange, names in index_by_exchange.items():
+            try:
+                ws_client.unsubscribe_index(names, exchange=nubra_exchange)
+            except Exception as e:
+                self.logger.error(f"Batch index unsubscribe failed for {nubra_exchange}: {e}")
+        for nubra_exchange, names in ohlcv_by_exchange.items():
+            try:
+                ws_client.unsubscribe_ohlcv(names, interval="1d", exchange=nubra_exchange)
+            except Exception as e:
+                self.logger.error(f"Batch OHLCV unsubscribe failed for {nubra_exchange}: {e}")
+        if ref_ids:
+            try:
+                ws_client.unsubscribe_orderbook(ref_ids)
+            except Exception as e:
+                self.logger.error(f"Batch orderbook unsubscribe failed: {e}")
+
     def disconnect(self) -> dict[str, Any]:
         """Disconnect and clean up."""
         try:
@@ -312,6 +356,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     self.batch_timer.cancel()
                     self.batch_timer = None
                 self.subscription_queue.clear()
+                self.unsubscribe_queue.clear()
 
                 if self.ws_client:
                     self.ws_client.close()
@@ -617,9 +662,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 if mode in self.symbol_modes.get(key, set()) and len(
                     self.symbol_modes[key]
                 ) == 1:
+                    before = len(self.subscription_queue)
                     self.subscription_queue[:] = [
                         item for item in self.subscription_queue if item["key"] != key
                     ]
+                    never_sent = len(self.subscription_queue) != before
+                else:
+                    never_sent = False
 
                 # Remove mode
                 if key in self.symbol_modes:
@@ -630,9 +679,6 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         del self.symbol_modes[key]
                         del self.subscribed_symbols[key]
 
-                        # Capture ws_client ref inside lock (safe from disconnect race)
-                        ws = self.ws_client
-
                         # Unsubscribe from index channel
                         if key in self.index_channel_subscribed:
                             sub_name = sub_info.get("sub_name", symbol)
@@ -640,9 +686,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 "nubra_exchange",
                                 NubraExchangeMapper.to_nubra_exchange(exchange),
                             )
-                            if ws:
-                                ws.unsubscribe_index(
-                                    [sub_name], exchange=nubra_exchange
+                            if not never_sent:
+                                self._enqueue_unsubscribe(
+                                    {
+                                        "channel": "index",
+                                        "sub_name": sub_name,
+                                        "nubra_exchange": nubra_exchange,
+                                    }
                                 )
                             self.index_channel_subscribed.discard(key)
 
@@ -653,11 +703,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 "nubra_exchange",
                                 NubraExchangeMapper.to_nubra_exchange(exchange),
                             )
-                            if ws:
-                                ws.unsubscribe_ohlcv(
-                                    [sub_name],
-                                    interval="1d",
-                                    exchange=nubra_exchange,
+                            if not never_sent:
+                                self._enqueue_unsubscribe(
+                                    {
+                                        "channel": "ohlcv",
+                                        "sub_name": sub_name,
+                                        "nubra_exchange": nubra_exchange,
+                                    }
                                 )
                             self.ohlcv_channel_subscribed.discard(key)
 
@@ -673,8 +725,10 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         # Unsubscribe from orderbook channel
                         ref_id = sub_info.get("ref_id")
                         if ref_id is not None:
-                            if ws:
-                                ws.unsubscribe_orderbook([ref_id])
+                            if not never_sent:
+                                self._enqueue_unsubscribe(
+                                    {"channel": "orderbook", "ref_id": ref_id}
+                                )
                             self.ref_id_to_symbol.pop(ref_id, None)
                             self.orderbook_subscribed.discard(ref_id)
 
