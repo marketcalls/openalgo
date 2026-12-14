@@ -855,35 +855,59 @@ class TestAComponentWrittenAsAnObjectIsRefused:
         assert len(frames) == 1 and frames[0].pages == ()
 
 
+#: Views nested or chained past the depth limit, at a size ``n`` that sets their length.
+DEEP_VIEWS = {
+    "brackets": lambda n: "root = Col([" + "[" * n + "]" * n + "])",
+    "parentheses": lambda n: "root = Col([Text(" + "(" * n + "1" + ")" * n + ")])",
+    "ternaries": lambda n: (
+        "root = Col([Text(" + "1 ? " * (n // 2) + "1" + " : 1" * (n // 2) + ")])"
+    ),
+    "names": lambda n: (
+        "root = Col([a0])\n"
+        + "\n".join(f"a{i} = Col([a{i + 1}])" for i in range(n // 4))
+        + f'\na{n // 4} = Text("x")'
+    ),
+    "sums": lambda n: "root = Col([Text(" + "1 + " * (2 * n // 3) + "1)])",
+    "negations": lambda n: "root = Col([Text(" + "!" * n + "1)])",
+}
+#: A view ten times longer may take this many times the CPU: linear is 10, quadratic 100.
+LINEAR_GROWTH = 30
+#: Below this a CPU clock's tick (about 16 ms on Windows) is all a measure says.
+FLOOR_SECONDS = 0.02
+CEILING_SECONDS = 5.0
+
+
+def _refusal_seconds(markup: str) -> float:
+    """CPU seconds the check takes to refuse ``markup`` as too deep."""
+    import time
+
+    from agno.exceptions import RetryAgentRun
+
+    from services.agent.tools.openui import check_markup
+
+    started = time.thread_time()
+    with pytest.raises(RetryAgentRun) as caught:
+        check_markup(markup[:20000], None)
+    spent = time.thread_time() - started
+    assert "levels deep" in str(caught.value)
+    return spent
+
+
 @requires_agno
 class TestAViewTooDeepIsRefusedQuickly:
-    """Nesting or a chain of names past the limit is refused in well under a second."""
+    """Nesting or a chain of names past the limit is refused without a recursion error, in
+    CPU time that grows with the view's length, measured against a tenth of it on the same
+    machine."""
 
-    @pytest.mark.parametrize(
-        "markup",
-        [
-            "root = Col([" + "[" * 6000 + "]" * 6000 + "])",
-            "root = Col([Text(" + "(" * 6000 + "1" + ")" * 6000 + ")])",
-            "root = Col([Text(" + "1 ? " * 3000 + "1" + " : 1" * 3000 + ")])",
-            "root = Col([a0])\n"
-            + "\n".join(f"a{i} = Col([a{i + 1}])" for i in range(1500))
-            + '\na1500 = Text("x")',
-            "root = Col([Text(" + "1 + " * 4000 + "1)])",
-            "root = Col([Text(" + "!" * 6000 + "1)])",
-        ],
-    )
-    def test_it_is_refused_without_a_recursion_error(self, markup):
-        import time
+    @pytest.mark.parametrize("view", list(DEEP_VIEWS))
+    def test_it_is_refused_without_a_recursion_error(self, view):
+        build = DEEP_VIEWS[view]
 
-        from agno.exceptions import RetryAgentRun
+        tenth = min(_refusal_seconds(build(600)) for _ in range(3))
+        whole = min(_refusal_seconds(build(6000)) for _ in range(2))
 
-        from services.agent.tools.openui import check_markup
-
-        started = time.thread_time()
-        with pytest.raises(RetryAgentRun) as caught:
-            check_markup(markup[:20000], None)
-        assert time.thread_time() - started < 1.0
-        assert "levels deep" in str(caught.value)
+        assert whole < max(tenth, FLOOR_SECONDS) * LINEAR_GROWTH, (view, tenth, whole)
+        assert whole < CEILING_SECONDS, (view, whole)
 
     def test_a_view_just_inside_the_limit_is_drawn(self):
         from services.agent import openui_lang

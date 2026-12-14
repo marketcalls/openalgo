@@ -1,0 +1,127 @@
+"""Docker keeps the engines a trader installs in the container, and their sign-ins.
+
+``docker-compose.yaml`` and the compose file ``install/install-docker.sh``
+writes keep appuser's home on a named volume, so Claude Code and Codex,
+installed there with their own installers, outlive an image update. The
+installer asks before installing them, runs only the vendors' installers, and
+leaves every sign-in to the trader; its backup never copies that home.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+
+from services.agent.engines import discovery
+from services.agent.engines.discovery import CommandContext, install_command, sign_in_command
+from services.agent.engines.spec import get_spec
+
+ROOT = Path(__file__).resolve().parents[1]
+HOME = "/home/appuser"
+DOCKER = CommandContext("linux", home=HOME, container=discovery.DOCKER_CONTAINER)
+QUESTION = (
+    "Install Claude Code, Codex and Grok Build in the container for the Agent's engines? "
+    "You sign in to each yourself. [y/N]: "
+)
+ENGINES = ("claude_code", "codex", "grok")
+PROGRAMS = {
+    "claude_code": f"{HOME}/.local/bin/claude",
+    "codex": f"{HOME}/.local/bin/codex",
+    "grok": f"{HOME}/.grok/bin/grok",
+}
+
+
+def _installer() -> str:
+    return (ROOT / "install" / "install-docker.sh").read_text(encoding="utf-8")
+
+
+def _written_compose() -> dict:
+    written = re.search(
+        r"tee docker-compose\.yaml > /dev/null << EOF\n(.*?)^EOF$", _installer(), re.S | re.M
+    )
+    assert written is not None
+    return yaml.safe_load(written.group(1))
+
+
+def _composes() -> list[dict]:
+    shipped = yaml.safe_load((ROOT / "docker-compose.yaml").read_text(encoding="utf-8"))
+    return [shipped, _written_compose()]
+
+
+def test_each_compose_keeps_appusers_home_on_the_volume_discovery_names() -> None:
+    for compose in _composes():
+        service = compose["services"]["openalgo"]
+
+        assert service["container_name"] == discovery.DOCKER_CONTAINER
+        assert f"{discovery.DOCKER_HOME_VOLUME}:{HOME}" in service["volumes"]
+        assert discovery.DOCKER_HOME_VOLUME in compose["volumes"]
+
+
+def test_every_other_starter_keeps_the_home_and_names_its_container() -> None:
+    mounts = f"{discovery.DOCKER_HOME_VOLUME}:{HOME}"
+    named = {
+        "docker-build.sh": f"-e {discovery.CONTAINER_ENV}=${{CONTAINER_NAME}}",
+        "install/docker-run.sh": f'-e "{discovery.CONTAINER_ENV}=$CONTAINER"',
+        "install/docker-run.bat": f'-e "{discovery.CONTAINER_ENV}=%CONTAINER%"',
+        "install/install-docker-multi-custom-ssl.sh": (
+            f"- {discovery.CONTAINER_ENV}=${{PROJECT_NAME}}-web"
+        ),
+    }
+
+    for name, sets_container in named.items():
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert mounts in text, name
+        assert sets_container in text, name
+
+
+def test_the_installer_asks_first_and_installs_as_agent_settings_says() -> None:
+    script = _installer()
+    asked = re.search(r"^ask_engines\(\) \{\n.*?^\}\n", script, re.S | re.M)
+    installs = re.search(r"^install_engines\(\) \{\n.*?^\}\n", script, re.S | re.M)
+
+    assert asked is not None and QUESTION in asked.group(0)
+    assert 'ENGINES_WANTED="false"' in asked.group(0)
+    assert re.search(r"(?m)^ask_engines$", script)
+    assert re.search(
+        r'(?m)^\s*if \[ "\$ENGINES_WANTED" = "true" \]; then\n\s*install_engines$', script
+    )
+    assert installs is not None
+    for kind in ENGINES:
+        command, _note = install_command(get_spec(kind), DOCKER)
+        assert command is not None
+        assert f"sudo {command.replace(' -it ', ' ')}" in installs.group(0)
+
+
+def test_the_installer_runs_no_sign_in_and_shows_the_one_agent_settings_does() -> None:
+    script = _installer()
+    run = [line for line in script.splitlines() if "docker exec" in line and "log " not in line]
+
+    assert run, "the installer runs the engines' installers"
+    assert not [line for line in run if re.search(r"\b(login|logout|auth)\b", line)]
+    for kind in ENGINES:
+        shown = sign_in_command(get_spec(kind), PROGRAMS[kind], DOCKER)
+        assert shown is not None and f"sudo {shown}" in script, kind
+
+
+def test_the_readme_shows_each_engine_s_commands_as_agent_settings_does() -> None:
+    readme = (ROOT / "install" / "Docker-install-readme.md").read_text(encoding="utf-8")
+
+    for kind in ENGINES:
+        spec = get_spec(kind)
+        command, _note = install_command(spec, DOCKER)
+        assert command is not None and command in readme, kind
+    grok = sign_in_command(get_spec("grok"), PROGRAMS["grok"], DOCKER)
+    assert grok is not None and grok in readme
+
+
+def test_the_backup_never_copies_appusers_home() -> None:
+    script = _installer()
+    backup = re.search(
+        r"openalgo-backup > /dev/null << 'EOFSCRIPT'\n(.*?)^EOFSCRIPT$", script, re.S | re.M
+    )
+
+    assert backup is not None
+    assert "mount_for /app/db" in backup.group(1)
+    assert HOME not in backup.group(1) and discovery.DOCKER_HOME_VOLUME not in backup.group(1)

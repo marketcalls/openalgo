@@ -28,11 +28,12 @@ importable without it.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.approvals import Ask, RequestKind
+from services.agent.prompts import SKILL_SETTING_TOOL
 from services.agent.switches import SETTING_TOOL
 from services.agent.tools import SURFACE_CHART
 from utils.logging import get_logger
@@ -79,10 +80,13 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "memory_search",
         "skill_manage",
         "profile_update",
+        "run_backtest",
+        "indicator_help",
     }
 )
 OPENING_TOOLS: frozenset[str] = frozenset(
     {
+        "show_data",
         "get_option_chain",
         "get_option_greeks",
         "plot_payoff",
@@ -93,13 +97,15 @@ OPENING_TOOLS: frozenset[str] = frozenset(
         "get_skill_reference",
     }
 )
-#: Sent whole to an engine with a tool lookup, with the settings card the
-#: session section names. The rest go by name, and one lookup loads a schema
-#: when needed.
-ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | {SETTING_TOOL}
+#: The settings cards a prompt section tells the model to show: the session
+#: section's, and the SKILLS OFF section's for a skill that is off.
+SETTING_CARD_TOOLS: frozenset[str] = frozenset({SETTING_TOOL, SKILL_SETTING_TOOL})
+#: Sent whole to an engine with a tool lookup, with the settings cards. The rest
+#: go by name, and one lookup loads a schema when needed.
+ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | SETTING_CARD_TOOLS
 #: Sent whole beside the chart, where a question calls the chart tools first:
 #: the option and skill tools go by name there.
-LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | {SETTING_TOOL}
+LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | SETTING_CARD_TOOLS
 
 
 def always_loaded(surface: str) -> frozenset[str]:
@@ -413,13 +419,14 @@ def prepared_functions(
     functions: dict[str, Function] = {}
     gated: dict[str, RequestKind] = {}
     for toolkit in toolkits:
+        hooks = run_hooks(toolkit, kinds)
         for name, function in toolkit.get_functions().items():
             confirmation = kinds.get(name) is RequestKind.CONFIRMATION
             if name in functions or (name in kinds and not approvals):
                 continue
             if confirmation and not confirmations:
                 continue
-            prepared = prepare(function)
+            prepared = prepare(function, hooks)
             if name in kinds:
                 gated[name] = kinds[name]
             elif asks_a_person(prepared):
@@ -429,14 +436,33 @@ def prepared_functions(
     return functions, gated
 
 
-def prepare(function: Function) -> Function:
-    """A per-run copy of ``function``, prepared as agno prepares it for a model, with the argument guard."""
+def prepare(function: Function, hooks: Sequence[Callable[..., Any]] | None = None) -> Function:
+    """A per-run copy of ``function``, prepared as agno prepares it for a model.
+
+    Its hooks are ``hooks``, or the argument guard alone.
+    """
     from services.agent import tool_guard
 
     prepared = function._per_run_copy()
     prepared.process_entrypoint(strict=bool(prepared.strict))
-    prepared.tool_hooks = [tool_guard.argument_guard]
+    prepared.tool_hooks = list(hooks) if hooks is not None else [tool_guard.argument_guard]
     return prepared
+
+
+def run_hooks(toolkit: Any, gated: Iterable[str] = ()) -> list[Callable[..., Any]]:
+    """The hooks an engine turn's tools from ``toolkit`` run with.
+
+    The turn's result recorder goes first, when the turn keeps results, so it
+    keeps what the engine is shown; then the argument guard. A gated tool or
+    one that asks before it changes something is never kept.
+    """
+    from services.agent import data_results, tool_guard
+
+    results = data_results.results_of(getattr(toolkit, "context", None))
+    if results is None:
+        return [tool_guard.argument_guard]
+    changing = {*gated, *(getattr(toolkit, "requires_confirmation_tools", None) or ())}
+    return [data_results.recorder(results, changing), tool_guard.argument_guard]
 
 
 def guide_tool(toolkits: Iterable[Any], topics: Iterable[str] | None = None) -> ExtraTool | None:

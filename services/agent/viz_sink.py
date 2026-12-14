@@ -61,8 +61,10 @@ logger = get_logger(__name__)
 
 __all__ = [
     "CONNECTOR_CARD",
+    "DATA_VIEW_KIND",
     "MAX_SINK_ENTRIES",
     "MAX_TURN_CHARTS",
+    "MAX_TURN_VIEWS",
     "SINK_KEY",
     "SNAPSHOT_KIND",
     "UNCAPPED_KINDS",
@@ -78,6 +80,7 @@ __all__ = [
     "no_sink_message",
     "not_drawn",
     "sink_of",
+    "view_not_drawn",
 ]
 
 #: Where the sink lives inside ``ToolContext.extras``.
@@ -101,8 +104,13 @@ SNAPSHOT_KIND = "snapshot"
 #: The ``Viz`` kind of a connector's sign-in card: the trader's way to act on the
 #: turn, shown at most once a turn per connector.
 CONNECTOR_CARD = "connector_sign_in"
+#: The ``Viz`` kind of a ``show_data`` view, counted against :data:`MAX_TURN_VIEWS`.
+DATA_VIEW_KIND = "data_view"
+#: Most ``show_data`` views one turn draws. Counted apart from the charts, so
+#: the reads that gathered a comparison's series leave room for the comparison.
+MAX_TURN_VIEWS = 4
 #: The ``Viz`` kinds :data:`MAX_TURN_CHARTS` does not count.
-UNCAPPED_KINDS = frozenset({SNAPSHOT_KIND, CONNECTOR_CARD})
+UNCAPPED_KINDS = frozenset({SNAPSHOT_KIND, CONNECTOR_CARD, DATA_VIEW_KIND})
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,11 +160,13 @@ class VizSink(list[VizEntry]):
 
     Attributes:
         charts: The charts queued so far this turn, drained or not.
+        views: The ``show_data`` views queued so far this turn.
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.charts = 0
+        self.views = 0
         self._charts_lock = real_threading.Lock()
 
     def claim_chart(self) -> bool:
@@ -166,6 +176,15 @@ class VizSink(list[VizEntry]):
             if self.charts >= MAX_TURN_CHARTS:
                 return False
             self.charts += 1
+            return True
+
+    def claim_view(self) -> bool:
+        """Count one more ``show_data`` view for the turn, or refuse it once the
+        turn drew :data:`MAX_TURN_VIEWS`."""
+        with self._charts_lock:
+            if self.views >= MAX_TURN_VIEWS:
+                return False
+            self.views += 1
             return True
 
 
@@ -182,6 +201,22 @@ def new_sink() -> list[VizEntry]:
 
 def _is_chart(frame: Frame) -> bool:
     return isinstance(frame, Viz) and frame.kind not in UNCAPPED_KINDS
+
+
+def _is_view(frame: Frame) -> bool:
+    return isinstance(frame, Viz) and frame.kind == DATA_VIEW_KIND
+
+
+def view_not_drawn(sink: list[VizEntry] | None, subject: str) -> str:
+    """Why a ``show_data`` view :func:`emit` refused was not drawn.
+
+    Args:
+        sink: The run's sink, or None.
+        subject: What the view would have shown.
+    """
+    if isinstance(sink, VizSink) and sink.views >= MAX_TURN_VIEWS:
+        return f"The view of {subject} is left out: an answer shows at most {MAX_TURN_VIEWS} views."
+    return no_sink_message("view")
 
 
 def chart_room(sink: list[VizEntry] | None) -> bool:
@@ -293,6 +328,9 @@ def emit_frame(sink: list[VizEntry] | None, *, tool: str, frame: Frame) -> bool:
         logger.info(
             "Agent turn drew %d charts already; left out one from %s", MAX_TURN_CHARTS, tool
         )
+        return False
+    if _is_view(frame) and isinstance(sink, VizSink) and not sink.claim_view():
+        logger.info("Agent turn drew %d views already; left out one from %s", MAX_TURN_VIEWS, tool)
         return False
 
     while len(sink) >= MAX_SINK_ENTRIES:

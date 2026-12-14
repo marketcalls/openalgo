@@ -100,13 +100,16 @@ class Install:
     ``steps`` is keyed by platform (``posix`` covers macOS and Linux). A platform
     with no step reads ``unavailable`` instead. ``update_args`` is the CLI's own
     update subcommand where it has one; otherwise the update is the install step
-    again at the latest release.
+    again at the latest release. ``native`` is the vendor's self-contained
+    installer, which needs no Node.js: OpenAlgo's Docker image has none, so it is
+    the step shown there in place of an ``npm`` one.
     """
 
     steps: Mapping[str, InstallStep]
     docs_url: str
     unavailable: str | None = None
     update_args: tuple[str, ...] | None = None
+    native: InstallStep | None = None
 
     def step_for(self, platform: str) -> InstallStep | None:
         for key in _platform_keys(platform):
@@ -361,6 +364,8 @@ class EngineSpec:
     models: ModelList = field(default_factory=ModelList)
     mcp_call_timeout: float | None = None
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
+    linux_sandbox_probe: tuple[str, ...] = ()
+    linux_sandbox_probe_since: str | None = None
 
     def __post_init__(self) -> None:
         if self.protocol not in PROTOCOLS:

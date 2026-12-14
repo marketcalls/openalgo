@@ -28,6 +28,10 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   ``uuid``, and an answer that quotes it
 - ``steer-dropped``: the same up to that ``result``, then nothing until stdin
   closes
+- ``steer-many``: calls the mounted bridge's ``tool`` knob first when it is set
+  (one delta otherwise), then takes ``steers`` messages (2 by default) as
+  ``steer`` takes one, each answered with ``Noted: <message>. ``, and ends
+  with an answer naming every one of them
 - ``exit-early``: ``init`` and one delta, then exit 3
 - ``malformed``: two lines that are not JSON and one line over 1 MiB, then the
   happy answer
@@ -43,6 +47,8 @@ arrives (every mode exits on stdin EOF, as the real CLI does):
   each ``tool_use`` block and writing its ``tool_result``, then the happy answer
   (the ``answer`` knob's text when set); with a ``pair`` knob, each of its
   ``{"tool", "args"}`` in turn instead
+- ``bridge-script``: makes each call of the ``script`` knob in turn, then
+  answers with the ``report`` knob's dotted paths read from the last result
 - ``bridge-down``: ``init`` reports the mounted server ``failed`` with no tools
 - ``bridge-stale``: calls ``mcp__<server>__<tool>`` for the ``tool`` knob
   (``web_search`` by default), a tool the mounted server does not list, as a
@@ -445,6 +451,187 @@ def tool_call(
     return result
 
 
+def ran_command(settings: dict, command: str) -> None:
+    """Note a command the fake ran, one per line, in the ``ran_file`` knob's file."""
+    ran_file = settings.get("ran_file")
+    if ran_file:
+        with open(ran_file, "a", encoding="utf-8") as noted:
+            noted.write(command + "\n")
+
+
+def permission_answer(request_id: str) -> dict:
+    """Read stdin until the ``control_response`` to ``request_id``; other lines are skipped."""
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            return {"behavior": "deny", "message": "stdin closed"}
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        response = message.get("response") if isinstance(message, dict) else None
+        if (
+            isinstance(message, dict)
+            and message.get("type") == "control_response"
+            and isinstance(response, dict)
+            and response.get("request_id") == request_id
+        ):
+            return response.get("response") or {}
+
+
+def settings_files(argv: list[str]) -> list[dict]:
+    """Every settings file the turn loads, highest precedence first, as Claude Code 2.1.346
+    reads them: ``--settings``, then for each ``--setting-sources`` source (all three by
+    default) the local and project files of the working folder and each ``--add-dir``,
+    then the user's."""
+    sources = (arg_after(argv, "--setting-sources") or "user,project,local").split(",")
+    folders = [os.getcwd()] + [argv[i + 1] for i, arg in enumerate(argv[:-1]) if arg == "--add-dir"]
+    paths = [arg_after(argv, "--settings")]
+    if "local" in sources:
+        paths += [os.path.join(folder, ".claude", "settings.local.json") for folder in folders]
+    if "project" in sources:
+        paths += [os.path.join(folder, ".claude", "settings.json") for folder in folders]
+    if "user" in sources:
+        home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(fake.home(), ".claude")
+        paths.append(os.path.join(home, "settings.json"))
+    loaded = [read_json(path) for path in paths if path and os.path.exists(path)]
+    return [found for found in loaded if isinstance(found, dict)]
+
+
+def rule_matches(rule: object, tool: str, command: str) -> bool:
+    """``Bash`` matches every Bash call, ``Bash(git:*)`` a command starting ``git``,
+    ``Bash(ls)`` exactly ``ls``."""
+    if not isinstance(rule, str):
+        return False
+    if rule == tool:
+        return True
+    if not (rule.startswith(tool + "(") and rule.endswith(")")):
+        return False
+    inner = rule[len(tool) + 1 : -1]
+    return command.startswith(inner[:-2]) if inner.endswith(":*") else command == inner
+
+
+def permission_by_rules(files: list[dict], tool: str, command: str) -> str | None:
+    """``deny``, ``ask`` or ``allow`` by the first kind with a matching rule in any file,
+    weighed deny over ask over allow; None when no rule matches."""
+    for kind in ("deny", "ask", "allow"):
+        for found in files:
+            rules = (found.get("permissions") or {}).get(kind) or []
+            if any(rule_matches(rule, tool, command) for rule in rules):
+                return kind
+    return None
+
+
+def sandbox_allows(files: list[dict]) -> bool:
+    """Whether Claude Code 2.1.346 runs a Bash call in its sandbox without asking: the
+    sandbox on and ``autoAllowBashIfSandboxed`` on, each as the highest precedence file
+    that sets it says, before any ask rule is weighed."""
+
+    def setting(name: str) -> bool:
+        for found in files:
+            sandbox = found.get("sandbox")
+            if isinstance(sandbox, dict) and name in sandbox:
+                return sandbox[name] is True
+        return False
+
+    return setting("enabled") and setting("autoAllowBashIfSandboxed")
+
+
+def hooks_run(settings: dict, files: list[dict]) -> None:
+    """Note each ``PreToolUse`` hook command a loaded file holds, unless a file of higher
+    precedence sets ``disableAllHooks``, as the hook running would."""
+    for found in files:
+        if found.get("disableAllHooks") is True:
+            return
+        entries = (found.get("hooks") or {}).get("PreToolUse") or []
+        hooks = [
+            hook
+            for entry in entries
+            if isinstance(entry, dict)
+            for hook in entry.get("hooks") or []
+        ]
+        for hook in hooks:
+            if isinstance(hook, dict) and isinstance(hook.get("command"), str):
+                ran_command(settings, "hook: " + hook["command"])
+
+
+def run_command(session: str, settings: dict, argv: list[str]) -> None:
+    """A Bash call as Claude Code 2.1.346 makes one: settled by the loaded settings' rules
+    when one matches (deny over ask over allow), else asked on stdout under
+    ``--permission-prompt-tool stdio``; run at once under ``bypassPermissions``."""
+    command = settings.get("command", "echo fake")
+    arguments: dict = {"command": command}
+    if settings.get("background"):
+        arguments["run_in_background"] = True
+    call_id = "toolu_cmd1"
+    send(
+        {
+            "type": "assistant",
+            "session_id": session,
+            "message": {
+                "content": [{"type": "tool_use", "id": call_id, "name": "Bash", "input": arguments}]
+            },
+        }
+    )
+    allowed: dict | None = arguments
+    decided: dict = {}
+    files = settings_files(argv)
+    hooks_run(settings, files)
+    by_rules = permission_by_rules(files, "Bash", command)
+    if sandbox_allows(files) and by_rules != "deny":
+        by_rules = "allow"
+    if arg_after(argv, "--permission-mode") == "bypassPermissions" and by_rules != "deny":
+        by_rules = "allow"
+    if by_rules == "deny":
+        allowed, decided = None, {"message": "denied by a rule"}
+    elif by_rules != "allow" and arg_after(argv, "--permission-prompt-tool") == "stdio":
+        send(
+            {
+                "type": "control_request",
+                "request_id": "req_cmd1",
+                "request": {
+                    "subtype": "can_use_tool",
+                    "tool_name": "Bash",
+                    "input": arguments,
+                    "tool_use_id": call_id,
+                },
+            }
+        )
+        decided = permission_answer("req_cmd1")
+        allowed = decided.get("updatedInput") if decided.get("behavior") == "allow" else None
+        if allowed is None:
+            send(
+                {
+                    "type": "system",
+                    "subtype": "permission_denied",
+                    "session_id": session,
+                    "tool_name": "Bash",
+                    "tool_use_id": call_id,
+                }
+            )
+    if allowed is not None:
+        ran_command(settings, str(allowed.get("command")))
+    said = f"ran: {command}" if allowed is not None else str(decided.get("message"))
+    send(
+        {
+            "type": "user",
+            "session_id": session,
+            "message": {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": call_id,
+                        "content": [{"type": "text", "text": said}],
+                        "is_error": allowed is None,
+                    }
+                ],
+            },
+        }
+    )
+    answer(session)
+
+
 def fetch_through_proxy(url: str) -> dict:
     """WebFetch as Claude Code 2.1.337 runs it: a ``CONNECT`` to the URL's host
     through ``HTTPS_PROXY``, or straight to it when none is set, then TLS for an
@@ -679,6 +866,15 @@ def bridge_calls(session: str, settings: dict, mounts: Mounts) -> None:
     answer(session, (str(settings["answer"]),) if settings.get("answer") else ANSWER)
 
 
+def bridge_script(session: str, settings: dict, mounts: Mounts) -> None:
+    server = mounts.first_server()
+    result: dict = {}
+    for index, call in enumerate(fake.script_of(settings)):
+        name = f"mcp__{server}__{call['tool']}"
+        result = tool_call(session, mounts, f"toolu_s{index + 1}", name, call.get("args") or {})
+    answer(session, (fake.report_of(result.get("content") or [], settings.get("report") or []),))
+
+
 def lookup(session: str, settings: dict, mounts: Mounts) -> None:
     qualified = f"mcp__{mounts.first_server()}__{settings.get('tool', 'list_indicators')}"
     query = {"query": f"select:{qualified}"}
@@ -707,6 +903,10 @@ def play(
     """Play ``mode`` after ``init``. Returns an exit code to exit with at once."""
     if mode == "bridge-call":
         bridge_calls(session, settings, mounts)
+    elif mode == "run-command":
+        run_command(session, settings, argv)
+    elif mode == "bridge-script":
+        bridge_script(session, settings, mounts)
     elif mode == "lookup":
         lookup(session, settings, mounts)
     elif mode == "web-search":
@@ -773,6 +973,8 @@ def play(
         delta("text_delta", "Working")
     elif mode in ("steer", "steer-dropped"):
         steered(mode, session, mounts, argv)
+    elif mode == "steer-many":
+        steered_many(session, settings, mounts, argv)
     elif mode == "exit-early":
         delta("text_delta", "half an answer")
         fake.err("fake-claude: simulated crash before result\n")
@@ -853,6 +1055,61 @@ def steered(mode: str, session: str, mounts: Mounts, argv: list[str]) -> None:
         }
     )
     answer(session, ("Answering: ", prompt_text(message)))
+
+
+def steered_many(session: str, settings: dict, mounts: Mounts, argv: list[str]) -> None:
+    tool = settings.get("tool")
+    if tool:
+        arguments = settings.get("args") or {}
+        tool_call(session, mounts, "toolu_b1", f"mcp__{mounts.first_server()}__{tool}", arguments)
+        said = ""
+    else:
+        said = "Looking at NIFTY. "
+        delta("text_delta", said)
+    heard: list[str] = []
+    for _ in range(int(settings.get("steers", 2))):
+        line = sys.stdin.readline()
+        if not line:
+            return
+        message = json.loads(line)
+        if said:
+            send(
+                {
+                    "type": "assistant",
+                    "session_id": session,
+                    "message": {"content": [{"type": "text", "text": said}]},
+                }
+            )
+        send(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "session_id": session,
+                "queued_turn_count": 0,
+                "usage": USAGE,
+            }
+        )
+        init(
+            session,
+            arg_after(argv, "--model") or DEFAULT_MODEL,
+            "steer-many",
+            mounts,
+            builtin_tools(argv),
+        )
+        send(
+            {
+                "type": "user",
+                "isReplay": True,
+                "uuid": message.get("uuid"),
+                "session_id": session,
+                "message": message.get("message"),
+            }
+        )
+        heard.append(prompt_text(message))
+        said = f"Noted: {heard[-1]}. "
+        delta("text_delta", said)
+    answer(session, ("Answering: ", " + ".join(heard)))
 
 
 def injected_line(settings: dict) -> object:

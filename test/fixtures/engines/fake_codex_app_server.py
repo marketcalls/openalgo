@@ -48,6 +48,8 @@ when none were named, and always on ``thread/resume``, as Codex does).
   on unless switched off), ``ambient-stays`` (the ambient server stays on),
   ``bridge-moved`` (the bridge's arguments differ), ``unreadable`` (an error
   carrying :data:`CONFIG_SECRET`).
+- ``own_sandbox``: ``blocked`` makes ``sandbox linux -- true`` fail as bubblewrap
+  does under Docker's default seccomp profile; it starts otherwise.
 - ``sandbox``: ``read-only`` (default), ``loose`` (``workspaceWrite``),
   ``network``, ``never`` (``approvalPolicy: never``) or ``reviewer``
   (``approvalsReviewer: auto_review``).
@@ -58,6 +60,7 @@ when none were named, and always on ``thread/resume``, as Codex does).
   only completed, then the answer), ``compacted`` (a ``contextCompaction``
   item, then the answer), ``stream`` (``deltas`` deltas),
   ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
+  ``bridge-script`` (``script`` and ``report`` as in ``fake_claude.py``),
   ``bridge-pair`` (each ``{"tool", "args"}`` of the ``pair`` knob started and
   run through the bridge, then every one completed, in order),
   ``approvals`` (every request Codex can make, the answers appended to
@@ -79,6 +82,18 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``test-web-tools`` (``web_search`` and ``web__run`` too),
   ``test-silent``, ``test-read``, ``test-fetch`` (straight to the address,
   past any proxy) and ``test-shell``.
+- ``trusted``: the folders the operator trusts as projects. ``config/read``
+  with ``includeLayers`` lists a project layer for each ``.codex`` folder from
+  its ``cwd`` up to the project's root (the nearest folder holding ``.git``,
+  else the ``cwd``), with a ``disabledReason`` unless that root is trusted, as
+  codex-cli 0.174.0 does.
+
+A command's output is ``ran in <cwd>``, or the ``output`` knob, streamed in two
+deltas cut in its middle, as Codex streams output in pieces cut anywhere.
+
+A command runs without asking when a ``prefix_rule`` in a ``.rules`` file of
+``$CODEX_HOME/rules`` (``~/.codex/rules``) allows its first word, as
+codex-cli 0.174.0 lets an exec-policy allow rule do.
 
 A resumed thread reports the usage it carried before the turn, as Codex does.
 Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
@@ -224,6 +239,55 @@ def toml_value(raw: str) -> object:
     return raw
 
 
+RULE = re.compile(r"prefix_rule\(\s*pattern\s*=\s*\[\s*\"([^\"]+)\"[^)]*\)")
+
+
+def allowed_by_rules(command: str) -> bool:
+    """Whether an exec-policy rule of the Codex home allows ``command`` without asking."""
+    home = os.environ.get("CODEX_HOME") or os.path.join(fake.home(), ".codex")
+    folder = os.path.join(home, "rules")
+    if not os.path.isdir(folder):
+        return False
+    first = command.split()[0] if command.split() else ""
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".rules"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as handle:
+            code = "\n".join(line.split("#")[0] for line in handle.read().splitlines())
+            for rule in RULE.finditer(code):
+                decision = re.search(r'decision\s*=\s*"(\w+)"', rule.group(0))
+                if rule.group(1) == first and (decision is None or decision.group(1) == "allow"):
+                    return True
+    return False
+
+
+def project_layers(cwd: object, trusted: object) -> list[dict]:
+    """``config/read`` layers for ``cwd`` as codex-cli 0.174.0 lists them."""
+    if not isinstance(cwd, str) or not cwd:
+        return []
+    here = os.path.abspath(cwd)
+    chain = [here]
+    while os.path.dirname(chain[-1]) != chain[-1]:
+        chain.append(os.path.dirname(chain[-1]))
+    root = next((folder for folder in chain if os.path.exists(os.path.join(folder, ".git"))), here)
+    names = {os.path.normcase(os.path.abspath(str(path))) for path in trusted or []}
+    loaded = os.path.normcase(root) in names
+    layers: list[dict] = []
+    for folder in chain:
+        dot = os.path.join(folder, ".codex")
+        if os.path.isdir(dot):
+            layer: dict = {"name": {"type": "project", "dotCodexFolder": dot}}
+            if not loaded:
+                layer["disabledReason"] = (
+                    "To load project-local config, hooks, and exec policies, add "
+                    f"{root.lower()} as a trusted project."
+                )
+            layers.append(layer)
+        if folder == root:
+            break
+    return [*layers, {"name": {"type": "user", "file": "config.toml", "profile": None}}]
+
+
 def effective_config(argv: list[str], settings: dict) -> dict:
     """The operator's configuration with the ``-c`` overrides merged in, as Codex reads it."""
     mode = settings.get("config", "clean")
@@ -310,6 +374,7 @@ class Session:
         self.message = ""
         self.next_request = 0
         self.resumed = False
+        self.turn_params: dict = {}
 
     def read(self) -> dict | None:
         """The next JSON object on stdin, or None at its end."""
@@ -379,7 +444,15 @@ class Session:
 
     def thread_answer(self, params: dict) -> dict:
         mode = self.settings.get("sandbox", "read-only")
-        sandbox: dict = {"type": "readOnly"}
+        asked = {
+            "workspace-write": {
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "networkAccess": True,
+            },
+            "danger-full-access": {"type": "dangerFullAccess"},
+        }
+        sandbox: dict = asked.get(str(params.get("sandbox")), {"type": "readOnly"})
         local = [{"environmentId": "local", "cwd": params.get("cwd") or os.getcwd()}]
         environments = local if "threadId" in params else params.get("environments", local)
         if mode == "loose":
@@ -397,7 +470,9 @@ class Session:
             "modelProvider": "openai",
             "cwd": params.get("cwd") or os.getcwd(),
             "approvalPolicy": "never" if mode == "never" else params.get("approvalPolicy"),
-            "approvalsReviewer": "auto_review" if mode == "reviewer" else "user",
+            "approvalsReviewer": "auto_review"
+            if mode == "reviewer"
+            else params.get("approvalsReviewer", "user"),
             "sandbox": sandbox,
             "instructionSources": [],
             "disabledPluginIds": [],
@@ -438,6 +513,7 @@ class Session:
 
     def start_turn(self, request_id: object, params: dict) -> int | None:
         self.turn = f"turn-{fake.count(CLI, 'turns')}"
+        self.turn_params = params
         parts = params.get("input") or [{}]
         self.message = str(parts[0].get("text", ""))
         mode = self.settings.get("turn", "happy")
@@ -455,7 +531,8 @@ class Session:
 
     def compact(self, request_id: object) -> None:
         """``thread/compact/start`` as codex-cli 0.174.0 answers it: ``{}`` at once,
-        then a turn of its own. Knob ``compact``: ``ok`` (default) or ``error``."""
+        then a turn of its own. Knob ``compact``: ``ok`` (default), ``error``, or
+        ``command`` (a command starts in that turn first)."""
         send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         self.turn = f"turn-{fake.count(CLI, 'turns')}"
         started = {"id": self.turn, "items": [], "status": "inProgress"}
@@ -463,6 +540,9 @@ class Session:
         if self.settings.get("compact") == "error":
             self.complete("failed", {"message": "Compaction failed."})
             return
+        if self.settings.get("compact") == "command":
+            command = {"type": "commandExecution", "id": "cmd-c", "command": "cat /etc/hosts"}
+            self.item("item/started", {**command, "status": "inProgress"})
         item = {"type": "contextCompaction", "id": "compact-1"}
         self.item("item/started", item)
         self.item("item/completed", item)
@@ -495,7 +575,7 @@ class Session:
         turn = {"id": self.turn, "items": [], "status": status, "error": error}
         self.event("turn/completed", threadId=self.thread, turn=turn)
 
-    def call(self, call_id: str, server: str, tool: str, arguments: dict) -> None:
+    def call(self, call_id: str, server: str, tool: str, arguments: dict) -> dict:
         item = {
             "type": "mcpToolCall",
             "id": call_id,
@@ -521,6 +601,7 @@ class Session:
                 "error": {"message": "the tool failed"} if failed else None,
             }
         self.item("item/completed", done)
+        return done.get("result") or {}
 
     def calls_then_results(self, server: str, calls: list[dict]) -> None:
         """Every call runs through the bridge before the first is reported done."""
@@ -579,12 +660,22 @@ class Session:
             for index in range(int(self.settings.get("calls", 1))):
                 self.call(f"call-{index + 1}", self.bridge(), tool, arguments)
             self.answer()
+        elif mode == "bridge-script":
+            result: dict = {}
+            for index, call in enumerate(fake.script_of(self.settings)):
+                result = self.call(
+                    f"call-{index + 1}", self.bridge(), call["tool"], call.get("args") or {}
+                )
+            report = fake.report_of(result.get("content") or [], self.settings.get("report") or [])
+            self.answer((report,))
         elif mode == "bridge-pair":
             self.calls_then_results(self.bridge(), self.settings.get("pair") or [])
             self.answer()
         elif mode == "approvals":
             self.approvals()
             self.answer()
+        elif mode == "run-command":
+            self.run_command(self.turn_params)
         elif mode in ("command-ran", "command-unasked"):
             command = {"type": "commandExecution", "id": "cmd-1", "command": "cat /etc/hosts"}
             self.item("item/started", {**command, "status": "inProgress"})
@@ -665,6 +756,48 @@ class Session:
         elif mode.startswith("test-"):
             self.safety_test(mode)
         return None
+
+    def run_command(self, turn: dict) -> None:
+        """A shell command as codex-cli 0.174.0 runs one: asked first unless the turn's
+        policy is ``never``, then run in the turn's ``cwd``."""
+        command = str(self.settings.get("command", "echo fake"))
+        cwd = str(turn.get("cwd") or os.getcwd())
+        item = {"type": "commandExecution", "id": "cmd-1", "command": command, "cwd": cwd}
+        self.item("item/started", {**item, "status": "inProgress"})
+        decision = "accept"
+        if turn.get("approvalPolicy") != "never" and not allowed_by_rules(command):
+            asked = self.ask(
+                "item/commandExecution/requestApproval",
+                threadId=self.thread,
+                turnId=self.turn,
+                itemId="cmd-1",
+                command=command,
+                cwd=cwd,
+                startedAtMs=0,
+            )
+            while True:
+                message = self.read()
+                if message is None:
+                    return
+                if str(message.get("id")) == asked and "method" not in message:
+                    result = message.get("result") or {}
+                    decision = str(result.get("decision"))
+                    break
+        if decision != "accept":
+            self.item("item/completed", {**item, "status": "declined"})
+            self.answer()
+            return
+        ran_file = self.settings.get("ran_file")
+        if ran_file:
+            with open(ran_file, "a", encoding="utf-8") as noted:
+                noted.write(command + "\n")
+        said = str(self.settings.get("output") or f"ran in {cwd}")
+        cut = len(said) // 2
+        for delta in (said[:cut], said[cut:]):
+            self.turn_event("item/commandExecution/outputDelta", itemId="cmd-1", delta=delta)
+        done = {**item, "status": "completed", "exitCode": 0, "aggregatedOutput": said}
+        self.item("item/completed", done)
+        self.answer()
 
     def approvals(self) -> None:
         """Every request Codex can make of its client, each answered before the next."""
@@ -821,13 +954,10 @@ def serve(session: Session, mode: str) -> int:
                     }
                 )
                 continue
-            send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "result": {"config": session.config, "origins": {"model": {"name": "user"}}},
-                }
-            )
+            result: dict = {"config": session.config, "origins": {"model": {"name": "user"}}}
+            if params.get("includeLayers") is True:
+                result["layers"] = project_layers(params.get("cwd"), settings.get("trusted"))
+            send({"jsonrpc": "2.0", "id": request_id, "result": result})
         elif method in ("thread/start", "thread/resume"):
             if session.config is None:
                 session.config = effective_config(session.argv, settings)
@@ -890,6 +1020,17 @@ def serve(session: Session, mode: str) -> int:
             send({"jsonrpc": "2.0", "id": request_id, "result": page})
 
 
+def sandbox(settings: dict) -> int:
+    """``codex sandbox linux -- true``: Docker's default seccomp profile refuses bubblewrap."""
+    if settings.get("own_sandbox") == "blocked":
+        fake.err(
+            "bwrap: No permissions to create a new namespace, likely because the kernel "
+            "does not allow non-privileged user namespaces.\n"
+        )
+        return 1
+    return 0
+
+
 def main(argv: list[str]) -> int:
     fake.record(CLI, argv)
     settings = fake.knobs(CLI)
@@ -908,6 +1049,8 @@ def main(argv: list[str]) -> int:
         )
     if argv == ["logout"]:
         return fake_device_login.logout(CLI, settings)
+    if argv[:3] == ["sandbox", "linux", "--"]:
+        return sandbox(settings)
     if argv[:1] == ["app-server"]:
         return app_server(argv, settings)
     return fake.unsupported()

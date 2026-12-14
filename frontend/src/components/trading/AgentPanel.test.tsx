@@ -12,9 +12,25 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, CheckBack, ConversationDetail, InboxItem, InboxView } from '@/api/agent'
+import type {
+  BotRef,
+  BotValues,
+  BuiltinBot,
+  ChatMessage,
+  CheckBack,
+  ConversationDetail,
+  InboxItem,
+  InboxView,
+} from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
+import type { FollowUpPayload } from '@/api/agentFollowUps'
+import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
+import { COMPACT_CONTEXT, NO_READING } from '@/components/agent/ContextRing'
+import { mascotFill } from '@/lib/agent/mascot/palette'
+import { chartMarkersFrom } from '@/lib/trading/backtestMarkers'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { BACKTEST_SPEC } from '@/test/backtestFixtures'
+import { builtinBot } from '@/test/botFixtures'
 import { claudeSnapshot, listing } from '@/test/engineFixtures'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { AgentPanel } from './AgentPanel'
@@ -79,6 +95,10 @@ let openHeld: Promise<void> | null = null
 /** A conversation id the server no longer has. */
 const GONE = 99
 
+/** The built-in bot the panel runs, and every change saved to a bot. */
+let builtin: BuiltinBot = builtinBot({ name: 'Ava' })
+const saved: Array<[BotRef, BotValues]> = []
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   getStatus: async () => ({
@@ -94,7 +114,13 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     data: { trading_enabled: tradingOn },
     defaults: { trading_enabled: false },
   }),
-  listBots: async () => ({ bots: [], builtin: { id: null, name: 'Ava' }, toolkits: [] }),
+  listBots: async () => ({ bots: [], builtin, toolkits: [] }),
+  updateBot: async (ref: BotRef, values: BotValues) => {
+    saved.push([ref, values])
+    builtin = { ...builtin, ...values }
+    return builtin
+  },
+  listRoutines: async () => [],
   listConversations: async (params: Record<string, unknown>) => {
     listed.push(params)
     return recentChats
@@ -112,6 +138,44 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listCheckBacks: async () => checkBacks,
   listReportChannels: async () => ['telegram'],
   listWatches: async () => [],
+  listQueued: async () => [],
+  compactConversation: async (conversationId: number, modelId: unknown) => {
+    contextCalls.push(['compact', conversationId, modelId])
+    return divider(conversationId, 'manual')
+  },
+  startFresh: async (conversationId: number) => {
+    contextCalls.push(['fresh', conversationId, null])
+    return divider(conversationId, 'fresh')
+  },
+  undoFreshStart: async (conversationId: number, messageId: number) => {
+    contextCalls.push(['undo', conversationId, messageId])
+  },
+}))
+
+/** Every compact and fresh start the panel asked for. */
+const contextCalls: Array<[string, number, unknown]> = []
+
+function divider(conversationId: number, by: string) {
+  return {
+    id: 90,
+    conversation_id: conversationId,
+    role: 'compaction',
+    content: by === 'fresh' ? '' : 'Levels drawn on RELIANCE.',
+    tools: [],
+    notices: [{ type: 'compaction', by }],
+    created_at: '2026-12-11T09:01:00Z',
+  }
+}
+
+/** Every message sent while a turn ran, as the composer posted it. */
+const followUps: { conversationId: number; payload: FollowUpPayload }[] = []
+
+vi.mock('@/api/agentFollowUps', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentFollowUps')>()),
+  sendFollowUp: async (conversationId: number, payload: FollowUpPayload) => {
+    followUps.push({ conversationId, payload })
+    return { data: null, queue: [], action: 'steer', held: null, started: false }
+  },
 }))
 
 function levelsChat(id: number) {
@@ -220,6 +284,10 @@ beforeEach(() => {
   openHeld = null
   answerHeld = null
   aborted.length = 0
+  builtin = builtinBot({ name: 'Ava' })
+  saved.length = 0
+  followUps.length = 0
+  contextCalls.length = 0
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -672,6 +740,55 @@ describe('AgentPanel recent chats', () => {
   })
 })
 
+describe('AgentPanel context ring', () => {
+  async function opened() {
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    expect(
+      await screen.findByText('Drawn four levels from the last year of candles.')
+    ).toBeVisible()
+  }
+
+  it('rings the context in the composer and opens on /context', async () => {
+    await opened()
+
+    expect(screen.getByTestId('context-ring')).toHaveAccessibleName('Context')
+    await userEvent.type(box(), '/context{Enter}')
+
+    expect(await screen.findByText(NO_READING)).toBeInTheDocument()
+    expect(box()).toHaveValue('')
+  })
+
+  it("starts the panel's chat fresh on Ctrl+Shift+K in its box, and undoes it from the divider", async () => {
+    await opened()
+
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    await userEvent.keyboard('{Control>}{Shift>}K{/Shift}{/Control}')
+    expect(contextCalls).toEqual([])
+    await userEvent.click(screen.getByLabelText('Message the agent'))
+    await userEvent.keyboard('{Control>}{Shift>}K{/Shift}{/Control}')
+
+    const divider = await screen.findByTestId('fresh-start-divider')
+    expect(contextCalls).toEqual([['fresh', 7, null]])
+    await userEvent.click(within(divider).getByRole('button', { name: UNDO_FRESH_START }))
+    await waitFor(() => expect(screen.queryByTestId('fresh-start-divider')).toBeNull())
+    expect(contextCalls).toEqual([
+      ['fresh', 7, null],
+      ['undo', 7, expect.any(Number)],
+    ])
+  })
+
+  it("compacts the panel's chat on the model it runs on", async () => {
+    await opened()
+
+    await userEvent.click(screen.getByTestId('context-ring'))
+    await userEvent.click(await screen.findByRole('button', { name: COMPACT_CONTEXT }))
+
+    expect(await screen.findByTestId('compaction-divider')).toBeInTheDocument()
+    expect(contextCalls).toEqual([['compact', 7, 2]])
+  })
+})
+
 describe('AgentPanel model choice', () => {
   const both = () => [
     model(1, 'gpt-4.1', { is_default: true }),
@@ -720,6 +837,77 @@ describe('AgentPanel model choice', () => {
 
     await waitFor(() => expect(streams).toHaveLength(1))
     expect(streams[0].body.model_id).toBe(2)
+  })
+})
+
+describe('AgentPanel draws and edits the built-in bot', () => {
+  it('draws the green hexagon and the name on a new install', async () => {
+    builtin = builtinBot()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const header = await screen.findByRole('button', { name: 'OpenAlgo' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    expect(screen.getByText('Ask OpenAlgo about this chart')).toBeInTheDocument()
+  })
+
+  it('draws the look and name the trader gave it', async () => {
+    builtin = builtinBot({ name: 'Desk', color: 'purple', shape: 'star' })
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const header = await screen.findByRole('button', { name: 'Desk' })
+    expect(header.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'star')
+    expect(screen.getByText('Ask Desk about this chart')).toBeInTheDocument()
+  })
+
+  it('opens its panel over the column, and a change there is saved to it', async () => {
+    const user = userEvent.setup()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await user.click(await screen.findByRole('button', { name: 'Ava' }))
+    const panel = await screen.findByRole('complementary', { name: 'Ava' })
+    await user.click(within(panel).getByRole('switch', { name: 'Trade on paper' }))
+    await user.click(within(panel).getByRole('button', { name: 'Settings' }))
+
+    await waitFor(() => expect(saved).toEqual([['builtin', { paper: true }]]))
+    expect(within(panel).queryByRole('button', { name: /^Delete/ })).toBeNull()
+  })
+
+  it("runs on the built-in bot's own model until another is picked here", async () => {
+    models = [model(1, 'gpt-4.1', { is_default: true }), model(2, 'gpt-5.1')]
+    builtin = builtinBot({ name: 'Ava', model_id: 2 })
+    const user = userEvent.setup()
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    const picker = await screen.findByRole('button', { name: /gpt-5\.1/ })
+    await user.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body.model_id).toBe(2)
+
+    await user.click(picker)
+    expect(screen.getByRole('menuitemradio', { name: /Use Ava's model/ })).toBeChecked()
+    await user.click(screen.getByRole('menuitemradio', { name: /gpt-4\.1/ }))
+    await user.type(box(), 'and now{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(2))
+    expect(streams[1].body.model_id).toBe(1)
+  })
+
+  it("runs on the built-in bot's engine, as a chat on the Agent page does", async () => {
+    models = [
+      model(1, 'gpt-4.1', { is_default: true }),
+      model(5, 'claude_code/default', {
+        provider_kind: 'engine',
+        display_name: 'Claude Code: its default model',
+      }),
+    ]
+    engines = [claudeSnapshot({ enabled: true })]
+    builtin = builtinBot({ name: 'Ava', model_id: 5 })
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+
+    await screen.findByRole('button', { name: /Claude Code/ })
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body.model_id).toBe(5)
+    expect(streams[0].body.surface).toBe('chart')
   })
 })
 
@@ -914,5 +1102,96 @@ describe("AgentPanel and the Inbox's items", () => {
 
     expect(await screen.findByText(/opened on the Agent page/)).toBeInTheDocument()
     expect(screen.queryByText('Buy one SBIN')).not.toBeInTheDocument()
+  })
+})
+
+describe('AgentPanel while the bot works', () => {
+  it('sends a message typed mid-answer into the running turn, on the chart surface', async () => {
+    builtin = builtinBot({ name: 'Ava', color: 'purple' })
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    let answered = () => {}
+    answerHeld = new Promise<void>((resolve) => {
+      answered = resolve
+    })
+    let shown = context()
+    wrap(<AgentPanel getChartContext={() => shown} onChartCommand={vi.fn()} />)
+    expect(
+      await screen.findByText('Drawn four levels from the last year of candles.')
+    ).toBeVisible()
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+
+    const stop = await screen.findByRole('button', { name: 'Stop the running turn' })
+    expect(stop).toHaveStyle({ backgroundColor: mascotFill('purple') })
+    shown = context({ symbol: 'INFY' })
+    await userEvent.type(box(), 'and mark the gap{Enter}')
+
+    await waitFor(() => expect(followUps).toHaveLength(1))
+    expect(followUps[0].conversationId).toBe(7)
+    expect(followUps[0].payload).toMatchObject({
+      message: 'and mark the gap',
+      follow_up: 'steer',
+      surface: 'chart',
+      chart_context: { symbol: 'INFY', exchange: 'NSE' },
+    })
+    expect(streams).toHaveLength(1)
+    await act(async () => {
+      answered()
+      await answerHeld
+    })
+  })
+})
+
+describe('AgentPanel backtest card', () => {
+  const card = { type: 'viz', kind: 'backtest', spec: BACKTEST_SPEC, title: 'Backtest', source: '' }
+
+  it('draws the card and puts its trades on the chart that shows its symbol', async () => {
+    replies = [card]
+    const onMarkBacktest = vi.fn(() => true)
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={onMarkBacktest}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Show trades on chart' }))
+
+    expect(screen.getByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(onMarkBacktest).toHaveBeenCalledWith(chartMarkersFrom(BACKTEST_SPEC.markers))
+  })
+
+  it('offers no chart button when the chart shows another symbol', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'RELIANCE' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
+  })
+
+  it('offers no chart button when the chart shows the symbol at another interval', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN', interval: '5m' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
   })
 })

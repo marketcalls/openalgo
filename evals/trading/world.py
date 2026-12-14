@@ -20,6 +20,8 @@ from evals.trading.score import Turn
 
 USER = "benchmark"
 API = "/agent/api"
+#: The kind of a ``show_data`` view's frame (``services.agent.data_shapes.VIEW_KIND``).
+VIEW_KIND = "data_view"
 
 
 def prepare(root: Path, *, network: bool = False) -> None:
@@ -80,6 +82,24 @@ class World:
         if response.status_code >= 400:
             raise RuntimeError(f"{method.upper()} {path}: {response.status_code} {payload}")
         return payload
+
+    def serve_connectors(self) -> None:
+        """Switch connectors on, with NSE and a custom research server answering in process."""
+        from evals.trading import connectors
+        from services.agent import settings as agent_settings
+        from services.agent.mcp import client as mcp_client
+        from services.agent.mcp import registry
+
+        mcp_client._shared_post = connectors.post
+        mcp_client._checked_post = connectors.post
+        mcp_client.reset_clients()
+        agent_settings.update({agent_settings.KEY_MCP_ENABLED: True})
+        agent_settings.invalidate_cache()
+        key = connectors.RESEARCH["key"]
+        self._call("post", "/mcp/servers", connectors.RESEARCH)
+        self._call("post", "/mcp/test", {"server": key})
+        self._call("patch", f"/mcp/servers/{key}", {"enabled": True})
+        registry.invalidate()
 
     def add_api_model(
         self, kind: str, model: str, key: str | None, base_url: str | None = None
@@ -221,6 +241,8 @@ class World:
             turn.cached_tokens = int(frame.get("cached_tokens") or 0)
             turn.cost_usd = frame.get("cost_usd")
             turn.ttft_ms = frame.get("ttft_ms")
+        elif kind == "viz" and frame.get("kind") == VIEW_KIND:
+            turn.views.append({**(frame.get("spec") or {}), "title": frame.get("title", "")})
         elif kind == "quick_model":
             turn.quick_model = str(frame.get("model"))
         elif kind == "error":

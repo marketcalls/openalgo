@@ -24,14 +24,19 @@ from typing import Any
 import pytest
 from agent_engines_harness import (
     PICTURE,
+    asking_session,
     bound_marker_walk,
     calls,
+    decline_when_asked,
     drawing_toolkit,
     isolate,
+    refusing_toolkit,
     scratch_agent_db,
     set_knobs,
+    statuses_of,
     wait_until,
 )
+from test_agent_engines_approvals import placed, switches  # noqa: F401
 
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, codex_stream, confinement, discovery, procs
@@ -91,6 +96,9 @@ class StubBridge:
 
     def take_frames(self, tool: str, arguments: object) -> list[Any]:
         return []
+
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        return False
 
     def attach(self, run_id: str, engine_kind: str) -> None:
         pass
@@ -508,6 +516,20 @@ class TestTurns:
         assert "thread/inject_items" not in methods
         assert len(hooks.sessions) == 1, "the thread id is the same after a compaction"
 
+    def test_a_command_in_a_compactions_turn_kills_the_tree(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+        set_knobs(engines.home, "codex", compact="command")
+
+        frames, run = play(request(session_id=first.session_id, compact=True), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool" and breach.engine_kind == "codex"
+        assert error_of(frames) == BREACH
+        assert "compaction" not in kinds(frames)
+        assert process_gone(run.pid)
+
     def test_a_compaction_that_fails_says_so(self, engines):
         hooks = Recorder()
         play(request(), hooks.hooks())
@@ -743,6 +765,28 @@ class TestConfigCheck:
         assert error_of(frames) == "Codex's reply failed in OpenAlgo. Try again."
         assert len(starts(engines.home)) == engine_run.MAX_LAUNCHES
         assert process_gone(run.pid)
+
+
+class TestLiveStatus:
+    """What Codex's own frames put on the live line under the answer."""
+
+    def test_its_reasoning_summary_is_the_phrase(self, engines):
+        set_knobs(engines.home, "codex", turn="reasoning")
+
+        frames, _ = play(request())
+
+        assert ("Thinking it through", "thinking") in statuses_of(frames)
+
+    def test_a_bridge_call_is_said_from_its_arguments(self, engines, mounted):
+        set_knobs(
+            engines.home, "codex", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+        )
+
+        frames, _ = play(request(bridge=mounted))
+
+        said = statuses_of(frames)
+        assert said[0] == ("Checking the INFY price", "prices")
+        assert all("get_quote" not in phrase for phrase, _step in said)
 
 
 class TestBridge:
@@ -1068,3 +1112,64 @@ def test_every_feature_codex_lists_as_a_tool_is_forced_off():
     assert {"shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks"} <= set(
         FEATURES_OFF
     )
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """The ``viz`` toolkit swapped for one whose ``refuse_stub`` returns the real
+    broker rejection of an order; request it before ``mounted``."""
+    pytest.importorskip("agno")
+    from test_agent_failed_actions import broker_rejection
+
+    from services.agent.tools import TOOLKITS
+
+    said = broker_rejection(monkeypatch)
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", refusing_toolkit(said))
+    return said
+
+
+def test_a_refused_call_keeps_the_servers_mark_through_the_cli_and_the_bridge(
+    engines, refusing, mounted
+):
+    from test_agent_failed_actions import BROKER_SAID
+
+    set_knobs(
+        engines.home, "codex", turn="bridge-call", tool="refuse_stub", args={"symbol": "SBIN"}
+    )
+
+    frames, _ = play(request(bridge=mounted))
+
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "refuse_stub" and end["ok"] is True
+    assert end["failed"] is True and BROKER_SAID.rstrip(".") in end["reason"]
+
+
+@pytest.fixture
+def asking(engines, switches, placed):  # noqa: F811
+    """A bridge session whose orders wait for the trader, the order toolkit stubbed."""
+    from services.agent.engines import approvals, bridge_host
+
+    approvals.reset_state()
+    bridge_host.stop()
+    session = asking_session()
+    yield session
+    session.close()
+    bridge_host.stop()
+    approvals.reset_state()
+
+
+def test_a_declined_order_is_the_traders_choice_not_a_failure(engines, asking, placed):  # noqa: F811
+    from test_agent_engines_approvals import ORDER
+
+    set_knobs(engines.home, "codex", turn="bridge-call", tool="place_order", args=ORDER)
+    trader = decline_when_asked()
+
+    frames, _ = play(request(bridge=asking))
+    trader.join(30)
+
+    resolved = [frame for frame in frames if frame["type"] == "engine_request_resolved"]
+    assert [(frame["decision"], frame["source"]) for frame in resolved] == [("deny", "user")]
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "place_order" and end["ok"] is False and placed == []
+    assert end["declined"] is True and end["failed"] is False and end["reason"] is None

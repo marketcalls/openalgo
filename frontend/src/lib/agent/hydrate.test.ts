@@ -185,7 +185,18 @@ describe('hydrateMessages', () => {
     const [message] = hydrateMessages([
       storedMessage({
         content: 'Here is the position book.',
-        tools: [{ id: 'call-1', name: 'get_positions', args: { exchange: 'NSE' }, ok: true }],
+        tools: [
+          { id: 'call-1', name: 'get_positions', args: { exchange: 'NSE' }, ok: true },
+          {
+            id: 'call-2',
+            name: 'save_flow',
+            args: {},
+            ok: true,
+            writes: true,
+            failed: true,
+            reason: 'The flow could not be written.',
+          },
+        ],
         notices: [
           { type: 'notice', level: 'warning', message: 'Trading is disabled.' },
           { type: 'error', message: 'The provider timed out.', kind: 'provider' },
@@ -196,8 +207,13 @@ describe('hydrateMessages', () => {
 
     expect(message.role).toBe('assistant')
     expect(message.content).toBe('Here is the position book.')
-    expect(message.tools).toHaveLength(1)
+    expect(message.tools).toHaveLength(2)
     expect(message.tools[0].ok).toBe(true)
+    expect(message.tools.map((tool) => tool.writes)).toEqual([undefined, true])
+    expect(message.tools.map((tool) => [tool.failed, tool.reason])).toEqual([
+      [undefined, undefined],
+      [true, 'The flow could not be written.'],
+    ])
     expect(message.viz).toEqual([
       {
         kind: OPENUI_VIZ,
@@ -221,14 +237,16 @@ describe('hydrateMessages', () => {
           { id: 'a', name: 'read_ui_guide', ok: false, misnamed: true, result: 'Nothing ran.' },
           { id: 'b', name: 'get_depth', ok: false, loaded: true, result: '{}' },
           { id: 'c', name: 'get_quote', ok: false, result: 'Refused.' },
+          { id: 'd', name: 'place_order', ok: false, declined: true, result: 'Declined.' },
         ],
       }),
     ])
 
-    expect(message.tools.map((tool) => [tool.misnamed, tool.loaded])).toEqual([
-      [true, undefined],
-      [undefined, true],
-      [undefined, undefined],
+    expect(message.tools.map((tool) => [tool.misnamed, tool.loaded, tool.declined])).toEqual([
+      [true, undefined, undefined],
+      [undefined, true, undefined],
+      [undefined, undefined, undefined],
+      [undefined, undefined, true],
     ])
   })
 

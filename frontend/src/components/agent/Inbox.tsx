@@ -14,6 +14,14 @@ import { sectionPath } from '@/components/agent/config/sections'
 import { QuestionCard } from '@/components/agent/QuestionCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   Sheet,
   SheetContent,
@@ -34,6 +42,7 @@ import {
 import { istTime } from '@/lib/agent/istTime'
 import { readQuestionSet } from '@/lib/agent/questions'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { skillsSettingsPath } from '@/lib/agent/skills'
 import { conversationPlace } from '@/lib/agent/storedThread'
 import { cn } from '@/lib/utils'
 
@@ -43,9 +52,12 @@ const KIND_LABELS: Record<InboxItem['kind'], string> = {
   sign_in: 'Sign in',
   failed: 'Could not run',
   engine: 'Engine off',
+  offer: 'Skills',
+  channel: 'Alerts stopped',
 }
 
 const ENGINES_PAGE = sectionPath('engines')
+const WHATSAPP_PAGE = '/whatsapp'
 
 /** Longest note the trader may add to a decision. */
 const NOTE_CHARS = 500
@@ -57,6 +69,7 @@ const ARM_DELAY_MS = 500
 function pageLink(item: InboxItem): { to: string; text: string } | null {
   const { link } = item
   if (link === ENGINES_PAGE) return { to: link, text: 'Open the engine settings' }
+  if (link === WHATSAPP_PAGE) return { to: link, text: 'Open the WhatsApp page' }
   if (isConnectorPage(link)) return { to: link, text: "Open the connector's page" }
   if (item.kind === 'failed' && item.origin === 'routine' && item.routine_id !== null) {
     return {
@@ -90,6 +103,7 @@ function callsOf(item: InboxItem): { calls: ReactNode; lacks: boolean } {
               args={card.args ?? {}}
               missing={missing}
               connector={card.kind === 'connector'}
+              command={card.kind === 'command'}
             />
           </ul>
           <MissingDetails missing={missing} />
@@ -251,6 +265,7 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
         <InboxReading
           key={opened.id}
           item={opened}
+          bots={bots}
           sender={senderOf(opened, bots)}
           busy={busy}
           sending={inbox.sending === opened.id}
@@ -299,7 +314,7 @@ function KindLabel({ kind }: { kind: InboxItem['kind'] }) {
     <span
       className={cn(
         'shrink-0 rounded px-1 text-[10px] font-medium',
-        kind === 'failed' || kind === 'engine'
+        kind === 'failed' || kind === 'engine' || kind === 'channel'
           ? 'bg-destructive/10 text-destructive'
           : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
       )}
@@ -361,6 +376,7 @@ function useArmed(): boolean {
 
 interface InboxReadingProps {
   item: InboxItem
+  bots: BotListing
   sender: string
   busy?: boolean
   sending: boolean
@@ -373,6 +389,7 @@ interface InboxReadingProps {
 
 function InboxReading({
   item,
+  bots,
   sender,
   busy,
   sending,
@@ -413,6 +430,15 @@ function InboxReading({
           <ApprovalAnswer item={item} sending={sending} locked={locked} onAnswer={onAnswer} />
         ) : item.kind === 'question' ? (
           <QuestionAnswer item={item} sending={sending} locked={locked} onAnswer={onAnswer} />
+        ) : item.kind === 'offer' ? (
+          <SkillsOffer
+            item={item}
+            bots={bots}
+            sending={sending}
+            locked={locked}
+            onAnswer={onAnswer}
+            onLeave={onLeave}
+          />
         ) : (
           <>
             <p className="text-sm whitespace-pre-wrap">{item.text}</p>
@@ -515,6 +541,86 @@ function ApprovalAnswer({ item, sending, locked, onAnswer }: AnswerProps) {
         >
           Reject
         </Button>
+      </div>
+    </div>
+  )
+}
+
+const BUILTIN_CHOICE = 'builtin'
+
+function SkillsOffer({
+  item,
+  bots,
+  locked,
+  onAnswer,
+  onLeave,
+}: AnswerProps & { bots: BotListing; onLeave?: () => void }) {
+  const [choice, setChoice] = useState(BUILTIN_CHOICE)
+  const choices = [
+    { value: BUILTIN_CHOICE, name: bots.builtin.name },
+    ...bots.bots
+      .filter((bot) => !bot.archived)
+      .map((bot) => ({ value: String(bot.id), name: bot.name })),
+  ]
+  const botId = choice === BUILTIN_CHOICE ? null : Number(choice)
+  const chosen = choices.find((entry) => entry.value === choice)?.name ?? bots.builtin.name
+  const skills = item.card.skills ?? []
+  const titles = skills.map((skill) => skill.title).join(' and ')
+  return (
+    <div className="space-y-3">
+      {skills.length > 0 ? (
+        <>
+          <p className="text-sm">Turn on {titles} for a bot?</p>
+          <p className="text-xs text-muted-foreground">
+            {titles} stay off for every other bot, and each skill on adds to every message that bot
+            gets.
+          </p>
+        </>
+      ) : (
+        <p className="text-sm whitespace-pre-wrap">{item.text}</p>
+      )}
+      <div className="space-y-1">
+        <Label htmlFor={`offer-bot-${item.id}`} className="text-xs">
+          Bot
+        </Label>
+        <Select value={choice} onValueChange={setChoice} disabled={locked}>
+          <SelectTrigger id={`offer-bot-${item.id}`} size="sm" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {choices.map((entry) => (
+              <SelectItem key={entry.value} value={entry.value}>
+                {entry.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          disabled={locked}
+          onClick={() => void onAnswer({ turn_on: true, bot_id: botId })}
+        >
+          Turn on
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={locked}
+          onClick={() => void onAnswer({ turn_on: false })}
+        >
+          Not now
+        </Button>
+        <Link
+          to={skillsSettingsPath(botId)}
+          onClick={onLeave}
+          className="text-xs font-medium underline underline-offset-4"
+        >
+          Open {chosen}'s Skills settings
+        </Link>
       </div>
     </div>
   )

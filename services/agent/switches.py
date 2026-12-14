@@ -35,6 +35,17 @@ class Switch(StrEnum):
     BOT_ACCOUNT = "bot_account"
     CONNECTORS = "connectors"
     BOT_CONNECTORS = "bot_connectors"
+    BOT_COMMANDS = "bot_commands"
+    BOT_COMMAND_LEVEL = "bot_command_level"
+    CHAT_COMMAND_LEVEL = "chat_level"
+
+
+#: The switches that keep a bot's commands off: its commands switch, or, in a
+#: container, a level below Full access, the chat's own or else the bot's. Only
+#: one at a time, since a level applies only once the switch is on.
+COMMAND_SWITCHES = frozenset(
+    {Switch.BOT_COMMANDS, Switch.BOT_COMMAND_LEVEL, Switch.CHAT_COMMAND_LEVEL}
+)
 
 
 #: The switches that keep orders off, each enough on its own.
@@ -51,7 +62,9 @@ class Place:
         ability: What it turns on, as the start of a sentence.
         name: The switch as its page labels it.
         where: The page, as the trader finds it.
-        path: The page's address on this server; a bot's own page carries its id.
+        path: The page's address on this server; a bot's own page carries its id,
+            a chat's own control its chat's page on the Agent page, empty when
+            that chat is not known.
         said: How a run's prompt names it, when the page's label is a long
             sentence; empty to quote ``name``.
     """
@@ -68,8 +81,19 @@ class Place:
         return self.said or f'"{self.name}"'
 
 
-def place(switch: Switch, bot_id: int | None = None) -> Place:
-    """Where ``switch`` is; a bot's switch on the page of bot ``bot_id``."""
+#: A chat's page on the Agent page: the only place its own command menu is.
+CHAT_PAGE = "/agent/c/"
+
+
+def chat_page(conversation_id: object) -> str:
+    """The Agent page address of chat ``conversation_id``; empty when it is not one."""
+    chat = str(conversation_id or "")
+    return CHAT_PAGE + chat if chat.isdigit() else ""
+
+
+def place(switch: Switch, bot_id: int | None = None, conversation_id: object = None) -> Place:
+    """Where ``switch`` is; a bot's switch on the page of bot ``bot_id``, a chat's own
+    on the page of chat ``conversation_id``."""
     bot_page = f"/agent?bot={bot_id}&settings=" if bot_id is not None else "/agent?settings="
     bot_tools = "this bot's settings, Tools"
     return {
@@ -116,6 +140,24 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
             bot_tools,
             bot_page + "tools",
             said="the connector tools",
+        ),
+        Switch.BOT_COMMANDS: Place(
+            "Running commands on this computer for this bot",
+            "Run commands",
+            "this bot's settings",
+            bot_page + "commands",
+        ),
+        Switch.BOT_COMMAND_LEVEL: Place(
+            "Running commands in a container below Full access",
+            "Full access",
+            "this bot's settings",
+            bot_page + "commands",
+        ),
+        Switch.CHAT_COMMAND_LEVEL: Place(
+            "Running commands in a container below Full access",
+            "Full access",
+            "this chat",
+            chat_page(conversation_id),
         ),
     }[switch]
 
@@ -204,9 +246,9 @@ def prompt_lines(switches: Iterable[Switch], bot_id: int | None, *, card: bool) 
     ]
 
 
-def card_spec(switch: Switch, bot_id: int | None) -> dict[str, str]:
+def card_spec(switch: Switch, bot_id: int | None, conversation_id: object = None) -> dict[str, str]:
     """The settings card's spec: the switch, its words and the page its button opens."""
-    where = place(switch, bot_id)
+    where = place(switch, bot_id, conversation_id)
     return {
         "switch": switch.value,
         "ability": where.ability,
@@ -230,7 +272,5 @@ def chat_app_line(spec: Any) -> str | None:
     from utils.config import build_external_url
 
     where = place(switch, None)
-    return (
-        f'{where.ability} is off. Turn on "{where.name}" in {where.where}: '
-        f"{build_external_url(path)}"
-    )
+    page = f"{where.where} on the Agent page" if path.startswith(CHAT_PAGE) else where.where
+    return f'{where.ability} is off. Turn on "{where.name}" in {page}: {build_external_url(path)}'

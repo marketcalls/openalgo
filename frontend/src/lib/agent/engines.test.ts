@@ -21,8 +21,7 @@ function readyClaude(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
 
 const OUTDATED =
   'Claude Code 2.0.1 is older than 2.1.0, the version OpenAlgo needs. Update Claude Code on the machine running OpenAlgo.'
-const DOCKER =
-  "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them."
+const UNAVAILABLE = 'Claude Code is not available on this server.'
 const NOT_INSTALLED =
   'Claude Code is not installed on the machine running OpenAlgo. Install it, choose Check again in Agent settings, then try once more.'
 
@@ -40,7 +39,11 @@ describe('turnRefusal', () => {
       { checked_at: null },
       'OpenAlgo has not checked Claude Code yet. Choose Check again in Agent settings, then try once more.',
     ],
-    ['not available on this server', { available: false, unavailable_reason: DOCKER }, DOCKER],
+    [
+      'not available on this server',
+      { available: false, unavailable_reason: UNAVAILABLE },
+      UNAVAILABLE,
+    ],
     ['not installed', { installed: false, path: null, version: null }, NOT_INSTALLED],
     ['found, but it could not be asked', { version: null }, NOT_INSTALLED],
     ['outdated', { needs_update: true, version: '2.0.1', reason: OUTDATED }, OUTDATED],

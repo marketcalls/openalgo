@@ -19,11 +19,18 @@
  * Orders pause for approval here exactly as on `/agent`: the panel asks for
  * trading only while the operator's switch is on, and the server ANDs that
  * with the same switch again.
+ *
+ * The header draws the bot's own look and name and opens the same bot panel
+ * `/agent` does, over this column, so its look, model, tools, connectors,
+ * skills, automations, journal and memory are changed here too. Its model is
+ * chosen as a chat's on `/agent` is: the chat's own, else the bot's, else the
+ * default.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, ExternalLink, History, Inbox as InboxIcon, SquarePen } from 'lucide-react'
 import {
+  Fragment,
   type RefObject,
   useCallback,
   useEffect,
@@ -37,6 +44,7 @@ import { Link, useNavigate } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type BuiltinBot,
   type Conversation,
   type ConversationDetail,
   getConversation,
@@ -49,10 +57,15 @@ import {
 } from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { BotAvatar } from '@/components/agent/BotAvatar'
+import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -64,17 +77,25 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { builtinOf } from '@/lib/agent/builtinBot'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
+import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { prefillComposer } from '@/lib/agent/composer'
 import { conversationPin, useEngineSetupReason } from '@/lib/agent/engines'
+import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import type { MemoryBot } from '@/lib/agent/memory'
+import type { PanelView } from '@/lib/agent/panelPages'
+import { useStampedIds } from '@/lib/agent/timeStamps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
@@ -120,6 +141,8 @@ const RECENT_CHATS: ListConversationsParams = {
 }
 
 const OPEN_FAILED = 'Could not open that conversation. It may have been deleted.'
+/** The bot panel lists every chat of the bot, as it does on `/agent`. */
+const BOT_CHAT_SURFACES = ['chat', 'voice'] as const
 const NOT_A_PANEL_CHAT = 'That chat was opened on the Agent page. Continue it there.'
 
 /** The chat open in the panel, so closing and reopening the panel comes back to it. */
@@ -221,11 +244,11 @@ function RecentChats({
   )
 }
 
-function EmptyThread({ botName, tradingEnabled }: { botName: string; tradingEnabled: boolean }) {
+function EmptyThread({ bot, tradingEnabled }: { bot: BuiltinBot; tradingEnabled: boolean }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center">
-      <BotAvatar color={BUILTIN_COLOR} size={40} />
-      <p className="text-sm font-medium">Ask {botName} about this chart</p>
+      <BotAvatar color={bot.color} faceColor={bot.face_color} shape={bot.shape} size={40} />
+      <p className="text-sm font-medium">Ask {bot.name} about this chart</p>
       <p className="text-xs leading-relaxed text-muted-foreground">
         It reads the symbol, interval and bars you are looking at, and it can mark up the chart.{' '}
         {tradingEnabled
@@ -237,7 +260,9 @@ function EmptyThread({ botName, tradingEnabled }: { botName: string; tradingEnab
 }
 
 function PanelHeader({
-  botName,
+  bot,
+  panelOpen,
+  onTogglePanel,
   running,
   blocked,
   waiting,
@@ -246,7 +271,9 @@ function PanelHeader({
   onOpen,
   onStartChat,
 }: {
-  botName: string
+  bot: BuiltinBot
+  panelOpen: boolean
+  onTogglePanel: () => void
   running: boolean
   blocked: boolean
   waiting: number
@@ -258,13 +285,23 @@ function PanelHeader({
   const navigate = useNavigate()
   return (
     <div className={PANEL_HEADER}>
-      <BotAvatar
-        color={BUILTIN_COLOR}
-        size={20}
-        state={running ? 'working' : 'idle'}
-        className="shrink-0"
-      />
-      <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{botName}</span>
+      <button
+        type="button"
+        onClick={onTogglePanel}
+        aria-expanded={panelOpen}
+        title={`About ${bot.name}`}
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left hover:bg-muted/60"
+      >
+        <BotAvatar
+          color={bot.color}
+          faceColor={bot.face_color}
+          shape={bot.shape}
+          size={20}
+          state={running ? 'working' : 'idle'}
+          className="shrink-0"
+        />
+        <span className="min-w-0 truncate text-[13px] font-medium">{bot.name}</span>
+      </button>
       <Button
         asChild
         variant="ghost"
@@ -309,20 +346,27 @@ function PanelThread({
   messages,
   running,
   showUsage,
-  botName,
+  showToolCalls,
+  colorBubble,
+  bot,
   tradingEnabled,
   onConfirm,
   onAnswer,
+  onUndoFreshStart,
 }: {
   threadRef: RefObject<HTMLDivElement | null>
   messages: AgentMessage[]
   running: boolean
   showUsage: boolean
-  botName: string
+  showToolCalls: boolean
+  colorBubble: boolean
+  bot: BuiltinBot
   tradingEnabled: boolean
   onConfirm: (decisions: Record<string, boolean>) => void
   onAnswer: (text: string) => void
+  onUndoFreshStart: (dividerId: string) => void
 }) {
+  const undoable = undoableFreshStart(messages, running)
   const lastAssistantIndex = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       if (messages[index].role === 'assistant') return index
@@ -330,24 +374,32 @@ function PanelThread({
     return -1
   }, [messages])
   const answerable = !running && lastAssistantIndex === messages.length - 1
+  const stamped = useStampedIds(messages)
 
   return (
     // The one scrolling region. Positioned, because the pin reads offsetTop against it.
     <div ref={threadRef} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
       {messages.length === 0 ? (
-        <EmptyThread botName={botName} tradingEnabled={tradingEnabled} />
+        <EmptyThread bot={bot} tradingEnabled={tradingEnabled} />
       ) : (
         <div className="space-y-5 px-3 py-3">
           {messages.map((message, index) => (
-            <Message
-              key={message.id}
-              message={message}
-              mascotColor={BUILTIN_COLOR}
-              busy={running}
-              showUsage={showUsage}
-              onConfirm={onConfirm}
-              onAnswer={answerable && index === lastAssistantIndex ? onAnswer : undefined}
-            />
+            <Fragment key={message.id}>
+              {message.at !== null && stamped.has(message.id) && <TimeStampLine at={message.at} />}
+              <Message
+                message={message}
+                mascotColor={bot.color}
+                mascotFace={bot.face_color}
+                mascotShape={bot.shape}
+                busy={running}
+                showUsage={showUsage}
+                showToolCalls={showToolCalls}
+                colorBubble={colorBubble}
+                onConfirm={onConfirm}
+                onAnswer={answerable && index === lastAssistantIndex ? onAnswer : undefined}
+                onUndoFreshStart={message.id === undoable ? onUndoFreshStart : undefined}
+              />
+            </Fragment>
           ))}
           {/* Lets the newest question reach the top even when the answer
               under it is a line long. */}
@@ -392,6 +444,11 @@ export interface AgentPanelProps {
    * this surface has a chart to photograph.
    */
   onCaptureChart?: () => Promise<File | null>
+  /**
+   * Put a backtest card's trades on the chart, as the chart's own backtest
+   * does. Answers false when no chart took them.
+   */
+  onMarkBacktest?: (markers: readonly unknown[]) => boolean
   /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
   openConversation?: number | null
   onOpened?: () => void
@@ -401,6 +458,7 @@ export function AgentPanel({
   getChartContext,
   onChartCommand,
   onCaptureChart,
+  onMarkBacktest,
   openConversation = null,
   onOpened,
 }: AgentPanelProps) {
@@ -408,6 +466,21 @@ export function AgentPanel({
   const queryClient = useQueryClient()
   const { configured, loading } = useAgentConfigured()
   const engineReason = useEngineSetupReason(!loading && !configured)
+  const onChart = useMemo<BacktestOnChart | null>(
+    () =>
+      onMarkBacktest
+        ? {
+            chart: () => {
+              const context = getChartContext()
+              return context
+                ? { symbol: context.symbol, exchange: context.exchange, interval: context.interval }
+                : null
+            },
+            mark: onMarkBacktest,
+          }
+        : null,
+    [getChartContext, onMarkBacktest]
+  )
   const threadRef = useRef<HTMLDivElement>(null)
   const waiting = useInbox().view.count
 
@@ -416,15 +489,20 @@ export function AgentPanel({
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const botName = botListing.data?.builtin.name ?? 'OpenAlgo'
+  const builtin = builtinOf(botListing.data)
+  const botName = builtin.name
+  const [panelView, setPanelView] = useState<PanelView | null>(null)
+  const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
 
   /** The chat's own model, or the one picked for a new chat; null follows the bot. */
   const [chatModel, setChatModel] = useState<number | null>(null)
   /** True until a new chat's first turn; an opened chat never follows the last pick. */
   const [followsLastPick, setFollowsLastPick] = useState(true)
-  const [lastPick, rememberPick] = useLastPick(botListing.data === undefined ? undefined : null)
+  const [lastPick, rememberPick] = useLastPick(
+    botListing.data === undefined ? undefined : builtin.model_id
+  )
   const pick = followsLastPick ? lastPick : null
-  const modelId = chatModel ?? pick
+  const modelId = chatModel ?? builtin.model_id ?? pick
   const [effort, setEffort] = useState<ReasoningEffort>('off')
   const [modelError, setModelError] = useState<string | null>(null)
   const [openError, setOpenError] = useState<string | null>(null)
@@ -436,6 +514,8 @@ export function AgentPanel({
   })
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
 
   const { kind: threadEngine, setKind: setThreadEngine, noteTurnStarted } = useThreadEngine(modelId)
 
@@ -450,6 +530,8 @@ export function AgentPanel({
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chart',
     modelId,
@@ -464,6 +546,16 @@ export function AgentPanel({
     },
   })
 
+  const modelWindow = useModelWindow(modelId)
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId,
+    modelWindow,
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
   const conversationIdRef = useRef<number | null>(conversationId)
   useInsertionEffect(() => {
     conversationIdRef.current = conversationId
@@ -561,13 +653,21 @@ export function AgentPanel({
     [followAnswer, setConversation, setThreadEngine]
   )
 
+  /** Open a chat of the panel; one opened on `/agent` opens there when `elsewhere` says so. */
   const openChat = useCallback(
-    (id: number, { quiet = false }: { quiet?: boolean } = {}): Promise<void> => {
+    (
+      id: number,
+      { quiet = false, elsewhere = false }: { quiet?: boolean; elsewhere?: boolean } = {}
+    ): Promise<void> => {
       const token = takeThread()
       return getConversation(id)
         .then((detail) => {
           if (openToken.current !== token) return
           if (detail.conversation.opened_on !== 'trading') {
+            if (elsewhere) {
+              navigate(`/agent/c/${id}`)
+              return
+            }
             writeOpenChat(null)
             if (!quiet) setOpenError(NOT_A_PANEL_CHAT)
             return
@@ -580,7 +680,7 @@ export function AgentPanel({
           if (!quiet) setOpenError(OPEN_FAILED)
         })
     },
-    [showChat, takeThread]
+    [navigate, showChat, takeThread]
   )
 
   const restored = useRef(false)
@@ -600,6 +700,26 @@ export function AgentPanel({
   }, [openConversation])
 
   useAnsweredElsewhere({ conversationId, messages, running, reopen: showChat })
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: showChat,
+    tradingEnabled,
+    effort,
+    surface: 'chart',
+    getChartContext,
+    followUpDefault: settings.data?.data.follow_up_default,
+  })
+  const { queue: waitingMessages, onFollowUp } = followUps
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      lastWebSearch.current = turn.webSearch
+      setOpenError(null)
+      onFollowUp?.(text, turn, choice)
+    },
+    [onFollowUp]
+  )
 
   const moveModel = useMutation({
     mutationFn: ({ id, next }: { id: number; next: number | null }) =>
@@ -636,7 +756,9 @@ export function AgentPanel({
       defaultWidth={400}
     >
       <PanelHeader
-        botName={botName}
+        bot={builtin}
+        panelOpen={panelView !== null}
+        onTogglePanel={() => setPanelView((open) => (open ? null : { tab: 'details', pages: [] }))}
         running={running}
         blocked={blocked}
         waiting={waiting}
@@ -650,16 +772,21 @@ export function AgentPanel({
         <AgentSetupGate compact reason={engineReason} />
       ) : (
         <ViewHostContext.Provider value={viewHost}>
-          <PanelThread
-            threadRef={threadRef}
-            messages={messages}
-            running={running}
-            showUsage={showUsage}
-            botName={botName}
-            tradingEnabled={tradingEnabled}
-            onConfirm={handleConfirm}
-            onAnswer={handleAnswer}
-          />
+          <BacktestOnChartContext.Provider value={onChart}>
+            <PanelThread
+              threadRef={threadRef}
+              messages={messages}
+              running={running}
+              showUsage={showUsage}
+              showToolCalls={showToolCalls}
+              colorBubble={colorBubble}
+              bot={builtin}
+              tradingEnabled={tradingEnabled}
+              onConfirm={handleConfirm}
+              onAnswer={handleAnswer}
+              onUndoFreshStart={context.undoFreshStart}
+            />
+          </BacktestOnChartContext.Provider>
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
             {shownError && (
@@ -687,10 +814,31 @@ export function AgentPanel({
             {/* Withheld while a turn runs: a chip appearing under a streaming
                 answer would move the composer mid-read. */}
             {!running && <ChartChips getChartContext={getChartContext} />}
+            <QueuedMessages
+              items={waitingMessages.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName={botName}
+              error={waitingMessages.error}
+              onRemove={waitingMessages.remove}
+              onEdit={followUps.onEdit}
+              onSteer={waitingMessages.steer}
+              onRestart={waitingMessages.restart}
+            />
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={onFollowUp ? handleFollowUp : undefined}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
+              botName={botName}
+              botColor={builtin.color}
               running={running}
+              disabled={context.compacting || context.startingFresh}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
               placeholder={`Ask ${botName} about this chart`}
               modelId={modelId}
               controls={
@@ -701,7 +849,7 @@ export function AgentPanel({
                   onEffortChange={setEffort}
                   disabled={running || moveModel.isPending}
                   pin={pin}
-                  follow={{ botName, modelId: pick }}
+                  follow={{ botName, modelId: builtin.model_id ?? pick }}
                   onManage={() => navigate('/agent/config')}
                 />
               }
@@ -713,6 +861,32 @@ export function AgentPanel({
           </div>
         </ViewHostContext.Provider>
       )}
+      {panelView !== null ? (
+        <BotSidePanel
+          bot={builtin}
+          builtinName={builtin.name}
+          toolkits={botListing.data?.toolkits ?? []}
+          surface={BOT_CHAT_SURFACES}
+          activeId={conversationId}
+          running={running}
+          state={running ? 'working' : 'idle'}
+          view={panelView}
+          onViewChange={setPanelView}
+          onClose={() => setPanelView(null)}
+          onOpenMemory={setMemoryOf}
+          onSelectChat={(id) => void openChat(id, { elsewhere: true })}
+          onNewChat={startChat}
+          onDeleted={() => setPanelView(null)}
+          covers
+        />
+      ) : null}
+      <MemoryPanel
+        open={memoryOf !== null}
+        bot={memoryOf}
+        onOpenChange={(open) => {
+          if (!open) setMemoryOf(null)
+        }}
+      />
     </PanelShell>
   )
 }

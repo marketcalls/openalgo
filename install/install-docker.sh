@@ -72,6 +72,29 @@ ask_fail2ban() {
     return 0
 }
 
+# The engines' own installers put them in appuser's home inside the container
+# (the openalgo_home volume). The sign-ins are the trader's to run.
+ask_engines() {
+    ENGINES_WANTED="false"
+    [ -t 0 ] || return 0
+    local answer=""
+    read -r -p "Install Claude Code, Codex and Grok Build in the container for the Agent's engines? You sign in to each yourself. [y/N]: " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) ENGINES_WANTED="true" ;;
+    esac
+    return 0
+}
+
+install_engines() {
+    log "\n=== Installing Claude Code, Codex and Grok Build in the container ===" "$BLUE"
+    sudo docker exec openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
+        || log "Claude Code did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    sudo docker exec openalgo-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' \
+        || log "Codex did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    sudo docker exec openalgo-web bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash' \
+        || log "Grok Build did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+}
+
 ask_remote_mcp_orders() {
     MCP_ALLOW_ORDERS="false"
     local answer=""
@@ -250,6 +273,9 @@ fi
 
 # Optional fail2ban for this server (default No)
 ask_fail2ban
+
+# Optional engines for the Agent (default No)
+ask_engines
 
 # Generate security keys
 log "\nGenerating security keys..." "$BLUE"
@@ -543,6 +569,8 @@ services:
       - openalgo_strategies:/app/strategies
       - openalgo_keys:/app/keys
       - openalgo_tmp:/app/tmp
+      # appuser's home: the engines installed in the container and their sign-ins.
+      - openalgo_home:/home/appuser
       # Fails instead of creating a folder named .env when the file is missing.
       - type: bind
         source: ./.env
@@ -587,6 +615,8 @@ volumes:
   openalgo_keys:
     driver: local
   openalgo_tmp:
+    driver: local
+  openalgo_home:
     driver: local
 EOF
 
@@ -892,6 +922,9 @@ sleep 10
 CONTAINER_STATUS=$(sudo docker ps --filter "name=openalgo-web" --format "{{.Status}}")
 if [[ $CONTAINER_STATUS == *"Up"* ]]; then
     log "Container started successfully!" "$GREEN"
+    if [ "$ENGINES_WANTED" = "true" ]; then
+        install_engines
+    fi
 else
     log "Warning: Container may not have started correctly" "$YELLOW"
     log "Check logs with: sudo docker compose logs -f" "$BLUE"
@@ -1074,6 +1107,10 @@ log "\nNext Steps:" "$YELLOW"
 log "1. Visit https://$DOMAIN to access OpenAlgo" "$GREEN"
 log "2. Create your admin account and login" "$GREEN"
 log "3. Open Broker Configuration and add your broker's keys. The page shows the redirect URL to register in your broker's developer console." "$GREEN"
+log "4. Optional: Agent settings > Engines shows how to install Claude Code, Codex or Grok Build in the container and sign in. You run each sign-in yourself, for example:" "$GREEN"
+log "   sudo docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login" "$BLUE"
+log "   Codex signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth" "$BLUE"
+log "   Grok Build signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.grok/bin/grok login --device-auth" "$BLUE"
 
 log "\nUseful Commands:" "$YELLOW"
 log "View status:  openalgo-status" "$BLUE"

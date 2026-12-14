@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { FileText, History, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import type { Bot, BotValues } from '@/api/agent'
+import { type AnyBot, type Bot, type BotValues, botRef } from '@/api/agent'
 import { getMcpConnectors, mcpQueryKeys } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -15,7 +15,7 @@ import { Card, NavRow, ROW } from './rows'
 const INSTRUCTIONS_CHARS = 6000
 
 interface PageProps {
-  bot: Bot
+  bot: AnyBot
   onPatch: (values: BotValues) => void
 }
 
@@ -25,10 +25,11 @@ export function SettingsPage({
   onOpen,
   onDeleted,
 }: {
-  bot: Bot
+  bot: AnyBot
   builtinName: string
   onOpen: (page: PanelPage) => void
-  onDeleted: (id: number) => void
+  /** Absent for the built-in bot, which is never deleted. */
+  onDeleted?: (id: number) => void
 }) {
   return (
     <>
@@ -41,7 +42,14 @@ export function SettingsPage({
           onClick={() => onOpen('history')}
         />
       </Card>
-      <DeleteBot bot={bot} builtinName={builtinName} onDeleted={onDeleted} />
+      {bot.id !== null && onDeleted ? (
+        <DeleteBot bot={bot} builtinName={builtinName} onDeleted={onDeleted} />
+      ) : (
+        <p className="mx-1 mt-3 text-[12px] leading-relaxed text-muted-foreground">
+          {bot.name} answers every chat without a bot of its own and runs the Assistant on the
+          trading page, so it cannot be archived or deleted.
+        </p>
+      )}
     </>
   )
 }
@@ -126,8 +134,14 @@ export function ConnectorsPage({ bot, onPatch }: PageProps) {
   )
 }
 
-export function HistoryPage({ bot, onRestore }: { bot: Bot; onRestore: (text: string) => void }) {
-  return <BotHistory botId={bot.id} instructions={bot.instructions ?? ''} onUse={onRestore} />
+export function HistoryPage({
+  bot,
+  onRestore,
+}: {
+  bot: AnyBot
+  onRestore: (text: string) => void
+}) {
+  return <BotHistory botId={botRef(bot)} instructions={bot.instructions ?? ''} onUse={onRestore} />
 }
 
 interface ChoiceListProps {

@@ -13,6 +13,7 @@
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
  * | `snapshot` | a card per views registry read; the live quotes card once it goes live | new here |
+ * | `backtest` | inline SVG, from the run's own result | new here |
  *
  * `instrument` is a composed card rather than a fourth engine: it draws its
  * chart by mounting `CandleViz` in its inline variant, so the number of things
@@ -36,10 +37,14 @@
  */
 
 import { lazy, type ReactNode, Suspense } from 'react'
+import { BACKTEST_VIZ } from '@/lib/agent/backtestCard'
+import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
+import { BacktestCard } from './BacktestCard'
 import { CandleViz } from './CandleViz'
 import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
+import { DataViewCard } from './DataViewCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
 import { LiveQuotesCard } from './LiveQuotesCard'
@@ -154,6 +159,17 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
           className={className}
         />
       )
+    case DATA_VIEW_VIZ:
+      return (
+        <DataViewCard
+          spec={item.spec}
+          title={item.title}
+          source={item.source}
+          className={className}
+        />
+      )
+    case BACKTEST_VIZ:
+      return <BacktestCard spec={item.spec} title={item.title} className={className} />
     case 'payoff':
       // The card computes the curve with strategyMath and draws it with the
       // /strategybuilder chart, so nothing about the payoff lives here.

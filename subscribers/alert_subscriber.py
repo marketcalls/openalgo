@@ -4,8 +4,9 @@ This replaces the per-channel ``telegram_subscriber`` and
 ``whatsapp_subscriber`` modules, which each subscribed to every order topic
 and repeated the same handlers. Now:
 
-- ``raise_alert`` is subscribed to every topic that has an alert group: the
-  order topics, and the agent's needs-you pings.
+- ``raise_alert`` is subscribed to every topic that raises an alert: the
+  order topics, the agent's needs-you pings, a newer OpenAlgo release and
+  WhatsApp logging OpenAlgo out.
   It publishes one ``AlertRaisedEvent``, and only when at least one channel is
   switched on and receives that group.
 - ``deliver_alert`` is the one subscriber of ``alert.raised``. It hands the
@@ -28,7 +29,6 @@ from __future__ import annotations
 from events.alert_events import ALERT_TOPIC, AlertRaisedEvent
 from services.alerts import router
 from services.alerts.categories import ALERT_TOPICS
-from services.alerts.formatting import BOT_REPORT
 from services.alerts.registry import CHANNELS
 from utils.event_bus import Event, bus
 from utils.logging import get_logger
@@ -37,18 +37,15 @@ logger = get_logger(__name__)
 
 
 def raise_alert(event: Event) -> None:
-    """Publish the alert an order event or a needs-you ping raises, if any channel wants it."""
+    """Publish the alert an event raises, if any channel wants it."""
     alert = router.alert_for(event)
-    if alert is not None and router.receivers(alert.category, CHANNELS):
+    if alert is not None and router.recipients(alert, CHANNELS):
         bus.publish(alert)
 
 
 def deliver_alert(alert: AlertRaisedEvent) -> None:
-    """Hand one alert to every channel its group is routed to, but those that already carry it."""
-    skip = set(alert.request_data.get("skip") or ()) if alert.api_type == BOT_REPORT else set()
-    for channel in router.receivers(alert.category, CHANNELS):
-        if channel.name in skip:
-            continue
+    """Hand one alert to every channel its group is routed to, but those it skips."""
+    for channel in router.recipients(alert, CHANNELS):
         try:
             channel.deliver(alert)
         except Exception:

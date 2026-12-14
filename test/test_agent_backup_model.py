@@ -244,7 +244,12 @@ class TestTheRoute:
 
         assert status == 200
         frames = parse(text)
-        assert kinds(frames) == ["start", "backup_model", "token", "done"]
+        assert [kind for kind in kinds(frames) if kind != "status"] == [
+            "start",
+            "backup_model",
+            "token",
+            "done",
+        ]
         assert frames[1]["model"] == "GPT Test"
         assert frames[1]["reason"].startswith("Claude Code has reached its plan's usage limit")
         seen = backup["seen"]
@@ -274,7 +279,12 @@ class TestTheRoute:
 
         assert status == 200
         frames = parse(text)
-        assert kinds(frames) == ["start", "backup_model", "token", "done"]
+        assert [kind for kind in kinds(frames) if kind != "status"] == [
+            "start",
+            "backup_model",
+            "token",
+            "done",
+        ]
         assert frames[1]["reason"].startswith("Claude Code is signed out")
         assert turn_dumps(engines.home) == []
 
@@ -316,7 +326,7 @@ class TestTheRoute:
 
         assert len(turn_dumps(engines.home)) == (1 if engine == "signed_out" else 2)
         assert ("run" in seen) is (engine == "signed_out")
-        stored = agent_routes._run_options_of(agent_routes._last_user_row(conversation_id))
+        stored = agent_routes._run_options_of(agent_routes._turn_question_row(conversation_id))
         assert stored.switches_off == {Switch.CHAT_APP_TRADING.value}
 
     def test_a_chat_the_backup_opened_stays_the_engine_s(self, client, engines, ready, backup):

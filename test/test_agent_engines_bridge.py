@@ -38,6 +38,10 @@ from services.agent.engines.approvals import RequestKind  # noqa: E402
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome  # noqa: E402
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC  # noqa: E402
 from services.agent.frames import Media, ToolEnd, Viz  # noqa: E402
+from services.agent.skills import registry as skill_registry  # noqa: E402
+
+#: Every skill turned on, as a bot the trader turned them on for runs.
+SKILLS_ON = frozenset(skill_registry.builtin_names())
 
 
 def _bridge_threads():
@@ -49,7 +53,6 @@ def switches(monkeypatch):
     """The database's trading and connector switches, set by the test, over one
     read of the connectors: the registry's cache can expire between two builds."""
     from services.agent import builder
-
     from services.agent.mcp import registry
 
     state = {"trading": False, "mcp": False}
@@ -336,12 +339,27 @@ def test_the_tools_an_options_question_calls_first_are_sent_whole(bridge, switch
         "get_skill_reference",
     }
     looked_up = {"get_expiry_dates", "get_option_symbol", "get_depth", "stream_quotes"}
-    with bridge.open_session(_context(), defer_tools=True) as session:
+    with bridge.open_session(_context(skills=SKILLS_ON), defer_tools=True) as session:
         whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
         named = {tool["name"] for tool in session.listing if "_meta" in tool}
 
     assert opening <= whole
     assert looked_up <= named
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_with_no_skill_on_the_skill_card_is_sent_whole_and_no_skill_tool_at_all(
+    bridge, switches, surface
+):
+    switches["mcp"] = True
+    every_skill_off = tuple((name, name) for name in sorted(SKILLS_ON))
+    context = _context(surface=surface, skills_off=every_skill_off)
+    with bridge.open_session(context, defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        listed = {tool["name"] for tool in session.listing}
+
+    assert "show_skill_setting" in whole
+    assert not {"get_skill_instructions", "get_skill_reference"} & listed
 
 
 def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by_name(
@@ -443,13 +461,13 @@ def test_an_engine_turn_is_taught_the_skills_it_can_read_and_a_bot_without_them_
 ):
     from services.agent.engines import chat as engine_chat
 
-    tools = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    tools = engine_chat.open_tools(_context(skills=SKILLS_ON), CLAUDE_SPEC)
     try:
         assert "get_skill_instructions" in tools.bridge.tool_names
         assert "skills" in {section.key for section in tools.sections}
     finally:
         tools.bridge.close()
-    without = engine_chat.open_tools(_context(toolkits=frozenset({"market"})), CLAUDE_SPEC)
+    without = engine_chat.open_tools(_context(), CLAUDE_SPEC)
     try:
         assert "get_skill_instructions" not in without.bridge.tool_names
         prompt = engine_chat.system_prompt(tools=without)
@@ -469,14 +487,14 @@ def test_an_engine_turn_the_trader_did_not_start_is_offered_no_save_and_told_so(
     def skills_of(tools):
         return next(section.body for section in tools.sections if section.key == "skills")
 
-    asked = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    asked = engine_chat.open_tools(_context(skills=SKILLS_ON), CLAUDE_SPEC)
     try:
         assert saves | listings <= set(asked.bridge.tool_names)
         assert nothing_saved not in skills_of(asked)
     finally:
         asked.bridge.close()
     for origin in ("routine", "watch", "check_back"):
-        woken = engine_chat.open_tools(_context(turn_origin=origin), CLAUDE_SPEC)
+        woken = engine_chat.open_tools(_context(turn_origin=origin, skills=SKILLS_ON), CLAUDE_SPEC)
         try:
             assert not saves & set(woken.bridge.tool_names)
             assert listings <= set(woken.bridge.tool_names)
@@ -502,7 +520,7 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     from services.agent import builder
 
     switches["trading"] = True
-    context = _context(trading_enabled=True, web_search_enabled=True)
+    context = _context(trading_enabled=True, web_search_enabled=True, skills=SKILLS_ON)
     key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
     built = builder.run_toolkits(context)
     by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in built if type(kit) in key_of}

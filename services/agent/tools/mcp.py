@@ -494,6 +494,32 @@ def _query_hint(records: _Records) -> str:
     )
 
 
+def _is_json(text: str) -> bool:
+    stripped = text.strip()
+    if stripped[:1] not in ("{", "["):
+        return False
+    try:
+        json.loads(stripped)
+    except ValueError:
+        return False
+    return True
+
+
+def _readable(result: mcp_client.ToolResult) -> str:
+    """The answer as the model reads it, ``structuredContent`` included when the text is not it.
+
+    MCP (2025-06-18) asks a server that sends ``structuredContent``, the data its
+    tool's ``outputSchema`` declares, to send the same data as JSON text too. A
+    server that sends prose beside it instead would leave its figures unread and
+    undrawable, so they go beside the prose.
+    """
+    structured = result.structured
+    if structured is None or _is_json(result.text):
+        return result.text
+    shown = {"summary": result.text, "data": structured} if result.text else structured
+    return json.dumps(shown, ensure_ascii=False, default=str)
+
+
 def _answer_records(text: str) -> _Records | None:
     """The answer's list of records, or None when it is not JSON holding one."""
     stripped = text.strip()
@@ -991,9 +1017,7 @@ class McpToolkit(OpenAlgoToolkit):
             return self._tool_error(spec, name, exc, label)
         except mcp_client.McpError as exc:
             return self._failure(label, spec, exc, mcp_tool=name)
-        text = result.text
-        if not text and result.structured is not None:
-            text = json.dumps(result.structured, ensure_ascii=False, default=str)
+        text = _readable(result)
         # An answer larger than the whole cache is not kept; a later page
         # of it calls the server again. cachetools raises on such an item.
         if len(text) <= RESULT_CACHE_CHARS:
@@ -1142,13 +1166,7 @@ class McpToolkit(OpenAlgoToolkit):
             len(text),
             elapsed_ms,
         )
-        return wrap_tool_result(
-            label,
-            self.to_json(payload),
-            server=spec.key,
-            mcp_tool=name,
-            trust=_UNTRUSTED,
-        )
+        return self.wrap_result(label, payload, server=spec.key, mcp_tool=name, trust=_UNTRUSTED)
 
     # -- argument checks -------------------------------------------------------
 
@@ -1251,7 +1269,7 @@ class McpToolkit(OpenAlgoToolkit):
             self._sign_in_card(spec, expired=exc.expired)
         if isinstance(exc, mcp_client.McpCircuitOpen):
             payload["retry_after_seconds"] = int(exc.retry_after_s) + 1
-        return wrap_tool_result(tool, self.to_json(payload), server=spec.key, **labels)
+        return self.wrap_result(tool, payload, server=spec.key, **labels)
 
     def _sign_in_card(self, spec: McpServerSpec, *, expired: bool) -> None:
         """Show the trader, once a turn per connector, the card that signs it in or links to it."""
@@ -1292,10 +1310,4 @@ class McpToolkit(OpenAlgoToolkit):
                 "shows the arguments); otherwise report it to the operator."
             ),
         }
-        return wrap_tool_result(
-            label,
-            self.to_json(payload),
-            server=spec.key,
-            mcp_tool=name,
-            trust=_UNTRUSTED,
-        )
+        return self.wrap_result(label, payload, server=spec.key, mcp_tool=name, trust=_UNTRUSTED)
