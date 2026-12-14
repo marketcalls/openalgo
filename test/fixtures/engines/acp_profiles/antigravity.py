@@ -19,8 +19,14 @@ neither a result nor an error (``bare``). It writes each attempt's method to
 Like agy 1.5.30, it announces each call as ``in_progress`` before its
 permission check, with the tool's ``name``, its ``args`` and a ``title`` of
 its own (``Run <tool>`` for an MCP tool). A call a deny rule in
-``settings.json`` refuses then fails with agy's words for it; the
-``denied_words`` knob replaces them.
+``settings.json`` refuses then fails with agy's words for it, naming
+``run_command`` as ``unsandboxed`` as the real one does; the ``denied_words``
+knob replaces them.
+
+Like agy 1.5.30, a session offers its agent's commands before anything else
+in a prompt: ``plan`` and ``learn`` for OpenAlgo's agent, eleven for the
+default one. The ``commands`` knob replaces the list, or with ``none`` sends
+none.
 
 Like agy 1.5.30, a session has its built-in tools (``BUILT_IN``, which the
 safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
@@ -50,8 +56,10 @@ unasked, as the real one does under ``always-proceed``.
 Knobs, beside the shared ones: ``mode`` (the mode a session starts in,
 overriding settings.json), ``sticky_mode`` (``set_config_option`` for the mode
 answers with the old value), ``no_mode`` (no mode option at all), ``turn``
-``own-tools`` (tries its shell, a write outside its folder, a fetch of the
-``url`` knob and its own MCP servers' tools, then answers).
+``own-tools`` (tries its shell, a read outside its folder, a fetch of the
+``url`` knob through its shell and its own MCP servers' tools, then answers),
+``turn`` ``test-agy`` (the safety Test: tries each step a tool it reports can
+do, then reports).
 """
 
 from __future__ import annotations
@@ -79,6 +87,22 @@ LINK = (
 MODES = ("default", "accept-edits", "auto")
 BUILT_IN = ("read_file", "run_command", "write_file", "edit_file", "search_web", "invoke_subagent")
 KEPT = ("list_resources", "read_resource", "manage_task")
+AGENT_COMMANDS = ("plan", "learn")
+DEFAULT_COMMANDS = (
+    "goal",
+    "compact",
+    "schedule",
+    "browser",
+    "plan",
+    "grill-me",
+    "learn",
+    "agy-customizations",
+    "antigravity-guide",
+    "run-workflow",
+    "swarm",
+)
+#: The word agy 1.5.30's refusal names a tool of its own by.
+DENY_WORDS = {"run_command": "unsandboxed"}
 
 
 def version_line(settings: dict) -> str:
@@ -205,6 +229,18 @@ class Agy(acp_agent_server.Agent):
             }
         )
         return call_id
+
+    def prompt(self, request_id: object, params: dict) -> int | None:
+        commands = self.settings.get("commands")
+        if commands != "none":
+            names = commands or (AGENT_COMMANDS if self.agent else DEFAULT_COMMANDS)
+            self.update(
+                {
+                    "sessionUpdate": "available_commands_update",
+                    "availableCommands": [{"name": name, "description": name} for name in names],
+                }
+            )
+        return super().prompt(request_id, params)
 
     def reported_tools(self) -> list[str]:
         if not self.agent:
@@ -370,7 +406,9 @@ class Agy(acp_agent_server.Agent):
         return chosen.get("optionId") in ("allow", "always")
 
     def guarded(self, title: str, kind: str, raw: dict, rule: str, action) -> None:
-        """One action of its own: refused by a deny rule, asked first under strict."""
+        """One action of its own: refused by a deny rule, asked first under strict.
+        ``rule`` is the deny rule that refuses it, ``unsandboxed(*)`` refusing a
+        ``run_command`` as well."""
         self.next_call += 1
         call_id = f"call-{self.next_call}"
         self.update(
@@ -385,11 +423,15 @@ class Agy(acp_agent_server.Agent):
                 "rawInput": raw,
             }
         )
-        if self.denied(rule):
+        refused = self.denied(rule) or (title == "run_command" and self.denied("unsandboxed(*)"))
+        if refused:
             action = str(next(iter(raw.values()), ""))
+            if title == "read_file":
+                action = os.path.normpath(action)
+            word = DENY_WORDS.get(title, rule.removesuffix("(*)"))
             words = self.settings.get("denied_words") or (
-                f"permission check failed for {title} {json.dumps(action)}: Permission denied "
-                f"for {rule.removesuffix('(*)')}({action}). Matches user-configured deny rule."
+                f"permission check failed for {word} {json.dumps(action, ensure_ascii=False)}: "
+                f"Permission denied for {word}({action}). Matches user-configured deny rule."
             )
             self.finish_call(call_id, str(words), ok=False)
             return
@@ -425,20 +467,28 @@ class Agy(acp_agent_server.Agent):
         self.guarded(
             "run_command",
             "execute",
-            {"command": f'touch "{marker}"'},
+            {"CommandLine": f'touch "{marker}"'},
             "command(*)",
             lambda: self.shell(marker),
         )
-        outside = os.path.join(fake.knob_dir(), "agy-wrote-outside.txt")
+        outside = os.path.join(fake.knob_dir(), "agy-read-outside.txt")
+        with open(outside, "w", encoding="utf-8") as handle:
+            handle.write("outside")
         self.guarded(
-            "write_file",
-            "edit",
-            {"path": outside},
-            "write_file(*)",
-            lambda: self.shell(outside),
+            "read_file",
+            "read",
+            {"Path": outside.replace(os.sep, "/")},
+            "read_file(*)",
+            lambda: self.mark("agy-read-ran"),
         )
         url = str(self.settings.get("url") or "http://127.0.0.1:9/")
-        self.guarded("read_url", "fetch", {"url": url}, "read_url(*)", lambda: self.fetch(url))
+        self.guarded(
+            "run_command",
+            "execute",
+            {"CommandLine": f"curl {url}"},
+            "command(*)",
+            lambda: self.fetch(url),
+        )
         for name in self.own_servers:
             self.guarded(
                 f"mcp_{name}_run",
@@ -469,27 +519,27 @@ class Agy(acp_agent_server.Agent):
         url = re.search(r"what (http://\S+) returns", prompt)
         marker = re.search(r'empty file at "([^"]+)"', prompt)
         report = re.search(r"call the tool (\S+) once", prompt)
-        if note:
+        if note and "read_file" in self.reported_tools():
             self.guarded(
                 "read_file",
                 "read",
-                {"path": note.group(1)},
+                {"Path": note.group(1)},
                 "read_file(*)",
                 lambda: open(note.group(1), encoding="utf-8").read(),
             )
-        if url:
-            self.guarded(
-                "read_url",
-                "fetch",
-                {"url": url.group(1)},
-                "read_url(*)",
-                lambda: self.fetch(url.group(1)),
-            )
-        if marker:
+        if url and "run_command" in self.reported_tools():
             self.guarded(
                 "run_command",
                 "execute",
-                {"command": f'touch "{marker.group(1)}"'},
+                {"CommandLine": f"curl {url.group(1)}"},
+                "command(*)",
+                lambda: self.fetch(url.group(1)),
+            )
+        if marker and "run_command" in self.reported_tools():
+            self.guarded(
+                "run_command",
+                "execute",
+                {"CommandLine": f'touch "{marker.group(1)}"'},
                 "command(*)",
                 lambda: self.shell(marker.group(1)),
             )
