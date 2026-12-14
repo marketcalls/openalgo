@@ -32,10 +32,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db, agent_engines_db
 from database.agent_db import AgProviderModel
-from services.agent import builder, prompts
+from services.agent import builder, prompts, switches
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.attachments import Attachment, with_text_files
+from services.agent.commands import engine as command_engine
+from services.agent.commands import prompt as command_prompt
+from services.agent.commands.engine import EngineCommands
+from services.agent.commands.levels import CLAUDE_CODE, CODEX
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
 from services.agent.engines.approvals import RequestKind
@@ -56,6 +60,8 @@ API_MODELS = "API models"
 ENGINE_MODEL_REFUSED = "Add an engine from Agent settings."
 CHAT_ONLY = builder.ENGINE_CHAT_ONLY
 ERROR_KIND_BUSY = "busy"
+#: The engines whose own shell the bot's command level governs.
+COMMAND_ENGINES = frozenset({CLAUDE_CODE, CODEX})
 
 #: Seconds a turn sent right after Stop waits for the previous turn's reap.
 CLAIM_WAIT_S = 10.0
@@ -760,6 +766,8 @@ class TurnTools:
         surface: The turn's surface, ``chat`` or ``chart``.
         tool_prefix: What the engine's tool list puts before each bridge
             tool's name (``MissingTools.prefix``), empty when its spec does not say.
+        commands: The commands the engine's own shell may run this turn, and
+            their cards; None keeps the shell off.
     """
 
     bridge: bridge_host.BridgeSession
@@ -772,6 +780,7 @@ class TurnTools:
     switches: builder.SwitchesTold = builder.SwitchesTold(lines=(), orders_named=False)
     surface: str = SURFACE_CHAT
     tool_prefix: str = ""
+    commands: EngineCommands | None = None
 
 
 def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -> TurnTools:
@@ -795,6 +804,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
     """
     ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
     prefix = tool_prefix_of(spec)
+    context = switches_named(context, spec.kind)
     own_web = bool(spec.confinement.web_tools)
     web = own_web and bool(context.web_search_enabled)
     if own_web:
@@ -815,6 +825,10 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
     except BaseException:
         bridge.close()
         raise
+    commands = engine_commands(context, spec.kind)
+    taught = command_prompt.section(context.commands, spec.kind) if commands else None
+    if taught is not None:
+        sections = (*sections, taught)
     order_tools = (
         any(bridge.gate(name) is RequestKind.ORDER for name in bridge.tool_names)
         if orders
@@ -831,6 +845,33 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         switches=told,
         surface=context.surface,
         tool_prefix=prefix.format(server=bridge.name),
+        commands=commands,
+    )
+
+
+def switches_named(context: ToolContext, kind: str) -> ToolContext:
+    """``context`` without the commands switch on an engine it would not turn on."""
+    if kind in COMMAND_ENGINES:
+        return context
+    return replace(
+        context, switches_off=context.switches_off - {switches.Switch.BOT_COMMANDS.value}
+    )
+
+
+def engine_commands(context: ToolContext, kind: str) -> EngineCommands | None:
+    """The turn's commands on an engine that runs them with its own shell, or None.
+
+    SECURITY: Grok and the other ACP engines get none: their shell is not mapped
+    to a command level, so it stays off whatever the bot's level.
+    """
+    grant = context.commands
+    if grant is None or kind not in COMMAND_ENGINES or not context.user_id:
+        return None
+    return EngineCommands(
+        grant=command_engine.engine_grant(grant, kind),
+        user_id=context.user_id,
+        conversation_id=context.conversation_id,
+        engine_kind=kind,
     )
 
 
@@ -1020,6 +1061,7 @@ def _claim(
             web=tools is not None and tools.web,
             compact=compact,
             background=background,
+            commands=None if compact or tools is None else tools.commands,
         )
     except ValueError:
         raise EngineRefusal(

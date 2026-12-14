@@ -85,6 +85,7 @@ import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
@@ -1122,6 +1123,7 @@ export default function AgentChat() {
                 controls={
                   <>
                     {phone ? modelPicker : null}
+                    <ChatCommandLevel conversationId={conversationId} disabled={running} />
                     {/* Renders nothing unless voice is configured and switched
                         on. A spoken turn runs on the same model the picker beside
                         it is showing, so the answer does not change character

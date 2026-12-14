@@ -95,6 +95,7 @@ from services.agent import (
     inbox,
     journal,
     learned_skills,
+    live_frames,
     live_status,
     live_turns,
     media_store,
@@ -128,6 +129,8 @@ from services.agent import tools as tools_module
 from services.agent import viz_sink as viz_sink_module
 from services.agent import voice as agent_voice
 from services.agent import web_sources as web_sources_module
+from services.agent.commands import asking as command_asking
+from services.agent.commands import settings as command_settings
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
@@ -6995,6 +6998,7 @@ def _build_context(
         extras["chart_context"] = chart_context
     if viz_sink is not None:
         extras[viz_sink_module.SINK_KEY] = viz_sink
+    extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
     if body.get(CHAT_APP_FIELD) is not True:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
@@ -7754,6 +7758,7 @@ def _open_chat_turn(
         model=_model_id_of(agent),
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
+        live=live_frames.live_of(context),
         steering=_steering_for(conversation_id, background=origin is not None),
     )
 
@@ -7900,13 +7905,17 @@ class _TurnBot:
     chart_away: bool = False
 
     def scoped(self, context: ToolContext, *, trades_alone: bool) -> ToolContext:
-        """``context`` narrowed to the bot, and marked when the bot is setting itself up.
+        """``context`` narrowed to the bot, with the commands it may run, and marked when the
+        bot is setting itself up.
 
         SECURITY: a run that places orders without asking (``trades_alone``) is
-        offered no uploaded skill.
+        offered no uploaded skill and runs no command.
         """
-        return replace(
+        narrowed = replace(
             bots.scoped(context, self.bot, trades_alone=trades_alone), bot_setup=self.setup
+        )
+        return command_settings.granted(
+            narrowed, self.bot.id, self.bot.name, trades_alone=trades_alone
         )
 
     def sections(
@@ -8380,6 +8389,7 @@ def _backup_run(
             model=_model_id_of(agent),
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
+            live=live_frames.live_of(context),
             steering=_steering_for(conversation_id, background=ask.origin is not None),
         )
 
@@ -8867,6 +8877,7 @@ def _resume_paused_run(
                 model=_model_id_of(agent),
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
+                live=live_frames.live_of(context),
                 steering=_steering_for(conversation_id, background=unattended is not None),
             ),
         )
@@ -8976,7 +8987,8 @@ def _read_decisions(raw: Any) -> tuple[dict[str, bool], dict[str, str], str | No
 def answer_engine_request(run_id: str, request_id: str):
     """Allow or deny a request an engine turn made of the trader.
 
-    Body: ``{"decision": "allow" | "deny", "note"?: str}``. Returns at once:
+    Body: ``{"decision": "allow" | "deny", "note"?: str, "remember"?: bool}``;
+    ``remember`` allows a command and saves it for the bot. Returns at once:
     the parked call runs on the bridge, and the turn's own stream carries the
     ``engine_request_resolved`` frame and then the tool's result. The audit
     decision row is written before the call runs. 404 for a request that is
@@ -8995,14 +9007,22 @@ def answer_engine_request(run_id: str, request_id: str):
     note = body.get("note")
     if note is not None and not isinstance(note, str):
         return _error("note must be text", 400, {"kind": "input"})
+    remember = body.get("remember", False)
+    if not isinstance(remember, bool) or (remember and decision != "allow"):
+        return _error(
+            "remember must be true or false, and true only to allow", 400, {"kind": "input"}
+        )
     try:
-        inbox.answer_engine(
-            username,
+        command_asking.answer(
             (run_id or "").strip(),
             (request_id or "").strip(),
+            user_id=username,
             allow=decision == "allow",
             note=note,
+            remember_it=remember,
         )
+    except command_asking.SaveRefused as exc:
+        return _error(str(exc), 400, {"kind": "input"})
     except inbox.Refused as refused:
         message = REQUEST_NOT_FOUND if refused.status == 404 else refused.message
         return _error(message, refused.status)

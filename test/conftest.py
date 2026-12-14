@@ -155,6 +155,61 @@ def background_starts_not_spaced(monkeypatch):
     monkeypatch.setattr(run_queue, "START_SPACING", timedelta(0))
 
 
+def _is_loopback(host) -> bool:
+    import ipaddress
+
+    if host is None:
+        return True
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture
+def offline(monkeypatch):
+    """No name lookup or connection past loopback; a test that tried one fails.
+
+    A broker's real API answered CI's runners with a Cloudflare 504 a minute
+    late, long enough for a test's rate window to reopen and send an order.
+    """
+    import socket
+
+    reached: list[str] = []
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def refuse(host) -> None:
+        reached.append(str(host))
+        raise OSError(f"tests do not reach the network: {host}")
+
+    def getaddrinfo(host, *args, **kwargs):
+        if not _is_loopback(host):
+            refuse(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    def connect(sock, address):
+        if isinstance(address, tuple) and not _is_loopback(address[0]):
+            refuse(address[0])
+        return real_connect(sock, address)
+
+    def connect_ex(sock, address):
+        if isinstance(address, tuple) and not _is_loopback(address[0]):
+            refuse(address[0])
+        return real_connect_ex(sock, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    yield
+    assert not reached, f"the test reached the network: {sorted(set(reached))}"
+
+
 @pytest.fixture
 def rollover_half_a_day_away(monkeypatch):
     """The daily session rollover twelve hours from now, so a sign-in stamped
@@ -189,7 +244,8 @@ def _free_the_broker_login_slot():
 # ordinary arguments rather than fixtures. The order scripts place real orders,
 # or switch analyzer mode, on the running instance with the operator's
 # OPENALGO_API_KEY, and the Telegram chart script writes a linked user, so a
-# pytest run must never start them.
+# pytest run must never start them. The Flattrade protocol script sends HEAD
+# requests to seven brokers' real APIs.
 #
 # Keep the scripts runnable directly while preventing collection from starting
 # external services or misclassifying their function parameters as fixtures.
@@ -197,6 +253,7 @@ collect_ignore = [
     "test_all_order_types_execution.py",
     "test_analyzer_toggle_restriction.py",
     "test_bot_web.py",
+    "test_flattrade_protocol.py",
     "test_options_multiorder_api.py",
     "test_telegram_charts.py",
     "test_websocket.py",

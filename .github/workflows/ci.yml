@@ -268,6 +268,11 @@ jobs:
             test/test_agent_routine_keys.py \
             test/test_agent_run_queue.py \
             test/test_agent_run_queue_resources.py \
+            test/test_migrate_agent_commands.py \
+            test/test_agent_commands.py \
+            test/test_agent_commands_run.py \
+            test/test_agent_commands_engines.py \
+            test/test_agent_commands_apps.py \
             test/test_agent_backtest_check.py \
             test/test_agent_backtest_escapes.py \
             test/test_agent_backtest_escape_kinds.py \
@@ -641,6 +646,11 @@ jobs:
           test/test_agent_run_queue.py
           test/test_agent_run_queue_resources.py
           test/test_gthread_agent_run_queue.py
+          test/test_migrate_agent_commands.py
+          test/test_agent_commands.py
+          test/test_agent_commands_run.py
+          test/test_agent_commands_engines.py
+          test/test_agent_commands_apps.py
           test/test_agent_backtest_check.py
           test/test_agent_backtest_escapes.py
           test/test_agent_backtest_escape_kinds.py
