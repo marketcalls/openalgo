@@ -127,15 +127,26 @@ def history_section(conversation_id: int, *, before: int | str | None) -> Prompt
     )
 
 
+def _is_engine_answer(message: Mapping[str, Any]) -> bool:
+    """Whether a turn of the chat's engine wrote ``message``: an answer that is neither the
+    backup's nor a routine's report written into the chat."""
+    return (
+        message.get("role") == "assistant"
+        and not _is_backup_answer(message)
+        and not agent_db.carries_report(message.get("notices"))
+    )
+
+
 def carryover(conversation_id: int, engine_title: str) -> str:
-    """What the backup answered since the engine last did, for the engine's next message.
+    """What the backup answered since the engine last did, for the engine's next message,
+    with any report written into the chat since.
 
     Empty when the newest answer is the engine's own.
     """
     messages = compaction.since_fresh_start(agent_db.list_messages(conversation_id))
     since: list[Mapping[str, Any]] = []
     for message in reversed(messages):
-        if message.get("role") == "assistant" and not _is_backup_answer(message):
+        if _is_engine_answer(message):
             break
         since.append(message)
     since.reverse()

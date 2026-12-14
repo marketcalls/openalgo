@@ -194,6 +194,23 @@ class TestTheHistory:
         assert "Trader: Quote SBIN\n\nAnswer: SBIN is at 812." in handed
         assert "Old question" not in handed and "The engine's answer" not in handed
 
+    def test_a_report_written_after_a_backup_answer_does_not_hide_it(self, monkeypatch):
+        report = {"type": backup_model.agent_db.REPORT_NOTICE, "routine": "Breakouts"}
+        chat = [
+            _stored("user", "Old question"),
+            _stored("assistant", "The engine's answer"),
+            _stored("user", "Quote SBIN"),
+            _stored("assistant", "SBIN is at 812.", [BACKUP_NOTICE]),
+            _stored("assistant", "NIFTY broke out.", [report]),
+        ]
+        monkeypatch.setattr(backup_model.agent_db, "list_messages", lambda _cid: chat)
+
+        handed = backup_model.carryover(9, "Claude Code")
+
+        assert "Trader: Quote SBIN\n\nAnswer: SBIN is at 812." in handed
+        assert "NIFTY broke out." in handed
+        assert "The engine's answer" not in handed
+
     def test_nothing_is_handed_over_when_the_engine_answered_last(self, monkeypatch):
         chat = [_stored("user", "Q"), _stored("assistant", "The engine's answer")]
         monkeypatch.setattr(backup_model.agent_db, "list_messages", lambda _cid: chat)
