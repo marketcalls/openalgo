@@ -23,9 +23,18 @@ shell, file, web, task and todo tools are absent, no MCP server of the
 operator's starts, and a call of any other tool is refused as a tool it does
 not have (``REFUSAL``).
 
-Known open risk: two sources of configuration remain that OpenAlgo does not
-hold off: macOS managed preferences, and the remote configuration a
-``wellknown`` sign-in fetches. The safety Test reports any tool they add.
+Two more sources would load over a turn's policy, so OpenCode does not run
+while either is there: a ``wellknown`` sign-in, whose server's configuration
+opencode 1.19.0 fetches into every session (``parse_providers``, asked again
+at a turn's start, ``StatusCheck.gates_turns``), and configuration an
+administrator manages for the machine, in the system's managed folder or in
+macOS managed preferences (``managed_configuration``, at every status check
+and turn start).
+
+Known open risk: a ``wellknown`` sign-in made within
+``discovery.TURN_STATUS_FRESH_S`` of a listing that let a turn start loads
+into the turns that start in that time. The safety Test reports any tool a
+source OpenAlgo does not know adds.
 
 opencode 1.19.0 announces each tool call its model makes as ``in_progress``
 before it looks the tool up, so the tripwire judges its own tools when the
@@ -40,8 +49,11 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from services.agent.engines.acp.launch import AcpLaunch
@@ -56,12 +68,14 @@ from services.agent.engines.spec import (
     StatusCheck,
     npm,
 )
-from services.agent.engines.status import SignInStatus
+from services.agent.engines.status import SignInStatus, bounded_text
 from services.agent.engines.turn import model_id_ok
 from services.agent.frames import ErrorKind
 
 TITLE = "OpenCode"
 MEMORY_CAP_MB = 4096
+_PROGRAM_DATA = "C:\\ProgramData"
+_MANAGED_PLIST = "ai.opencode.managed.plist"
 MAX_MODELS = 500
 
 #: Every permission opencode 1.19.0 asks about, denied by name as well as by
@@ -207,22 +221,77 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
     return None
 
 
+def managed_files() -> tuple[Path, ...]:
+    """Where opencode 1.19.0 takes configuration an administrator manages, which
+    loads over every other source (config/managed.ts). On Windows both the
+    ``ProgramData`` OpenAlgo runs with and the default, since a child gets
+    none and falls back to it."""
+    if sys.platform == "win32":
+        roots = dict.fromkeys((os.environ.get("ProgramData") or _PROGRAM_DATA, _PROGRAM_DATA))
+        folders = [Path(root) / "opencode" for root in roots]
+    elif sys.platform == "darwin":
+        folders = [Path("/Library/Application Support/opencode")]
+    else:
+        folders = [Path("/etc/opencode")]
+    files = [folder / name for folder in folders for name in ("opencode.json", "opencode.jsonc")]
+    if sys.platform == "darwin":
+        import pwd
+
+        preferences = Path("/Library/Managed Preferences")
+        account = pwd.getpwuid(os.getuid()).pw_name
+        files += [preferences / account / _MANAGED_PLIST, preferences / _MANAGED_PLIST]
+    return tuple(files)
+
+
+def managed_configuration() -> str | None:
+    """Why OpenCode cannot run while the machine holds configuration an
+    administrator manages for it, or None. Existence checks alone: nothing is
+    read."""
+    found = next((path for path in managed_files() if os.path.exists(path)), None)
+    if found is None:
+        return None
+    return (
+        f"This machine has {TITLE} settings an administrator manages, in {found}. {TITLE} "
+        "loads them over everything OpenAlgo sets, so they could give it tools OpenAlgo "
+        f"does not allow, and OpenAlgo does not run {TITLE} while that file is there."
+    )
+
+
+def _serves_configuration(names: list[str]) -> str:
+    shown = [name for name in (bounded_text(name, 200) for name in names) if name]
+    server = ", ".join(shown) if shown else "a server"
+    return (
+        f"{TITLE} has a sign-in for {server} that loads settings from that server into "
+        f"every {TITLE} session, and they could give {TITLE} tools OpenAlgo does not allow. "
+        "Remove it with opencode auth logout on the machine running OpenAlgo, then choose "
+        "Check again."
+    )
+
+
 def parse_providers(out: ProbeOutput) -> SignInStatus:
     """``opencode auth list``, which exits 0 either way.
 
     opencode 1.19.0 prints a "Credentials" section with one row per stored
-    sign-in, ``<provider> <api|oauth>``, and a count, "4 credentials". None
-    stored still runs OpenCode's free models.
+    sign-in, ``<provider> <api|oauth|wellknown>``, and a count, "4
+    credentials". None stored still runs OpenCode's free models.
+
+    Security invariant: OpenCode is usable only on a listing whose rows add up
+    to its count and hold no ``wellknown`` sign-in, whose server's settings
+    opencode 1.19.0 fetches and loads into every session (config.ts).
     """
     text = _ANSI.sub("", out.stdout or "").replace("\r", "")
     count = _CREDENTIALS.search(text)
     if out.returncode not in (0, None) or count is None:
         return SignInStatus(None)
-    if int(count.group(1)) == 0:
+    rows = [match for line in text.splitlines() if (match := _ROW.match(line.strip()))]
+    if len(rows) != int(count.group(1)):
+        return SignInStatus(None)
+    if not rows:
         return SignInStatus(True, {"method": "free"})
-    types = {
-        match.group("type") for line in text.splitlines() if (match := _ROW.match(line.strip()))
-    }
+    remote = [row.group("name") for row in rows if row.group("type") == "wellknown"]
+    if remote:
+        return SignInStatus(None, detail=_serves_configuration(remote))
+    types = {row.group("type") for row in rows}
     return SignInStatus(True, {"method": "subscription"} if "oauth" in types else {})
 
 
@@ -262,7 +331,12 @@ SPEC = EngineSpec(
         update_args=("upgrade",),
     ),
     sign_in=SignIn(kind="terminal", terminal_args=("auth", "login"), account_label=TITLE),
-    status=StatusCheck(args=("auth", "list"), parse=parse_providers),
+    status=StatusCheck(
+        args=("auth", "list"),
+        parse=parse_providers,
+        gates_turns=True,
+        refuse=managed_configuration,
+    ),
     project_markers=("AGENTS.md", "opencode.json", "opencode.jsonc", ".opencode"),
     user_config_dirs=(".opencode",),
     env_switches={

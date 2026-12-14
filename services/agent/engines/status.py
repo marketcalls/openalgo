@@ -171,6 +171,9 @@ def check_sign_in(
     """
     if spec.status is None:
         return not_reported(spec)
+    refused = spec.status.refuse() if spec.status.refuse is not None else None
+    if refused is not None:
+        return SignInStatus(None, detail=refused)
     limit = STATUS_TIMEOUT_S if timeout is None else timeout
     answer = SignInStatus(None)
     for _ in range(max(1, spec.status.confirm_signed_out)):
@@ -185,7 +188,7 @@ def check_sign_in(
             return _unknown(spec, out, limit)
         answer = spec.status.parse(out)
         if answer.signed_in is None:
-            return _unknown(spec, out, limit)
+            return answer if answer.detail else _unknown(spec, out, limit)
         if answer.signed_in is True:
             return answer
     return answer

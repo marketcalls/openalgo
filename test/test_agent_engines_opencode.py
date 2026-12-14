@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import sys
 import threading
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -99,6 +101,56 @@ class TestStatus:
     )
     def test_a_failed_or_unreadable_listing_is_unknown(self, stdout, code):
         assert opencode.parse_providers(out(stdout, code)).signed_in is None
+
+    def test_a_sign_in_that_serves_configuration_is_unknown_with_how_to_remove_it(self):
+        listed = LISTED.replace(
+            "●  OpenCode Go api\n", "●  OpenCode Go api\n│\n●  https://ai.example.com wellknown\n"
+        ).replace("2 credentials", "3 credentials")
+
+        status = opencode.parse_providers(out(listed))
+
+        assert status.signed_in is None
+        assert "https://ai.example.com" in status.detail
+        assert "opencode auth logout" in status.detail
+
+    def test_rows_that_do_not_add_up_to_its_count_are_unknown(self):
+        listed = LISTED.replace("2 credentials", "3 credentials")
+
+        assert opencode.parse_providers(out(listed)).signed_in is None
+
+
+class TestManagedConfiguration:
+    def test_its_files_are_where_opencode_looks_on_this_platform(self):
+        files = opencode.managed_files()
+
+        if sys.platform == "win32":
+            folder = Path(r"C:\ProgramData") / "opencode"
+            assert {folder / "opencode.json", folder / "opencode.jsonc"} <= set(files)
+        elif sys.platform == "darwin":
+            assert Path("/Library/Application Support/opencode/opencode.json") in files
+            assert Path("/Library/Managed Preferences/ai.opencode.managed.plist") in files
+            assert len([path for path in files if path.name == "ai.opencode.managed.plist"]) == 2
+        else:
+            assert set(files) == {
+                Path("/etc/opencode/opencode.json"),
+                Path("/etc/opencode/opencode.jsonc"),
+            }
+
+    def test_none_present_is_no_refusal(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(opencode, "managed_files", lambda: (tmp_path / "opencode.json",))
+
+        assert opencode.managed_configuration() is None
+
+    def test_a_file_present_is_named_and_never_read(self, monkeypatch, tmp_path):
+        managed = tmp_path / "opencode.jsonc"
+        managed.mkdir()
+        monkeypatch.setattr(
+            opencode, "managed_files", lambda: (tmp_path / "opencode.json", managed)
+        )
+
+        sentence = opencode.managed_configuration()
+
+        assert sentence is not None and str(managed) in sentence
 
 
 class TestModels:
@@ -423,6 +475,18 @@ def test_the_listing_says_signed_in_to_the_free_models(client, engines):
     assert row["loads_personal_instructions"] is False
 
 
+def test_a_sign_in_that_serves_configuration_is_why_opencode_cannot_run(client, engines):
+    set_knobs(engines.home, "opencode", status="wellknown")
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    status, body = ask(client, "get", ENGINES)
+
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    assert row["signed_in"] is None
+    assert "opencode auth logout" in row["reason"]
+
+
 def test_its_model_list_is_what_opencode_models_printed(client, engines):
     set_knobs(engines.home, "opencode", models=["opencode/big-pickle", "openai/gpt-6"])
     discovery.request_refresh()
@@ -584,6 +648,104 @@ def test_the_operators_console_account_and_the_machines_managed_folder_never_rea
     ]
     assert frames[-1] == {"type": "done", "reason": "stop"}, frames
     assert [call["loaded"] for call in calls(engines.home, "opencode-config")] == [[]]
+
+
+def test_managed_configuration_on_the_machine_is_why_opencode_cannot_run(
+    client, engines, monkeypatch, tmp_path
+):
+    managed = tmp_path / "machine" / "opencode.json"
+    managed.parent.mkdir()
+    managed.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(opencode, "managed_files", lambda: (managed,))
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    status, body = ask(client, "get", ENGINES)
+
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    assert row["signed_in"] is None and str(managed) in row["reason"]
+
+
+def ready_model(client) -> int:
+    confine("opencode")
+    assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
+    assert status == 201, body
+    assert discovery.wait_for_refresh(60)
+    return body["data"]["id"]
+
+
+def turn_frames(client, model_id: int) -> list[dict]:
+    response = client.post(STREAM, json={"message": "What is INFY at?", "model_id": model_id})
+    return [
+        json.loads(line[len("data: ") :])
+        for line in response.get_data(as_text=True).splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def listings(home) -> int:
+    return sum(1 for call in calls(home, "opencode") if call["argv"] == ["auth", "list"])
+
+
+@requires_agno
+@pytest.mark.parametrize(
+    ("mode", "words"), [("wellknown", "opencode auth logout"), ("miscounted", "could not read")]
+)
+def test_a_turn_starts_only_on_a_sign_in_listing_it_can_trust(client, engines, mode, words):
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", status=mode, turn="bridge-call", args={"symbol": "INFY"})
+
+    frames = turn_frames(client, model_id)
+
+    assert frames[-1] == {"type": "done", "reason": "incomplete"}, frames
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert words in error["message"] and error["kind"] == "config"
+    assert [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]] == []
+
+
+@requires_agno
+def test_a_listing_that_let_a_turn_start_is_asked_again_once_it_is_old(
+    client, engines, monkeypatch
+):
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY"})
+    before = listings(engines.home)
+
+    first = turn_frames(client, model_id)
+    second = turn_frames(client, model_id)
+    asked = listings(engines.home) - before
+    monkeypatch.setattr(discovery, "TURN_STATUS_FRESH_S", 0.0)
+    set_knobs(
+        engines.home, "opencode", status="wellknown", turn="bridge-call", args={"symbol": "INFY"}
+    )
+    third = turn_frames(client, model_id)
+
+    assert first[-1] == second[-1] == {"type": "done", "reason": "stop"}, (first, second)
+    assert asked == 1
+    assert third[-1] == {"type": "done", "reason": "incomplete"}, third
+
+
+@requires_agno
+def test_managed_configuration_is_looked_for_at_every_turn_start(
+    client, engines, monkeypatch, tmp_path
+):
+    managed = tmp_path / "machine" / "opencode.json"
+    managed.parent.mkdir()
+    monkeypatch.setattr(opencode, "managed_files", lambda: (managed,))
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY"})
+
+    first = turn_frames(client, model_id)
+    managed.write_text("{}", encoding="utf-8")
+    second = turn_frames(client, model_id)
+
+    assert first[-1] == {"type": "done", "reason": "stop"}, first
+    assert second[-1] == {"type": "done", "reason": "incomplete"}, second
+    error = next(frame for frame in second if frame["type"] == "error")
+    assert str(managed) in error["message"] and error["kind"] == "config"
+    starts = [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]]
+    assert len(starts) == 1
 
 
 ORDER = {

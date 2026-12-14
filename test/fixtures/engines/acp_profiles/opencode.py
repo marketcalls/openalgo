@@ -7,6 +7,8 @@ stdout with box drawing and colours, and exits 0 either way):
 - ``free`` (default): no credentials, so only OpenCode's free models
 - ``in``: one credential, an API key for OpenCode Zen
 - ``oauth``: two credentials, a subscription sign-in and an OpenCode Go key
+- ``wellknown``: an API key and a sign-in to a server that serves configuration
+- ``miscounted``: two rows under a count of three
 - ``malformed``: an answer nobody can read
 - ``hang``: never answers
 
@@ -94,8 +96,10 @@ def providers(settings: dict) -> int:
         "free": [],
         "in": ["OpenCode api"],
         "oauth": ["OpenAI oauth", "OpenCode Go api"],
+        "wellknown": ["OpenCode api", "https://ai.example.com wellknown"],
+        "miscounted": ["OpenAI oauth", "OpenCode Go api"],
     }.get(mode, [])
-    count = f"{len(rows)} credentials"
+    count = f"{len(rows) + (mode == 'miscounted')} credentials"
     fake.out("\x1b[0m\r\n")
     fake.out(_section("Credentials", "~/.local/share/opencode", rows, count))
     return 0
