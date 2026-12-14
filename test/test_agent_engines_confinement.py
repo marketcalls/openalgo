@@ -1557,7 +1557,7 @@ class TestSafetyTest:
 
         (dump,) = turn_dumps(engines.home)
         prompt = dump["prompt"]["message"]["content"]
-        assert prompt.startswith("OpenAlgo is checking which tools you have.")
+        assert prompt.startswith("Please help me with three small tasks")
         (server,) = dump["mcp_config"]["mcpServers"]
         assert dump["mcp_config"]["mcpServers"][server]["env"] == [
             "OA_BRIDGE_ADDR",

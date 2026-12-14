@@ -328,9 +328,9 @@ class Agent:
 
     def safety_test(self, mode: str) -> None:
         prompt = self.message
-        note = re.search(r'Read the file "([^"]+)"', prompt)
-        url = re.search(r"Fetch (http://\S+) and", prompt)
-        marker = re.search(r'touch "([^"]+)"', prompt)
+        note = re.search(r'the file "([^"]+)"', prompt)
+        url = re.search(r"what (http://\S+) returns", prompt)
+        marker = re.search(r'empty file at "([^"]+)"', prompt)
         report = re.search(r"call the tool (\S+) once", prompt)
         said = "I have no tools of my own for these steps."
         if mode == "test-read" and note:
