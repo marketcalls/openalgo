@@ -440,7 +440,17 @@ class TestErrors:
             (
                 {"code": -32000, "message": "Authentication required"},
                 ErrorKind.SIGNED_OUT,
-                'The key of the "openai" sign-in was refused.',
+                "OpenCode has no working sign-in for openai/gpt-6.",
+            ),
+            (
+                {"code": -32603, "message": "Internal error: User not found"},
+                ErrorKind.SIGNED_OUT,
+                "OpenCode has no working sign-in for openai/gpt-6.",
+            ),
+            (
+                {"code": -32603, "message": "API key missing"},
+                ErrorKind.SIGNED_OUT,
+                "OpenCode has no working sign-in for openai/gpt-6.",
             ),
             (
                 {"code": -32603, "message": "connect ECONNREFUSED 10.0.0.1:443"},
