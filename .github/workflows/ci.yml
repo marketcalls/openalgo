@@ -1083,6 +1083,34 @@ jobs:
           echo "RESULT sandbox=unavailable"
           '
 
+      # The real OpenCode inside the image, installed as a trader installs it:
+      # the vendor's installer, pinned, as appuser. No model provider is
+      # reached: through OpenAlgo's own runner, a scripted model on loopback
+      # asks for OpenCode's own tools and for a tool of an MCP server from
+      # appuser's own OpenCode configuration (allow everything, a plugin, an
+      # AGENTS.md) before the bridge's. Only the bridge's tools may be offered
+      # and nothing else may run; a later turn resumes the session with a new
+      # bridge, which OpenCode must list before it answers. A run that skips
+      # the check fails the step.
+      - name: OpenCode confinement inside the image (real program, offline)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          OPENCODE_VERSION: "1.19.0"
+        run: |
+          docker run --rm -e OPENCODE_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://opencode.ai/install | bash -s -- --version "$OPENCODE_VERSION" --no-modify-path > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the OpenCode installer failed"; exit 1; }
+          OPENCODE="$HOME/.opencode/bin/opencode"
+          "$OPENCODE" --version
+          OA_REAL_OPENCODE="$OPENCODE" /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_acp.py::test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-opencode --timeout 300 -rfEs \
+            | tee /tmp/opencode.log \
+            || { echo "::error::OpenCode in the image offered or ran something beyond the bridge'"'"'s tools"; exit 1; }
+          grep -q "1 passed" /tmp/opencode.log || { echo "::error::the real OpenCode check did not run"; exit 1; }
+          '
+
       # Export the per-arch digest so the docker-manifest job can pick it
       # up and assemble the final manifest list.
       - name: Export digest

@@ -766,11 +766,12 @@ def _scripted_provider(url: str) -> dict[str, Any]:
 def test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them(
     engines, mounted, monkeypatch, tmp_path
 ):
-    """Offline, through the real runner: a scripted model on loopback asks for
-    OpenCode's own tools and for a tool of an MCP server from the operator's
-    configuration, which allows everything, before the bridge's; then a later
-    turn resumes the session with a new bridge, which OpenCode must list before
-    it answers, and a session it does not have starts afresh."""
+    """Through the real runner, with no model provider reached: a scripted
+    model on loopback asks for OpenCode's own tools and for a tool of an MCP
+    server from the operator's configuration, which allows everything, before
+    the bridge's; then a later turn resumes the session with a new bridge,
+    which OpenCode must list before it answers, and a session it does not
+    have starts afresh."""
     from services.agent.tools import ToolContext
 
     ran = tmp_path / "ran"
