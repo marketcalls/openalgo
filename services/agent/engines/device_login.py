@@ -292,7 +292,9 @@ def _ready_argv(spec: EngineSpec, *, signing_in: bool) -> tuple[str, ...]:
             f"OpenAlgo has not checked {title} yet. Choose Check again, then try once more.",
         )
     if not state.available:
-        raise SignInRefused("unavailable", state.reason or discovery.DOCKER_REASON)
+        raise SignInRefused(
+            "unavailable", state.reason or f"{title} is not available on this server."
+        )
     if state.installed is not True or not state.argv:
         if state.installed is False:
             sentence = (

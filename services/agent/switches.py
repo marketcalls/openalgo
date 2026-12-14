@@ -36,6 +36,16 @@ class Switch(StrEnum):
     CONNECTORS = "connectors"
     BOT_CONNECTORS = "bot_connectors"
     BOT_COMMANDS = "bot_commands"
+    BOT_COMMAND_LEVEL = "bot_command_level"
+    CHAT_COMMAND_LEVEL = "chat_level"
+
+
+#: The switches that keep a bot's commands off: its commands switch, or, in a
+#: container, a level below Full access, the chat's own or else the bot's. Only
+#: one at a time, since a level applies only once the switch is on.
+COMMAND_SWITCHES = frozenset(
+    {Switch.BOT_COMMANDS, Switch.BOT_COMMAND_LEVEL, Switch.CHAT_COMMAND_LEVEL}
+)
 
 
 #: The switches that keep orders off, each enough on its own.
@@ -53,6 +63,8 @@ class Place:
         name: The switch as its page labels it.
         where: The page, as the trader finds it.
         path: The page's address on this server; a bot's own page carries its id.
+            Empty for a control in the chat itself, which the card names but
+            does not open.
         said: How a run's prompt names it, when the page's label is a long
             sentence; empty to quote ``name``.
     """
@@ -123,6 +135,18 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
             "Run commands",
             "this bot's settings",
             bot_page + "commands",
+        ),
+        Switch.BOT_COMMAND_LEVEL: Place(
+            "Running commands in a container below Full access",
+            "Full access",
+            "this bot's settings",
+            bot_page + "commands",
+        ),
+        Switch.CHAT_COMMAND_LEVEL: Place(
+            "Running commands in a container below Full access",
+            "Full access",
+            "this chat",
+            "",
         ),
     }[switch]
 

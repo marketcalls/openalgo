@@ -255,6 +255,32 @@ describe('EnginesPanel', () => {
     expect(api.startEngineSignIn).not.toHaveBeenCalled()
   })
 
+  it('says the commands run on the machine that runs Docker, into the container', async () => {
+    const install =
+      "docker exec -it openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash'"
+    served = listing(
+      [
+        claudeSnapshot({
+          installed: false,
+          path: null,
+          candidates: [],
+          version: null,
+          install_command: install,
+        }),
+      ],
+      { docker: { container: 'openalgo-web', volume: 'openalgo_home' } }
+    )
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText(install)).toBeInTheDocument()
+    const note = within(claude).getByText(/OpenAlgo runs in the Docker container/)
+    expect(note).toHaveTextContent('openalgo-web')
+    expect(note).toHaveTextContent('the machine that runs Docker')
+    expect(note).toHaveTextContent('openalgo_home volume')
+    expect(screen.queryByText(/OpenAlgo runs as the user/)).not.toBeInTheDocument()
+  })
+
   it('starts the vendor device login for Codex and shows its code and link', async () => {
     served = listing([codexSnapshot({ signed_in: false })])
     startsWith(signInFlow())
@@ -892,6 +918,21 @@ describe('EnginesPanel safety test', () => {
     ).toBeVisible()
     expect(within(await row('Codex')).queryByText(/personal instructions/)).toBeNull()
   })
+
+  it("says when Codex's own sandbox cannot start on this server", async () => {
+    served = listing([
+      claudeSnapshot({ confinement: 'confined' }),
+      codexSnapshot({ confinement: 'confined', sandbox_blocked: true }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Codex')).getByText(
+        "Codex's own sandbox cannot start on this server, as is usual inside Docker and on Linux systems that restrict user namespaces, such as Ubuntu 23.10 and later. Codex runs no command unless a bot's commands allow it, and in a container they run only at Full access."
+      )
+    ).toBeVisible()
+    expect(within(await row('Claude Code')).queryByText(/own sandbox/)).toBeNull()
+  })
 })
 
 describe('EnginesPanel chats', () => {
@@ -1060,8 +1101,7 @@ describe('EnginesPanel chats', () => {
       'not available on this server',
       {
         available: false,
-        unavailable_reason:
-          "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them.",
+        unavailable_reason: 'Claude Code is not available on this server.',
       },
     ],
     ['not installed', { installed: false, path: null, candidates: [], version: null }],
