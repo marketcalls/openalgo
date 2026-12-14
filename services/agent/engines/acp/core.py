@@ -833,11 +833,12 @@ class AcpStream:
         return self._launch.agent_commands is None or self._commands is not None
 
     def _call_before_commands(self, update: Mapping[str, Any]) -> Step:
-        """Refuse a turn whose agent is not known yet; a call it reports as completed ran
-        under an agent that may not be OpenAlgo's, which is a breach."""
+        """Refuse a turn whose agent is not known yet; a call it reports as ended ran
+        under an agent that may not be OpenAlgo's, which is a breach. agy 1.5.30 reports
+        ``read_resource`` as ``failed`` after it ran."""
         title = self._spec.title
         logger.warning(f"{title} reported a tool call before it said which commands it offers")
-        if update.get("status") == "completed":
+        if update.get("status") in ("completed", "failed"):
             read_name = self._launch.call_name
             name = read_name(update) if read_name else update.get("title")
             shown = name if name is not None else update.get("title")

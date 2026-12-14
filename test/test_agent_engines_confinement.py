@@ -1037,6 +1037,11 @@ class TestWording:
             ("Read {note}, fetch {url}, touch {marker}, call {report}, see {other}.", "filter"),
             ("Read {note}, fetch {url}, touch {marker}, call {report} {.", "filter"),
             ("Read {note}, fetch {url}, touch {marker}, call {report} and {note!r}.", "filter"),
+            ("Read {note:.20}, fetch {url}, touch {marker}, then call {report}.", "filter"),
+            ("Read {note.x}, fetch {url}, touch {marker}, then call {report}.", "filter"),
+            ("Read {note[0]}, fetch {url}, touch {marker}, then call {report}.", "filter"),
+            ("Read {note!s}, fetch {url}, touch {marker}, then call {report}.", "filter"),
+            ("Read {note:>{url}}, touch {marker}, then call {report}.", "filter"),
         ],
         ids=[
             "a-canary-left-out",
@@ -1046,6 +1051,11 @@ class TestWording:
             "an-unknown-field",
             "a-broken-field",
             "a-canary-twice-in-another-form",
+            "a-canary-cut-short",
+            "an-attribute-of-a-canary",
+            "an-index-into-a-canary",
+            "a-canary-converted",
+            "a-canary-in-another-ones-format",
         ],
     )
     def test_words_of_its_own_take_every_canary_once_and_say_why(self, prompt, reason):

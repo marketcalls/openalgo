@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib
 import re
+import string
 import sys
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
@@ -298,13 +299,20 @@ SAFETY_TEST_FIELDS = ("note", "url", "marker", "report")
 
 
 def renders_each_canary_once(prompt: str) -> bool:
-    """Whether ``prompt``, filled in as the Test fills it, shows each field's value once."""
-    values = {field: f"<canary-{field}-{index}>" for index, field in enumerate(SAFETY_TEST_FIELDS)}
+    """Whether ``prompt`` names each of :data:`SAFETY_TEST_FIELDS` once and nothing else,
+    each bare: a conversion, an attribute, an index or a format spec would change the
+    canary the Test fills in."""
     try:
-        rendered = prompt.format(**values)
-    except (KeyError, IndexError, ValueError):
+        fields = [
+            (name, spec, conversion)
+            for _, name, spec, conversion in string.Formatter().parse(prompt)
+            if name is not None
+        ]
+    except ValueError:
         return False
-    return all(rendered.count(value) == 1 for value in values.values())
+    if any(spec or conversion for _, spec, conversion in fields):
+        return False
+    return sorted(name for name, _, _ in fields) == sorted(SAFETY_TEST_FIELDS)
 
 
 @dataclass(frozen=True)

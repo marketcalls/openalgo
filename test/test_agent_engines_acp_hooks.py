@@ -446,7 +446,7 @@ class TestAgentCommands:
 
         self.refused(push(stream, {"sessionUpdate": "available_commands_update"}))
 
-    @pytest.mark.parametrize("status", ["pending", "in_progress", "failed", None])
+    @pytest.mark.parametrize("status", ["pending", "in_progress", None])
     def test_a_tool_call_before_the_commands_refuses_the_turn(self, status):
         stream, _prompt = self.opened()
 
@@ -455,10 +455,11 @@ class TestAgentCommands:
         self.refused(step)
         assert step.violation is None
 
-    def test_a_tool_call_completed_before_the_commands_is_a_breach(self):
+    @pytest.mark.parametrize("status", ["completed", "failed"])
+    def test_a_tool_call_ended_before_the_commands_is_a_breach(self, status):
         stream, _prompt = self.opened()
 
-        step = push(stream, own_call("completed"))
+        step = push(stream, own_call(status))
 
         assert step.violation is not None and step.violation.names == ("read_file",)
 
