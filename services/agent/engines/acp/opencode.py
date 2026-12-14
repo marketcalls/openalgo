@@ -135,9 +135,12 @@ _SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
 # Console ... Signing in again will not renew this key."
 _KEY_EXPIRED = re.compile(r"api key (?:has |is )?(?:been )?expired|expired api key", re.I)
 _KEY = re.compile(
-    r"invalid (?:x-)?api[ _-]?key|api key (?:is |has been )?(?:invalid|not valid|missing|revoked)|"
-    r"incorrect api key|unauthori[sz]ed|\b401\b|authentication (?:failed|required)|"
-    r"(?:^|internal error: )user not found\b",
+    r"invalid (?:x-)?api[ _-]?key|api key (?:is |has been )?(?:invalid|not valid|revoked)|"
+    r"incorrect api key|unauthori[sz]ed|\b401\b|authentication failed",
+    re.I,
+)
+_NO_SIGN_IN = re.compile(
+    r"api key (?:is )?missing|authentication required|(?:^|internal error: )user not found\b",
     re.I,
 )
 _UNREACHED = re.compile(
@@ -285,8 +288,14 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
         )
     if _KEY_EXPIRED.search(text):
         return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "has expired")
-    if _KEY.search(text) or error.get("code") == -32000:
+    if _KEY.search(text):
         return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "was refused")
+    if _NO_SIGN_IN.search(text) or error.get("code") == -32000:
+        return (
+            ErrorKind.SIGNED_OUT,
+            f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
+            f"{_own(SPEC.sign_in.terminal_args)} on the machine running OpenAlgo, or {_ANOTHER}.",
+        )
     if _UNREACHED.search(text) or (
         isinstance(error.get("data"), dict)
         and error["data"].get("errorName") == "provider.no-route"
