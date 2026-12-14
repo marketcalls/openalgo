@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import {
   type EngineSnapshot,
@@ -9,6 +9,9 @@ import {
   testEngine,
 } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { EngineModelSelect } from './EngineModelSelect'
+import { chosenModel, modelValue } from './engineModelChoice'
 import { type Outcome, OutcomeLine, type OutcomeTone } from './EngineOutcome'
 import { storeSnapshot } from './engineListing'
 
@@ -29,6 +32,11 @@ function resultSentence(result: EngineTestResult, title: string): string {
   }
 }
 
+function ranOnSentence(model: string | null, listsModels: boolean, title: string): string {
+  if (model) return `It ran on ${model}.`
+  return listsModels ? `It ran on ${title}'s own default model.` : ''
+}
+
 export interface EngineSafetyTestProps {
   engine: EngineSnapshot
   /** The engine has been tested before, so the button reads "Test again". */
@@ -38,11 +46,14 @@ export interface EngineSafetyTestProps {
 /** The safety test: what it costs, a running state while it runs, and its result. */
 export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
   const queryClient = useQueryClient()
+  const selectId = useId()
   const [outcome, setOutcome] = useState<Outcome | null>(null)
+  const [choice, setChoice] = useState(() => modelValue(engine, engine.test_model))
   const { kind, title } = engine
+  const listsModels = (engine.models?.options.length ?? 0) > 0
 
   const run = useMutation({
-    mutationFn: () => testEngine(kind),
+    mutationFn: () => (listsModels ? testEngine(kind, chosenModel(choice)) : testEngine(kind)),
     onMutate: () => setOutcome(null),
     onSuccess: (answer) => {
       if (answer.snapshot) storeSnapshot(queryClient, answer.snapshot)
@@ -50,7 +61,12 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
       setOutcome({
         tone: RESULT_TONE[answer.result],
-        text: answer.message.trim() || resultSentence(answer.result, title),
+        text: [
+          answer.message.trim() || resultSentence(answer.result, title),
+          ranOnSentence(answer.model, listsModels, title),
+        ]
+          .filter(Boolean)
+          .join(' '),
       })
     },
     onError: (cause) =>
@@ -72,6 +88,22 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
         The test sends {title} one short request, which counts against the account it is signed in
         to, and can take up to about three minutes.
       </p>
+      <OutcomeLine
+        outcome={engine.test_note ? { tone: 'warning', text: engine.test_note } : null}
+      />
+      {listsModels ? (
+        <div className="space-y-1">
+          <Label htmlFor={selectId} className="text-xs">
+            Model to test on
+          </Label>
+          <EngineModelSelect
+            engine={engine}
+            id={selectId}
+            value={choice}
+            onValueChange={setChoice}
+          />
+        </div>
+      ) : null}
       <Button
         type="button"
         size="sm"
