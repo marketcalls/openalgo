@@ -266,19 +266,27 @@ function ServedEngineChats({ engine, state }: EngineChatsProps) {
       {onNote ? <p className="text-xs text-muted-foreground">{onNote}</p> : null}
       <OutcomeLine outcome={switchOutcome} />
       {ready && engine.enabled ? <AddAsModel engine={engine} /> : null}
-      {testable && engine.loads_personal_instructions ? (
+      {testable ? <EngineNotes engine={engine} /> : null}
+    </div>
+  )
+}
+
+function EngineNotes({ engine }: { engine: EngineSnapshot }) {
+  return (
+    <>
+      {engine.loads_personal_instructions ? (
         <p className="text-xs text-muted-foreground">
           {engine.title} also reads your personal instructions file from its own folder on the
           machine running OpenAlgo, so what you wrote there applies to these chats too.
         </p>
       ) : null}
-      {testable && engine.sandbox_blocked ? (
+      {engine.sandbox_blocked ? (
         <p className="text-xs text-muted-foreground">
           {engine.title}'s own sandbox cannot start on this server, as is usual inside Docker.
           OpenAlgo never lets {engine.title} run commands or change files, so its chats keep the
           same limits.
         </p>
       ) : null}
-    </div>
+    </>
   )
 }
