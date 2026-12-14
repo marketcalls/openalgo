@@ -93,12 +93,13 @@ def test_the_timings_and_the_session_window_agree(calendar):
 
 def test_the_holidays_of_the_year_it_is_in_india(monkeypatch):
     asked: list[int] = []
+
+    def holidays_of(year: int) -> list:
+        asked.append(year)
+        return []
+
     monkeypatch.setattr(market_calendar_service, "datetime", UtcServerTime)
-    monkeypatch.setattr(
-        market_calendar_service,
-        "get_holidays_by_year",
-        lambda year: asked.append(year) or [],
-    )
+    monkeypatch.setattr(market_calendar_service, "get_holidays_by_year", holidays_of)
 
     market_calendar_service.get_holidays()
 
