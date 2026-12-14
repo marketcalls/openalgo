@@ -19,7 +19,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytz
-from sqlalchemy import null, update
+from sqlalchemy import bindparam, null, select, type_coerce, update
 
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -27,13 +27,50 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.sandbox_db import SandboxOrders, SandboxPositions, SandboxTrades, db_session
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
-from sandbox.fund_manager import FundManager
+from sandbox.fund_manager import (
+    LEDGER_NUMERIC,
+    FundManager,
+    ensure_decimal_precision_supported,
+    quantize_ledger_amount,
+    quantize_margin_reservation,
+)
 from sandbox.position_locks import holds_position_lock
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
 logger = get_logger(__name__)
+
+
+def _persist_order_decimal_fields(order, values):
+    """Persist the order's margin reservation at ledger precision.
+
+    The ORM mapping for ``margin_blocked`` is two decimal places. Write the
+    normalized Sandbox reservation with a typed bind parameter; cancellation
+    reads it with the same high-precision SQL type. The database precision
+    guard prevents silent truncation on fixed-scale databases.
+    """
+    values = {
+        name: quantize_ledger_amount(value)
+        for name, value in values.items()
+        if value is not None
+    }
+    if not values:
+        return {}
+
+    ensure_decimal_precision_supported(SandboxOrders, values)
+    assignments = {
+        getattr(SandboxOrders, name): bindparam(f"order_{name}", type_=LEDGER_NUMERIC)
+        for name in values
+    }
+    parameters = {f"order_{name}": value for name, value in values.items()}
+    db_session.execute(
+        update(SandboxOrders).where(SandboxOrders.id == order.id).values(assignments),
+        parameters,
+        execution_options={"synchronize_session": False},
+    )
+    return values
+
 
 #: Statuses an order can still be modified or cancelled from. Both are
 #: conditional UPDATEs on this set, as the engine's fill claim is, so a fill,
@@ -560,6 +597,11 @@ class OrderManager:
                             f"Order will reverse position - margin for {excess_qty} shares: ₹{actual_margin_to_block}"
                         )
 
+            # The Sandbox ledger persists eight fractional places. Round a
+            # positive reservation upward once here, then use this identical
+            # amount for the funds debit and the order's cancellation record.
+            actual_margin_to_block = quantize_margin_reservation(actual_margin_to_block)
+
             # Check margin availability and block margin if needed
             # Margin is required for:
             # - All BUY orders (long positions)
@@ -605,7 +647,8 @@ class OrderManager:
                     # by the handler while the margin stayed blocked, with no
                     # order to release it. The GTT paths stage the same way.
                     success, block_msg = self.fund_manager.stage_margin_delta(
-                        actual_margin_to_block, f"Order: {symbol} {action} {quantity}"
+                        actual_margin_to_block,
+                        f"Order: {symbol} {action} {quantity}",
                     )
                     if not success:
                         db_session.rollback()
@@ -696,6 +739,22 @@ class OrderManager:
             # For MARKET orders, store the LTP we used for margin calculation as reference price
             order_price_to_store = margin_calculation_price if price_type == "MARKET" else price
 
+            # SQLite retains the original Decimal bind value despite the ORM's
+            # two-decimal result mapping. Fixed-scale databases must have enough
+            # physical scale or reject the order rather than silently alter its
+            # reference/trigger price.
+            ensure_decimal_precision_supported(
+                SandboxOrders,
+                {
+                    "price": Decimal(str(order_price_to_store))
+                    if order_price_to_store is not None
+                    else None,
+                    "trigger_price": Decimal(str(trigger_price))
+                    if trigger_price is not None
+                    else None,
+                },
+            )
+
             # SL/SL-M orders whose trigger hasn't fired yet start life resting in
             # the exchange's Stop-Loss order book, not the regular order book -
             # mirrored here as "trigger pending" rather than "open" (matches the
@@ -730,14 +789,24 @@ class OrderManager:
                 # have 0.00 and still use the recalculation fallback.
                 # Use SQL NULL explicitly so the mapped Python default does not
                 # replace the zero-reservation sentinel with 0.00.
-                margin_blocked=(
-                    actual_margin_to_block if actual_margin_to_block > 0 else null()
-                ),
+                # Write the precise reservation separately after INSERT. The
+                # mapped DECIMAL(10,2) type would otherwise quantize it.
+                margin_blocked=null(),
                 gtt_leg_id=order_data.get("gtt_leg_id"),
                 order_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
             )
 
             db_session.add(order)
+            db_session.flush()
+
+            _persist_order_decimal_fields(
+                order,
+                {
+                    "margin_blocked": actual_margin_to_block
+                    if actual_margin_to_block > 0
+                    else None,
+                },
+            )
             db_session.commit()
 
             logger.info(f"Order placed: {orderid} - {symbol} {action} {quantity} @ {price_type}")
@@ -1046,12 +1115,22 @@ class OrderManager:
             release_amount = None
             release_note = None
 
+            # Read reservation and fallback price with a high-precision result
+            # type. ORM attributes use the model's two-decimal display scale.
+            precision_row = db_session.execute(
+                select(
+                    type_coerce(SandboxOrders.margin_blocked, LEDGER_NUMERIC).label(
+                        "margin_blocked"
+                    ),
+                    type_coerce(SandboxOrders.price, LEDGER_NUMERIC).label("price"),
+                ).where(SandboxOrders.id == order.id)
+            ).first()
+            recorded_amount = precision_row.margin_blocked if precision_row else None
+            recorded_order_price = precision_row.price if precision_row else None
+
             # New zero reservations are stored as NULL; old migrations used
             # zero as the column default, so those rows still need fallback.
-            recorded_amount = getattr(order, "margin_blocked", None)
-            has_recorded_margin = hasattr(order, "margin_blocked") and (
-                recorded_amount is None or recorded_amount > 0
-            )
+            has_recorded_margin = recorded_amount is None or recorded_amount > 0
 
             # Rows created before the NULL sentinel can still be recognized as
             # no-margin closes while their position is open. Other legacy zeros
@@ -1121,7 +1200,7 @@ class OrderManager:
                                 logger.exception(f"Error fetching quote for margin release: {e}")
                                 order_price = Decimal("0")
                         else:
-                            order_price = order.price
+                            order_price = recorded_order_price
 
                         # Calculate margin that was blocked
                         if order_price > 0:
@@ -1134,8 +1213,8 @@ class OrderManager:
                                 order.action,
                             )
                             if margin_blocked:
-                                release_amount = margin_blocked
-                                release_note = f"Released calculated margin ₹{margin_blocked} for cancelled order {orderid}"
+                                release_amount = quantize_margin_reservation(margin_blocked)
+                                release_note = f"Released calculated margin ₹{release_amount} for cancelled order {orderid}"
                     else:
                         release_note = f"No margin to release for cancelled order {orderid} ({order.action} {order.product})"
 
@@ -1174,7 +1253,10 @@ class OrderManager:
             # here could undo the claim and still let this method report 200.
             if release_amount is not None:
                 released, reason = self.fund_manager.stage_release_margin(
-                    release_amount, 0, f"Order cancelled: {orderid}", log=False
+                    release_amount,
+                    0,
+                    f"Order cancelled: {orderid}",
+                    log=False,
                 )
                 if not released:
                     db_session.rollback()

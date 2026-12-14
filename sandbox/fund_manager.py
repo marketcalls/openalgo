@@ -21,14 +21,14 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_EVEN
 
 import pytz
 
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sqlalchemy import Float, inspect, select, type_coerce, update
+from sqlalchemy import Float, Numeric, bindparam, inspect, select, type_coerce, update
 
 from database.sandbox_db import (
     SandboxFunds,
@@ -42,6 +42,70 @@ from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
 logger = get_logger(__name__)
+
+# Internal Sandbox ledger precision. Eight fractional places preserve the
+# precision used by common crypto quotes while remaining within the practical
+# precision of SQLite's NUMERIC-affinity storage at Sandbox account magnitudes.
+# This is independent of the two-decimal presentation convention used by the
+# funds API. Calculations remain Decimal; only the persisted ledger boundary is
+# normalized to this scale. SQLite does not enforce DECIMAL scale, while other
+# databases must have a compatible physical schema.
+LEDGER_SCALE = 8
+LEDGER_QUANTUM = Decimal("0.00000001")
+LEDGER_NUMERIC = Numeric(38, LEDGER_SCALE, asdecimal=True)
+
+
+def quantize_ledger_amount(value):
+    """Normalize a persisted Sandbox ledger amount to its supported scale."""
+    return Decimal(str(value)).quantize(LEDGER_QUANTUM, rounding=ROUND_HALF_EVEN)
+
+
+def quantize_margin_reservation(value):
+    """Round a positive reservation upward to the smallest ledger unit.
+
+    This is a precision boundary, not currency-symbol rounding. Rounding a
+    required margin upward avoids under-reserving because of finite ledger
+    precision; cancellation releases the exact amount recorded on the order.
+    """
+    amount = Decimal(str(value))
+    if amount > 0:
+        return amount.quantize(LEDGER_QUANTUM, rounding=ROUND_CEILING)
+    return quantize_ledger_amount(amount)
+
+
+def ensure_decimal_precision_supported(model, values):
+    """Refuse silent precision loss on databases that enforce DECIMAL scale.
+
+    SQLite stores NUMERIC-affinity values without enforcing the declared scale,
+    so the existing Sandbox schema can retain fractional margin values there.
+    On databases with fixed-scale DECIMAL columns, check the actual table
+    definition before writing values that need more fractional places. A schema
+    migration is required on those databases; silently accepting rounded values
+    would make the ledger internally inconsistent.
+    """
+    bind = db_session.get_bind()
+    if bind.dialect.name == "sqlite":
+        return
+
+    table = model.__table__
+    actual_columns = {
+        column["name"]: column["type"]
+        for column in inspect(bind).get_columns(table.name, schema=table.schema)
+    }
+    for name, value in values.items():
+        if value is None:
+            continue
+        decimal_value = value if isinstance(value, Decimal) else Decimal(str(value))
+        fractional_places = max(0, -decimal_value.normalize().as_tuple().exponent)
+        actual_type = actual_columns.get(name)
+        actual_scale = getattr(actual_type, "scale", None)
+        if actual_scale is not None and fractional_places > actual_scale:
+            raise RuntimeError(
+                f"Cannot persist {name}={decimal_value} without precision loss: "
+                f"{table.name}.{name} has database scale {actual_scale}. "
+                "Increase the database column scale before using high-precision "
+                "Sandbox margin accounting on this database."
+            )
 
 #: Every money column of a funds row. A write is applied only if none of them
 #: moved since it was read, so two writers can never both start from the same
@@ -74,12 +138,11 @@ class FundsSnapshot:
     """One read of a funds row.
 
     Attributes:
-        values: Each money column as the ORM reads it (Decimal rounded to the
-            column's two places, or None). Every calculation starts from these,
-            exactly as it did when the row was read through the ORM.
-        stored: The same columns exactly as stored. The write compares against
-            these, because the stored value can carry more places than the
-            rounded one and would never compare equal to it.
+        values: Every money column read with the Sandbox ledger's high-precision
+            Decimal type. Calculations must never start from the two-decimal
+            ORM representation used by the presentation-facing model.
+        stored: Raw database comparison values used only by the existing
+            compare-and-set predicate. They are never used for arithmetic.
     """
 
     values: dict
@@ -98,7 +161,13 @@ def read_funds_snapshot(user_id) -> FundsSnapshot | None:
     Returns:
         The snapshot, or None when the user has no funds row.
     """
-    columns = [getattr(SandboxFunds, name) for name in _MONEY_COLUMNS]
+    columns = [
+        type_coerce(getattr(SandboxFunds, name), LEDGER_NUMERIC).label(name)
+        for name in _MONEY_COLUMNS
+    ]
+    # Keep the raw comparison representation separate from the Decimal
+    # calculation values. Float here is only for the CAS equality predicate;
+    # it is never used in financial arithmetic.
     stored = [
         type_coerce(getattr(SandboxFunds, name), Float).label(f"stored_{name}")
         for name in _MONEY_COLUMNS
@@ -125,23 +194,25 @@ def _expire_cached_funds(user_id) -> None:
 def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict) -> bool:
     """Write ``new_values`` only if the row still holds what ``snapshot`` read.
 
-    Only the columns whose value actually changes are written, which is what
-    the ORM's own flush does, so a funds row ends up byte for byte the same as
-    it did when these methods assigned attributes and committed. Nothing is
-    committed here.
-
-    Args:
-        user_id: The funds row's owner.
-        snapshot: The read the new values were computed from.
-        new_values: Column name to new Decimal value.
-
-    Returns:
-        True if written (or there was nothing to write), False if another
-        writer changed the row in between and the caller must read again.
+    Values are bound with the high-precision Decimal type rather than the
+    model's two-decimal Numeric mapping. The conditional write remains the same
+    compare-and-set operation, so concurrent order/GTT updates cannot overwrite
+    one another. Nothing is committed here.
     """
-    changes = {name: value for name, value in new_values.items() if value != snapshot.values[name]}
+    normalized_values = {
+        name: quantize_ledger_amount(value) if value is not None else None
+        for name, value in new_values.items()
+    }
+    changes = {
+        name: value
+        for name, value in normalized_values.items()
+        if value != snapshot.values[name]
+    }
     if not changes:
         return True
+
+    ensure_decimal_precision_supported(SandboxFunds, changes)
+
     stmt = update(SandboxFunds).where(SandboxFunds.user_id == user_id)
     for name in _MONEY_COLUMNS:
         column = getattr(SandboxFunds, name)
@@ -149,9 +220,17 @@ def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict)
         if stored is None:
             stmt = stmt.where(column.is_(None))
         else:
-            stmt = stmt.where(type_coerce(column, Float) == stored)
+            stmt = stmt.where(type_coerce(column, LEDGER_NUMERIC) == stored)
+
+    assignments = {
+        getattr(SandboxFunds, name): bindparam(f"new_{name}", type_=LEDGER_NUMERIC)
+        for name in changes
+    }
+    parameters = {f"new_{name}": value for name, value in changes.items()}
     result = db_session.execute(
-        stmt.values(**changes), execution_options={"synchronize_session": False}
+        stmt.values(assignments),
+        parameters,
+        execution_options={"synchronize_session": False},
     )
     if result.rowcount != 1:
         return False
@@ -417,81 +496,81 @@ class FundManager:
         return apply_funds_change(self.user_id, compute, ensure=self._ensure_funds_initialized)
 
     def check_margin_available(self, required_margin):
-        """Check if user has sufficient margin available"""
+        """Check available funds using the full-precision ledger snapshot."""
         try:
             funds = self._ensure_funds_initialized()
-
             if not funds:
                 return False, "Funds not initialized"
 
-            required_margin = Decimal(str(required_margin))
+            snapshot = read_funds_snapshot(self.user_id)
+            if snapshot is None:
+                return False, "Funds not initialized"
 
-            if funds.available_balance >= required_margin:
+            required_margin = quantize_margin_reservation(required_margin)
+            available_balance = snapshot.values["available_balance"]
+
+            if available_balance >= required_margin:
                 return True, "Sufficient margin available"
-            else:
-                shortage = required_margin - funds.available_balance
-                return (
-                    False,
-                    f"Insufficient funds. Required: ₹{required_margin}, Available: ₹{funds.available_balance}, Shortage: ₹{shortage}",
-                )
+
+            shortage = required_margin - available_balance
+            return (
+                False,
+                f"Insufficient funds. Required: ₹{required_margin}, Available: ₹{available_balance}, Shortage: ₹{shortage}",
+            )
 
         except Exception as e:
             logger.exception(f"Error checking margin for user {self.user_id}: {e}")
             return False, f"Error checking margin: {str(e)}"
 
     def stage_margin_delta(self, delta, description=""):
-        """Apply a margin change WITHOUT committing, so a caller can make the
-        funds move and its own state change one transaction.
+        """Apply a margin change without committing, so the caller can make
+        the funds move and its own state change one transaction.
 
-        block_margin and release_margin each commit on their own. That is right
-        for a plain order, but it makes a GTT transition two separate commits:
-        the funds move, then the GTT row is written, and a failure in between
-        leaves the ledger and the row disagreeing about the same money with
-        nothing to reconcile them. Callers that must be atomic stage the change
-        here and commit once, so either both land or neither does.
-
-        Args:
-            delta: Positive to block (reserve), negative to release.
-            description: For the log line.
-
-        Returns:
-            ``(ok, message)``. The caller must commit on success and roll back
-            on failure - nothing is committed here.
+        The update remains a single conditional SQL statement, including the
+        available/used-margin guard. Explicit high-precision bind and expression
+        types prevent the model's two-decimal mapping from rounding the delta.
         """
         try:
             if not self._ensure_funds_initialized():
                 return False, "Funds not initialized"
 
             delta = Decimal(str(delta))
+            delta = (
+                quantize_margin_reservation(delta)
+                if delta > 0
+                else quantize_ledger_amount(delta)
+            )
             if delta == 0:
                 return True, "No change"
 
-            # A single UPDATE that computes the new balance in SQL, not in
-            # Python. Reading the row, adjusting it in memory and letting the
-            # caller commit is a lost update: two threads each read the same
-            # starting balance, each write their own total, and the second
-            # commit erases the first - two GTTs reserving 950 each while the
-            # ledger moved only once. The class lock cannot help, because it is
-            # released long before the caller commits, and it protects nothing
-            # against a second process.
-            #
-            # The sufficiency check is part of the WHERE clause for the same
-            # reason: checking in Python and updating afterwards is
-            # check-then-act, and rowcount tells us which of the two happened.
+            ensure_decimal_precision_supported(
+                SandboxFunds,
+                {"available_balance": delta, "used_margin": delta},
+            )
+
+            available = type_coerce(SandboxFunds.available_balance, LEDGER_NUMERIC)
+            used = type_coerce(SandboxFunds.used_margin, LEDGER_NUMERIC)
+            delta_parameter = bindparam("margin_delta", type_=LEDGER_NUMERIC)
+
             stmt = update(SandboxFunds).where(SandboxFunds.user_id == self.user_id)
             if delta > 0:
-                stmt = stmt.where(SandboxFunds.available_balance >= delta)
+                stmt = stmt.where(available >= delta_parameter)
             else:
-                # Releasing more than is actually reserved would drive
-                # used_margin negative and credit the difference as available
-                # cash - money the account never had. Guarded in the same
-                # statement so the check cannot be raced past.
-                stmt = stmt.where(SandboxFunds.used_margin >= -delta)
+                # Releasing more than is reserved would invent cash. Guard the
+                # release in the same statement so it cannot race another writer.
+                stmt = stmt.where(used >= -delta_parameter)
+
             stmt = stmt.values(
-                available_balance=SandboxFunds.available_balance - delta,
-                used_margin=SandboxFunds.used_margin + delta,
+                {
+                    SandboxFunds.available_balance: available - delta_parameter,
+                    SandboxFunds.used_margin: used + delta_parameter,
+                }
             )
-            result = db_session.execute(stmt, execution_options={"synchronize_session": False})
+            result = db_session.execute(
+                stmt,
+                {"margin_delta": delta},
+                execution_options={"synchronize_session": False},
+            )
 
             if result.rowcount != 1:
                 if delta > 0:
@@ -501,11 +580,7 @@ class FundManager:
                     f"Cannot release ₹{-delta}: more than the reserved margin",
                 )
 
-            # The in-memory copy is now stale; drop it so later reads see the
-            # value the database actually holds.
             _expire_cached_funds(self.user_id)
-
-            # Deliberately no commit: the caller owns the transaction.
             logger.info(f"Staged ₹{delta} margin change for user {self.user_id}. {description}")
             return True, f"Margin change staged: ₹{delta}"
         except Exception as e:
@@ -513,9 +588,9 @@ class FundManager:
             return False, f"Error staging margin: {str(e)}"
 
     def block_margin(self, amount, description=""):
-        """Block margin for a trade"""
+        """Block margin for a trade using the Sandbox ledger precision."""
         try:
-            amount = Decimal(str(amount))
+            amount = quantize_margin_reservation(amount)
 
             def compute(funds):
                 # A negative "block" is a release wearing the wrong name: it
@@ -559,7 +634,12 @@ class FundManager:
             return False, f"Error blocking margin: {str(e)}"
 
     def stage_release_margin(
-        self, amount, realized_pnl=0, description="", count_today=True, log=True
+        self,
+        amount,
+        realized_pnl=0,
+        description="",
+        count_today=True,
+        log=True,
     ):
         """Release blocked margin and book P&L WITHOUT committing.
 
@@ -580,8 +660,8 @@ class FundManager:
         Returns:
             ``(ok, message)``. Nothing is committed.
         """
-        amount = Decimal(str(amount))
-        realized_pnl = Decimal(str(realized_pnl))
+        amount = quantize_ledger_amount(amount)
+        realized_pnl = quantize_ledger_amount(realized_pnl)
 
         def compute(funds):
             # A negative release blocks margin and destroys available cash;
@@ -621,8 +701,8 @@ class FundManager:
 
     def _log_release(self, amount, realized_pnl, description):
         logger.info(
-            f"Released ₹{Decimal(str(amount))} margin for user {self.user_id}. "
-            f"Realized P&L: ₹{Decimal(str(realized_pnl))}. {description}"
+            f"Released ₹{quantize_ledger_amount(amount)} margin for user {self.user_id}. "
+            f"Realized P&L: ₹{quantize_ledger_amount(realized_pnl)}. {description}"
         )
 
     def release_margin(self, amount, realized_pnl=0, description=""):
@@ -652,7 +732,7 @@ class FundManager:
         Returns:
             ``(ok, message)``. Nothing is committed.
         """
-        amount = Decimal(str(amount))
+        amount = quantize_ledger_amount(amount)
 
         def compute(funds):
             if amount <= 0:
@@ -689,7 +769,7 @@ class FundManager:
 
     def _log_transfer(self, amount, description):
         logger.debug(
-            f"Transferred ₹{Decimal(str(amount))} margin to holdings for user "
+            f"Transferred ₹{quantize_ledger_amount(amount)} margin to holdings for user "
             f"{self.user_id}. {description}"
         )
 
@@ -721,7 +801,7 @@ class FundManager:
         Returns:
             ``(ok, message)``. Nothing is committed.
         """
-        amount = Decimal(str(amount))
+        amount = quantize_ledger_amount(amount)
 
         def compute(funds):
             # A negative credit debits available_balance with none of the
@@ -743,7 +823,7 @@ class FundManager:
 
     def _log_credit(self, amount, description):
         logger.info(
-            f"Credited ₹{Decimal(str(amount))} sale proceeds for user {self.user_id}. {description}"
+            f"Credited ₹{quantize_ledger_amount(amount)} sale proceeds for user {self.user_id}. {description}"
         )
 
     def credit_sale_proceeds(self, amount, description=""):
@@ -794,7 +874,7 @@ class FundManager:
         Returns:
             ``(ok, message)``. Nothing is committed.
         """
-        amount = Decimal(str(amount))
+        amount = quantize_ledger_amount(amount)
 
         def compute(funds):
             # A negative charge is a credit wearing the wrong name: it would
@@ -832,8 +912,8 @@ class FundManager:
         Returns:
             ``(ok, message)``. Nothing is committed.
         """
-        amount = Decimal(str(amount))
-        realized_pnl = Decimal(str(realized_pnl))
+        amount = quantize_ledger_amount(amount)
+        realized_pnl = quantize_ledger_amount(realized_pnl)
 
         def compute(funds):
             # Release margin back to available balance
@@ -871,7 +951,7 @@ class FundManager:
     def update_unrealized_pnl(self, unrealized_pnl):
         """Update unrealized P&L from open positions"""
         try:
-            unrealized_pnl = Decimal(str(unrealized_pnl))
+            unrealized_pnl = quantize_ledger_amount(unrealized_pnl)
 
             def compute(funds):
                 return (
