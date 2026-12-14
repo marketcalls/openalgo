@@ -34,6 +34,7 @@ from database.agent_commands_db import StoredCommands
 from services.agent.commands import sandbox
 from services.agent.commands.levels import ASK, BUILTIN_REF, FULL, LEVELS, CommandGrant
 from services.agent.switches import Switch
+from utils import install_kind
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -122,11 +123,36 @@ REFUSING: Mapping[str, str] = {
     ),
 }
 CHECKING = "OpenAlgo is checking whether it can box commands on this computer."
-IN_DOCKER = (
+IN_CONTAINER = (
     "Commands run inside the OpenAlgo container, which holds .env and the database. The "
     "container does not keep a command away from them. A bot's own folder is inside the "
     "container too, so it is emptied when the container is made again."
 )
+#: Docker's default seccomp profile refuses the user namespace bubblewrap needs,
+#: for OpenAlgo's box and Codex's own sandbox alike (CI's image steps).
+CONTAINER_FULL_ONLY = (
+    "In a container, commands run only at Full access. OpenAlgo cannot box a command there, "
+    "and Docker's default settings stop Codex's own sandbox too, so at Ask for approval and "
+    "Approve for me a bot runs no command, in any chat. Choose Full access for the bot, and "
+    "for a chat that has its own level, to run commands in the container."
+)
+#: SECURITY: the known open risk of Full access in a container, where the
+#: user every command runs as owns OpenAlgo's folder (appuser and /app).
+CONTAINER_FULL_RISK = (
+    "In a container, Full access runs every command without a sandbox and without approval "
+    "cards, as the user that owns OpenAlgo's folder, so a command can read OpenAlgo's own "
+    "files, .env and the broker keys in it, and could place an order without the order "
+    "approval card."
+)
+CONTAINER_BWRAP_REFUSED = (
+    "This container has bubblewrap installed but does not let it start a box, so an API model "
+    "runs no command here, at Full access too; Claude Code and Codex still run theirs at Full "
+    "access. Remove bubblewrap from the container to let an API model run commands at Full "
+    "access."
+)
+#: The field a request sets to true to confirm Full access in a container.
+CONFIRMED_FIELD = "full_access_confirmed"
+FULL_ACCESS_CHANGE = "command_full_access"
 ENGINE_CHILDREN = (
     "Stop ends the command Claude Code or Codex is running, but not a process that command "
     "started on its own to outlive it (Start-Process, nohup, setsid)."
@@ -156,6 +182,13 @@ MEMORY_CAP_PARTIAL = (
     "and files they write to /tmp or /dev/shm, are not counted, and on macOS only the check "
     "every half second stops a command over it."
 )
+
+
+class FullAccessUnconfirmed(Exception):
+    """Full access was asked for in a container without the trader confirming what it
+    means; the message is the sentence to confirm."""
+
+
 CHANGE_FIELDS: Mapping[str, str] = {
     "commands_on": "Commands",
     "command_level": "Command approval",
@@ -275,21 +308,27 @@ def _scratch_refusal(folder: str) -> str | None:
     return None
 
 
+def _refusal_note(status: sandbox.Status) -> str:
+    """Why a box that cannot start refuses an API model's commands, and what to do."""
+    if install_kind.in_container():
+        return CONTAINER_BWRAP_REFUSED
+    return REFUSING.get(status.reason or "", REFUSING[sandbox.SELF_CHECK_FAILED])
+
+
 def platform_notes() -> list[str]:
     """What the setting says about where commands run on this computer."""
-    from services.agent.engines import discovery
-
     status = sandbox.status()
-    notes = [IN_DOCKER] if discovery.in_docker() else []
+    container = install_kind.in_container()
+    notes = [IN_CONTAINER, CONTAINER_FULL_ONLY] if container else []
     if status.state == sandbox.ON:
         notes.append(HIDDEN)
     elif status.state == sandbox.REFUSING:
-        notes.append(REFUSING.get(status.reason or "", REFUSING[sandbox.SELF_CHECK_FAILED]))
+        notes.append(_refusal_note(status))
     elif status.state == sandbox.CHECKING:
         notes.append(CHECKING)
     else:
         notes.append(NOT_HIDDEN)
-        if status.reason == sandbox.NO_BWRAP:
+        if status.reason == sandbox.NO_BWRAP and not container:
             notes.append(INSTALL_BWRAP)
     notes += [
         ENGINES_NOT_BOXED,
@@ -321,18 +360,46 @@ def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
             {
                 "level": level,
                 "label": LEVEL_LABELS[level],
-                "hint": FULL_RISK if level == FULL else LEVEL_HINTS[level],
+                "hint": full_risk() if level == FULL else LEVEL_HINTS[level],
             }
             for level in LEVELS
         ],
         "warning": WARNING,
         "notes": platform_notes(),
         "sandbox": sandbox.status().state,
+        "full_access_confirmation": full_access_confirmation(),
     }
 
 
+def full_access_confirmation() -> str | None:
+    """What the trader confirms before Full access, for a bot or a chat; None where
+    choosing it needs no confirmation."""
+    return CONTAINER_FULL_RISK if install_kind.in_container() else None
+
+
+def full_risk() -> str:
+    """Full access's hint on the level picker."""
+    return full_access_confirmation() or FULL_RISK
+
+
+def confirmed(body: Mapping[str, Any]) -> bool:
+    """Whether ``body`` confirms Full access.
+
+    Raises:
+        ValueError: :data:`CONFIRMED_FIELD` is there but not true or false.
+    """
+    value = body.get(CONFIRMED_FIELD, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{CONFIRMED_FIELD} must be true or false")
+    return value
+
+
+def _confirmation_change(summary: str, confirmation: str) -> agent_db.BotChange:
+    return agent_db.BotChange(FULL_ACCESS_CHANGE, summary, "", confirmation)
+
+
 def _checked(body: Mapping[str, Any], stored: StoredCommands) -> StoredCommands:
-    unknown = sorted(set(body) - {"on", "level", "folder"})
+    unknown = sorted(set(body) - {"on", "level", "folder", CONFIRMED_FIELD})
     if unknown:
         raise ValueError(f"Unknown command settings: {', '.join(unknown)}")
     on, level, folder = stored.on, stored.level, stored.folder
@@ -388,9 +455,41 @@ def update(bot_id: int | None, user_id: str, body: Mapping[str, Any]) -> dict[st
     """
     before = agent_commands_db.stored_commands(bot_id, user_id)
     after = _checked(body, before)
-    if not agent_commands_db.save_commands(bot_id, user_id, after, _changes(before, after, bot_id)):
+    trader_confirmed = confirmed(body)
+    changes = _changes(before, after, bot_id)
+    confirmation = full_access_confirmation()
+    at_full = after.on and after.level == FULL
+    if confirmation is not None and at_full and not (before.on and before.level == FULL):
+        if not trader_confirmed:
+            raise FullAccessUnconfirmed(confirmation)
+        changes.append(_confirmation_change("Full access confirmed in a container", confirmation))
+    if not agent_commands_db.save_commands(bot_id, user_id, after, changes):
         raise OSError("Could not save the command settings")
     return view(bot_id, user_id)
+
+
+def set_chat_level(
+    conversation_id: int, user_id: str, level: str | None, *, confirmed_full: bool
+) -> bool:
+    """Store a chat's own level, None to follow its bot. False when there is no such chat.
+
+    Raises:
+        FullAccessUnconfirmed: The chat moves to Full access in a container, not confirmed.
+        SQLAlchemyError: The read or the write failed.
+    """
+    confirmation = full_access_confirmation()
+    change = None
+    if level == FULL and confirmation is not None:
+        current = agent_commands_db.chat_level(conversation_id, user_id)
+        if current is None:
+            return False
+        if current.level != FULL:
+            if not confirmed_full:
+                raise FullAccessUnconfirmed(confirmation)
+            change = _confirmation_change(
+                f"Full access confirmed in a container for chat {conversation_id}", confirmation
+            )
+    return agent_commands_db.set_conversation_level(conversation_id, user_id, level, change)
 
 
 def grant_for(
@@ -420,11 +519,26 @@ def _grant(
         return None
     if stored.folder is None and not _made(default_folder(bot_id)):
         return None
-    own = conversation.get("command_level") if conversation is not None else None
-    level = agent_commands_db.level_of(own) if own is not None else stored.level
+    level = _level(stored, conversation)
+    if container_refuses(level):
+        return None
     return CommandGrant(
         level=level, folder=folder_of(bot_id, stored), bot_id=bot_id, bot_name=bot_name
     )
+
+
+def _level(stored: StoredCommands, conversation: Mapping[str, Any] | None) -> str:
+    own = conversation.get("command_level") if conversation is not None else None
+    return agent_commands_db.level_of(own) if own is not None else stored.level
+
+
+def container_refuses(level: str) -> bool:
+    """Whether running in a container keeps a command at ``level`` from running.
+
+    SECURITY: nothing can box a command inside the container, so below Full
+    access, where the trader expects a limit, it runs none.
+    """
+    return level != FULL and install_kind.in_container()
 
 
 def _offers_commands(surface: str) -> bool:
@@ -444,8 +558,10 @@ def granted(
     trading routine's allowance) runs no command, whatever the bot's level, and
     neither does a surface with no approval card (voice), whatever the model.
     Fails closed: a chat or setting that cannot be read gives no commands. A
-    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off, on a
-    surface that offers commands.
+    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off; a
+    level a container refuses (:func:`container_refuses`) has
+    :attr:`Switch.CHAT_COMMAND_LEVEL` named off when it is the chat's own, else
+    :attr:`Switch.BOT_COMMAND_LEVEL`; each on a surface that offers commands.
     """
     if trades_alone or not context.user_id or not _offers_commands(context.surface):
         return replace(context, commands=None)
@@ -466,5 +582,9 @@ def granted(
     if not stored.on:
         off = context.switches_off | {Switch.BOT_COMMANDS.value}
         return replace(context, commands=None, switches_off=off)
-    grant = _grant(bot_id, bot_name, stored, {"command_level": level})
-    return replace(context, commands=grant)
+    chat = {"command_level": level}
+    if container_refuses(_level(stored, chat)):
+        named = Switch.BOT_COMMAND_LEVEL if level is None else Switch.CHAT_COMMAND_LEVEL
+        off = context.switches_off | {named.value}
+        return replace(context, commands=None, switches_off=off)
+    return replace(context, commands=_grant(bot_id, bot_name, stored, chat))

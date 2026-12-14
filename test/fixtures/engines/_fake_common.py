@@ -42,6 +42,7 @@ import time
 from collections.abc import Iterator
 
 KNOBS = (
+    "own_sandbox",
     "version",
     "version_mode",
     "status",

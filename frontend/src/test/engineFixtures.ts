@@ -27,6 +27,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     last_retest: null,
     confinement_reason: null,
     loads_personal_instructions: false,
+    sandbox_blocked: false,
     reason: null,
     install_command: 'npm install -g @openai/codex',
     sign_in_kind: 'device',
@@ -101,6 +102,7 @@ export function listing(
     refreshing: false,
     run_as: null,
     command_shell: 'sh',
+    docker: null,
     ...overrides,
   }
 }

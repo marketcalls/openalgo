@@ -23,6 +23,10 @@ environment is available, and reads nothing. The field holds for one turn
 only: a turn that leaves it out gets the local environment back, even on a
 thread started without one, and ``thread/resume`` reports the local
 environment whatever the turns get (codex-cli 0.174.0).
+``thread/compact/start`` takes only ``threadId``, experimental fields included
+(codex-cli 0.174.0's protocol schema), so a compaction cannot be told to run
+without one; a tool item in a compaction's turn is checked as in any other
+turn, and without commands it trips the breach.
 
 The exchange, one JSON message per line:
 

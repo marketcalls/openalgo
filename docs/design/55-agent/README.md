@@ -4520,6 +4520,40 @@ A bot can run commands on the computer OpenAlgo runs on
   secret or a token. OpenAlgo does not box an engine's shell, and Stop does not
   reach a process such a command started to outlive it (`Start-Process`,
   `nohup`, `setsid`).
+- **In a container, Full access only.** Docker's default seccomp profile
+  refuses the user namespace bubblewrap needs, so neither OpenAlgo's box nor
+  Codex's own sandbox can start in the container (CI's docker-build job
+  checks both: the shipped image has no `bwrap`, and with bubblewrap
+  installed into it the box's own check reads `userns_refused`), and no
+  other container (Podman, a Kubernetes pod) is counted on to allow it.
+  Below Full access the trader expects a limit that is not there, so in a
+  container (`utils.install_kind.in_container`) a chat whose level, its own
+  or its bot's, is below Full access runs no command on any model kind
+  (`settings.container_refuses`). The run names the level that refuses it,
+  never the commands switch, which is on: `Switch.CHAT_COMMAND_LEVEL` ("Full
+  access" in this chat, chosen in the chat's command menu under the message
+  box; the card names it and has no button) when the chat has its own level, else
+  `Switch.BOT_COMMAND_LEVEL` (on the bot's Commands page). The Commands page
+  says so ("In a container, commands run only at Full access. ...") in place
+  of the advice to install bubblewrap. Full access's own hint there is
+  `settings.CONTAINER_FULL_RISK`, one sentence: no sandbox, no approval
+  cards, a command runs as the user that owns OpenAlgo's folder (`appuser`
+  and `/app`), so it can read OpenAlgo's own files, `.env` and the broker
+  keys in it, and could place an order without the order approval card. The
+  same sentence comes back as `full_access_confirmation` on the bot's
+  settings and on a chat's level; choosing Full access, on the Commands page
+  or in a chat's level menu, asks first with it (`FullAccessConfirm`) and
+  sends `full_access_confirmed: true`. The server enforces it: in a
+  container, a bot that moves to on at Full access, or a chat whose own
+  level moves to Full access, without that field is refused with 409 and the
+  sentence (`settings.FullAccessUnconfirmed`), and a confirmed move adds a
+  `command_full_access` row, the sentence confirmed, to the bot's history.
+  Outside a container `full_access_confirmation` is null and Full access is
+  chosen at once. With bubblewrap installed in the container the box
+  refuses (`userns_refused`), so an API model runs no command there at any
+  level; the Commands page and the refused step say so
+  (`settings.CONTAINER_BWRAP_REFUSED`), while the engines' own shells still
+  run at Full access.
 - **What the Commands page says.** Besides the warning and the box state: Stop
   and an engine's own children, that Always allow trusts files the bot can
   change (a saved `git status` runs what `.home/.gitconfig` names; the card

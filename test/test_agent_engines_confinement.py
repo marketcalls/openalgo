@@ -11,8 +11,10 @@ real CLI.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import platform
 import re
 import sys
 import threading
@@ -44,6 +46,7 @@ from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
+from services.agent.engines import codex as codex_spec
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_calls import CallClass, classify_call, is_bridge_call
 from services.agent.engines.claude import SPEC
@@ -1124,6 +1127,215 @@ class TestFingerprint:
         stamp = program.stat().st_mtime_ns + 5_000_000_000
         os.utime(program, ns=(stamp, stamp))
         assert confinement.program_fingerprint(self.state(program)) != size_only
+
+    def forge(self, program: Path, like: os.stat_result) -> None:
+        os.utime(program, ns=(like.st_atime_ns, like.st_mtime_ns))
+
+    def test_a_program_replaced_with_its_size_and_time_forged_changes_it(self, tmp_path):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        before = program.stat()
+        first = confinement.program_fingerprint(self.state(program))
+
+        other = tmp_path / "other"
+        other.write_text("two", encoding="utf-8")
+        self.forge(other, before)
+        os.replace(other, program)
+
+        assert program.stat().st_size == before.st_size
+        assert program.stat().st_mtime_ns == before.st_mtime_ns
+        assert confinement.program_fingerprint(self.state(program)) != first
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows reports no change time")
+    def test_a_program_rewritten_in_place_with_its_size_and_time_forged_changes_it(self, tmp_path):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        before = program.stat()
+        first = confinement.program_fingerprint(self.state(program))
+
+        program.write_text("two", encoding="utf-8")
+        self.forge(program, before)
+
+        assert program.stat().st_ino == before.st_ino
+        assert confinement.program_fingerprint(self.state(program)) != first
+
+    def test_an_unchanged_program_is_read_once(self, tmp_path, monkeypatch):
+        program = tmp_path / "claude"
+        program.write_text("one", encoding="utf-8")
+        reads: list[object] = []
+        real_digest = hashlib.file_digest
+
+        def counted(handle, digest):
+            reads.append(handle)
+            return real_digest(handle, digest)
+
+        monkeypatch.setattr(hashlib, "file_digest", counted)
+        first = confinement.program_fingerprint(self.state(program))
+        assert confinement.program_fingerprint(self.state(program)) == first
+        assert len(reads) == 1
+
+        program.write_text("three", encoding="utf-8")
+        assert confinement.program_fingerprint(self.state(program)) != first
+        assert len(reads) == 2
+
+    def test_the_stamp_and_the_digest_come_from_the_file_that_was_read(self, tmp_path, monkeypatch):
+        program = tmp_path / "claude"
+        program.write_text("the bad one", encoding="utf-8")
+        good = tmp_path / "good"
+        good.write_text("good", encoding="utf-8")
+        real_open = open
+        swapped: list[str] = []
+
+        def swap_then_open(file, *args, **kwargs):
+            if not swapped and os.path.normcase(str(file)) == os.path.normcase(str(program)):
+                swapped.append(str(file))
+                os.replace(good, program)
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", swap_then_open)
+        across = confinement.program_fingerprint(self.state(program))
+        monkeypatch.setattr("builtins.open", real_open)
+
+        assert swapped
+        assert across == confinement.program_fingerprint(self.state(program))
+
+    @pytest.mark.parametrize("where", ["inside", "beside", "own vendor"])
+    def test_the_native_codex_an_npm_launcher_starts_counts_too(self, tmp_path, where):
+        target = codex_spec.npm_target(sys.platform, platform.machine())
+        if target is None:
+            pytest.skip("npm ships no Codex for this machine")
+        triple, platform_package = target
+        package = tmp_path / "node_modules" / "@openai" / "codex"
+        script = package / "bin" / "codex.js"
+        script.parent.mkdir(parents=True)
+        script.write_text("launcher", encoding="utf-8")
+        scope = {
+            "inside": package / "node_modules" / "@openai" / platform_package,
+            "beside": package.parent / platform_package,
+            "own vendor": package,
+        }[where]
+        if where != "own vendor":
+            scope.mkdir(parents=True)
+            (scope / "package.json").write_text("{}", encoding="utf-8")
+        name = "codex.exe" if sys.platform == "win32" else "codex"
+        native = scope / "vendor" / triple / "bin" / name
+        native.parent.mkdir(parents=True)
+        native.write_text("one", encoding="utf-8")
+        node = tmp_path / "node"
+        node.write_text("node", encoding="utf-8")
+        state = EngineState(
+            kind="codex",
+            installed=True,
+            path=str(node),
+            argv=(str(node), str(script)),
+            version="0.174.0",
+        )
+        first = confinement.program_fingerprint(state)
+
+        native.write_text("three", encoding="utf-8")
+
+        assert confinement.program_fingerprint(state) != first
+
+    @pytest.mark.parametrize(
+        ("system", "machine", "triple"),
+        [
+            ("linux", "x86_64", "x86_64-unknown-linux-musl"),
+            ("linux", "aarch64", "aarch64-unknown-linux-musl"),
+            ("darwin", "arm64", "aarch64-apple-darwin"),
+            ("win32", "AMD64", "x86_64-pc-windows-msvc"),
+            ("win32", "ARM64", "aarch64-pc-windows-msvc"),
+            ("linux", "riscv64", None),
+        ],
+    )
+    def test_npm_codex_is_looked_for_where_its_launcher_looks(self, system, machine, triple):
+        target = codex_spec.npm_target(system, machine)
+        assert (target[0] if target else None) == triple
+
+    @staticmethod
+    def pe(machine: int) -> bytes:
+        """The start of a Windows program whose PE header names ``machine``."""
+        head = bytearray(0x200)
+        head[:2] = b"MZ"
+        head[0x3C:0x40] = (0x80).to_bytes(4, "little")
+        head[0x80:0x84] = b"PE\0\0"
+        head[0x84:0x86] = machine.to_bytes(2, "little")
+        return bytes(head)
+
+    @pytest.mark.parametrize(
+        ("node_header", "package"),
+        [
+            (0x8664, "codex-win32-x64"),
+            (0xAA64, "codex-win32-arm64"),
+            (None, "codex-win32-arm64"),
+        ],
+    )
+    def test_npm_codex_follows_the_arch_of_the_node_that_runs_it(
+        self, tmp_path, monkeypatch, node_header, package
+    ):
+        monkeypatch.setattr(codex_spec.sys, "platform", "win32")
+        monkeypatch.setattr(codex_spec.platform, "machine", lambda: "ARM64")
+        codex = tmp_path / "npm" / "node_modules" / "@openai" / "codex"
+        script = codex / "bin" / "codex.js"
+        script.parent.mkdir(parents=True)
+        script.write_text("launcher", encoding="utf-8")
+        programs = {}
+        for name, triple in (
+            ("codex-win32-x64", "x86_64-pc-windows-msvc"),
+            ("codex-win32-arm64", "aarch64-pc-windows-msvc"),
+        ):
+            scope = codex / "node_modules" / "@openai" / name
+            (scope / "vendor" / triple / "bin").mkdir(parents=True)
+            (scope / "package.json").write_text("{}", encoding="utf-8")
+            programs[name] = scope / "vendor" / triple / "bin" / "codex.exe"
+            programs[name].write_text(name, encoding="utf-8")
+        node = tmp_path / "nodejs" / "node.exe"
+        node.parent.mkdir()
+        node.write_bytes(self.pe(node_header) if node_header else b"not a program")
+
+        started = codex_spec.launched_files([str(node), str(script)])
+
+        expected = os.path.realpath(programs[package])
+        assert [os.path.normcase(file) for file in started] == [os.path.normcase(expected)]
+
+    def test_the_real_path_recorded_is_the_file_whose_content_is_hashed(
+        self, tmp_path, monkeypatch
+    ):
+        link = tmp_path / "claude"
+        link.write_text("the old program", encoding="utf-8")
+        target = tmp_path / "claude-new"
+        target.write_text("the new program", encoding="utf-8")
+        real_path = os.path.realpath
+
+        def repointed(path, *args, **kwargs):
+            if os.path.normcase(str(path)) == os.path.normcase(str(link)):
+                return str(target)
+            return real_path(path, *args, **kwargs)
+
+        monkeypatch.setattr(confinement.os.path, "realpath", repointed)
+        monkeypatch.setattr(confinement, "_digests", {})
+
+        real, _info, digest = confinement._read_program_file(str(link))
+
+        assert real == str(target)
+        assert digest == hashlib.sha256(b"the new program").hexdigest()
+
+    def test_a_launcher_that_cannot_be_read_gives_no_fingerprint(self, tmp_path, monkeypatch):
+        program = tmp_path / "codex"
+        program.write_text("codex", encoding="utf-8")
+
+        def unreadable(files):
+            raise OSError("permission denied")
+
+        monkeypatch.setitem(codex_spec.SPEC.hooks, "launched_files", unreadable)
+        state = EngineState(
+            kind="codex",
+            installed=True,
+            path=str(program),
+            argv=(str(program),),
+            version="0.174.0",
+        )
+
+        assert confinement.program_fingerprint(state) is None
 
     def test_a_script_the_launcher_runs_counts_too(self, tmp_path):
         launcher = tmp_path / "node"
