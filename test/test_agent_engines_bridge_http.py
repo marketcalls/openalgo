@@ -113,7 +113,7 @@ def post(
     return raw.encode("ascii") + body
 
 
-def rpc(request_id: int, method: str, params: dict | None = None) -> dict:
+def rpc(request_id: int | str, method: str, params: dict | None = None) -> dict:
     message: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
     if params is not None:
         message["params"] = params
@@ -132,7 +132,7 @@ class Client:
         self.sock.sendall(post(self.port, message, **kwargs))
         return read_response(self.sock)
 
-    def call(self, request_id: int, method: str, params: dict | None = None) -> dict:
+    def call(self, request_id: int | str, method: str, params: dict | None = None) -> dict:
         status, headers, body = self.send(rpc(request_id, method, params))
         assert status == 200 and headers["content-type"] == "application/json"
         return json.loads(body)

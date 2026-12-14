@@ -192,7 +192,8 @@ def route(body: bytes) -> bytes | Forward:
         if "result" in message or "error" in message:
             return response(202)
         return response(400, error(request_id, INVALID_REQUEST, "Invalid request"))
-    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+    raw_params = message.get("params")
+    params = raw_params if isinstance(raw_params, dict) else {}
     if method == "initialize":
         version = params.get("protocolVersion")
         return response(
