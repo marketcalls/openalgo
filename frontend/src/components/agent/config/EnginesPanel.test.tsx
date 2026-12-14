@@ -102,6 +102,9 @@ beforeEach(() => {
   api.getEngineSignIn.mockImplementation(async (kind: EngineSignInFlow['kind']) => idleFlow(kind))
 })
 
+const OPENCODE_SIGN_IN = "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth login"
+const OPENCODE_SIGN_OUT = "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout"
+
 describe('engineRowState', () => {
   const vectors: Array<[string, Partial<EngineSnapshot>, EngineRowState]> = [
     ['not available here', { available: false }, 'unavailable'],
@@ -449,11 +452,19 @@ describe('EnginesPanel', () => {
     expect(within(opencode).getByText(/runs only its free models/)).toHaveTextContent(
       'Run the sign-in command below'
     )
-    expect(
-      within(opencode).getByText(
-        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
-      )
-    ).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).queryByText(OPENCODE_SIGN_OUT)).toBeNull()
+    expect(within(opencode).queryByText(/To remove one/)).toBeNull()
+  })
+
+  it('shows signed-out OpenCode both its sign-in and its sign-out command', async () => {
+    served = listing([opencodeSnapshot({ signed_in: false, sign_in_method: null })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_OUT)).toBeVisible()
+    expect(within(opencode).getByText(/To remove one/)).toBeVisible()
   })
 
   it.each([
@@ -464,16 +475,8 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const opencode = await row('OpenCode')
-    expect(
-      within(opencode).getByText(
-        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
-      )
-    ).toBeVisible()
-    expect(
-      within(opencode).getByText(
-        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth logout'
-      )
-    ).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_OUT)).toBeVisible()
     expect(within(opencode).getByText(/keeps a sign-in for each provider/)).toHaveTextContent(
       'To add one or replace a key, run this'
     )

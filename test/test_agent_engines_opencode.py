@@ -330,6 +330,14 @@ class TestStatus:
         assert status.detail is not None
         assert f"docker exec -it openalgo-web {program} auth logout" in status.detail
 
+    def test_the_listing_shows_the_docker_exec_form_of_its_sign_out(self):
+        program = "/home/appuser/.opencode/bin/opencode"
+        docker = discovery.CommandContext("linux", home="/home/appuser", container="openalgo-web")
+
+        command = discovery.sign_out_command(SPEC, program, docker)
+
+        assert command == f"docker exec -it openalgo-web {program} auth logout"
+
     def test_rows_that_do_not_add_up_to_its_count_are_unknown(self):
         listed = LISTED.replace("2 credentials", "3 credentials")
 

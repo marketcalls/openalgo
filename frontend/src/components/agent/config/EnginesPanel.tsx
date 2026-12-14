@@ -201,7 +201,7 @@ function PerProviderSignIn({
         {engine.title} for you.
       </p>
       <CommandLine command={signIn} />
-      {engine.sign_out_command ? (
+      {engine.sign_out_command && engine.sign_in_method !== 'free' ? (
         <>
           <p className="text-sm text-muted-foreground">
             To remove one, run this {where} and choose it:

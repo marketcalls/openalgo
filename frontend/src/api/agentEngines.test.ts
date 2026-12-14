@@ -152,7 +152,7 @@ describe('engine routes', () => {
 
     const read = await getEngines()
     expect(read.engines.map((engine) => engine.sign_out_command)).toEqual([
-      '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth logout',
+      "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout",
       null,
       null,
     ])
