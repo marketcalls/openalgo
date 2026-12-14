@@ -109,7 +109,7 @@ class TestStatus:
 
         status = opencode.parse_providers(out(listed))
 
-        assert status.signed_in is None
+        assert status.signed_in is None and status.detail is not None
         assert "https://ai.example.com" in status.detail
         assert "opencode auth logout" in status.detail
 

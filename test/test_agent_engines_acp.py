@@ -715,7 +715,7 @@ class _ScriptedModel(http.server.BaseHTTPRequestHandler):
         else:
             delta, finish = {"role": "assistant", "content": "DONE"}, "stop"
         usage = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
-        chunks = [
+        chunks: list[dict[str, Any]] = [
             {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
             {"choices": [], "usage": usage},
