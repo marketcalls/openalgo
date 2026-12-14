@@ -30,8 +30,13 @@ class FakeSocket:
 
 @pytest.fixture
 def adapter(monkeypatch):
-    listed = {("RELIANCE", "NSE"): "2885", ("TCS", "NSE"): "11536"}
-    monkeypatch.setattr(nubra_adapter, "get_token", lambda s, e: listed.get((s, e)))
+    listed = {
+        ("RELIANCE", "NSE"): "RELIANCE",
+        ("TCS", "NSE"): "TCS",
+        ("CRUDEOIL18DEC26FUT", "MCX"): "FUT_CRUDEOIL_20261218",
+        ("NIFTY29DEC26FUT", "NFO"): "NIFTY26DECFUT",
+    }
+    monkeypatch.setattr(nubra_adapter, "get_br_symbol", lambda s, e: listed.get((s, e)))
     adapter = NubraWebSocketAdapter()
     adapter.ws_client = FakeSocket()
     adapter.running = True
@@ -214,3 +219,57 @@ def test_unsubscribing_every_symbol_of_a_batch_leaves_nothing_to_bring_back():
     socket.unsubscribe_index(["RELIANCE", "TCS"], exchange="NSE")
 
     assert socket.subscriptions_batch == set()
+
+
+@pytest.mark.parametrize(
+    ("symbol", "exchange", "nubra_name"),
+    [
+        ("CRUDEOIL18DEC26FUT", "MCX", "FUT_CRUDEOIL_20261218"),
+        ("NIFTY29DEC26FUT", "NFO", "NIFTY26DECFUT"),
+        ("RELIANCE", "NSE", "RELIANCE"),
+    ],
+)
+def test_an_instrument_is_subscribed_and_streams_under_its_nubra_name(
+    adapter, monkeypatch, symbol, exchange, nubra_name
+):
+    published = []
+    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: published.append(topic))
+    adapter.subscribe(symbol, exchange, mode=2)
+
+    adapter._on_index_data(Tick(nubra_name))
+
+    assert [item["sub_name"] for item in adapter.subscription_queue] == [nubra_name]
+    assert published == [f"{exchange}_{symbol}_QUOTE"]
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [
+        (1_797_249_462_000_000_000, 1_797_249_462_000),
+        (1_797_249_340_110_658_708, 1_797_249_340_110),
+        (1_797_249_462_000_000, 1_797_249_462_000),
+        (1_797_249_462_000, 1_797_249_462_000),
+        (1_797_249_462, 1_797_249_462_000),
+    ],
+)
+def test_a_feed_timestamp_is_published_as_epoch_milliseconds(sent, expected):
+    assert nubra_adapter._epoch_ms(sent) == expected
+
+
+def test_a_missing_feed_timestamp_is_the_time_now(monkeypatch):
+    monkeypatch.setattr(nubra_adapter.time, "time", lambda: 1_797_249_462.5)
+
+    assert nubra_adapter._epoch_ms(0) == 1_797_249_462_500
+    assert nubra_adapter._epoch_ms(None) == 1_797_249_462_500
+
+
+def test_a_quote_frame_carries_milliseconds_when_nubra_sent_nanoseconds(adapter, monkeypatch):
+    frames = []
+    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: frames.append(data))
+    adapter.subscribe("CRUDEOIL18DEC26FUT", "MCX", mode=2)
+    tick = Tick("FUT_CRUDEOIL_20261218")
+    tick.timestamp = 1_797_249_462_000_000_000
+
+    adapter._on_index_data(tick)
+
+    assert [frame["timestamp"] for frame in frames] == [1_797_249_462_000]

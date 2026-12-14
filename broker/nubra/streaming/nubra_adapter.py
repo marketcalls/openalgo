@@ -46,6 +46,22 @@ from broker.nubra.api.nubrawebsocket import (
 logger = get_logger(__name__)
 
 
+def _epoch_ms(value: int | float | None) -> int:
+    """A feed timestamp as epoch milliseconds, which is what every client reads.
+
+    Nubra stamps its ticks in nanoseconds (1797249462000000000 on 14-12-2026).
+    Left as sent, a client that converts to a date fails on it. A missing stamp is
+    the time now.
+    """
+    if not value:
+        return int(time.time() * 1000)
+    value = int(value)
+    for unit in (10**6, 10**3):  # nanoseconds, then microseconds, to milliseconds
+        if value >= 10**11 * unit:
+            return value // unit
+    return value if value >= 10**11 else value * 1000
+
+
 class _StreamingNubraWebSocket(NubraWebSocket):
     """
     Extends the existing NubraWebSocket to invoke callbacks on each tick
@@ -330,16 +346,23 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         for nubra_exchange, names in index_by_exchange.items():
             try:
                 ws_client.unsubscribe_index(names, exchange=nubra_exchange)
+                self.logger.info(
+                    f"Batch unsubscribed {len(names)} symbols on index channel ({nubra_exchange})"
+                )
             except Exception as e:
                 self.logger.error(f"Batch index unsubscribe failed for {nubra_exchange}: {e}")
         for nubra_exchange, names in ohlcv_by_exchange.items():
             try:
                 ws_client.unsubscribe_ohlcv(names, interval="1d", exchange=nubra_exchange)
+                self.logger.info(
+                    f"Batch unsubscribed {len(names)} symbols on OHLCV channel ({nubra_exchange})"
+                )
             except Exception as e:
                 self.logger.error(f"Batch OHLCV unsubscribe failed for {nubra_exchange}: {e}")
         if ref_ids:
             try:
                 ws_client.unsubscribe_orderbook(ref_ids)
+                self.logger.info(f"Batch unsubscribed {len(ref_ids)} ref_ids on orderbook channel")
             except Exception as e:
                 self.logger.error(f"Batch orderbook unsubscribe failed: {e}")
 
@@ -472,17 +495,18 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         f"No index mapping for {symbol}",
                     )
         else:
-            # For instruments, use the symbol name directly
-            # (API docs show "TCS", "RELIANCE" in the indexes array).
-            # Nubra acknowledges any name on this channel and then sends
-            # nothing, so a symbol missing from the master contract is
-            # refused here instead of being reported as subscribed.
-            if not get_token(symbol, exchange):
+            # Instruments are named by their Nubra symbol on this channel
+            # ("RELIANCE", "FUT_CRUDEOIL_20261218", "NIFTY26DECFUT"), which is the
+            # OpenAlgo symbol only for a stock; sending the OpenAlgo name of a
+            # future or option streamed nothing. Nubra also acknowledges any name
+            # and then sends nothing, so a symbol missing from the master contract
+            # is refused here instead of being reported as subscribed.
+            sub_name = get_br_symbol(symbol, exchange)
+            if not sub_name:
                 return self._create_error_response(
                     "SYMBOL_NOT_FOUND",
                     f"{symbol} is not listed on {exchange}",
                 )
-            sub_name = symbol
 
         # Hold lock for entire subscribe + tracking to prevent race with callbacks
         with self.lock:
@@ -794,7 +818,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Extract data from protobuf (no lock needed - read-only on obj)
             ltp = obj.index_value / 100.0 if obj.index_value else 0
             prev_close = obj.prev_close / 100.0 if obj.prev_close else 0
-            timestamp = obj.timestamp if obj.timestamp else int(time.time() * 1000)
+            timestamp = _epoch_ms(obj.timestamp)
 
             # Get open/close from OHLCV cache (already captured under lock)
             open_price = ohlcv.get("open", 0)
@@ -891,7 +915,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Extract common data
             ltp = obj.ltp / 100.0 if obj.ltp else 0
             volume = obj.volume if obj.volume else 0
-            timestamp = obj.timestamp if obj.timestamp else int(time.time() * 1000)
+            timestamp = _epoch_ms(obj.timestamp)
 
             # The orderbook channel is the ONLY feed for non-index
             # instruments, so fan out every subscribed mode from it
