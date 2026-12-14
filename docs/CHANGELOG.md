@@ -76,6 +76,10 @@ fix, live in [docs/releases](releases/).
 - **Quieter logs for premium charts.** A combined premium or straddle chart
   wrote two INFO lines for every bar, about 3,000 lines a view. Finding the
   ATM strike and building an option symbol now log at DEBUG.
+- **No false gamma flip.** Where every option's gamma rounds to zero, as for
+  strikes far from spot just before expiry, the strike profile reported a
+  gamma flip at the price nearest spot. A flip is now reported only where the
+  total really changes sign.
 
 ### Agent: see what the bot is doing, and when
 
