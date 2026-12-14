@@ -1,7 +1,8 @@
 /**
- * The Inbox: what waits on the trader, and nothing else. A sidebar row with
- * the count opens the list; an item opens to be answered in place, and once it
- * is answered the next one opens, or the list when none is left.
+ * The Inbox: what waits on the trader, and nothing else. An icon at the top of
+ * the sidebar, badged with the count, opens the list; an item opens to be
+ * answered in place, and once it is answered the next one opens, or the list
+ * when none is left.
  */
 
 import { ArrowLeft, Inbox as InboxIcon } from 'lucide-react'
@@ -32,6 +33,7 @@ import {
 import { routinePath } from '@/lib/agent/automations'
 import {
   INBOX_PATH,
+  inboxBadge,
   inboxLabel,
   nextAfter,
   senderOf,
@@ -45,6 +47,7 @@ import { formatRelative } from '@/lib/agent/relativeTime'
 import { skillsSettingsPath } from '@/lib/agent/skills'
 import { conversationPlace } from '@/lib/agent/storedThread'
 import { cn } from '@/lib/utils'
+import { SidebarIconButton } from './SidebarIconButton'
 
 const KIND_LABELS: Record<InboxItem['kind'], string> = {
   approval: 'Approve or reject',
@@ -155,24 +158,16 @@ export function InboxButton({ bots, busy, onOpenChat }: InboxButtonProps) {
   }
   return (
     <>
-      <div className="shrink-0 px-2 pb-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start text-muted-foreground"
-          onClick={() => setOpen(true)}
-          aria-label={inboxLabel(count)}
-        >
-          <InboxIcon className="h-4 w-4" aria-hidden />
-          Inbox
-          {count > 0 && (
-            <span className="ml-auto rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground">
-              {count}
-            </span>
-          )}
-        </Button>
-      </div>
+      <SidebarIconButton
+        label={inboxLabel(count)}
+        active={open}
+        badge={inboxBadge(count)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <InboxIcon className="h-4 w-4" aria-hidden />
+      </SidebarIconButton>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
           <SheetHeader className="border-b border-border px-5 py-4">
