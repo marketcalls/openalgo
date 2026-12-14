@@ -35,8 +35,9 @@ export function ChatCommandLevel({ conversationId, disabled }: ChatCommandLevelP
     staleTime: 15_000,
   })
   const save = useMutation({
-    mutationFn: (next: CommandLevel | null) => putChatCommandLevel(conversationId ?? 0, next),
-    onSuccess: (_done, next) =>
+    mutationFn: ({ next, confirmed }: { next: CommandLevel | null; confirmed: boolean }) =>
+      putChatCommandLevel(conversationId ?? 0, next, confirmed),
+    onSuccess: (_done, { next }) =>
       client.setQueryData<ChatLevel>(key, (was) => (was ? { ...was, command_level: next } : was)),
   })
   const [confirming, setConfirming] = useState(false)
@@ -44,14 +45,14 @@ export function ChatCommandLevel({ conversationId, disabled }: ChatCommandLevelP
   if (conversationId === null || !shown?.bot_on) return null
   const current = shown.command_level ?? shown.bot_level
   const pick = (next: string) =>
-    next === 'full' && shown.confirm_full
+    next === 'full' && shown.full_access_confirmation
       ? setConfirming(true)
-      : save.mutate(isCommandLevel(next) ? next : null)
+      : save.mutate({ next: isCommandLevel(next) ? next : null, confirmed: false })
   return (
     <>
       <FullAccessConfirm
-        sentence={confirming ? shown.confirm_full : null}
-        onConfirm={() => save.mutate('full')}
+        sentence={confirming ? shown.full_access_confirmation : null}
+        onConfirm={() => save.mutate({ next: 'full', confirmed: true })}
         onCancel={() => setConfirming(false)}
       />
       <DropdownMenu>

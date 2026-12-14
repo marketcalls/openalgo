@@ -88,7 +88,7 @@ export function CommandsPage({ bot, color }: CommandsPageProps) {
           <LevelPicker
             settings={shown}
             disabled={save.isPending}
-            onPick={(level) => save.mutate({ level })}
+            onPick={(change) => save.mutate(change)}
           />
           <WorkFolder
             settings={shown}
@@ -112,19 +112,19 @@ export function CommandsPage({ bot, color }: CommandsPageProps) {
 interface LevelPickerProps {
   settings: CommandSettings
   disabled: boolean
-  onPick: (level: CommandSettings['level']) => void
+  onPick: (change: Pick<CommandSettingsChange, 'level' | 'full_access_confirmed'>) => void
 }
 
 function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
   const id = useId()
   const [confirming, setConfirming] = useState(false)
   const pick = (level: CommandSettings['level']) =>
-    level === 'full' && settings.confirm_full ? setConfirming(true) : onPick(level)
+    level === 'full' && settings.full_access_confirmation ? setConfirming(true) : onPick({ level })
   return (
     <section>
       <FullAccessConfirm
-        sentence={confirming ? settings.confirm_full : null}
-        onConfirm={() => onPick('full')}
+        sentence={confirming ? settings.full_access_confirmation : null}
+        onConfirm={() => onPick({ level: 'full', full_access_confirmed: true })}
         onCancel={() => setConfirming(false)}
       />
       <SectionLabel>

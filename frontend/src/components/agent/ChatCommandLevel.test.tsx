@@ -11,15 +11,20 @@ vi.mock('@/api/client', () => ({
   fetchCSRFToken: vi.fn(async () => 'test-csrf-token'),
 }))
 
-const DOCKER_FULL_RISK =
-  "Inside Docker, Full access runs every command without a sandbox and without approval cards, as the user that owns OpenAlgo's folder in the container, so a command can read OpenAlgo's own files, .env and the broker keys in it included."
+const CONTAINER_FULL_RISK =
+  "In a container, Full access runs every command without a sandbox and without approval cards, as the user that owns OpenAlgo's folder, so a command can read OpenAlgo's own files, .env and the broker keys in it, and could place an order without the order approval card."
 const LEVEL = '/agent/api/commands/conversations/4/level'
 
-function renderLevel(confirmFull: string | null) {
+function renderLevel(confirmation: string | null) {
   client.get.mockResolvedValue({
     data: {
       status: 'success',
-      data: { command_level: null, bot_on: true, bot_level: 'ask', confirm_full: confirmFull },
+      data: {
+        command_level: null,
+        bot_on: true,
+        bot_level: 'ask',
+        full_access_confirmation: confirmation,
+      },
     },
   })
   client.put.mockResolvedValue({ data: { status: 'success', data: {} } })
@@ -42,20 +47,20 @@ describe("a chat's command level", () => {
     client.put.mockReset()
   })
 
-  it('inside Docker, asks before Full access, saying what a command can then read', async () => {
-    renderLevel(DOCKER_FULL_RISK)
+  it('in a container, asks before Full access and sends the confirmation', async () => {
+    renderLevel(CONTAINER_FULL_RISK)
 
     await chooseFullAccess()
 
     const asked = await screen.findByRole('alertdialog', { name: 'Use Full access?' })
-    expect(asked).toHaveTextContent(DOCKER_FULL_RISK)
+    expect(asked).toHaveTextContent(CONTAINER_FULL_RISK)
     expect(client.put).not.toHaveBeenCalled()
     await userEvent.click(within(asked).getByRole('button', { name: 'Use Full access' }))
-    expect(client.put).toHaveBeenCalledWith(LEVEL, { level: 'full' })
+    expect(client.put).toHaveBeenCalledWith(LEVEL, { level: 'full', full_access_confirmed: true })
   })
 
-  it('inside Docker, keeps the level when the question is cancelled', async () => {
-    renderLevel(DOCKER_FULL_RISK)
+  it('in a container, keeps the level when the question is cancelled', async () => {
+    renderLevel(CONTAINER_FULL_RISK)
 
     await chooseFullAccess()
     const asked = await screen.findByRole('alertdialog', { name: 'Use Full access?' })
@@ -65,7 +70,7 @@ describe("a chat's command level", () => {
     expect(client.put).not.toHaveBeenCalled()
   })
 
-  it('outside Docker, chooses Full access at once', async () => {
+  it('outside a container, chooses Full access at once', async () => {
     renderLevel(null)
 
     await chooseFullAccess()

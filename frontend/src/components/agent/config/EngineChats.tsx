@@ -283,8 +283,9 @@ function EngineNotes({ engine }: { engine: EngineSnapshot }) {
       {engine.sandbox_blocked ? (
         <p className="text-xs text-muted-foreground">
           {engine.title}'s own sandbox cannot start on this server, as is usual inside Docker and on
-          Linux systems that restrict user namespaces, such as Ubuntu 23.10 and later. OpenAlgo
-          never lets {engine.title} run commands or change files, so its chats keep the same limits.
+          Linux systems that restrict user namespaces, such as Ubuntu 23.10 and later.{' '}
+          {engine.title} runs no command unless a bot's commands allow it, and in a container they
+          run only at Full access.
         </p>
       ) : null}
     </>

@@ -151,16 +151,19 @@ what breaks the compliance rules.
   default seccomp profile refuses it ("bwrap: No permissions to create a new
   namespace"), as CI shows on both arches with the real program installed by
   the vendor's installer, signed out. OpenAlgo's confinement of Codex does not
-  rely on that sandbox: every turn has no execution environment, so Codex
-  runs no command and changes no file, and every approval it asks for is
-  answered by policy. On Linux, discovery runs `codex sandbox linux -- true`
+  rely on that sandbox: a turn whose bot's commands are off has no execution
+  environment, so Codex runs no command and changes no file, and every
+  approval it asks for is answered by policy. A bot's commands give Codex its
+  shell at the bot's level (design 55), and in a container only at Full
+  access. On Linux, discovery runs `codex sandbox linux -- true`
   (`EngineSpec.linux_sandbox_probe`, `discovery.own_sandbox_blocked`) on a
   Codex at `linux_sandbox_probe_since` (0.174.0) or later, since an older one
   may lack the command; a refusal sets the listing's `sandbox_blocked`, and
   Agent settings says so on Codex's row: "Codex's own sandbox cannot start on
   this server, as is usual inside Docker and on Linux systems that restrict
-  user namespaces, such as Ubuntu 23.10 and later. OpenAlgo never lets Codex
-  run commands or change files, so its chats keep the same limits." A check
+  user namespaces, such as Ubuntu 23.10 and later. Codex runs no command
+  unless a bot's commands allow it, and in a container they run only at Full
+  access." A check
   that cannot run or times out says nothing. CI runs that check against the
   real program in the image and fails unless it reads blocked and the
   sandbox indeed does not start.

@@ -42,7 +42,7 @@ from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.tools import TOOLKITS, ToolContext, agno_available
 from services.agent.tools.base import OpenAlgoToolkit
-from utils import stream_registry
+from utils import install_kind, stream_registry
 
 pytestmark = [
     pytest.mark.usefixtures("rollover_half_a_day_away"),
@@ -77,7 +77,7 @@ def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
     monkeypatch.setattr(sandbox, "status", lambda: sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX))
-    monkeypatch.setattr(discovery, "in_docker", lambda: False)
+    monkeypatch.setattr(install_kind, "in_container", lambda: False)
     engine_run.reset_state()
     engine_chat.reset_state()
     approvals.reset_state()

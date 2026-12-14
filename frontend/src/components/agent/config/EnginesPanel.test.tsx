@@ -928,7 +928,7 @@ describe('EnginesPanel safety test', () => {
 
     expect(
       within(await row('Codex')).getByText(
-        "Codex's own sandbox cannot start on this server, as is usual inside Docker and on Linux systems that restrict user namespaces, such as Ubuntu 23.10 and later. OpenAlgo never lets Codex run commands or change files, so its chats keep the same limits."
+        "Codex's own sandbox cannot start on this server, as is usual inside Docker and on Linux systems that restrict user namespaces, such as Ubuntu 23.10 and later. Codex runs no command unless a bot's commands allow it, and in a container they run only at Full access."
       )
     ).toBeVisible()
     expect(within(await row('Claude Code')).queryByText(/own sandbox/)).toBeNull()

@@ -27,8 +27,8 @@ export interface CommandSettings {
   /** Where commands run here and what is hidden from them, one sentence each. */
   notes: string[]
   sandbox: string
-  /** What the trader confirms before choosing Full access (inside Docker); null when nothing. */
-  confirm_full: string | null
+  /** What the trader confirms before choosing Full access (in a container); null when nothing. */
+  full_access_confirmation: string | null
 }
 
 export interface CommandSettingsChange {
@@ -36,6 +36,8 @@ export interface CommandSettingsChange {
   level?: CommandLevel
   /** A full path, or null for the bot's own folder. */
   folder?: string | null
+  /** The trader confirmed `full_access_confirmation`, which the server requires to move to Full access. */
+  full_access_confirmed?: true
 }
 
 /** One command saved with Always allow: it runs without asking, exactly as written. */
@@ -104,11 +106,11 @@ export function readCommandSettings(value: unknown): CommandSettings {
       ? raw.notes.filter((note): note is string => typeof note === 'string')
       : [],
     sandbox: text(raw.sandbox),
-    confirm_full: confirmFull(raw.confirm_full),
+    full_access_confirmation: confirmation(raw.full_access_confirmation),
   }
 }
 
-function confirmFull(value: unknown): string | null {
+function confirmation(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
@@ -187,7 +189,7 @@ export interface ChatCommandLevel {
   bot_on: boolean
   bot_level: CommandLevel
   /** What the trader confirms before choosing Full access for this chat; null when nothing. */
-  confirm_full: string | null
+  full_access_confirmation: string | null
 }
 
 export async function getChatCommandLevel(conversationId: number): Promise<ChatCommandLevel> {
@@ -197,16 +199,21 @@ export async function getChatCommandLevel(conversationId: number): Promise<ChatC
     command_level: isCommandLevel(raw.command_level) ? raw.command_level : null,
     bot_on: raw.bot_on === true,
     bot_level: isCommandLevel(raw.bot_level) ? raw.bot_level : 'ask',
-    confirm_full: confirmFull(raw.confirm_full),
+    full_access_confirmation: confirmation(raw.full_access_confirmation),
   }
 }
 
 /** A chat's own command level; null follows its bot. */
+/** `confirmed` sends the trader's confirmation of Full access, which a container requires. */
 export async function putChatCommandLevel(
   conversationId: number,
-  level: CommandLevel | null
+  level: CommandLevel | null,
+  confirmed = false
 ): Promise<void> {
-  await webClient.put(`${BASE}/conversations/${conversationId}/level`, { level })
+  await webClient.put(
+    `${BASE}/conversations/${conversationId}/level`,
+    confirmed ? { level, full_access_confirmed: true } : { level }
+  )
 }
 
 export const commandQueryKeys = {

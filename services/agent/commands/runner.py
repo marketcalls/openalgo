@@ -44,7 +44,7 @@ from services.agent import process_tree
 from services.agent.commands import sandbox, shell
 from services.agent.process_tree import ProcessTree
 from services.agent.safety.audit import redact_secrets
-from utils import real_threading, runtime
+from utils import install_kind, real_threading, runtime
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -336,7 +336,9 @@ def _launch(command: str, folder: str, own: str) -> _Launch | str:
     marker = secrets.token_hex(16)
     argv = shell.line(shell.find(), command)
     if status.state == sandbox.REFUSING:
-        return SANDBOX_REFUSED
+        from services.agent.commands import settings
+
+        return settings.CONTAINER_BWRAP_REFUSED if install_kind.in_container() else SANDBOX_REFUSED
     home = Path(folder) / shell.HOME_FOLDER
     try:
         home.mkdir(exist_ok=True)
