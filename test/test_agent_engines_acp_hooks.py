@@ -13,8 +13,41 @@ import json
 import pytest
 
 from services.agent.engines import procs
-from services.agent.engines.spec import get_spec
+from services.agent.engines.spec import SignIn, get_spec
 from services.agent.frames import Error
+
+
+def test_an_acp_browser_sign_in_is_started_by_openalgo_with_its_method():
+    sign_in = SignIn(
+        kind="acp_browser",
+        terminal_args=("login",),
+        account_label="Google",
+        login_args=("acp",),
+        acp_method="oauth-personal",
+    )
+
+    assert sign_in.started_by_openalgo is True
+    assert sign_in.acp_method == "oauth-personal"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"login_args": None, "acp_method": "oauth-personal"}, {"login_args": ("acp",)}],
+    ids=["no command", "no method"],
+)
+def test_an_acp_browser_sign_in_missing_its_command_or_method_is_not_started(fields):
+    sign_in = SignIn(kind="acp_browser", terminal_args=("login",), account_label="G", **fields)
+
+    assert sign_in.started_by_openalgo is False
+
+
+def test_a_terminal_sign_in_runs_in_the_operators_home_unless_the_spec_says():
+    plain = SignIn(kind="terminal", terminal_args=("login",), account_label="G")
+    own = SignIn(
+        kind="terminal", terminal_args=("login",), account_label="G", terminal_in_own_home=True
+    )
+
+    assert plain.terminal_in_own_home is False and own.terminal_in_own_home is True
 
 
 def test_a_spec_may_mount_the_bridge_over_http():

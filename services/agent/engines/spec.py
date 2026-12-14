@@ -176,9 +176,16 @@ class SignIn:
     the panel shows (after the resolved CLI path). For ``device``,
     ``login_args`` is the vendor's own device login that OpenAlgo may start;
     the link it prints must pass ``link`` and the code must match
-    ``code_pattern`` before either is shown. ``logout_args`` is the CLI's own
+    ``code_pattern`` before either is shown. For ``acp_browser``,
+    ``login_args`` starts the CLI's ACP server, and OpenAlgo sends it
+    ``authenticate`` with ``acp_method``; the CLI opens the sign-in page in
+    the browser of its own machine and takes the answer itself, so OpenAlgo
+    sees neither a link nor a code. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
+    ``terminal_in_own_home`` makes the shown terminal command run with the
+    engine's own home (``EngineSpec.private_home``), where its turns look
+    for the sign-in.
     """
 
     kind: str
@@ -188,10 +195,16 @@ class SignIn:
     logout_args: tuple[str, ...] | None = None
     link: LinkRule | None = None
     code_pattern: re.Pattern[str] | None = None
+    acp_method: str | None = None
+    terminal_in_own_home: bool = False
 
     @property
     def started_by_openalgo(self) -> bool:
-        return self.kind == "device" and self.login_args is not None
+        if self.login_args is None:
+            return False
+        if self.kind == "acp_browser":
+            return self.acp_method is not None
+        return self.kind == "device"
 
     def accept_link(self, url: str, code: str | None = None) -> str | None:
         """The link when the rule passes and any ``user_code`` it carries is ``code``."""
