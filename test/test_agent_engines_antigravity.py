@@ -503,6 +503,16 @@ def loaded(home: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
 
 
+@pytest.fixture
+def on_this_machine(monkeypatch):
+    """OpenAlgo running on the trader's own machine outside any container, where agy
+    opens its sign-in page itself. The CI image runs these tests inside a container,
+    where the sign-in is the ``docker exec`` command instead."""
+    monkeypatch.setattr(discovery, "in_docker", lambda: False)
+    monkeypatch.setattr(agent_routes, "in_container", lambda: False)
+
+
+@pytest.mark.usefixtures("on_this_machine")
 def test_the_listing_offers_a_google_sign_in_from_agent_settings(client, engines):
     found = row(client)
 
@@ -527,6 +537,7 @@ def auth_calls(home: Path) -> list[dict[str, Any]]:
     return calls(home, f"{CLI}-auth")
 
 
+@pytest.mark.usefixtures("on_this_machine")
 class TestSignIn:
     """The browser sign-in: agy opens Google's page itself and takes the answer on its
     own listener; OpenAlgo starts it and reads only whether it ended signed in."""
@@ -1163,6 +1174,7 @@ class TestMachinePolicy:
 
         assert refused is not None and "could not check" in refused
 
+    @pytest.mark.usefixtures("on_this_machine")
     def test_a_policy_file_stops_a_sign_in_before_agy_starts(self, client, engines, monkeypatch):
         policy = engines.root / "admin_settings.json"
         policy.write_text("{not read}", encoding="utf-8")
