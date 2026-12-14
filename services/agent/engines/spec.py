@@ -176,10 +176,7 @@ class SignIn:
     the panel shows (after the resolved CLI path). For ``device``,
     ``login_args`` is the vendor's own device login that OpenAlgo may start;
     the link it prints must pass ``link`` and the code must match
-    ``code_pattern`` before either is shown. For ``pasted_code``,
-    ``login_args`` is the vendor's own sign-in that prints a link that must
-    pass ``link`` and then reads, on its standard input, the code the
-    vendor's page shows once the person approves. ``logout_args`` is the CLI's own
+    ``code_pattern`` before either is shown. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
     """
@@ -194,7 +191,7 @@ class SignIn:
 
     @property
     def started_by_openalgo(self) -> bool:
-        return self.kind in ("device", "pasted_code") and self.login_args is not None
+        return self.kind == "device" and self.login_args is not None
 
     def accept_link(self, url: str, code: str | None = None) -> str | None:
         """The link when the rule passes and any ``user_code`` it carries is ``code``."""

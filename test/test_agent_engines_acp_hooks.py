@@ -13,25 +13,8 @@ import json
 import pytest
 
 from services.agent.engines import procs
-from services.agent.engines.spec import SignIn, get_spec
+from services.agent.engines.spec import get_spec
 from services.agent.frames import Error
-
-
-def test_a_pasted_code_sign_in_is_started_by_openalgo():
-    sign_in = SignIn(
-        kind="pasted_code",
-        terminal_args=("login",),
-        account_label="Google",
-        login_args=("login", "--no-browser"),
-    )
-
-    assert sign_in.started_by_openalgo is True
-
-
-def test_a_pasted_code_sign_in_without_its_command_is_not_started_by_openalgo():
-    sign_in = SignIn(kind="pasted_code", terminal_args=("login",), account_label="Google")
-
-    assert sign_in.started_by_openalgo is False
 
 
 def test_a_spec_may_mount_the_bridge_over_http():
