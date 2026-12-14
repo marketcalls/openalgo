@@ -611,8 +611,15 @@ as a table (`services/agent/data_shapes.py`) and the view is chosen in code:
 | headline | hero number |
 | anything else, or `auto` with no single fit | styled table |
 
-A result that does not fit the shape asked for is drawn as the table, with one
-line saying why. `options` name columns (`value`, `values`), a `limit` and a
+With `auto`, a connector read whose manifest names a `shape` for its tool
+(`connector.json`, see the connector guide) is drawn as that shape when its rows
+fit it; otherwise, and for every other read, a deterministic detector reads the
+columns (kinds, row count, a monotonic time column, shares that add up to 100)
+and picks the one shape they plainly fit. A connector answer whose text is
+prose beside its `structuredContent` (the data its `outputSchema` declares)
+reaches the model as `{"summary": <text>, "data": <structuredContent>}`, so its
+rows are read and drawn like any other. A result that does not fit the shape
+asked for is drawn as the table, with one line saying why. `options` name columns (`value`, `values`), a `limit` and a
 `sort`, never a figure. The only figures computed are a series rebased to 100,
 the Other slice and a whole's total, each from the stored values. A chat app
 gets the view's table as text, grouped the Indian way.

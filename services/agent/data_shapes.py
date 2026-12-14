@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -206,7 +206,6 @@ class Drawn:
     spec: dict[str, Any]
     #: One line saying why the result is shown as a table, when it was asked for something else.
     reason: str | None = None
-    extra: dict[str, Any] = field(default_factory=dict)
 
 
 def _is_number(value: Any) -> bool:
@@ -804,7 +803,12 @@ def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
     return RANKING, None
 
 
-def choose(shape: str, sources: Sequence[Named], options: Mapping[str, Any] | None = None) -> Drawn:
+def choose(
+    shape: str,
+    sources: Sequence[Named],
+    options: Mapping[str, Any] | None = None,
+    hint: str | None = None,
+) -> Drawn:
     """The view for ``sources`` drawn as ``shape``, or a table with the reason it is one.
 
     Args:
@@ -812,6 +816,9 @@ def choose(shape: str, sources: Sequence[Named], options: Mapping[str, Any] | No
         sources: The stored results, each read as a table, in the order given.
         options: Column names a shape reads (``value``, ``values``), ``limit``
             and ``sort``. Never a figure.
+        hint: For :data:`AUTO`, the shape the results' maker names for them (a
+            connector's manifest). It is drawn when the results fit it, and
+            :func:`detect` decides when they do not.
 
     Returns:
         The chosen view and its spec. A shape the result does not fit is a
@@ -819,6 +826,10 @@ def choose(shape: str, sources: Sequence[Named], options: Mapping[str, Any] | No
     """
     options = options or {}
     reason: str | None = None
+    if shape == AUTO and hint in SHAPES:
+        hinted = _fitted(str(hint), sources, options)
+        if hinted is not None:
+            return hinted
     if shape == AUTO:
         shape, reason = detect(sources)
     elif shape not in SHAPES:
@@ -832,6 +843,18 @@ def choose(shape: str, sources: Sequence[Named], options: Mapping[str, Any] | No
         else:
             return Drawn(shape, VIEW_OF[shape], {"chart": chart, "table": table_spec(sources)})
     return Drawn(TABLE, VIEW_OF[TABLE], {"chart": None, "table": table_spec(sources)}, reason)
+
+
+def _fitted(shape: str, sources: Sequence[Named], options: Mapping[str, Any]) -> Drawn | None:
+    """``sources`` drawn as ``shape``, or None when they do not fit it."""
+    table = table_spec(sources)
+    if shape == TABLE:
+        return Drawn(TABLE, VIEW_OF[TABLE], {"chart": None, "table": table})
+    try:
+        chart = _drawn_for(shape, sources, options)
+    except Misfit:
+        return None
+    return Drawn(shape, VIEW_OF[shape], {"chart": chart, "table": table})
 
 
 def _spoken(shape: str) -> str:

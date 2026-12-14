@@ -187,6 +187,37 @@ class TestKeepingResults:
         kept = results.get(R1)
         assert kept is not None and (kept.tool, kept.name) == ("get_history", "TCS")
 
+    def test_a_connector_read_keeps_the_shape_its_manifest_names(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent.mcp import modules
+
+        class Server:
+            def shape_of(self, tool: str) -> str | None:
+                return {"holders": "ranking"}.get(tool)
+
+        servers = {"exdata": (None, Server())}
+        monkeypatch.setattr(modules, "module_server", servers.get)
+        results = data_results.TurnResults(TAG)
+        hook = data_results.recorder(results)
+        holders = {"data": [{"category": "Promoters", "share_pct": 50.3}]}
+        reads = [
+            ("call_mcp_tool", {"server": "ExData", "tool": "holders"}),
+            ("call_mcp_tool", {"server": "exdata", "tool": "unnamed"}),
+            ("call_mcp_tool", {"server": "custom", "tool": "holders"}),
+            ("holders", {}),
+        ]
+
+        for function, arguments in reads:
+            hook(function, lambda **_: block(holders), arguments)
+
+        assert [kept.hint for label in results.labels() if (kept := results.get(label))] == [
+            "ranking",
+            None,
+            None,
+            None,
+        ]
+
     def test_the_recorder_never_keeps_a_tool_that_changes_something(self) -> None:
         results = data_results.TurnResults(TAG)
         hook = data_results.recorder(results, changing={"place_order"})
@@ -221,6 +252,23 @@ class TestShowData:
         assert frame.spec["view"] == "table" and frame.spec["asked"] == "composition"
         assert frame.spec["reason"].startswith("it does not fit parts of a whole")
         assert "table_because" in answer
+
+    def test_auto_draws_the_shape_the_connector_names(self) -> None:
+        context, sink, results = turn()
+        holders = {
+            "data": [{"category": "FII", "share_pct": 40.0}, {"category": "DII", "share_pct": 60.0}]
+        }
+        results.stamp("call_mcp_tool", block(holders), {"tool": "holders"}, hint="ranking")
+        results.stamp("call_mcp_tool", block(holders), {"tool": "holders"})
+
+        show(context, "auto", R1)
+        hinted = drawn(sink)
+        show(context, "auto", R2)
+        detected = drawn(sink)
+
+        assert (hinted.spec["shape"], hinted.spec["view"]) == ("ranking", "rank_bars")
+        assert hinted.spec["chart"]["values"] == [60.0, 40.0]
+        assert (detected.spec["shape"], detected.spec["view"]) == ("composition", "donut")
 
     def test_two_results_are_drawn_together(self) -> None:
         context, sink, results = turn()

@@ -29,7 +29,15 @@ from services.agent import prompts
 from services.agent.tools import context_value
 from utils import real_threading
 
-__all__ = ["KEY", "MAX_RESULTS", "Kept", "TurnResults", "recorder", "results_of"]
+__all__ = [
+    "KEY",
+    "MAX_RESULTS",
+    "Kept",
+    "TurnResults",
+    "connector_shape",
+    "recorder",
+    "results_of",
+]
 
 KEY = "data_results"
 #: Results one turn keeps; a turn's reads are a few dozen at most.
@@ -38,6 +46,8 @@ MAX_RESULTS = 100
 ATTRIBUTE = "result"
 #: Tools whose results are never kept: their own answers name results already kept.
 NEVER_KEPT = frozenset({"show_data"})
+#: The tool a connector's read runs through; its ``server`` and ``tool`` name the read.
+CONNECTOR_READ = "call_mcp_tool"
 
 _OPENING = re.compile(rf"\A(?P<lead>\s*<{prompts.TAG_TOOL_RESULT})(?P<rest>\b[^>]*>)")
 #: A result's block, and after it the line a read adds when it drew a card.
@@ -176,21 +186,30 @@ def results_of(context: Any) -> TurnResults | None:
     return found if isinstance(found, TurnResults) else None
 
 
-def recorder(
-    results: TurnResults,
-    changing: Collection[str] = (),
-    hints: Callable[[str], str | None] | None = None,
-) -> Callable[..., Any]:
+def connector_shape(tool: str, arguments: Mapping[str, Any]) -> str | None:
+    """The shape a connector's manifest gives the read a call ran, or None when it gives none."""
+    if tool != CONNECTOR_READ:
+        return None
+    server, name = arguments.get("server"), arguments.get("tool")
+    if not isinstance(server, str) or not isinstance(name, str):
+        return None
+    from services.agent.mcp import modules
+
+    found = modules.module_server(server.strip().lower())
+    return found[1].shape_of(name.strip()) if found is not None else None
+
+
+def recorder(results: TurnResults, changing: Collection[str] = ()) -> Callable[..., Any]:
     """A tool hook that labels and keeps each read's table of figures.
 
     It goes outermost, so it keeps what the model is shown, after the other
-    hooks masked a saved key or rewrote a refusal.
+    hooks masked a saved key or rewrote a refusal. A connector read keeps the
+    shape its manifest names (:func:`connector_shape`).
 
     Args:
         results: The turn's store.
         changing: Tools that change something (an order, a save), never kept.
             An API model's run also names them through its toolkits.
-        hints: The shape a tool's maker gave its result, by tool name.
     """
     from services.agent import tool_directory, tool_guard
 
@@ -207,7 +226,7 @@ def recorder(
         toolkits = getattr(run_context, "tools", None) or ()
         if tool in skipped or tool_guard.changes_something(tool, toolkits):
             return result
-        hint = hints(tool) if hints is not None else None
-        return results.stamp(tool, result, asked if isinstance(asked, Mapping) else {}, hint)
+        plain = asked if isinstance(asked, Mapping) else {}
+        return results.stamp(tool, result, plain, connector_shape(tool, plain))
 
     return record_result

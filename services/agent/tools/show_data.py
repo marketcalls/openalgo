@@ -112,7 +112,10 @@ class ShowDataToolkit(OpenAlgoToolkit):
         kept = self._kept(source)
         asked = _options(options)
         drawn = data_shapes.choose(
-            shape, [data_shapes.Named(one.name, _table(one)) for one in kept], asked
+            shape,
+            [data_shapes.Named(one.name, _table(one)) for one in kept],
+            asked,
+            hint=_shared_hint(kept),
         )
         heading = " ".join(str(title or "").split())[:MAX_TITLE_CHARS]
         spec = {
@@ -181,6 +184,12 @@ def _known(labels: Sequence[str], results: data_results.TurnResults | None) -> s
         if (kept := results.get(label)) is not None
     ]
     return "This turn's results: " + ", ".join(named) + "."
+
+
+def _shared_hint(kept: Sequence[data_results.Kept]) -> str | None:
+    """The shape every result's maker names, when they all name the same one."""
+    hints = {one.hint for one in kept}
+    return hints.pop() if len(hints) == 1 else None
 
 
 def _table(kept: data_results.Kept) -> data_shapes.Table:

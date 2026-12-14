@@ -292,6 +292,25 @@ class TestChoosing:
         assert choose(AUTO, [named(HOLDERS)]).view == "donut"
         assert choose(AUTO, [named(GAINERS)]).view == "table"
 
+    def test_auto_draws_the_shape_a_connector_names_when_the_result_fits_it(self) -> None:
+        drawn = choose(AUTO, [named(HOLDERS)], hint="ranking")
+
+        assert (drawn.shape, drawn.view, drawn.reason) == ("ranking", "rank_bars", None)
+        assert drawn.spec["chart"]["values"] == [50.3, 22.1, 16.9, 10.7]
+
+    def test_auto_detects_when_the_result_does_not_fit_the_named_shape(self) -> None:
+        drawn = choose(AUTO, [named(HOLDERS)], hint="series")
+
+        assert (drawn.shape, drawn.view) == ("composition", "donut")
+
+    def test_a_connector_that_names_a_table_gets_the_table_without_a_why(self) -> None:
+        drawn = choose(AUTO, [named(HOLDERS)], hint="table")
+
+        assert (drawn.view, drawn.reason, drawn.spec["chart"]) == ("table", None, None)
+
+    def test_a_shape_the_model_names_outranks_the_connector_s(self) -> None:
+        assert choose("composition", [named(HOLDERS)], hint="ranking").view == "donut"
+
     def test_the_table_side_carries_the_rows_up_to_its_cap(self) -> None:
         rows = [{"symbol": f"S{i}", "ltp": float(i)} for i in range(shapes.MAX_TABLE_ROWS + 3)]
 
