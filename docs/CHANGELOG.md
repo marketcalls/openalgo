@@ -101,6 +101,11 @@ fix, live in [docs/releases](releases/).
   with the -uploaded ending, such as notes-uploaded, could be replaced by a pack
   named notes. Only an upload OpenAlgo renamed because its name ships with
   OpenAlgo takes a pack under the name it had.
+- **The agent offers the closest thing when it cannot do what was asked.** Its
+  rule against asking you to run a script read as a free choice between using
+  a tool and saying what is missing; it now says what is missing only when no
+  tool can do it. When a switch keeps a request off, it names the switch and
+  its page and offers the closest thing it can do.
 
 ### Agent: see what the bot is doing, and when
 
