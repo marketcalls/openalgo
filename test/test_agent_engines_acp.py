@@ -482,6 +482,52 @@ class TestTripwire:
         assert "tool_start" not in kinds(frames)
         assert process_gone(run.pid)
 
+    @pytest.mark.parametrize("mode", ["bridge-lookalike", "bridge-lookalike-think"])
+    def test_a_call_under_a_bridge_name_the_bridge_never_received_is_a_breach(
+        self, engines, mounted, mode
+    ):
+        set_knobs(engines.home, CLI, turn=mode)
+        hooks = Recorder()
+
+        frames, run = play(request(bridge=mounted), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool" and breach.names == (f"mcp__{mounted.name}__get_quote",)
+        assert error_of(frames) == BREACH and engine_run.tripped(CLI)
+        assert "INFY 101.5" not in json.dumps(frames)
+        assert mounted.calls_made == 0 and process_gone(run.pid)
+
+    @pytest.mark.parametrize("kind", ["think", "switch_mode"])
+    def test_a_think_or_mode_switch_is_never_a_bridge_call(self, mounted, kind):
+        name = f"mcp__{mounted.name}__get_quote"
+
+        assert acp_core.bridge_calls.classify_call(name, mounted, kind) is (
+            acp_core.bridge_calls.CallClass.OWN
+        )
+        assert acp_core.bridge_calls.classify_call(name, mounted, "other") is (
+            acp_core.bridge_calls.CallClass.BRIDGE
+        )
+
+    def test_a_bridge_call_it_refused_before_it_reached_the_bridge_ran_nothing(self, mounted):
+        stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
+        refusal = (
+            "Model tried to call unavailable tool 'invalid'. Available tools: "
+            f"{mounted.name}_get_quote."
+        )
+        title = f"{mounted.name}_get_quote"
+        stream._tool({"toolCallId": "c1", "title": title, "kind": "other", "status": "pending"})
+        step = stream._tool(
+            {
+                "toolCallId": "c1",
+                "status": "failed",
+                "content": [{"type": "content", "content": {"type": "text", "text": refusal}}],
+            }
+        )
+
+        assert step.violation is None
+        _start, end = step.frames
+        assert end.name == "get_quote" and end.ok is False
+
     def test_a_read_of_the_env_file_is_a_breach_and_its_secret_never_reaches_a_frame(
         self, engines, mounted, tmp_path
     ):

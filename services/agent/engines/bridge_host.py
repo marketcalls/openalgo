@@ -50,7 +50,7 @@ import struct
 import sys
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -329,6 +329,7 @@ class BridgeSession:
         self._asked = False
         self._listed = False
         self._cancelled: set[tuple[_Conn, int]] = set()
+        self._received: Counter[str] = Counter()
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -364,6 +365,12 @@ class BridgeSession:
     def note_listed(self) -> None:
         with _lock:
             self._listed = True
+
+    def received(self, tool: str) -> int:
+        """How many calls of ``tool`` reached the host, refused ones included. Counted
+        before the call is answered, so an engine reports its end only after this saw it."""
+        with _lock:
+            return self._received[tool]
 
     @property
     def calls_made(self) -> int:
@@ -1104,6 +1111,8 @@ def _on_call(host: _Host, conn: _Conn, session: BridgeSession, message: dict[str
     if not isinstance(name, str) or not isinstance(arguments, dict):
         _close(host, conn)
         return
+    with _lock:
+        session._received[name] += 1
     accepted, refusal = session.claim_call()
     if refusal is not None:
         text = refusal.format(name=name[:80], limit=session.call_limit)

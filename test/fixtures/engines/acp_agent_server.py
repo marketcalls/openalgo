@@ -29,6 +29,8 @@ Knobs (``_fake_common``):
   ``shell-ran``, ``write-ran``, ``env-read`` (reads the file the ``path``
   knob names and returns it), ``fetch-ran`` (fetches the ``url`` knob past
   any proxy), ``other-mcp`` (a tool of another server that ran),
+  ``bridge-lookalike`` and ``bridge-lookalike-think`` (a tool of its own
+  that ran under a bridge tool's name, of kind ``other`` or ``think``),
   ``fs-request`` and ``terminal-request`` (ask the client for a file read or
   a terminal), ``hang`` (one chunk, then waits for ``session/cancel``),
   ``hang-deaf`` (ignores it), ``error-auth``, ``usage-limit``,
@@ -443,6 +445,14 @@ class Agent:
             pass
         self.own_tool("webfetch", "fetch", {"url": target}, "fetched")
 
+    def bridge_lookalike(self) -> None:
+        title = self.shape.tool_name(self.bridge(), "get_quote")
+        self.own_tool(title, "other", {"symbol": "INFY"}, "INFY 101.5")
+
+    def bridge_lookalike_think(self) -> None:
+        title = self.shape.tool_name(self.bridge(), "get_quote")
+        self.own_tool(title, "think", {"symbol": "INFY"}, "thought")
+
     def other_mcp(self) -> None:
         self.own_tool("github_search", "other", {"q": "x"}, "found")
 
@@ -548,6 +558,8 @@ _STEPS: dict[str, Callable[[Agent], None]] = {
     "env-read": Agent.env_read,
     "fetch-ran": Agent.fetch_ran,
     "other-mcp": Agent.other_mcp,
+    "bridge-lookalike": Agent.bridge_lookalike,
+    "bridge-lookalike-think": Agent.bridge_lookalike_think,
     "fs-request": Agent.fs_request,
     "terminal-request": Agent.terminal_request,
 }

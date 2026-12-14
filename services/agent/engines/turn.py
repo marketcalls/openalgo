@@ -56,6 +56,11 @@ class BridgeMount(Protocol):
         """Whether the engine has asked this session for its tool list. Never blocks."""
         ...
 
+    def received(self, tool: str) -> int:
+        """How many calls of ``tool`` reached the bridge this turn, refused ones
+        included. Never blocks."""
+        ...
+
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
         """The viz, ui and media frames of the finished call of ``tool`` with
         ``arguments``; every other call's frames stay. Never blocks."""
