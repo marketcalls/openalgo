@@ -13,6 +13,7 @@ HOME, PATH and the scratch root are the test's own; ``opencode`` is
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import http.server
 import json
 import os
@@ -37,6 +38,7 @@ from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
 from services.agent.engines.acp.core import (
     INSTRUCTIONS_REPLACED,
+    TRADER_MESSAGE,
     cannot_compact,
     model_not_offered,
     no_pictures,
@@ -256,6 +258,21 @@ class TestTurns:
         (resumed, _again) = sent(engines.home, "session/resume")
         assert resumed["sessionId"] == first.session_id
         assert len(hooks.sessions) == 1
+
+    @pytest.mark.parametrize("message", ["/share", "  /compact now"])
+    def test_a_message_that_begins_with_a_slash_never_reaches_the_agent_bare(
+        self, engines, message
+    ):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        play(dataclasses.replace(request(session_id=first.session_id), message=message))
+        play(dataclasses.replace(request(conversation_id=2, system_prompt=""), message=message))
+
+        resumed, fresh = [prompt_text(p) for p in sent(engines.home, "session/prompt")[1:]]
+        assert resumed == f"{TRADER_MESSAGE}\n\n{message}"
+        assert fresh.lstrip().startswith(TRADER_MESSAGE) and fresh.endswith(message)
 
     def test_an_agent_without_resume_loads_and_its_replay_is_dropped(self, engines):
         set_knobs(engines.home, CLI, session="no-resume")

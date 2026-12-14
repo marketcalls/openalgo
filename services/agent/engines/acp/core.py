@@ -104,6 +104,12 @@ INSTRUCTIONS_REPLACED = (
     "in place of the earlier ones."
 )
 
+#: Put before a prompt whose text would begin with "/": opencode 1.19.0 runs
+#: such a prompt as one of its own commands (``/compact``, ``/share``, a
+#: command from a configuration folder) instead of sending it to its model
+#: (acp/service.ts ``detectSlashCommand``), and has no switch to turn that off.
+TRADER_MESSAGE = "The trader's message:"
+
 _given_lock = real_threading.Lock()
 _given: OrderedDict[str, str] = OrderedDict()
 
@@ -610,6 +616,10 @@ class AcpStream:
         return self._held_or_prompt(result.get("configOptions"))
 
     def _prompt_text(self) -> str:
+        text = self._instructed_text()
+        return f"{TRADER_MESSAGE}\n\n{text}" if text.lstrip().startswith("/") else text
+
+    def _instructed_text(self) -> str:
         message = self._request.message
         session_id = self._session_id or ""
         if self._in_session:
