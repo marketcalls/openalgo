@@ -535,8 +535,10 @@ footer that says when; only the watchlist's trend lines read more, through
   `VizSink` that claims each chart under its lock, so Claude Code and Codex
   are capped the same way when their calls run on several workers. A
   chart past it is not drawn, and its tool answers "The chart for X is left
-  out: an answer shows at most 4 charts." Data tool cards and connector
-  sign-in cards are not counted.
+  out: an answer shows at most 4 charts." Data tool cards, connector
+  sign-in cards and `show_data` views are not counted; views have a cap of
+  their own (`viz_sink.MAX_TURN_VIEWS`, 4), so the five histories a comparison
+  reads leave room for the comparison.
 - **Chat apps** have no viz sink, so no card is drawn and the tool's answer
   carries the figures as before.
 - **Analyzer.** An account card read in Analyzer mode says so in its header.
@@ -615,13 +617,20 @@ With `auto`, a connector read whose manifest names a `shape` for its tool
 (`connector.json`, see the connector guide) is drawn as that shape when its rows
 fit it; otherwise, and for every other read, a deterministic detector reads the
 columns (kinds, row count, a monotonic time column, shares that add up to 100)
-and picks the one shape they plainly fit. A connector answer whose text is
+and picks the one shape they plainly fit. Figures a broker sends as text
+(`"342.50"`) are figures, except in id, token, code and symbol columns. A time
+is an epoch, an ISO date, a broker's order book clock (`17-Dec-2025 10:54:03`)
+or a month or quarter (`Mar 2026`); a time column whose figures are shares
+adding up to 100 at each time is parts over time. A connector read is read from
+the server's own answer, never the page around it, so prose is never drawn. A connector answer whose text is
 prose beside its `structuredContent` (the data its `outputSchema` declares)
 reaches the model as `{"summary": <text>, "data": <structuredContent>}`, so its
 rows are read and drawn like any other. A result that does not fit the shape
 asked for is drawn as the table, with one line saying why. `options` name columns (`value`, `values`), a `limit` and a
 `sort`, never a figure. The only figures computed are a series rebased to 100,
-the Other slice and a whole's total, each from the stored values. A chat app
+the Other slice, a whole's total and a day's move in percent from a previous
+close and a price (shown on the Table side beside them), each from the stored
+values. A chat app
 gets the view's table as text, grouped the Indian way. A routine run draws in a
 chat of its own, so its report, written into the bot's chat and sent to its
 channels, and a check-back's answer sent on carry each view's table in
@@ -639,6 +648,11 @@ Markdown after the text (`data_shapes.tables_drawn`).
   A read whose answer is text, or one its tool cut short, is refused the same
   way. A table in the answer may still be styled when its cells come from a
   stored result.
+
+**Evals.** The `views` suite (hermetic) and `views-live` (each model kind) ask
+40 view questions on the fixed market, NSE's connector and a custom server, and
+score the view drawn, its figures against the answer key, the fallback's reason
+and what is never drawn (`evals/trading/README.md`).
 
 ## Chat apps
 

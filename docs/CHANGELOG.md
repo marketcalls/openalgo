@@ -57,6 +57,10 @@ fix, live in [docs/releases](releases/).
   turn, and the model asks for a view by that label and a shape. The view is
   chosen and checked in code; a result that does not fit the shape asked for,
   or fits none plainly, is a styled table with a line saying why.
+- **Your own figures, read as they come.** P&L and funds a broker sends as
+  text, a day's move worked out from the previous close, shareholding by
+  quarter, and order book times in the broker's own format are all read
+  right, so a question about them draws a chart, not a table.
 - **Chart or table, always.** Every chart has a Table side with the stored
   rows. Figures use Indian grouping (1,23,45,678.50, 1.2Cr), gains and losses
   keep the price charts' green and red, and series take a chart palette
