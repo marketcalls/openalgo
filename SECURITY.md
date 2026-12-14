@@ -67,7 +67,9 @@ orders without asking never runs commands. Read this before you turn it on.
   its own settings from a command's environment, but that does not stop a
   command from reading the files.
 - **Docker is not a boundary here.** Commands run inside the container, which
-  holds `.env` and the database.
+  holds `.env` and the database. Docker does not let OpenAlgo box a command,
+  or let Codex use its own sandbox, so inside Docker commands run only at Full
+  access: at Ask for approval and Approve for me a bot runs no command there.
 - **Linux with bubblewrap.** An API model's commands run in a box that hides
   the OpenAlgo folder, `.env` and the database. The box checks itself when
   OpenAlgo starts and the setting says the keys are hidden only when that

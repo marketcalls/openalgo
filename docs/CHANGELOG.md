@@ -72,6 +72,11 @@ fix, live in [docs/releases](releases/).
   commands or change files in the first place, so chats keep the same limits,
   and Agent settings now says so on Codex's row wherever that sandbox cannot
   start (Codex 0.174.0 and later).
+- **Commands inside Docker run only at Full access.** Docker does not let
+  OpenAlgo box a command, or let Codex use its own sandbox, even with
+  bubblewrap installed in the container, so at Ask for approval and Approve
+  for me a bot runs no command there, on any model. Asked for one, it names
+  Full access and opens the bot's Commands page, which says why.
 - **A replaced engine is noticed by its content.** The safety Test's record of
   the program now holds what its files contain, not only their size and time:
   the program, the script its command runs and, for Codex installed with npm,

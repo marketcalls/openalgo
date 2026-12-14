@@ -1006,14 +1006,37 @@ jobs:
           assert in_docker(), "OpenAlgo does not see itself inside Docker"
           print("in_docker() is true")
           '
-          docker run --rm --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
+          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
             test/test_agent_engines_confinement.py \
             test/test_agent_engines_egress.py \
             test/test_agent_engines_procs.py \
             test/test_agent_engines_codex.py::test_the_safety_test_runs_codex_through_the_same_runner \
             test/test_agent_engines_chat.py::test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere \
+            test/test_agent_commands.py \
+            test/test_agent_commands_run.py \
+            test/test_agent_commands_engines.py \
+            test/test_agent_commands_docker.py \
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      # OpenAlgo's command box is bubblewrap, which the image does not ship.
+      # Installed into it, bubblewrap still cannot start under Docker's default
+      # seccomp profile, which refuses the user namespace it needs, so the
+      # box's own check must read it as refused. This is why commands inside
+      # Docker run only at Full access.
+      - name: Command box inside the image, with bubblewrap installed
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        run: |
+          docker run --rm --user root --entrypoint bash "$IMAGE" -c '
+          set -eu
+          { apt-get update && apt-get install -y --no-install-recommends bubblewrap; } > /tmp/apt.log 2>&1 \
+            || { cat /tmp/apt.log; echo "::error::bubblewrap could not be installed in the image"; exit 1; }
+          command -v bwrap
+          cd /app
+          runuser -u appuser -- env HOME=/home/appuser OA_EXPECT_COMMAND_BOX=userns_refused \
+            /app/.venv/bin/python -m pytest test/test_agent_commands_docker.py \
+            -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-box --timeout 300 -rfEs
+          '
 
       # The real Codex, signed out, inside the image under Docker's default
       # seccomp profile, installed as a trader installs it: the vendor's

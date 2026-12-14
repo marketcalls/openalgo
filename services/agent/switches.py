@@ -36,6 +36,13 @@ class Switch(StrEnum):
     CONNECTORS = "connectors"
     BOT_CONNECTORS = "bot_connectors"
     BOT_COMMANDS = "bot_commands"
+    BOT_COMMAND_LEVEL = "bot_command_level"
+
+
+#: The switches that keep a bot's commands off: its commands switch, or, inside
+#: Docker, a level below Full access. Never both, since the level applies only
+#: once the switch is on.
+COMMAND_SWITCHES = frozenset({Switch.BOT_COMMANDS, Switch.BOT_COMMAND_LEVEL})
 
 
 #: The switches that keep orders off, each enough on its own.
@@ -121,6 +128,12 @@ def place(switch: Switch, bot_id: int | None = None) -> Place:
         Switch.BOT_COMMANDS: Place(
             "Running commands on this computer for this bot",
             "Run commands",
+            "this bot's settings",
+            bot_page + "commands",
+        ),
+        Switch.BOT_COMMAND_LEVEL: Place(
+            "Running commands inside Docker below Full access",
+            "Full access",
             "this bot's settings",
             bot_page + "commands",
         ),

@@ -4520,6 +4520,18 @@ A bot can run commands on the computer OpenAlgo runs on
   secret or a token. OpenAlgo does not box an engine's shell, and Stop does not
   reach a process such a command started to outlive it (`Start-Process`,
   `nohup`, `setsid`).
+- **Inside Docker, Full access only.** Docker's default seccomp profile
+  refuses the user namespace bubblewrap needs, so neither OpenAlgo's box nor
+  Codex's own sandbox can start in the container (CI's docker-build job
+  checks both: the shipped image has no `bwrap`, and with bubblewrap
+  installed into it the box's own check reads `userns_refused`). Below Full
+  access the trader expects a limit that is not there, so inside Docker a
+  chat whose level, its own or its bot's, is below Full access runs no
+  command on any model kind (`settings.docker_refuses`). The run names
+  `Switch.BOT_COMMAND_LEVEL` ("Full access", on the bot's Commands page)
+  instead of the commands switch, which is on, and the Commands page says
+  so ("Inside Docker, commands run only at Full access. ...") in place of the
+  advice to install bubblewrap.
 - **What the Commands page says.** Besides the warning and the box state: Stop
   and an engine's own children, that Always allow trusts files the bot can
   change (a saved `git status` runs what `.home/.gitconfig` names; the card

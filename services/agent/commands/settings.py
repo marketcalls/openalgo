@@ -127,6 +127,14 @@ IN_DOCKER = (
     "container does not keep a command away from them. A bot's own folder is inside the "
     "container too, so it is emptied when the container is made again."
 )
+#: Docker's default seccomp profile refuses the user namespace bubblewrap needs,
+#: for OpenAlgo's box and Codex's own sandbox alike (CI's image steps).
+DOCKER_FULL_ONLY = (
+    "Inside Docker, commands run only at Full access. Docker does not let OpenAlgo box a "
+    "command, or let Codex use its own sandbox, so at Ask for approval and Approve for me a "
+    "bot runs no command here, in any chat. Choose Full access for the bot, and for a chat "
+    "that has its own level, to run commands in the container."
+)
 ENGINE_CHILDREN = (
     "Stop ends the command Claude Code or Codex is running, but not a process that command "
     "started on its own to outlive it (Start-Process, nohup, setsid)."
@@ -280,7 +288,8 @@ def platform_notes() -> list[str]:
     from services.agent.engines import discovery
 
     status = sandbox.status()
-    notes = [IN_DOCKER] if discovery.in_docker() else []
+    docker = discovery.in_docker()
+    notes = [IN_DOCKER, DOCKER_FULL_ONLY] if docker else []
     if status.state == sandbox.ON:
         notes.append(HIDDEN)
     elif status.state == sandbox.REFUSING:
@@ -289,7 +298,7 @@ def platform_notes() -> list[str]:
         notes.append(CHECKING)
     else:
         notes.append(NOT_HIDDEN)
-        if status.reason == sandbox.NO_BWRAP:
+        if status.reason == sandbox.NO_BWRAP and not docker:
             notes.append(INSTALL_BWRAP)
     notes += [
         ENGINES_NOT_BOXED,
@@ -420,11 +429,28 @@ def _grant(
         return None
     if stored.folder is None and not _made(default_folder(bot_id)):
         return None
-    own = conversation.get("command_level") if conversation is not None else None
-    level = agent_commands_db.level_of(own) if own is not None else stored.level
+    level = _level(stored, conversation)
+    if docker_refuses(level):
+        return None
     return CommandGrant(
         level=level, folder=folder_of(bot_id, stored), bot_id=bot_id, bot_name=bot_name
     )
+
+
+def _level(stored: StoredCommands, conversation: Mapping[str, Any] | None) -> str:
+    own = conversation.get("command_level") if conversation is not None else None
+    return agent_commands_db.level_of(own) if own is not None else stored.level
+
+
+def docker_refuses(level: str) -> bool:
+    """Whether Docker keeps a command at ``level`` from running.
+
+    SECURITY: nothing can box a command inside the container, so below Full
+    access, where the trader expects a limit, it runs none.
+    """
+    from services.agent.engines import discovery
+
+    return level != FULL and discovery.in_docker()
 
 
 def _offers_commands(surface: str) -> bool:
@@ -444,8 +470,9 @@ def granted(
     trading routine's allowance) runs no command, whatever the bot's level, and
     neither does a surface with no approval card (voice), whatever the model.
     Fails closed: a chat or setting that cannot be read gives no commands. A
-    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off, on a
-    surface that offers commands.
+    bot whose commands are off has :attr:`Switch.BOT_COMMANDS` named off, and
+    one Docker refuses (:func:`docker_refuses`) :attr:`Switch.BOT_COMMAND_LEVEL`,
+    on a surface that offers commands.
     """
     if trades_alone or not context.user_id or not _offers_commands(context.surface):
         return replace(context, commands=None)
@@ -466,5 +493,8 @@ def granted(
     if not stored.on:
         off = context.switches_off | {Switch.BOT_COMMANDS.value}
         return replace(context, commands=None, switches_off=off)
-    grant = _grant(bot_id, bot_name, stored, {"command_level": level})
-    return replace(context, commands=grant)
+    chat = {"command_level": level}
+    if docker_refuses(_level(stored, chat)):
+        off = context.switches_off | {Switch.BOT_COMMAND_LEVEL.value}
+        return replace(context, commands=None, switches_off=off)
+    return replace(context, commands=_grant(bot_id, bot_name, stored, chat))
