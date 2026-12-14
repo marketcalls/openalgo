@@ -4059,6 +4059,22 @@ def last_answer(conversation_id: int) -> dict | None:
     return {"tools": row.tools or [], "notices": row.notices or []}
 
 
+def compactions(conversation_id: int) -> list[dict]:
+    """The ``compaction`` rows of a conversation, newest first."""
+    try:
+        rows = (
+            db_session.query(AgMessage)
+            .filter(AgMessage.conversation_id == conversation_id, AgMessage.role == "compaction")
+            .order_by(AgMessage.id.desc())
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the dividers of agent conversation %s", conversation_id)
+        raise
+    return [message_to_dict(row) for row in rows]
+
+
 def latest_compaction(conversation_id: int) -> dict | None:
     """The newest ``compaction`` row of a conversation, or None."""
     try:
@@ -4171,6 +4187,120 @@ def delete_messages(conversation_id: int) -> int:
         db_session.rollback()
         logger.exception("Could not clear agent conversation %s", conversation_id)
         return 0
+
+
+@dataclass(frozen=True)
+class ChatSessions:
+    """The sessions a chat's model resumes from: agno's, for an API model, and
+    its engine's own. None where the chat has none."""
+
+    agno_session_id: str | None
+    engine_session_id: str | None
+
+
+def forget_chat_sessions(conversation_id: int) -> ChatSessions:
+    """Have the chat's next turn start new sessions, on an API model and on its
+    engine, and answer the ones it had.
+
+    The engine's pin stays and its generation rises, so a turn running
+    meanwhile does not store the old session again.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    try:
+        engine = (
+            db_session.query(AgEngineSession)
+            .filter(AgEngineSession.conversation_id == conversation_id)
+            .one_or_none()
+        )
+        had = ChatSessions(
+            agno_session_id=agno_session_of(conversation_id),
+            engine_session_id=engine.engine_session_id if engine is not None else None,
+        )
+        _bind_agno_session(conversation_id, None)
+        if engine is not None:
+            engine.engine_session_id = None
+            engine.generation = engine.generation + 1
+            engine.updated_at = utcnow()
+        db_session.commit()
+        return had
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def undo_fresh_start(conversation_id: int, message_id: int, had: ChatSessions) -> bool:
+    """Remove the fresh start ``message_id`` and give the chat back the sessions
+    it replaced, in one commit, while it is still the chat's newest message.
+
+    Returns:
+        True once undone; False when ``message_id`` is not the chat's newest
+        message or not a fresh start.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    try:
+        newest = (
+            db_session.query(AgMessage)
+            .filter(AgMessage.conversation_id == conversation_id)
+            .order_by(AgMessage.id.desc())
+            .first()
+        )
+        if newest is None or newest.id != message_id or newest.role != "compaction":
+            db_session.rollback()
+            return False
+        db_session.delete(newest)
+        _put_sessions_back(conversation_id, had)
+        db_session.commit()
+        return True
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def restore_chat_sessions(conversation_id: int, had: ChatSessions) -> None:
+    """Give the chat back the sessions :func:`forget_chat_sessions` answered.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    try:
+        _put_sessions_back(conversation_id, had)
+        db_session.commit()
+    except SQLAlchemyError:
+        db_session.rollback()
+        raise
+
+
+def _put_sessions_back(conversation_id: int, had: ChatSessions) -> None:
+    _bind_agno_session(conversation_id, had.agno_session_id)
+    engine = (
+        db_session.query(AgEngineSession)
+        .filter(AgEngineSession.conversation_id == conversation_id)
+        .one_or_none()
+    )
+    if engine is not None:
+        engine.engine_session_id = had.engine_session_id
+        engine.generation = engine.generation + 1
+        engine.updated_at = utcnow()
+
+
+def agno_session_of(conversation_id: int) -> str | None:
+    """The agno session the chat's API-model turns resume, or None."""
+    found = (
+        db_session.query(AgConversation.agno_session_id)
+        .filter(AgConversation.id == conversation_id)
+        .scalar()
+    )
+    return str(found) if found else None
+
+
+def _bind_agno_session(conversation_id: int, session_id: str | None) -> None:
+    db_session.query(AgConversation).filter(AgConversation.id == conversation_id).update(
+        {AgConversation.agno_session_id: session_id}
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -5542,6 +5672,26 @@ def inbox_of(user_id: str) -> InboxListing | None:
         db_session.rollback()
         logger.exception("Could not read an inbox")
         return None
+
+
+def has_open_approval(conversation_id: int) -> bool:
+    """Whether a call in this chat still waits in the Inbox for the trader's
+    approval. True when it cannot be read."""
+    try:
+        return (
+            db_session.query(AgInbox.id)
+            .filter(
+                AgInbox.conversation_id == conversation_id,
+                AgInbox.kind == "approval",
+                AgInbox.state == INBOX_OPEN,
+            )
+            .first()
+            is not None
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the open approvals of chat %s", conversation_id)
+        return True
 
 
 def open_items_in(conversation_id: int, user_id: str) -> list[dict]:
@@ -6991,8 +7141,9 @@ def report_written(run_id: int, message_id: int | None) -> None:
         logger.exception("Could not keep the message of run %s", run_id)
 
 
-def reports_in(conversation_id: int, limit: int = 3) -> list[dict]:
-    """The newest reports written into a chat, newest first, with their routine's name."""
+def reports_in(conversation_id: int, limit: int = 3, *, after_message: int = 0) -> list[dict]:
+    """The newest reports written into a chat after the message ``after_message``,
+    newest first, with their routine's name."""
     try:
         rows = (
             db_session.query(AgRoutineRun, AgRoutine.name)
@@ -7001,6 +7152,7 @@ def reports_in(conversation_id: int, limit: int = 3) -> list[dict]:
                 AgRoutineRun.report_to == conversation_id,
                 AgRoutineRun.report.in_(("posted", "asked")),
                 AgRoutineRun.report_message.is_not(None),
+                AgRoutineRun.report_message > after_message,
             )
             .order_by(AgRoutineRun.finished_at.desc(), AgRoutineRun.id.desc())
             .limit(limit)

@@ -701,6 +701,25 @@ describe('commands', () => {
   })
 })
 
+describe('shortcuts', () => {
+  it('hands Ctrl+Shift+K in the box to the chat, and types nothing', async () => {
+    const user = userEvent.setup()
+    const onShortcut = vi.fn((event: { key: string; ctrlKey: boolean; shiftKey: boolean }) =>
+      Boolean(event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'k')
+    )
+    renderComposer(
+      <Composer onSend={vi.fn()} onStop={vi.fn()} running={false} onShortcut={onShortcut} />
+    )
+    const box = screen.getByLabelText('Message the agent')
+
+    await user.type(box, 'hi{Control>}{Shift>}K{/Shift}{/Control}')
+
+    expect(onShortcut).toHaveBeenCalled()
+    expect(onShortcut.mock.results.some((result) => result.value === true)).toBe(true)
+    expect(box).toHaveValue('hi')
+  })
+})
+
 describe('pasting words', () => {
   function clipboard(text: string) {
     return { clipboardData: { files: [], items: [], types: ['text/plain'], getData: () => text } }

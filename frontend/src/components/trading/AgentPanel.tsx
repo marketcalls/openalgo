@@ -60,6 +60,7 @@ import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
@@ -86,11 +87,13 @@ import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
 import { useStampedIds } from '@/lib/agent/timeStamps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
 import { useFollowUps } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -348,6 +351,7 @@ function PanelThread({
   tradingEnabled,
   onConfirm,
   onAnswer,
+  onUndoFreshStart,
 }: {
   threadRef: RefObject<HTMLDivElement | null>
   messages: AgentMessage[]
@@ -359,7 +363,9 @@ function PanelThread({
   tradingEnabled: boolean
   onConfirm: (decisions: Record<string, boolean>) => void
   onAnswer: (text: string) => void
+  onUndoFreshStart: (dividerId: string) => void
 }) {
+  const undoable = undoableFreshStart(messages, running)
   const lastAssistantIndex = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       if (messages[index].role === 'assistant') return index
@@ -390,6 +396,7 @@ function PanelThread({
                 colorBubble={colorBubble}
                 onConfirm={onConfirm}
                 onAnswer={answerable && index === lastAssistantIndex ? onAnswer : undefined}
+                onUndoFreshStart={message.id === undoable ? onUndoFreshStart : undefined}
               />
             </Fragment>
           ))}
@@ -501,6 +508,8 @@ export function AgentPanel({
     confirm,
     reset,
     setConversation,
+    appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chart',
     modelId,
@@ -515,6 +524,16 @@ export function AgentPanel({
     },
   })
 
+  const modelWindow = useModelWindow(modelId)
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId,
+    modelWindow,
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
   const conversationIdRef = useRef<number | null>(conversationId)
   useInsertionEffect(() => {
     conversationIdRef.current = conversationId
@@ -742,6 +761,7 @@ export function AgentPanel({
             tradingEnabled={tradingEnabled}
             onConfirm={handleConfirm}
             onAnswer={handleAnswer}
+            onUndoFreshStart={context.undoFreshStart}
           />
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
@@ -791,6 +811,10 @@ export function AgentPanel({
               botName={botName}
               botColor={builtin.color}
               running={running}
+              disabled={context.compacting || context.startingFresh}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
               placeholder={`Ask ${botName} about this chart`}
               modelId={modelId}
               controls={

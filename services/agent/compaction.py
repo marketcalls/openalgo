@@ -8,6 +8,19 @@ model: a ``compaction`` row in ``ag_message``. Every later turn carries the
 summary in its system prompt (:func:`summary_section`) and replays only the
 runs from the first turn the summary kept (:func:`history_for`).
 
+A fresh start (:func:`start_fresh`) is a ``compaction`` row with no summary,
+marked :data:`BY_FRESH`, and new sessions for the chat: agno's for an API model
+and the engine's own, so the runs above it are not in the session the next
+turn replays. A summary written before it is not carried, and a later fold
+reads only what followed it. Nothing is deleted. Until a message follows it,
+:func:`undo_fresh_start` removes it and gives the chat its sessions back.
+
+agno 3.0.5 replays the last ``num_history_runs`` runs of a session that it did
+not store as cancelled, failed, paused or regenerated
+(``agno.run.base.HISTORY_SKIP_STATUSES``), so after a summary only the kept
+runs agno would replay are counted (:func:`_replayable`): a stopped or failed
+turn after the summary does not pull an older run into the window.
+
 The fold after a turn runs on its own thread while the operator reads the
 answer. The next turn of that conversation waits for it (:func:`wait_for`), so
 no run is replayed and summarised at once. Engines condense their own sessions
@@ -21,9 +34,10 @@ and that it approves nothing.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 from database import agent_db
 from services.agent import usage_ledger
@@ -59,6 +73,7 @@ MAX_SUMMARY_CHARS = 6_000
 
 BY_AUTO = "auto"
 BY_HAND = "manual"
+BY_FRESH = "fresh"
 
 SUMMARY_INSTRUCTIONS = """\
 You keep the running summary of a conversation between a trader (the operator) \
@@ -146,6 +161,28 @@ def _meta(row: Mapping[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def is_fresh_start(row: Mapping[str, Any] | None) -> TypeGuard[Mapping[str, Any]]:
+    """Whether ``row`` is a fresh start's divider."""
+    return row is not None and row.get("role") == "compaction" and _meta(row).get("by") == BY_FRESH
+
+
+def fresh_start_id(conversation_id: int) -> int:
+    """The newest fresh start's divider in a chat, or 0: the model reads nothing of the chat
+    written before it."""
+    return next(
+        (int(row["id"]) for row in agent_db.compactions(conversation_id) if is_fresh_start(row)),
+        0,
+    )
+
+
+def since_fresh_start[Row: Mapping[str, Any]](rows: Sequence[Row]) -> list[Row]:
+    """The rows after the newest fresh start, oldest first; all of them without one."""
+    for index in range(len(rows) - 1, -1, -1):
+        if is_fresh_start(rows[index]):
+            return list(rows[index + 1 :])
+    return list(rows)
+
+
 def _run_ids(rows: Iterable[Mapping[str, Any]]) -> list[str]:
     """The distinct agno runs the assistant rows record, in order."""
     seen: dict[str, None] = {}
@@ -173,16 +210,53 @@ def history_for(conversation_id: int) -> History:
     replays its last :data:`HISTORY_RUNS` runs, as it always has.
     """
     fold = agent_db.latest_compaction(conversation_id)
+    if is_fresh_start(fold):
+        rows = agent_db.turn_rows(conversation_id, from_id=_first_kept(fold))
+        runs = _replayable(conversation_id, _run_ids(rows))
+        return History(runs=min(HISTORY_RUNS, runs), fold_id=int(fold["id"]), by=BY_FRESH)
     if fold is None or not str(fold.get("content") or "").strip():
         return History()
     rows = agent_db.turn_rows(conversation_id, from_id=_first_kept(fold))
     last_question = max((row["id"] for row in rows if row["role"] == "user"), default=0)
     return History(
         summary=str(fold["content"]),
-        runs=min(HISTORY_RUNS, len(_run_ids(rows))),
+        runs=min(HISTORY_RUNS, _replayable(conversation_id, _run_ids(rows))),
         fold_id=int(fold["id"]),
         by=str(_meta(fold).get("by") or BY_AUTO),
         unseen=int(fold["id"]) > last_question,
+    )
+
+
+def _replayable(conversation_id: int, run_ids: Sequence[str]) -> int:
+    """How many of ``run_ids`` agno replays from the chat's session.
+
+    A run agno skips (``HISTORY_SKIP_STATUSES``) or no longer has is not
+    counted, so the count never reaches a run older than these. None is
+    counted when the session cannot be read.
+    """
+    if not run_ids:
+        return 0
+    session_id = agent_db.agno_session_of(conversation_id)
+    if not session_id:
+        return 0
+    try:
+        from agno.db.base import SessionType
+        from agno.db.utils import HISTORY_SKIP_STATUSES
+
+        from services.agent import builder
+
+        session = builder.session_db().get_session(
+            session_id=session_id, session_type=SessionType.AGENT, deserialize=False
+        )
+    except Exception:
+        logger.exception(f"Could not read the agno session of conversation {conversation_id}")
+        return 0
+    runs = session.get("runs") if isinstance(session, dict) else None
+    statuses = {run.get("run_id"): run.get("status") for run in runs or () if isinstance(run, dict)}
+    return sum(
+        1
+        for run_id in run_ids
+        if run_id in statuses and statuses[run_id] not in HISTORY_SKIP_STATUSES
     )
 
 
@@ -464,6 +538,20 @@ class _Folds:
 _folds = _Folds()
 
 
+@contextmanager
+def holding_fold(conversation_id: int) -> Iterator[bool]:
+    """Hold the chat's fold while its engine condenses its own session, so a
+    fresh start or its undo waits for it. False when a fold or fresh start
+    already holds it."""
+    if _folds.claim(conversation_id) is None:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        _folds.release(conversation_id)
+
+
 def folding(conversation_id: int) -> bool:
     """Whether a fold of the conversation is in flight."""
     return _folds.event(conversation_id) is not None
@@ -548,9 +636,25 @@ def fold_now(conversation_id: int, model_id: int | str | None) -> tuple[dict | N
     return None, "failed"
 
 
-#: Why the operator's request to compact now is refused.
+#: Why the operator's request to compact now, or to start fresh, is refused.
 REFUSED_AWAITING_APPROVAL = "awaiting_approval"
 REFUSED_TOO_SHORT = "too_short"
+REFUSED_EMPTY = "empty"
+REFUSED_FRESH_ALREADY = "fresh_already"
+REFUSED_BUSY = "busy"
+REFUSED_UNDO_GONE = "undo_gone"
+
+
+@dataclass(frozen=True)
+class _FreshStart:
+    divider_id: int
+    had: agent_db.ChatSessions
+
+
+_fresh_lock = real_threading.Lock()
+#: The newest fresh start of each chat, kept for its undo until another
+#: replaces it, it is undone, or OpenAlgo stops.
+_fresh_starts: dict[int, _FreshStart] = {}
 
 
 def refusal_by_hand(conversation_id: int) -> str | None:
@@ -562,3 +666,97 @@ def refusal_by_hand(conversation_id: int) -> str | None:
     if sum(1 for row in rows if row["role"] == "user") <= KEEP_BY_HAND:
         return REFUSED_TOO_SHORT
     return None
+
+
+def _fresh_refusal(conversation_id: int) -> str | None:
+    rows = agent_db.turn_rows(conversation_id)
+    since = since_fresh_start(rows)
+    if not any(row["role"] in ("user", "assistant") for row in since):
+        return REFUSED_FRESH_ALREADY if len(since) < len(rows) else REFUSED_EMPTY
+    if _paused(since) or agent_db.has_open_approval(conversation_id):
+        return REFUSED_AWAITING_APPROVAL
+    return None
+
+
+def retired(conversation_id: int, session_id: str) -> bool:
+    """Whether a fresh start of this chat left the agno session ``session_id``
+    behind: no turn binds the chat to it again. True when it cannot be read."""
+    try:
+        rows = agent_db.compactions(conversation_id)
+    except Exception:
+        logger.exception(f"Could not read the fresh starts of conversation {conversation_id}")
+        return True
+    return any(is_fresh_start(row) and _meta(row).get("retired") == session_id for row in rows)
+
+
+def start_fresh(conversation_id: int) -> tuple[dict | None, str]:
+    """Start the conversation on new sessions for its model, in the same chat.
+
+    The chat's agno and engine sessions are forgotten first
+    (:func:`~database.agent_db.forget_chat_sessions`), so a divider never
+    stands above a session the next turn still resumes; then the divider is
+    stored. Memory, learned skills and every message stay. Holds
+    the conversation's fold slot meanwhile, so no summary is written across it.
+
+    Returns:
+        ``(row, "")``: the stored divider; or None with
+        :data:`REFUSED_BUSY` (a summary is being written),
+        :data:`REFUSED_EMPTY`, :data:`REFUSED_FRESH_ALREADY`,
+        :data:`REFUSED_AWAITING_APPROVAL` or ``failed``.
+
+    Raises:
+        SQLAlchemyError: The sessions could not be forgotten; no divider was
+            stored.
+    """
+    if _folds.claim(conversation_id) is None:
+        return None, REFUSED_BUSY
+    try:
+        refusal = _fresh_refusal(conversation_id)
+        if refusal is not None:
+            return None, refusal
+        had = agent_db.forget_chat_sessions(conversation_id)
+        notice: dict[str, Any] = {"type": "compaction", "by": BY_FRESH}
+        if had.agno_session_id:
+            notice["retired"] = had.agno_session_id
+        row, error = agent_db.add_message(conversation_id, "compaction", "", notices=[notice])
+        if row is None:
+            logger.warning(
+                f"Could not store the fresh start of conversation {conversation_id}: {error}"
+            )
+            agent_db.restore_chat_sessions(conversation_id, had)
+            return None, "failed"
+        with _fresh_lock:
+            _fresh_starts[conversation_id] = _FreshStart(int(row["id"]), had)
+        return row, ""
+    finally:
+        _folds.release(conversation_id)
+
+
+def undo_fresh_start(conversation_id: int, message_id: int) -> str:
+    """Remove the fresh start ``message_id`` and give the chat back its sessions.
+
+    Only the chat's newest fresh start, while no message follows it, and only
+    in the process that started it.
+
+    Returns:
+        ``""`` once undone; :data:`REFUSED_BUSY` while a summary is written,
+        or :data:`REFUSED_UNDO_GONE`.
+
+    Raises:
+        SQLAlchemyError: The write failed; nothing changed.
+    """
+    if _folds.claim(conversation_id) is None:
+        return REFUSED_BUSY
+    try:
+        with _fresh_lock:
+            fresh = _fresh_starts.get(conversation_id)
+        if fresh is None or fresh.divider_id != message_id:
+            return REFUSED_UNDO_GONE
+        if not agent_db.undo_fresh_start(conversation_id, message_id, fresh.had):
+            return REFUSED_UNDO_GONE
+        with _fresh_lock:
+            if _fresh_starts.get(conversation_id) == fresh:
+                del _fresh_starts[conversation_id]
+        return ""
+    finally:
+        _folds.release(conversation_id)
