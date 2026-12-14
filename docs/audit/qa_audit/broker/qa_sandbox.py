@@ -1653,6 +1653,11 @@ TRADING_INTERVALS = ("1s", "5s", "10s", "15s", "30s", "45s",
                      "1m", "2m", "3m", "5m", "10m", "15m", "30m", "45m",
                      "1h", "2h", "3h", "4h", "D", "W", "M", "Q", "Y")
 
+#: Seconds a read of the chart's widest daily range may take before TR-07 warns
+#: or fails. The chart shows its loading card well before either.
+CHART_READ_WARN_SECONDS = 12
+CHART_READ_FAIL_SECONDS = 30
+
 #: Built from D (or a native M): drawn from the daily candles TR-03 checks.
 _CALENDAR_INTERVALS = ("W", "M", "Q", "Y")
 
@@ -1804,6 +1809,22 @@ def _order_fault(run: Runner, sym: str, ex: str, iv: str, days: int,
     return [fault] if fault else []
 
 
+def _bars_or_refusal(run: Runner, sym: str, ex: str, iv: str, days: int,
+                     source: str = "api") -> tuple[list[dict], str | None]:
+    """(rows, None), or ([], why the history call was refused).
+
+    The chart-facing checks (TR-03, TR-04, TR-05) look at every interval of one
+    symbol. A refusal on one of them (Nubra refused 1s over two days) used to end
+    the whole check at that interval, so every interval after it went unchecked
+    and a second fault, such as the bars that break 10m, 45m and 2h to 4h, stayed
+    hidden behind the first. Each refusal is reported against its interval instead.
+    """
+    try:
+        return _bars(run, sym, ex, iv, days, source), None
+    except AssertionError as exc:
+        return [], str(exc).split(": ", 1)[-1]
+
+
 def _candle_faults(rows: list[dict]) -> list[str]:
     """What makes the chart refuse a series as 'History contains an invalid candle'."""
     faults, seen = [], set()
@@ -1929,13 +1950,16 @@ def sec_trading(run: Runner) -> None:
             faults, empty = [], []
             for iv in native:
                 days = _chart_lookback_days(iv)
-                rows = _bars(run, sym, ex, iv, days)
+                rows, refused = _bars_or_refusal(run, sym, ex, iv, days)
+                if refused:
+                    faults.append(f"{iv} {days}d refused by the broker: {refused}")
+                    continue
                 faults += [f"{iv} {f}" for f in _order_fault(run, sym, ex, iv, days)]
                 if not rows:
                     empty.append(iv)
                     continue
                 faults += [f"{iv} {f}" for f in _candle_faults(rows)]
-            need(not faults, f"{len(faults)} candle(s) the chart rejects as invalid, "
+            need(not faults, f"{len(faults)} fault(s) the chart cannot draw, "
                              f"first: {faults[:3]}")
             if empty:
                 raise Warn(f"no bars on {empty} - the chart shows 'No data' there "
@@ -1953,17 +1977,26 @@ def sec_trading(run: Runner) -> None:
             """
             if not derived:
                 raise Skip("the broker serves every intraday interval natively")
-            fails = {}
+            fails, refused = {}, {}
             for iv, (src, days) in derived.items():
-                rows = _bars(run, sym, ex, src, days)
+                rows, why = _bars_or_refusal(run, sym, ex, src, days)
+                if why:
+                    refused[iv] = (src, why)
+                    continue
                 outside, _ = _session_faults(run, ex, rows, src)
                 if outside:
                     fails[iv] = (src, outside)
-            if fails:
-                worst = next(iter(fails.values()))
-                raise AssertionError(
-                    f"/trading cannot load {sorted(fails)}: {len(worst[1])} {worst[0]} bar(s) "
-                    f"outside the calendar session, first {worst[1][0]}, last {worst[1][-1]}")
+            if fails or refused:
+                parts = []
+                if fails:
+                    worst = next(iter(fails.values()))
+                    parts.append(
+                        f"{len(worst[1])} {worst[0]} bar(s) outside the calendar session "
+                        f"(first {worst[1][0]}, last {worst[1][-1]}) break {sorted(fails)}")
+                if refused:
+                    parts.append("source history refused for " + "; ".join(
+                        f"{iv} from {src}: {why[:90]}" for iv, (src, why) in refused.items()))
+                raise AssertionError("/trading cannot load " + " | ".join(parts))
 
         run.check(f"TR-04.{ex}", boundaries, endpoint="history", exchange=ex, symbol=sym,
                   expected="every derived interval (2m, 45m, 3h, 4h...) has in-session sources")
@@ -1980,7 +2013,10 @@ def sec_trading(run: Runner) -> None:
             for iv in native:
                 if not _interval_seconds(iv):
                     continue
-                rows = _bars(run, sym, ex, iv, _chart_lookback_days(iv))
+                rows, why = _bars_or_refusal(run, sym, ex, iv, _chart_lookback_days(iv))
+                if why:
+                    outside_all.append(f"{iv} history refused: {why[:90]}")
+                    continue
                 outside, off = _session_faults(run, ex, rows, iv)
                 outside_all += [f"{iv} {b}" for b in outside[:2]]
                 if iv in ("1m", "5m"):
@@ -2008,6 +2044,31 @@ def sec_trading(run: Runner) -> None:
 
         run.check(f"TR-06.{ex}", today_candle, endpoint="history+quotes", exchange=ex, symbol=sym,
                   expected="newest D candle drawable, today's close near ltp")
+
+    def calendar_interval_reads():
+        """TR-07 - the daily history Q and Y are built from loads in time.
+
+        Y reads thirty years of D and Q ten, the widest ranges /trading asks for.
+        A broker that fetches D a year at a time with a pause between requests
+        (Nubra: 37 s for thirty years, one request per year) leaves the chart
+        loading until it gives up, though every candle is valid.
+        """
+        _slot, sym, ex = samples[0]
+        for iv in ("Q", "Y"):
+            days = _chart_lookback_days(iv)
+            started = time.monotonic()
+            _rows, why = _bars_or_refusal(run, sym, ex, "D", days)
+            elapsed = time.monotonic() - started
+            need(not why, f"D over {days} days for {iv} refused by the broker: {why}")
+            run.note_limit(f"/trading {iv} source read", f"{elapsed:.1f} s for D over {days} days")
+            need(elapsed <= CHART_READ_FAIL_SECONDS,
+                 f"D over {days} days took {elapsed:.0f} s, so {iv} never finishes loading")
+            if elapsed > CHART_READ_WARN_SECONDS:
+                raise Warn(f"D over {days} days took {elapsed:.0f} s for {iv}: slow to load")
+
+    run.check("TR-07", calendar_interval_reads, endpoint="history",
+              exchange=samples[0][2], symbol=samples[0][1],
+              expected="the daily history behind Q and Y loads within the chart's patience")
 
 
 def sec_historify(run: Runner) -> None:
