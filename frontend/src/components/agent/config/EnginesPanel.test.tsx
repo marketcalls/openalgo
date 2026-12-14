@@ -826,6 +826,62 @@ describe('EnginesPanel safety test', () => {
     ).toBeVisible()
   })
 
+  const TEST_MODELS = {
+    source: 'cli' as const,
+    default: null,
+    options: [
+      { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+      { id: 'baseten/deepseek-v4.1-flash', label: 'baseten/deepseek-v4.1-flash' },
+    ],
+  }
+
+  it('sends no model when the trader leaves the picker on the one the server keeps', async () => {
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: null })])
+    api.testEngine.mockResolvedValue(testOutcome({ snapshot: null }))
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode')
+  })
+
+  it('shows a kept model the engine no longer lists, and tests on it as kept', async () => {
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: 'ollama/llama3' })])
+    api.testEngine.mockResolvedValue(testOutcome({ snapshot: null }))
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByRole('combobox', { name: 'Model to test on' })).toHaveTextContent(
+      'ollama/llama3 (not listed now)'
+    )
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode')
+  })
+
+  it('follows the model the server keeps when it changes after the picker was shown', async () => {
+    const running = deferred<ReturnType<typeof testOutcome>>()
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: 'opencode/big-pickle' })])
+    api.testEngine.mockReturnValue(running.promise)
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    expect(picker).toHaveTextContent('opencode/big-pickle')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'baseten/deepseek-v4.1-flash' }),
+    ])
+    running.resolve(testOutcome({ snapshot: null }))
+
+    await waitFor(() =>
+      expect(
+        within(opencode).getByRole('combobox', { name: 'Model to test on' })
+      ).toHaveTextContent('baseten/deepseek-v4.1-flash')
+    )
+  })
+
   it('leaves the engine untested with the sentence when the test is inconclusive', async () => {
     api.testEngine.mockResolvedValue(
       testOutcome({ result: 'inconclusive', message: '', snapshot: claudeSnapshot() })
