@@ -514,6 +514,7 @@ jobs:
           test/test_gthread_memory_order_updates.py
           test/test_gthread_memory_streaming.py
           test/test_gthread_memory_flow.py
+          test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py

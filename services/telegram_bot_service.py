@@ -953,8 +953,8 @@ class TelegramBotService:
         else:
             logger.warning(
                 "The Telegram bot is running, but its running state still could not be saved, "
-                "so it will not resume after a restart. Press Stop Bot and Start Bot on "
-                "/telegram once the database is free."
+                "so it will not resume after a restart. Press Stop Bot and then Start Bot "
+                "on /telegram to save it again."
             )
 
     def _clear_running(self, gen: int | None) -> None:

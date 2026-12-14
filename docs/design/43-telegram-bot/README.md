@@ -16,7 +16,9 @@ The React pages live under `frontend/src/pages/telegram/` and use `frontend/src/
 
 ## Lifecycle
 
-The bot configuration persists an encrypted token, polling/webhook settings, and `is_active`. Start initializes the bot and starts polling when configured. Stop updates the persisted active state and stops the service.
+The bot configuration persists an encrypted token, polling/webhook settings, and `is_active`. Start initializes the bot and starts polling when configured, and saves `is_active` once polling begins. Stop updates the persisted active state and stops the service.
+
+At boot `resume_after_restart()` starts the bot again when `is_active` is set, and returns at once. The bot's own thread connects; a network error, a 5xx, a 429 or flood control (`RetryAfter`) is tried again after a wait that doubles from 10 seconds to five minutes, or after the wait flood control names, for as long as the bot is started. Stop ends a wait at once; Start during a wait tries at once on the same thread, so there is never a second poller. A token Telegram refuses (401 or 404) ends the attempts and leaves `is_active` as it is. A failed save of `is_active` is logged as a warning and saved again 30 seconds later. The bot status (`/telegram/bot/status`, and `bot_status` in `/telegram/api/index`) carries `connection`: `state` (`stopped`, `connecting`, `running`, `retrying` or `token_rejected`), `attempt` and `retry_in_seconds`; the `/telegram` page reads it again every two seconds while the state is `connecting` or `retrying`.
 
 `is_active` is the source of truth for automatic-alert gating. Order-event alerts and Flow Telegram nodes skip delivery when the bot is stopped. Explicit UI test/send/broadcast actions and `/api/v1/telegram/notify` intentionally bypass this gate because they are direct human/API requests.
 
