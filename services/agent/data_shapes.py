@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -33,11 +33,13 @@ __all__ = [
     "Drawn",
     "Named",
     "Table",
+    "as_markdown",
     "as_text",
     "choose",
     "detect",
     "indian_grouped",
     "read_table",
+    "tables_drawn",
 ]
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -906,25 +908,71 @@ def _same_columns(sources: Sequence[Named]) -> bool:
 TEXT_ROWS = 15
 
 
-def as_text(spec: Mapping[str, Any], title: str = "") -> str:
-    """A drawn view's table as lines a chat app shows, figures as stored, grouped the Indian way."""
+@dataclass(frozen=True)
+class _TextTable:
+    headers: list[str]
+    rows: list[list[str]]
+    left: int
+    reason: str
+
+
+def _text_table(spec: Mapping[str, Any]) -> _TextTable:
     found = spec.get("table")
     table: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
     columns = [column for column in table.get("columns") or () if isinstance(column, Mapping)]
     rows = [row for row in table.get("rows") or () if isinstance(row, list)]
-    lines = [title] if title else []
-    if columns:
-        lines.append(
-            " | ".join(str(column.get("label") or column.get("key")) for column in columns)
-        )
-    lines.extend(" | ".join(_cell_text(cell) for cell in row) for row in rows[:TEXT_ROWS])
-    left = max(0, len(rows) - TEXT_ROWS) + int(table.get("dropped") or 0)
-    if left:
-        lines.append(f"and {left} more rows")
     reason = spec.get("reason")
-    if isinstance(reason, str) and reason:
-        lines.append(f"Shown as a table: {reason}.")
+    return _TextTable(
+        headers=[str(column.get("label") or column.get("key")) for column in columns],
+        rows=[[_cell_text(cell) for cell in row] for row in rows[:TEXT_ROWS]],
+        left=max(0, len(rows) - TEXT_ROWS) + int(table.get("dropped") or 0),
+        reason=reason if isinstance(reason, str) else "",
+    )
+
+
+def as_text(spec: Mapping[str, Any], title: str = "") -> str:
+    """A drawn view's table as lines a chat app shows, figures as stored, grouped the Indian way."""
+    table = _text_table(spec)
+    lines = [title] if title else []
+    if table.headers:
+        lines.append(" | ".join(table.headers))
+    lines.extend(" | ".join(row) for row in table.rows)
+    if table.left:
+        lines.append(f"and {table.left} more rows")
+    if table.reason:
+        lines.append(f"Shown as a table: {table.reason}.")
     return "\n".join(lines)
+
+
+def as_markdown(spec: Mapping[str, Any], title: str = "") -> str:
+    """A drawn view's table as a Markdown table, for a report written into a chat as text."""
+    table = _text_table(spec)
+    if not table.headers:
+        return as_text(spec, title)
+    lines = [f"**{_markdown_cell(title)}**", ""] if title else []
+    lines.append("| " + " | ".join(_markdown_cell(header) for header in table.headers) + " |")
+    lines.append("|" + "---|" * len(table.headers))
+    lines.extend(
+        "| " + " | ".join(_markdown_cell(cell) for cell in row) + " |" for row in table.rows
+    )
+    if table.left:
+        lines.extend(["", f"and {table.left} more rows"])
+    if table.reason:
+        lines.extend(["", f"Shown as a table: {table.reason}."])
+    return "\n".join(lines)
+
+
+def _markdown_cell(text: str) -> str:
+    return " ".join(text.split()).replace("|", "\\|")
+
+
+def tables_drawn(frames: Iterable[Mapping[str, Any]]) -> list[str]:
+    """The Markdown table of each view among a turn's stored ``viz`` frames, in order."""
+    return [
+        as_markdown(spec, str(frame.get("title") or ""))
+        for frame in frames
+        if frame.get("kind") == VIEW_KIND and isinstance(spec := frame.get("spec"), Mapping)
+    ]
 
 
 def _cell_text(cell: Any) -> str:

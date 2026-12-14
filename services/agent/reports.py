@@ -28,8 +28,8 @@ model reads it only in the ``REPORTS IN THIS CHAT`` section, inside
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -143,15 +143,38 @@ def _shown(reading: Reading) -> str:
     return f"{reading.text}\n\n{asked}" if reading.text else asked
 
 
+def with_tables(reading: Reading, tables: Sequence[str]) -> Reading:
+    """``reading`` with the tables of the views its turn drew after its text, a quiet run left quiet.
+
+    A view is drawn in the run's own chat, and the report is text in another
+    chat and on the trader's channels, so the figures travel as its tables.
+    """
+    if not tables or reading.report == "quiet":
+        return reading
+    text = "\n\n".join([reading.text, *tables] if reading.text else tables)
+    return replace(
+        reading, report="report" if reading.report == "none" else reading.report, text=text
+    )
+
+
 def turn_ended(
-    conversation_id: int, user_id: str, answer: str, *, errors: tuple[str, ...] = ()
+    conversation_id: int,
+    user_id: str,
+    answer: str,
+    *,
+    errors: tuple[str, ...] = (),
+    tables: Sequence[str] = (),
 ) -> None:
-    """Report a routine run whose turn just ended without waiting on the trader. Never raises."""
+    """Report a routine run whose turn just ended without waiting on the trader. Never raises.
+
+    ``tables`` are the Markdown tables of the views the turn drew
+    (:func:`services.agent.data_shapes.tables_drawn`).
+    """
     try:
         run = agent_db.run_of_chat(conversation_id)
         if run is None or run.get("user_id") != user_id:
             return
-        reading = read(answer)
+        reading = with_tables(read(answer), tables)
         if reading.report == "none" and errors:
             reading = Reading("report", ENDED_WITH_ERROR.format(message=errors[-1]))
         report(run, reading)

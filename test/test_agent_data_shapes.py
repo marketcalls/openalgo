@@ -343,3 +343,35 @@ class TestChoosing:
             assert set(chart.get(key, [])) <= held
         for metric in chart.get("metrics", []):
             assert {value for value in metric["values"] if value is not None} <= held
+
+
+class TestAsMarkdown:
+    def test_a_view_s_table_is_a_markdown_table_grouped_the_indian_way(self) -> None:
+        spec = choose("ranking", [named(GAINERS)], {"value": "ltp"}).spec
+
+        text = shapes.as_markdown(spec, "By | price")
+
+        assert text.splitlines()[:5] == [
+            "**By \\| price**",
+            "",
+            "| Symbol | Ltp | Change pct |",
+            "|---|---|---|",
+            "| SBIN | 812.5 | 2.4 |",
+        ]
+        assert "| TCS | 4,100 | -1.1 |" in text
+
+    def test_a_table_view_says_why_and_counts_what_it_left_out(self) -> None:
+        rows = [{"symbol": f"S{i}", "note": "a\nb"} for i in range(shapes.TEXT_ROWS + 2)]
+        spec = {**choose("ranking", [named(rows)]).spec, "reason": "it holds no figure"}
+
+        text = shapes.as_markdown(spec)
+
+        assert "| S0 | a b |" in text
+        assert text.endswith("and 2 more rows\n\nShown as a table: it holds no figure.")
+
+    def test_only_data_views_among_a_turn_s_frames_are_tabled(self) -> None:
+        view = {"kind": "data_view", "title": "T", "spec": choose("table", [named(GAINERS)]).spec}
+
+        tables = shapes.tables_drawn([{"kind": "candles", "spec": {}}, view, {"kind": "data_view"}])
+
+        assert len(tables) == 1 and tables[0].startswith("**T**")

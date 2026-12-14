@@ -622,7 +622,10 @@ rows are read and drawn like any other. A result that does not fit the shape
 asked for is drawn as the table, with one line saying why. `options` name columns (`value`, `values`), a `limit` and a
 `sort`, never a figure. The only figures computed are a series rebased to 100,
 the Other slice and a whole's total, each from the stored values. A chat app
-gets the view's table as text, grouped the Indian way.
+gets the view's table as text, grouped the Indian way. A routine run draws in a
+chat of its own, so its report, written into the bot's chat and sent to its
+channels, and a check-back's answer sent on carry each view's table in
+Markdown after the text (`data_shapes.tables_drawn`).
 
 **Limits.**
 
