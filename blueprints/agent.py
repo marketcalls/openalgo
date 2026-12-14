@@ -6279,6 +6279,7 @@ def _stream_response(
                 questions=recorder.questions(),
                 link=recorder.connector_page() if unattended is not None else None,
                 trading=trading,
+                run_id=recorder.run_id,
             ),
         )
 

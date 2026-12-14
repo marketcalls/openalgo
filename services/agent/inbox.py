@@ -249,7 +249,9 @@ def approval_paused(
                 "session_id": str(confirm.get("session_id") or ""),
                 "requirements": requirements,
                 "trading": confirm.get("trading") is True,
-                "question_id": turn_question_id(conversation_id),
+                "question_id": question_of_run(
+                    user_id, conversation_id, str(confirm.get("run_id") or "")
+                ),
             },
             run_id=str(confirm.get("run_id") or ""),
         ),
@@ -264,8 +266,10 @@ def question_asked(
     frame: Mapping[str, Any],
     *,
     trading: bool = False,
+    run_id: str = "",
 ) -> int | None:
-    """Open the item of an ``ask_trader`` card a turn showed, with the turn's trading switch."""
+    """Open the item of an ``ask_trader`` card run ``run_id`` showed, with the turn's trading
+    switch."""
     questions = [q for q in frame.get("questions") or () if isinstance(q, Mapping)]
     if not questions:
         return None
@@ -282,7 +286,7 @@ def question_asked(
             card={
                 "questions": [dict(q) for q in questions],
                 "trading": trading,
-                "question_id": turn_question_id(conversation_id),
+                "question_id": question_of_run(user_id, conversation_id, run_id),
             },
             request_id=str(frame.get("id") or "") or None,
         ),
@@ -339,6 +343,21 @@ def _newest_question(conversation_id: int) -> str:
         if row.get("role") == "user":
             return subject_of(str(row.get("content") or ""))
     return ""
+
+
+def question_of_run(user_id: str, conversation_id: int, run_id: str) -> int | None:
+    """The id of the message that started run ``run_id``: the one its earlier item kept, as a
+    resumed run that pauses again was started by that message, not by one sent since; else the
+    chat's newest question."""
+    if run_id:
+        try:
+            earlier = agent_db.inbox_item_of(user_id, run_id=run_id)
+        except agent_db.InboxUnreadable:
+            earlier = None
+        kept = (earlier or {}).get("card", {}).get("question_id")
+        if isinstance(kept, int) and not isinstance(kept, bool):
+            return kept
+    return turn_question_id(conversation_id)
 
 
 def turn_question_id(conversation_id: int) -> int | None:
@@ -644,12 +663,14 @@ class TurnLeft:
         link: The page of a connector a server-started turn waits to be signed in to.
         trading: The switch the turn was asked with, which an answer to its
             questions from the Inbox asks with too.
+        run_id: The turn's run; a resumed run keeps the id of the run it resumes.
     """
 
     confirm: Mapping[str, Any] | None = None
     questions: Sequence[Mapping[str, Any]] = ()
     link: str | None = None
     trading: bool = False
+    run_id: str = ""
 
 
 def turn_ended(
@@ -669,7 +690,13 @@ def turn_ended(
             approval_paused(user_id, conversation_id, origin or "", subject, left.confirm)
         for frame in left.questions:
             question_asked(
-                user_id, conversation_id, origin or "", subject, frame, trading=left.trading
+                user_id,
+                conversation_id,
+                origin or "",
+                subject,
+                frame,
+                trading=left.trading,
+                run_id=left.run_id,
             )
         if left.link and origin:
             sign_in_needed(user_id, conversation_id, origin, subject, left.link)
