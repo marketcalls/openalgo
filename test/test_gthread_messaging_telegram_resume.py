@@ -857,6 +857,42 @@ def test_a_slow_stopped_state_retry_cannot_undo_a_start_saved_meanwhile(
     )
 
 
+def test_a_slow_running_state_recheck_cannot_undo_a_stop_saved_meanwhile(
+    store, fake, started, monkeypatch
+):
+    """THE DEFECT: the recheck's save was slower than Stop's wait for the bot thread, Stop
+    saved the stopped state, and the late running-state write brought the bot back at the
+    next restart."""
+    monkeypatch.setattr(tg, "ACTIVE_FLAG_RECHECK_SECONDS", 0.05)
+    monkeypatch.setattr(tg, "BOT_STOP_JOIN_SECONDS", 0.2)
+    store.saved["is_active"] = False
+    store.refusals.append({"is_active": True})
+    recheck_writing = threading.Event()
+    release = threading.Event()
+    asked = []
+
+    def update(values):
+        asked.append(values)
+        if values == {"is_active": True} and asked.count(values) == 2:
+            recheck_writing.set()
+            release.wait(WAIT_LIMIT_S)
+        return store.update(values)
+
+    monkeypatch.setattr(tg, "update_bot_config", update)
+    svc = _service(started)
+    assert svc.start_bot() == (True, "Bot started successfully")
+    assert recheck_writing.wait(WAIT_LIMIT_S), "the running state was not saved again"
+    thread = svc.bot_thread
+    try:
+        assert svc.stop_bot() == (True, "Bot stopped successfully")
+        assert store.saved["is_active"] is False
+    finally:
+        release.set()
+    thread.join(WAIT_LIMIT_S)
+
+    assert store.saved["is_active"] is False, f"the late running-state write won: {asked}"
+
+
 # --- what the Telegram page reads ------------------------------------------------------
 
 

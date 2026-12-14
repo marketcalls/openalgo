@@ -956,10 +956,28 @@ class TelegramBotService:
                     return False
                 self.is_running = True
                 self._retry_wait = None
-            saved = update_bot_config({"is_active": True})
+                owner = self._gen if gen is None else gen
+            saved = self._save_running_flag(owner, stop)
         if not saved:
             logger.warning(ACTIVE_FLAG_UNSAVED_WARNING)
         return True
+
+    def _save_running_flag(self, gen: int, stop: Event) -> bool:
+        """Save is_active True, then False again if Stop came during the write.
+
+        Stop saves False after waiting for the bot thread for at most
+        ``BOT_STOP_JOIN_SECONDS``, and a write that waits on a busy database
+        can outlast that, so its True could land after Stop's False. Call with
+        ``_active_flag_lock`` held.
+
+        Returns:
+            Whether the running state was saved.
+        """
+        saved = update_bot_config({"is_active": True})
+        if stop.is_set() and not update_bot_config({"is_active": False}):
+            logger.warning(STOPPED_FLAG_UNSAVED_WARNING)
+            self._save_stopped_flag_later(gen)
+        return saved
 
     def _confirm_running_flag(self, gen: int | None, stop: Event) -> None:
         """Save the running state once more if the first save did not land."""
@@ -967,9 +985,10 @@ class TelegramBotService:
             with self._lifecycle_lock:
                 if not self._is_current(gen) or stop.is_set():
                     return
+                owner = self._gen if gen is None else gen
             if get_bot_config().get("is_active"):
                 return
-            saved = update_bot_config({"is_active": True})
+            saved = self._save_running_flag(owner, stop)
         if saved:
             logger.info(
                 "The Telegram bot's running state is saved now, so it resumes after a restart."
