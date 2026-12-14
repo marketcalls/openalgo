@@ -37,7 +37,8 @@ Knobs (``_fake_common``):
   ``hang-deaf`` (ignores it), ``own-open`` and ``own-open-deaf`` (its shell
   announced as running, then as ``hang`` and ``hang-deaf``), ``error-auth``,
   ``key-expired`` (opencode 1.19.0's words for an expired OpenCode key), ``usage-limit``,
-  ``error-other``, ``exit-early``, ``grow`` (one chunk, then waits), and the
+  ``error-other``, ``error-said`` (answers the prompt with the ``message`` knob's
+  words), ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
 
@@ -597,6 +598,7 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
         -32603, "Internal error: Free usage limit reached. Subscribe to keep going."
     ),
     "error-other": lambda agent: agent.prompt_error(-32603, "Internal error: upstream overloaded"),
+    "error-said": lambda agent: agent.prompt_error(-32603, str(agent.settings.get("message"))),
     "exit-early": Agent.exit_early,
 }
 

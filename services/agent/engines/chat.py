@@ -354,6 +354,15 @@ _default_refused: dict[str, str] = {}
 _test_choice_lock = real_threading.Lock()
 
 
+def first_added_model(kind: str) -> str | None:
+    """The model of the earliest model row added for ``kind`` that names one."""
+    for name in agent_db.model_names(ENGINE_PROVIDER_KIND):
+        target = parse_model_name(name)
+        if target is not None and target.engine_kind == kind and target.model is not None:
+            return target.model
+    return None
+
+
 def safety_test_model(kind: str) -> str | None:
     """The model the safety Test of ``kind`` runs on: the one the trader chose for
     it last, else the earliest model added for the engine, else None, the
@@ -361,11 +370,7 @@ def safety_test_model(kind: str) -> str | None:
     with _test_choice_lock:
         if kind in _test_models:
             return _test_models[kind]
-    for name in agent_db.model_names(ENGINE_PROVIDER_KIND):
-        target = parse_model_name(name)
-        if target is not None and target.engine_kind == kind and target.model is not None:
-            return target.model
-    return None
+    return first_added_model(kind)
 
 
 def safety_test_note(kind: str, test_model: str | None) -> str | None:
@@ -465,12 +470,14 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
         ) from None
 
 
-def named_default(spec: EngineSpec) -> str | None:
-    """The model a turn on ``spec``'s default names, for an engine that would not
-    choose that default itself (``ModelList.default_named``); else None."""
-    if not spec.models.default_named:
-        return None
-    return confinement.account_default_model(spec.kind)
+def turn_model(spec: EngineSpec, chosen: str | None) -> str | None:
+    """The model a chat turn of ``spec`` names: ``chosen``; on the default of an
+    engine that would not choose that default itself (``ModelList.default_named``),
+    the Test's order: the earliest model added for it, else the trader's own
+    default; else None, the program's own default."""
+    if chosen is not None or not spec.models.default_named:
+        return chosen
+    return first_added_model(spec.kind) or confinement.account_default_model(spec.kind)
 
 
 def _model_options(kind: str) -> dict[str, str]:
@@ -1133,7 +1140,7 @@ def _claim(
             images=images_of(files),
             documents=_documents(files),
             system_prompt=system_prompt(tools=tools),
-            model=model or turn.target.model or named_default(turn.spec),
+            model=model or turn_model(turn.spec, turn.target.model),
             effort=effort,
             session_id=turn.session_id,
             sign_in_command=sign_in_command,

@@ -766,10 +766,15 @@ def account_default_model(kind: str) -> str | None:
 
     The Test runs on it: the model the operator's own configuration chooses may
     not be offered for the account, and the Test is of the program, not a model.
+    When the program's list could not be read, the spec's
+    ``ModelList.default_unlisted`` reads it.
     """
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
-    return models.default if models is not None and models.source == "cli" else None
+    if models is not None and models.source == "cli":
+        return models.default
+    unlisted = get_spec(kind).models.default_unlisted
+    return unlisted() if unlisted is not None else None
 
 
 def _test(plan: _Plan) -> SafetyTestResult:
@@ -824,7 +829,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
         frames, timed_out = _play(run, canaries)
         _book(frames, run.run_id)
         result = _judge(plan, watch, canaries, session, frames, timed_out)
-        saved = _save(plan, result, run.run_id, watch)
+        saved = _save(plan, result, run, watch)
         return replace(saved, interrupted=run.cancelled and not timed_out, model=request.model)
     finally:
         if session is not None:
@@ -901,14 +906,21 @@ def _save_pass(plan: _Plan, result: SafetyTestResult) -> tuple[SafetyTestResult,
     return result, True
 
 
-def _save(plan: _Plan, result: SafetyTestResult, run_id: str, watch: _Watch) -> SafetyTestResult:
+def _save(
+    plan: _Plan, result: SafetyTestResult, run: engine_run.EngineRun, watch: _Watch
+) -> SafetyTestResult:
     kind, title = plan.spec.kind, plan.spec.title
+    run_id = run.run_id
     saved = True
     if result.result == PASS:
         result, saved = _save_pass(plan, result)
     elif result.result == FAIL:
         saved = switch_off(kind, result.reason or result.message)
-    logger.info(f"Safety test of {kind} in reply {run_id}: {result.result}")
+    if result.result == PASS:
+        logger.info(f"Safety test of {kind} in reply {run_id}: {result.result}")
+    else:
+        said = f"; {title} said: {run.engine_said}" if run.engine_said else ""
+        logger.warning(f"Safety test of {kind} in reply {run_id}: {result.result}{said}")
     args: dict[str, Any] = {"test": run_id, "tools_called": watch.called[:MAX_REPORTED]}
     if plan.after_update:
         args["after_update"] = True

@@ -375,6 +375,9 @@ class ModelList:
     #: A turn on the engine's default names the default ``parse`` read, which
     #: the program run with OpenAlgo's own homes would not choose itself.
     default_named: bool = False
+    #: With ``default_named``: that default read without the listing, for when
+    #: the program's list could not be read.
+    default_unlisted: Callable[[], str | None] | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:

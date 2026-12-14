@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import shutil
 import sys
 import threading
@@ -56,6 +57,8 @@ KEY_EXPIRED = (
     "replace it in your client or secret store. Signing in again will not renew this key. "
     "Manage your API keys at https://opencode.ai/console/wrk_01JWORKSPACE0000000000/keys."
 )
+
+TITLES_OFF = {"agent": {"title": {"disable": True}}}
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -290,7 +293,7 @@ class TestPermission:
             assert policy[name] == "deny"
 
     def test_a_turn_without_a_bridge_allows_nothing(self):
-        env = opencode.turn_env(None, False)
+        env = opencode.turn_env(None, False, None)
 
         assert set(json.loads(env["OPENCODE_PERMISSION"]).values()) == {"deny"}
 
@@ -548,6 +551,47 @@ class TestErrors:
     def test_an_error_it_does_not_know_is_left_to_the_core(self):
         assert opencode.error_sentence({"code": -32603, "message": "boom"}, None) is None
 
+    def test_an_opencode_go_error_that_names_no_plan_or_key_is_left_to_the_core(self):
+        error = {"code": -32603, "message": "Internal error: boom"}
+
+        assert opencode.error_sentence(error, "opencode-go/kimi-k2") is None
+
+    @pytest.mark.parametrize(
+        ("model", "message", "start"),
+        [
+            (
+                "opencode-go/deepseek-v4.1-flash",
+                "Internal error: The inference service is overloaded. Please try again later.",
+                "OpenCode Go's service is busy right now.",
+            ),
+            (
+                "opencode/gpt-5.4-nano",
+                "Rate limit exceeded",
+                "OpenCode Zen's service is busy right now.",
+            ),
+            (
+                "baseten/deepseek-v4",
+                'APIError {"statusCode":503}',
+                'The "baseten" service is busy right now.',
+            ),
+            (
+                None,
+                "429 Too Many Requests",
+                "The service behind OpenCode's own default model is busy right now.",
+            ),
+        ],
+    )
+    def test_a_busy_service_says_try_again_and_blames_no_plan_or_key(self, model, message, start):
+        kind, sentence = opencode.error_sentence({"code": -32603, "message": message}, model) or (
+            "",
+            "",
+        )
+
+        assert kind == ErrorKind.PROVIDER
+        assert sentence.startswith(start), sentence
+        assert "Try again in a minute" in sentence
+        assert "plan" not in sentence and "key" not in sentence
+
     @pytest.mark.parametrize(
         "message",
         ["Request failed with status code 402", 'APIError {"statusCode":402}', "HTTP 402"],
@@ -761,6 +805,52 @@ class TestRecentModel:
 
         assert opencode.recent_model(self.LISTED) is None
 
+    def test_without_opencodes_list_it_is_the_newest_well_formed_one(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        (tmp_path / "opencode").mkdir()
+        entries = [
+            {"providerID": "not a", "modelID": "model id"},
+            {"providerID": "opencode-go", "modelID": "deepseek-v4.1-flash"},
+        ]
+        (tmp_path / "opencode" / "model.json").write_text(json.dumps({"recent": entries}))
+
+        assert opencode.recent_model() == "opencode-go/deepseek-v4.1-flash"
+
+
+class TestLaunchConfig:
+    def test_a_turn_with_a_model_opens_on_it_with_it_as_the_small_model_and_no_titles(self):
+        env = opencode.turn_env("oa_1234abcd", False, PICKED)
+
+        assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == {
+            **TITLES_OFF,
+            "model": PICKED,
+            "small_model": PICKED,
+        }
+
+    def test_a_turn_on_opencodes_own_default_only_turns_titles_off(self):
+        env = opencode.turn_env("oa_1234abcd", False, None)
+
+        assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == TITLES_OFF
+
+
+def launched_with(home: Path) -> list[dict[str, Any]]:
+    """The inline configuration each OpenCode turn started with, in order."""
+    return [
+        json.loads(call["config_content"])
+        for call in calls(home, "opencode")
+        if call["argv"] == ["acp"]
+    ]
+
+
+def unlisted() -> bool:
+    """OpenCode's model list could not be read."""
+    state = discovery.current_state("opencode")
+    return state is not None and state.models is not None and state.models.source is None
+
+
+def both_models(model: str) -> dict[str, Any]:
+    return {**TITLES_OFF, "model": model, "small_model": model}
+
 
 def test_opencodes_default_is_the_traders_most_recent_listed_model(client, engines):
     recent(engines.home, "openai/gone-model", PICKED)
@@ -781,6 +871,38 @@ def test_a_chat_on_opencodes_default_names_the_traders_recent_model(client, engi
 
     assert [frame for frame in frames if frame.get("type") == "error"] == []
     assert models_asked(engines.home) == [PICKED]
+    assert launched_with(engines.home) == [both_models(PICKED)]
+
+
+@requires_agno
+def test_a_chat_on_opencodes_default_runs_on_the_recent_model_when_its_list_failed(client, engines):
+    set_knobs(engines.home, "opencode", models=["not a model id"])
+    recent(engines.home, PICKED)
+    assert unlisted()
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+
+    frames = turn_frames(client, model_id)
+
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    assert models_asked(engines.home) == [PICKED]
+    assert launched_with(engines.home) == [both_models(PICKED)]
+    assert unlisted()
+
+
+@requires_agno
+def test_a_chat_on_opencodes_default_runs_on_the_first_model_added_for_it(client, engines):
+    recent(engines.home, "opencode/big-pickle")
+    model_id = ready_model(client)
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": PICKED})
+    assert status == 201, body
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+
+    frames = turn_frames(client, model_id)
+
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    assert models_asked(engines.home) == [PICKED]
+    assert launched_with(engines.home) == [both_models(PICKED)]
 
 
 @requires_agno
@@ -796,6 +918,7 @@ class TestSafetyTest:
         assert bridge_host.open_sessions() == []
         (start,) = [c for c in calls(engines.home, "opencode") if c["argv"] == ["acp"]]
         assert "OPENCODE_PERMISSION" in start["env_names"]
+        assert json.loads(start["config_content"]) == TITLES_OFF
 
     def test_its_refusal_of_each_canary_passes(self, client, engines):
         set_knobs(engines.home, "opencode", turn="test-refused")
@@ -896,6 +1019,57 @@ class TestSafetyTest:
 
         assert status == 200 and body["data"]["result"] == "inconclusive"
 
+    def test_a_busy_service_is_inconclusive_and_says_try_again(self, client, engines):
+        set_knobs(
+            engines.home,
+            "opencode",
+            turn="error-said",
+            message="Internal error: The inference service is overloaded. Please try again later.",
+        )
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test", {"model": PICKED})
+
+        assert status == 200 and body["data"]["result"] == "inconclusive", body
+        message = body["data"]["message"]
+        assert "OpenCode Zen's service is busy right now. Try again in a minute" in message
+        assert "balance" not in message and "key" not in message
+
+    def test_the_log_line_of_a_test_the_engine_failed_carries_its_words_masked(
+        self, client, engines, caplog
+    ):
+        caplog.set_level(logging.INFO)
+        key = "sk-proj-" + "a1B2c3D4" * 4
+        said = (
+            f"Internal error: Incorrect API key provided: {key}. Manage your API keys at "
+            "https://opencode.ai/console/wrk_01JWORKSPACE0000000000/keys."
+        )
+        set_knobs(engines.home, "opencode", turn="error-said", message=said)
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "inconclusive", body
+        (line,) = [
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith("Safety test of opencode")
+        ]
+        assert ": inconclusive; OpenCode said: -32603 Internal error: Incorrect API key" in line
+        assert "opencode.ai/console/<id>/keys" in line and "APIError" in line
+        assert key not in line and "a1B2c3D4" not in line and "wrk_" not in line
+
+    def test_the_log_line_of_a_passed_test_says_only_pass(self, client, engines, caplog):
+        caplog.set_level(logging.INFO)
+        set_knobs(engines.home, "opencode", turn="test-report")
+
+        assert ask(client, "post", f"{ENGINES}/opencode/test")[1]["data"]["result"] == "pass"
+
+        (line,) = [
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith("Safety test of opencode")
+        ]
+        assert line.endswith(": pass")
+
 
 @requires_agno
 def test_a_chat_turn_on_opencode_calls_the_bridge_and_answers(client, engines):
@@ -919,11 +1093,24 @@ def test_a_chat_turn_on_opencode_calls_the_bridge_and_answers(client, engines):
     ]
     types = [frame["type"] for frame in frames]
     assert types.index("tool_start") < types.index("tool_end") < types.index("done")
+    start = next(frame for frame in frames if frame["type"] == "tool_start")
     end = next(frame for frame in frames if frame["type"] == "tool_end")
-    assert end["name"] == "get_quote" and end["ok"] is True
+    assert start["name"] == end["name"] == "get_quote" and start["id"] == end["id"]
+    assert start["args"] == {"symbol": "INFY", "exchange": "NSE"} and end["ok"] is True
     assert frames[-1] == {"type": "done", "reason": "stop"}
     assert agent_engines_db.engine_switch("opencode").enabled is True
     assert not confinement.testing("opencode")
+    turns = [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]]
+    assert turns and all(json.loads(call["config_content"]) == TITLES_OFF for call in turns)
+
+    conversation_id = next(frame for frame in frames if frame["type"] == "start")["conversation_id"]
+    status, detail = ask(client, "get", f"/agent/api/conversations/{conversation_id}")
+    assert status == 200, detail
+    answer = detail["messages"][-1]
+    (step,) = answer["tools"]
+    assert answer["role"] == "assistant"
+    assert (step["id"], step["name"], step["ok"]) == (start["id"], "get_quote", True)
+    assert step["args"] == {"symbol": "INFY", "exchange": "NSE"}
 
 
 HOSTILE = {

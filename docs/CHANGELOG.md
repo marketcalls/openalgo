@@ -97,6 +97,22 @@ fix, live in [docs/releases](releases/).
   (the `docker exec` form in a container), or a model from another sign-in.
   OpenCode Go with no active plan or a bad key says to check the plan and
   the key. The key and your workspace are never shown.
+- **A busy service says so.** When the model's service is overloaded, rate
+  limited or down (OpenCode Go's "The inference service is overloaded"),
+  the reply and the safety test say the service is busy and to try again in
+  a minute, instead of blaming your plan or key. The plan or key sentence is
+  only for errors that say so.
+- **OpenCode starts on your model.** A chat on "OpenCode: its default
+  model" could start on an OpenCode Zen model and fail on an expired Zen key
+  when OpenCode's model list was slow to read. OpenAlgo now settles the model
+  before OpenCode starts, in the safety test's order (the model you chose,
+  else the first one you added, else your recent model, read even when the
+  list could not be), and starts OpenCode on it, as both its model and its
+  small model. OpenCode's extra call that names each session is off, so a
+  reply calls only that model.
+- **The log says what OpenCode said.** A safety test that does not pass now
+  logs OpenCode's own words for the failure next to the result, with keys
+  and account ids hidden.
 - **A message that begins with "/" reaches the model.** OpenCode runs such a
   message as one of its own commands; OpenAlgo now sends it as the trader's
   message instead.

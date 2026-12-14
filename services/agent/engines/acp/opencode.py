@@ -131,6 +131,10 @@ _LIMIT = re.compile(
     re.I,
 )
 _SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
+_CONSOLE_REFUSAL = re.compile(
+    r"\bsubscri(?:be|ption)\b|\bplan\b|\bforbidden\b|\b403\b|\bbalance\b|\bbilling\b",
+    re.I,
+)
 # opencode 1.19.0: "This API key has expired. Create a new API key in OpenCode
 # Console ... Signing in again will not renew this key."
 _KEY_EXPIRED = re.compile(r"api key (?:has |is )?(?:been )?expired|expired api key", re.I)
@@ -146,6 +150,16 @@ _NO_SIGN_IN = re.compile(
 _UNREACHED = re.compile(
     r"\bECONNREFUSED\b|\bConnectionRefused\b|\bCannot connect to API: Unable to connect\b"
 )
+# opencode 1.19.6 answers with the provider's words once its own retries are
+# spent: "The inference service is overloaded. Please try again later." from
+# OpenCode Go.
+_BUSY = re.compile(
+    r"\boverloaded\b|\btry again later\b|\btoo many requests\b|\brate[ -]?limit(?:ed)?\b|"
+    r"\bservice (?:is )?(?:temporarily )?unavailable\b|\bbad gateway\b|\bgateway time-?out\b|"
+    r"\binternal server error\b|"
+    r"\b(?:status(?:\s*code)?|statusCode|http)[\"']?\s*[:=]?\s*(?:429|5\d\d)\b",
+    re.I,
+)
 
 
 def permission_policy(bridge_name: str | None) -> dict[str, str]:
@@ -159,8 +173,29 @@ def permission_policy(bridge_name: str | None) -> dict[str, str]:
     return policy
 
 
-def turn_env(bridge_name: str | None, _web: bool) -> dict[str, str]:
-    return {"OPENCODE_PERMISSION": json.dumps(permission_policy(bridge_name))}
+def launch_config(model: str | None) -> str:
+    """``OPENCODE_CONFIG_CONTENT`` for a child: the title agent off, and with
+    ``model`` that model as both the session's and the small one.
+
+    opencode 1.19.6 titles each new session with a model call of its own, the
+    hidden ``title`` agent's, on a small model of the session's provider that
+    can be a paid one, and opens a session on its own default, an OpenCode Zen
+    model under OpenAlgo's homes, until ``session/set_config_option`` arrives.
+    """
+    config: dict[str, Any] = {"agent": {"title": {"disable": True}}}
+    if model:
+        config |= {"model": model, "small_model": model}
+    return json.dumps(config)
+
+
+CONFIG_CONTENT = launch_config(None)
+
+
+def turn_env(bridge_name: str | None, _web: bool, model: str | None) -> dict[str, str]:
+    return {
+        "OPENCODE_PERMISSION": json.dumps(permission_policy(bridge_name)),
+        "OPENCODE_CONFIG_CONTENT": launch_config(model),
+    }
 
 
 def refusal_tools(text: str) -> tuple[str, ...] | None:
@@ -247,6 +282,18 @@ def _key_sentence(model: str | None, text: str, verb: str) -> str:
     )
 
 
+def _busy_sentence(model: str | None, text: str) -> str:
+    account = _console_account(model, text)
+    provider = _provider(model)
+    if account is not None:
+        service = f"{account.product}'s service"
+    elif provider is not None:
+        service = f'The "{bounded_text(provider, 64)}" service'
+    else:
+        service = f"The service behind {TITLE}'s own default model"
+    return f"{service} is busy right now. Try again in a minute, or {_ANOTHER}."
+
+
 def _console_sentence(account: _Account) -> str:
     check = (
         "It needs an active OpenCode Go plan and a working key: check both"
@@ -296,6 +343,8 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
             f"{_own(SPEC.sign_in.terminal_args)} on the machine running OpenAlgo, or {_ANOTHER}.",
         )
+    if _BUSY.search(text):
+        return ErrorKind.PROVIDER, _busy_sentence(model, text)
     if _UNREACHED.search(text) or (
         isinstance(error.get("data"), dict)
         and error["data"].get("errorName") == "provider.no-route"
@@ -306,7 +355,7 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             "machine's connection, or choose another model.",
         )
     account = _console_account(model, text)
-    if account is not None:
+    if account is not None and _CONSOLE_REFUSAL.search(text):
         return ErrorKind.PROVIDER, _console_sentence(account)
     if _SUBSCRIPTION.search(text):
         return (
@@ -416,9 +465,9 @@ def recent_file() -> Path:
     return Path(state) / "opencode" / "model.json"
 
 
-def recent_model(listed: Collection[str]) -> str | None:
+def recent_model(listed: Collection[str] | None = None) -> str | None:
     """The newest model of the trader's own OpenCode recent list that is in
-    ``listed``, or None.
+    ``listed`` (any model, with None), or None.
 
     opencode 1.19 takes its default model from that list, which it cannot see
     under OpenAlgo's homes; without it, it falls back to a model of its own
@@ -434,8 +483,13 @@ def recent_model(listed: Collection[str]) -> str | None:
         if not isinstance(entry, dict):
             continue
         provider, model = entry.get("providerID"), entry.get("modelID")
-        if isinstance(provider, str) and isinstance(model, str) and f"{provider}/{model}" in listed:
-            return f"{provider}/{model}"
+        if not (isinstance(provider, str) and isinstance(model, str)):
+            continue
+        named = f"{provider}/{model}"
+        if listed is None and model_id_ok(named) and _MODEL_LINE.fullmatch(named):
+            return named
+        if listed is not None and named in listed:
+            return named
     return None
 
 
@@ -494,6 +548,7 @@ SPEC = EngineSpec(
         "turn": {
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+            "OPENCODE_CONFIG_CONTENT": CONFIG_CONTENT,
         },
     },
     launch=AcpLaunch(
@@ -514,7 +569,12 @@ SPEC = EngineSpec(
         confinable=True,
         tool_prefix="{server}_",
     ),
-    models=ModelList(live_args=("models",), parse=parse_models, default_named=True),
+    models=ModelList(
+        live_args=("models",),
+        parse=parse_models,
+        default_named=True,
+        default_unlisted=recent_model,
+    ),
     # opencode 1.19.0 calls an MCP tool with resetTimeoutOnProgress and no total
     # limit, and the bridge reports progress while a call waits for the trader.
     mcp_call_timeout=math.inf,

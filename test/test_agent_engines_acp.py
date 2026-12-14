@@ -530,6 +530,7 @@ class TestBridge:
             "OPENCODE_PURE": "1",
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+            "OPENCODE_CONFIG_CONTENT": '{"agent": {"title": {"disable": true}}}',
             "OPENCODE_DB": str(own / "opencode.db"),
             "OPENCODE_TEST_MANAGED_CONFIG_DIR": str(own / "managed"),
         }
