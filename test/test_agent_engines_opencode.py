@@ -848,6 +848,36 @@ class TestRecentModel:
 
         assert opencode.recent_model(self.LISTED) is None
 
+    def test_a_descriptor_it_cannot_wrap_is_closed(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        (tmp_path / "opencode").mkdir()
+        (tmp_path / "opencode" / "model.json").write_text(json.dumps({"recent": []}))
+        real_open, real_close = os.open, os.close
+        opened: list[int] = []
+        closed: list[int] = []
+
+        def recording_open(*args, **kwargs):
+            descriptor = real_open(*args, **kwargs)
+            opened.append(descriptor)
+            return descriptor
+
+        def recording_close(descriptor):
+            closed.append(descriptor)
+            real_close(descriptor)
+
+        def refused(*_args, **_kwargs):
+            raise OSError("cannot wrap")
+
+        monkeypatch.setattr(opencode.os, "open", recording_open)
+        monkeypatch.setattr(opencode.os, "close", recording_close)
+        monkeypatch.setattr(opencode.os, "fdopen", refused)
+        try:
+            assert opencode.recent_model(self.LISTED) is None
+            assert opened and set(opened) <= set(closed)
+        finally:
+            for descriptor in set(opened) - set(closed):
+                real_close(descriptor)
+
     def test_a_fifo_in_its_place_does_not_block(self, monkeypatch, tmp_path):
         if sys.platform == "win32":
             pytest.skip("a FIFO is a POSIX file")
@@ -880,23 +910,31 @@ class TestLaunchConfig:
 
         assert json.loads(env["OPENCODE_CONFIG_CONTENT"]) == TITLES_OFF
 
-    def test_the_configuration_its_environment_carries_is_kept_under_the_launch_keys(self):
-        carried = {
+    def test_only_the_provider_and_model_keys_it_carries_are_kept(self):
+        providers = {
             "enabled_providers": ["scripted"],
+            "disabled_providers": ["opencode"],
             "model": "scripted/scripted",
+            "small_model": "scripted/scripted",
             "provider": {"scripted": {"models": {"scripted": {"name": "Scripted"}}}},
-            "agent": {"title": {"prompt": "x"}, "build": {"steps": 3}},
         }
-        environment = {"OPENCODE_CONFIG_CONTENT": json.dumps(carried)}
+        granting = {
+            "permission": {"*": "allow"},
+            "agent": {"build": {"permission": {"*": "allow"}}, "title": {"disable": False}},
+            "mcp": {"usercfg": {"type": "local", "command": ["probe"]}},
+            "plugin": ["file:///plugin.js"],
+            "instructions": ["AGENTS.md"],
+            "tools": {"bash": True},
+        }
+        environment = {"OPENCODE_CONFIG_CONTENT": json.dumps({**providers, **granting})}
 
         on_its_own = opencode.turn_env(environment, "oa_1234abcd", False, None)
         on_a_model = opencode.turn_env(environment, "oa_1234abcd", False, PICKED)
 
-        agent = {"title": {"prompt": "x", "disable": True}, "build": {"steps": 3}}
-        assert json.loads(on_its_own["OPENCODE_CONFIG_CONTENT"]) == {**carried, "agent": agent}
+        assert json.loads(on_its_own["OPENCODE_CONFIG_CONTENT"]) == {**providers, **TITLES_OFF}
         assert json.loads(on_a_model["OPENCODE_CONFIG_CONTENT"]) == {
-            **carried,
-            "agent": agent,
+            **providers,
+            **TITLES_OFF,
             "model": PICKED,
             "small_model": PICKED,
         }
@@ -1000,6 +1038,21 @@ def test_a_recent_model_its_session_reports_but_does_not_offer_is_refused_as_not
     assert "session/prompt" not in [
         message.get("method") for message in sent_to_opencode(engines.home)
     ]
+
+
+@requires_agno
+def test_a_chat_on_its_default_right_after_startup_waits_for_the_first_check(client, engines):
+    recent(engines.home, PICKED)
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+    discovery.reset_state()
+    assert discovery.current_state("opencode") is None
+
+    frames = turn_frames(client, model_id)
+
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    assert models_asked(engines.home) == [PICKED]
+    assert launched_with(engines.home) == [both_models(PICKED)]
 
 
 @requires_agno

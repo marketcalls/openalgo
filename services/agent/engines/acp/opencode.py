@@ -174,14 +174,20 @@ def permission_policy(bridge_name: str | None) -> dict[str, str]:
     return policy
 
 
-def _json_object(value: Any) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+#: The keys of a turn's inline configuration that its launch keeps: which
+#: providers and models it runs on. Security invariant: nothing that grants a
+#: tool, a permission, an agent, an MCP server, a plugin or instructions passes,
+#: since an agent's own ``permission`` outranks ``OPENCODE_PERMISSION``.
+CARRIED_KEYS = frozenset(
+    {"provider", "enabled_providers", "disabled_providers", "model", "small_model"}
+)
 
 
 def launch_config(model: str | None, carried: str | None = None) -> str:
-    """``OPENCODE_CONFIG_CONTENT`` for a child: ``carried``, the inline
-    configuration its environment holds already, with the title agent off and,
-    with ``model``, that model as both the session's and the small one.
+    """``OPENCODE_CONFIG_CONTENT`` for a child: the :data:`CARRIED_KEYS` of
+    ``carried``, the inline configuration its environment holds already, with
+    the title agent off and, with ``model``, that model as both the session's
+    and the small one.
 
     opencode 1.19.6 titles each new session with a model call of its own, the
     hidden ``title`` agent's, on a small model of the session's provider that
@@ -189,11 +195,15 @@ def launch_config(model: str | None, carried: str | None = None) -> str:
     model under OpenAlgo's homes, until ``session/set_config_option`` arrives.
     """
     try:
-        config = _json_object(json.loads(carried)) if carried else {}
+        found = json.loads(carried) if carried else {}
     except (ValueError, RecursionError):
-        config = {}
-    agent = config["agent"] = _json_object(config.get("agent"))
-    agent["title"] = {**_json_object(agent.get("title")), "disable": True}
+        found = {}
+    config: dict[str, Any] = {
+        key: value
+        for key, value in (found.items() if isinstance(found, dict) else ())
+        if key in CARRIED_KEYS
+    }
+    config["agent"] = {"title": {"disable": True}}
     if model:
         config |= {"model": model, "small_model": model}
     return json.dumps(config)
@@ -485,7 +495,13 @@ def _read_regular(path: Path, limit: int) -> bytes | None:
     if not stat.S_ISREG(os.stat(path).st_mode):
         return None
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-    with os.fdopen(os.open(path, flags), "rb") as handle:
+    descriptor = os.open(path, flags)
+    try:
+        handle = os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+    with handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             return None
         return handle.read(limit + 1)

@@ -723,6 +723,21 @@ def file_refusal(spec: EngineSpec, files: Sequence[Attachment]) -> str | None:
     return None
 
 
+#: How long a chat on the default row of an engine that names its default
+#: waits for discovery's first check, which reads that default.
+FIRST_CHECK_WAIT_S = 30.0
+
+
+def _await_first_check(spec: EngineSpec, target: EngineModelName) -> None:
+    if target.model is not None or not spec.models.default_named:
+        return
+    if discovery.current_state(spec.kind) is not None:
+        return
+    discovery.snapshot(discovery.saved_cli_paths(agent_db.engine_settings() or {}))
+    if not discovery.wait_for_refresh(FIRST_CHECK_WAIT_S):
+        logger.warning(f"The engine check was still running when a {spec.title} chat began")
+
+
 def check_turn(
     row: AgProviderModel,
     *,
@@ -731,6 +746,9 @@ def check_turn(
     files: Sequence[Attachment] = (),
 ) -> EngineTurn:
     """Every refusal of an engine chat turn that comes before its claim.
+
+    On the default row of an engine that names its default, waits up to
+    :data:`FIRST_CHECK_WAIT_S` for discovery's first check, which reads it.
 
     Args:
         row: The engine row the request resolved to.
@@ -747,6 +765,7 @@ def check_turn(
     if surface not in CHAT_SURFACES:
         raise EngineRefusal(CHAT_ONLY, kind=ErrorKind.INPUT)
     spec, target = _spec_of(row)
+    _await_first_check(spec, target)
     refusal = turn_refusal(spec)
     if refusal is not None:
         signed_out = refusal == _signed_out(spec)
