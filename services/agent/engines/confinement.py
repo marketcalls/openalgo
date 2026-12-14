@@ -67,7 +67,7 @@ from services.agent import usage_ledger
 from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome
-from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
+from services.agent.engines.spec import EngineSpec, get_spec
 from services.agent.engines.turn import TurnRequest
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -233,10 +233,7 @@ def _program_files(state: discovery.EngineState) -> list[str]:
 
 
 def _launched_files(kind: str, files: list[str]) -> list[str]:
-    try:
-        hook = get_spec(kind).hooks.get("launched_files")
-    except UnknownEngine:
-        return []
+    hook = get_spec(kind).hooks.get("launched_files")
     started = hook(files) if hook is not None else []
     return [file for file in started if isinstance(file, str)] if isinstance(started, list) else []
 
