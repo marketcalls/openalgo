@@ -227,13 +227,31 @@ def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None)
     return _default_scratch_root(source) / f"home-{spec.kind}"
 
 
+def _engine_folder(spec: EngineSpec, path: Path, *, parents: bool = False) -> Path:
+    """``path``, one of ``spec``'s own folders, made or accepted as private, or a
+    refusal whose sentence names it and how to fix it."""
+    try:
+        return _ensure_private_dir(path, parents=parents)
+    except ScratchRootError as exc:
+        fix = (
+            "Remove it" if IS_WINDOWS else "Make it this account's own with mode 700, or remove it"
+        )
+        raise ScratchRootError(
+            str(exc),
+            sentence=(
+                f"OpenAlgo keeps {spec.title}'s own files in {path}, which must be a folder "
+                f"only this account can open. {fix}, then choose Check again in Agent settings."
+            ),
+        ) from None
+
+
 def _ensure_private_home(spec: EngineSpec, source: Mapping[str, str]) -> Path:
     own = private_home_path(spec, source)
     if own.parent == _default_scratch_root(source):
         scratch_root(check_markers=False, source=source)
     else:
-        _ensure_private_dir(own.parent, parents=True)
-    return _ensure_private_dir(own)
+        _engine_folder(spec, own.parent, parents=True)
+    return _engine_folder(spec, own)
 
 
 def _private_home_env(spec: EngineSpec, source: Mapping[str, str]) -> dict[str, str]:
@@ -241,8 +259,8 @@ def _private_home_env(spec: EngineSpec, source: Mapping[str, str]) -> dict[str, 
     (:func:`private_home_path`), the operator's own XDG data folder, and the
     spec's ``private_paths``."""
     own = _ensure_private_home(spec, source)
-    home = _ensure_private_dir(own / "home")
-    config = _ensure_private_dir(own / "config")
+    home = _engine_folder(spec, own / "home")
+    config = _engine_folder(spec, own / "config")
     data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
     return {
         "HOME": str(home),

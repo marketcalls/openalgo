@@ -51,11 +51,13 @@ import json
 import math
 import os
 import re
+import shlex
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from services.agent.engines import discovery
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.spec import (
@@ -108,9 +110,7 @@ _CREDENTIALS = re.compile(r"^\W*(\d+)\s+credentials?\s*$", re.M)
 # opencode 1.19.0 prints each credential after clack's bullet, U+25CF, or "•"
 # on a terminal without unicode.
 _ROW = re.compile(r"^[●•]\s+(?P<name>.+?)\s+(?P<type>api|oauth|wellknown)\s*$")
-_MODEL_LINE = re.compile(
-    r"[A-Za-z0-9][A-Za-z0-9._+\[\]-]{0,63}/[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{0,126}"
-)
+_MODEL_LINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+\[\]-]*/[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]*")
 REFUSAL = re.compile(
     r"Model tried to call unavailable tool '[^'\n]{0,128}'\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
 )
@@ -128,9 +128,13 @@ _LIMIT = re.compile(
     re.I,
 )
 _SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
+# opencode 1.19.0: "This API key has expired. Create a new API key in OpenCode
+# Console ... Signing in again will not renew this key."
+_KEY_EXPIRED = re.compile(r"api key (?:has |is )?(?:been )?expired|expired api key", re.I)
 _KEY = re.compile(
-    r"invalid api key|api key (?:is )?(?:invalid|missing|revoked|expired)|incorrect api key|"
-    r"unauthori[sz]ed|\b401\b|authentication (?:failed|required)|(?:^|internal error: )user not found\b",
+    r"invalid (?:x-)?api[ _-]?key|api key (?:is |has been )?(?:invalid|not valid|missing|revoked)|"
+    r"incorrect api key|unauthori[sz]ed|\b401\b|authentication (?:failed|required)|"
+    r"(?:^|internal error: )user not found\b",
     re.I,
 )
 _UNREACHED = re.compile(
@@ -173,6 +177,10 @@ def _error_text(error: Mapping[str, Any]) -> str:
     return " ".join(part for part in parts if isinstance(part, str))
 
 
+def _sign_in_command() -> str:
+    return discovery.own_command(SPEC, SPEC.sign_in.terminal_args)
+
+
 def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
     """The trader's sentence for an error OpenCode answered the prompt with.
 
@@ -204,11 +212,19 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             f"This model needs an active subscription with its provider. Renew it, or choose "
             f"another {TITLE} model.",
         )
+    if _KEY_EXPIRED.search(text):
+        return (
+            ErrorKind.SIGNED_OUT,
+            f"{TITLE}'s API key has expired. Create a new key in {TITLE} Console "
+            f"(opencode.ai/console), then run {_sign_in_command()} on the machine running "
+            "OpenAlgo and paste it, or choose one of its free models.",
+        )
     if _KEY.search(text) or error.get("code") == -32000:
         return (
             ErrorKind.SIGNED_OUT,
-            f"{TITLE} has no working sign-in for {model or 'this model'}. Run opencode auth "
-            "login on the machine running OpenAlgo, or choose one of its free models.",
+            f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
+            f"{_sign_in_command()} on the machine running OpenAlgo, or choose one of its free "
+            "models.",
         )
     if _UNREACHED.search(text) or (
         isinstance(error.get("data"), dict)
@@ -251,10 +267,18 @@ def managed_configuration() -> str | None:
     found = next((path for path in managed_files() if os.path.exists(path)), None)
     if found is None:
         return None
+    container = discovery.command_context(remote_client=True).container
+    remove = (
+        f"Remove it inside the container with docker exec -u root -it {container} rm "
+        f"{shlex.quote(str(found))}"
+        if container is not None
+        else "Remove it, or ask whoever manages this machine to"
+    )
     return (
         f"This machine has {TITLE} settings an administrator manages, in {found}. {TITLE} "
         "loads them over everything OpenAlgo sets, so they could give it tools OpenAlgo "
-        f"does not allow, and OpenAlgo does not run {TITLE} while that file is there."
+        f"does not allow, and OpenAlgo does not run {TITLE} while that file is there. "
+        f"{remove}, then choose Check again in Agent settings."
     )
 
 
@@ -264,8 +288,8 @@ def _serves_configuration(names: list[str]) -> str:
     return (
         f"{TITLE} has a sign-in for {server} that loads settings from that server into "
         f"every {TITLE} session, and they could give {TITLE} tools OpenAlgo does not allow. "
-        "Remove it with opencode auth logout on the machine running OpenAlgo, then choose "
-        "Check again."
+        f"Remove it with {discovery.own_command(SPEC, ('auth', 'logout'))} on the machine "
+        "running OpenAlgo, then choose Check again in Agent settings."
     )
 
 
@@ -309,7 +333,7 @@ def parse_models(out: ProbeOutput) -> tuple[tuple[EngineModel, ...], str | None]
     seen: set[str] = set()
     for line in _ANSI.sub("", out.stdout or "").splitlines():
         model = line.strip()
-        if model in seen or not (_MODEL_LINE.fullmatch(model) and model_id_ok(model)):
+        if model in seen or not (model_id_ok(model) and _MODEL_LINE.fullmatch(model)):
             continue
         seen.add(model)
         options.append(EngineModel(model, model))

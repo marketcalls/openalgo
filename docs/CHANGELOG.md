@@ -76,8 +76,16 @@ fix, live in [docs/releases](releases/).
   that loads settings from a server (a `wellknown` sign-in), OpenAlgo does
   not run OpenCode, and Agent settings says why and how to remove it. Each
   reply checks again before it starts.
+- **An expired key says what to do.** When OpenCode's key has expired or is
+  refused, the reply and the safety test say so and how to fix it: make a new
+  key in OpenCode Console, then run `opencode auth login` (the `docker exec`
+  form in a container) and paste it. The key and your workspace are never
+  shown.
+- **A folder OpenAlgo cannot use is named.** If OpenCode's own folder is open
+  to other accounts or is not a folder, Agent settings names it and says to
+  make it yours or remove it.
 - **Any model OpenCode lists.** The model picker shows what `opencode models`
-  prints.
+  prints, up to the 128 characters a model id may have.
 - **Held to 4 GB.** A reply whose OpenCode grows past 4 GB of memory is
   stopped, with a sentence saying why.
 - **Engines wait through an approval.** While a tool call waits for your
