@@ -298,6 +298,12 @@ jobs:
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
             -v --timeout=60
+      - name: Run the Nubra broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
+            test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
+            -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
   # what an opted-in Ubuntu service and the gthread Docker start run, and it
