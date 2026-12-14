@@ -99,6 +99,28 @@ export interface EngineModel {
   id: string
   /** Plain-text name, shown as is. */
   label: string
+  /** The sign-in the model answers through, for an engine with several, or null. */
+  group?: string | null
+}
+
+/** The last failure real chats met on one sign-in, until a chat on it answers. */
+export interface EngineSignInFailure {
+  /** `key_expired`, `key_refused`, `plan`, `free_limit` or `limit`. */
+  reason: string
+  /** What it says next to the sign-in's models: "key expired". */
+  words: string
+  /** Seconds since the epoch. */
+  at: number
+}
+
+/** One of the engine's sign-ins, by name and type only. */
+export interface EngineSignIn {
+  provider: string
+  /** As the pickers group its models: "OpenCode Zen", "OpenAI (ChatGPT)". */
+  name: string
+  /** `api`, `oauth` or `wellknown`; null for a provider with no stored sign-in. */
+  type: string | null
+  failure: EngineSignInFailure | null
 }
 
 /**
@@ -202,6 +224,8 @@ export interface EngineSnapshot {
   sign_in_per_provider: boolean
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
+  /** The engine's sign-ins with their last failure, for an engine with several. */
+  sign_ins: EngineSignIn[]
   /**
    * Hosts the engine's sign-in link may point at. The page shows a link only
    * when it is https on one of these hosts or a subdomain of one.
@@ -333,6 +357,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
         ? engine.sign_out_command
         : null,
     sign_in_per_provider: engine.sign_in_per_provider === true,
+    sign_ins: Array.isArray(engine.sign_ins) ? engine.sign_ins : [],
     test_model: typeof engine.test_model === 'string' ? engine.test_model : null,
     test_note:
       typeof engine.test_note === 'string' && engine.test_note.trim() ? engine.test_note : null,

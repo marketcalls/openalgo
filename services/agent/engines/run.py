@@ -51,7 +51,7 @@ from typing import Any
 
 from services.agent import run_queue
 from services.agent.engines import discovery, egress, procs
-from services.agent.engines.acp.core import AcpStream
+from services.agent.engines.acp.core import AcpStream, masked
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.codex_stream import CodexStream
@@ -520,6 +520,28 @@ def holds(conversation_id: int | str) -> bool:
 #: Held by ``-out`` threads only, across the size check and the append, so
 #: turns that run at once share one day's :data:`ENGINE_LOG_CAP_BYTES`.
 _log_lock = real_threading.Lock()
+
+
+#: The longest stderr line kept whole; a longer one is passed on in pieces.
+MAX_STDERR_LINE_BYTES = 64 * 1024
+
+
+class _StderrLines:
+    """A child's stderr chunks as whole lines, without their line ends."""
+
+    def __init__(self) -> None:
+        self._held = b""
+
+    def feed(self, chunk: bytes) -> list[bytes]:
+        *lines, self._held = (self._held + chunk).split(b"\n")
+        if len(self._held) > MAX_STDERR_LINE_BYTES:
+            lines.append(self._held)
+            self._held = b""
+        return [line.rstrip(b"\r") for line in lines]
+
+    def rest(self) -> list[bytes]:
+        held, self._held = self._held, b""
+        return [held] if held else []
 
 
 class _StderrLog:
@@ -1006,6 +1028,7 @@ class EngineRun:
         self._start_feeder(proc)
         lines = LineReader(proc.stdout, output_cap=MAX_ENGINE_OUTPUT_BYTES)
         errors = procs.PipeReader(proc.stderr)
+        error_lines = _StderrLines()
         while True:
             try:
                 busy = lines.pull()
@@ -1029,8 +1052,11 @@ class EngineRun:
             self._flush()
             chunk = errors.read()
             if chunk:
-                self._log.write(chunk)
                 busy = True
+                if self._take_stderr(error_lines.feed(chunk)):
+                    return self._relaunch_asked
+            if errors.eof and self._take_stderr(error_lines.rest()):
+                return self._relaunch_asked
             now = time.monotonic()
             if self._interrupted(now) or self._settled(proc, now, lines.eof and errors.eof):
                 return False
@@ -1038,6 +1064,16 @@ class EngineRun:
                 return False
             if not busy:
                 real_threading.sleep(READ_POLL_S)
+
+    def _take_stderr(self, lines: list[bytes]) -> bool:
+        """Log each stderr line, masked, and give it to the protocol. True when the
+        watch is over."""
+        for line in lines:
+            text = line.decode("utf-8", "replace")
+            self._log.write(masked(text, MAX_STDERR_LINE_BYTES).encode("utf-8") + b"\n")
+            if self._take_step(self._protocol.on_stderr(line)):
+                return True
+        return False
 
     def _settled(self, proc: Any, now: float, drained: bool) -> bool:
         """End the turn once the CLI has exited and its pipes are drained, or stop a CLI

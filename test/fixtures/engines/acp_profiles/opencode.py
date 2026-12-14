@@ -103,6 +103,7 @@ def providers(settings: dict) -> int:
         "oauth": ["OpenAI oauth", "OpenCode Go api"],
         "wellknown": ["OpenCode api", "https://ai.example.com wellknown"],
         "miscounted": ["OpenAI oauth", "OpenCode Go api"],
+        "four": ["OpenCode api", "OpenCode Go api", "OpenAI oauth", "Baseten api"],
     }.get(mode, [])
     count = f"{len(rows) + (mode == 'miscounted')} credentials"
     fake.out("\x1b[0m\r\n")
@@ -169,7 +170,7 @@ def handle(argv: list[str], settings: dict) -> int | None:
         return providers(settings)
     if argv == ["models"]:
         return models(settings)
-    if argv == ["acp"]:
+    if argv in (["acp"], ["acp", "--print-logs", "--log-level", "ERROR"]):
         if not settings.get("models"):
             settings = {**settings, "models": FREE_MODELS}
         loaded = user_configuration(settings)

@@ -19,9 +19,10 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from agent_engines_harness import (
@@ -36,9 +37,11 @@ from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
+from services.agent.engines.acp import opencode_signins
 from services.agent.engines.acp.core import (
     INSTRUCTIONS_REPLACED,
     TRADER_MESSAGE,
+    AcpStream,
     cannot_compact,
     model_not_offered,
     no_pictures,
@@ -378,7 +381,7 @@ class TestTurns:
         ("mode", "kind", "words"),
         [
             ("error-auth", "signed_out", "OpenCode has no working sign-in"),
-            ("usage-limit", "limit", "OpenCode's free models reached their usage limit"),
+            ("usage-limit", "limit", "OpenCode Zen's free usage limit is reached"),
         ],
     )
     def test_an_error_the_prompt_answers_is_one_sentence(self, engines, mode, kind, words):
@@ -397,6 +400,94 @@ class TestTurns:
 
         assert "stopped before it finished the reply" in error_of(frames)
         assert frames[-1]["reason"] == "incomplete"
+
+
+GO = "opencode-go/deepseek-v4.1-flash"
+ZEN_FREE = "opencode/muse-ember-1.1-free"
+
+
+def notices(frames: list[dict]) -> list[str]:
+    return [frame["message"] for frame in frames if frame["type"] == "notice"]
+
+
+class TestQuietTurns:
+    """opencode 1.19.6 tries a failed model call again without a word over ACP,
+    logging each failure on stderr, and may wait out a retry-after of hours."""
+
+    @pytest.fixture(autouse=True)
+    def _sign_ins(self):
+        opencode_signins.remember(
+            [("OpenCode", "api"), ("OpenCode Go", "api"), ("OpenAI", "oauth"), ("Baseten", "api")]
+        )
+        yield
+        opencode_signins.forget()
+
+    def test_a_free_usage_limit_ends_the_reply_at_once_with_its_sentence(self, engines):
+        set_knobs(engines.home, CLI, status="four", turn="retry-free", models=[ZEN_FREE, GO])
+        started = time.monotonic()
+
+        frames, _ = play(request(model=ZEN_FREE))
+
+        assert time.monotonic() - started < 20
+        assert error_of(frames) == (
+            "OpenCode Zen's free usage limit is reached for muse-ember-1.1-free. Choose a model "
+            "from another sign-in for OpenCode in Agent settings (OpenCode Go, OpenAI or Baseten "
+            "here), or try again after the limit resets."
+        )
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+        assert "session/cancel" in methods(engines.home)
+        (zen,) = [row for row in opencode_signins.snapshot() if row["provider"] == "opencode"]
+        assert zen["failure"]["words"] == "free usage limit reached"
+
+    def test_a_busy_service_is_told_at_each_try_and_the_reply_ends_after_the_bound(
+        self, engines, monkeypatch
+    ):
+        monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 4.0)
+        set_knobs(engines.home, CLI, status="four", turn="retry-busy", models=[GO])
+
+        frames, _ = play(request(model=GO))
+
+        assert notices(frames) == [
+            "OpenCode Go is busy, retrying (attempt 1).",
+            "OpenCode Go is busy, retrying (attempt 2).",
+        ]
+        assert error_of(frames).startswith("OpenCode Go's service is busy right now.")
+        assert "session/cancel" in methods(engines.home)
+        assert all(row["failure"] is None for row in opencode_signins.snapshot())
+
+    def test_a_try_that_works_answers_after_its_notice(self, engines):
+        set_knobs(engines.home, CLI, status="four", turn="retry-recovers", models=[GO])
+
+        frames, _ = play(request(model=GO))
+
+        assert notices(frames) == ["OpenCode Go is busy, retrying (attempt 1)."]
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert text(frames)
+
+    def test_an_engine_that_sends_nothing_is_stopped_with_what_it_last_said(
+        self, engines, monkeypatch
+    ):
+        monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 2.0)
+        set_knobs(engines.home, CLI, status="four", turn="silent", models=[GO])
+
+        frames, _ = play(request(model=GO))
+
+        assert error_of(frames) == (
+            "OpenCode sent nothing for 2 seconds, so OpenAlgo stopped the reply. It had said "
+            "nothing since the message was sent. Try again, or choose another model."
+        )
+        assert "session/cancel" in methods(engines.home)
+
+    def test_a_tool_call_still_open_is_not_silence(self, monkeypatch):
+        monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 1.0)
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent, stream._heard_at = "ses_1", True, 0.0
+        stream._calls["call_1"] = cast(Any, object())
+
+        assert stream.on_tick(10.0).frames == []
+
+        stream._calls.clear()
+        assert "sent nothing" in stream.on_tick(10.0).frames[0].message
 
 
 class TestStop:

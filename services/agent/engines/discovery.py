@@ -1328,7 +1328,9 @@ def _models_row(models: EngineModels | None) -> dict[str, Any] | None:
     return {
         "source": models.source,
         "default": models.default,
-        "options": [{"id": model.id, "label": model.label} for model in models.options],
+        "options": [
+            {"id": model.id, "label": model.label, "group": model.group} for model in models.options
+        ],
         "note": models.note,
     }
 

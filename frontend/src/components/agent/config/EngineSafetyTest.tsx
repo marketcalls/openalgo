@@ -10,8 +10,8 @@ import {
 } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { EngineModelSelect } from './EngineModelSelect'
-import { chosenModel, modelValue } from './engineModelChoice'
+import { ChosenSignInNote, EngineModelSelect } from './EngineModelSelect'
+import { chosenModel, modelName, modelValue } from './engineModelChoice'
 import { type Outcome, OutcomeLine, type OutcomeTone } from './EngineOutcome'
 import { storeSnapshot } from './engineListing'
 
@@ -32,9 +32,9 @@ function resultSentence(result: EngineTestResult, title: string): string {
   }
 }
 
-function ranOnSentence(model: string | null, listsModels: boolean, title: string): string {
-  if (model) return `It ran on ${model}.`
-  return listsModels ? `It ran on ${title}'s own default model.` : ''
+function ranOnSentence(engine: EngineSnapshot, model: string | null, listsModels: boolean): string {
+  if (model) return `It ran on ${modelName(engine, model)}.`
+  return listsModels ? `It ran on ${engine.title}'s own default model.` : ''
 }
 
 /** A model the trader picked in the picker, over the model the server kept then. */
@@ -72,7 +72,7 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
         tone: RESULT_TONE[answer.result],
         text: [
           answer.message.trim() || resultSentence(answer.result, title),
-          ranOnSentence(answer.model, listsModels, title),
+          ranOnSentence(engine, answer.model, listsModels),
         ]
           .filter(Boolean)
           .join(' '),
@@ -111,6 +111,7 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
             value={choice}
             onValueChange={(value) => setPick({ over: kept, value })}
           />
+          <ChosenSignInNote engine={engine} value={choice} />
         </div>
       ) : null}
       <Button

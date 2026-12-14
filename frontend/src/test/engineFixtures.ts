@@ -35,6 +35,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     sign_out_command: null,
     sign_in_per_provider: false,
     can_sign_out: true,
+    sign_ins: [],
     link_hosts: ['auth.openai.com'],
     docs_url: 'https://developers.openai.com/codex/cli',
     models: null,
