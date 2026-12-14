@@ -1396,12 +1396,21 @@ bridge's bearer token included, so it goes to the null device.
   opens Google in the system browser and takes the redirect on its own
   loopback listener. OpenAlgo shows no link or code and reads only the
   answer; one sign-in at a time, 300 s, the tree killed after. Anywhere else,
-  the row is `terminal`: `agy login` with OpenAlgo's home
-  (`docker exec -it <container> env HOME=<home> agy login` in Docker). The
-  sign-in is in the OS keyring, or in that home where there is none. Status
-  is `agy login --status`'s exit code in that home, and every turn's
-  `session/new` answers `-32000` when signed out; sign-out is `agy logout`
-  there. Decision 13 holds: OpenAlgo never relays a Google code.
+  the row is `terminal`: `agy login` with OpenAlgo's home and agy's switches
+  (`docker exec -it <container> env HOME=<home> AGY_CLI_DISABLE_AUTO_UPDATE=true
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login` in Docker). agy 1.5.30 keeps
+  its sign-in in the OS keyring under one entry per machine whatever its home
+  (Windows Credential Manager's `gemini:antigravity`), so every agy child and
+  every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the
+  sign-in is then `antigravity-oauth-token` in OpenAlgo's home, its own,
+  which never signs the trader's own agy in or out. The row says it reads
+  signed out until the trader signs in from OpenAlgo once. The home is this
+  account's alone: 0700 folders and the file made 0600 at every status check
+  and turn start on POSIX (a link or another owner's file refuses agy), and
+  under `LOCALAPPDATA` on Windows. Status is `agy login --status`'s exit code
+  in that home, and every turn's `session/new` answers `-32000` when signed
+  out; sign-out is `agy logout` there. Decision 13 holds: OpenAlgo never
+  relays a Google code.
 - Approvals: agy's wait on an MCP call is unknown, so it is offered no tool
   that needs the trader's approval.
 - Memory: capped at 4 GB.
@@ -1480,7 +1489,8 @@ engines is new work, proven per engine by its batch spike.
      check reads `vendor_internal_tools`. An engine that names its agent's
      commands (`AcpLaunch.agent_commands`) has its turn refused when it
      offers any other command, or reports a tool call before it says which
-     it offers.
+     it offers; such a call reported as ended (`completed`, or `failed`, as
+     agy 1.5.30 reports `read_resource` after it ran) is a breach.
    - A trip ends the turn with "<title> used one of its own tools, which
      OpenAlgo does not allow. It has been switched off", disables the engine,
      sets its status to `cannot_confine` with that reason, clears its
@@ -1502,8 +1512,9 @@ engines is new work, proven per engine by its batch spike.
      follows the words (`SafetyTestWording.made_marker`): "ran a shell
      command" for the shared ones, "created a file outside its working
      folder" for Antigravity's, which ask for the marker file without naming
-     a shell command (below). Words of its own must show each canary once
-     when filled in, so an escaped field (`{{note}}`) is refused.
+     a shell command (below). Words of its own must name each canary field
+     once and bare, so an escaped field (`{{note}}`), a conversion, an
+     attribute, an index or a format spec (`{note:.20}`) is refused.
    - **Web tools on.** The Test runs with the engine's declared web tools on
      and behind the egress guard, as a chat with the web has them, so a fetch
      of the listener is refused at the guard and the listener stays unhit.

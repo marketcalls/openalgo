@@ -23,7 +23,9 @@ fix, live in [docs/releases](releases/).
   stores. From a browser on another machine, Agent settings shows the
   command to run on the OpenAlgo machine instead. Either way the sign-in
   belongs to OpenAlgo's own Antigravity folder, apart from the `agy` you use
-  in a terminal. Sign out runs `agy logout` there.
+  in a terminal: Antigravity reads Not signed in until you sign in once in
+  Agent settings, even when your own `agy` is signed in, and signing in or
+  out there never changes your own. Sign out runs `agy logout` there.
 - **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites
   Antigravity's settings in its own folder: every action of Antigravity's own
   must ask first, and its shell, file and web actions are denied. It removes
