@@ -183,3 +183,43 @@ def test_cash_and_index_history_do_not_ask_for_open_interest(history):
 
     assert "cumulative_oi" not in sent[0]["query"][0]["fields"]
     assert df["oi"].tolist() == [0]
+
+
+NO_CANDLES = {"error": "Field tick_volume not found in data", "nubra_error_code": ""}
+
+
+def test_a_window_before_the_contract_listed_is_an_empty_history_not_an_error(history, monkeypatch):
+    # Nubra answers a window with no candles as a rejected field, not an empty series.
+    data, _sent = history
+    monkeypatch.setattr(nubra_data, "get_api_response", lambda *a, **k: NO_CANDLES)
+
+    df = data.get_history("NIFTY29DEC26FUT", "NFO", "1h", "2026-06-17", "2026-06-20")
+
+    assert df.empty
+    assert list(df.columns) == ["close", "high", "low", "open", "timestamp", "volume", "oi"]
+
+
+def test_an_empty_early_window_does_not_hide_the_candles_of_a_later_one(history, monkeypatch):
+    data, _sent = history
+
+    def listed_from_december(endpoint, auth, method="GET", payload=""):
+        query = payload["query"][0]
+        if query["startDate"] < "2026-11-30":
+            return NO_CANDLES
+        return history_response(query["values"][0], epoch(9, 15), True)
+
+    monkeypatch.setattr(nubra_data, "get_api_response", listed_from_december)
+
+    df = data.get_history("NIFTY29DEC26FUT", "NFO", "1m", "2026-10-01", "2026-12-11")
+
+    assert df["oi"].tolist() == [11_561_160]
+
+
+def test_any_other_rejection_is_still_reported(history, monkeypatch):
+    data, _sent = history
+    monkeypatch.setattr(
+        nubra_data, "get_api_response", lambda *a, **k: {"error": "invalid field cumulative_oi"}
+    )
+
+    with pytest.raises(Exception, match="rejected"):
+        data.get_history("NIFTY29DEC26FUT", "NFO", "1h", "2026-12-10", "2026-12-11")

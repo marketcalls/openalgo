@@ -31,6 +31,9 @@ _CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
 
 #: Length of one candle, in seconds, for each intraday interval Nubra serves.
 _IST_OFFSET_SECONDS = 19800
+
+#: What Nubra's timeseries rejection says when the window holds no candles.
+_NO_CANDLES_REJECTION = "not found in data"
 _INTRADAY_SECONDS = {"1s": 1, "1m": 60, "2m": 120, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600}
 
 
@@ -1118,7 +1121,21 @@ class BrokerData:
                     # a rejection - surface it, otherwise a malformed query looks
                     # identical to a genuinely empty range and the caller only
                     # ever sees "no data".
-                    if isinstance(response, dict) and response.get("error"):
+                    if (
+                        isinstance(response, dict)
+                        and response.get("error")
+                        and _NO_CANDLES_REJECTION in str(response.get("error")).lower()
+                    ):
+                        # A window before the contract's first trading day comes
+                        # back as an error naming a field "not found in data"
+                        # (NIFTY29DEC26FUT before 30-09-2026), not as an empty
+                        # series. It is a range with no candles, so it is
+                        # skipped like one: raising it made the chart's request
+                        # for older history fail with "History".
+                        logger.debug(
+                            f"Nubra has no candles for {br_symbol} from {start_iso} to {end_iso}"
+                        )
+                    elif isinstance(response, dict) and response.get("error"):
                         last_failure = ("rejection", str(response.get("error")))
                         logger.error(
                             f"Nubra timeseries rejected {br_symbol} "
