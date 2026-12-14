@@ -153,7 +153,12 @@ def download_csv_data(output_path):
 
     for key, url in flattrade_urls.items():
         try:
-            response = requests.get(url, timeout=10)
+            #response = requests.get(url, timeout=10)
+            response = requests.get(
+                url,
+                proxies={"http": None, "https": None},
+                timeout=30,
+            )   
             if response.status_code == 200 and response.content.strip():
                 logger.info(f"Successfully downloaded {key} from {url}")
                 output_file = os.path.join(output_path, f"{key}.csv")

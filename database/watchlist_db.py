@@ -355,6 +355,91 @@ def reorder_items(user_id: str, watchlist_id: int, item_ids: list[int]) -> bool:
         db_session.rollback()
         return False
 
+def add_items_bulk(user_id: str, watchlist_id: int, items: list[dict]) -> list[dict]:
+    """Append multiple instruments in a single transaction, skipping duplicates."""
+    added = []
+    try:
+        watchlist = db_session.query(Watchlist).filter_by(id=watchlist_id, user_id=user_id).first()
+        if not watchlist:
+            return added
+
+        existing_pairs = {(i.symbol, i.exchange) for i in watchlist.items}
+        next_pos = max((i.position for i in watchlist.items), default=-1) + 1
+
+        for entry in items:
+            if len(existing_pairs) >= MAX_ITEMS_PER_LIST:
+                break
+            symbol = (entry.get("symbol") or "").strip().upper()
+            exchange = (entry.get("exchange") or "").strip().upper()
+            if not symbol or not exchange or (symbol, exchange) in existing_pairs:
+                continue
+
+            row = WatchlistItem(
+                watchlist_id=watchlist.id,
+                symbol=symbol,
+                exchange=exchange,
+                position=next_pos,
+            )
+            db_session.add(row)
+            db_session.flush()
+            existing_pairs.add((symbol, exchange))
+            next_pos += 1
+            added.append(
+                {
+                    "id": row.id,
+                    "symbol": row.symbol,
+                    "exchange": row.exchange,
+                    "position": row.position,
+                }
+            )
+
+        db_session.commit()
+        return added
+    except Exception:
+        logger.exception("Could not bulk-add items to watchlist %s", watchlist_id)
+        db_session.rollback()
+        return []
+
+
+def remove_items_bulk(user_id: str, watchlist_id: int, item_ids: list[int]) -> int:
+    """Remove multiple instruments by ID in a single transaction."""
+    clean_ids = [i for i in item_ids if isinstance(i, int)]
+    if not clean_ids:
+        return 0
+    try:
+        watchlist = db_session.query(Watchlist).filter_by(id=watchlist_id, user_id=user_id).first()
+        if not watchlist:
+            return 0
+
+        deleted = (
+            db_session.query(WatchlistItem)
+            .filter(
+                WatchlistItem.watchlist_id == watchlist_id,
+                WatchlistItem.id.in_(clean_ids),
+            )
+            .delete(synchronize_session=False)
+        )
+        db_session.commit()
+        return deleted
+    except Exception:
+        logger.exception("Could not bulk-remove items from watchlist %s", watchlist_id)
+        db_session.rollback()
+        return 0
+
+
+def get_all_unique_watchlist_instruments() -> list[dict]:
+    """Return deduplicated (symbol, exchange) pairs across all watchlists for external plugins."""
+    try:
+        rows = (
+            db_session.query(WatchlistItem.symbol, WatchlistItem.exchange)
+            .distinct()
+            .all()
+        )
+        return [{"symbol": r.symbol, "exchange": r.exchange} for r in rows]
+    except Exception:
+        logger.exception("Could not query unique watchlist instruments")
+        db_session.rollback()
+        return []
 
 def ensure_watchlist_tables_exists():
     """Alias matching the app.py startup pattern."""

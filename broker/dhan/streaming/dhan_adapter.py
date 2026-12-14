@@ -273,6 +273,7 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
     def subscribe(
         self, symbol: str, exchange: str, mode: int = 2, depth_level: int = 5
     ) -> dict[str, Any]:
+        print(f"\n[DEBUG HIT] Subscribing called for {symbol}.{exchange} mode={mode}\n", flush=True)
         """
         Subscribe to market data with Dhan-specific implementation
 
@@ -305,6 +306,8 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # Map symbol to token (use actual symbol without suffix)
         self.logger.debug(f"Looking up token for {actual_symbol}.{exchange}")
         token_info = SymbolMapper.get_token_from_symbol(actual_symbol, exchange)
+        print(f"\n[DEBUG HIT] Subscribing called for {symbol}.{exchange} mode={mode}\n", flush=True)
+        
         if not token_info:
             self.logger.error(f"Token lookup failed for {actual_symbol}.{exchange}")
             return self._create_error_response(

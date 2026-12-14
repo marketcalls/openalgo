@@ -1820,7 +1820,7 @@ _BROKER_PROBE_HOSTS = {
     "alice": "ant.aliceblueonline.com",
     "iifl": "api.iiflsecurities.com",
     "aliceblue": "ant.aliceblueonline.com",
-    "shoonya": "api.shoonya.com",
+    "shoonya": "trade.shoonya.com",
     "flattrade": "piconnect.flattrade.in",
     "definedge": "trading.definedgesecurities.com",
     "wisdom": "api.wisdomcapital.in",

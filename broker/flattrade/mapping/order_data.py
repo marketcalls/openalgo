@@ -184,7 +184,6 @@ def _float_or_zero(value) -> float:
 
 
 def transform_order_data(orders):
-    # Handle None or empty orders
     if orders is None:
         logger.warning("No order data available - orders is None")
         return []
@@ -196,7 +195,6 @@ def transform_order_data(orders):
     transformed_orders = []
 
     for order in orders:
-        # Make sure each item is indeed a dictionary
         if not isinstance(order, dict):
             logger.warning(
                 f"Warning: Expected a dict, but found a {type(order)}. Skipping this item."
@@ -207,28 +205,15 @@ def transform_order_data(orders):
             "symbol": order.get("tsym", ""),
             "exchange": order.get("exch", ""),
             "action": order.get("trantype", ""),
-            "quantity": order.get("qty", 0),
-            "price": order.get("prc", 0.0),
-            "trigger_price": order.get("trgprc", 0.0),
+            "quantity": _int_or_zero(order.get("qty")),
+            "price": _float_or_zero(order.get("prc")),
+            "trigger_price": _float_or_zero(order.get("trgprc")),
             "pricetype": order.get("prctyp", ""),
             "product": order.get("prd", ""),
             "orderid": order.get("norenordno", ""),
             "order_status": normalize_order_status(order.get("status")),
-            "timestamp": order.get("norentm", ""),
-            # Fill state. Flattrade's OrderBook returns "fillshares" (total
-            # traded quantity) and "avgprc" (average traded price) - see
-            # broker-api-docs/flattrade-api-docs/03-orders.md, Order Book
-            # response - but this mapping used to drop both.
-            #
-            # That is load-bearing for order updates. Flattrade now ingests them
-            # by polling the normalized orderbook
-            # (websocket_proxy/order_adapter.py::PollingOrderUpdateAdapter),
-            # which detects a change by diffing (order_status, filled_quantity)
-            # per orderid. With filled_quantity absent it read 0 on every poll,
-            # so a partial fill that left the order OPEN changed nothing and
-            # published no event - the fill was invisible until the order
-            # reached a terminal state. Emitting these three fields is what
-            # makes partial fills observable on that path (issue #1806).
+            "rejection_reason": str(order.get("rejreason") or "").strip(),
+            "timestamp": order.get("norentm") or order.get("exch_tm", ""),
             "filled_quantity": _int_or_zero(order.get("fillshares")),
             "pending_quantity": max(
                 _int_or_zero(order.get("qty")) - _int_or_zero(order.get("fillshares")), 0
@@ -239,6 +224,7 @@ def transform_order_data(orders):
         transformed_orders.append(transformed_order)
 
     return transformed_orders
+
 
 
 def map_trade_data(trade_data):
@@ -296,11 +282,16 @@ def map_trade_data(trade_data):
 
 
 def transform_tradebook_data(tradebook_data):
+    if not tradebook_data or not isinstance(tradebook_data, list):
+        return []
+
     transformed_data = []
     for trade in tradebook_data:
-        # Format numeric values to 2 decimal places for tradebook only
-        avg_price = round(float(trade.get("avgprc", 0)), 2)
-        quantity = int(trade.get("qty", 0))
+        if not isinstance(trade, dict):
+            continue
+
+        avg_price = round(_float_or_zero(trade.get("flprc") or trade.get("avgprc")), 2)
+        quantity = _int_or_zero(trade.get("flqty") or trade.get("qty"))
         trade_value = round(avg_price * quantity, 2)
 
         transformed_trade = {
@@ -311,11 +302,14 @@ def transform_tradebook_data(tradebook_data):
             "quantity": quantity,
             "average_price": avg_price,
             "trade_value": trade_value,
+            "tradeid": str(trade.get("flid") or ""),
             "orderid": trade.get("norenordno", ""),
-            "timestamp": trade.get("norentm", ""),
+            "timestamp": trade.get("fltm") or trade.get("norentm", ""),
         }
         transformed_data.append(transformed_trade)
     return transformed_data
+
+
 
 
 def map_position_data(position_data):

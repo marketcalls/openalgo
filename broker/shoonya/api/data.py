@@ -265,7 +265,7 @@ def get_api_response(endpoint, auth, method="POST", payload=None):
         "Content-Type": "text/plain",
         "Authorization": f"Bearer {AUTH_TOKEN}",
     }
-    url = f"https://api.shoonya.com{endpoint}"
+    url = f"https://trade.shoonya.com{endpoint}"
 
     response = client.request(method, url, content=payload_str, headers=headers)
     data = response.text
@@ -309,7 +309,7 @@ def get_chart_api_response(endpoint, auth, method="POST", payload=None):
     client = get_httpx_client()
 
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
-    url = f"https://api.shoonya.com{endpoint}"
+    url = f"https://trade.shoonya.com{endpoint}"
 
     response = client.request(method, url, content=payload_str, headers=headers)
     data = response.text
@@ -447,7 +447,7 @@ class BrokerData:
                 "Content-Type": "text/plain",
                 "Authorization": f"Bearer {self.auth_token}",
             }
-            url = "https://api.shoonya.com/NorenWClientAPI/GetQuotes"
+            url = "https://trade.shoonya.com/NorenWClientAPI/GetQuotes"
 
             # This path does not go through get_quotes_response because it does
             # not go through get_api_response either, but the rule is the same:
@@ -522,7 +522,7 @@ class BrokerData:
                 "Content-Type": "text/plain",
                 "Authorization": f"Bearer {self.auth_token}",
             }
-            url = "https://api.shoonya.com/NorenWClientAPI/GetQuotes"
+            url = "https://trade.shoonya.com/NorenWClientAPI/GetQuotes"
 
             # Same rule as the sync path above - see _fetch_single_quote_sync.
             for attempt in range(1, QUOTE_ATTEMPTS + 1):

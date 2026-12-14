@@ -77,6 +77,18 @@ export const watchlistApi = {
   reorderItems: async (id: number, order: number[]): Promise<void> => {
     await webClient.put(`/watchlist/api/lists/${id}/items/order`, { order })
   },
+
+  addItemsBulk: async (
+    id: number,
+    items: Array<{ symbol: string; exchange: string }>
+  ): Promise<WatchlistItem[]> =>
+    (await webClient.post(`/watchlist/api/lists/${id}/items/bulk`, { items })).data.data ?? [],
+
+  removeItemsBulk: async (id: number, itemIds: number[]): Promise<void> => {
+    await webClient.post(`/watchlist/api/lists/${id}/items/bulk-delete`, {
+      item_ids: itemIds,
+    })
+  },
 }
 
 /**
@@ -91,3 +103,4 @@ export function watchlistError(error: unknown, fallback: string): string {
   const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message
   return message || fallback
 }
+

@@ -16,17 +16,35 @@ HTTP status codes, and nothing else.
 
 from flask import Blueprint, jsonify, request, session
 
+# Update imports at top of blueprints/watchlist.py:
+from database.auth_db import verify_api_key
 from database.watchlist_db import (
     MAX_ITEMS_PER_LIST,
     add_item,
+    add_items_bulk,
     clear_watchlist,
     create_watchlist,
     delete_watchlist,
+    get_all_unique_watchlist_instruments,
     get_watchlists,
     remove_item,
+    remove_items_bulk,
     rename_watchlist,
     reorder_items,
 )
+
+# from database.watchlist_db import (
+#     MAX_ITEMS_PER_LIST,
+#     add_item,
+#     clear_watchlist,
+#     create_watchlist,
+#     delete_watchlist,
+#     get_watchlists,
+#     remove_item,
+#     rename_watchlist,
+#     reorder_items,
+# )
+
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -173,3 +191,53 @@ def order_symbols(watchlist_id: int):
     if not reorder_items(_user(), watchlist_id, [i for i in order if isinstance(i, int)]):
         return jsonify({"status": "error", "message": "List not found"}), 404
     return jsonify({"status": "success"})
+
+@watchlist_bp.route("/watchlist/api/lists/<int:watchlist_id>/items/bulk", methods=["POST"])
+@check_session_validity
+def add_symbols_bulk(watchlist_id: int):
+    """Add multiple instruments to a list in one request."""
+    payload = request.get_json(silent=True) or {}
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return jsonify({"status": "error", "message": "items must be a non-empty list"}), 400
+
+    added = add_items_bulk(_user(), watchlist_id, items)
+    return jsonify({"status": "success", "data": added}), 201
+
+
+@watchlist_bp.route("/watchlist/api/lists/<int:watchlist_id>/items/bulk-delete", methods=["POST"])
+@check_session_validity
+def remove_symbols_bulk(watchlist_id: int):
+    """Remove multiple instruments from a list in one request."""
+    payload = request.get_json(silent=True) or {}
+    item_ids = payload.get("item_ids")
+    if not isinstance(item_ids, list) or not item_ids:
+        return jsonify({"status": "error", "message": "item_ids must be a non-empty list"}), 400
+
+    removed = remove_items_bulk(_user(), watchlist_id, item_ids)
+    return jsonify({"status": "success", "removed": removed})
+
+
+@watchlist_bp.route("/watchlist/api/v1/items", methods=["POST"])
+def external_watchlist_items():
+    """API-key authenticated endpoint for WaOpenalgoPlugin to read all watchlist instruments."""
+    payload = request.get_json(silent=True) or {}
+    api_key = (payload.get("apikey") or "").strip()
+    if not api_key or not verify_api_key(api_key):
+        return jsonify({"status": "error", "message": "Invalid API key"}), 403
+
+    return jsonify({"status": "success", "data": get_all_unique_watchlist_instruments()})
+
+
+@watchlist_bp.route("/watchlist/api/plugin-lists", methods=["GET"])
+def plugin_get_watchlists():
+    api_key = request.headers.get("X-API-KEY", "") or request.args.get("apikey", "")
+    user = verify_api_key(api_key) if api_key else None
+    if not user:
+        return jsonify({"status": "error", "message": "Invalid API key"}), 401
+    try:
+        lists = get_watchlists(user)
+        return jsonify({"status": "success", "data": lists})
+    except Exception as exc:
+        logger.exception("plugin_get_watchlists failed")
+        return jsonify({"status": "error", "message": str(exc)}), 500

@@ -63,7 +63,7 @@ def calculate_margin_api(positions, auth):
 
     try:
         response = client.post(
-            "https://api.shoonya.com/NorenWClientAPI/GetBasketMargin",
+            "https://trade.shoonya.com/NorenWClientAPI/GetBasketMargin",
             headers=headers,
             content=payload,
         )

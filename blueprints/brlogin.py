@@ -619,7 +619,9 @@ def broker_callback(broker, para=None):
                     forward_url="broker.html",
                 )
             client_id = parts[1]  # OAuth client_id
-            shoonya_login_url = f"https://api.shoonya.com/OAuthlogin/authorize/oauth?client_id={client_id}"
+            #shoonya_login_url = f"https://api.shoonya.com/OAuthlogin/authorize/oauth?client_id={client_id}"
+            route_to = client_id.removesuffix("_U")
+            shoonya_login_url = ("https://trade.shoonya.com/OAuthlogin/investor-entry-level/login" f"?api_key={client_id}&route_to={route_to}" )
             return redirect(shoonya_login_url)
 
     elif broker == "firstock":

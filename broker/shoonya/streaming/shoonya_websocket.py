@@ -141,7 +141,7 @@ class ShoonyaWebSocket:
     """Shoonya WebSocket client for real-time market data"""
 
     # Connection constants
-    WS_URL = "wss://api.shoonya.com/NorenWSAPI/"
+    WS_URL = "wss://trade.shoonya.com/NorenWSAPI/"
     CONNECTION_TIMEOUT = 15
     THREAD_JOIN_TIMEOUT = 5
 

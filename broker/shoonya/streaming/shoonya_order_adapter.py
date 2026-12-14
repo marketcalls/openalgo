@@ -4,7 +4,7 @@ NorenWSAPI connection.
 
 Docs: broker-api-docs/shoonya-api-docs/09-websocket-api.md ("Subscribe Order
 Update" / "Unsubscribe Order Update", plus the shared Connect handshake).
-Endpoint: wss://api.shoonya.com/NorenWSAPI/
+Endpoint: wss://trade.shoonya.com/NorenWSAPI/
 
 Handshake (Noren protocol, mirrors
 broker/shoonya/streaming/shoonya_websocket.py::_send_authentication):
@@ -21,7 +21,7 @@ Three places where the doc is wrong and the live market-data client
   - the order-feed section heads t="om" as "touchline feed" (a copy-paste from
     the touchline table); "om" is the order feed
 The doc also lists the order-update section under "/NorenWSTP" while its own
-Connect section gives wss://api.shoonya.com/NorenWSAPI/ — the market-data
+Connect section gives wss://trade.shoonya.com/NorenWSAPI/ — the market-data
 client uses NorenWSAPI, so this uses NorenWSAPI too.
 
 Like Definedge (the other Noren broker here), this opens its own connection
@@ -45,7 +45,7 @@ from websocket_proxy.order_adapter import BaseOrderUpdateAdapter, to_openalgo_sy
 
 logger = get_logger(__name__)
 
-SHOONYA_WS_URL = "wss://api.shoonya.com/NorenWSAPI/"
+SHOONYA_WS_URL = "wss://trade.shoonya.com/NorenWSAPI/"
 SHOONYA_HEARTBEAT_INTERVAL_SECONDS = 30
 
 # Noren order-status free text -> OpenAlgo's lowercase order_status vocabulary.

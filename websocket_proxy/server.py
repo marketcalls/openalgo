@@ -1268,6 +1268,7 @@ class WebSocketProxy:
             )
             return
 
+
         adapter = self.broker_adapters[user_id]
         broker_name = self.user_broker_mapping.get(user_id, "unknown")
 

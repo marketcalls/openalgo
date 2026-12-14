@@ -43,7 +43,7 @@ def get_api_response(endpoint, auth, method="GET", payload=""):
         "Content-Type": "text/plain",
         "Authorization": f"Bearer {AUTH_TOKEN}",
     }
-    url = f"https://api.shoonya.com{endpoint}"
+    url = f"https://trade.shoonya.com{endpoint}"
 
     response = client.request(method, url, content=payload_str, headers=headers)
     data = response.text
@@ -172,7 +172,7 @@ def place_order_api(data, auth):
 
     # Get the shared httpx client
     client = get_httpx_client()
-    url = "https://api.shoonya.com/NorenWClientAPI/PlaceOrder"
+    url = "https://trade.shoonya.com/NorenWClientAPI/PlaceOrder"
 
     response = client.post(url, content=payload_str, headers=headers)
     response_data = json.loads(response.text)
@@ -342,7 +342,7 @@ def cancel_order(orderid, auth):
 
     # Get the shared httpx client
     client = get_httpx_client()
-    url = "https://api.shoonya.com/NorenWClientAPI/CancelOrder"
+    url = "https://trade.shoonya.com/NorenWClientAPI/CancelOrder"
 
     response = client.post(url, content=payload_str, headers=headers)
     data = json.loads(response.text)
@@ -384,7 +384,7 @@ def modify_order(data, auth):
 
     # Get the shared httpx client
     client = get_httpx_client()
-    url = "https://api.shoonya.com/NorenWClientAPI/ModifyOrder"
+    url = "https://trade.shoonya.com/NorenWClientAPI/ModifyOrder"
 
     response = client.post(url, content=payload_str, headers=headers)
     response_data = json.loads(response.text)

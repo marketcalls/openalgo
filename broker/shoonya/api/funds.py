@@ -40,7 +40,7 @@ def get_margin_data(auth_token):
         "Authorization": f"Bearer {auth_token}",
     }
 
-    url = "https://api.shoonya.com/NorenWClientAPI/Limits"
+    url = "https://trade.shoonya.com/NorenWClientAPI/Limits"
 
     # Send the POST request to Shoonya's API
     response = client.post(url, content=payload_str, headers=headers)

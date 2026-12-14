@@ -333,6 +333,18 @@ class DhanWebSocket:
 
             try:
                 if self.ws and hasattr(self.ws, "send") and callable(self.ws.send):
+                    # Preserve original json.dumps(subscribe_msg) while capturing it for logging/file
+                    payload_json = json.dumps(subscribe_msg)
+                    
+                    print(f">>> [DHAN WS WIRE PAYLOAD] {payload_json}")
+                    self.logger.info(f">>> [DHAN WS WIRE PAYLOAD] {payload_json}")
+                    
+                    try:
+                        with open("subscription_requests.jsonl", "a", encoding="utf-8") as f:
+                            f.write(payload_json + "\n")
+                    except Exception as file_err:
+                        self.logger.error(f"Failed to write subscription to file: {file_err}")
+                        
                     self.ws.send(json.dumps(subscribe_msg))
 
                     # Track subscriptions

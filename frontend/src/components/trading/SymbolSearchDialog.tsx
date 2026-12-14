@@ -1,17 +1,13 @@
-import { Search } from 'lucide-react'
+import { Check, Search } from 'lucide-react'
 import { isPlainSymbol, parseExpression } from 'openalgo-charts/transform'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import type { SearchRow } from '@/lib/trading/terminal'
 import { SEARCH_INPUT_ATTR } from '@/lib/trading/quickEntry'
+import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 
-/**
- * The operator keypad, in the order it is drawn. `1/` wraps the whole box
- * rather than splicing at the caret, because a reciprocal of part of an
- * expression is almost never what was meant.
- */
 const OPERATORS = [
   { label: '÷', insert: '/', title: 'Divide' },
   { label: '−', insert: '-', title: 'Subtract' },
@@ -21,40 +17,13 @@ const OPERATORS = [
   { label: '1/', insert: '1/', title: 'Reciprocal' },
 ] as const
 
-/**
- * Is the box holding arithmetic over instruments rather than one symbol?
- *
- * A parse failure answers no. A half-typed `NIFTY/` arrives on every keystroke,
- * and the ordinary search below already says when a symbol is unknown.
- */
-/** Characters that end one leg and begin the next. */
 const OPERATOR = /[+\-*/^(),÷×−]/
 
-/**
- * How a symbol is written inside an expression.
- *
- * A hyphen is subtraction to the chart's grammar, so `NSE:BAJAJ-AUTO` in an
- * expression reads as `NSE:BAJAJ` minus `AUTO`: two instruments that do not
- * exist. The grammar's own escape for this is quoting, and a quoted name keeps
- * its exchange prefix, so `'NSE:BAJAJ-AUTO'/NIFTY` resolves exactly as written.
- *
- * Only hyphenated names are quoted. Quoting everything would work equally well
- * and leave a trader looking at `'NSE:RELIANCE'/'NSE:NIFTY'`, wondering what
- * the quotes mean and whether they have to type them.
- */
 function legText(row: { symbol: unknown; exchange: unknown }): string {
   const name = `${row.exchange}:${row.symbol}`
   return name.includes('-') ? `'${name}'` : name
 }
 
-/**
- * The leg the caret is in, and everything before it.
- *
- * The result list has to search THIS, not the whole box. Searching the whole
- * string meant that the moment an operator was typed the query stopped matching
- * any instrument, the list went empty, and there was no way to look up the
- * second leg: you had to know its exact name already.
- */
 function splitLeg(query: string): { prefix: string; leg: string } {
   for (let i = query.length - 1; i >= 0; i--) {
     if (OPERATOR.test(query[i])) {
@@ -75,21 +44,9 @@ function isExpression(text: string): boolean {
   }
 }
 
-/**
- * Symbol search modal for the /trading page.
- *
- * Searches broker-supported symbols (the master-contract cache is already
- * broker-scoped), groups them into segment chips derived from the broker's
- * supported exchanges, and returns the picked row to the caller. One instance
- * per chart pane, so it works unchanged in every grid layout.
- */
-
 type Category = 'Index' | 'Cash' | 'F&O' | 'Currency' | 'Commodity' | 'Crypto'
 type Chip = 'ALL' | Category
 
-/** Map an OpenAlgo exchange code to its trading segment (chip). Any exchange
- * ending in _INDEX (NSE_INDEX, BSE_INDEX, GLOBAL_INDEX, MCX_INDEX, CDS_INDEX)
- * is routed to 'Index' below, not listed here. */
 const EXCHANGE_CATEGORY: Record<string, Category> = {
   NSE: 'Cash',
   BSE: 'Cash',
@@ -110,11 +67,6 @@ function categoryOf(exchange: string): Category {
   return EXCHANGE_CATEGORY[exchange] ?? 'Cash'
 }
 
-/**
- * Segment display and ALL-view priority order. Index ranks first: a benchmark
- * index (NIFTY, BANKNIFTY, SENSEX, ...) is almost always what someone charting
- * "NIFTY" wants, not an ETF or scheme that happens to share the prefix.
- */
 const CATEGORY_RANK: Record<Category, number> = {
   Index: 0,
   Cash: 1,
@@ -124,14 +76,6 @@ const CATEGORY_RANK: Record<Category, number> = {
   Crypto: 5,
 }
 
-/**
- * Within-segment exchange order. Equity indices (NSE_INDEX, BSE_INDEX) rank
- * above global and sector indices, and each derivatives segment lists its
- * primary exchange first. The backend (BrokerSymbolCache.search_symbols)
- * already ranks matches by relevance before this component ever sees them —
- * this is a finer-grained tiebreaker on top of that for rows the backend
- * scored equally.
- */
 const EXCHANGE_RANK: Record<string, number> = {
   NSE_INDEX: 0,
   BSE_INDEX: 1,
@@ -150,7 +94,6 @@ const EXCHANGE_RANK: Record<string, number> = {
   CRYPTO: 0,
 }
 
-/** 0 = exact symbol match, 1 = prefix, 2 = substring, 3 = matched on name only. */
 function matchScore(symbol: string, q: string): number {
   if (!q) return 3
   const s = symbol.toUpperCase()
@@ -160,15 +103,7 @@ function matchScore(symbol: string, q: string): number {
   return 3
 }
 
-/** Rank rows so Index surfaces above Cash, which surfaces above F&O/Currency/Commodity. */
 function compareRows(a: SearchRow, b: SearchRow, q: string): number {
-  // A row whose name is exactly what was typed comes first, ahead of category.
-  //
-  // Category is the right tie-break between near matches, and the wrong one
-  // between a near match and the answer: typing `BAJAJ-AUTO` listed NIFTY EV,
-  // NIFTYAUTO and BSEAUTO above it, because indices outrank cash and all three
-  // contain AUTO. The instrument that was named sat fourth, so pressing Enter
-  // charted an index nobody asked for.
   const exact = (row: SearchRow) => (String(row.symbol).toUpperCase() === q ? 0 : 1)
   const exactDiff = exact(a) - exact(b)
   if (exactDiff) return exactDiff
@@ -186,10 +121,8 @@ function compareRows(a: SearchRow, b: SearchRow, q: string): number {
   return String(a.symbol).localeCompare(String(b.symbol))
 }
 
-/** Cap on rendered rows after ranking (the most relevant are already on top). */
 const MAX_ROWS = 150
 
-/** Short instrument-type badge (INDEX / FUT / CE / PE / EQ). */
 function typeBadge(row: SearchRow): string {
   const ex = String(row.exchange)
   if (ex.endsWith('_INDEX')) return 'INDEX'
@@ -201,7 +134,10 @@ function typeBadge(row: SearchRow): string {
   return it && it !== 'EQ' ? it : 'EQ'
 }
 
-/** Highlight the matched query substring inside a description. */
+function rowKey(row: SearchRow): string {
+  return `${String(row.exchange)}:${String(row.symbol)}`
+}
+
 function Highlight({ text, q }: { text: string; q: string }) {
   if (!q) return <>{text}</>
   const i = text.toLowerCase().indexOf(q.toLowerCase())
@@ -218,17 +154,11 @@ function Highlight({ text, q }: { text: string; q: string }) {
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Bound to the pane terminal's search; returns broker-supported symbols. */
   search: (query: string, exchange?: string, limit?: number) => Promise<SearchRow[]>
   onPick: (row: SearchRow) => void
-  /** Seeds the input (usually the pane's current symbol) and is text-selected on open. */
+  /** When provided, enables multi-select checkboxes and bulk add. */
+  onPickMany?: (rows: SearchRow[]) => void
   initialQuery?: string
-  /**
-   * False when the seed is the start of what the trader is typing (quick entry
-   * from the chart): the caret goes after it instead of selecting it, so the
-   * next key adds to it rather than replacing it, and the box takes focus at
-   * once rather than a moment later.
-   */
   selectInitial?: boolean
   mode?: 'symbol' | 'comparison'
   title?: string
@@ -240,12 +170,14 @@ export function SymbolSearchDialog({
   onOpenChange,
   search,
   onPick,
+  onPickMany,
   initialQuery,
   selectInitial = true,
   mode = 'symbol',
   title = 'Symbol Search',
   container,
 }: Props) {
+  const multiSelect = Boolean(onPickMany)
   const { allExchanges } = useSupportedExchanges()
   const [query, setQuery] = useState('')
   const [rows, setRows] = useState<SearchRow[]>([])
@@ -253,70 +185,40 @@ export function SymbolSearchDialog({
   const [sel, setSel] = useState(0)
   const [loading, setLoading] = useState(false)
 
+  // Multi-select map (key -> SearchRow) so selections survive query/chip changes
+  const [pickedMap, setPickedMap] = useState<Map<string, SearchRow>>(new Map())
+  const lastAnchorIdxRef = useRef<number | null>(null)
+
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const reqIdRef = useRef(0)
-  /**
-   * Where the caret belongs after the next render.
-   *
-   * Writing the box also changes the leg being searched, which re-renders, and
-   * a `requestAnimationFrame` restore raced that: typing could resume before
-   * the caret moved and lose its first character. A layout effect runs after
-   * every render and before paint, so there is no window to race.
-   */
   const caretRef = useRef<number | null>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Chips = ALL + only the segments the broker actually supports.
   const chips = useMemo<Chip[]>(() => {
     const present = new Set<Category>()
     for (const e of allExchanges) present.add(categoryOf(e.value))
     return ['ALL', ...CHIP_ORDER.filter((c) => present.has(c))]
   }, [allExchanges])
 
-  /**
-   * A row that is what the whole box says, rather than a match for part of it.
-   *
-   * Accepts the bare name and the exchange-qualified one, because both are
-   * things a trader types and `NSE:BAJAJ-AUTO` is what this dialog itself
-   * writes back into the box.
-   */
   const namesWholeBox = (row: SearchRow): boolean => {
     const typed = query.trim().toUpperCase()
     const symbol = String(row.symbol).toUpperCase()
     return typed === symbol || typed === `${String(row.exchange).toUpperCase()}:${symbol}`
   }
 
-  /**
-   * Whether the box is arithmetic or an instrument whose name contains a `-`.
-   *
-   * **Decided from the search results, not from the grammar.** `BAJAJ-AUTO` is
-   * a subtraction to any parser and an instrument to everybody else, and no
-   * amount of reading the string settles which: `NIFTY-BANKNIFTY` is a spread
-   * somebody means and is the same shape exactly. The one thing that does
-   * settle it is whether an instrument of that name exists, which the search
-   * has already answered by the time anybody can click.
-   *
-   * So a box that names a real instrument is not an expression, whatever the
-   * hyphen looks like. That is what stops a click splicing `NSE:BAJAJ-AUTO`
-   * onto the end of `BAJAJ-` and leaving a box that can never recover, which is
-   * the state this was reported in.
-   */
   const expression = useMemo(
-    () => mode === 'symbol' && isExpression(query) && !rows.some(namesWholeBox),
+    () => !multiSelect && mode === 'symbol' && isExpression(query) && !rows.some(namesWholeBox),
     // biome-ignore lint/correctness/useExhaustiveDependencies: namesWholeBox reads `query`
-    [query, mode, rows]
+    [query, mode, rows, multiSelect]
   )
   const { prefix, leg } = useMemo(
-    () => (mode === 'comparison' ? { prefix: '', leg: query } : splitLeg(query)),
-    [query, mode]
+    () =>
+      mode === 'comparison' || multiSelect ? { prefix: '', leg: query } : splitLeg(query),
+    [query, mode, multiSelect]
   )
 
   const filtered = useMemo(() => {
-    // Ranked against the whole box when the whole box names something, and
-    // against the leg otherwise. `BAJAJ-AUTO` splits into a leg of `AUTO`, and
-    // ranking on that buries the instrument actually typed under every other
-    // name containing AUTO.
     const whole = query.trim().toUpperCase()
     const named = whole !== '' && rows.some((r) => String(r.symbol).toUpperCase().startsWith(whole))
     const q = named ? whole : leg.trim().toUpperCase()
@@ -324,11 +226,12 @@ export function SymbolSearchDialog({
     return [...base].sort((a, b) => compareRows(a, b, q)).slice(0, MAX_ROWS)
   }, [rows, chip, leg, query])
 
-  // On open: seed query with the current symbol, select it, focus, reset chip.
   useEffect(() => {
     if (!open) return
     setChip('ALL')
     setSel(0)
+    setPickedMap(new Map())
+    lastAnchorIdxRef.current = null
     setQuery(initialQuery ?? '')
     const t = setTimeout(() => {
       const node = inputRef.current
@@ -340,22 +243,8 @@ export function SymbolSearchDialog({
     return () => clearTimeout(t)
   }, [open, initialQuery, selectInitial])
 
-  // Debounced search; a request id guards against out-of-order responses.
   useEffect(() => {
     if (!open) return
-    // Two searches, merged, because a hyphen is both an operator and a
-    // character real instruments are named with.
-    //
-    // The leg is what a half-typed expression needs: mid-expression the whole
-    // box is not a symbol and matches nothing, so `NIFTY/` has to search on the
-    // empty second leg rather than on `NIFTY/`. But splitting on `-` is what
-    // made `BAJAJ-AUTO` unsearchable: the box split into `BAJAJ` and `AUTO`,
-    // the caret sat in the second, and typing the hyphen emptied the list.
-    //
-    // So the whole box is searched too, and the results are merged. Neither
-    // query can be dropped: the leg is the only one that works mid-expression,
-    // and the whole box is the only one that finds a name with an operator
-    // character inside it.
     const whole = query.trim()
     const queries = [...new Set([leg.trim(), whole].filter((one) => one.length > 0))]
     if (debounceRef.current) clearTimeout(debounceRef.current)
@@ -367,13 +256,8 @@ export function SymbolSearchDialog({
     setLoading(true)
     const id = ++reqIdRef.current
     debounceRef.current = setTimeout(async () => {
-      // Fetch the full match set (the backend caps at 500) so Cash/index rows are
-      // present before client-side ranking floats them to the top.
       const answers = await Promise.all(queries.map((one) => search(one, undefined, 500)))
-      if (id !== reqIdRef.current) return // a newer keystroke won
-      // Whole-box matches first, because a trader who typed a name containing a
-      // hyphen meant the name. Deduped on symbol and exchange together: one
-      // symbol legitimately exists on several.
+      if (id !== reqIdRef.current) return
       const seen = new Set<string>()
       const merged: SearchRow[] = []
       for (const row of [...(answers[queries.indexOf(whole)] ?? []), ...answers.flat()]) {
@@ -384,6 +268,7 @@ export function SymbolSearchDialog({
       }
       setRows(merged)
       setSel(0)
+      lastAnchorIdxRef.current = null
       setLoading(false)
     }, 180)
     return () => {
@@ -401,7 +286,6 @@ export function SymbolSearchDialog({
     caretRef.current = null
   })
 
-  // Keep the keyboard selection within bounds and scrolled into view.
   useEffect(() => {
     if (sel >= filtered.length) setSel(filtered.length ? filtered.length - 1 : 0)
   }, [filtered, sel])
@@ -409,23 +293,53 @@ export function SymbolSearchDialog({
     listRef.current?.querySelector(`[data-idx="${sel}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [sel])
 
-  /** Load this and close. The only path that leaves the dialog. */
+  const toggleRowSelection = (row: SearchRow, index: number, shiftKey: boolean) => {
+    setPickedMap((prev) => {
+      const next = new Map(prev)
+      if (shiftKey && lastAnchorIdxRef.current !== null && lastAnchorIdxRef.current < filtered.length) {
+        const start = Math.min(lastAnchorIdxRef.current, index)
+        const end = Math.max(lastAnchorIdxRef.current, index)
+        for (let i = start; i <= end; i++) {
+          const item = filtered[i]
+          if (item) next.set(rowKey(item), item)
+        }
+      } else {
+        const k = rowKey(row)
+        if (next.has(k)) next.delete(k)
+        else next.set(k, row)
+      }
+      return next
+    })
+    lastAnchorIdxRef.current = index
+  }
+
+  const commitMultiPick = () => {
+    if (!onPickMany) return
+    const chosen = Array.from(pickedMap.values())
+    if (chosen.length === 0) {
+      const fallback = filtered[sel]
+      if (fallback) {
+        onPickMany([fallback])
+        onOpenChange(false)
+      }
+      return
+    }
+    onPickMany(chosen)
+    setPickedMap(new Map())
+    onOpenChange(false)
+  }
+
   const pick = (row: SearchRow) => {
     if (mode === 'comparison' && row.expression) return
     onPick(row)
     onOpenChange(false)
   }
 
-  /**
-   * What clicking a result row does.
-   *
-   * Mid-expression it completes the leg and stays open, because the user is
-   * still building; otherwise it loads that instrument. The exchange is written
-   * in so a leg is never ambiguous: `NFO:NIFTY...CE` and `NSE:RELIANCE` resolve
-   * without inheriting whatever the pane happens to be showing.
-   */
-  const chooseRow = (row: SearchRow) => {
-    // Not an expression, so there is no leg to complete: load what was clicked.
+  const chooseRow = (row: SearchRow, index: number, shiftKey = false) => {
+    if (multiSelect) {
+      toggleRowSelection(row, index, shiftKey)
+      return
+    }
     if (prefix === '' || !expression) {
       pick(row)
       return
@@ -442,23 +356,22 @@ export function SymbolSearchDialog({
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setSel((s) => Math.max(s - 1, 0))
+    } else if (e.key === ' ' && multiSelect && document.activeElement !== inputRef.current) {
+      e.preventDefault()
+      const row = filtered[sel]
+      if (row) toggleRowSelection(row, sel, e.shiftKey)
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      // Arithmetic wins over the result list: the rows below are matches for
-      // the last leg the user typed, and loading one of those would silently
-      // discard the expression they built. `expression` is already false when
-      // the box names a real instrument, so a hyphenated name lands below and
-      // is charted as itself.
+      if (multiSelect) {
+        commitMultiPick()
+        return
+      }
       if (expression) {
         pick({ symbol: query.trim(), exchange: '', name: 'Computed chart', expression: true })
         return
       }
-      // The selected row, which the ranking has already put the whole-box match
-      // at the top of. Deliberately not "find the row the box names": a trader
-      // who typed BAJAJ-AUTO and then arrowed down to something else meant the
-      // something else.
       const row = filtered[sel]
-      if (row) chooseRow(row)
+      if (row) chooseRow(row, sel, false)
     }
   }
 
@@ -472,7 +385,9 @@ export function SymbolSearchDialog({
           if (!selectInitial) inputRef.current?.focus()
         }}
       >
-        <DialogTitle className="px-5 pt-5 pb-3 text-xl">{title}</DialogTitle>
+        <DialogTitle className="px-5 pt-5 pb-3 text-xl">
+          {multiSelect ? 'Add Symbols to Watchlist' : title}
+        </DialogTitle>
 
         {/* Search input */}
         <div className="flex items-center gap-2 border-y px-5 py-3">
@@ -484,16 +399,16 @@ export function SymbolSearchDialog({
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder={
-              mode === 'comparison'
-                ? 'Search comparison symbol'
-                : 'Search symbol, or build an expression…'
+              multiSelect
+                ? 'Search symbols (Click or Shift+Click to select multiple)…'
+                : mode === 'comparison'
+                  ? 'Search comparison symbol'
+                  : 'Search symbol, or build an expression…'
             }
             className="w-full bg-transparent text-base outline-none placeholder:text-muted-foreground"
             aria-label={mode === 'comparison' ? 'Search comparison symbol' : 'Search symbol'}
           />
-          {/* Each key carries its own label, so the row needs no group role of its
-              own: a wrapper role here would only add a landmark with nothing to say. */}
-          {mode === 'symbol' && (
+          {mode === 'symbol' && !multiSelect && (
             <div className="flex shrink-0 items-center gap-0.5">
               {OPERATORS.map((op) => (
                 <button
@@ -501,8 +416,6 @@ export function SymbolSearchDialog({
                   key={op.insert}
                   title={op.title}
                   aria-label={op.title}
-                  // `mousedown`, not `click`: the field must not lose focus first,
-                  // or the caret position being written to is already gone.
                   onMouseDown={(e) => {
                     e.preventDefault()
                     const node = inputRef.current
@@ -525,27 +438,51 @@ export function SymbolSearchDialog({
           )}
         </div>
 
-        {/* Segment chips (broker-supported only) */}
-        <div className="flex flex-wrap gap-2 px-5 py-3">
-          {chips.map((c) => (
+        {/* Segment chips */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
+          <div className="flex flex-wrap gap-2">
+            {chips.map((c) => (
+              <button
+                type="button"
+                key={c}
+                onClick={() => setChip(c)}
+                className={cn(
+                  'rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                  c === chip
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-muted text-muted-foreground hover:bg-muted/70'
+                )}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+
+          {multiSelect && filtered.length > 0 && (
             <button
               type="button"
-              key={c}
-              onClick={() => setChip(c)}
-              className={cn(
-                'rounded-full px-3 py-1 text-xs font-medium transition-colors',
-                c === chip
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:bg-muted/70'
-              )}
+              onClick={() => {
+                setPickedMap((prev) => {
+                  const next = new Map(prev)
+                  for (const r of filtered) next.set(rowKey(r), r)
+                  return next
+                })
+              }}
+              className="text-xs font-medium text-primary hover:underline"
             >
-              {c}
+              Select all ({filtered.length})
             </button>
-          ))}
+          )}
         </div>
 
         {/* Column headers */}
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-3 border-b px-5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+        <div
+          className={cn(
+            'grid gap-3 border-b px-5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground',
+            multiSelect ? 'grid-cols-[20px_1fr_1fr_auto]' : 'grid-cols-[1fr_1fr_auto]'
+          )}
+        >
+          {multiSelect && <span />}
           <span>Symbol</span>
           <span>Description</span>
           <span className="text-right">Exchange</span>
@@ -562,46 +499,97 @@ export function SymbolSearchDialog({
                   : 'No matching symbols'}
             </div>
           ) : (
-            filtered.map((r, i) => (
-              <button
-                type="button"
-                key={`${r.symbol}:${r.exchange}`}
-                data-idx={i}
-                onClick={() => chooseRow(r)}
-                onMouseEnter={() => setSel(i)}
-                className={cn(
-                  'grid w-full grid-cols-[1fr_1fr_auto] items-center gap-3 px-5 py-2.5 text-left',
-                  i === sel ? 'bg-accent' : 'hover:bg-accent/50'
-                )}
-              >
-                <span className="truncate text-sm font-medium">{r.symbol}</span>
-                <span className="truncate text-sm text-muted-foreground">
-                  <Highlight text={r.name || ''} q={leg.trim()} />
-                </span>
-                <span className="flex items-center justify-end gap-2 text-xs">
-                  <span className="text-[10px] font-medium uppercase text-muted-foreground">
-                    {typeBadge(r)}
+            filtered.map((r, i) => {
+              const isChecked = multiSelect && pickedMap.has(rowKey(r))
+              return (
+                <button
+                  type="button"
+                  key={`${r.symbol}:${r.exchange}`}
+                  data-idx={i}
+                  onClick={(e) => chooseRow(r, i, e.shiftKey)}
+                  onMouseEnter={() => setSel(i)}
+                  className={cn(
+                    'grid w-full items-center gap-3 px-5 py-2.5 text-left',
+                    multiSelect ? 'grid-cols-[20px_1fr_1fr_auto]' : 'grid-cols-[1fr_1fr_auto]',
+                    isChecked
+                      ? 'bg-primary/10'
+                      : i === sel
+                        ? 'bg-accent'
+                        : 'hover:bg-accent/50'
+                  )}
+                >
+                  {multiSelect && (
+                    <span
+                      className={cn(
+                        'flex h-4 w-4 items-center justify-center rounded border transition-colors',
+                        isChecked
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-muted-foreground/40'
+                      )}
+                    >
+                      {isChecked && <Check className="h-3 w-3 stroke-[3]" />}
+                    </span>
+                  )}
+                  <span className="truncate text-sm font-medium">{r.symbol}</span>
+                  <span className="truncate text-sm text-muted-foreground">
+                    <Highlight text={r.name || ''} q={leg.trim()} />
                   </span>
-                  <span className="font-medium text-foreground">{String(r.exchange)}</span>
-                </span>
-              </button>
-            ))
+                  <span className="flex items-center justify-end gap-2 text-xs">
+                    <span className="text-[10px] font-medium uppercase text-muted-foreground">
+                      {typeBadge(r)}
+                    </span>
+                    <span className="font-medium text-foreground">{String(r.exchange)}</span>
+                  </span>
+                </button>
+              )
+            })
           )}
         </div>
 
-        <div className="border-t px-5 py-2.5 text-center text-xs text-muted-foreground">
-          {expression ? (
-            <>
-              Press Enter to chart{' '}
-              <span className="font-medium text-foreground">{query.trim()}</span>. A computed chart
-              cannot be traded.
-            </>
-          ) : mode === 'comparison' ? (
-            'Search and select a symbol to compare with the current chart.'
-          ) : (
-            'Start typing to search, then press Enter to load the highlighted symbol. Operators build an expression.'
-          )}
-        </div>
+        {/* Footer */}
+        {multiSelect ? (
+          <div className="flex items-center justify-between border-t bg-muted/30 px-5 py-3">
+            <span className="text-xs text-muted-foreground">
+              {pickedMap.size > 0
+                ? `${pickedMap.size} symbol(s) selected (Shift+Click for range)`
+                : 'Click rows to select multiple symbols'}
+            </span>
+            <div className="flex items-center gap-2">
+              {pickedMap.size > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setPickedMap(new Map())}
+                >
+                  Clear
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={pickedMap.size === 0 && filtered.length === 0}
+                onClick={commitMultiPick}
+              >
+                {pickedMap.size > 0 ? `Add Selected (${pickedMap.size})` : 'Add Highlighted'}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="border-t px-5 py-2.5 text-center text-xs text-muted-foreground">
+            {expression ? (
+              <>
+                Press Enter to chart{' '}
+                <span className="font-medium text-foreground">{query.trim()}</span>. A computed
+                chart cannot be traded.
+              </>
+            ) : mode === 'comparison' ? (
+              'Search and select a symbol to compare with the current chart.'
+            ) : (
+              'Start typing to search, then press Enter to load the highlighted symbol. Operators build an expression.'
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )

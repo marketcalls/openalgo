@@ -27,8 +27,8 @@ def authenticate_broker(code):
         client = get_httpx_client()
 
         # Shoonya GenAcsTok endpoint
-        url = "https://api.shoonya.com/NorenWClientAPI/GenAcsTok"
-
+        #url = "https://api.shoonya.com/NorenWClientAPI/GenAcsTok"
+        url = "https://trade.shoonya.com/NorenWClientAPI/GenAcsTok"
         # Compute checksum: SHA-256(appKey + secretKey + code)
         checksum_input = f"{client_id}{secret_key}{code}"
         checksum = hashlib.sha256(checksum_input.encode()).hexdigest()

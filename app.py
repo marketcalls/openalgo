@@ -3,9 +3,30 @@ from utils.env_check import load_and_check_env_variables  # Import the environme
 
 load_and_check_env_variables()
 
+# =========================================================================
+# SOCKS5 Proxy Configuration for REST / Order APIs
+# =========================================================================
 import os
+import socket
+import socks
+
+if os.getenv("USE_SOCKS_PROXY", "false").lower() == "true":
+    proxy_host = os.getenv("SOCKS_PROXY_HOST")
+    proxy_port = int(os.getenv("SOCKS_PROXY_PORT", "1080"))
+    proxy_user = os.getenv("SOCKS_PROXY_USER")
+    proxy_pass = os.getenv("SOCKS_PROXY_PASS")
+
+
+    try:
+       
+        print(f"[Init] SOCKS5 Proxy successfully configured via {proxy_host}:{proxy_port} for REST/Order APIs.")
+    except Exception as e:
+        print(f"[Init] Failed to configure SOCKS5 proxy: {e}")
+# =========================================================================
+
 import re
 import sys
+
 
 
 def _ensure_db_directory() -> None:

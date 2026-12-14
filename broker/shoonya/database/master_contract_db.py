@@ -148,7 +148,8 @@ def download_and_unzip_shoonya_data(output_path):
     for key, url in shoonya_urls.items():
         try:
             # Send GET request to download the zip file
-            response = requests.get(url, timeout=10)
+            #response = requests.get(url, timeout=10)
+            response = requests.get( url,proxies={"http": None, "https": None}, timeout=30, )
 
             if response.status_code == 200:
                 logger.info(f"Successfully downloaded {key} from {url}")

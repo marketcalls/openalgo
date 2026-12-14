@@ -59,9 +59,9 @@
     "lightweight-charts": "^5.1.0",
     "lucide-react": "^0.563.0",
     "next-themes": "^0.4.6",
-    "openalgo": "file:..",
     "openalgo-charts": "2.6.0",
     "openalgo-script": "0.8.1",
+    "plotly.js": "^4.3.1",
     "plotly.js-dist-min": "^3.3.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
@@ -76,27 +76,6 @@
     "tailwind-merge": "^3.4.0",
     "tailwindcss": "^4.3.0",
     "zustand": "^5.0.10"
-  },
-  "overrides": {
-    "lodash-es": "4.18.1",
-    "maplibre-gl": ">=6.4.1",
-    "colord": ">=2.9.4",
-    "rollup": ">=4.59.0",
-    "protocol-buffers-schema": ">=3.6.1",
-    "postcss": ">=8.5.18",
-    "ws": ">=8.20.1",
-    "browserslist": "^4.28.7",
-    "nanoid": "^3.3.18",
-    "postcss-selector-parser": "^7.1.6",
-    "source-map-js": "^1.2.2",
-    "probe-image-size": "^7.4.0",
-    "katex": "^0.18.2",
-    "@openuidev/react-headless": {
-      "zustand": "$zustand"
-    },
-    "@openuidev/react-ui": {
-      "zustand": "$zustand"
-    }
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.11.0",
