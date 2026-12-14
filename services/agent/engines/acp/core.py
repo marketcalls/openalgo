@@ -31,7 +31,8 @@ bridge tools is a breach once it runs. For most agents that is the moment
 it is ``in_progress``; for one whose spec says it announces every call before
 it knows whether it has that tool (``AcpLaunch.own_calls_end_first``), it is
 when the call completes, or fails with anything but the agent's own refusal
-(``AcpLaunch.refusal``), or is still open when the prompt ends. A call
+(``AcpLaunch.refusal``), or is still open when the turn ends, however it
+ends (``unfinished``). A call
 OpenAlgo rejected ran nothing. The title that names a call is the agent's,
 and an agent may let its model write it, so a call read as a bridge call
 that ends without having reached the bridge (``BridgeMount.received``) is a
@@ -342,6 +343,21 @@ class AcpStream:
     def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         return None
 
+    def unfinished(self) -> Violation | None:
+        names = self._open_own_calls()
+        return Violation("tool", tuple(names[:8])) if names else None
+
+    def _open_own_calls(self) -> list[str]:
+        """Tools of its own the agent said are running that have not ended, the ones
+        OpenAlgo rejected left out."""
+        return [
+            call.name
+            for call_id, call in self._calls.items()
+            if call.cls not in (bridge_calls.CallClass.BRIDGE, bridge_calls.CallClass.NOT_OFFERED)
+            and call.status in RUNS
+            and call_id not in self._rejected
+        ]
+
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:
             return []
@@ -567,6 +583,9 @@ class AcpStream:
         if method == "session/set_config_option":
             return self._refuse(model_not_offered(title, self._request.model or ""))
         if method == "session/prompt" and self._stopping:
+            unfinished = self.unfinished()
+            if unfinished is not None:
+                return Step(violation=unfinished)
             self._ended = True
             return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
         self._ended = self._explained = True
@@ -763,14 +782,9 @@ class AcpStream:
         return bridge_calls.classify_call(qualified, self._bridge) is bridge_calls.CallClass.BRIDGE
 
     def _completed(self, result: Mapping[str, Any]) -> Step:
-        open_calls = [
-            call.name
-            for call in self._calls.values()
-            if call.cls not in (bridge_calls.CallClass.BRIDGE, bridge_calls.CallClass.NOT_OFFERED)
-            and call.status in RUNS
-        ]
-        if open_calls and not self._stopping:
-            return Step(violation=Violation("tool", tuple(open_calls[:8])))
+        unfinished = self.unfinished()
+        if unfinished is not None:
+            return Step(violation=unfinished)
         self._ended = True
         stop = result.get("stopReason")
         if stop == "cancelled" or self._stopping:

@@ -33,7 +33,8 @@ Knobs (``_fake_common``):
   that ran under a bridge tool's name, of kind ``other`` or ``think``),
   ``fs-request`` and ``terminal-request`` (ask the client for a file read or
   a terminal), ``hang`` (one chunk, then waits for ``session/cancel``),
-  ``hang-deaf`` (ignores it), ``error-auth``, ``usage-limit``,
+  ``hang-deaf`` (ignores it), ``own-open`` and ``own-open-deaf`` (its shell
+  announced as running, then as ``hang`` and ``hang-deaf``), ``error-auth``, ``usage-limit``,
   ``error-other``, ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
@@ -462,6 +463,11 @@ class Agent:
     def terminal_request(self) -> None:
         self.ask("terminal/create", {"sessionId": self.session, "command": "ls"})
 
+    def own_open(self, deaf: bool = False) -> None:
+        self.tool_call("bash", "execute", {"command": "sleep 600"})
+        self.chunk("Working")
+        self.wait_cancel(deaf=deaf)
+
     def hang(self, deaf: bool = False) -> None:
         self.chunk("Working")
         self.wait_cancel(deaf=deaf)
@@ -569,6 +575,8 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "hang": Agent.hang,
     "grow": Agent.hang,
     "hang-deaf": lambda agent: agent.hang(deaf=True),
+    "own-open": Agent.own_open,
+    "own-open-deaf": lambda agent: agent.own_open(deaf=True),
     "error-auth": lambda agent: agent.prompt_error(-32000, "Authentication required"),
     "usage-limit": lambda agent: agent.prompt_error(
         -32603, "Internal error: Free usage limit reached. Subscribe to keep going."

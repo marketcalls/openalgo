@@ -273,6 +273,12 @@ class TurnProtocol(Protocol):
         """The terminal frames for a child that exited before its turn finished."""
         ...
 
+    def unfinished(self) -> Violation | None:
+        """The breach of a tool of the CLI's own still running when the turn ended
+        (Stop, a limit, an exit), or None. A protocol that judges each such call when
+        it starts has none."""
+        ...
+
 
 class PumpHandle(Protocol):
     """The facts ``stream._pump`` reads about a running turn."""

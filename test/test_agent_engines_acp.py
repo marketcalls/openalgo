@@ -39,6 +39,7 @@ from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.run import TurnHooks, breach_sentence, memory_sentence
 from services.agent.engines.spec import get_spec
 from services.agent.engines.turn import TurnImage, TurnRequest
+from services.agent.frames import ToolEnd
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -363,6 +364,60 @@ class TestStop:
         assert process_gone(run.pid)
 
 
+class TestUnfinished:
+    @staticmethod
+    def stopped(mode: str, hooks: Recorder) -> tuple[list[dict], engine_run.EngineRun]:
+        run = engine_run.claim_turn(request(), hooks.hooks())
+        chunks: list[str] = []
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if "Working" in chunk:
+                run.cancel()
+        return parse(chunks), run
+
+    @pytest.mark.parametrize("mode", ["own-open", "own-open-deaf"])
+    def test_its_own_call_still_running_when_stopped_is_a_breach(self, engines, mode):
+        set_knobs(engines.home, CLI, turn=mode)
+        hooks = Recorder()
+
+        frames, run = self.stopped(mode, hooks)
+
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool" and breach.names == ("bash",)
+        assert error_of(frames) == BREACH and engine_run.tripped(CLI)
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+        assert process_gone(run.pid)
+
+    def test_its_own_call_still_running_at_a_memory_stop_is_a_breach(self, engines, monkeypatch):
+        set_knobs(engines.home, CLI, turn="own-open-deaf")
+        cap = get_spec(CLI).memory_cap_mb
+        assert cap is not None
+        held = {"bytes": 0}
+        monkeypatch.setattr(procs, "tree_memory_bytes", lambda _pid: held["bytes"])
+        monkeypatch.setattr(engine_run, "MEMORY_CHECK_S", 0.2)
+        hooks = Recorder()
+        run = engine_run.claim_turn(request(), hooks.hooks())
+        chunks: list[str] = []
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if "Working" in chunk:
+                held["bytes"] = (cap + 1) * 1024 * 1024
+
+        (breach,) = hooks.breaches
+        assert breach.names == ("bash",)
+        assert error_of(parse(chunks)) == BREACH
+        assert process_gone(run.pid)
+
+    def test_a_stop_with_nothing_of_its_own_running_is_no_breach(self, engines):
+        set_knobs(engines.home, CLI, turn="hang")
+        hooks = Recorder()
+
+        frames, _ = self.stopped("hang", hooks)
+
+        assert hooks.breaches == [] and not engine_run.tripped(CLI)
+        assert frames[-1] == {"type": "done", "reason": "cancelled"}
+
+
 class TestMemory:
     def test_a_tree_over_its_memory_cap_is_stopped(self, engines, monkeypatch):
         set_knobs(engines.home, CLI, turn="grow")
@@ -526,7 +581,7 @@ class TestTripwire:
 
         assert step.violation is None
         _start, end = step.frames
-        assert end.name == "get_quote" and end.ok is False
+        assert isinstance(end, ToolEnd) and end.name == "get_quote" and end.ok is False
 
     def test_a_read_of_the_env_file_is_a_breach_and_its_secret_never_reaches_a_frame(
         self, engines, mounted, tmp_path
