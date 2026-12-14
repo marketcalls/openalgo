@@ -24,6 +24,8 @@ import type {
 } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import type { FollowUpPayload } from '@/api/agentFollowUps'
+import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
+import { COMPACT_CONTEXT, NO_READING } from '@/components/agent/ContextRing'
 import { mascotFill } from '@/lib/agent/mascot/palette'
 import { chartMarkersFrom } from '@/lib/trading/backtestMarkers'
 import type { ChartContext } from '@/lib/trading/chartContract'
@@ -137,7 +139,33 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   listReportChannels: async () => ['telegram'],
   listWatches: async () => [],
   listQueued: async () => [],
+  compactConversation: async (conversationId: number, modelId: unknown) => {
+    contextCalls.push(['compact', conversationId, modelId])
+    return divider(conversationId, 'manual')
+  },
+  startFresh: async (conversationId: number) => {
+    contextCalls.push(['fresh', conversationId, null])
+    return divider(conversationId, 'fresh')
+  },
+  undoFreshStart: async (conversationId: number, messageId: number) => {
+    contextCalls.push(['undo', conversationId, messageId])
+  },
 }))
+
+/** Every compact and fresh start the panel asked for. */
+const contextCalls: Array<[string, number, unknown]> = []
+
+function divider(conversationId: number, by: string) {
+  return {
+    id: 90,
+    conversation_id: conversationId,
+    role: 'compaction',
+    content: by === 'fresh' ? '' : 'Levels drawn on RELIANCE.',
+    tools: [],
+    notices: [{ type: 'compaction', by }],
+    created_at: '2026-12-11T09:01:00Z',
+  }
+}
 
 /** Every message sent while a turn ran, as the composer posted it. */
 const followUps: { conversationId: number; payload: FollowUpPayload }[] = []
@@ -259,6 +287,7 @@ beforeEach(() => {
   builtin = builtinBot({ name: 'Ava' })
   saved.length = 0
   followUps.length = 0
+  contextCalls.length = 0
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -708,6 +737,55 @@ describe('AgentPanel recent chats', () => {
     expect(
       await screen.findByText('Drawn four levels from the last year of candles.')
     ).toBeVisible()
+  })
+})
+
+describe('AgentPanel context ring', () => {
+  async function opened() {
+    sessionStorage.setItem('oa-trading-agent-chat', '7')
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    expect(
+      await screen.findByText('Drawn four levels from the last year of candles.')
+    ).toBeVisible()
+  }
+
+  it('rings the context in the composer and opens on /context', async () => {
+    await opened()
+
+    expect(screen.getByTestId('context-ring')).toHaveAccessibleName('Context')
+    await userEvent.type(box(), '/context{Enter}')
+
+    expect(await screen.findByText(NO_READING)).toBeInTheDocument()
+    expect(box()).toHaveValue('')
+  })
+
+  it("starts the panel's chat fresh on Ctrl+Shift+K in its box, and undoes it from the divider", async () => {
+    await opened()
+
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    await userEvent.keyboard('{Control>}{Shift>}K{/Shift}{/Control}')
+    expect(contextCalls).toEqual([])
+    await userEvent.click(screen.getByLabelText('Message the agent'))
+    await userEvent.keyboard('{Control>}{Shift>}K{/Shift}{/Control}')
+
+    const divider = await screen.findByTestId('fresh-start-divider')
+    expect(contextCalls).toEqual([['fresh', 7, null]])
+    await userEvent.click(within(divider).getByRole('button', { name: UNDO_FRESH_START }))
+    await waitFor(() => expect(screen.queryByTestId('fresh-start-divider')).toBeNull())
+    expect(contextCalls).toEqual([
+      ['fresh', 7, null],
+      ['undo', 7, expect.any(Number)],
+    ])
+  })
+
+  it("compacts the panel's chat on the model it runs on", async () => {
+    await opened()
+
+    await userEvent.click(screen.getByTestId('context-ring'))
+    await userEvent.click(await screen.findByRole('button', { name: COMPACT_CONTEXT }))
+
+    expect(await screen.findByTestId('compaction-divider')).toBeInTheDocument()
+    expect(contextCalls).toEqual([['compact', 7, 2]])
   })
 })
 

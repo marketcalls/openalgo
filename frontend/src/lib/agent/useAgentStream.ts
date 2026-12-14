@@ -446,6 +446,8 @@ export interface UseAgentStreamResult {
   setConversation: (id: number | null, messages?: AgentMessage[]) => void
   /** Add a summary's divider at the end of the thread, once. */
   appendCompaction: (divider: AgentMessage) => void
+  /** Takes a divider out of the thread, as an undone fresh start. */
+  removeCompaction: (id: string) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -966,6 +968,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     setMessages((prev) => (prev.some((item) => item.id === divider.id) ? prev : [...prev, divider]))
   }, [])
 
+  const removeCompaction = useCallback((id: string) => {
+    setMessages((prev) => prev.filter((item) => item.id !== id || item.role !== 'compaction'))
+  }, [])
+
   // Stop following on unmount. No cancel is posted: a chat answer goes on and
   // is stored for the next visit, and the server stops any other surface's
   // run once nobody follows it.
@@ -989,5 +995,6 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     reset,
     setConversation,
     appendCompaction,
+    removeCompaction,
   }
 }

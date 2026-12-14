@@ -192,6 +192,8 @@ export interface AgentModel {
   supports_vision: boolean
   /** Whether the model reads a PDF, as LiteLLM says; absent on an engine row. */
   supports_pdf?: boolean
+  /** The model's input window from the catalogue; absent on an engine row, null when unknown. */
+  context_window?: number | null
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -993,9 +995,10 @@ export interface Usage {
 
 /**
  * Who condensed earlier turns: OpenAlgo's own summary after a turn (`auto`) or
- * on Compact now (`manual`), or an engine condensing its own session.
+ * on Compact now (`manual`), or an engine condensing its own session. `fresh`
+ * is a fresh start: no summary, and the model reads nothing above it.
  */
-export type CompactionBy = 'auto' | 'manual' | 'engine'
+export type CompactionBy = 'auto' | 'manual' | 'engine' | 'fresh'
 
 /** One pending decision on a paused run. */
 export interface ConfirmRequirement {
@@ -1816,6 +1819,25 @@ export async function compactConversation(
     modelId == null ? {} : { model_id: modelId }
   )
   return response.data.data
+}
+
+/**
+ * Start the chat on a new session for its model, in the same chat, and answer
+ * the divider. Nothing is deleted; memory and learned skills stay.
+ */
+export async function startFresh(conversationId: number): Promise<ChatMessage> {
+  const response = await webClient.post<{ data: ChatMessage }>(
+    `${AGENT_API_BASE}/conversations/${conversationId}/fresh-start`,
+    {}
+  )
+  return response.data.data
+}
+
+/** Remove the chat's fresh start `messageId` and give back what it replaced, while no message follows it. */
+export async function undoFreshStart(conversationId: number, messageId: number): Promise<void> {
+  await webClient.post(`${AGENT_API_BASE}/conversations/${conversationId}/fresh-start/undo`, {
+    message_id: messageId,
+  })
 }
 
 /**
