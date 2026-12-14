@@ -4,13 +4,17 @@ A native install on a cloud server often runs in UTC, where a naive midnight is
 5 hours 30 minutes after India's.
 """
 
+import inspect
 from datetime import UTC, date, datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
+from flask import Flask
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 import database.market_calendar_db as mc
+from blueprints import admin
 from database.engine_factory import create_db_engine
 from services import market_calendar_service
 
@@ -26,6 +30,13 @@ class UtcServerTime(datetime):
         if self.tzinfo is None:
             return self.replace(tzinfo=UTC).timestamp()
         return super().timestamp()
+
+    @classmethod
+    def fromtimestamp(cls, t, tz=None):
+        if tz is None:
+            moved = datetime.fromtimestamp(t, UTC)
+            return cls.combine(moved.date(), moved.time())
+        return super().fromtimestamp(t, tz)
 
     @classmethod
     def now(cls, tz=None):
@@ -104,3 +115,43 @@ def test_the_holidays_of_the_year_it_is_in_india(monkeypatch):
     market_calendar_service.get_holidays()
 
     assert asked == [2027]
+
+
+NSE_OPEN_MS = int(datetime(2027, 1, 1, 9, 15, tzinfo=INDIA).timestamp() * 1000)
+NSE_CLOSE_MS = int(datetime(2027, 1, 1, 15, 30, tzinfo=INDIA).timestamp() * 1000)
+
+
+@pytest.fixture
+def admin_on_a_utc_server(monkeypatch: pytest.MonkeyPatch) -> list[date]:
+    """The admin timings routes on a UTC server; the days they read timings for."""
+    days: list[date] = []
+
+    def timings_for(day: date) -> list[dict[str, Any]]:
+        days.append(day)
+        return [{"exchange": "NSE", "start_time": NSE_OPEN_MS, "end_time": NSE_CLOSE_MS}]
+
+    monkeypatch.setattr(admin, "datetime", UtcServerTime)
+    monkeypatch.setattr(admin, "get_market_timings_for_date", timings_for)
+    monkeypatch.setattr(admin, "get_all_market_timings", lambda: [])
+    return days
+
+
+def test_the_admin_page_shows_today_s_timings_on_india_s_clock(
+    admin_on_a_utc_server: list[date],
+) -> None:
+    with Flask(__name__).test_request_context():
+        response = inspect.unwrap(admin.api_timings_list)()
+
+    assert admin_on_a_utc_server == [date(2027, 1, 1)]
+    [shown] = response.get_json()["today_timings"]
+    assert (shown["start_time"], shown["end_time"]) == ("09:15", "15:30")
+
+
+def test_the_admin_date_check_shows_timings_on_india_s_clock(
+    admin_on_a_utc_server: list[date],
+) -> None:
+    with Flask(__name__).test_request_context(json={"date": "2027-01-01"}):
+        response = inspect.unwrap(admin.api_timings_check)()
+
+    [shown] = response.get_json()["timings"]
+    assert (shown["start_time"], shown["end_time"]) == ("09:15", "15:30")

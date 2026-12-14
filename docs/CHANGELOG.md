@@ -52,7 +52,8 @@ fix, live in [docs/releases](releases/).
   gave a regular day's sessions 5 hours 30 minutes late (NSE at 14:45 instead
   of 09:15). Every session now counts from midnight IST, as the holiday and
   special sessions already did. The holidays list with no year asked for gives
-  the year it is in India.
+  the year it is in India, and the admin Market Timings page shows today's
+  sessions and a checked date's in IST, for the day it is in India.
 - **A currency option expires at 12:30 everywhere.** The Strategy Builder
   counted a currency leg without the server's expiry time to 15:30, three
   hours late, and the straddle chart counted every exchange's days to 15:30.
