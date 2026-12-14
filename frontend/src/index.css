@@ -153,6 +153,11 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -188,6 +193,11 @@
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
+  --series-1: oklch(0.5917 0.171 254.79);
+  --series-2: oklch(0.6976 0.1771 44.34);
+  --series-3: oklch(0.6972 0.1351 172.08);
+  --series-4: oklch(0.7794 0.1637 75.94);
+  --series-5: oklch(0.7324 0.1444 355.58);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -222,6 +232,11 @@
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
+  --series-1: oklch(0.6362 0.1677 253.62);
+  --series-2: oklch(0.6609 0.1765 43.68);
+  --series-3: oklch(0.652 0.1255 172.72);
+  --series-4: oklch(0.6977 0.1464 74.78);
+  --series-5: oklch(0.6408 0.1919 358.41);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -347,6 +362,11 @@
   --chart-3: oklch(0.6 0.15 260);
   --chart-4: oklch(0.75 0.15 300);
   --chart-5: oklch(0.55 0.2 240);
+  --series-1: oklch(0.6362 0.1677 253.62);
+  --series-2: oklch(0.6609 0.1765 43.68);
+  --series-3: oklch(0.652 0.1255 172.72);
+  --series-4: oklch(0.6977 0.1464 74.78);
+  --series-5: oklch(0.6408 0.1919 358.41);
   --sidebar: oklch(0.18 0.02 280);
   --sidebar-foreground: oklch(0.95 0.02 280);
   --sidebar-primary: oklch(0.7 0.2 280);

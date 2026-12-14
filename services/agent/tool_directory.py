@@ -39,6 +39,7 @@ NAMED_BY_PROMPT: frozenset[str] = frozenset(
     {
         "render_ui",
         "read_ui_guide",
+        "show_data",
         "list_mcp_tools",
         "call_mcp_tool",
         "show_media",

@@ -25,7 +25,16 @@ from flask import Flask
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import bots, channel_approvals, inbox, live_turns, media_store, switches
+from services.agent import (
+    bots,
+    channel_approvals,
+    data_shapes,
+    data_text,
+    inbox,
+    live_turns,
+    media_store,
+    switches,
+)
 from services.agent.backtest import card as backtest_card
 from services.agent.channel_approvals import Waiting
 from services.agent.commands import asking as command_asking
@@ -463,6 +472,10 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
             line = switches.chat_app_line(spec) or skill_card.chat_app_line(spec)
             if line is not None:
                 reading.settings.append(line)
+        elif kind == "viz" and frame.get("kind") == data_shapes.VIEW_KIND:
+            spec = frame.get("spec")
+            if isinstance(spec, Mapping):
+                reading.cards.append(data_text.as_text(spec, str(frame.get("title") or "")))
         elif kind == "viz" and frame.get("kind") == backtest_card.KIND:
             reading.cards.append(backtest_card.chat_line(frame.get("spec") or {}))
         elif kind == "ui" or (kind == "viz" and frame.get("kind") != CONNECTOR_CARD):
