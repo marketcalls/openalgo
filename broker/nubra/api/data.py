@@ -34,49 +34,67 @@ _IST_OFFSET_SECONDS = 19800
 _INTRADAY_SECONDS = {"1s": 1, "1m": 60, "2m": 120, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600}
 
 
-def _session_open_epoch(day: date, exchange: str, cache: dict) -> int | None:
-    """When the exchange's session opens on `day`, as epoch seconds, from the market calendar.
+def _session_window_epoch(day: date, exchange: str, cache: dict) -> tuple[int, int] | None:
+    """The exchange's session on `day` as (open, close) epoch seconds, from the market calendar.
 
-    A special session answers its own open (Muhurat). None when the calendar has
+    A special session answers its own window (Muhurat). None when the calendar has
     no session for the day or cannot be read: no session time is assumed here.
     `cache` holds one answer per day for the length of one history request.
     """
     key = (day, exchange)
     if key not in cache:
-        opened = None
+        window = None
         calendar_exchange = _CALENDAR_EXCHANGE.get(exchange, exchange)
         try:
             for row in get_market_timings_for_date(day) or []:
-                if row.get("exchange") == calendar_exchange and row.get("start_time"):
-                    opened = int(row["start_time"]) // 1000
+                if row.get("exchange") == calendar_exchange and row.get("start_time") and row.get("end_time"):
+                    window = (int(row["start_time"]) // 1000, int(row["end_time"]) // 1000)
                     break
         except Exception:
             logger.exception(f"Market timings for {day} could not be read")
-        cache[key] = opened
+        cache[key] = window
     return cache[key]
 
 
-def drop_pre_open_candles(df: pd.DataFrame, exchange: str, interval: str) -> pd.DataFrame:
-    """Leave out the intraday candles that end at or before the session opens.
+def keep_session_candles(df: pd.DataFrame, exchange: str, interval: str) -> pd.DataFrame:
+    """Keep only the intraday candles that belong to the exchange's session.
 
-    Nubra sends the pre-open session with the day's candles: the discovered price
-    as a flat candle (RELIANCE 11-12-2026 09:09, 1274.0 on 79,743 shares), one
-    tick at 09:14:59 that falls in the 09:14 candle, and for an index a flat
-    candle every minute from 08:50. None is a trade in the session, so every
-    session opened before 09:15. A candle that runs past the open holds session
-    trades and stays. A day the calendar does not cover keeps every candle, and
-    so does a daily, weekly or monthly one.
+    Nubra sends more than the session: the pre-open discovered price as a flat
+    candle (RELIANCE 11-12-2026 09:09), one tick at 09:14:59, a flat candle every
+    minute from 08:50 for an index, and from 7 December 2026 the closing session
+    after 15:30 (1m to 15:39, a 5m candle at 15:35, a 15m candle at 15:30). The
+    chart builds 10m, 45m, 2h, 3h and 4h from these and refuses the whole series
+    when one source candle starts outside the session ("Unknown source candle
+    boundaries"). So a candle that ends at or before the open, or starts at or
+    after the close, is left out, and a candle that starts before the open but
+    runs past it holds session trades and is moved to the open (the 1h candle at
+    14:00 on the Muhurat session of 8 November, which opens at 14:20). A day the
+    calendar does not cover keeps every candle, and so does a daily, weekly or
+    monthly one.
     """
     length = _INTRADAY_SECONDS.get(interval)
     if length is None or df.empty:
         return df
-    opens: dict = {}
+    windows: dict = {}
+    stamps = []
     keep = []
     for ts in df["timestamp"]:
-        day = pd.Timestamp(int(ts) + _IST_OFFSET_SECONDS, unit="s").date()
-        session_open = _session_open_epoch(day, exchange, opens)
-        keep.append(session_open is None or ts + length > session_open)
-    return df[keep].reset_index(drop=True)
+        ts = int(ts)
+        window = _session_window_epoch(pd.Timestamp(ts + _IST_OFFSET_SECONDS, unit="s").date(), exchange, windows)
+        if window is None:
+            stamps.append(ts)
+            keep.append(True)
+            continue
+        opened, closed = window
+        keep.append(ts + length > opened and ts < closed)
+        stamps.append(max(ts, opened))
+    out = df.assign(timestamp=stamps)[keep]
+    if not out["timestamp"].is_unique:
+        # A candle moved to the open can meet one already there.
+        out = out.groupby("timestamp", as_index=False).agg(
+            {"close": "last", "high": "max", "low": "min", "open": "first", "volume": "sum", "oi": "last"}
+        )
+    return out.reset_index(drop=True)
 
 
 # --- How many requests may wait on the Nubra feed at once, under gthread ---
@@ -997,7 +1015,9 @@ class BrokerData:
             # Set chunk size based on interval
             # Nubra limits: intraday = 3 months, daily+ = 10 years
             chunk_limits = {
-                "1s": 7,      # 7 days for second data
+                # Nubra refuses a query below 1m whose start and end fall on
+                # different dates, so second data is fetched one day at a time.
+                "1s": 1,
                 "1m": 30,     # 30 days for minute data
                 "2m": 30,
                 "3m": 60,
@@ -1005,7 +1025,7 @@ class BrokerData:
                 "15m": 60,
                 "30m": 90,
                 "1h": 90,     # 90 days for hourly
-                "D": 365,     # 1 year chunks for daily
+                "D": 3650,    # Nubra serves daily candles up to 10 years in one query
                 "W": 1000,    # ~3 years for weekly
                 "M": 1500,    # ~4 years for monthly
             }
@@ -1231,7 +1251,7 @@ class BrokerData:
             # Reorder columns to match OpenAlgo REST API format
             df = df[["close", "high", "low", "open", "timestamp", "volume", "oi"]]
 
-            df = drop_pre_open_candles(df, exchange, interval)
+            df = keep_session_candles(df, exchange, interval)
 
             logger.info(f"Debug - Received {len(df)} candles for {symbol}")
             return df

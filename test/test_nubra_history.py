@@ -19,11 +19,12 @@ def frame(times):
     return pd.DataFrame({"timestamp": [epoch(h, m) for h, m in times], "close": 1.0})
 
 
-def calendar(start_hour, start_minute):
+def calendar(start_hour, start_minute, end_hour=15, end_minute=30):
     start = epoch(start_hour, start_minute) * 1000
+    end = epoch(end_hour, end_minute) * 1000
     return lambda day: [
-        {"exchange": "NSE", "start_time": start},
-        {"exchange": "MCX", "start_time": epoch(9, 0) * 1000},
+        {"exchange": "NSE", "start_time": start, "end_time": end},
+        {"exchange": "MCX", "start_time": epoch(9, 0) * 1000, "end_time": epoch(23, 55) * 1000},
     ]
 
 
@@ -37,7 +38,7 @@ def clock(df):
 
 
 def test_pre_open_candles_are_left_out_of_a_1m_history(nse_calendar):
-    out = nubra_data.drop_pre_open_candles(
+    out = nubra_data.keep_session_candles(
         frame([(8, 50), (9, 9), (9, 14), (9, 15), (9, 16)]), "NSE", "1m"
     )
 
@@ -45,27 +46,76 @@ def test_pre_open_candles_are_left_out_of_a_1m_history(nse_calendar):
 
 
 def test_a_candle_that_runs_past_the_open_is_kept(nse_calendar):
-    out = nubra_data.drop_pre_open_candles(frame([(9, 0), (9, 15)]), "NSE", "15m")
+    out = nubra_data.keep_session_candles(frame([(9, 0), (9, 15)]), "NSE", "15m")
     assert clock(out) == ["09:15"]
 
-    # A 30m candle at 09:00 runs to 09:30, so it holds session trades.
-    out = nubra_data.drop_pre_open_candles(frame([(9, 0), (9, 30)]), "NSE", "30m")
-    assert clock(out) == ["09:00", "09:30"]
+    # A 30m candle at 09:00 runs to 09:30, so it holds session trades: it is
+    # moved to the open, because the chart refuses a source candle that starts
+    # before it.
+    out = nubra_data.keep_session_candles(frame([(9, 0), (9, 30)]), "NSE", "30m")
+    assert clock(out) == ["09:15", "09:30"]
+
+
+def test_candles_at_or_after_the_close_are_left_out(nse_calendar):
+    # Nubra's closing session: 1m to 15:39, a 5m candle at 15:35, a 15m at 15:30.
+    out = nubra_data.keep_session_candles(
+        frame([(15, 25), (15, 29), (15, 30), (15, 39)]), "NSE", "1m"
+    )
+    assert clock(out) == ["15:25", "15:29"]
+
+    out = nubra_data.keep_session_candles(frame([(15, 25), (15, 35)]), "NSE", "5m")
+    assert clock(out) == ["15:25"]
+
+
+def test_a_candle_that_spans_a_special_session_open_is_moved_to_it(monkeypatch):
+    # Muhurat 2026: the session opens at 14:20, the 1h candle starts at 14:00.
+    monkeypatch.setattr(nubra_data, "get_market_timings_for_date", calendar(14, 20, 15, 30))
+
+    out = nubra_data.keep_session_candles(frame([(14, 0), (15, 0)]), "NSE", "1h")
+
+    assert clock(out) == ["14:20", "15:00"]
+
+
+def test_a_candle_moved_to_the_open_merges_with_one_already_there(monkeypatch):
+    monkeypatch.setattr(nubra_data, "get_market_timings_for_date", calendar(9, 15))
+    df = pd.DataFrame(
+        {
+            "timestamp": [epoch(9, 0), epoch(9, 15)],
+            "open": [10.0, 11.0],
+            "high": [12.0, 13.0],
+            "low": [9.0, 10.0],
+            "close": [11.0, 12.0],
+            "volume": [5, 7],
+            "oi": [1, 2],
+        }
+    )
+
+    out = nubra_data.keep_session_candles(df, "NSE", "30m")
+
+    assert clock(out) == ["09:15"]
+    row = out.iloc[0]
+    assert (row["open"], row["high"], row["low"], row["close"], row["volume"]) == (
+        10.0,
+        13.0,
+        9.0,
+        12.0,
+        12,
+    )
 
 
 def test_an_index_follows_its_exchange_session(nse_calendar):
-    out = nubra_data.drop_pre_open_candles(frame([(8, 50), (9, 15)]), "NSE_INDEX", "1m")
+    out = nubra_data.keep_session_candles(frame([(8, 50), (9, 15)]), "NSE_INDEX", "1m")
     assert clock(out) == ["09:15"]
 
 
 def test_the_exchange_opening_at_nine_keeps_its_first_candle(nse_calendar):
-    out = nubra_data.drop_pre_open_candles(frame([(9, 0), (9, 1)]), "MCX", "1m")
+    out = nubra_data.keep_session_candles(frame([(9, 0), (9, 1)]), "MCX", "1m")
     assert clock(out) == ["09:00", "09:01"]
 
 
 def test_a_day_the_calendar_does_not_cover_keeps_every_candle(monkeypatch):
     monkeypatch.setattr(nubra_data, "get_market_timings_for_date", lambda day: [])
-    out = nubra_data.drop_pre_open_candles(frame([(8, 50), (9, 15)]), "NSE", "1m")
+    out = nubra_data.keep_session_candles(frame([(8, 50), (9, 15)]), "NSE", "1m")
     assert clock(out) == ["08:50", "09:15"]
 
 
@@ -74,13 +124,13 @@ def test_a_calendar_that_cannot_be_read_keeps_every_candle(monkeypatch):
         raise RuntimeError("calendar unavailable")
 
     monkeypatch.setattr(nubra_data, "get_market_timings_for_date", broken)
-    out = nubra_data.drop_pre_open_candles(frame([(8, 50), (9, 15)]), "NSE", "1m")
+    out = nubra_data.keep_session_candles(frame([(8, 50), (9, 15)]), "NSE", "1m")
     assert clock(out) == ["08:50", "09:15"]
 
 
 def test_daily_candles_are_not_touched(nse_calendar):
     df = frame([(0, 0)])
-    assert nubra_data.drop_pre_open_candles(df, "NSE", "D").equals(df)
+    assert nubra_data.keep_session_candles(df, "NSE", "D").equals(df)
 
 
 def point(ts, value):
