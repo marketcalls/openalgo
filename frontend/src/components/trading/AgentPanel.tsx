@@ -79,6 +79,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { builtinOf } from '@/lib/agent/builtinBot'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
+import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { prefillComposer } from '@/lib/agent/composer'
 import { conversationPin, useEngineSetupReason } from '@/lib/agent/engines'
 import type { FollowUp } from '@/lib/agent/followUp'
@@ -443,6 +444,11 @@ export interface AgentPanelProps {
    * this surface has a chart to photograph.
    */
   onCaptureChart?: () => Promise<File | null>
+  /**
+   * Put a backtest card's trades on the chart, as the chart's own backtest
+   * does. Answers false when no chart took them.
+   */
+  onMarkBacktest?: (markers: readonly unknown[]) => boolean
   /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
   openConversation?: number | null
   onOpened?: () => void
@@ -452,6 +458,7 @@ export function AgentPanel({
   getChartContext,
   onChartCommand,
   onCaptureChart,
+  onMarkBacktest,
   openConversation = null,
   onOpened,
 }: AgentPanelProps) {
@@ -459,6 +466,21 @@ export function AgentPanel({
   const queryClient = useQueryClient()
   const { configured, loading } = useAgentConfigured()
   const engineReason = useEngineSetupReason(!loading && !configured)
+  const onChart = useMemo<BacktestOnChart | null>(
+    () =>
+      onMarkBacktest
+        ? {
+            chart: () => {
+              const context = getChartContext()
+              return context
+                ? { symbol: context.symbol, exchange: context.exchange, interval: context.interval }
+                : null
+            },
+            mark: onMarkBacktest,
+          }
+        : null,
+    [getChartContext, onMarkBacktest]
+  )
   const threadRef = useRef<HTMLDivElement>(null)
   const waiting = useInbox().view.count
 
@@ -750,19 +772,21 @@ export function AgentPanel({
         <AgentSetupGate compact reason={engineReason} />
       ) : (
         <ViewHostContext.Provider value={viewHost}>
-          <PanelThread
-            threadRef={threadRef}
-            messages={messages}
-            running={running}
-            showUsage={showUsage}
-            showToolCalls={showToolCalls}
-            colorBubble={colorBubble}
-            bot={builtin}
-            tradingEnabled={tradingEnabled}
-            onConfirm={handleConfirm}
-            onAnswer={handleAnswer}
-            onUndoFreshStart={context.undoFreshStart}
-          />
+          <BacktestOnChartContext.Provider value={onChart}>
+            <PanelThread
+              threadRef={threadRef}
+              messages={messages}
+              running={running}
+              showUsage={showUsage}
+              showToolCalls={showToolCalls}
+              colorBubble={colorBubble}
+              bot={builtin}
+              tradingEnabled={tradingEnabled}
+              onConfirm={handleConfirm}
+              onAnswer={handleAnswer}
+              onUndoFreshStart={context.undoFreshStart}
+            />
+          </BacktestOnChartContext.Provider>
 
           <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
             {shownError && (

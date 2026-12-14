@@ -6,6 +6,43 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [2.0.4.3] - not yet released
+
+### Agent: describe a strategy and the agent backtests it on your data
+
+- **Backtest in plain words.** Ask "backtest a supertrend long only strategy
+  on SBIN for 5 years, daily, 10 lakh capital, 95 percent". The agent writes
+  the strategy, runs it on your own bars (Historify first, then the broker),
+  fixes its own mistakes up to 3 times, and explains the result from the
+  run's own numbers. Defaults it chose are named, and it asks only when the
+  test cannot run without an answer.
+- **A result card.** The strategy, symbol, interval, period, capital and
+  position size; net profit, return, CAGR, max drawdown in percent and
+  rupees, trades, win rate, profit factor, Sharpe, exposure and charges; the
+  equity curve against NIFTY, the drawdown, each year's return in green or
+  red, the best and worst trades, and buttons for the tearsheet, the trades
+  CSV and the code that ran. In the /trading Assistant panel, a backtest of
+  the chart's own symbol and interval can put its trades on the chart. On
+  Telegram and WhatsApp you get the main figures and the tearsheet's link.
+- **Every model.** API models, Claude Code and Codex all backtest the same
+  way, through the new Backtesting skill. Turn it on in a bot's Skills page;
+  for the /trading panel, turn it on for the built-in bot.
+- **Safe to run without asking.** The strategy is checked against a strict
+  allowlist before it runs: every part of the code is checked, and any kind of
+  Python statement or expression not on the list is refused, type annotations
+  among them. It then runs in a separate process with no API key and no
+  secrets, under a time limit and memory and output caps. It cannot place an
+  order, reach the network or read your files. Your last 200 runs are kept,
+  up to 500 MB, and only you can open their tearsheets and trades.
+- **Backtesting comes only with its switch.** The Tools page never lists the
+  backtest tools, and a bot gets them only when its Backtesting skill is on.
+- **Code routines say why a busy script stopped.** On Linux and macOS, a
+  routine's Python that keeps the processor busy past its time limit is
+  reported as past its time limit, not as a bare exit code.
+- **Code routines hold to their memory cap on Windows at once.** A routine's
+  Python that asks for more memory than its cap in one go now gets a
+  `MemoryError` straight away, instead of using it until the next check.
+
 ## [Unreleased]
 
 ### Agent: see what the bot is doing, and when

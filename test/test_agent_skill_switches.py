@@ -161,13 +161,13 @@ class TestPromptPerBot:
         assert SKILL_TOOLS <= set(api_tools(context))
         assert SKILL_TOOLS <= engine_tools(context)
 
-    def test_with_two_on_both_are_listed_and_none_is_off(self) -> None:
-        context = bots.scoped(asked(), bot("openscript", "flow-builder"))
+    def test_with_every_skill_on_each_is_listed_and_none_is_off(self) -> None:
+        context = bots.scoped(asked(), bot(*registry.builtin_names()))
 
         found = sections(context)
 
-        assert "- openscript:" in found["skills"].body
-        assert "- flow-builder:" in found["skills"].body
+        for name in registry.builtin_names():
+            assert f"- {name}:" in found["skills"].body
         assert OFF_KEY not in found
         assert CARD_TOOL not in api_tools(context)
 
@@ -260,7 +260,7 @@ class TestOffSkillCard:
 
         answer = card.show_skill_setting("openscript")
 
-        assert "No card shown. The skills off here are: flow-builder." in answer
+        assert "No card shown. The skills off here are: backtesting, flow-builder." in answer
         assert viz_sink_module.sink_of(context) == []
 
     def test_with_the_skill_on_the_bot_reads_it(self) -> None:
@@ -284,7 +284,9 @@ class TestBuiltInBotAndChart:
         assert not SKILL_TOOLS & engine_tools(off)
         assert CARD_TOOL in api_tools(off)
         assert CARD_TOOL in engine_tools(off)
-        assert sections(off)[OFF_KEY].body.startswith("Off for you: openscript, flow-builder.")
+        assert sections(off)[OFF_KEY].body.startswith(
+            "Off for you: openscript, flow-builder, backtesting."
+        )
 
         bots.set_skills(None, USER, ["openscript"])
         one = bots.scoped(asked(SURFACE_CHART), bots.builtin())
@@ -292,7 +294,7 @@ class TestBuiltInBotAndChart:
         listed = sections(one)["skills"].body
         assert "- openscript:" in listed
         assert "flow-builder" not in listed
-        assert sections(one)[OFF_KEY].body.startswith("Off for you: flow-builder.")
+        assert sections(one)[OFF_KEY].body.startswith("Off for you: flow-builder, backtesting.")
         assert SKILL_TOOLS <= set(api_tools(one))
         assert SKILL_TOOLS <= engine_tools(one)
 
@@ -300,9 +302,15 @@ class TestBuiltInBotAndChart:
         both = bots.scoped(asked(SURFACE_CHART), bots.builtin())
 
         assert "- flow-builder:" in sections(both)["skills"].body
-        assert OFF_KEY not in sections(both)
-        assert CARD_TOOL not in api_tools(both)
-        assert CARD_TOOL not in engine_tools(both)
+        assert sections(both)[OFF_KEY].body.startswith("Off for you: backtesting.")
+
+        bots.set_skills(None, USER, ["openscript", "flow-builder", "backtesting"])
+        every = bots.scoped(asked(SURFACE_CHART), bots.builtin())
+
+        assert "- backtesting:" in sections(every)["skills"].body
+        assert OFF_KEY not in sections(every)
+        assert CARD_TOOL not in api_tools(every)
+        assert CARD_TOOL not in engine_tools(every)
 
     def test_a_bot_s_switches_are_its_own(self) -> None:
         desk_id = new_bot()
@@ -338,7 +346,7 @@ class TestSkillToolkits:
                 assert key != bots.ORDERS_TOOLKIT
 
     @pytest.mark.usefixtures("store")
-    def test_a_skills_toolkit_comes_with_it_and_goes_with_it_unless_the_bot_names_it(
+    def test_a_skills_toolkit_comes_with_it_and_goes_with_it_whatever_the_bots_list_names(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         brings = SkillSpec(
@@ -359,7 +367,7 @@ class TestSkillToolkits:
         assert "strategy_gen" in offered(("openscript",), frozenset({"market"}))
         assert "strategy_gen" not in offered((), None)
         assert "strategy_gen" not in offered((), frozenset({"market"}))
-        assert "strategy_gen" in offered((), frozenset({"market", "strategy_gen"}))
+        assert "strategy_gen" not in offered((), frozenset({"market", "strategy_gen"}))
 
 
 @pytest.mark.usefixtures("store")

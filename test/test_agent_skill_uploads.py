@@ -516,7 +516,10 @@ class TestRoutes:
         switched = client.put(f"{API}/bots/builtin/skills-on", json={"skills": ["option-plan"]})
         assert switched.status_code == 200, switched.get_json()
         rows = {row["name"]: row["on"] for row in switched.get_json()["data"]["skills"]}
-        assert rows == {"openscript": False, "flow-builder": False, "option-plan": True}
+        assert rows == {
+            **dict.fromkeys(sorted(registry.builtin_names()), False),
+            "option-plan": True,
+        }
 
         replaced = client.put(
             f"{API}/skills/uploaded/option-plan?file=SKILL.md", data=SKILL_MD.encode()
