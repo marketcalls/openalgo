@@ -249,6 +249,7 @@ def approval_paused(
                 "session_id": str(confirm.get("session_id") or ""),
                 "requirements": requirements,
                 "trading": confirm.get("trading") is True,
+                "question_id": turn_question_id(conversation_id),
             },
             run_id=str(confirm.get("run_id") or ""),
         ),
@@ -278,7 +279,11 @@ def question_asked(
             origin=origin or CHAT_ORIGIN,
             subject=_one_line(subject, SUBJECT_CHARS) or "A question for you",
             text=f"{first}{more}",
-            card={"questions": [dict(q) for q in questions], "trading": trading},
+            card={
+                "questions": [dict(q) for q in questions],
+                "trading": trading,
+                "question_id": turn_question_id(conversation_id),
+            },
             request_id=str(frame.get("id") or "") or None,
         ),
     )
@@ -334,6 +339,15 @@ def _newest_question(conversation_id: int) -> str:
         if row.get("role") == "user":
             return subject_of(str(row.get("content") or ""))
     return ""
+
+
+def turn_question_id(conversation_id: int) -> int | None:
+    """The id of the message that started the chat's newest turn: its newest question
+    that did not join a turn already answering."""
+    for row in reversed(agent_db.list_messages(conversation_id, limit=20)):
+        if row.get("role") == "user" and not row.get("sent_mid_turn"):
+            return int(row["id"])
+    return None
 
 
 def _origin_of_chat(conversation_id: int | str | None) -> str:

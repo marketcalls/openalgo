@@ -4871,7 +4871,7 @@ def _answer_approval(username: str, item: dict, approve: bool, note: str | None)
         "run_id": item["run_id"],
         "session_id": card.get("session_id"),
         "conversation_id": item["conversation_id"],
-        "surface": _asked_surface(item["conversation_id"], username),
+        "surface": _asked_surface(item["conversation_id"], username, card.get("question_id")),
         "decisions": [
             {
                 "id": requirement.get("tool_call_id") or requirement.get("id"),
@@ -4908,17 +4908,47 @@ def _surface_of_chat(conversation_id: Any, username: str) -> str:
     return "chat" if row is None else agent_db.answered_surface(row)
 
 
-def _asked_surface(conversation_id: Any, username: str) -> str:
-    """The surface the conversation's last turn was asked on, which its run resumes on.
+def _asked_surface(conversation_id: Any, username: str, question_id: Any = None) -> str:
+    """The surface the turn of an Inbox item was asked on, which its run resumes on.
 
     A row written before turns recorded their surface falls back to where the
     conversation is answered.
     """
     try:
-        last_user = _turn_question_row(int(conversation_id))
+        asked = _question_row(int(conversation_id), question_id)
     except (TypeError, ValueError):
-        last_user = {}
-    return _run_options_of(last_user).surface or _surface_of_chat(conversation_id, username)
+        asked = {}
+    return _run_options_of(asked).surface or _surface_of_chat(conversation_id, username)
+
+
+def _question_row(conversation_id: int, question_id: Any) -> dict[str, Any]:
+    """The message a paused turn was asked with, by the id its Inbox item kept when the
+    turn paused; the chat's newest question for an item that kept none.
+
+    SECURITY: only a question of this chat that started a turn is taken, so the
+    resumed run gets that turn's run options and no other row's.
+    """
+    if isinstance(question_id, int) and not isinstance(question_id, bool):
+        try:
+            rows = agent_db.list_messages(conversation_id, through=question_id)
+        except Exception:
+            logger.exception("Could not read the question of conversation %s", conversation_id)
+            rows = []
+        for row in rows:
+            if row.get("id") == question_id:
+                if row.get("role") == "user" and not row.get("sent_mid_turn"):
+                    return dict(row)
+                break
+    return _turn_question_row(conversation_id)
+
+
+def _question_id_of_run(username: str, run_id: str) -> Any:
+    """The question id the paused run's Inbox item kept; None when it has none."""
+    try:
+        item = agent_db.inbox_item_of(username, run_id=run_id)
+    except agent_db.InboxUnreadable:
+        return None
+    return None if item is None else (item.get("card") or {}).get("question_id")
 
 
 def _answer_question(username: str, item: dict, text: str, trading: bool):
@@ -4931,7 +4961,12 @@ def _answer_question(username: str, item: dict, text: str, trading: bool):
         conversation_id,
         username,
         text,
-        {"trading_enabled": trading, "surface": _asked_surface(conversation_id, username)},
+        {
+            "trading_enabled": trading,
+            "surface": _asked_surface(
+                conversation_id, username, (item.get("card") or {}).get("question_id")
+            ),
+        },
     )
     if queued is None:
         inbox.release(int(item["id"]))
@@ -8768,7 +8803,7 @@ def _resume_paused_run(
     # the user row the way the operator's message does; a value the client did
     # send still wins, because it is the fresher one. The chart context needs
     # no such recovery: it rode the operator's message, which the run replays.
-    last_user = _turn_question_row(conversation_id)
+    last_user = _question_row(conversation_id, _question_id_of_run(username, run_id))
     stored = _run_options_of(last_user)
     effort = effort or stored.effort
     # Both have to agree. The stored value is the switch the operator set on the

@@ -58,6 +58,12 @@ fix, live in [docs/releases](releases/).
   hours late, and the straddle chart counted every exchange's days to 15:30.
   Both now use the contract's own cut-off: 12:30 for currency on NSE (CDS)
   and on BSE (BCD), which the Greeks now give BCD too.
+- **An approval from the Inbox resumes the turn it paused.** An approval or
+  an answer given in the Inbox after a later question in the same chat ran
+  with that later question's settings: beside the chart instead of in the
+  chat, or the other way round, with its trading and web search switches.
+  The Inbox item now keeps the question its turn was asked with, and the run
+  resumes with that question's settings.
 
 ### Agent: see what the bot is doing, and when
 

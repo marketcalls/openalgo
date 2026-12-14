@@ -977,6 +977,52 @@ class TestAPanelChat:
         assert wait_until(lambda: not live_turns.busy(chat, USER))
         assert [context.surface for context in contexts] == [surface]
 
+    @pytest.mark.parametrize(("asked", "later"), [("chart", "chat"), ("chat", "chart")])
+    def test_an_approval_resumes_on_its_own_turn_s_surface_after_a_later_question(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, asked: str, later: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, asked, "Buy SBIN")
+        item_id = inbox.approval_paused(
+            USER,
+            chat,
+            "chat",
+            "Buy SBIN",
+            {
+                "run_id": "paused",
+                "session_id": "session-1",
+                "requirements": [
+                    {"id": "req-1", "tool_call_id": "call-1", "tool_name": "place_order"}
+                ],
+            },
+        )
+        self.asked_on(chat, later, "And NIFTY?")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"decision": "approve"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [asked]
+
+    @pytest.mark.parametrize(("asked", "later"), [("chart", "chat"), ("chat", "chart")])
+    def test_an_answer_runs_on_its_own_turn_s_surface_after_a_later_question(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, asked: str, later: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, asked, "Sell a straddle")
+        item_id = inbox.question_asked(
+            USER, chat, "chat", "Straddle", {"id": "q-1", "questions": [{"question": "Expiry?"}]}
+        )
+        self.asked_on(chat, later, "And NIFTY?")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"text": "A: Weekly"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [asked]
+
     @pytest.mark.parametrize("surface", ["chat", "chart"])
     def test_an_answer_runs_on_the_surface_its_question_was_asked_on(
         self, turns: Any, monkeypatch: pytest.MonkeyPatch, surface: str
