@@ -600,6 +600,32 @@ class TestRowsLeftOut:
         assert f"the view reads its first {data_table.MAX_ROWS}" in (drawn.reason or "")
 
 
+class TestWhatTheTextSays:
+    @pytest.mark.parametrize(
+        ("reason", "lines"),
+        [
+            (None, ["The read left 2 rows out."]),
+            (
+                "the read left 2 rows out, so it is not drawn as a ranking",
+                ["Shown as a table: the read left 2 rows out, so it is not drawn as a ranking."],
+            ),
+            (
+                "no column names each row",
+                ["The read left 2 rows out.", "Shown as a table: no column names each row."],
+            ),
+        ],
+    )
+    def test_a_cut_read_says_so_once_and_beside_any_other_reason(
+        self, reason: str | None, lines: list[str]
+    ) -> None:
+        spec = {
+            "reason": reason,
+            "table": {"columns": [], "rows": [], "dropped": 0, "cut": "the read left 2 rows out"},
+        }
+
+        assert data_text.as_text(spec).splitlines() == lines
+
+
 class TestRowsOfSeveralResults:
     def test_each_row_says_which_result_it_came_from(self) -> None:
         sbin = named({"data": {"ltp": 812.5, "open": 800.0}}, "SBIN")
@@ -623,6 +649,19 @@ class TestRowsOfSeveralResults:
 
         assert [row[0] for row in table["rows"]].count("INFY") == held
         assert table["dropped"] == 0
+
+    def test_a_result_s_own_source_column_is_kept_beside_the_result_it_came_from(self) -> None:
+        first = named({"data": [{"source": "NSE", "headline": "Results today"}]}, "news_a")
+        second = named({"data": [{"source": "BSE", "headline": "Board meeting"}]}, "news_b")
+
+        table = choose("table", [first, second]).spec["table"]
+
+        assert [column["key"] for column in table["columns"]] == [
+            "result_source",
+            "source",
+            "headline",
+        ]
+        assert [row[:2] for row in table["rows"]] == [["news_a", "NSE"], ["news_b", "BSE"]]
 
     def test_a_chat_app_s_text_keeps_rows_of_every_result(self) -> None:
         sbin = named(candles([800.0 + i for i in range(20)]), "SBIN")

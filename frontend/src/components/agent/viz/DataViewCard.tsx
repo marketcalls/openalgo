@@ -107,8 +107,8 @@ function ViewNotes({
   return (
     <>
       {indexedAt && <Note>Indexed to 100 at {indexedAt}</Note>}
+      {cut && !view.reason?.includes(cut) && <Note>{sentence(cut)}</Note>}
       {view.reason && <Note>Shown as a table: {view.reason}</Note>}
-      {cut && !view.reason && <Note>{sentence(cut)}</Note>}
       {failed && <Note>The chart could not be drawn, so the stored rows are shown.</Note>}
       {dropped > 0 && (
         <Note>
@@ -280,7 +280,7 @@ function StoredRows({ table }: { table: DataTable }) {
     <div className="max-h-96 overflow-auto px-3 pb-3">
       <table className="w-full border-collapse">
         {table.name ? (
-          <caption className="pb-1 text-left text-[12px] font-medium text-muted-foreground">
+          <caption className="pb-1 text-left text-xs font-medium text-muted-foreground">
             {table.name}
           </caption>
         ) : (

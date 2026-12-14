@@ -102,6 +102,31 @@ describe('a data view', () => {
     expect(screen.getByText('Indexed to 100 at 2026-01-01')).toBeInTheDocument()
   })
 
+  it.each([
+    [null, ['The read left 172 rows out.']],
+    [
+      'the read left 172 rows out, so it is not drawn as a ranking',
+      ['Shown as a table: the read left 172 rows out, so it is not drawn as a ranking'],
+    ],
+    [
+      'no column names each row',
+      ['The read left 172 rows out.', 'Shown as a table: no column names each row'],
+    ],
+  ])('says once what a cut read left out, beside the reason %s', (reason, notes) => {
+    const cut = {
+      ...RANKED,
+      view: 'table',
+      reason,
+      chart: null,
+      table: { ...TABLE, cut: 'the read left 172 rows out' },
+    }
+
+    render(<DataViewCard spec={cut} title="History" />)
+
+    for (const note of notes) expect(screen.getByText(note)).toBeInTheDocument()
+    expect(screen.getAllByText(/172 rows out/)).toHaveLength(1)
+  })
+
   it('names each result whose rows sit in a table of their own', () => {
     const parts = {
       ...RANKED,

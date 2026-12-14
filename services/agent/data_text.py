@@ -86,13 +86,17 @@ def _text_tables(spec: Mapping[str, Any]) -> list[_TextTable]:
 
 
 def _closing(spec: Mapping[str, Any]) -> list[str]:
-    """What follows the rows: why the view is a table, else what the read left out."""
+    """What follows the rows: what the read left out, then why the view is a table."""
     reason = spec.get("reason")
-    if isinstance(reason, str) and reason:
-        return [f"Shown as a table: {reason}."]
+    reason = reason if isinstance(reason, str) else ""
     found = spec.get("table")
     cut = found.get("cut") if isinstance(found, Mapping) else None
-    return [f"{cut[:1].upper()}{cut[1:]}."] if isinstance(cut, str) and cut else []
+    lines = []
+    if isinstance(cut, str) and cut and cut not in reason:
+        lines.append(f"{cut[:1].upper()}{cut[1:]}.")
+    if reason:
+        lines.append(f"Shown as a table: {reason}.")
+    return lines
 
 
 def as_text(spec: Mapping[str, Any], title: str = "") -> str:
