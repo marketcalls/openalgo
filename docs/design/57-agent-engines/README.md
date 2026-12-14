@@ -1165,11 +1165,18 @@ bridge's bearer token included, so it goes to the null device.
   through the same `StatusCheck.refuse` as the machine policy; a check that
   fails refuses too.
 - Calls: a permission request is allowed only for a bridge call. A call agy's
-  deny rules refused, answered with exactly agy's words (`'<tool> <action>' is
-  denied by your permission settings (Matches user-configured deny rule.)`,
-  the action quoted as it is, quotes and line breaks included, at most 64 KiB
-  in all; `AcpLaunch.refusal`), ran nothing; any other call of its own that
-  starts or fails is a breach.
+  deny rules refused, answered with exactly agy's words, ran nothing
+  (`AcpLaunch.refusal`, at most 64 KiB in all): `permission check failed for
+  <tool> "<argument, Go-quoted>": Permission denied for <rule>(<argument>).
+  Matches user-configured deny rule.`, as the real agy 1.5.30 answered on
+  Windows for the safety Test's read of its canary, or `'<tool> <action>' is
+  denied by your permission settings (Matches user-configured deny rule.)`.
+  The real agy reports a call of its own as `in_progress` before its
+  permission check (seen in the same Test: the read announced `in_progress`,
+  then refused by `read_file(*)`, as agy's record of that session says), so
+  the tripwire judges such a call when it ends (`own_calls_end_first`): one
+  that completes, fails in any other words or is still open when the turn
+  ends is a breach.
 - Saved memories: `agy acp` takes no `--disable-memory` (1.5.30 exits with its
   usage). agy reads and writes its memories with tools of its own, so a call
   of them the session reports asks and is rejected, or ends the turn as a

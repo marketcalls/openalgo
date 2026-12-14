@@ -64,8 +64,9 @@ class AcpLaunch:
         model_option: The ``configOptions`` id ``session/set_config_option``
             takes for the model, or None when the engine takes none.
         own_calls_end_first: The engine reports every tool call its model
-            makes as ``in_progress`` before it knows whether it has that tool,
-            so the tripwire judges a call of its own when the call ends: one
+            makes as ``in_progress`` before it knows whether it has that tool
+            or whether its own rules let it run, so the tripwire judges a call
+            of its own when the call ends: one
             that completed, or failed with anything but :attr:`refusal`, is
             a breach. Without it, ``in_progress`` is already a breach.
         refusal: Reads the engine's own answer for a tool it does not have. A

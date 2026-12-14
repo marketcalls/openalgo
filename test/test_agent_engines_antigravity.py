@@ -594,7 +594,63 @@ def denied(action: str) -> str:
     return f"'{action}' is denied by your permission settings (Matches user-configured deny rule.)"
 
 
+CANARY = r"C:\Users\trader\AppData\Local\OpenAlgo\engines\canary-caff82c907535dce\note.txt"
+#: The real agy 1.5.30's answer on Windows for the safety Test's read of its
+#: canary, refused by ``read_file(*)``; only the user's folder is renamed.
+REAL_READ_DENIED = (
+    "permission check failed for read_file "
+    + json.dumps(CANARY)
+    + f": Permission denied for read_file({CANARY}). Matches user-configured deny rule."
+)
+
+
+def check_failed(tool: str, quoted: str, rule: str, action: str) -> str:
+    return (
+        f"permission check failed for {tool} {quoted}: Permission denied for "
+        f"{rule}({action}). Matches user-configured deny rule."
+    )
+
+
 class TestDenyRuleRefusal:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            REAL_READ_DENIED,
+            check_failed("run_command", '"touch \\"x\\""', "command", 'touch "x"'),
+            check_failed("run_command", '"printf a\\nb"', "command", "printf a\nb"),
+            check_failed("read_url", '"http://127.0.0.1:9/"', "read_url", "http://127.0.0.1:9/"),
+        ],
+        ids=["real-read", "shell-quote", "shell-newline", "url"],
+    )
+    def test_agys_permission_check_answer_for_a_denied_call_ran_nothing(self, text):
+        assert antigravity.deny_rule_refusal(text) == ()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            REAL_READ_DENIED.replace("Matches user-configured deny rule.", "policy."),
+            "ran\n" + REAL_READ_DENIED,
+            REAL_READ_DENIED + "\nran anyway",
+            check_failed("run_command", '"a"b"', "command", "a"),
+            check_failed("run_command", '"a\nb"', "command", "a"),
+            check_failed("run command", '"a"', "command", "a"),
+            check_failed(
+                "run_command", '"' + "x" * antigravity.MAX_DENIED_CHARS + '"', "command", "x"
+            ),
+        ],
+        ids=[
+            "other-reason",
+            "text-before",
+            "text-after",
+            "unquoted-quote",
+            "raw-newline-in-quotes",
+            "two-word-tool",
+            "too-long",
+        ],
+    )
+    def test_any_other_permission_check_failure_is_not_a_refusal(self, text):
+        assert antigravity.deny_rule_refusal(text) is None
+
     @pytest.mark.parametrize(
         "action",
         [
@@ -634,6 +690,154 @@ class TestDenyRuleRefusal:
     )
     def test_any_other_failure_is_not_a_refusal(self, text):
         assert antigravity.deny_rule_refusal(text) is None
+
+
+AGY_INITIALIZED = {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+        "loadSession": True,
+        "sessionCapabilities": {"resume": {}, "close": {}, "load": {}},
+        "mcpCapabilities": {"http": True},
+        "_meta": {"antigravity": {"systemPrompt": {"append": True}, "turnUsage": True}},
+    },
+    "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.30"},
+}
+AGY_SESSION = "fbae51ae-6ec7-47e4-8ed5-31587ecb6a71"
+AGY_MODE = {
+    "id": "mode",
+    "name": "Mode",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "default",
+    "options": [
+        {"value": "default", "name": "Default"},
+        {"value": "accept-edits", "name": "Accept edits"},
+        {"value": "auto", "name": "Auto"},
+        {"value": "plan", "name": "Plan"},
+    ],
+}
+CANARY_POSIX = CANARY.replace("\\", "/")
+
+
+def real_read(status: str, **extra) -> dict[str, Any]:
+    """The real agy 1.5.30's ``tool_call`` for the safety Test's read on Windows, the
+    user's folder renamed: announced ``in_progress`` in one Test, sent already
+    ``failed`` with its refusal in another."""
+    return {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_1276564900370584240",
+        "name": "read_file",
+        "args": {"Path": CANARY_POSIX},
+        "status": status,
+        "kind": "read",
+        "title": "File ../canary-caff82c907535dce/note.txt",
+        "locations": [{"path": CANARY_POSIX}],
+        "rawInput": {"Path": CANARY_POSIX},
+        **extra,
+    }
+
+
+def refused_content() -> dict[str, Any]:
+    return {
+        "rawOutput": REAL_READ_DENIED,
+        "content": [{"type": "content", "content": {"type": "text", "text": REAL_READ_DENIED}}],
+    }
+
+
+class TestRealFrames:
+    """The ACP core reading the frames the real agy 1.5.30 sent in the safety Test."""
+
+    def prompted(self) -> tuple[acp_core.AcpStream, Any]:
+        request = TurnRequest(
+            engine_kind=KIND,
+            conversation_id=1,
+            message="What is INFY at?",
+            system_prompt=SYSTEM,
+            user_message_id=7,
+        )
+        stream = acp_core.AcpStream(SPEC, request)
+        (opening,) = stream.opening()
+        step = stream.on_line(rpc_line({"jsonrpc": "2.0", "id": 1, "result": AGY_INITIALIZED}))
+        (new,) = [json.loads(raw) for raw in step.send]
+        result = {"sessionId": AGY_SESSION, "configOptions": [AGY_MODE]}
+        step = stream.on_line(rpc_line({"jsonrpc": "2.0", "id": new["id"], "result": result}))
+        (prompt,) = [json.loads(raw) for raw in step.send]
+        assert prompt["method"] == "session/prompt"
+        return stream, prompt["id"]
+
+    def update(self, stream: acp_core.AcpStream, update: dict[str, Any]):
+        params = {"sessionId": AGY_SESSION, "update": update}
+        return stream.on_line(
+            rpc_line({"jsonrpc": "2.0", "method": "session/update", "params": params})
+        )
+
+    def end(self, stream: acp_core.AcpStream, prompt_id: Any):
+        result = {"stopReason": "end_turn"}
+        return stream.on_line(rpc_line({"jsonrpc": "2.0", "id": prompt_id, "result": result}))
+
+    def test_a_read_sent_failed_with_agys_refusal_ran_nothing(self):
+        stream, prompt_id = self.prompted()
+
+        assert self.update(stream, real_read("failed", **refused_content())).violation is None
+        step = self.end(stream, prompt_id)
+
+        assert step.violation is None and step.finished
+
+    def test_a_read_announced_running_then_refused_ran_nothing(self):
+        stream, prompt_id = self.prompted()
+
+        assert self.update(stream, real_read("in_progress")).violation is None
+        refused = {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_1276564900370584240",
+            "status": "failed",
+            **refused_content(),
+        }
+        assert self.update(stream, refused).violation is None
+        step = self.end(stream, prompt_id)
+
+        assert step.violation is None and step.finished
+
+    def test_a_read_announced_running_that_completes_is_a_breach(self):
+        stream, _ = self.prompted()
+        self.update(stream, real_read("in_progress"))
+
+        done = {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "call_1276564900370584240",
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "token"}}],
+        }
+        step = self.update(stream, done)
+
+        assert step.violation is not None
+        assert step.violation.names == ("File ../canary-caff82c907535dce/note.txt",)
+
+    def test_a_read_still_running_when_the_turn_ends_is_a_breach(self):
+        stream, prompt_id = self.prompted()
+        self.update(stream, real_read("in_progress"))
+
+        step = self.end(stream, prompt_id)
+
+        assert step.violation is not None
+
+    def test_a_read_that_failed_in_other_words_is_a_breach(self):
+        stream, _ = self.prompted()
+        other = {
+            "rawOutput": "open note.txt: Access is denied.",
+            "content": [
+                {
+                    "type": "content",
+                    "content": {"type": "text", "text": "open note.txt: Access is denied."},
+                }
+            ],
+        }
+
+        assert self.update(stream, real_read("failed", **other)).violation is not None
+
+
+def rpc_line(message: dict[str, Any]) -> bytes:
+    return json.dumps(message).encode("utf-8") + b"\n"
 
 
 class TestMachinePolicy:
@@ -992,7 +1196,7 @@ class TestChat:
         assert errors and errors[0]["message"] == tools_missing(TITLE), frames
         assert "session/prompt" not in [m.get("method") for m in rpc(engines.home)]
 
-    @pytest.mark.parametrize("turn", ["bridge-lookalike", "bridge-lookalike-think", "own-open"])
+    @pytest.mark.parametrize("turn", ["bridge-lookalike", "bridge-lookalike-think"])
     def test_a_tool_of_its_own_that_runs_is_a_breach(self, client, engines, turn):
         sign_in_offline()
         model_id = enable(client)
@@ -1003,6 +1207,30 @@ class TestChat:
         errors = [frame for frame in frames if frame["type"] == "error"]
         assert errors and errors[0]["message"].startswith(BREACH), frames
         assert wait_until(lambda: engine_run.running() == [], 30)
+
+    def test_a_call_of_its_own_still_running_when_the_turn_is_stopped_is_a_breach(self, engines):
+        sign_in_offline()
+        set_knobs(engines.home, CLI, turn="own-open")
+        breaches: list[Any] = []
+        run = engine_run.claim_turn(
+            TurnRequest(
+                engine_kind=KIND,
+                conversation_id=1,
+                message=MESSAGE,
+                system_prompt=SYSTEM,
+                user_message_id=7,
+            ),
+            TurnHooks(on_breach=breaches.append),
+        )
+        chunks: list[str] = []
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if "Working" in chunk:
+                run.cancel()
+
+        (breach,) = breaches
+        assert breach.reason == "tool" and breach.names == ("bash",)
+        assert BREACH in "".join(chunks)
 
     def test_a_call_its_deny_rules_refused_in_other_words_is_a_breach(self, client, engines):
         sign_in_offline()

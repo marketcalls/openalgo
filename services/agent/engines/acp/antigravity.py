@@ -22,9 +22,11 @@ Security invariant, the confinement lever, written before every turn
 must hold mode ``default``. The ACP core rejects every permission request
 but a bridge call's, and takes a call of agy's own as refused by its deny
 rules only on agy's exact words for that (:func:`deny_rule_refusal`), so
-agy's own tools run nothing. The bridge is the session's only MCP server,
-mounted over loopback HTTP since agy 1.5.30 takes MCP servers only by URL.
-agy names a bridge tool ``mcp_<server>_<tool>``.
+agy's own tools run nothing. agy 1.5.30 reports a call of its own as
+``in_progress`` before its permission check, so the tripwire judges that
+call when it ends (``AcpLaunch.own_calls_end_first``). The bridge is the
+session's only MCP server, mounted over loopback HTTP since agy 1.5.30 takes
+MCP servers only by URL. agy names a bridge tool ``mcp_<server>_<tool>``.
 
 Known open risk: agy 1.5.30 loads a session's MCP tools lazily through its
 own ``call_mcp_tool`` unless the session names the server in
@@ -304,12 +306,21 @@ def parse_status(out: procs.ProbeOutput) -> SignInStatus:
 
 
 MAX_DENIED_CHARS = 65536
-#: agy 1.5.30's whole answer for a call its deny rules refused, ``'%s %s' is denied
-#: by your permission settings (%s)``: the tool and its action quoted as they are,
-#: quotes and line breaks included, then the rule's reason.
-DENIED = re.compile(
-    r"'.+' is denied by your permission settings \(Matches user-configured deny rule\.\)",
-    re.DOTALL,
+#: agy 1.5.30's whole answers for a call its deny rules refused before it ran.
+#: ``permission check failed for %s %q: %w``, as the real agy sent it on Windows
+#: for a ``read_file`` its rule refused: the tool, its argument quoted as Go
+#: quotes it, then the rule and the argument as they are. ``'%s %s' is denied by
+#: your permission settings (%s)``: the tool and its action quoted as they are.
+DENIED = (
+    re.compile(
+        r'permission check failed for [A-Za-z0-9_]+ "(?:[^"\\\r\n]|\\.)*": '
+        r"Permission denied for [A-Za-z0-9_]+\(.*\)\. Matches user-configured deny rule\.",
+        re.DOTALL,
+    ),
+    re.compile(
+        r"'.+' is denied by your permission settings \(Matches user-configured deny rule\.\)",
+        re.DOTALL,
+    ),
 )
 
 
@@ -318,7 +329,7 @@ def deny_rule_refusal(text: str) -> tuple[str, ...] | None:
     refused before running it, else None."""
     if len(text) > MAX_DENIED_CHARS:
         return None
-    return () if DENIED.fullmatch(text) else None
+    return () if any(pattern.fullmatch(text) for pattern in DENIED) else None
 
 
 def login_failure(message: str) -> str | None:
@@ -406,6 +417,7 @@ SPEC = EngineSpec(
     launch=AcpLaunch(
         args=LAUNCH_ARGS,
         model_option="model",
+        own_calls_end_first=True,
         refusal=deny_rule_refusal,
         error_sentence=error_sentence,
         prepare=prepare,

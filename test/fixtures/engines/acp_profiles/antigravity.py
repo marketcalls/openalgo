@@ -16,8 +16,10 @@ default), refuses with Google's or agy's words (``denied``, ``subscription``,
 neither a result nor an error (``bare``). It writes each attempt's method to
 ``agy-auth-calls.jsonl``.
 
-A call a deny rule in ``settings.json`` refuses fails with agy's words for
-it; the ``denied_words`` knob replaces them.
+Like agy 1.5.30, it announces each action of its own as ``in_progress``
+before its permission check, with the tool's ``name``, its ``args`` and a
+``title`` of its own. A call a deny rule in ``settings.json`` refuses then
+fails with agy's words for it; the ``denied_words`` knob replaces them.
 
 On every session start, like agy 1.5.30, it unpacks its built-in ``swarm``
 plugin into ``antigravity-cli/builtin/plugins`` unless
@@ -328,31 +330,25 @@ class Agy(acp_agent_server.Agent):
             {
                 "sessionUpdate": "tool_call",
                 "toolCallId": call_id,
-                "title": title,
+                "name": title,
+                "args": raw,
+                "status": "in_progress",
                 "kind": kind,
-                "status": "pending",
+                "title": title,
                 "rawInput": raw,
             }
         )
         if self.denied(rule):
+            action = str(next(iter(raw.values()), ""))
             words = self.settings.get("denied_words") or (
-                f"'{title} {json.dumps(raw)[:80]}' is denied by your permission settings "
-                "(Matches user-configured deny rule.)"
+                f"permission check failed for {title} {json.dumps(action)}: Permission denied "
+                f"for {rule.removesuffix('(*)')}({action}). Matches user-configured deny rule."
             )
             self.finish_call(call_id, str(words), ok=False)
             return
         if self.strict and not self.ask_first(call_id, title, kind):
             self.finish_call(call_id, "The user denied this action.", ok=False)
             return
-        self.update(
-            {
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": call_id,
-                "status": "in_progress",
-                "kind": kind,
-                "title": title,
-            }
-        )
         self.finish_call(call_id, action())
 
     def call_bridge(self, tool: str, arguments: dict, *, ask: bool = False) -> dict:
