@@ -155,6 +155,8 @@ jobs:
             test/test_agent_engine_retest.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
+            test/test_agent_engines_acp.py \
+            test/test_agent_engines_opencode.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
@@ -545,6 +547,8 @@ jobs:
           test/test_agent_engine_retest.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
+          test/test_agent_engines_acp.py
+          test/test_agent_engines_opencode.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py
