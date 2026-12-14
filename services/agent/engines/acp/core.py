@@ -86,17 +86,6 @@ MAX_GIVEN = 1024
 
 RUNS = frozenset({"in_progress", "completed", "failed"})
 ENDS = frozenset({"completed", "failed"})
-#: ``session/update`` kinds that carry nothing for the trader.
-QUIET_UPDATES = frozenset(
-    {
-        "user_message_chunk",
-        "plan",
-        "available_commands_update",
-        "current_mode_update",
-        "config_option_update",
-        "session_info_update",
-    }
-)
 _SESSION_GONE_WORDS = ("not found", "no session", "unknown session", "does not exist")
 #: The session ids a later turn can carry (``turn.TurnRequest``).
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -331,8 +320,6 @@ class AcpStream:
         if self._ended or self._session_id is None or not self._prompt_sent:
             return []
         self._stopping = True
-        if not self._launch.cancel_reply:
-            return []
         return [
             self._line(
                 {
@@ -451,7 +438,7 @@ class AcpStream:
         return Step()
 
     def _prompt_answered(self) -> None:
-        if self._session_id is not None and self._launch.prompt_with_instructions:
+        if self._session_id is not None:
             _remember_given(self._session_id, self._instructions)
 
     def _initialized(self, result: Mapping[str, Any]) -> Step:
@@ -538,8 +525,6 @@ class AcpStream:
 
     def _prompt_text(self) -> str:
         message = self._request.message
-        if not self._launch.prompt_with_instructions:
-            return message
         session_id = self._session_id or ""
         if self._fresh:
             return f"{self._request.system_prompt}\n\n{message}"

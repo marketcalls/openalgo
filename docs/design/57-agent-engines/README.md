@@ -930,9 +930,9 @@ the plan above:
   else `session/load` (its replay is dropped until the load answers), else
   `session/new`. A resume or load refused as not found starts a new session
   and says so in a notice; any other refusal ends the reply.
-- Instructions ride in the first message of a session, alone. A resumed
-  session is given them again only when they changed, after a line saying
-  they replace the earlier ones.
+- OpenAlgo's instructions go before the trader's message on a session's
+  first turn. A resumed session is given them again only when they changed,
+  after a line saying they replace the earlier ones.
 - The model is set with `session/set_config_option` when it differs from the
   session's, refused before the prompt when the session does not offer it, and
   checked in the echo.

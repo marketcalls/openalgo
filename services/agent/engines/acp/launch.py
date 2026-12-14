@@ -39,9 +39,6 @@ class AcpLaunch:
             gets that configuration, every turn.
         model_option: The ``configOptions`` id ``session/set_config_option``
             takes for the model, or None when the engine takes none.
-        prompt_with_instructions: The engine has no way to take OpenAlgo's
-            instructions but the prompt: they go before the trader's message
-            on a session's first turn, and again whenever they changed.
         own_calls_end_first: The engine reports every tool call its model
             makes as ``in_progress`` before it knows whether it has that tool,
             so the tripwire judges a call of its own when the call ends: one
@@ -53,15 +50,11 @@ class AcpLaunch:
             has is one of the turn's bridge tools; one that is not is a breach.
         error_sentence: The trader's sentence for an error the engine
             answered the prompt with, by its code and words.
-        cancel_reply: The engine answers ``session/cancel`` by ending the
-            prompt with ``stopReason: cancelled``.
     """
 
     args: tuple[str, ...]
     turn_env: TurnEnv | None = None
     model_option: str | None = None
-    prompt_with_instructions: bool = True
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
-    cancel_reply: bool = True

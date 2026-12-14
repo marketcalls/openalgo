@@ -30,7 +30,7 @@ from services.agent.engines.procs import (
     kill_tree,
     run_probe,
 )
-from services.agent.engines.spec import EngineModel, EngineSpec
+from services.agent.engines.spec import EngineModel, EngineSpec, ModelParser
 from services.agent.engines.status import bounded_text
 from utils import real_threading
 from utils.logging import get_logger
@@ -138,12 +138,14 @@ def _found(spec: EngineSpec, options: tuple[EngineModel, ...], default: str | No
 
 
 def _read_printed(
-    spec: EngineSpec, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path
+    spec: EngineSpec,
+    parse: ModelParser,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
 ) -> EngineModels:
-    """Run the spec's ``live_args`` and read the models it prints with ``models.parse``."""
-    parse = spec.models.parse
-    if parse is None:
-        return _not_listed(spec)
+    """Run the spec's ``live_args`` and read the models it prints with ``parse``."""
     out = run_probe(
         [*argv, *spec.models.live_args],
         env=env,
@@ -166,7 +168,7 @@ def _read_live(
 ) -> EngineModels:
     """Start the CLI with the spec's ``live_args`` and ask it. Call from a real thread."""
     if spec.models.parse is not None:
-        return _read_printed(spec, argv, env=env, cwd=cwd)
+        return _read_printed(spec, spec.models.parse, argv, env=env, cwd=cwd)
     reader = LIVE_READERS[spec.protocol]
     deadline = time.monotonic() + MODELS_TIMEOUT_S
     try:

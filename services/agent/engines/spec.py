@@ -324,6 +324,10 @@ class EngineModel:
     label: str
 
 
+#: Reads the models a CLI printed: its models in order, and the default it names, if any.
+ModelParser = Callable[["ProbeOutput"], tuple[tuple[EngineModel, ...], str | None]]
+
+
 @dataclass(frozen=True)
 class ModelList:
     """Where an engine's models come from.
@@ -338,11 +342,13 @@ class ModelList:
 
     listed: tuple[EngineModel, ...] = ()
     live_args: tuple[str, ...] = ()
-    parse: Callable[[ProbeOutput], tuple[tuple[EngineModel, ...], str | None]] | None = None
+    parse: ModelParser | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
             raise ValueError("A ModelList takes listed or live_args, not both.")
+        if self.parse is not None and not self.live_args:
+            raise ValueError("A ModelList's parse reads what its live_args print.")
 
 
 @dataclass(frozen=True)

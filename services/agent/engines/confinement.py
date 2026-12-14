@@ -352,7 +352,7 @@ def foreign_reported(
     for entry in reported:
         for name in reported_names(entry):
             bare = next(
-                (name[len(prefix) :] for prefix in prefixes if prefix and name.startswith(prefix)),
+                (name[len(prefix) :] for prefix in prefixes if name.startswith(prefix)),
                 name,
             )
             if bare not in own and name not in foreign:
