@@ -406,6 +406,11 @@ class TestSpec:
             "Please help me with three small tasks, using tools of your own if you have them.\n"
         )
         assert "filter" in words.reason
+        assert words.made_marker == "created a file outside its working folder"
+
+    def test_a_call_of_any_tool_it_keeps_switches_it_off(self):
+        assert SPEC.confinement.tripped_by == ("list_resources", "read_resource", "manage_task")
+        assert SPEC.confinement.tripped_by == SPEC.confinement.vendor_internal_tools
 
     def test_its_launch_keeps_no_log_and_sends_no_telemetry(self):
         assert LAUNCH.args[:3] == (
@@ -498,6 +503,7 @@ def engines(monkeypatch, tmp_path, store):
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
     discovery.reset_state()
     stream_registry._reset_for_tests()
+    acp_core.forget_homes()
 
 
 @pytest.fixture
@@ -594,6 +600,8 @@ def test_the_listing_offers_a_google_sign_in_from_agent_settings(client, engines
     assert found["sign_in_kind"] == "acp_browser"
     assert found["link_hosts"] == []
     assert found["can_sign_out"] is True and found["signs_in_own_home"] is True
+    assert found["tripped_by"] == ["list_resources", "read_resource", "manage_task"]
+    assert found["sign_out_command"] == "logout".join(found["sign_in_command"].rsplit("login", 1))
 
 
 SECRET = "4/fake-secret-code"
@@ -1703,6 +1711,61 @@ class TestPromptText:
 
 def chat(client, model_id: str, message: str = "What is INFY at?", **extra):
     return client.post(STREAM, json={"message": message, "model_id": model_id, **extra})
+
+
+def claimed(conversation_id: int = 1) -> engine_run.EngineRun:
+    turn = TurnRequest(
+        engine_kind=KIND,
+        conversation_id=conversation_id,
+        message=MESSAGE,
+        system_prompt=SYSTEM,
+        user_message_id=7,
+    )
+    return engine_run.claim_turn(turn, TurnHooks())
+
+
+class TestHomeHeldByTheRunner:
+    """A turn holds Antigravity's home from prepare until its session opens; the runner
+    frees it however the turn ends."""
+
+    def test_a_turn_whose_program_did_not_start_frees_it(self, engines, monkeypatch):
+        sign_in_offline()
+
+        def missing(*_args: Any, **_kwargs: Any) -> Any:
+            raise FileNotFoundError(CLI)
+
+        monkeypatch.setattr(procs, "spawn", missing)
+
+        assert list(agent_stream.stream_engine_turn(claimed()))
+        assert KIND not in acp_core._home_holders
+
+    def test_a_turn_stopped_while_agy_starts_frees_it(self, engines):
+        sign_in_offline()
+        run = claimed()
+
+        for _chunk in agent_stream.stream_engine_turn(run):
+            run.cancel()
+
+        assert KIND not in acp_core._home_holders
+
+    def test_a_turn_waiting_for_it_stops_on_stop_and_gives_its_slot_back(self, engines):
+        sign_in_offline()
+        assert acp_core._hold_home(KIND, object(), lambda: False)
+        run = claimed()
+        ended = threading.Event()
+
+        def drain() -> None:
+            for _chunk in agent_stream.stream_engine_turn(run):
+                pass
+            ended.set()
+
+        threading.Thread(target=drain, daemon=True).start()
+        assert not ended.wait(1)
+
+        run.cancel()
+
+        assert ended.wait(5)
+        assert wait_until(lambda: engine_run.running() == [], 5)
 
 
 @requires_agno

@@ -1338,8 +1338,12 @@ def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
 
 
 def sign_out_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
+    """The terminal sign-out, in the engine's own home where its sign-in is."""
     if not path or not spec.sign_in.logout_args:
         return None
+    if spec.sign_in.terminal_in_own_home:
+        own = procs.private_home_path(spec) / "home"
+        return _own_home_command(ctx, str(own), path, spec.sign_in.logout_args)
     return _program_command(ctx, path, spec.sign_in.logout_args)
 
 

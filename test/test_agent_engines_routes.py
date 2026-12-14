@@ -80,6 +80,7 @@ SNAPSHOT_KEYS = {
     "last_retest",
     "confinement_reason",
     "loads_personal_instructions",
+    "tripped_by",
     "sandbox_blocked",
     "enabled",
     "reason",
