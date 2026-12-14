@@ -112,9 +112,10 @@ fix, live in [docs/releases](releases/).
   else the first one you added and kept switched on, else your recent model,
   checked against the last list OpenCode gave when it cannot list its models
   now), and starts OpenCode on it, as both its model and its small model. A
-  model OpenCode does not offer stops the reply with a sentence saying so.
-  OpenCode's extra call that names each session is off, so a reply calls
-  only that model.
+  model OpenCode does not offer stops the reply with a sentence saying so. A
+  chat right after OpenAlgo starts waits briefly for its first check of
+  OpenCode, so it starts on that model too. OpenCode's extra call that names
+  each session is off, so a reply calls only that model.
 - **The log says what OpenCode said.** A safety test that does not pass now
   logs OpenCode's own words for the failure next to the result. Those words,
   and those of any error the reply shows in other words, are logged with

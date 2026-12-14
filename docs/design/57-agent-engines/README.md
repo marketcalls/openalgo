@@ -1141,12 +1141,18 @@ OpenAlgo does not know adds.
   row added for OpenCode, else the trader's recent model; when `opencode
   models` could not be read now, `ModelList.default_unlisted` reads that
   recent model against the last list OpenCode gave (`models.known_models`),
-  and with none names no model). Every turn starts with
+  and with none names no model). A chat on the default row right after
+  OpenAlgo starts waits up to 30 s for discovery's first check, which reads
+  that default (`chat.FIRST_CHECK_WAIT_S`). Every turn starts with
   `OPENCODE_CONFIG_CONTENT` holding that model as `model` and `small_model`
-  and the title agent disabled (`launch_config`), set over the inline
-  configuration the turn's environment already carries, never in its place;
-  opencode loads it after its configuration folders whatever
-  `OPENCODE_DISABLE_PROJECT_CONFIG` says. Since opencode then reports that
+  and the title agent disabled (`launch_config`), over the provider and model
+  keys of the inline configuration the turn's environment already carries
+  (`opencode.CARRIED_KEYS`: `provider`, `enabled_providers`,
+  `disabled_providers`, `model`, `small_model`). Every other carried key is
+  dropped, `agent` included, since an agent's own `permission` outranks
+  `OPENCODE_PERMISSION`; nothing hostile reaches that variable today, and
+  this keeps it so by construction. opencode loads it after its
+  configuration folders whatever `OPENCODE_DISABLE_PROJECT_CONFIG` says. Since opencode then reports that
   model as the session's own whether it offers it or not, the core checks a
   named model against the session's offered models whenever the session
   lists them, and refuses a turn on one it does not offer with "does not

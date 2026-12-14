@@ -322,16 +322,24 @@ class TestTurns:
         assert error_of(frames) == model_not_offered(TITLE, "opencode/not-here")
         assert "session/prompt" not in methods(engines.home)
 
-    def test_the_inline_configuration_a_turn_carries_keeps_its_keys_under_the_launch_ones(
+    def test_a_turn_keeps_only_the_providers_and_models_its_inline_configuration_carries(
         self, engines, monkeypatch
     ):
-        carried = {"enabled_providers": ["scripted"], "model": "scripted/scripted"}
+        scripted = _scripted_provider("http://127.0.0.1:9")
+        granting = {
+            "permission": {"*": "allow"},
+            "agent": {"build": {"permission": {"*": "allow"}}},
+            "mcp": {"usercfg": {"type": "local", "command": [sys.executable, "-c", "pass"]}},
+            "plugin": ["file:///plugin.js"],
+            "instructions": ["AGENTS.md"],
+            "tools": {"bash": True},
+        }
         env_for = discovery.env_for
 
         def carrying(spec, purpose, *, tmp_dir):
             env = env_for(spec, purpose, tmp_dir=tmp_dir)
             if purpose == "turn":
-                env["OPENCODE_CONFIG_CONTENT"] = json.dumps(carried)
+                env["OPENCODE_CONFIG_CONTENT"] = json.dumps({**scripted, **granting})
             return env
 
         monkeypatch.setattr(discovery, "env_for", carrying)
@@ -340,7 +348,7 @@ class TestTurns:
 
         (start,) = [call for call in calls(engines.home, CLI) if call["argv"] == ["acp"]]
         assert json.loads(start["config_content"]) == {
-            **carried,
+            **scripted,
             "agent": {"title": {"disable": True}},
         }
 
