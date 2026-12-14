@@ -4,7 +4,7 @@ import json
 import threading
 import time
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pandas as pd
 
@@ -14,6 +14,7 @@ from broker.nubra.api.baseurl import (
     get_nubra_headers,
     get_url,
 )
+from database.market_calendar_db import get_market_timings_for_date
 from database.token_db import get_br_symbol, get_token
 from utils import runtime
 from utils.broker_backpressure import BrokerBusyError, max_queue_wait
@@ -24,6 +25,80 @@ from utils.shared_executors import get_executor
 from .nubrawebsocket import NubraWebSocket
 
 logger = get_logger(__name__)
+
+#: Index history follows its exchange's session in the market calendar.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
+
+#: Length of one candle, in seconds, for each intraday interval Nubra serves.
+_IST_OFFSET_SECONDS = 19800
+
+#: What Nubra's timeseries rejection says when the window holds no candles.
+_NO_CANDLES_REJECTION = "not found in data"
+_INTRADAY_SECONDS = {"1s": 1, "1m": 60, "2m": 120, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600}
+
+
+def _session_window_epoch(day: date, exchange: str, cache: dict) -> tuple[int, int] | None:
+    """The exchange's session on `day` as (open, close) epoch seconds, from the market calendar.
+
+    A special session answers its own window (Muhurat). None when the calendar has
+    no session for the day or cannot be read: no session time is assumed here.
+    `cache` holds one answer per day for the length of one history request.
+    """
+    key = (day, exchange)
+    if key not in cache:
+        window = None
+        calendar_exchange = _CALENDAR_EXCHANGE.get(exchange, exchange)
+        try:
+            for row in get_market_timings_for_date(day) or []:
+                if row.get("exchange") == calendar_exchange and row.get("start_time") and row.get("end_time"):
+                    window = (int(row["start_time"]) // 1000, int(row["end_time"]) // 1000)
+                    break
+        except Exception:
+            logger.exception(f"Market timings for {day} could not be read")
+        cache[key] = window
+    return cache[key]
+
+
+def keep_session_candles(df: pd.DataFrame, exchange: str, interval: str) -> pd.DataFrame:
+    """Keep only the intraday candles that belong to the exchange's session.
+
+    Nubra sends more than the session: the pre-open discovered price as a flat
+    candle (RELIANCE 11-12-2026 09:09), one tick at 09:14:59, a flat candle every
+    minute from 08:50 for an index, and from 7 December 2026 the closing session
+    after 15:30 (1m to 15:39, a 5m candle at 15:35, a 15m candle at 15:30). The
+    chart builds 10m, 45m, 2h, 3h and 4h from these and refuses the whole series
+    when one source candle starts outside the session ("Unknown source candle
+    boundaries"). So a candle that ends at or before the open, or starts at or
+    after the close, is left out, and a candle that starts before the open but
+    runs past it holds session trades and is moved to the open (the 1h candle at
+    14:00 on the Muhurat session of 8 November, which opens at 14:20). A day the
+    calendar does not cover keeps every candle, and so does a daily, weekly or
+    monthly one.
+    """
+    length = _INTRADAY_SECONDS.get(interval)
+    if length is None or df.empty:
+        return df
+    windows: dict = {}
+    stamps = []
+    keep = []
+    for ts in df["timestamp"]:
+        ts = int(ts)
+        window = _session_window_epoch(pd.Timestamp(ts + _IST_OFFSET_SECONDS, unit="s").date(), exchange, windows)
+        if window is None:
+            stamps.append(ts)
+            keep.append(True)
+            continue
+        opened, closed = window
+        keep.append(ts + length > opened and ts < closed)
+        stamps.append(max(ts, opened))
+    out = df.assign(timestamp=stamps)[keep]
+    if not out["timestamp"].is_unique:
+        # A candle moved to the open can meet one already there.
+        out = out.groupby("timestamp", as_index=False).agg(
+            {"close": "last", "high": "max", "low": "min", "open": "first", "volume": "sum", "oi": "last"}
+        )
+    return out.reset_index(drop=True)
+
 
 # --- How many requests may wait on the Nubra feed at once, under gthread ---
 # A quote or depth request here subscribes on a WebSocket and then waits
@@ -312,7 +387,7 @@ class BrokerData:
             # --- Attempt 1: WebSocket index channel ---
             ws_quote = self._get_quotes_via_websocket(symbol, exchange)
             if ws_quote:
-                return ws_quote
+                return self._with_prev_close(ws_quote, symbol, exchange)
 
             # --- Attempt 2: REST API (only for non-index symbols) ---
             if not exchange.endswith('_INDEX'):
@@ -341,12 +416,35 @@ class BrokerData:
             logger.error(f"Error fetching quotes for {symbol} on {exchange}: {str(e)}")
             raise Exception(f"Error fetching quotes: {str(e)}")
 
+    def _with_prev_close(self, quote: dict, symbol: str, exchange: str) -> dict:
+        """Fill a zero prev_close of an instrument quote from the REST orderbook.
+
+        The index feed carries the previous close and the orderbook feed does
+        not, so a quote answered from the orderbook feed (whichever feed delivers
+        first wins) left it 0, intermittently. /orderbooks sends it with every
+        reply. An index has no REST quote, so its previous close comes from the
+        index feed alone.
+        """
+        if quote.get("prev_close") or exchange.endswith("_INDEX"):
+            return quote
+        try:
+            rest_quote = self._get_quotes_via_rest(symbol, exchange)
+        except NubraSessionExpired:
+            raise
+        except Exception:
+            logger.exception(f"Previous close for {symbol} on {exchange} could not be read")
+            return quote
+        if rest_quote and rest_quote.get("prev_close"):
+            return {**quote, "prev_close": rest_quote["prev_close"]}
+        return quote
+
     @_feed_gated(on_busy=lambda self, symbol, exchange: None)
     def _get_quotes_via_websocket(self, symbol: str, exchange: str) -> dict:
         """
         Try to get quotes via WebSocket channels.
 
-        For indices: subscribes to OHLCV channel.
+        For indices: subscribes to the OHLCV channel (open) and the index
+        channel (previous close, which the OHLCV channel does not carry).
         For instruments: subscribes to BOTH index and orderbook channels in
         parallel, waits once, then checks both — eliminating the double
         subscribe/wait cycle that previously added ~5s latency.
@@ -362,6 +460,7 @@ class BrokerData:
         ws_exchange = None
         token_int = None
         orderbook_subscribed = False
+        index_also = False  # index request that also holds the index channel
 
         try:
             websocket = self.get_websocket()
@@ -389,6 +488,7 @@ class BrokerData:
                 success = websocket.subscribe_ohlcv([br_symbol], "1m", ws_exchange)
                 if success:
                     subscribed_type = "ohlcv"
+                    index_also = bool(websocket.subscribe_index([br_symbol], ws_exchange))
             else:
                 logger.info(f"Subscribing to WS index for {br_symbol} on {ws_exchange}")
                 success = websocket.subscribe_index([br_symbol], ws_exchange)
@@ -412,10 +512,12 @@ class BrokerData:
             # ends as soon as the index channel, which is read first below, has
             # its quote; otherwise it lasts the full time, as before.
             def index_quote_arrived():
-                if is_index_request:
-                    return False
                 quote = websocket.get_quote(ws_exchange, br_symbol)
-                return bool(quote) and quote.get("ltp", 0) > 0
+                if not quote or quote.get("ltp", 0) <= 0:
+                    return False
+                # An index quote is complete once the index channel has added
+                # the previous close to the candle channel's open.
+                return not is_index_request or not index_also or quote.get("prev_close", 0) > 0
 
             _wait_for_feed(index_quote_arrived, _QUOTE_WAIT_SECONDS)
 
@@ -470,6 +572,8 @@ class BrokerData:
                     if subscribed_type == "ohlcv" and br_symbol and ws_exchange:
                         websocket.unsubscribe_ohlcv([br_symbol], "1m", ws_exchange)
                     elif subscribed_type == "index" and br_symbol and ws_exchange:
+                        websocket.unsubscribe_index([br_symbol], ws_exchange)
+                    if index_also:
                         websocket.unsubscribe_index([br_symbol], ws_exchange)
                     if orderbook_subscribed and token_int is not None:
                         websocket.unsubscribe_orderbook([token_int])
@@ -902,6 +1006,10 @@ class BrokerData:
             fields = ["open", "high", "low", "close"]
             if instrument_type != "INDEX":
                 fields.append("tick_volume")
+            # Open interest is a plain count (not paise) and exists for futures
+            # and options on NSE, BSE and MCX (verified live 14-12-2026).
+            if instrument_type in ("FUT", "OPT"):
+                fields.append("cumulative_oi")
 
             # Convert dates to datetime objects
             from_date = pd.to_datetime(start_date)
@@ -910,7 +1018,9 @@ class BrokerData:
             # Set chunk size based on interval
             # Nubra limits: intraday = 3 months, daily+ = 10 years
             chunk_limits = {
-                "1s": 7,      # 7 days for second data
+                # Nubra refuses a query below 1m whose start and end fall on
+                # different dates, so second data is fetched one day at a time.
+                "1s": 1,
                 "1m": 30,     # 30 days for minute data
                 "2m": 30,
                 "3m": 60,
@@ -918,7 +1028,7 @@ class BrokerData:
                 "15m": 60,
                 "30m": 90,
                 "1h": 90,     # 90 days for hourly
-                "D": 365,     # 1 year chunks for daily
+                "D": 3650,    # Nubra serves daily candles up to 10 years in one query
                 "W": 1000,    # ~3 years for weekly
                 "M": 1500,    # ~4 years for monthly
             }
@@ -1011,7 +1121,21 @@ class BrokerData:
                     # a rejection - surface it, otherwise a malformed query looks
                     # identical to a genuinely empty range and the caller only
                     # ever sees "no data".
-                    if isinstance(response, dict) and response.get("error"):
+                    if (
+                        isinstance(response, dict)
+                        and response.get("error")
+                        and _NO_CANDLES_REJECTION in str(response.get("error")).lower()
+                    ):
+                        # A window before the contract's first trading day comes
+                        # back as an error naming a field "not found in data"
+                        # (NIFTY29DEC26FUT before 30-09-2026), not as an empty
+                        # series. It is a range with no candles, so it is
+                        # skipped like one: raising it made the chart's request
+                        # for older history fail with "History".
+                        logger.debug(
+                            f"Nubra has no candles for {br_symbol} from {start_iso} to {end_iso}"
+                        )
+                    elif isinstance(response, dict) and response.get("error"):
                         last_failure = ("rejection", str(response.get("error")))
                         logger.error(
                             f"Nubra timeseries rejected {br_symbol} "
@@ -1035,6 +1159,7 @@ class BrokerData:
                                 low_data = symbol_data.get("low", [])
                                 close_data = symbol_data.get("close", [])
                                 volume_data = symbol_data.get("tick_volume", []) or symbol_data.get("cumulative_volume", [])
+                                oi_data = symbol_data.get("cumulative_oi", [])
 
                                 # Process each field and merge into all_candles
                                 for item in open_data:
@@ -1065,6 +1190,11 @@ class BrokerData:
                                     ts = item.get("ts", 0)
                                     if ts in all_candles:
                                         all_candles[ts]["volume"] = int(item.get("v", 0))
+
+                                for item in oi_data:
+                                    ts = item.get("ts", 0)
+                                    if ts in all_candles:
+                                        all_candles[ts]["oi"] = int(item.get("v", 0))
 
                                 logger.debug(f"Debug - Chunk received {len(close_data)} candles")
 
@@ -1117,12 +1247,20 @@ class BrokerData:
             # Convert to Unix epoch (seconds)
             df["timestamp"] = df["timestamp"].astype("int64") // 10**9
 
-            # Add OI column (Nubra doesn't provide OI in timeseries API)
-            df["oi"] = 0
+            # Open interest comes from cumulative_oi for futures and options; a
+            # candle without one, and every cash or index candle, carries 0.
+            if "oi" not in df.columns:
+                df["oi"] = 0
+            df["oi"] = df["oi"].fillna(0)
 
             # Ensure proper column types
             numeric_columns = ["open", "high", "low", "close", "volume"]
             df[numeric_columns] = df[numeric_columns].apply(pd.to_numeric)
+            # Nubra's tick volume can go negative (ALUMINI31DEC26FUT 5m on
+            # 23-11-2026 21:45 held -1,387,600). The chart refuses a series with
+            # one negative volume ("History contains an invalid candle") on every
+            # interval that reads it, so the volume is 0 and the prices stay.
+            df["volume"] = df["volume"].clip(lower=0)
             df["oi"] = df["oi"].astype(int)
 
             # Sort by timestamp and remove duplicates
@@ -1134,6 +1272,8 @@ class BrokerData:
 
             # Reorder columns to match OpenAlgo REST API format
             df = df[["close", "high", "low", "open", "timestamp", "volume", "oi"]]
+
+            df = keep_session_candles(df, exchange, interval)
 
             logger.info(f"Debug - Received {len(df)} candles for {symbol}")
             return df
