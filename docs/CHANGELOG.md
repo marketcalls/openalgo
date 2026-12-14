@@ -67,8 +67,8 @@ fix, live in [docs/releases](releases/).
 - **Claude Code and Codex read what the backup model answered, past a
   report.** When a backup model answered while the engine could not, the
   engine's next turn is handed those answers. A routine's report written into
-  the chat after them hid them all; the engine now reads past reports to its
-  own last answer, and reads the reports too.
+  the chat after them hid them all; the engine now reads past reports, which
+  reach every turn on their own, to its own last answer.
 
 ### Agent: see what the bot is doing, and when
 

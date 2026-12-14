@@ -208,7 +208,7 @@ class TestTheHistory:
         handed = backup_model.carryover(9, "Claude Code")
 
         assert "Trader: Quote SBIN\n\nAnswer: SBIN is at 812." in handed
-        assert "NIFTY broke out." in handed
+        assert "NIFTY broke out." not in handed
         assert "The engine's answer" not in handed
 
     def test_nothing_is_handed_over_when_the_engine_answered_last(self, monkeypatch):
