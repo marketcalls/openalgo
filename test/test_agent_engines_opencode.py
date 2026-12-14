@@ -35,7 +35,7 @@ from services.agent.engines.acp import opencode
 from services.agent.engines.confinement import foreign_reported, report_name
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
-from services.agent.engines.spec import get_spec, tool_prefix_of
+from services.agent.engines.spec import ModelList, get_spec, tool_prefix_of
 from services.agent.frames import ErrorKind
 from services.agent.tools import TOOLKITS, agno_available
 from utils import stream_registry
@@ -235,6 +235,10 @@ class TestSpec:
 
     def test_it_is_capped_in_memory(self):
         assert SPEC.memory_cap_mb == opencode.MEMORY_CAP_MB
+
+    def test_a_model_parser_needs_the_arguments_whose_output_it_reads(self):
+        with pytest.raises(ValueError, match="live_args"):
+            ModelList(parse=opencode.parse_models)
 
 
 @pytest.fixture
