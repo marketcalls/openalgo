@@ -73,6 +73,9 @@ fix, live in [docs/releases](releases/).
   chat opens with the code's output, but no model turn had read it, so asking
   the bot about it there found nothing. Every turn in that chat now reads the
   output as outside text, on API models, Claude Code and Codex.
+- **Quieter logs for premium charts.** A combined premium or straddle chart
+  wrote two INFO lines for every bar, about 3,000 lines a view. Finding the
+  ATM strike and building an option symbol now log at DEBUG.
 
 ### Agent: see what the bot is doing, and when
 
