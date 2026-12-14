@@ -103,21 +103,36 @@ function ViewNotes({
   failed: boolean
 }) {
   const indexedAt = onChart && view.chart?.view === 'lines' ? view.chart.indexedAt : null
-  const { cut, dropped, hidden } = view.table
   return (
     <>
       {indexedAt && <Note>Indexed to 100 at {indexedAt}</Note>}
-      {cut && !view.reason?.includes(cut) && <Note>{sentence(cut)}</Note>}
       {view.reason && <Note>Shown as a table: {view.reason}</Note>}
-      {hidden && <Note>{sentence(hidden)}</Note>}
+      {leftOut(view.table, view.reason).map((note) => (
+        <Note key={note}>{note}</Note>
+      ))}
       {failed && <Note>The chart could not be drawn, so the stored rows are shown.</Note>}
-      {dropped > 0 && (
-        <Note>
-          {dropped} more {dropped === 1 ? 'row was' : 'rows were'} read than this view holds.
-        </Note>
-      )}
     </>
   )
+}
+
+/**
+ * What a table's read left out, a line each, but not what `reason` already says.
+ * Results with columns of their own are a table each, so each says it under its name.
+ */
+function leftOut(table: DataTable, reason: string | null): string[] {
+  if (table.parts.length > 0) {
+    return table.parts.flatMap((part) =>
+      leftOut(part, null).map((note) => `${part.name ?? 'A result'}: ${note}`)
+    )
+  }
+  const notes: string[] = []
+  if (table.cut && !reason?.includes(table.cut)) notes.push(sentence(table.cut))
+  if (table.hidden) notes.push(sentence(table.hidden))
+  if (table.dropped > 0) {
+    const rows = table.dropped === 1 ? 'row was' : 'rows were'
+    notes.push(`${table.dropped} more ${rows} read than this view holds.`)
+  }
+  return notes
 }
 
 const VIEW_NAMES: Record<string, string> = {

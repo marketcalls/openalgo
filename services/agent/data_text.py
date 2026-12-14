@@ -86,19 +86,34 @@ def _text_tables(spec: Mapping[str, Any]) -> list[_TextTable]:
 
 
 def _closing(spec: Mapping[str, Any]) -> list[str]:
-    """What follows the rows: what the read left out, then why the view is a table."""
+    """What follows the rows: what each read left out, then why the view is a table.
+
+    Results with columns of their own are a table each, so each says what it
+    left out under its result's name.
+    """
     reason = spec.get("reason")
     reason = reason if isinstance(reason, str) else ""
     found = spec.get("table")
     table: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
+    parts = [part for part in table.get("parts") or () if isinstance(part, Mapping)]
+    lines = [
+        f"{part.get('name') or 'A result'}: {note}"
+        for part in parts
+        for note in _left_out(part, "")
+    ] or _left_out(table, reason)
+    if reason:
+        lines.append(f"Shown as a table: {reason}.")
+    return lines
+
+
+def _left_out(table: Mapping[str, Any], reason: str) -> list[str]:
+    """A table's lines on what its read left out, but not what ``reason`` already says."""
     cut, hidden = table.get("cut"), table.get("hidden")
     lines = []
     if isinstance(cut, str) and cut and cut not in reason:
         lines.append(f"{cut[:1].upper()}{cut[1:]}.")
     if isinstance(hidden, str) and hidden:
         lines.append(f"{hidden}.")
-    if reason:
-        lines.append(f"Shown as a table: {reason}.")
     return lines
 
 

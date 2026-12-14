@@ -140,6 +140,38 @@ describe('a data view', () => {
     ).toBeInTheDocument()
   })
 
+  it('gives each result of its own its notes, named by that result', () => {
+    const parts = {
+      ...RANKED,
+      view: 'table',
+      chart: null,
+      table: {
+        columns: [{ key: 'source', label: 'Source', kind: 'text', format: 'number' }],
+        rows: [['wide'], ['funds']],
+        dropped: 0,
+        hidden: null,
+        cut: null,
+        parts: [
+          {
+            ...TABLE,
+            name: 'wide',
+            hidden: '10 more columns are not shown: W47, W48',
+            cut: 'the read left 3 results out',
+          },
+          { ...TABLE, name: 'funds', dropped: 2 },
+        ],
+      },
+    }
+
+    render(<DataViewCard spec={parts} title="Wide and narrow" />)
+
+    expect(screen.getByText('wide: 10 more columns are not shown: W47, W48.')).toBeInTheDocument()
+    expect(screen.getByText('wide: The read left 3 results out.')).toBeInTheDocument()
+    expect(
+      screen.getByText('funds: 2 more rows were read than this view holds.')
+    ).toBeInTheDocument()
+  })
+
   it('names each result whose rows sit in a table of their own', () => {
     const parts = {
       ...RANKED,

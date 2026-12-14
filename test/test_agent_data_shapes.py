@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -925,3 +926,46 @@ class TestTheFigureALineIsDrawnFrom:
 
         assert [line["key"] for line in chart["series"]] == ["CH_CLOSING_PRICE"]
         assert chart["series"][0]["values"] == [1511.0, 1512.0, 1513.0]
+
+
+class TestNotesOfEachResult:
+    WIDE = {"data": [{"symbol": "SBIN", **{f"w{i:02}": float(i) for i in range(57)}}]}
+    NARROW = {"data": [{"availablecash": 245310.75}]}
+
+    def test_a_wide_result_beside_a_narrow_one_keeps_its_note_named_by_result(self) -> None:
+        spec = choose("table", [named(self.WIDE, "wide"), named(self.NARROW, "funds")]).spec
+
+        text = data_text.as_text(spec)
+        markdown = data_text.as_markdown(spec)
+
+        hidden = f"wide: {58 - data_table.MAX_COLUMNS} more columns are not shown: W47"
+        assert hidden in text and hidden in markdown.replace("\\", "")
+        assert "funds:" not in text
+
+    def test_a_cut_result_beside_another_says_which_one_was_cut(self) -> None:
+        cut = named({"data": [{"symbol": "SBIN", "ltp": 812.5}]}, "quotes")
+        cut = Named(cut.name, replace(cut.table, cut="the read left 3 results out"))
+
+        spec = choose("table", [cut, named(self.NARROW, "funds")]).spec
+
+        assert "quotes: The read left 3 results out." in data_text.as_text(spec).splitlines()
+
+
+class TestFiguresPastTheCap:
+    def test_a_wide_result_with_one_figure_in_view_still_has_several(self) -> None:
+        rows = [
+            {
+                "symbol": name,
+                **{f"t{i:02}": f"note {i}" for i in range(46)},
+                **{f"m{i:02}": float(i + row) for i in range(6)},
+            }
+            for row, name in enumerate(("SBIN", "TCS", "INFY", "WIPRO", "ITC"))
+        ]
+
+        table = read_table({"data": rows})
+
+        assert table is not None and [c.key for c in table.numbers()] == ["m00"]
+        assert detect([Named("r1", table)]) == (
+            "table",
+            "it has several figures and none was named to show",
+        )

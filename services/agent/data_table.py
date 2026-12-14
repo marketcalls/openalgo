@@ -145,8 +145,8 @@ class Table:
     dropped: int = 0
     #: What the read itself left out, in words, when its answer says it left rows out.
     cut: str | None = None
-    #: The headings of columns past :data:`MAX_COLUMNS` that are not read.
-    hidden: tuple[str, ...] = ()
+    #: The columns past :data:`MAX_COLUMNS` whose cells are not read.
+    hidden: tuple[Column, ...] = ()
 
     def index(self, key: str) -> int | None:
         for position, column in enumerate(self.columns):
@@ -416,10 +416,7 @@ def read_table(payload: Any, keep: Collection[str] = ()) -> Table | None:
     keys = keys[:MAX_COLUMNS] + [key for key in past if key in keep]
     if not keys:
         return None
-    columns = tuple(
-        Column(key, _heading(key), cell_kind(key, [record.get(key) for record in flat]))
-        for key in keys
-    )
+    columns = tuple(_column(key, flat) for key in keys)
     rows = tuple(
         tuple(
             float(cell) if column.kind == NUMBER and _figure_text(cell) else cell
@@ -431,5 +428,9 @@ def read_table(payload: Any, keep: Collection[str] = ()) -> Table | None:
         columns,
         rows,
         dropped=max(0, len(records) - MAX_ROWS),
-        hidden=tuple(_heading(key) for key in past if key not in keep),
+        hidden=tuple(_column(key, flat) for key in past if key not in keep),
     )
+
+
+def _column(key: str, records: Sequence[Mapping[str, Any]]) -> Column:
+    return Column(key, _heading(key), cell_kind(key, [record.get(key) for record in records]))

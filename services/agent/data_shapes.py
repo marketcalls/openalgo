@@ -242,7 +242,16 @@ def _time_column(table: Table) -> Column | None:
 
 def _measures(table: Table) -> list[Column]:
     """The numeric columns a view may draw: every number but ids, tokens, sizes and strikes."""
-    return [column for column in table.numbers() if not _IGNORED_NUMBERS.search(column.key.lower())]
+    return [column for column in table.numbers() if _is_measure(column)]
+
+
+def _is_measure(column: Column) -> bool:
+    return column.kind == NUMBER and not _IGNORED_NUMBERS.search(column.key.lower())
+
+
+def _figure_count(table: Table, measures: Sequence[Column]) -> int:
+    """The figures a result holds, those past the reader's columns included."""
+    return len(measures) + sum(_is_measure(column) for column in table.hidden)
 
 
 def _pick(table: Table, asked: str | None, prefer: Callable[[str], bool] | None) -> Column | None:
@@ -705,13 +714,13 @@ def _joined(sources: Sequence[Named]) -> Table:
         ),
     )
     cuts = [source.table.cut for source in sources if source.table.cut]
-    hidden = dict.fromkeys(heading for source in sources for heading in source.table.hidden)
+    hidden = {column.key: column for source in sources for column in source.table.hidden}
     return Table(
         columns,
         tuple(rows),
         dropped=sum(source.table.dropped for source in sources),
         cut="; ".join(cuts) or None,
-        hidden=tuple(hidden),
+        hidden=tuple(hidden.values()),
     )
 
 
@@ -786,8 +795,9 @@ def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
     """
     table = _joined(sources)
     measures = _measures(table)
+    figures = _figure_count(table, measures)
     if len(table.rows) == 1:
-        if len(measures) == 1:
+        if figures == 1:
             return HEADLINE, None
         try:
             _meter(table, {})
@@ -800,7 +810,7 @@ def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
         return COMPARE, None
     if _label_column(table) is None:
         return TABLE, "no column names each row"
-    if len(measures) != 1:
+    if figures != 1:
         return TABLE, "it has several figures and none was named to show"
     only = measures[0]
     numbers = [number for number in _floats(table.values(only.key)) if number is not None]
@@ -946,7 +956,7 @@ def table_spec(sources: Sequence[Named]) -> dict[str, Any]:
         "rows": rows,
         "dropped": table.dropped + len(table.rows) - len(rows),
         "cut": table.cut,
-        "hidden": _hidden(table.hidden),
+        "hidden": _hidden([column.label for column in table.hidden]),
         "by_source": len(sources) > 1,
     }
 
