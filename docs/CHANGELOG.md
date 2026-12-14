@@ -37,11 +37,30 @@ fix, live in [docs/releases](releases/).
   that loads settings from a server (a `wellknown` sign-in), OpenAlgo does
   not run OpenCode, and Agent settings says why and how to remove it. Each
   reply checks again before it starts.
-- **An expired key says what to do.** When OpenCode's key has expired or is
-  refused, the reply and the safety test say so and how to fix it: make a new
-  key in OpenCode Console, then run `opencode auth login` (the `docker exec`
-  form in a container) and paste it. The key and your workspace are never
-  shown.
+- **OpenCode's default is your recent model.** OpenAlgo runs OpenCode with
+  homes of its own, so OpenCode could not see the model you last used in it
+  and fell back to an OpenCode Zen model, which fails while a Zen key that
+  has expired is stored. OpenAlgo now reads your recent-model list
+  (`~/.local/state/opencode/model.json`, never your keys) and uses the newest
+  model OpenCode lists as its default, for chats and the safety test.
+- **The safety test runs on the model you choose.** The Engines row has a
+  "Model to test on" choice: one of the models OpenCode lists, or its
+  default. OpenAlgo keeps it for later tests, and with none chosen it uses the
+  first model you added for OpenCode. The result says which model it ran on.
+  If a test on the default does not answer, the row says so and asks for a
+  model from another sign-in.
+- **An expired key names its sign-in.** When a key has expired or is
+  refused, the reply and the safety test say which sign-in it is (the
+  OpenCode Zen key, sign-in "OpenCode"; OpenCode Go; or the provider's own)
+  and how to fix it: `opencode auth logout` and choose that sign-in to drop
+  only that key (Zen's free models then need no key, your other sign-ins
+  stay), or a new key from OpenCode Console added with `opencode auth login`
+  (the `docker exec` form in a container), or a model from another sign-in.
+  OpenCode Go with no active plan or a bad key says to check the plan and
+  the key. The key and your workspace are never shown.
+- **A message that begins with "/" reaches the model.** OpenCode runs such a
+  message as one of its own commands; OpenAlgo now sends it as the trader's
+  message instead.
 - **A folder OpenAlgo cannot use is named.** If OpenCode's own folder is open
   to other accounts or is not a folder, Agent settings names it and says to
   make it yours or remove it.
