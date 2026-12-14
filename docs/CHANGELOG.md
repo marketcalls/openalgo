@@ -68,9 +68,14 @@ fix, live in [docs/releases](releases/).
   settings folder of OpenAlgo's own, so your `~/.config/opencode` and
   `~/.opencode` settings, rules, agents, plugins, MCP servers and AGENTS.md,
   and a folder's OpenCode settings, are not loaded. Your sign-in still
-  works: OpenCode keeps reading it from its usual data folder. Settings an
-  administrator installs for the whole machine still load; the safety test
-  reports any tool they add.
+  works: OpenCode keeps reading it from its usual data folder. Its sessions
+  and its folder for machine-wide settings are OpenAlgo's own too, so an
+  OpenCode console account's organisation settings do not load.
+- **OpenCode waits while other settings could reach it.** While the machine
+  has OpenCode settings an administrator manages, or OpenCode has a sign-in
+  that loads settings from a server (a `wellknown` sign-in), OpenAlgo does
+  not run OpenCode, and Agent settings says why and how to remove it. Each
+  reply checks again before it starts.
 - **Any model OpenCode lists.** The model picker shows what `opencode models`
   prints.
 - **Held to 4 GB.** A reply whose OpenCode grows past 4 GB of memory is

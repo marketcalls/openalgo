@@ -112,6 +112,10 @@ logger = get_logger(__name__)
 VERSION_TIMEOUT_S = 8.0
 LOGIN_SHELL_TIMEOUT_S = 5.0
 SNAPSHOT_TTL_S = 60.0
+#: How long a status answer that let a turn start lets later turns of the same
+#: program start without asking again, for a spec whose status gates its
+#: turns. Asking costs opencode 1.19.0 about a second and 600 MB.
+TURN_STATUS_FRESH_S = 30.0
 #: How long a route waits for a path check on the engine-probe thread.
 VALIDATE_TIMEOUT_S = 30.0
 MAX_CLI_PATH_CHARS = 4096
@@ -899,6 +903,8 @@ _idle = real_threading.Event()
 _idle.set()
 _follow_up: tuple[tuple[tuple[str, str], ...], bool] | None = None
 _invalidated = False
+#: ``(kind, *argv)``: when a status answer last let a turn start.
+_turn_passed: dict[tuple[str, ...], float] = {}
 
 
 def _paths_key(cli_paths: Mapping[str, str] | None) -> tuple[tuple[str, str], ...]:
@@ -1074,6 +1080,7 @@ def reset_state() -> None:
         _idle.set()
         _follow_up = None
         _invalidated = False
+        _turn_passed.clear()
 
 
 def env_for(spec: EngineSpec, purpose: str, *, tmp_dir: Path | None) -> dict[str, str]:
@@ -1083,6 +1090,37 @@ def env_for(spec: EngineSpec, purpose: str, *, tmp_dir: Path | None) -> dict[str
     threads only.
     """
     return child_env(spec, purpose, search_path=os.pathsep.join(search_path()), tmp_dir=tmp_dir)
+
+
+def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str | None:
+    """Why a turn of ``spec`` must not start now, or None. Real threads only.
+
+    ``StatusCheck.refuse`` is asked every time. For a spec whose
+    ``StatusCheck.gates_turns``, the CLI at ``argv`` is asked again unless a
+    known answer let a turn start less than :data:`TURN_STATUS_FRESH_S`
+    before, and an unknown answer refuses the turn with its sentence.
+
+    Raises:
+        ScratchRootError: The probe folder could not be made.
+    """
+    check = spec.status
+    if check is None:
+        return None
+    refused = check.refuse() if check.refuse is not None else None
+    if refused is not None or not check.gates_turns:
+        return refused
+    key = (spec.kind, *argv)
+    with _state_lock:
+        passed = _turn_passed.get(key)
+    if passed is not None and time.monotonic() - passed < TURN_STATUS_FRESH_S:
+        return None
+    cwd, _ = probe_dirs()
+    answer = check_sign_in(spec, list(argv), env=env_for(spec, "status", tmp_dir=tmp_dir), cwd=cwd)
+    if answer.signed_in is None:
+        return answer.detail or f"OpenAlgo could not ask {spec.title} about its sign-in."
+    with _state_lock:
+        _turn_passed[key] = time.monotonic()
+    return None
 
 
 def current_state(kind: str) -> EngineState | None:

@@ -907,11 +907,15 @@ class EngineRun:
             tmp = folder / "tmp"
             tmp.mkdir(mode=0o700, exist_ok=True)
             env = discovery.env_for(self.spec, "turn", tmp_dir=tmp)
+            refusal = discovery.turn_refusal(self.spec, self._program, tmp_dir=tmp)
         except procs.ScratchRootError as exc:
             self._end([Error(message=exc.sentence, kind=ErrorKind.CONFIG), _incomplete()])
             return
         except OSError:
             self._folder_failed()
+            return
+        if refusal is not None:
+            self._end([Error(message=refusal, kind=ErrorKind.CONFIG), _incomplete()])
             return
         if self.request.web and not self._open_guard(env):
             return

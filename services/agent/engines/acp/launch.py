@@ -72,6 +72,9 @@ class AcpLaunch:
             has is one of the turn's bridge tools; one that is not is a breach.
         error_sentence: The trader's sentence for an error the engine
             answered the prompt with, by its code and words.
+        session_gone: Whether the error the engine answered a resume or a
+            load with says it no longer has that session, where its words do
+            not say so; the turn then starts a new session.
         prepare: Called with the turn's environment before ``turn_env``.
             Security invariant: an engine held off by a settings file in its
             own home writes that file here, every turn.
@@ -88,6 +91,7 @@ class AcpLaunch:
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
+    session_gone: Callable[[Mapping[str, Any]], bool] | None = None
     prepare: Prepare | None = None
     session_setup: SessionSetupHook | None = None
     session_options: Mapping[str, str] = field(default_factory=dict)

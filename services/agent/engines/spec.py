@@ -236,11 +236,22 @@ class StatusCheck:
 
     ``confirm_signed_out`` is how many signed-out answers in a row count as
     signed out (Grok refreshes its token inside the first call, so it needs 2).
+
+    ``gates_turns``: security invariant, a turn starts only on a known answer
+    (``discovery.turn_refusal``), for a CLI whose answer can show a sign-in
+    that loosens its tools.
+
+    ``refuse``: security invariant, a sentence while the machine itself holds
+    what would loosen the CLI's tools, found by existence checks alone; it is
+    asked before the command at every status check and at every turn start,
+    and its sentence is the answer.
     """
 
     args: tuple[str, ...]
     parse: Callable[[ProbeOutput], SignInStatus]
     confirm_signed_out: int = 1
+    gates_turns: bool = False
+    refuse: Callable[[], str | None] | None = None
 
 
 @dataclass(frozen=True)
