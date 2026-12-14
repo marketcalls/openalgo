@@ -45,6 +45,73 @@ describe('a data view', () => {
     expect(within(table).getByText('-300.00')).toBeInTheDocument()
   })
 
+  it('goes back to its chart from the table', () => {
+    render(<DataViewCard spec={RANKED} title="P&L by position" />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    expect(screen.getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Chart' }))
+
+    expect(screen.getByRole('button', { name: 'Chart' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Table' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('offers parts of a whole as one bar on the chart side only', () => {
+    const parts = {
+      ...RANKED,
+      view: 'donut',
+      chart: {
+        labels: ['Promoters', 'FII', 'Public'],
+        values: [50.5, 30, 19.5],
+        total: 100,
+        value_label: 'Holding',
+        format: 'percent',
+      },
+    }
+    render(<DataViewCard spec={parts} title="Who holds RELIANCE" />)
+
+    const oneBar = screen.getByRole('button', { name: 'One bar' })
+    expect(oneBar).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(oneBar)
+    expect(screen.getByRole('button', { name: 'One bar' })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+
+    expect(screen.queryByRole('button', { name: 'One bar' })).toBeNull()
+  })
+
+  it.each([
+    [
+      'meter',
+      {
+        value: 812.5,
+        low: 790,
+        high: 830.25,
+        value_label: 'LTP',
+        low_label: 'Day low',
+        high_label: 'Day high',
+        format: 'number',
+      },
+      ['812.5', 'Day low', 'Day high'],
+    ],
+    [
+      'compare',
+      {
+        labels: ['SBIN', 'HDFCBANK'],
+        metrics: [{ key: 'ltp', label: 'LTP', format: 'number', values: [812.5, 1650] }],
+      },
+      ['SBIN', 'HDFCBANK', '812.5', '1,650.0'],
+    ],
+  ])('draws a %s itself, with its table one toggle away', (view, chart, shown) => {
+    render(<DataViewCard spec={{ ...RANKED, view, chart }} title="View" />)
+
+    for (const text of shown) expect(screen.getAllByText(text).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+
+    expect(screen.getByRole('table', { name: 'The rows the tool read' })).toBeInTheDocument()
+  })
+
   it('shows a table, and why, when the result fits no chart', () => {
     render(
       <DataViewCard
