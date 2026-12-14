@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   type EngineCommandShell,
+  type EngineDocker,
   type EngineModelList,
   type EngineRunAs,
   type EngineSnapshot,
@@ -315,11 +316,23 @@ function RunAsNote({ runAs }: { runAs: EngineRunAs }) {
   )
 }
 
+function DockerNote({ docker }: { docker: EngineDocker }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      OpenAlgo runs in the Docker container <span className="font-mono">{docker.container}</span>.
+      Run the commands below on the machine that runs Docker, with sudo if your Docker needs it:
+      they install and sign in the program inside the container, where it and your sign-in stay on
+      the <span className="font-mono">{docker.volume}</span> volume when the image is updated.
+    </p>
+  )
+}
+
 function EngineRow({
   engine,
   runAs,
+  docker,
   ...rescan
-}: RowProps & { runAs: EngineRunAs | null | undefined }) {
+}: RowProps & { runAs: EngineRunAs | null | undefined; docker: EngineDocker | null | undefined }) {
   const [open, setOpen] = useState(false)
   const state = engineRowState(engine)
   const { status, action } = engineStatus(engine)
@@ -334,6 +347,7 @@ function EngineRow({
       onToggle={() => setOpen(!open)}
     >
       {runAs && commands ? <RunAsNote runAs={runAs} /> : null}
+      {docker && commands ? <DockerNote docker={docker} /> : null}
       <RowBody state={state} engine={engine} {...rescan} />
     </SettingsItem>
   )
@@ -374,6 +388,7 @@ export function EngineRows() {
       key={engine.kind}
       engine={engine}
       runAs={data?.run_as}
+      docker={data?.docker}
       onRescan={() => rescan.mutate()}
       rescanBusy={rescan.isPending || refreshing}
       commandShell={data?.command_shell ?? 'sh'}

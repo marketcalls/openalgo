@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,7 @@ ROW_KEYS = {
     "install_command",
     "install_note",
     "update_command",
+    "sandbox_blocked",
     "sign_in_kind",
     "sign_in_command",
     "sign_out_command",
@@ -177,6 +179,69 @@ def test_a_wrong_program_earlier_on_the_path_is_passed_over(monkeypatch, tmp_pat
     assert state.installed is True
     assert norm(state.path) == norm(launcher(good, "claude"))
     assert len(state.candidates) == 2
+
+
+@pytest.mark.parametrize(("knob", "blocked"), [("blocked", True), ("starts", False)])
+def test_on_linux_codex_is_asked_whether_its_own_sandbox_starts(
+    engines, monkeypatch, knob, blocked
+):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", True)
+    set_knobs(engines.home, "codex", own_sandbox=knob)
+
+    codex = probe("codex")
+
+    assert codex.sandbox_blocked is blocked
+    assert ["sandbox", "linux", "--", "true"] in [c["argv"] for c in calls(engines.home, "codex")]
+    assert probe("claude_code").sandbox_blocked is False
+    row = discovery._row(get_spec("codex"), codex, discovery.command_context(remote_client=False))
+    assert row["sandbox_blocked"] is blocked
+
+
+def test_a_codex_older_than_the_sandbox_check_is_not_asked(engines, monkeypatch):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", True)
+    set_knobs(engines.home, "codex", own_sandbox="blocked", version="0.173.0")
+
+    codex = probe("codex")
+
+    assert codex.installed is True and codex.version == "0.173.0"
+    assert codex.sandbox_blocked is False
+    assert all(c["argv"][:1] != ["sandbox"] for c in calls(engines.home, "codex"))
+
+
+def test_off_linux_no_sandbox_is_asked_for(engines, monkeypatch):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", False)
+    set_knobs(engines.home, "codex", own_sandbox="blocked")
+
+    assert probe("codex").sandbox_blocked is False
+    assert all(c["argv"][:1] != ["sandbox"] for c in calls(engines.home, "codex"))
+
+
+REAL_CODEX = os.environ.get("OA_REAL_CODEX")
+
+
+@pytest.mark.skipif(not REAL_CODEX, reason="CI installs the real Codex in the image for this")
+def test_the_real_codex_sandbox_reads_as_it_runs(tmp_path):
+    spec = get_spec("codex")
+    started = subprocess.run(
+        [str(REAL_CODEX), *spec.linux_sandbox_probe], capture_output=True, timeout=60
+    )
+    env = discovery.procs.child_env(
+        spec, "version", search_path=os.environ.get("PATH", ""), tmp_dir=tmp_path
+    )
+    read = discovery.probe_version(
+        spec, [str(REAL_CODEX)], env=env, cwd=tmp_path, path=str(REAL_CODEX)
+    )
+    assert read.outcome == "ok", read.reason
+
+    blocked = discovery.own_sandbox_blocked(
+        spec, [str(REAL_CODEX)], version=read.version, env=env, cwd=tmp_path
+    )
+
+    assert blocked is (started.returncode != 0)
+    expected = os.environ.get("OA_REAL_CODEX_SANDBOX")
+    if expected:
+        assert blocked is (expected == "blocked"), started.stderr
+    print(f"real Codex sandbox blocked: {blocked}")
 
 
 def test_the_wrong_program_knob_is_refused_too(engines):
@@ -819,6 +884,66 @@ def test_server_commands_carry_the_prefix_and_absolute_paths():
     assert sign_in_command(codex, "/x/codex", SERVER) == f"{PREFIX} /x/codex login --device-auth"
 
 
+DOCKER = CommandContext("linux", home="/home/appuser", container="openalgo-web")
+IN_DOCKER = "docker exec -it openalgo-web"
+
+
+def test_docker_commands_run_in_the_container_with_installers_that_need_no_node():
+    claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
+    claude_path, codex_path = "/home/appuser/.local/bin/claude", "/home/appuser/.local/bin/codex"
+    native_codex = f"{IN_DOCKER} sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'"
+
+    assert install_command(claude, DOCKER) == (
+        f"{IN_DOCKER} bash -c 'curl -fsSL https://claude.ai/install.sh | bash'",
+        None,
+    )
+    assert install_command(codex, DOCKER) == (native_codex, None)
+    assert install_command(grok, DOCKER) == (
+        f"{IN_DOCKER} bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash'",
+        None,
+    )
+    assert sign_in_command(claude, claude_path, DOCKER) == f"{IN_DOCKER} {claude_path} auth login"
+    assert sign_out_command(claude, claude_path, DOCKER) == f"{IN_DOCKER} {claude_path} auth logout"
+    assert update_command(claude, claude_path, DOCKER) == f"{IN_DOCKER} {claude_path} update"
+    assert update_command(codex, codex_path, DOCKER) == native_codex
+    assert update_command(claude, claude_path, DOCKER, in_place=False) == (
+        f"{IN_DOCKER} bash -c 'curl -fsSL https://claude.ai/install.sh | bash'"
+    )
+    assert sign_in_command(codex, codex_path, DOCKER) == (
+        f"{IN_DOCKER} {codex_path} login --device-auth"
+    )
+
+
+def test_an_engine_whose_vendor_ships_only_through_npm_says_so_in_docker():
+    claude = get_spec("claude_code")
+    npm_only = replace(claude, install=replace(claude.install, native=None))
+
+    command, note = install_command(npm_only, DOCKER)
+
+    assert command is None
+    assert note == "Claude Code installs with Node.js, which OpenAlgo's Docker image does not have."
+
+
+def test_inside_docker_commands_name_the_container_whoever_reads_them(monkeypatch):
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+
+    for remote in (False, True):
+        ctx = discovery.command_context(remote_client=remote, source={"HOME": "/home/appuser"})
+        assert ctx == DOCKER
+
+
+def test_inside_docker_commands_name_the_container_its_starter_named(monkeypatch):
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    named = {"HOME": "/home/appuser", discovery.CONTAINER_ENV: "desk-web"}
+
+    ctx = discovery.command_context(remote_client=False, source=named)
+
+    assert ctx == replace(DOCKER, container="desk-web")
+    assert install_command(get_spec("codex"), ctx)[0] == (
+        "docker exec -it desk-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'"
+    )
+
+
 def test_local_commands_are_the_vendors_own_and_quote_paths():
     claude, grok = get_spec("claude_code"), get_spec("grok")
     local = CommandContext("darwin")
@@ -1000,7 +1125,7 @@ def test_engine_rows_shape_and_values(engines):
 
     data = refreshed_rows()
 
-    assert data["available"] is True and data["checked_at"].endswith("Z")
+    assert "available" not in data and data["checked_at"].endswith("Z")
     rows = {row["kind"]: row for row in data["engines"]}
     assert [row["kind"] for row in data["engines"]] == ["claude_code", "codex", "grok"]
     for row in rows.values():
@@ -1041,15 +1166,17 @@ def test_engine_rows_with_a_missing_cli(monkeypatch, tmp_path):
     assert rows["codex"]["sign_in_command"] is None
 
 
-def test_docker_has_no_engines_and_runs_nothing(monkeypatch, engines):
+def test_inside_docker_the_engines_are_found_and_checked_as_anywhere(monkeypatch, engines):
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
     data = refreshed_rows()
 
-    assert data["available"] is False
-    for row in data["engines"]:
-        assert row["reason"] == discovery.DOCKER_REASON
-        assert row["install_command"] is None
-    assert all(calls(engines.home, cli) == [] for cli in ("claude", "codex", "grok"))
+    rows = {row["kind"]: row for row in data["engines"]}
+    for kind in ("claude_code", "codex"):
+        assert rows[kind]["installed"] is True, rows[kind]
+        assert rows[kind]["reason"] is None
+        assert rows[kind]["install_command"].startswith(f"{IN_DOCKER} ")
+        assert rows[kind]["sign_in_command"].startswith(f"{IN_DOCKER} ")
+    assert calls(engines.home, "claude") and calls(engines.home, "codex")
 
 
 def test_resolved_state_for_the_device_login(engines):

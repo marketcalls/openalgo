@@ -1022,31 +1022,18 @@ def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(clien
     assert row.last_test_error == confinement.untested_turn_sentence("Claude Code")
 
 
-def test_in_docker_every_step_names_docker_before_the_first_check(client, monkeypatch, ready):
+def test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere(
+    client, monkeypatch, engines
+):
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
-    discovery.reset_state()
+    refresh()
 
-    status, body = ask(client, "get", f"{API}/status")
-    assert status == 200 and body["configured"] is False
-    for method, path, payload in (
-        ("put", f"{ENGINES}/claude_code", {"enabled": True}),
-        ("post", f"{ENGINES}/claude_code/test", {}),
-        ("post", f"{ENGINES}/claude_code/models", {"model": None}),
-    ):
-        status, body = ask(client, method, path, payload)
-        assert (status, body["message"]) == (400, discovery.DOCKER_REASON), path
-    _status, _response, text = send(client, ready["id"])
-    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+    model = (switch_on(client), add_model(client))[1]
+    status, _response, text = send(client, model["id"])
 
-
-def test_in_docker_a_turn_on_a_switched_off_engine_names_docker(client, monkeypatch, ready):
-    ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
-    monkeypatch.setattr(discovery, "in_docker", lambda: True)
-    discovery.reset_state()
-
-    _status, _response, text = send(client, ready["id"])
-
-    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+    assert status == 200, text
+    assert kinds(parse(text))[-1] == "done"
+    assert turn_dumps(engines.home)
 
 
 def test_grok_chats_come_later(client):

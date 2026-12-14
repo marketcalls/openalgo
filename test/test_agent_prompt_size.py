@@ -58,14 +58,21 @@ def over(size: int, ceiling: int) -> str:
 #: Every switch that can be off on a surface at once: a chat app's own on the chat
 #: surface, where its turns run, the voice one on voice, where no command runs, and
 #: on the chart the platform's and the built-in bot's commands, because the /trading
-#: panel always runs the built-in bot.
+#: panel always runs the built-in bot. A bot's commands are off by one switch at a
+#: time: their switch or, in a container, the chat's own level or the bot's; the
+#: chat's is the longest to name.
 SWITCHES_OFF = {
-    "chat": frozenset(switches.Switch) - {switches.Switch.VOICE_TRADING},
+    "chat": frozenset(switches.Switch)
+    - {
+        switches.Switch.VOICE_TRADING,
+        switches.Switch.BOT_COMMANDS,
+        switches.Switch.BOT_COMMAND_LEVEL,
+    },
     "chart": frozenset(
         {switches.Switch.TRADING, switches.Switch.CONNECTORS, switches.Switch.BOT_COMMANDS}
     ),
     "voice": frozenset(switches.Switch)
-    - {switches.Switch.CHAT_APP_TRADING, switches.Switch.BOT_COMMANDS},
+    - {switches.Switch.CHAT_APP_TRADING, *switches.COMMAND_SWITCHES},
 }
 #: What a run has off by default: the platform's trading, and its bot's commands
 #: where commands run.

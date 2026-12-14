@@ -19,13 +19,13 @@ from agent_engines_harness import scratch_agent_db
 
 from database import agent_commands_db
 from services.agent import inbox
-from services.agent.commands import asking, levels, rules, runner, sandbox, shell
+from services.agent.commands import asking, levels, rules, runner, sandbox, settings, shell
 from services.agent.engines import approvals
 from services.agent.frames import EngineRequest, EngineRequestResolved, ToolOutput
 from services.agent.live_frames import LIVE_KEY, LiveFrames
 from services.agent.tools import ToolContext
 from services.agent.tools.commands import CommandsToolkit
-from utils import real_threading
+from utils import install_kind, real_threading
 
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
@@ -270,18 +270,21 @@ class TestTheRunner:
 
         assert result.not_started and result.exit_code is None
 
-    def test_a_refusing_sandbox_runs_nothing(
-        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("container", [False, True])
+    def test_a_refusing_sandbox_runs_nothing_and_says_why_here(
+        self, folder: Path, container: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
             sandbox,
             "ready",
-            lambda timeout=0: sandbox.Status(sandbox.REFUSING, sandbox.SELF_CHECK_FAILED),
+            lambda timeout=0: sandbox.Status(sandbox.REFUSING, sandbox.USERNS_REFUSED),
         )
+        monkeypatch.setattr(install_kind, "in_container", lambda: container)
 
         result = runner.run(say("x"), str(folder), seconds=5, run_id="g")
 
-        assert result.not_started == runner.SANDBOX_REFUSED
+        expected = settings.CONTAINER_BWRAP_REFUSED if container else runner.SANDBOX_REFUSED
+        assert result.not_started == expected
 
 
 def _alive(pid: int) -> bool:
