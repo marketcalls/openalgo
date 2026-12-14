@@ -129,7 +129,7 @@ def spec_with(**launch_fields):
     )
 
 
-def turn(spec, *, bridge=None, model=None):
+def turn(spec, *, bridge=None, model=None, session_id=None):
     from services.agent.engines.acp.core import AcpStream
     from services.agent.engines.turn import TurnRequest
 
@@ -141,6 +141,7 @@ def turn(spec, *, bridge=None, model=None):
         user_message_id=7,
         bridge=bridge,
         model=model,
+        session_id=session_id,
     )
     return AcpStream(spec, request)
 
@@ -215,6 +216,26 @@ class TestSessionSetup:
         }
         assert prompt["method"] == "session/prompt"
         assert prompt["params"]["prompt"] == [{"type": "text", "text": MESSAGE}]
+
+    def test_a_resumed_session_not_known_to_hold_them_gets_them_in_the_prompt(self):
+        from services.agent.engines.acp import core as acp_core
+        from services.agent.engines.acp.core import INSTRUCTIONS_REPLACED
+        from services.agent.engines.acp.launch import SessionSetup
+
+        def setup(initialized, system_prompt, bridge_name):
+            return SessionSetup(meta={"fake": system_prompt}, carries_instructions=True)
+
+        acp_core.forget_given()
+        stream = turn(spec_with(session_setup=setup), bridge=FakeBridge(), session_id="ses_1")
+        stream.opening()
+        (resume,) = sent(stream.on_line(line({"jsonrpc": "2.0", "id": 1, "result": INITIALIZED})))
+        (prompt,) = sent(stream.on_line(line({"jsonrpc": "2.0", "id": resume["id"], "result": {}})))
+
+        assert resume["method"] == "session/resume"
+        assert resume["params"]["_meta"] == {"fake": SYSTEM}
+        assert prompt["params"]["prompt"][0]["text"] == (
+            f"{INSTRUCTIONS_REPLACED}\n\n{SYSTEM}\n\n{MESSAGE}"
+        )
 
     def test_without_a_setup_the_prompt_carries_the_instructions(self):
         new, prompt = open_turn(turn(OPENCODE, bridge=FakeBridge()))

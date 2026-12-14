@@ -622,7 +622,7 @@ class AcpStream:
     def _instructed_text(self) -> str:
         message = self._request.message
         session_id = self._session_id or ""
-        if self._in_session:
+        if self._in_session and (self._fresh or _given_digest(session_id) == self._instructions):
             return message
         if self._fresh:
             return f"{self._request.system_prompt}\n\n{message}"

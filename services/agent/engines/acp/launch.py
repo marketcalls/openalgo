@@ -38,7 +38,9 @@ class SessionSetup:
     Attributes:
         meta: Sent as the request's ``_meta``.
         carries_instructions: ``meta`` holds OpenAlgo's instructions, so the
-            prompt carries the trader's message alone.
+            prompt carries the trader's message alone, unless the session is
+            resumed or loaded and the instructions it was last given are not
+            these: those are given again in the prompt.
     """
 
     meta: Mapping[str, Any]
