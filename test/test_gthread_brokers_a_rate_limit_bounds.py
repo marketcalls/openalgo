@@ -66,6 +66,8 @@ def _no_dotenv(script: str) -> str:
 
 BOUND = bp.BROKER_MAX_QUEUE_WAIT_SECONDS
 
+pytestmark = pytest.mark.usefixtures("offline")
+
 
 @pytest.fixture
 def gthread(monkeypatch):
@@ -414,6 +416,24 @@ def test_a_refused_position_read_fails_the_smart_order_and_sends_nothing(
     _assert_trader_sentence(data["message"])
 
 
+class _FlattradeQuotes:
+    """Flattrade's quote for a MARKET order's price protection, read before the order limiter."""
+
+    def __init__(self, auth_token):
+        pass
+
+    def get_quotes(self, symbol, exchange):
+        return {"ltp": 100.0, "bid": 99.95, "ask": 100.05, "tick_size": 0.05}
+
+
+@pytest.fixture
+def flattrade_quotes(monkeypatch):
+    from broker.flattrade.mapping import transform_data
+
+    monkeypatch.setattr(transform_data, "BrokerData", _FlattradeQuotes)
+
+
+@pytest.mark.usefixtures("flattrade_quotes")
 def test_flattrade_refused_orders_are_reported_not_squared_off(gthread, monkeypatch):
     from broker.flattrade.api import order_api
 
@@ -435,6 +455,7 @@ def test_flattrade_refused_orders_are_reported_not_squared_off(gthread, monkeypa
     assert body["message"].startswith("2 of 2 open positions were not squared off")
 
 
+@pytest.mark.usefixtures("flattrade_quotes")
 def test_flattrade_order_placement_refusal_sends_nothing(gthread, monkeypatch):
     from broker.flattrade.api import order_api
 
