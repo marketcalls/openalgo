@@ -7977,6 +7977,7 @@ class _TurnBot:
         if self.chart_away:
             found.append(prompts.CHART_AWAY_SECTION)
         found.append(reports.section(conversation_id, username))
+        found.append(reports.code_output_section(conversation_id))
         return tuple(section for section in found if section is not None)
 
     def _context(self, username: str) -> turn_context.BotContext:

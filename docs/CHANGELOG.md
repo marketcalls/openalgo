@@ -69,6 +69,10 @@ fix, live in [docs/releases](releases/).
   engine's next turn is handed those answers. A routine's report written into
   the chat after them hid them all; the engine now reads past reports, which
   reach every turn on their own, to its own last answer.
+- **A reply in a Code routine's run chat sees what the code printed.** The run's
+  chat opens with the code's output, but no model turn had read it, so asking
+  the bot about it there found nothing. Every turn in that chat now reads the
+  output as outside text, on API models, Claude Code and Codex.
 
 ### Agent: see what the bot is doing, and when
 

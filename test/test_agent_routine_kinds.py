@@ -531,6 +531,21 @@ class TestCodeRoutines:
         assert "NIFTY closed above 24000" in said
         assert ai_runs(routine_id) == 0
 
+    def test_a_turn_in_the_run_s_chat_reads_what_the_code_printed(self) -> None:
+        from blueprints import agent as agent_routes
+
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        routines.run_due(Starter(), NOW)
+        [run] = runs(routine_id)
+        turn_bot = agent_routes._TurnBot(bots.builtin(), None, username=routine_tests.USER)
+
+        sections = turn_bot.sections(run["conversation_id"], trades_alone=False)
+
+        [printed] = [s for s in sections if s.key == reports.CODE_OUTPUT_SECTION_KEY]
+        assert '<outside_event source="code" trust="outside" routine="Desk">' in printed.body
+        assert "NIFTY closed above 24000" in printed.body
+        assert reports.code_output_section(bot_tests.conversation()) is None
+
     def test_a_code_routine_that_prints_nothing_says_nothing(self) -> None:
         routine_id = made("code", code="x = 1\n")
 
