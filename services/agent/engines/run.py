@@ -924,7 +924,7 @@ class EngineRun:
             return
         for launch in range(MAX_LAUNCHES):
             try:
-                args = self._protocol.launch(folder, env)
+                args = self._protocol.launch(folder, env, self._cancel.is_set)
             except OSError:
                 self._folder_failed()
                 return
@@ -1331,9 +1331,16 @@ class EngineRun:
         except Exception:
             logger.exception(f"Could not clean up {self.spec.title} reply {self.run_id}")
         finally:
+            self._close_protocol()
             remove_all_scoped_sessions()
             _release(self)
             self._deliver_pending()
+
+    def _close_protocol(self) -> None:
+        try:
+            self._protocol.close()
+        except Exception:
+            logger.exception(f"Could not close {self.spec.title} reply {self.run_id}")
 
     def _remove_run_folder(self) -> None:
         folder = self._run_folder

@@ -426,8 +426,15 @@ class TestAgentCommands:
 
     @pytest.mark.parametrize(
         "names",
-        [DEFAULT_AGENT_COMMANDS, ["plan", "learn", "swarm"], ["plan", None]],
-        ids=["default-agent", "one-more", "unnamed"],
+        [
+            DEFAULT_AGENT_COMMANDS,
+            ["plan", "learn", "swarm"],
+            ["plan", None],
+            ["plan"],
+            [],
+            ["plan", "plan"],
+        ],
+        ids=["default-agent", "one-more", "unnamed", "one-less", "none", "one-twice"],
     )
     def test_any_other_command_refuses_the_turn(self, names):
         stream, _prompt = self.opened()
@@ -439,10 +446,60 @@ class TestAgentCommands:
 
         self.refused(push(stream, {"sessionUpdate": "available_commands_update"}))
 
-    def test_a_tool_call_before_the_commands_refuses_the_turn(self):
+    @pytest.mark.parametrize("status", ["pending", "in_progress", "failed", None])
+    def test_a_tool_call_before_the_commands_refuses_the_turn(self, status):
         stream, _prompt = self.opened()
 
-        self.refused(push(stream, own_call("in_progress")))
+        step = push(stream, own_call(status))
+
+        self.refused(step)
+        assert step.violation is None
+
+    def test_a_tool_call_completed_before_the_commands_is_a_breach(self):
+        stream, _prompt = self.opened()
+
+        step = push(stream, own_call("completed"))
+
+        assert step.violation is not None and step.violation.names == ("read_file",)
+
+    def resumed(self, initialized: dict):
+        stream = turn(
+            spec_with(agent_commands=AGENT_COMMANDS), bridge=FakeBridge(), session_id="ses_1"
+        )
+        stream.opening()
+        (opened,) = sent(stream.on_line(line({"jsonrpc": "2.0", "id": 1, "result": initialized})))
+        return stream, opened
+
+    @pytest.mark.parametrize("names", [DEFAULT_AGENT_COMMANDS, ["plan"]], ids=["default", "less"])
+    def test_a_resumed_session_is_held_to_its_agents_commands(self, names):
+        stream, resume = self.resumed(INITIALIZED)
+        assert resume["method"] == "session/resume"
+        (prompt,) = sent(stream.on_line(line({"jsonrpc": "2.0", "id": resume["id"], "result": {}})))
+        assert prompt["method"] == "session/prompt"
+
+        assert not push(stream, offered(["plan", "learn"])).finished
+        stream, resume = self.resumed(INITIALIZED)
+        sent(stream.on_line(line({"jsonrpc": "2.0", "id": resume["id"], "result": {}})))
+        self.refused(push(stream, offered(names)))
+
+    def test_a_loaded_session_is_held_to_its_agents_commands_and_its_replay_is_history(self):
+        loads_only = {**INITIALIZED, "agentCapabilities": {"loadSession": True}}
+        stream, load = self.resumed(loads_only)
+        assert load["method"] == "session/load"
+
+        replayed = push(stream, own_call("completed"))
+        assert replayed.violation is None and not replayed.finished
+        sent(stream.on_line(line({"jsonrpc": "2.0", "id": load["id"], "result": {}})))
+        self.refused(push(stream, offered(DEFAULT_AGENT_COMMANDS)))
+
+    def test_a_loaded_session_offering_its_agents_commands_goes_on(self):
+        loads_only = {**INITIALIZED, "agentCapabilities": {"loadSession": True}}
+        stream, load = self.resumed(loads_only)
+        sent(stream.on_line(line({"jsonrpc": "2.0", "id": load["id"], "result": {}})))
+
+        step = push(stream, offered(["learn", "plan"]))
+
+        assert not step.finished and step.violation is None
 
     def test_an_engine_that_names_none_never_waits_for_them(self):
         stream = turn(OPENCODE, bridge=FakeBridge())
@@ -489,11 +546,13 @@ def walk_bound(scratch, monkeypatch):
     return scratch
 
 
-def launched_in_thread(stream, scratch) -> threading.Event:
+def launched_in_thread(stream, scratch, cancelled=None) -> threading.Event:
+    from services.agent.engines.turn import never
+
     done = threading.Event()
 
     def launch() -> None:
-        stream.launch(scratch, {})
+        stream.launch(scratch, {}, cancelled or never)
         done.set()
 
     threading.Thread(target=launch, daemon=True).start()
@@ -549,6 +608,35 @@ class TestHomeHeld:
         first.launch(walk_bound, {})
 
         assert launched_in_thread(second, walk_bound).wait(10) and prepared == [0, 1]
+
+    def test_a_turn_closed_frees_it(self, walk_bound):
+        prepared: list = []
+        first, second = self.two(prepared)
+        first.launch(walk_bound, {})
+        done = launched_in_thread(second, walk_bound)
+        assert not done.wait(0.3)
+
+        first.close()
+
+        assert done.wait(10) and prepared == [0, 1]
+
+    def test_a_turn_waiting_for_it_stops_once_stopped_and_prepares_nothing(self, walk_bound):
+        prepared: list = []
+        first, second = self.two(prepared)
+        first.launch(walk_bound, {})
+        stopped = threading.Event()
+        done = launched_in_thread(second, walk_bound, stopped.is_set)
+        assert not done.wait(0.3)
+
+        stopped.set()
+
+        assert done.wait(2) and prepared == [0]
+        second.close()
+        third_stopped = threading.Event()
+        third = launched_in_thread(turn(first._spec), walk_bound, third_stopped.is_set)
+        assert not third.wait(0.3)
+        third_stopped.set()
+        assert third.wait(2) and prepared == [0]
 
     def test_a_prepare_that_fails_frees_it(self, walk_bound):
         def fail(_env):

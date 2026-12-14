@@ -46,7 +46,7 @@ import json
 import re
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -58,7 +58,7 @@ from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec, tool_prefix_of
-from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
+from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation, never
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -115,23 +115,27 @@ TRADER_MESSAGE = "The trader's message:"
 _given_lock = real_threading.Lock()
 _given: OrderedDict[str, str] = OrderedDict()
 
-#: The longest a turn holds its engine's home: a turn whose runner stopped before
-#: its process started is never read again.
+#: The longest a turn holds its engine's home, should the turn never be closed.
 HOME_HOLD_S = 2 * START_TIMEOUT_S
+#: How often a turn waiting for its engine's home checks whether it was stopped.
+HOME_WAIT_SLICE_S = 0.25
 _homes = real_threading.Condition()
 _home_holders: dict[str, tuple[object, float]] = {}
 
 
-def _hold_home(kind: str, holder: object) -> None:
-    """Wait until no other turn holds ``kind``'s home, then hold it."""
+def _hold_home(kind: str, holder: object, cancelled: Callable[[], bool]) -> bool:
+    """Wait until no other turn holds ``kind``'s home, then hold it. False when the
+    turn was stopped first."""
     with _homes:
         while True:
+            if cancelled():
+                return False
             now = time.monotonic()
             held = _home_holders.get(kind)
             if held is None or held[0] is holder or held[1] <= now:
                 _home_holders[kind] = (holder, now + HOME_HOLD_S)
-                return
-            _homes.wait(held[1] - now)
+                return True
+            _homes.wait(min(HOME_WAIT_SLICE_S, held[1] - now))
 
 
 def _free_home(kind: str, holder: object) -> None:
@@ -352,11 +356,17 @@ class AcpStream:
         self._holds_home = False
         self._commands: tuple[str, ...] | None = None
 
-    def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+    def launch(
+        self,
+        _run_folder: Path,
+        env: MutableMapping[str, str],
+        cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
         self._launched_at = time.monotonic()
         if self._launch.prepare is not None:
-            _hold_home(self._spec.kind, self)
+            if not _hold_home(self._spec.kind, self, cancelled):
+                return []
             self._holds_home = True
             try:
                 self._launch.prepare(env)
@@ -471,6 +481,9 @@ class AcpStream:
             if call.cls not in (bridge_calls.CallClass.BRIDGE, bridge_calls.CallClass.NOT_OFFERED)
             and call_id not in self._rejected
         ]
+
+    def close(self) -> None:
+        self._free_home()
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
         self._free_home()
@@ -797,7 +810,7 @@ class AcpStream:
         if self._loading:
             return Step()
         if kind in ("tool_call", "tool_call_update"):
-            return self._tool(update) if self._agent_named() else self._call_before_commands()
+            return self._tool(update) if self._agent_named() else self._call_before_commands(update)
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             return self._chunk(kind, update.get("content"))
         if kind == "usage_update":
@@ -819,12 +832,17 @@ class AcpStream:
     def _agent_named(self) -> bool:
         return self._launch.agent_commands is None or self._commands is not None
 
-    def _call_before_commands(self) -> Step:
-        logger.warning(
-            f"{self._spec.title} reported a tool call before it said which commands it offers; "
-            "reply stopped"
-        )
-        return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
+    def _call_before_commands(self, update: Mapping[str, Any]) -> Step:
+        """Refuse a turn whose agent is not known yet; a call it reports as completed ran
+        under an agent that may not be OpenAlgo's, which is a breach."""
+        title = self._spec.title
+        logger.warning(f"{title} reported a tool call before it said which commands it offers")
+        if update.get("status") == "completed":
+            read_name = self._launch.call_name
+            name = read_name(update) if read_name else update.get("title")
+            shown = name if name is not None else update.get("title")
+            return Step(violation=Violation("tool", (bounded_text(str(shown), MAX_NAME_CHARS),)))
+        return self._refuse(other_agent(title), ErrorKind.INTERNAL)
 
     def _offered_commands(self, offered: object) -> Step:
         wanted = self._launch.agent_commands
@@ -832,7 +850,7 @@ class AcpStream:
             return Step()
         items = offered if isinstance(offered, list) else []
         names = [item.get("name") if isinstance(item, dict) else None for item in items]
-        if not isinstance(offered, list) or any(name not in wanted for name in names):
+        if len(names) != len(wanted) or set(names) != wanted:
             shown = ", ".join(bounded_text(str(name), MAX_NAME_CHARS) for name in names[:16])
             logger.warning(
                 f"{self._spec.title} offered {len(names)} commands ({shown}) where OpenAlgo's "
