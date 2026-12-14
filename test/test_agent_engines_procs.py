@@ -200,6 +200,104 @@ def test_windows_scratch_root_is_in_the_local_profile(monkeypatch):
     )
 
 
+def kept(kind: str = "opencode"):
+    """A ``private_home`` spec whose home is kept: one such spec in all but the flag."""
+    import dataclasses
+
+    return dataclasses.replace(get_spec(kind), kind=f"{kind}kept", private_home_kept=True)
+
+
+def test_a_kept_private_home_needs_a_private_home():
+    import dataclasses
+
+    with pytest.raises(ValueError, match="kept"):
+        dataclasses.replace(get_spec("codex"), private_home_kept=True)
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_is_in_the_operators_home_not_tmp(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "opencodekept"
+
+    env = child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+    assert procs.private_home_path(kept(), source) == folder
+    assert env["HOME"] == str(folder / "home") and env["XDG_CONFIG_HOME"] == str(folder / "config")
+    for made in (folder.parent, folder, folder / "home", folder / "config"):
+        assert stat.S_IMODE(os.lstat(made).st_mode) == 0o700, made
+        assert os.lstat(made).st_uid == os.getuid()
+    assert not (tmp_path / "base").exists()
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_open_to_others_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.mkdir(parents=True, mode=0o755)
+    os.chmod(folder, 0o755)
+
+    with pytest.raises(ScratchRootError, match="open to other users"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_owned_by_another_uid_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.mkdir(parents=True, mode=0o700)
+    os.chmod(folder.parent, 0o700)
+    os.chmod(folder, 0o700)
+    other = posix_uid() + 1
+    monkeypatch.setattr(procs.os, "getuid", lambda: other)
+
+    with pytest.raises(ScratchRootError, match="belongs to another user"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+@POSIX_ONLY
+def test_a_linked_kept_private_home_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.parent.mkdir(parents=True, mode=0o700)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    folder.symlink_to(elsewhere)
+
+    with pytest.raises(ScratchRootError, match="link"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+def test_on_windows_a_kept_private_home_stays_under_the_scratch_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "IS_WINDOWS", True)
+    monkeypatch.setattr(procs, "SCRATCH_BASE", None)
+    source = {"LOCALAPPDATA": "C:/Users/a/AppData/Local", "USERPROFILE": "C:/Users/a"}
+
+    assert procs.private_home_path(kept(), source) == Path(
+        "C:/Users/a/AppData/Local/OpenAlgo/engines/home-opencodekept"
+    )
+
+
+def test_opencodes_private_home_is_where_it_was(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {
+        "HOME": str(tmp_path / "home"),
+        "USERPROFILE": str(tmp_path / "home"),
+        "PATH": "/usr/bin",
+    }
+    spec = get_spec("opencode")
+    own = procs.scratch_root_path(source) / "home-opencode"
+
+    env = child_env(spec, "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+    assert spec.private_home_kept is False
+    assert procs.private_home_path(spec, source) == own
+    assert env["HOME"] == str(own / "home") and env["USERPROFILE"] == str(own / "home")
+    assert env["XDG_CONFIG_HOME"] == str(own / "config")
+    assert env["OPENCODE_DB"] == str(own / "opencode.db")
+    assert not (tmp_path / "home" / ".local" / "state").exists()
+
+
 @pytest.fixture
 def bounded_walk(monkeypatch, tmp_path):
     """Stop the ancestor walk at ``tmp_path``: the real folders above a pytest
