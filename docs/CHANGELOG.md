@@ -8,6 +8,120 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Agent: OpenCode as an engine
+
+- **OpenCode answers chats.** Install OpenCode (`npm install -g opencode-ai`)
+  on the machine running OpenAlgo, find it in Agent settings under Engines,
+  run its safety test, turn it on and add it as a model. It answers in the
+  Agent chat, bots, routines and the /trading Assistant panel as Claude Code
+  and Codex do: the same tool steps, order approvals as cards in the chat and
+  the Inbox, usage lines and Stop.
+- **Its free models need no sign-in.** With no sign-in stored, OpenCode runs
+  its free models, and Agent settings says so. To use a provider you have an
+  account with, run `opencode auth login` on that machine. OpenAlgo never sees
+  the password or key, and learns the sign-in only from `opencode auth list`.
+- **Only OpenAlgo's tools.** Each reply runs OpenCode with every permission of
+  its own denied and only that reply's OpenAlgo tools allowed, so its shell,
+  file, web and task tools are not offered. It runs no commands, even for a
+  bot whose commands are on. Anything else that runs stops the reply and
+  switches OpenCode off. Web search uses OpenAlgo's own web tools.
+- **Your own OpenCode settings stay out.** OpenCode runs with a home and a
+  settings folder of OpenAlgo's own, so your `~/.config/opencode` and
+  `~/.opencode` settings, rules, agents, plugins, MCP servers and AGENTS.md,
+  and a folder's OpenCode settings, are not loaded. Your sign-in still
+  works: OpenCode keeps reading it from its usual data folder. Its sessions
+  and its folder for machine-wide settings are OpenAlgo's own too, so an
+  OpenCode console account's organisation settings do not load.
+- **OpenCode waits while other settings could reach it.** While the machine
+  has OpenCode settings an administrator manages, or OpenCode has a sign-in
+  that loads settings from a server (a `wellknown` sign-in), OpenAlgo does
+  not run OpenCode, and Agent settings says why and how to remove it. Each
+  reply checks again before it starts.
+- **OpenCode's default is your recent model.** OpenAlgo runs OpenCode with
+  homes of its own, so OpenCode could not see the model you last used in it
+  and fell back to an OpenCode Zen model, which fails while a Zen key that
+  has expired is stored. OpenAlgo now reads your recent-model list
+  (`~/.local/state/opencode/model.json`, never your keys) and uses the newest
+  model OpenCode lists as its default, for chats and the safety test.
+- **The safety test runs on the model you choose.** The Engines row has a
+  "Model to test on" choice: one of the models OpenCode lists, or its
+  default. OpenAlgo keeps it for later tests once a test runs on it, and the
+  choice shows it even when OpenCode no longer lists it. With none chosen it
+  uses the first model you added for OpenCode and kept switched on. The
+  result says which model it ran on. If a test on the default does not
+  answer, the row says so, names the model the default was, and asks for a
+  model from another sign-in.
+- **An expired key names its sign-in.** When a key has expired or is
+  refused, the reply and the safety test say which sign-in it is (the
+  OpenCode Zen key, sign-in "OpenCode"; OpenCode Go; or the provider's own)
+  and how to fix it: `opencode auth logout` and choose that sign-in to drop
+  only that key (Zen's free models then need no key, your other sign-ins
+  stay), or a new key from OpenCode Console added with `opencode auth login`
+  (the `docker exec` form in a container), or a model from another sign-in.
+  OpenCode Go with no active plan or a bad key says to check the plan and
+  the key. The key and your workspace are never shown.
+- **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
+  for each provider, so its Engines row shows `opencode auth login` (to add
+  a provider or replace a key) and `opencode auth logout` (to remove one)
+  whenever OpenCode is installed, also once a provider is signed in, in the
+  `docker exec` form in a container.
+- **A busy service says so.** When the model's service is overloaded, rate
+  limited or down (OpenCode Go's "The inference service is overloaded"),
+  the reply and the safety test say the service is busy and to try again in
+  a minute, instead of blaming your plan or key. The plan or key sentence is
+  only for errors that say so, and an error about your plan or subscription
+  reads as one even when it also says to try again later.
+- **OpenCode starts on your model.** A chat on "OpenCode: its default
+  model" could start on an OpenCode Zen model and fail on an expired Zen key
+  when OpenCode's model list was slow to read. OpenAlgo now settles the model
+  before OpenCode starts, in the safety test's order (the model you chose,
+  else the first one you added and kept switched on, else your recent model,
+  checked against the last list OpenCode gave when it cannot list its models
+  now), and starts OpenCode on it, as both its model and its small model. A
+  model OpenCode does not offer stops the reply with a sentence saying so. A
+  chat right after OpenAlgo starts waits briefly for its first check of
+  OpenCode, so it starts on that model too. OpenCode's extra call that names
+  each session is off, so a reply calls only that model.
+- **The log says what OpenCode said.** A safety test that does not pass now
+  logs OpenCode's own words for the failure next to the result. Those words,
+  and those of any error the reply shows in other words, are logged with
+  keys and account ids hidden.
+- **A message that begins with "/" reaches the model.** OpenCode runs such a
+  message as one of its own commands; OpenAlgo now sends it as the trader's
+  message instead.
+- **A folder OpenAlgo cannot use is named.** If OpenCode's own folder is open
+  to other accounts or is not a folder, Agent settings names it and says to
+  make it yours or remove it.
+- **Any model OpenCode lists.** The model picker shows what `opencode models`
+  prints, up to the 128 characters a model id may have.
+- **Held to 4 GB.** A reply whose OpenCode grows past 4 GB of memory is
+  stopped, with a sentence saying why.
+- **Engines wait through an approval.** While a tool call waits for your
+  answer, OpenAlgo now tells the engine the call is still going, so an engine
+  that gives up on a quiet call waits instead. An order an engine gives up on
+  anyway leaves the Inbox as declined, and OpenCode is never asked about an
+  order it could not wait for.
+- **No answer without OpenAlgo's tools.** If OpenAlgo's tools did not start
+  for an OpenCode reply, the reply stops and says so instead of answering
+  without them.
+- **A stricter tripwire.** A tool of the engine's own still running when a
+  reply is stopped, or a call that looks like one of OpenAlgo's tools but
+  never reached them, now switches the engine off like any other tool of its
+  own. A reply whose engine's memory cannot be read is stopped.
+- **A chat OpenCode no longer has starts afresh.** When OpenCode no longer
+  has a chat's earlier messages, the reply says so and goes on, instead of
+  failing.
+- **OpenCode in the Docker install too.** Install it in the container with
+  OpenCode's own installer, which needs no Node.js, and sign in there, or use
+  its free models; Agent settings shows the `docker exec` commands. The
+  program, your sign-in and OpenCode's record of each chat stay on the
+  `openalgo_home` volume, so a chat goes on after the container is recreated.
+  CI installs the real OpenCode in the image on every pull request and checks
+  that it is offered only OpenAlgo's tools and runs nothing else.
+- OpenCode runs on Windows, macOS and Linux, and in the Docker install. On
+  macOS and Linux its record of each chat is kept in your home folder, so a
+  chat goes on after a restart.
+
 ### Agent: describe a strategy and the agent backtests it on your data
 
 - **Backtest in plain words.** Ask "backtest a supertrend long only strategy

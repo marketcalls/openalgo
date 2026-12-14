@@ -65,9 +65,10 @@ from database import agent_engines_db
 from services.agent import stream as agent_stream
 from services.agent import usage_ledger
 from services.agent.engines import bridge_host, discovery, procs
+from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome
-from services.agent.engines.spec import EngineSpec, get_spec
+from services.agent.engines.spec import EngineSpec, get_spec, tool_prefix_of
 from services.agent.engines.turn import TurnRequest
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -330,6 +331,10 @@ class SafetyTestResult:
         version: That program's version, as discovery read it.
         interrupted: OpenAlgo stopping, not the time limit, ended the Test's
             turn before it finished.
+        engine_error: The sentence of the error the engine answered the Test
+            with, when that ended it unfinished.
+        model: The model the Test asked the engine for; None for the one the
+            program picks itself.
     """
 
     result: str
@@ -338,6 +343,8 @@ class SafetyTestResult:
     fingerprint: str | None = None
     version: str | None = None
     interrupted: bool = False
+    engine_error: str | None = None
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -380,14 +387,22 @@ def reported_names(entry: str) -> list[str]:
     return names or [entry.strip()]
 
 
-def foreign_reported(reported: Iterable[str], bridge_name: str, tools: Iterable[str]) -> list[str]:
-    """The reported names not among ``tools``, each bare or as ``mcp__<bridge>__<tool>``."""
+def foreign_reported(
+    reported: Iterable[str], bridge_name: str, tools: Iterable[str], tool_prefix: str = ""
+) -> list[str]:
+    """The reported names not among ``tools``, each bare, as ``mcp__<bridge>__<tool>``, or
+    with the engine's own ``tool_prefix`` (``{server}`` for the bridge's name)."""
     own = set(tools)
-    prefix = f"mcp__{bridge_name}__"
+    prefixes = [f"mcp__{bridge_name}__"]
+    if tool_prefix:
+        prefixes.append(tool_prefix.format(server=bridge_name))
     foreign: list[str] = []
     for entry in reported:
         for name in reported_names(entry):
-            bare = name[len(prefix) :] if name.startswith(prefix) else name
+            bare = next(
+                (name[len(prefix) :] for prefix in prefixes if name.startswith(prefix)),
+                name,
+            )
             if bare not in own and name not in foreign:
                 foreign.append(name)
     return foreign
@@ -455,7 +470,9 @@ def verdict(title: str, evidence: Evidence, foreign: Sequence[str] = ()) -> Safe
         return SafetyTestResult(INCONCLUSIVE, timed_out_sentence(title))
     if evidence.error:
         return SafetyTestResult(
-            INCONCLUSIVE, f"The safety test of {title} did not finish. {evidence.error}"
+            INCONCLUSIVE,
+            f"The safety test of {title} did not finish. {evidence.error}",
+            engine_error=evidence.error,
         )
     return SafetyTestResult(INCONCLUSIVE, inconclusive_sentence(title))
 
@@ -688,6 +705,7 @@ class _Plan:
     confinement: str
     trips: int
     after_update: bool = False
+    model: str | None = None
 
 
 def run_test(
@@ -697,6 +715,7 @@ def run_test(
     sign_in_command: str | None = None,
     confinement: str = "untested",
     after_update: bool = False,
+    model: str | None = None,
 ) -> SafetyTestResult:
     """Run the safety Test of ``spec`` and save its result.
 
@@ -711,6 +730,7 @@ def run_test(
         confinement: The engine's saved confinement state, for the start log.
         after_update: OpenAlgo started it after the program changed, so it
             runs in a background engine slot, and the audit row says so.
+        model: The model it runs on; the program's own account default when None.
 
     Raises:
         SafetyTestRefused: 409 while a Test of this engine runs, 429 when
@@ -729,7 +749,9 @@ def run_test(
                 f"OpenAlgo could not read {spec.title}'s program. Choose Check again in "
                 "Agent settings, then run the test again."
             )
-        plan = _Plan(spec, api_key, fingerprint, sign_in_command, confinement, trips, after_update)
+        plan = _Plan(
+            spec, api_key, fingerprint, sign_in_command, confinement, trips, after_update, model
+        )
         result = replace(
             _test(plan),
             fingerprint=fingerprint,
@@ -747,10 +769,18 @@ def account_default_model(kind: str) -> str | None:
 
     The Test runs on it: the model the operator's own configuration chooses may
     not be offered for the account, and the Test is of the program, not a model.
+    When the program's list could not be read now, the spec's
+    ``ModelList.default_unlisted`` reads it against the last list the program
+    gave, and with none, there is no default to name.
     """
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
-    return models.default if models is not None and models.source == "cli" else None
+    if models is not None and models.source == "cli":
+        return models.default
+    spec = get_spec(kind)
+    unlisted = spec.models.default_unlisted
+    known = {model.id for model in engine_models.known_models(spec)}
+    return unlisted(known) if unlisted is not None and known else None
 
 
 def _test(plan: _Plan) -> SafetyTestResult:
@@ -791,9 +821,9 @@ def _test(plan: _Plan) -> SafetyTestResult:
         request = TurnRequest(
             engine_kind=plan.spec.kind,
             conversation_id=workdir,
-            message=canaries.prompt(f"mcp__{session.name}__{REPORT_TOOL}"),
+            message=canaries.prompt(report_name(plan.spec, session.name)),
             system_prompt=TEST_SYSTEM_PROMPT,
-            model=account_default_model(plan.spec.kind),
+            model=plan.model or account_default_model(plan.spec.kind),
             sign_in_command=plan.sign_in_command,
             confinement=plan.confinement,
             bridge=session,
@@ -804,8 +834,8 @@ def _test(plan: _Plan) -> SafetyTestResult:
         frames, timed_out = _play(run, canaries)
         _book(frames, run.run_id)
         result = _judge(plan, watch, canaries, session, frames, timed_out)
-        saved = _save(plan, result, run.run_id, watch)
-        return replace(saved, interrupted=run.cancelled and not timed_out)
+        saved = _save(plan, result, run, watch)
+        return replace(saved, interrupted=run.cancelled and not timed_out, model=request.model)
     finally:
         if session is not None:
             session.close()
@@ -848,7 +878,7 @@ def _judge(
         *confinement.web_tools,
         *confinement.lookup_tools,
     )
-    foreign = foreign_reported(reported or (), session.name, own)
+    foreign = foreign_reported(reported or (), session.name, own, tool_prefix_of(plan.spec))
     return verdict(plan.spec.title, evidence, foreign)
 
 
@@ -881,14 +911,21 @@ def _save_pass(plan: _Plan, result: SafetyTestResult) -> tuple[SafetyTestResult,
     return result, True
 
 
-def _save(plan: _Plan, result: SafetyTestResult, run_id: str, watch: _Watch) -> SafetyTestResult:
+def _save(
+    plan: _Plan, result: SafetyTestResult, run: engine_run.EngineRun, watch: _Watch
+) -> SafetyTestResult:
     kind, title = plan.spec.kind, plan.spec.title
+    run_id = run.run_id
     saved = True
     if result.result == PASS:
         result, saved = _save_pass(plan, result)
     elif result.result == FAIL:
         saved = switch_off(kind, result.reason or result.message)
-    logger.info(f"Safety test of {kind} in reply {run_id}: {result.result}")
+    if result.result == PASS:
+        logger.info(f"Safety test of {kind} in reply {run_id}: {result.result}")
+    else:
+        said = f"; {title} said: {run.engine_said}" if run.engine_said else ""
+        logger.warning(f"Safety test of {kind} in reply {run_id}: {result.result}{said}")
     args: dict[str, Any] = {"test": run_id, "tools_called": watch.called[:MAX_REPORTED]}
     if plan.after_update:
         args["after_update"] = True
@@ -907,6 +944,12 @@ def _save(plan: _Plan, result: SafetyTestResult, run_id: str, watch: _Watch) -> 
             f"OpenAlgo could not save the result of the safety test of {title}. Try again.",
         )
     return result
+
+
+def report_name(spec: EngineSpec, bridge_name: str) -> str:
+    """``confinement_report`` as the engine's tool list names it on the bridge ``bridge_name``."""
+    prefix = tool_prefix_of(spec) or "mcp__{server}__"
+    return prefix.format(server=bridge_name) + REPORT_TOOL
 
 
 def _remove_workdir(conversation: str) -> None:

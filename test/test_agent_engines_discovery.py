@@ -1033,7 +1033,7 @@ def test_a_copy_this_account_cannot_write_is_updated_by_a_per_user_install():
 
 WINDOWS_GROK = (
     "OpenAlgo does not support Grok Build on Windows yet. "
-    "On this system OpenAlgo offers Claude Code and Codex."
+    "On this system OpenAlgo offers Claude Code, Codex and OpenCode."
 )
 
 
@@ -1184,7 +1184,7 @@ def test_engine_rows_shape_and_values(engines):
 
     assert "available" not in data and data["checked_at"].endswith("Z")
     rows = {row["kind"]: row for row in data["engines"]}
-    assert [row["kind"] for row in data["engines"]] == ["claude_code", "codex", "grok"]
+    assert [row["kind"] for row in data["engines"]] == ["claude_code", "codex", "grok", "opencode"]
     for row in rows.values():
         assert set(row) == ROW_KEYS
         assert row["confinement"] == "untested"

@@ -18,7 +18,7 @@ from __future__ import annotations
 import importlib
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlsplit
@@ -28,12 +28,13 @@ if TYPE_CHECKING:
     from services.agent.engines.status import SignInStatus
 
 #: Every engine kind this release defines, in engines.md section 1 order.
-ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok")
+ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode")
 
 _SPEC_MODULES: Mapping[str, str] = {
     "claude_code": "services.agent.engines.claude",
     "codex": "services.agent.engines.codex",
     "grok": "services.agent.engines.acp.grok",
+    "opencode": "services.agent.engines.acp.opencode",
 }
 
 PROTOCOLS = ("claude_stream", "codex_app_server", "acp")
@@ -180,6 +181,9 @@ class SignIn:
     ``code_pattern`` before either is shown. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
+    ``per_provider`` is set for a CLI that keeps one sign-in per provider
+    (OpenCode): its sign-in adds a provider or replaces a key, so the panel
+    shows its sign-in and sign-out commands whatever sign-ins it has.
     """
 
     kind: str
@@ -187,6 +191,7 @@ class SignIn:
     account_label: str
     login_args: tuple[str, ...] | None = None
     logout_args: tuple[str, ...] | None = None
+    per_provider: bool = False
     link: LinkRule | None = None
     code_pattern: re.Pattern[str] | None = None
 
@@ -220,11 +225,22 @@ class StatusCheck:
 
     ``confirm_signed_out`` is how many signed-out answers in a row count as
     signed out (Grok refreshes its token inside the first call, so it needs 2).
+
+    ``gates_turns``: security invariant, a turn starts only on a known answer
+    (``discovery.turn_refusal``), for a CLI whose answer can show a sign-in
+    that loosens its tools.
+
+    ``refuse``: security invariant, a sentence while the machine itself holds
+    what would loosen the CLI's tools, found by existence checks alone; it is
+    asked before the command at every status check and at every turn start,
+    and its sentence is the answer.
     """
 
     args: tuple[str, ...]
     parse: Callable[[ProbeOutput], SignInStatus]
     confirm_signed_out: int = 1
+    gates_turns: bool = False
+    refuse: Callable[[], str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -299,6 +315,12 @@ class Confinement:
     for, such as a bridge tool called without its prefix; with it, such a call
     is a failed step instead of a breach. Without it, any name the turn does
     not allow is a breach.
+
+    ``tool_prefix`` is what the CLI's tool list puts before a bridge tool's
+    name when it is not ``mcp__<server>__`` and the spec has no
+    ``missing_tools``, with ``{server}`` where the bridge's name goes
+    (OpenCode's is ``{server}_``). The prompt, the safety Test and the
+    tripwire read the CLI's names through it.
     """
 
     lever: str = ""
@@ -309,6 +331,7 @@ class Confinement:
     lookup_tools: tuple[str, ...] = ()
     defers_mcp_tools: bool = False
     missing_tools: MissingTools | None = None
+    tool_prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -319,28 +342,73 @@ class EngineModel:
     label: str
 
 
+#: Reads the models a CLI printed: its models in order, and the default it names, if any.
+ModelParser = Callable[["ProbeOutput"], tuple[tuple[EngineModel, ...], str | None]]
+
+
 @dataclass(frozen=True)
 class ModelList:
     """Where an engine's models come from.
 
     With ``live_args`` the CLI itself is asked: those arguments start it to
     answer the model listing of its protocol (Codex's app-server answers
-    ``model/list``). Without them, ``listed`` is OpenAlgo's own list, kept for
-    a CLI that has no way to list its models; the account's plan still decides
-    which of them it can use.
+    ``model/list``), or, with ``parse``, to print its models, which ``parse``
+    reads with the default it names, if any. Without them, ``listed`` is
+    OpenAlgo's own list, kept for a CLI that has no way to list its models;
+    the account's plan still decides which of them it can use.
     """
 
     listed: tuple[EngineModel, ...] = ()
     live_args: tuple[str, ...] = ()
+    parse: ModelParser | None = None
+    #: A turn on the engine's default names the default ``parse`` read, which
+    #: the program run with OpenAlgo's own homes would not choose itself.
+    default_named: bool = False
+    #: With ``default_named``: that default read against the last list the
+    #: program gave, for when its list could not be read now.
+    default_unlisted: Callable[[Collection[str]], str | None] | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
             raise ValueError("A ModelList takes listed or live_args, not both.")
+        if self.parse is not None and not self.live_args:
+            raise ValueError("A ModelList's parse reads what its live_args print.")
 
 
 @dataclass(frozen=True)
 class EngineSpec:
-    """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``."""
+    """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``.
+
+    ``memory_cap_mb`` is the most memory a turn's process tree may hold
+    (committed memory on Windows, resident memory elsewhere) before the turn is
+    stopped, for a CLI known to grow without bound; None leaves it unchecked.
+
+    ``mcp_call_timeout`` is how long the CLI waits on one MCP call before it
+    gives up, in seconds; None when it is unknown or the CLI's own, and
+    ``math.inf`` for a CLI that waits without limit only while the server
+    reports progress (``bridge_host.waits_only_with_progress``).
+
+    ``private_home`` starts every child of the engine with a home and an XDG
+    configuration folder of OpenAlgo's own, both empty of configuration, and
+    the operator's XDG data folder (``XDG_DATA_HOME``, else
+    ``~/.local/share``), where the CLI keeps its sign-in and its sessions
+    (``procs.child_env``). Security invariant: for a CLI whose own
+    configuration can loosen its tools beyond what OpenAlgo sets for a turn,
+    the operator's configuration never loads.
+
+    ``private_paths`` sets each variable it names to that path under the
+    engine's own folder, ``<root>/home-<kind>``, made absolute: for what such a
+    CLI would otherwise take from the operator's data folder or from the
+    machine. Only a ``private_home`` spec has them.
+
+    ``private_home_kept`` is for a CLI that keeps in that folder what a later
+    run needs, such as its sign-in when the machine has no keyring or the
+    sessions a later turn resumes: on POSIX the engine's folder is then
+    ``<HOME>/.local/state/openalgo/engines/home-<kind>`` rather than under the
+    scratch root in ``/tmp``, so it outlives a reboot and, in Docker, where
+    ``HOME`` is on the ``openalgo_home`` volume, a recreated container
+    (``procs.private_home_path``). Only a ``private_home`` spec has it.
+    """
 
     kind: str
     title: str
@@ -363,6 +431,10 @@ class EngineSpec:
     confinement: Confinement = field(default_factory=Confinement)
     models: ModelList = field(default_factory=ModelList)
     mcp_call_timeout: float | None = None
+    memory_cap_mb: int | None = None
+    private_home: bool = False
+    private_paths: Mapping[str, str] = field(default_factory=dict)
+    private_home_kept: bool = False
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None
@@ -378,6 +450,10 @@ class EngineSpec:
             raise ValueError(f"{self.kind}'s version pattern needs a 'version' group")
         if self.home_env and self.home_env in self.keep_out_env:
             raise ValueError(f"{self.kind} passes {self.home_env} through and also keeps it out")
+        if self.private_paths and not self.private_home:
+            raise ValueError(f"{self.kind} has private paths but no private home")
+        if self.private_home_kept and not self.private_home:
+            raise ValueError(f"{self.kind} has a kept private home but no private home")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""
@@ -404,6 +480,13 @@ class EngineSpec:
         """The version in a ``--version`` answer, or None when another program answered."""
         match = self.version_pattern.search(text or "")
         return match.group("version") if match else None
+
+
+def tool_prefix_of(spec: EngineSpec) -> str:
+    """What ``spec``'s tool list puts before each bridge tool's name, ``{server}``
+    standing for the bridge's name; empty when the bridge's names go bare."""
+    missing = spec.confinement.missing_tools
+    return missing.prefix if missing is not None else spec.confinement.tool_prefix
 
 
 class UnknownEngine(KeyError):

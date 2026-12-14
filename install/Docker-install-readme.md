@@ -153,6 +153,27 @@ What to know before you install them:
 - **Bot commands run only at Full access inside Docker.** OpenAlgo cannot box a command in the container, so at Ask for approval and Approve for me a bot runs no command there. At Full access a command runs without a sandbox and without approval cards, as the user that owns `/app`, so it can read OpenAlgo's own files, `.env` with the broker keys in it, and the database, and could place an order without the order approval card. OpenAlgo asks you to confirm this before Full access, and refuses it without that confirmation. If you install bubblewrap in the image, an API model runs no command at all; the Commands page says so.
 - **Codex's own sandbox does not start inside Docker**, which blocks the user namespace it needs (so do some Linux hosts, such as Ubuntu 23.10 and later). Codex runs no command unless a bot's commands allow it, and in the container they run only at Full access; Agent settings says so on Codex's row.
 
+### OpenCode for the Agent (optional)
+
+The image does not include it either. Install it inside the container with OpenCode's own installer, which needs no Node.js:
+
+```bash
+docker exec -it openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash'
+```
+
+OpenCode runs its free models with no sign-in. To use a provider you have an account with, sign in once yourself:
+
+```bash
+docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth login
+```
+
+Agent settings shows these same commands for your container. The program and your sign-in live on the `openalgo_home` volume, so updating the image keeps them.
+
+- **A sign-in that waits for a browser on the same machine cannot finish inside the container.** Choose one that gives you a code to paste or takes an API key, or use OpenCode's free models.
+- **OpenCode runs only OpenAlgo's tools**, in the container as on a computer: it runs no command and reads no file, even for a bot whose commands are on, and OpenCode settings in appuser's home do not load.
+- **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout`.
+- **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode`, so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
+
 ### Grok Build for the Agent (optional)
 
 The image does not include it either. Install it inside the container with xAI's own installer, then sign in once yourself. Run these on the machine that runs Docker (add `sudo` if your Docker needs it):

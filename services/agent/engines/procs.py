@@ -41,6 +41,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import psutil
+
 from services.agent.engines.spec import PURPOSES
 from utils import real_threading, runtime
 from utils.logging import get_logger
@@ -148,6 +150,10 @@ class ArgvRefused(ValueError):
     """An argv that is empty, not all strings, holds a NUL or is too long."""
 
 
+class MemoryUnreadable(Exception):
+    """A process of a tree that still runs would not say how much memory it holds."""
+
+
 def child_env(
     spec: EngineSpec | None,
     purpose: str,
@@ -170,7 +176,10 @@ def child_env(
 
     Returns:
         A new dict. It holds no name from ``.env`` and none of the spec's
-        ``keep_out_env``.
+        ``keep_out_env``. A ``private_home`` spec's homes are OpenAlgo's own.
+
+    Raises:
+        ScratchRootError: A ``private_home`` spec's folders could not be made.
     """
     if purpose not in _PURPOSES:
         raise ValueError(f"unknown child purpose {purpose!r}")
@@ -202,7 +211,64 @@ def child_env(
         env.update(spec.env_switches_for(purpose))
         for name in spec.keep_out_env:
             env.pop(name, None)
+        if spec.private_home:
+            env.update(_private_home_env(spec, source))
     return {key: str(value) for key, value in env.items() if value is not None}
+
+
+def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
+    """The engine's own folder, ``home-<kind>``, without creating or checking it:
+    under the scratch root, or on POSIX for ``EngineSpec.private_home_kept`` under
+    ``<HOME>/.local/state/openalgo/engines``."""
+    source = os.environ if source is None else source
+    if spec.private_home_kept and not IS_WINDOWS:
+        kept = user_home(source) / ".local" / "state" / "openalgo" / "engines"
+        return kept / f"home-{spec.kind}"
+    return _default_scratch_root(source) / f"home-{spec.kind}"
+
+
+def _engine_folder(spec: EngineSpec, path: Path, *, parents: bool = False) -> Path:
+    """``path``, one of ``spec``'s own folders, made or accepted as private, or a
+    refusal whose sentence names it and how to fix it."""
+    try:
+        return _ensure_private_dir(path, parents=parents)
+    except ScratchRootError as exc:
+        fix = (
+            "Remove it" if IS_WINDOWS else "Make it this account's own with mode 700, or remove it"
+        )
+        raise ScratchRootError(
+            str(exc),
+            sentence=(
+                f"OpenAlgo keeps {spec.title}'s own files in {path}, which must be a folder "
+                f"only this account can open. {fix}, then choose Check again in Agent settings."
+            ),
+        ) from None
+
+
+def _ensure_private_home(spec: EngineSpec, source: Mapping[str, str]) -> Path:
+    own = private_home_path(spec, source)
+    if own.parent == _default_scratch_root(source):
+        scratch_root(check_markers=False, source=source)
+    else:
+        _engine_folder(spec, own.parent, parents=True)
+    return _engine_folder(spec, own)
+
+
+def _private_home_env(spec: EngineSpec, source: Mapping[str, str]) -> dict[str, str]:
+    """``EngineSpec.private_home``: ``home-<kind>/home`` and ``.../config``
+    (:func:`private_home_path`), the operator's own XDG data folder, and the
+    spec's ``private_paths``."""
+    own = _ensure_private_home(spec, source)
+    home = _engine_folder(spec, own / "home")
+    config = _engine_folder(spec, own / "config")
+    data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
+    return {
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "XDG_CONFIG_HOME": str(config),
+        "XDG_DATA_HOME": data,
+        **{name: str(own / path) for name, path in spec.private_paths.items()},
+    }
 
 
 def _default_scratch_root(source: Mapping[str, str]) -> Path:
@@ -754,6 +820,35 @@ def _kill_tree_windows(proc: Any, grace: float) -> bool:
         return True
     defer_reap(proc)
     return False
+
+
+def tree_memory_bytes(pid: int) -> int | None:
+    """The memory ``pid`` and every process below it hold, or None once ``pid`` has exited.
+
+    Committed (private) memory on Windows, where a runaway exhausts the page
+    file before the working set shows it; resident memory elsewhere. A
+    process below ``pid`` that exits while it is read holds nothing.
+
+    Raises:
+        MemoryUnreadable: A process of the tree that still runs could not be read.
+    """
+    try:
+        top = psutil.Process(pid)
+        members = [top, *top.children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return None
+    except psutil.Error as exc:
+        raise MemoryUnreadable(f"process {pid}: {type(exc).__name__}") from None
+    total = 0
+    for member in members:
+        try:
+            info = member.memory_info()
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.Error as exc:
+            raise MemoryUnreadable(f"a process below {pid}: {type(exc).__name__}") from None
+        total += int(getattr(info, "private", 0) or info.rss)
+    return total
 
 
 def kill_tree(proc: Any, *, grace: float = REAP_GRACE_S) -> bool:

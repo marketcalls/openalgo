@@ -11,23 +11,15 @@ import {
 } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { EngineModelSelect } from './EngineModelSelect'
+import { chosenModel, ITS_DEFAULT } from './engineModelChoice'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import { storeSnapshot } from './engineListing'
 import type { EngineRowState } from './engineRowState'
-
-/** The select value for the engine's own default; a model id never starts with a colon. */
-const ITS_DEFAULT = ':default'
 
 const TESTABLE: ReadonlySet<EngineRowState> = new Set(['untested', 'cannot_confine', 'ready'])
 
@@ -151,8 +143,6 @@ function AddAsModel({ engine }: { engine: EngineSnapshot }) {
   const selectId = useId()
   const [choice, setChoice] = useState(ITS_DEFAULT)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
-  const options = engine.models?.options ?? []
-  const listedDefault = engine.models?.default ?? null
 
   const add = useMutation({
     mutationFn: (model: string | null) => addEngineModel(engine.kind, model),
@@ -178,24 +168,12 @@ function AddAsModel({ engine }: { engine: EngineSnapshot }) {
         Model to add
       </Label>
       <div className="flex flex-wrap items-center gap-2">
-        <Select value={choice} onValueChange={setChoice}>
-          <SelectTrigger id={selectId} className="w-64 max-w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ITS_DEFAULT}>Its default model</SelectItem>
-            {options.map((model) => (
-              <SelectItem key={model.id} value={model.id}>
-                {model.id === listedDefault ? `${model.label} (default)` : model.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <EngineModelSelect engine={engine} id={selectId} value={choice} onValueChange={setChoice} />
         <Button
           type="button"
           size="sm"
           disabled={add.isPending}
-          onClick={() => add.mutate(choice === ITS_DEFAULT ? null : choice)}
+          onClick={() => add.mutate(chosenModel(choice))}
         >
           {add.isPending ? 'Adding' : 'Add as model'}
         </Button>

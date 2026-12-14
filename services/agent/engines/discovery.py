@@ -21,7 +21,7 @@ waits on a probe and returns::
       "checked_at": str | None,   # ISO 8601 UTC of the snapshot shown
       "engines": [                # every spec, in engines.md order
         {
-          "kind": "claude_code" | "codex" | "grok",
+          "kind": "claude_code" | "codex" | "grok" | "opencode",
           "title": "Claude Code",
           "installed": bool | None,       # None: could not tell (timeout, permission, ...)
           "path": str | None,             # the copy in use, absolute
@@ -112,6 +112,10 @@ logger = get_logger(__name__)
 VERSION_TIMEOUT_S = 8.0
 LOGIN_SHELL_TIMEOUT_S = 5.0
 SNAPSHOT_TTL_S = 60.0
+#: How long a status answer that let a turn start lets later turns of the same
+#: program start without asking again, for a spec whose status gates its
+#: turns. Asking costs opencode 1.19.0 about a second and 600 MB.
+TURN_STATUS_FRESH_S = 30.0
 #: How long a route waits for a path check on the engine-probe thread.
 VALIDATE_TIMEOUT_S = 30.0
 MAX_CLI_PATH_CHARS = 4096
@@ -817,15 +821,16 @@ def probe_engine(
     if not to_try:
         return EngineState(spec.kind, installed=False, candidates=found)
 
+    search = os.pathsep.join(dirs)
     try:
         cwd, tmp = probe_dirs()
+        version_env = child_env(spec, "version", search_path=search, tmp_dir=tmp, source=source)
+        status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     except ScratchRootError as exc:
         logger.exception(f"Could not prepare the engines folder to check {spec.title}")
         return EngineState(
             spec.kind, installed=None, candidates=found, cli_path=cli_path, reason=exc.sentence
         )
-    search = os.pathsep.join(dirs)
-    version_env = child_env(spec, "version", search_path=search, tmp_dir=tmp, source=source)
     chosen = _choose_copy(spec, to_try, dirs=dirs, source=source, env=version_env, cwd=cwd)
     if isinstance(chosen, EngineState):
         return replace(chosen, candidates=found, cli_path=cli_path)
@@ -834,7 +839,6 @@ def probe_engine(
     reason = None
     if chosen.outdated:
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
-    status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
     sandbox_blocked = own_sandbox_blocked(
         spec, chosen.argv, version=chosen.version, env=version_env, cwd=cwd
@@ -899,6 +903,8 @@ _idle = real_threading.Event()
 _idle.set()
 _follow_up: tuple[tuple[tuple[str, str], ...], bool] | None = None
 _invalidated = False
+#: ``(kind, *argv)``: when a status answer last let a turn start.
+_turn_passed: dict[tuple[str, ...], float] = {}
 
 
 def _paths_key(cli_paths: Mapping[str, str] | None) -> tuple[tuple[str, str], ...]:
@@ -1072,6 +1078,7 @@ def reset_state() -> None:
         _idle.set()
         _follow_up = None
         _invalidated = False
+        _turn_passed.clear()
 
 
 def env_for(spec: EngineSpec, purpose: str, *, tmp_dir: Path | None) -> dict[str, str]:
@@ -1081,6 +1088,37 @@ def env_for(spec: EngineSpec, purpose: str, *, tmp_dir: Path | None) -> dict[str
     threads only.
     """
     return child_env(spec, purpose, search_path=os.pathsep.join(search_path()), tmp_dir=tmp_dir)
+
+
+def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str | None:
+    """Why a turn of ``spec`` must not start now, or None. Real threads only.
+
+    ``StatusCheck.refuse`` is asked every time. For a spec whose
+    ``StatusCheck.gates_turns``, the CLI at ``argv`` is asked again unless a
+    known answer let a turn start less than :data:`TURN_STATUS_FRESH_S`
+    before, and an unknown answer refuses the turn with its sentence.
+
+    Raises:
+        ScratchRootError: The probe folder could not be made.
+    """
+    check = spec.status
+    if check is None:
+        return None
+    refused = check.refuse() if check.refuse is not None else None
+    if refused is not None or not check.gates_turns:
+        return refused
+    key = (spec.kind, *argv)
+    with _state_lock:
+        passed = _turn_passed.get(key)
+    if passed is not None and time.monotonic() - passed < TURN_STATUS_FRESH_S:
+        return None
+    cwd, _ = probe_dirs()
+    answer = check_sign_in(spec, list(argv), env=env_for(spec, "status", tmp_dir=tmp_dir), cwd=cwd)
+    if answer.signed_in is None:
+        return answer.detail or f"OpenAlgo could not ask {spec.title} about its sign-in."
+    with _state_lock:
+        _turn_passed[key] = time.monotonic()
+    return None
 
 
 def current_state(kind: str) -> EngineState | None:
@@ -1261,6 +1299,15 @@ def sign_in_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> 
     if not path:
         return None
     return _program_command(ctx, path, spec.sign_in.terminal_args)
+
+
+def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
+    """The CLI's own command with ``args`` as the trader types it on the machine
+    that runs OpenAlgo: the program last found, else its name, with the server
+    or ``docker exec`` prefix."""
+    state = current_state(spec.kind)
+    path = state.path if state is not None and state.path else spec.cli_names[0]
+    return _program_command(command_context(remote_client=True), path, args)
 
 
 def sign_out_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
@@ -1455,11 +1502,11 @@ def _check_cli_path(spec: EngineSpec, raw: str) -> CliPathCheck:
     try:
         argv = resolve_command(candidate, dirs=dirs)
         cwd, tmp = probe_dirs()
+        env = child_env(spec, "version", search_path=os.pathsep.join(dirs), tmp_dir=tmp)
     except CommandRefused as exc:
         return CliPathCheck(False, exc.sentence)
     except ScratchRootError as exc:
         return CliPathCheck(False, exc.sentence)
-    env = child_env(spec, "version", search_path=os.pathsep.join(dirs), tmp_dir=tmp)
     check = probe_version(spec, argv, env=env, cwd=cwd, path=path)
     if check.outcome != "ok":
         return CliPathCheck(False, check.reason or f"{path} is not {spec.title}.")

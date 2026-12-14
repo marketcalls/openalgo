@@ -25,7 +25,7 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
 BIN = FIXTURES / "bin"
 SHIMS = FIXTURES / "shims"
-FAKE_NAMES = ("claude", "codex", "grok")
+FAKE_NAMES = ("claude", "codex", "grok", "opencode")
 IS_WINDOWS = os.name == "nt"
 
 #: A product deadline in a test that is not about it. On Windows a fake starts
@@ -39,6 +39,7 @@ _FAKE_SCRIPTS = {
     "claude": ("fake_claude.py", ()),
     "codex": ("fake_codex_app_server.py", ()),
     "grok": ("fake_acp_agent.py", ("--oa-profile=grok",)),
+    "opencode": ("fake_acp_agent.py", ("--oa-profile=opencode",)),
 }
 
 
@@ -193,7 +194,17 @@ def isolate(
         monkeypatch.setenv(name, str(home))
     monkeypatch.setenv("APPDATA", str(home / "AppData" / "Roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
-    for name in ("SHELL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "INVOCATION_ID"):
+    for name in (
+        "SHELL",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "GROK_HOME",
+        "INVOCATION_ID",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), *(str(p) for p in extra_path)]))
     monkeypatch.setattr(discovery, "SYSTEM_FOLDERS", ())

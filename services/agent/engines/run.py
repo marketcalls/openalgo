@@ -51,6 +51,8 @@ from typing import Any
 
 from services.agent import run_queue
 from services.agent.engines import discovery, egress, procs
+from services.agent.engines.acp.core import AcpStream
+from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.codex_stream import CodexStream
 from services.agent.engines.lines import LineReader, OutputOverflow
@@ -112,6 +114,22 @@ TURN_TOO_LONG = "This reply ran past 15 minutes and was stopped."
 PAGE_STALLED = (
     "The page stopped reading this reply, so OpenAlgo stopped it. Send your message again."
 )
+#: Seconds between two reads of a turn's memory, for a spec with ``memory_cap_mb``.
+MEMORY_CHECK_S = 2.0
+
+
+def memory_sentence(title: str, cap_mb: int) -> str:
+    return (
+        f"{title} used more than {cap_mb / 1024:g} GB of memory, so OpenAlgo stopped this reply "
+        "to keep the machine responsive. Try again, or choose another model."
+    )
+
+
+def memory_unread_sentence(title: str) -> str:
+    return (
+        f"OpenAlgo could not read how much memory {title} was using, so it stopped this reply. "
+        "Try again."
+    )
 
 
 def breach_sentence(title: str) -> str:
@@ -212,7 +230,17 @@ ProtocolFactory = Callable[[EngineSpec, TurnRequest], TurnProtocol]
 PROTOCOLS: Mapping[str, ProtocolFactory] = {
     "claude_stream": ClaudeStream,
     "codex_app_server": CodexStream,
+    "acp": AcpStream,
 }
+
+
+def protocol_for(spec: EngineSpec) -> ProtocolFactory | None:
+    """The runner for ``spec``, or None. An ACP engine runs only once its spec has an
+    :class:`~services.agent.engines.acp.launch.AcpLaunch`: its confinement is built."""
+    if spec.protocol == "acp" and not isinstance(spec.launch, AcpLaunch):
+        return None
+    return PROTOCOLS.get(spec.protocol)
+
 
 _lock = real_threading.Lock()
 _runs: dict[str, EngineRun] = {}
@@ -305,7 +333,7 @@ def unavailable_sentence(spec: EngineSpec) -> str | None:
     Not checked yet, not available, not installed, outdated, or no runner.
     Sign-in is not part of it: the turn itself reports a signed-out CLI.
     """
-    if spec.protocol not in PROTOCOLS:
+    if protocol_for(spec) is None:
         return f"OpenAlgo cannot run {spec.title} replies yet."
     try:
         _program(spec)
@@ -345,7 +373,7 @@ def claim_turn(
             trader's :data:`MAX_ENGINE_PROCESSES`, or the background's.
     """
     spec = get_spec(request.engine_kind)
-    factory = PROTOCOLS.get(spec.protocol)
+    factory = protocol_for(spec)
     if factory is None:
         raise EngineUnavailable(f"OpenAlgo cannot run {spec.title} replies yet.")
     program = _program(spec)
@@ -598,7 +626,9 @@ class EngineRun:
     run, after its process tree is reaped and its run folder deleted, and for
     one claimed ``until_recorded`` also after :meth:`recorded`.
     ``reaped_at`` and ``awaiting_record`` are read and written under the
-    registry lock only.
+    registry lock only. ``engine_said`` is the engine's own words for the
+    failure the turn ended on (:attr:`Step.engine_said`), set on the ``-out``
+    thread before the turn's last frame is sent.
     """
 
     def __init__(
@@ -617,6 +647,7 @@ class EngineRun:
         self.released = real_threading.Event()
         self.reaped_at: float | None = None
         self.awaiting_record = until_recorded
+        self.engine_said: str | None = None
         self._hooks = hooks
         self._program = tuple(program)
         self._protocol = protocol
@@ -636,12 +667,14 @@ class EngineRun:
         self._pending: deque[Frame] = deque()
         self._deadline = 0.0
         self._ended = False
+        self._breached = False
         self._run_folder: Path | None = None
         self._guard: egress.Guard | None = None
         self._log = _StderrLog(spec.kind, self.run_id)
         self._end_source = TURN_END
         self._relaunch_asked = False
         self._grace_until: float | None = None
+        self._memory_read_at = 0.0
         self._steers: Any = real_threading.Queue()
         if request.bridge is not None:
             request.bridge.attach(self.run_id, spec.kind)
@@ -827,6 +860,11 @@ class EngineRun:
     def _end(self, frames: Sequence[Frame]) -> None:
         if self._ended:
             return
+        if not self._breached:
+            unfinished = self._protocol.unfinished()
+            if unfinished is not None:
+                self._breach(unfinished)
+                return
         self._ended = True
         self._revoke_access()
         self._pending.extend(self._live_frames())
@@ -844,11 +882,15 @@ class EngineRun:
             tmp = folder / "tmp"
             tmp.mkdir(mode=0o700, exist_ok=True)
             env = discovery.env_for(self.spec, "turn", tmp_dir=tmp)
+            refusal = discovery.turn_refusal(self.spec, self._program, tmp_dir=tmp)
         except procs.ScratchRootError as exc:
             self._end([Error(message=exc.sentence, kind=ErrorKind.CONFIG), _incomplete()])
             return
         except OSError:
             self._folder_failed()
+            return
+        if refusal is not None:
+            self._end([Error(message=refusal, kind=ErrorKind.CONFIG), _incomplete()])
             return
         if self.request.web and not self._open_guard(env):
             return
@@ -992,6 +1034,8 @@ class EngineRun:
             now = time.monotonic()
             if self._interrupted(now) or self._settled(proc, now, lines.eof and errors.eof):
                 return False
+            if self._over_memory(proc, now):
+                return False
             if not busy:
                 real_threading.sleep(READ_POLL_S)
 
@@ -1095,6 +1139,35 @@ class EngineRun:
                 self._outbox.put(line)
         return now < self._grace_until
 
+    def _over_memory(self, proc: Any, now: float) -> bool:
+        """Stop the turn once its tree holds more than the spec's ``memory_cap_mb``,
+        read every :data:`MEMORY_CHECK_S`. True when it was stopped."""
+        cap = self.spec.memory_cap_mb
+        if cap is None or self._ended or now - self._memory_read_at < MEMORY_CHECK_S:
+            return False
+        self._memory_read_at = now
+        try:
+            held = procs.tree_memory_bytes(proc.pid)
+        except procs.MemoryUnreadable as exc:
+            logger.warning(
+                f"{self.spec.title} reply {self.run_id}: its memory could not be read ({exc}); "
+                "stopping it"
+            )
+            self._stop_with(
+                Error(message=memory_unread_sentence(self.spec.title), kind=ErrorKind.INTERNAL)
+            )
+            return True
+        if held is None or held <= cap * 1024 * 1024:
+            return False
+        logger.warning(
+            f"{self.spec.title} reply {self.run_id} held {held // (1024 * 1024)} MB, over its "
+            f"{cap} MB cap; stopping it"
+        )
+        self._stop_with(
+            Error(message=memory_sentence(self.spec.title, cap), kind=ErrorKind.INTERNAL)
+        )
+        return True
+
     def _stop_with(self, error: Error) -> None:
         self._kill()
         self._end([error, _incomplete()])
@@ -1132,6 +1205,8 @@ class EngineRun:
                     session_id=step.session_id,
                 ),
             )
+        if step.engine_said:
+            self.engine_said = step.engine_said
         if step.finished:
             if step.kill or self._cancel.is_set():
                 self._kill()
@@ -1143,6 +1218,7 @@ class EngineRun:
                 self._emit(frame)
 
     def _breach(self, violation: Violation) -> None:
+        self._breached = True
         title = self.spec.title
         sentence = breach_sentence(title)
         logger.warning(

@@ -7,6 +7,7 @@ import {
   codexSnapshot,
   grokSnapshot,
   listing,
+  opencodeSnapshot,
   signInFlow,
   testOutcome,
 } from '@/test/engineFixtures'
@@ -436,6 +437,48 @@ describe('EnginesPanel', () => {
     expect(within(claude).getByText('/home/trader/.local/bin/claude auth login')).toBeVisible()
   })
 
+  it('says OpenCode runs its free models when no sign-in is stored, and shows its sign-in command', async () => {
+    served = listing([opencodeSnapshot()])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText("No sign-in stored: OpenCode's free models only")
+    ).toBeInTheDocument()
+    expect(within(opencode).queryByText(/billed to that API account/)).toBeNull()
+    expect(within(opencode).getByText(/runs only its free models/)).toHaveTextContent(
+      'Run the sign-in command below'
+    )
+    expect(
+      within(opencode).getByText(
+        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
+      )
+    ).toBeVisible()
+  })
+
+  it.each([
+    ['a subscription', 'subscription' as const],
+    ['API keys', null],
+  ])("keeps both of OpenCode's sign-in commands once it is signed in with %s", async (_name, method) => {
+    served = listing([opencodeSnapshot({ sign_in_method: method })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText(
+        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
+      )
+    ).toBeVisible()
+    expect(
+      within(opencode).getByText(
+        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth logout'
+      )
+    ).toBeVisible()
+    expect(within(opencode).getByText(/keeps a sign-in for each provider/)).toHaveTextContent(
+      'To add one or replace a key, run this'
+    )
+  })
+
   it('lists the models Codex reported for its account, marking its default', async () => {
     served = listing([
       codexSnapshot({
@@ -769,6 +812,99 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('switch', { name: 'Use for chats' })).not.toBeChecked()
   })
 
+  it('tests on the model the trader chooses, starting from the one the server keeps', async () => {
+    const models = {
+      source: 'cli' as const,
+      default: null,
+      options: [
+        { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+        { id: 'baseten/deepseek-v4.1-flash', label: 'baseten/deepseek-v4.1-flash' },
+      ],
+    }
+    const note =
+      "The last safety test ran on OpenCode's own default model, which did not answer. Choose a model from another sign-in below, then test again."
+    served = listing([opencodeSnapshot({ models, test_model: null, test_note: note })])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        message: 'OpenCode passed the safety test. You can turn it on for chats.',
+        model: 'baseten/deepseek-v4.1-flash',
+        snapshot: opencodeSnapshot({ models }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(note)).toBeVisible()
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    expect(picker).toHaveTextContent('Its default model')
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'baseten/deepseek-v4.1-flash' }))
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode', 'baseten/deepseek-v4.1-flash')
+    expect(
+      await within(opencode).findByText(
+        'OpenCode passed the safety test. You can turn it on for chats. It ran on baseten/deepseek-v4.1-flash.'
+      )
+    ).toBeVisible()
+  })
+
+  const TEST_MODELS = {
+    source: 'cli' as const,
+    default: null,
+    options: [
+      { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+      { id: 'baseten/deepseek-v4.1-flash', label: 'baseten/deepseek-v4.1-flash' },
+    ],
+  }
+
+  it('sends no model when the trader leaves the picker on the one the server keeps', async () => {
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: null })])
+    api.testEngine.mockResolvedValue(testOutcome({ snapshot: null }))
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode')
+  })
+
+  it('shows a kept model the engine no longer lists, and tests on it as kept', async () => {
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: 'ollama/llama3' })])
+    api.testEngine.mockResolvedValue(testOutcome({ snapshot: null }))
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByRole('combobox', { name: 'Model to test on' })).toHaveTextContent(
+      'ollama/llama3 (not listed now)'
+    )
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode')
+  })
+
+  it('follows the model the server keeps when it changes after the picker was shown', async () => {
+    const running = deferred<ReturnType<typeof testOutcome>>()
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: 'opencode/big-pickle' })])
+    api.testEngine.mockReturnValue(running.promise)
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    expect(picker).toHaveTextContent('opencode/big-pickle')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'baseten/deepseek-v4.1-flash' }),
+    ])
+    running.resolve(testOutcome({ snapshot: null }))
+
+    await waitFor(() =>
+      expect(
+        within(opencode).getByRole('combobox', { name: 'Model to test on' })
+      ).toHaveTextContent('baseten/deepseek-v4.1-flash')
+    )
+  })
+
   it('leaves the engine untested with the sentence when the test is inconclusive', async () => {
     api.testEngine.mockResolvedValue(
       testOutcome({ result: 'inconclusive', message: '', snapshot: claudeSnapshot() })
@@ -810,7 +946,7 @@ describe('EnginesPanel safety test', () => {
   })
 
   it('reads a result it does not know as a failure, never as a pass', async () => {
-    api.testEngine.mockResolvedValue({ result: 'fail', message: '', snapshot: null })
+    api.testEngine.mockResolvedValue({ result: 'fail', message: '', model: null, snapshot: null })
     renderPanel()
 
     const claude = await row('Claude Code')

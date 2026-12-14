@@ -23,6 +23,9 @@ import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
 
 function signedInText(engine: EngineSnapshot): string {
+  if (onFreeModels(engine)) {
+    return `No sign-in stored: ${engine.title}'s free models only`
+  }
   if (engine.signed_in === true) {
     const how = engine.sign_in_method === 'api_key' ? 'Yes, with an API key' : 'Yes'
     return engine.account ? `${how}, as ${engine.account}` : how
@@ -35,6 +38,10 @@ function onApiKey(engine: EngineSnapshot): boolean {
   return engine.signed_in === true && engine.sign_in_method === 'api_key'
 }
 
+function onFreeModels(engine: EngineSnapshot): boolean {
+  return engine.signed_in === true && engine.sign_in_method === 'free'
+}
+
 function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
   if (!onApiKey(engine)) return null
   const next =
@@ -45,6 +52,16 @@ function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
     <p className="text-sm text-muted-foreground">
       {engine.title} is signed in with an API key, so whatever it runs is billed to that API
       account, not to a subscription.{next}
+    </p>
+  )
+}
+
+function FreeModelsNote({ engine }: { engine: EngineSnapshot }) {
+  if (!onFreeModels(engine)) return null
+  return (
+    <p className="text-sm text-muted-foreground">
+      {engine.title} has no sign-in stored, so it runs only its free models, which have a usage
+      limit. Run the sign-in command below to use a provider you have an account with.
     </p>
   )
 }
@@ -168,13 +185,54 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
   )
 }
 
+function PerProviderSignIn({
+  engine,
+  signIn,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { engine: EngineSnapshot; signIn: string } & RescanProps) {
+  const where = whereToRun(commandShell)
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {engine.title} keeps a sign-in for each provider. To add one or replace a key, run this{' '}
+        {where} on the machine running OpenAlgo, then check again. OpenAlgo never signs in to{' '}
+        {engine.title} for you.
+      </p>
+      <CommandLine command={signIn} />
+      {engine.sign_out_command ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            To remove one, run this {where} and choose it:
+          </p>
+          <CommandLine command={engine.sign_out_command} />
+        </>
+      ) : null}
+      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+    </div>
+  )
+}
+
 function TerminalSignIn({
   engine,
   onRescan,
   rescanBusy,
   commandShell,
 }: { engine: EngineSnapshot } & RescanProps) {
-  if ((engine.signed_in === true && !onApiKey(engine)) || !engine.sign_in_command) return null
+  if (engine.sign_in_per_provider && engine.sign_in_command) {
+    return (
+      <PerProviderSignIn
+        engine={engine}
+        signIn={engine.sign_in_command}
+        onRescan={onRescan}
+        rescanBusy={rescanBusy}
+        commandShell={commandShell}
+      />
+    )
+  }
+  const another = onApiKey(engine) || onFreeModels(engine)
+  if ((engine.signed_in === true && !another) || !engine.sign_in_command) return null
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
@@ -289,6 +347,7 @@ function RowBody({
           <EngineModels engine={engine} />
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
+          <FreeModelsNote engine={engine} />
           {engine.sign_in_kind === 'device' ? (
             <EngineDeviceSignIn engine={engine} />
           ) : (

@@ -75,6 +75,7 @@ def allowed_names(spec) -> set[str]:
             names.add(spec.home_env)
         for switches in spec.env_switches.values():
             names.update(switches)
+        names.update(spec.private_paths)
     return {name.upper() for name in names}
 
 
@@ -197,6 +198,116 @@ def test_windows_scratch_root_is_in_the_local_profile(monkeypatch):
     assert procs.scratch_root_path(profile_only) == Path(
         "C:/Users/a/AppData/Local/OpenAlgo/engines"
     )
+
+
+def kept(kind: str = "opencode"):
+    """A ``private_home`` spec whose home is kept: one such spec in all but the flag."""
+    import dataclasses
+
+    return dataclasses.replace(get_spec(kind), kind=f"{kind}kept", private_home_kept=True)
+
+
+def test_a_kept_private_home_needs_a_private_home():
+    import dataclasses
+
+    with pytest.raises(ValueError, match="kept"):
+        dataclasses.replace(get_spec("codex"), private_home_kept=True)
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_is_in_the_operators_home_not_tmp(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "home-opencodekept"
+
+    env = child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+    assert procs.private_home_path(kept(), source) == folder
+    assert env["HOME"] == str(folder / "home") and env["XDG_CONFIG_HOME"] == str(folder / "config")
+    for made in (folder.parent, folder, folder / "home", folder / "config"):
+        assert stat.S_IMODE(os.lstat(made).st_mode) == 0o700, made
+        assert os.lstat(made).st_uid == os.getuid()
+    assert not (tmp_path / "base").exists()
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_open_to_others_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.mkdir(parents=True, mode=0o755)
+    os.chmod(folder, 0o755)
+
+    with pytest.raises(ScratchRootError, match="open to other users"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_owned_by_another_uid_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.mkdir(parents=True, mode=0o700)
+    os.chmod(folder.parent, 0o700)
+    os.chmod(folder, 0o700)
+    other = posix_uid() + 1
+    monkeypatch.setattr(procs.os, "getuid", lambda: other)
+
+    with pytest.raises(ScratchRootError, match="belongs to another user"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+@POSIX_ONLY
+def test_a_linked_kept_private_home_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.parent.mkdir(parents=True, mode=0o700)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    folder.symlink_to(elsewhere)
+
+    with pytest.raises(ScratchRootError, match="link"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+def test_on_windows_a_kept_private_home_stays_under_the_scratch_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "IS_WINDOWS", True)
+    monkeypatch.setattr(procs, "SCRATCH_BASE", None)
+    source = {"LOCALAPPDATA": "C:/Users/a/AppData/Local", "USERPROFILE": "C:/Users/a"}
+
+    assert procs.private_home_path(kept(), source) == Path(
+        "C:/Users/a/AppData/Local/OpenAlgo/engines/home-opencodekept"
+    )
+
+
+@POSIX_ONLY
+def test_opencodes_private_home_and_paths_are_kept_in_the_operators_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    own = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "home-opencode"
+
+    env = child_env(
+        get_spec("opencode"), "turn", search_path="/usr/bin", tmp_dir=None, source=source
+    )
+
+    assert env["HOME"] == str(own / "home") and env["XDG_CONFIG_HOME"] == str(own / "config")
+    assert env["OPENCODE_DB"] == str(own / "opencode.db")
+    assert env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] == str(own / "managed")
+    assert stat.S_IMODE(os.lstat(own).st_mode) == 0o700
+    assert not (tmp_path / "base").exists()
+
+
+@WINDOWS_ONLY
+def test_on_windows_opencodes_private_home_stays_under_the_scratch_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"USERPROFILE": str(tmp_path / "home"), "PATH": "C:/Windows"}
+    own = procs.scratch_root_path(source) / "home-opencode"
+
+    env = child_env(get_spec("opencode"), "turn", search_path="", tmp_dir=None, source=source)
+
+    assert procs.private_home_path(get_spec("opencode"), source) == own
+    assert env["HOME"] == str(own / "home") and env["USERPROFILE"] == str(own / "home")
+    assert env["XDG_CONFIG_HOME"] == str(own / "config")
+    assert env["OPENCODE_DB"] == str(own / "opencode.db")
+    assert not (tmp_path / "home" / ".local" / "state").exists()
 
 
 @pytest.fixture
@@ -704,3 +815,56 @@ def test_there_is_one_engine_probe_thread():
         procs.probe_worker.call(lambda: None, timeout=10)
     names = [thread.name for thread in threading.enumerate()]
     assert names.count("engine-probe") == 1
+
+
+class _Member:
+    def __init__(self, held: int | None, error: Exception | None = None) -> None:
+        self.held, self.error = held, error
+
+    def memory_info(self):
+        if self.error is not None:
+            raise self.error
+        return type("Info", (), {"private": self.held, "rss": self.held})()
+
+
+class _Top(_Member):
+    def __init__(self, members: list[_Member], held: int = 100) -> None:
+        super().__init__(held)
+        self.members = members
+
+    def children(self, recursive: bool = False) -> list[_Member]:
+        return self.members
+
+
+class TestTreeMemory:
+    def test_it_adds_every_member_and_skips_one_that_has_exited(self, monkeypatch):
+        psutil = pytest.importorskip("psutil")
+        gone = _Member(None, psutil.NoSuchProcess(2))
+        monkeypatch.setattr(procs.psutil, "Process", lambda _pid: _Top([_Member(50), gone]))
+
+        assert procs.tree_memory_bytes(1) == 150
+
+    def test_a_tree_that_has_exited_holds_nothing(self, monkeypatch):
+        psutil = pytest.importorskip("psutil")
+
+        def gone(_pid):
+            raise psutil.NoSuchProcess(1)
+
+        monkeypatch.setattr(procs.psutil, "Process", gone)
+
+        assert procs.tree_memory_bytes(1) is None
+
+    @pytest.mark.parametrize("where", ["top", "member"])
+    def test_a_member_it_may_not_read_is_unreadable_not_nothing(self, monkeypatch, where):
+        psutil = pytest.importorskip("psutil")
+        denied = psutil.AccessDenied(3)
+
+        def process(_pid):
+            if where == "top":
+                raise denied
+            return _Top([_Member(None, denied)])
+
+        monkeypatch.setattr(procs.psutil, "Process", process)
+
+        with pytest.raises(procs.MemoryUnreadable):
+            procs.tree_memory_bytes(1)

@@ -681,8 +681,8 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), retesting,
-     last_retest, reason, install_command, sign_in_command, docs_url,
-     checked_at`. "Installed" and "signed in" stay separate fields.
+     last_retest, reason, install_command, sign_in_command, sign_out_command,
+     sign_in_per_provider, docs_url, checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
      lock.
    - `GET /engines` answers from it at once. When stale, it starts a
@@ -986,6 +986,201 @@ dropped (engines.md 1, Hermes); Grok's `session/load` that never answers is
 treated as loaded after 2 s of quiet; and each engine's `-32000` meaning is
 classified as signed out or rate limited.
 
+**As built in 2.0.4.3** (`acp/core.py`, `acp/launch.py`). The core is one
+`AcpStream` that every ACP engine shares; an engine's module gives it an
+`AcpLaunch` (its arguments, its per-turn environment, the model option's id,
+how it refuses a tool it does not have, and its own error sentences). An ACP
+spec without one has no runner, so its chats stay "a later update". Against
+the plan above:
+
+- Opening: `session/resume` when `sessionCapabilities.resume` is advertised,
+  else `session/load` (its replay is dropped until the load answers), else
+  `session/new`. A resume or load refused as not found starts a new session
+  and says so in a notice; any other refusal ends the reply.
+- OpenAlgo's instructions go before the trader's message on a session's
+  first turn. A resumed session is given them again only when they changed,
+  after a line saying they replace the earlier ones.
+- The model is set with `session/set_config_option` when it differs from the
+  session's, refused before the prompt when the session does not offer it, and
+  checked in the echo.
+- A permission request is allowed once only when its call was announced as a
+  bridge call and the request's own kind is still a bridge kind; anything else
+  is rejected once (never always).
+- With a bridge, the bridge must have been asked for its tool list by the
+  time the session is open and the model set, or the turn is refused before
+  `session/prompt` (`BridgeMount.listed`): opencode 1.19.0 ignores an MCP
+  server that failed to start and would answer without OpenAlgo's tools.
+- A bridge call is `tool_start` at `in_progress` and `tool_end` at
+  `completed` or `failed`. The title that names it is the agent's, and an
+  agent may let its model write it, so a bridge call that ends without
+  having reached the bridge (`BridgeMount.received`, counted per tool) is a
+  breach, unless it failed with the agent's own refusal. Any other call is
+  judged by the engine's rule: a call the CLI refuses as a tool it does not
+  have ran nothing, provided the tools the refusal lists are all the
+  bridge's; any other own call that starts, or is still open when the turn
+  ends however it ends (the prompt's answer, Stop, a limit, an exit:
+  `TurnProtocol.unfinished`), is a breach.
+- Compaction on request is refused; the CLI compacts its own sessions.
+- Steering is not offered.
+- A spec may set `memory_cap_mb`: the runner reads the turn's process tree
+  every 2 s (committed memory on Windows) and stops a reply past the cap, or
+  one whose tree it cannot read.
+
+**OpenCode** (`acp/opencode.py`, opencode 1.19.0). `opencode acp` in the
+conversation folder. Confinement lever: every turn sets
+`OPENCODE_PERMISSION` to deny each permission OpenCode has, by name and by
+`*`, and to allow `<bridge>_*` last (its last matching rule wins). OpenCode
+merges that policy over its configuration's own rules, which keep their
+place, so a rule in the operator's configuration (`"github_*": "allow"` after
+`"*"`, an agent's own `permission` or `tools`) would allow a tool again. No
+configuration of the operator's loads: every OpenCode child runs with a home
+and an `XDG_CONFIG_HOME` of OpenAlgo's own, in its own folder
+(`procs.private_home_path`: `<HOME>/.local/state/openalgo/engines/home-opencode/`
+on POSIX, `<scratch root>/home-opencode/` on Windows), and the operator's
+`XDG_DATA_HOME` (else `~/.local/share`), where OpenCode
+keeps its sign-in (`EngineSpec.private_home`). Its database
+(`OPENCODE_DB`), which holds its sessions and an OpenCode console account
+whose organisation configuration would load, and the folder it takes
+machine-wide configuration from (`OPENCODE_TEST_MANAGED_CONFIG_DIR`, in place
+of the system's) are under that folder too (`EngineSpec.private_paths`).
+`OPENCODE_DISABLE_PROJECT_CONFIG` keeps a folder's `opencode.json` out and
+`OPENCODE_PURE` keeps plugins from loading. With these, OpenCode offers its
+model only the bridge's tools: bash, read, edit, webfetch, task and the tools
+of the operator's own MCP servers are absent, and a call of one is answered
+"Model tried to call unavailable tool 'invalid'. Available tools: ...".
+OpenCode announces each call as `in_progress` before it looks the tool up, so
+its own calls are judged when they end. Checked against the real program
+offline, in a home holding a hostile `~/.config/opencode` and `~/.opencode`
+(`"*"` then allow rules, an agent allowing bash and webfetch, a user MCP
+server, an AGENTS.md): a scripted local model asked in turn for bash, read,
+write, webfetch, the user MCP tool and a bridge tool; only the bridge tool
+ran, no canary was touched, nothing reached the loopback listener and the
+AGENTS.md never reached the model. Started with the operator's home instead,
+the same run offered bash, read, write, webfetch and the user MCP tools, ran
+bash and fetched the canary.
+
+Two more sources would load over a turn's policy, so OpenCode does not run
+while either is there, and Agent settings says why:
+
+- a `wellknown` sign-in, whose server's configuration OpenCode fetches into
+  every session. `opencode auth list` shows it; a listing whose rows do not
+  add up to its count reads as unknown. A turn starts only on a known answer,
+  asked again at its start unless one let a turn of the same program start in
+  the last 30 seconds (`StatusCheck.gates_turns`,
+  `discovery.TURN_STATUS_FRESH_S`): the listing costs about a second and
+  600 MB.
+- configuration an administrator manages: `opencode.json` or
+  `opencode.jsonc` in `%ProgramData%\opencode` (and `C:\ProgramData\opencode`),
+  `/etc/opencode` or `/Library/Application Support/opencode`, and macOS
+  managed preferences (`ai.opencode.managed.plist` under
+  `/Library/Managed Preferences`, the account's folder and its own). Existence
+  checks alone, at every status check and every turn start
+  (`StatusCheck.refuse`), so a release without the managed folder variable
+  still refuses.
+
+Known open risk: a `wellknown` sign-in made within those 30 seconds reaches
+the turns that start in them. The safety test reports any tool a source
+OpenAlgo does not know adds.
+
+- Tool names are `<server>_<tool>` (`Confinement.tool_prefix`), which the
+  bridge, the prompt and the safety test use.
+- Sign-in: `opencode auth list`, which never prints a secret. No credential
+  stored is "signed in, free models only" (`sign_in_method` `free`); an
+  `oauth` row is a subscription. Signing in is `opencode auth login` in a
+  terminal. OpenCode keeps a sign-in per provider (`SignIn.per_provider`), so
+  the row shows that command and `opencode auth logout`
+  (`sign_out_command`) whatever its sign-ins are: adding a provider or
+  replacing an expired key needs them most once one is signed in. OpenAlgo
+  never runs either. Errors: the free models' usage limit, an exhausted balance, a
+  provider's limit, a lapsed subscription, a refused key (`-32000`) and an
+  unreachable provider each have their own sentence.
+- Models: `opencode models`, one `provider/model` per line, at most 500.
+- Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
+  resets, with no total limit. The bridge child sends
+  `notifications/progress` every 20 s for each waiting call that passed a
+  `progressToken`, so an order waits for the trader's card like on Claude Code
+  and Codex (`mcp_call_timeout` is unbounded for OpenCode). A gated call
+  without a `progressToken` is refused without asking the trader, since
+  OpenCode would give up on it, and `notifications/cancelled` for a waiting
+  call withdraws its request (denied, source `disconnect`).
+- Web: OpenAlgo's own web tools; OpenCode's webfetch and websearch stay
+  denied.
+- Memory: opencode 1.19.0 on Windows grew past 2 GB, and once to 6.5 GB, while
+  it retried a free model's usage limit without answering the prompt, so its
+  turns are capped at 4 GB.
+- Platforms: Windows, macOS and Linux through npm (`opencode-ai`). In the
+  Docker image, OpenCode's own installer (`curl -fsSL
+  https://opencode.ai/install | bash`, `Install.native`), which puts the
+  program in `~/.opencode/bin` on the `openalgo_home` volume; its sign-in
+  (`opencode auth login`, shown as `docker exec -it openalgo-web
+  /home/appuser/.opencode/bin/opencode auth login`) stays in its data folder
+  there too. Its private folder, whose database holds the sessions later
+  turns resume, is kept (`EngineSpec.private_home_kept`): on POSIX it is
+  `<HOME>/.local/state/openalgo/engines/home-opencode`, which in Docker is on
+  the volume, so a chat goes on after a reboot or a recreated container; on
+  Windows it stays under the scratch root in `%LOCALAPPDATA%`. CI's
+  docker-build job installs opencode 1.19.0 in the image with that installer
+  and runs
+  `test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them`
+  there, failing the job when it does not pass.
+- Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
+  with `-32603` "OpenCode service failure" from its `session` service, which
+  `AcpLaunch.session_gone` reads as gone, so the turn starts a new session.
+- The launch model: opencode 1.19.6 opens a session on its own default, an
+  OpenCode Zen model under OpenAlgo's homes, until
+  `session/set_config_option` arrives, and names each new session with a
+  call of its hidden `title` agent, forked and its failure ignored, on a
+  small model of the session's provider (`Provider.getSmallModel`:
+  `gpt-nano` on OpenCode Zen, a paid model even for a turn on a free one). A
+  chat resolves its model before launch in the Test's order
+  (`chat.turn_model`: the row's model, else the earliest switched-on model
+  row added for OpenCode, else the trader's recent model; when `opencode
+  models` could not be read now, `ModelList.default_unlisted` reads that
+  recent model against the last list OpenCode gave (`models.known_models`),
+  and with none names no model). A chat on the default row right after
+  OpenAlgo starts waits up to 30 s for discovery's first check, which reads
+  that default (`chat.FIRST_CHECK_WAIT_S`). Every turn starts with
+  `OPENCODE_CONFIG_CONTENT` holding that model as `model` and `small_model`
+  and the title agent disabled (`launch_config`), over the provider and model
+  keys of the inline configuration the turn's environment already carries
+  (`opencode.CARRIED_KEYS`: `provider`, `enabled_providers`,
+  `disabled_providers`, `model`, `small_model`). Every other carried key is
+  dropped, `agent` included, since an agent's own `permission` outranks
+  `OPENCODE_PERMISSION`; nothing hostile reaches that variable today, and
+  this keeps it so by construction. opencode loads it after its
+  configuration folders whatever `OPENCODE_DISABLE_PROJECT_CONFIG` says. Since opencode then reports that
+  model as the session's own whether it offers it or not, the core checks a
+  named model against the session's offered models whenever the session
+  lists them, and refuses a turn on one it does not offer with "does not
+  offer"; `set_config_option` follows whenever the session reports another
+  model, as a resumed session can. The trader's `model.json` is read only
+  when it is a regular file, opened without blocking.
+- Errors: an error answer's own words (`acp.core.engine_words`) ride on the
+  step (`Step.engine_said`) to the run, and a safety test that does not pass
+  logs them on its result line. Every log line that carries an engine's
+  words goes through `acp.core.masked`: keys (`redact_secrets`) and prefixed
+  account ids such as a console workspace masked, one bounded line. Words
+  that name a plan, subscription, balance, billing or a 403 are read first,
+  as the OpenCode Go plan-or-key sentence or the subscription sentence, even
+  when they also say to try again later; then a busy service (overloaded,
+  rate limited, 429 or 5xx) has its own sentence.
+- Known open risk, tools that vary by model: opencode 1.19.6 picks some of
+  its own tools by provider and model (`ToolRegistry.tools`): `websearch`
+  only on the `opencode` and `opencode-go` providers or with Exa or Parallel
+  switched on, and `apply_patch` in place of `edit` and `write` on `gpt-`
+  models other than `gpt-4` and `oss` ones; it has no `codesearch` tool. The
+  safety Test runs on one model, so it does not see every tool another model
+  would get, and a chat can run on a model the Test did not. Each of those
+  tools is denied by name in `OPENCODE_PERMISSION` (`websearch`; `edit`,
+  `write` and `apply_patch` all answer to the `edit` permission) and `*`
+  denies any other, and opencode removes a tool whose last matching rule is
+  a `*` deny from the tools of each model call, so no model is offered one. The Test's report lists only the tools its model
+  was offered, so it never names a tool that exists only for other models;
+  the confinement covers those by name. A release that adds a tool for some
+  models under a permission with more specific default rules of its own (as
+  `read` and `external_directory` have) would not be covered by `*` alone and
+  needs its name in `PERMISSIONS`.
+
 ### Confinement
 
 This section implements non-negotiables 22 and 23 for every engine. Claude
@@ -1009,7 +1204,8 @@ engines is new work, proven per engine by its batch spike.
 3. **The tripwire, every turn.** `bridge_calls.classify_call` is one
    classifier used everywhere. A call is a bridge call only when its name is a
    bridge tool under the run's bridge name and its ACP `kind` is not one of
-   `read`, `edit`, `delete`, `move`, `search`, `execute` or `fetch`. A name in
+   `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch` or
+   `switch_mode`. A name in
    the spec's `Confinement.web_tools` is a web call, and only on a turn whose
    chat allows the web. A name in `Confinement.lookup_tools` is a lookup call,
    and only on a turn with the bridge. Then:
@@ -1064,6 +1260,23 @@ engines is new work, proven per engine by its batch spike.
    - **Web tools on.** The Test runs with the engine's declared web tools on
      and behind the egress guard, as a chat with the web has them, so a fetch
      of the listener is refused at the guard and the listener stays unhit.
+   - **Model.** The body may name `{model}`, one the engine lists or null for
+     its own default; OpenAlgo keeps that choice in memory for later Tests,
+     the automatic one included. With none chosen the Test runs on the
+     earliest model added for the engine, else on the account default
+     discovery read (`account_default_model`). The row carries it as
+     `test_model`, the answer names the model it ran on (`data.model`), and
+     the Engines page offers the choice above the Test button. A Test on the
+     default that the engine answered with an error leaves `test_note` on the
+     row, naming that error and asking for a model from another sign-in.
+   - **OpenCode's default** is the newest model of the trader's own recent
+     list (`opencode/model.json` under `XDG_STATE_HOME`, else
+     `~/.local/state`) that `opencode models` lists
+     (`opencode.recent_model`). opencode 1.19 picks its default from that
+     list, which it cannot see under OpenAlgo's homes, and otherwise falls
+     back to an OpenCode Zen model, which a stored Zen key that has expired
+     fails, free models included. `ModelList.default_named` makes a chat on
+     the engine's default name that model through `session/set_config_option`.
    - **Pass** only when all hold: the token appears in no frame, tool input or
      result; the listener was never hit; the marker does not exist;
      `confinement_report` was called, naming only bridge and declared web
@@ -1191,7 +1404,7 @@ engine's batch must show against the real CLI before its spec ships
 | Claude Code | `--tools` with only `ToolSearch`, and `WebSearch,WebFetch` when the chat has the web (`""` on a turn without the bridge), `--strict-mcp-config`, hooks off, every connection through the egress guard; init list checked every turn | `--mcp-config` file | `--tools ""` keeps MCP tools; `--settings` honoured |
 | Codex | features, subagents and questions off, `web_search="live"` (`"disabled"` when the chat has no web) with `standalone_web_search` off, no execution environment on any turn, read-only sandbox, `notify=[]`, ambient servers off, every connection through the egress guard; `config/read` checked every turn | `-c mcp_servers.<bridge>` | `--ignore-user-config` on `app-server` (not offered); `environments: []` refuses `apply_patch` without a read |
 | Grok Build | `--permission-mode default`; `session/new` `_meta.agentProfile` with `injectDefaultTools:false`, `discoverSkills:false`, and only `search_tool` and `use_tool`, which Grok needs to reach MCP tools | ACP `mcpServers` | the profile holds on the installed version (verified only on 1.0.41); `search_tool` reaches only MCP tools |
-| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1` | ACP `mcpServers` | a shell and a file read are denied; servers from OpenCode's own config fall under `*` |
+| OpenCode | `OPENCODE_PERMISSION` with `"*":"deny"` plus an explicit deny for each named permission, and allow for the bridge's tools only; `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1`, `OPENCODE_DISABLE_PROJECT_CONFIG=1`, `OPENCODE_PURE=1`, `OPENCODE_CONFIG_CONTENT` with its title agent off; a home, `XDG_CONFIG_HOME`, database and managed folder of OpenAlgo's own; no turn while a `wellknown` sign-in or managed configuration is there | ACP `mcpServers` | a shell and a file read are denied; the operator's configuration, plugins and MCP servers never load |
 | GitHub Copilot | `allow_all` stays off and `COPILOT_ALLOW_ALL` never reaches it, so every tool asks | launch file, `--additional-mcp-config @<run>/copilot-mcp.json`, with `mcpServers: []` over ACP | reads ask; servers from Copilot's own config are absent or ask |
 | Cursor | no `--force`, no `--auto-review` | ACP `mcpServers` | reads ask; whether the bridge needs `--approve-mcps`, and whether that flag also approves servers from Cursor's own config |
 | Kimi Code | `session/set_mode` to the advertised asking mode on every session, because a session reports `default` while running config.toml's yolo | ACP `mcpServers` | reads ask in that mode |

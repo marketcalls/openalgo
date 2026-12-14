@@ -424,8 +424,9 @@ def _error(message: str, code: int, payload: dict | None = None):
     return jsonify(body), code
 
 
-def _json_body():
-    """The request body as a dict, or ``(None, error_response)``.
+def _json_body(*, optional: bool = False):
+    """The request body as a dict, or ``(None, error_response)``; with
+    ``optional``, an empty body reads as ``{}``.
 
     The size limit is a fact about these routes, not about the application, so
     it is applied per request rather than as ``MAX_CONTENT_LENGTH``, which would
@@ -452,6 +453,8 @@ def _json_body():
         return None, _error(
             f"The request body may be at most {MAX_REQUEST_BYTES // 1_000_000} MB", 413
         )
+    if payload is None and optional and not request.get_data(cache=True):
+        return {}, None
     if payload is None:
         return None, _error("A JSON body is required", 400)
     if not isinstance(payload, dict):
@@ -2408,9 +2411,10 @@ def _account_label(account: Mapping[str, Any] | None) -> str | None:
 
 
 def _sign_in_method(row: Mapping[str, Any]) -> str | None:
-    """``subscription`` or ``api_key`` as the CLI reported it, only while it is signed in."""
+    """``subscription``, ``api_key`` or ``free`` as the CLI reported it, only while it is
+    signed in."""
     method = (row.get("account") or {}).get("method")
-    if row.get("signed_in") is True and method in ("subscription", "api_key"):
+    if row.get("signed_in") is True and method in ("subscription", "api_key", "free"):
         return method
     return None
 
@@ -2457,6 +2461,7 @@ def _engine_snapshot(
         row["update_command"] if outdated and row["update_command"] else row["install_command"]
     )
     started = sign_in.started_by_openalgo
+    test_model = engine_chat.safety_test_model(spec.kind)
     return {
         "kind": spec.kind,
         "title": spec.title,
@@ -2485,11 +2490,15 @@ def _engine_snapshot(
         "install_command": install,
         "sign_in_kind": sign_in.kind,
         "sign_in_command": row["sign_in_command"],
+        "sign_out_command": row["sign_out_command"],
+        "sign_in_per_provider": sign_in.per_provider,
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
         "models": _engine_models(row["models"]),
         "models_note": (row["models"] or {}).get("note"),
+        "test_model": test_model,
+        "test_note": engine_chat.safety_test_note(spec.kind, test_model),
         "checked_at": _unix_seconds(row["checked_at"]),
     }
 
@@ -2783,14 +2792,18 @@ def test_engine(kind: str):
 
     The program runs on the account it is signed in to, which the request
     costs, through the same runner as a chat turn with OpenAlgo's read tools,
-    and the request answers when the Test has finished. A pass saves the
+    and the request answers when the Test has finished. The body may name the
+    ``model`` to test on, one the engine lists or null for its own default,
+    which later Tests keep once this one starts; an empty body or one without
+    ``model`` tests on the model kept. A pass saves the
     engine as confined for the program installed now; a fail switches it off
     with the reason; an inconclusive Test changes nothing.
 
     Returns:
-        ``{data: {result, message, snapshot}, message}`` with ``result`` one
-        of ``pass``, ``inconclusive`` or ``fail``; 400 for an engine that
-        cannot be tested now, 409 while a Test of it runs or with no OpenAlgo
+        ``{data: {result, message, model, snapshot}, message}`` with ``result``
+        one of ``pass``, ``inconclusive`` or ``fail`` and ``model`` the model
+        it ran on, null for the one the program picks itself; 400 for an
+        engine that cannot be tested now or a model it does not list, 409 while a Test of it runs or with no OpenAlgo
         API key, 429 when every engine slot is taken.
     """
     spec, refusal = _engine_spec_or_404(kind)
@@ -2802,9 +2815,18 @@ def test_engine(kind: str):
     api_key = _openalgo_api_key(username)
     if not api_key:
         return _no_api_key()
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    model = body.get("model", engine_chat.UNPICKED)
+    if not (model is None or model is engine_chat.UNPICKED or isinstance(model, str)):
+        return _error(f"Name the {spec.title} model to test on, or null for its default.", 400)
     try:
         result = engine_chat.run_engine_test(
-            spec.kind, api_key=api_key, sign_in_command=_engine_sign_in_command(spec.kind)
+            spec.kind,
+            api_key=api_key,
+            sign_in_command=_engine_sign_in_command(spec.kind),
+            model=model,
         )
     except engine_chat.EngineRefusal as exc:
         return _engine_refusal(exc)
@@ -2819,7 +2841,12 @@ def test_engine(kind: str):
             snapshot = _one_engine(settings, spec.kind)
         except Exception:
             logger.exception("Could not read engine %s after its safety test", spec.kind)
-    data = {"result": result.result, "message": result.message, "snapshot": snapshot}
+    data = {
+        "result": result.result,
+        "message": result.message,
+        "model": result.model,
+        "snapshot": snapshot,
+    }
     return _ok({"data": data, "message": result.message})
 
 

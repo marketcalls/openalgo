@@ -19,8 +19,17 @@ from services.agent.frames import Frame
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from services.agent.commands.engine import EngineCommands
 
-_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,127}")
+#: The longest model id a turn takes, whole: an engine's listing offers no
+#: longer one (``model_id_ok``).
+MAX_MODEL_ID_CHARS = 128
+_MODEL_ID = re.compile(rf"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{{0,{MAX_MODEL_ID_CHARS - 1}}}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def model_id_ok(model: str) -> bool:
+    """Whether a turn takes ``model``: no flag lookalike, at most
+    :data:`MAX_MODEL_ID_CHARS` characters."""
+    return _MODEL_ID.fullmatch(model) is not None
 
 
 class BridgeMount(Protocol):
@@ -44,6 +53,16 @@ class BridgeMount(Protocol):
 
     def bare_name(self, qualified: str) -> str | None:
         """The bridge tool ``qualified`` names, or None for anything else."""
+        ...
+
+    @property
+    def listed(self) -> bool:
+        """Whether the engine has asked this session for its tool list. Never blocks."""
+        ...
+
+    def received(self, tool: str) -> int:
+        """How many calls of ``tool`` reached the bridge this turn, refused ones
+        included. Never blocks."""
         ...
 
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
@@ -168,7 +187,7 @@ class TurnRequest:
     commands: EngineCommands | None = None
 
     def __post_init__(self) -> None:
-        if self.model is not None and not _MODEL_ID.fullmatch(self.model):
+        if self.model is not None and not model_id_ok(self.model):
             raise ValueError("bad engine model id")
         if self.session_id is not None and not _SESSION_ID.fullmatch(self.session_id):
             raise ValueError("bad engine session id")
@@ -206,6 +225,9 @@ class Step:
             order before stdin closes.
         relaunch: Stop this process and start the CLI again with what
             :meth:`TurnProtocol.launch` returns next; the frames are dropped.
+        engine_said: The engine's own words for the failure an error frame in
+            ``frames`` explains, keys and account ids masked: for the log,
+            never for the trader.
     """
 
     frames: list[Frame] = field(default_factory=list)
@@ -215,6 +237,7 @@ class Step:
     kill: bool = False
     send: list[bytes] = field(default_factory=list)
     relaunch: bool = False
+    engine_said: str | None = None
 
 
 class TurnProtocol(Protocol):
@@ -256,6 +279,12 @@ class TurnProtocol(Protocol):
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
         """The terminal frames for a child that exited before its turn finished."""
+        ...
+
+    def unfinished(self) -> Violation | None:
+        """The breach of a tool of the CLI's own still running when the turn ended
+        (Stop, a limit, an exit), or None. A protocol that judges each such call when
+        it starts has none."""
         ...
 
 

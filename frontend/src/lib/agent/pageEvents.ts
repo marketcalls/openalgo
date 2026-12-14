@@ -41,7 +41,12 @@ function isConversationList(key: readonly unknown[]): boolean {
 
 function signInKey(provider: unknown): readonly unknown[] | null {
   if (provider === 'chatgpt') return agentQueryKeys.chatgpt()
-  if (provider === 'claude_code' || provider === 'codex' || provider === 'grok') {
+  if (
+    provider === 'claude_code' ||
+    provider === 'codex' ||
+    provider === 'grok' ||
+    provider === 'opencode'
+  ) {
     return engineQueryKeys.signIn(provider as EngineKind)
   }
   return null

@@ -722,6 +722,9 @@ class ClaudeStream:
             step.frames = [frame for frame in step.frames if isinstance(frame, Done)]
         return step
 
+    def unfinished(self) -> Violation | None:
+        return None
+
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:
             return []

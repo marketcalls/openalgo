@@ -829,6 +829,9 @@ class CodexStream:
             )
         ]
 
+    def unfinished(self) -> Violation | None:
+        return None
+
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:
             return []

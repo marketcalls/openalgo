@@ -24,11 +24,13 @@ from services.agent.engines.procs import (
     DEVNULL,
     PIPE,
     ArgvRefused,
+    ProbeCapture,
     Stdio,
     close_pipes,
     kill_tree,
+    run_probe,
 )
-from services.agent.engines.spec import EngineModel, EngineSpec
+from services.agent.engines.spec import EngineModel, EngineSpec, ModelParser
 from services.agent.engines.status import bounded_text
 from utils import real_threading
 from utils.logging import get_logger
@@ -119,10 +121,54 @@ def _not_listed(spec: EngineSpec) -> EngineModels:
     )
 
 
+def _too_slow(spec: EngineSpec) -> EngineModels:
+    return EngineModels(
+        None,
+        note=(
+            f"{spec.title} took longer than {MODELS_TIMEOUT_S:g} seconds to list its "
+            "models. The machine may be busy; check again."
+        ),
+    )
+
+
+def _found(spec: EngineSpec, options: tuple[EngineModel, ...], default: str | None) -> EngineModels:
+    if not options:
+        return EngineModels(None, note=f"{spec.title} listed no models for this account.")
+    return EngineModels("cli", options, default)
+
+
+def _read_printed(
+    spec: EngineSpec,
+    parse: ModelParser,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+) -> EngineModels:
+    """Run the spec's ``live_args`` and read the models it prints with ``parse``."""
+    out = run_probe(
+        [*argv, *spec.models.live_args],
+        env=env,
+        cwd=cwd,
+        timeout=MODELS_TIMEOUT_S,
+        purpose="models",
+        capture=ProbeCapture(cap=MODELS_OUTPUT_CAP, stderr=False),
+    )
+    if out.timed_out:
+        return _too_slow(spec)
+    if out.error is not None or out.truncated or out.returncode != 0:
+        logger.warning(f"{spec.title} did not list its models (exit code {out.returncode})")
+        return _not_listed(spec)
+    options, default = parse(out)
+    return _found(spec, options, default)
+
+
 def _read_live(
     spec: EngineSpec, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path
 ) -> EngineModels:
     """Start the CLI with the spec's ``live_args`` and ask it. Call from a real thread."""
+    if spec.models.parse is not None:
+        return _read_printed(spec, spec.models.parse, argv, env=env, cwd=cwd)
     reader = LIVE_READERS[spec.protocol]
     deadline = time.monotonic() + MODELS_TIMEOUT_S
     try:
@@ -139,22 +185,14 @@ def _read_live(
     try:
         options, default = reader(Channel(proc, output_cap=MODELS_OUTPUT_CAP), deadline)
     except TimeoutError:
-        return EngineModels(
-            None,
-            note=(
-                f"{spec.title} took longer than {MODELS_TIMEOUT_S:g} seconds to list its "
-                "models. The machine may be busy; check again."
-            ),
-        )
+        return _too_slow(spec)
     except (ChannelClosed, RpcError) as exc:
         logger.warning(f"{spec.title} did not list its models: {exc}")
         return _not_listed(spec)
     finally:
         kill_tree(proc)
         close_pipes(proc)
-    if not options:
-        return EngineModels(None, note=f"{spec.title} listed no models for this account.")
-    return EngineModels("cli", options, default)
+    return _found(spec, options, default)
 
 
 @dataclass(frozen=True)
@@ -167,6 +205,8 @@ class _Kept:
 _kept_lock = real_threading.Lock()
 #: One answer per engine kind, for the program that gave it.
 _kept: dict[str, _Kept] = {}
+#: The models of the last answer per engine kind that listed some.
+_listed_last: dict[str, tuple[EngineModel, ...]] = {}
 
 
 def _kept_answer(kind: str, argv: tuple[str, ...]) -> EngineModels | None:
@@ -180,25 +220,27 @@ def _kept_answer(kind: str, argv: tuple[str, ...]) -> EngineModels | None:
 def _keep(kind: str, argv: tuple[str, ...], models: EngineModels) -> None:
     with _kept_lock:
         _kept[kind] = _Kept(argv, models, time.monotonic())
+        if models.source == "cli":
+            _listed_last[kind] = models.options
 
 
 def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
     """The models already known for ``spec``, without starting its program.
 
-    The spec's own list, or the last list its program gave; empty when the
-    program has not been asked yet.
+    The spec's own list, or the last list its program gave, kept when a later
+    listing fails; empty when the program has not given one yet.
     """
     if not spec.models.live_args:
         return spec.models.listed
     with _kept_lock:
-        kept = _kept.get(spec.kind)
-    return kept.models.options if kept is not None else ()
+        return _listed_last.get(spec.kind, ())
 
 
 def forget() -> None:
     """Drop every kept answer."""
     with _kept_lock:
         _kept.clear()
+        _listed_last.clear()
 
 
 def _listed(spec: EngineSpec) -> EngineModels:
