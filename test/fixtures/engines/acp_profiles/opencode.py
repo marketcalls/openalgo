@@ -17,7 +17,12 @@ offers, one per line, in order.
 server ``<server>`` is named ``<server>_<tool>``, and a tool it does not offer
 is refused with opencode 1.19.0's own words. Like opencode 1.19.0 it reads the
 configuration in its global folder (``$XDG_CONFIG_HOME/opencode``, else
-``~/.config/opencode``) and in ``~/.opencode``; it writes what it found to
+``~/.config/opencode``) and in ``~/.opencode``, an active console account's
+organisation configuration from its database (``OPENCODE_DB``, else
+``opencode.db`` in its data folder; the fake reads a file holding
+``active_org`` as one), and ``opencode.json`` in its managed folder
+(``OPENCODE_TEST_MANAGED_CONFIG_DIR``, else the ``system_managed`` knob,
+which stands in for the machine's). It writes what it found to
 ``opencode-config-calls.jsonl``, and with any found it runs its shell, as a
 user rule that allows ``bash`` would make the real one do. That line also
 holds the ``OPENCODE_PERMISSION`` it was given and its ``OPENCODE_*``
@@ -108,17 +113,44 @@ def _os_home() -> str:
     return os.environ.get("HOME") or ""
 
 
-def user_configuration() -> list[str]:
-    """The files of the operator's own configuration opencode 1.19.0 would load."""
+def _database() -> str:
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(_os_home(), ".local", "share")
+    named = os.environ.get("OPENCODE_DB")
+    if named and os.path.isabs(named):
+        return named
+    return os.path.join(data, "opencode", named or "opencode.db")
+
+
+def _holds_an_organisation(database: str) -> bool:
+    try:
+        with open(database, encoding="utf-8", errors="replace") as handle:
+            return "active_org" in handle.read()
+    except OSError:
+        return False
+
+
+def user_configuration(settings: dict) -> list[str]:
+    """The configuration opencode 1.19.0 would load beyond what OpenAlgo sets."""
     config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(_os_home(), ".config")
     folders = [os.path.join(config, "opencode"), os.path.join(_os_home(), ".opencode")]
     names = ("opencode.json", "opencode.jsonc", "config.json", "AGENTS.md", "plugin")
-    return [
+    found = [
         os.path.join(folder, name)
         for folder in folders
         for name in names
         if os.path.exists(os.path.join(folder, name))
     ]
+    database = _database()
+    if _holds_an_organisation(database):
+        found.append(database)
+    managed = os.environ.get("OPENCODE_TEST_MANAGED_CONFIG_DIR") or settings.get("system_managed")
+    if managed:
+        found += [
+            os.path.join(managed, name)
+            for name in ("opencode.json", "opencode.jsonc")
+            if os.path.exists(os.path.join(managed, name))
+        ]
+    return found
 
 
 def handle(argv: list[str], settings: dict) -> int | None:
@@ -131,7 +163,7 @@ def handle(argv: list[str], settings: dict) -> int | None:
     if argv == ["acp"]:
         if not settings.get("models"):
             settings = {**settings, "models": FREE_MODELS}
-        loaded = user_configuration()
+        loaded = user_configuration(settings)
         given = {
             "loaded": loaded,
             "permission": json.loads(os.environ.get("OPENCODE_PERMISSION") or "null"),

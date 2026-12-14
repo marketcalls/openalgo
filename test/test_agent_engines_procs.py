@@ -75,6 +75,7 @@ def allowed_names(spec) -> set[str]:
             names.add(spec.home_env)
         for switches in spec.env_switches.values():
             names.update(switches)
+        names.update(spec.private_paths)
     return {name.upper() for name in names}
 
 

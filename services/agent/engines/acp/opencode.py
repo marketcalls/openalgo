@@ -14,17 +14,18 @@ their place, and the last matching rule wins, so a rule of the operator's
 own could allow a tool again. No configuration of the operator's loads: every
 OpenCode child runs with a home and a configuration folder of OpenAlgo's own
 (``EngineSpec.private_home``), project configuration is off, and
-``OPENCODE_PURE`` keeps plugins from loading. opencode 1.19.0 then offers its
-model the bridge's tools alone: its shell, file, web, task and todo tools
-are absent, no MCP server of the operator's starts, and a call of any other
-tool is refused as a tool it does not have (``REFUSAL``).
+``OPENCODE_PURE`` keeps plugins from loading. Its database, which holds an
+OpenCode console account whose organisation configuration would load, and
+the folder it takes machine-wide configuration from are OpenAlgo's own too
+(``EngineSpec.private_paths``); its sign-in stays in the operator's data
+folder. opencode 1.19.0 then offers its model the bridge's tools alone: its
+shell, file, web, task and todo tools are absent, no MCP server of the
+operator's starts, and a call of any other tool is refused as a tool it does
+not have (``REFUSAL``).
 
-Known open risk: three sources of configuration remain that OpenAlgo does not
-hold off: a machine-wide managed configuration (``%ProgramData%\\opencode``,
-``/etc/opencode``, ``/Library/Application Support/opencode`` and macOS
-managed preferences), the remote configuration a ``wellknown`` sign-in
-fetches, and an active OpenCode console account's organisation
-configuration. The safety Test reports any tool they add.
+Known open risk: two sources of configuration remain that OpenAlgo does not
+hold off: macOS managed preferences, and the remote configuration a
+``wellknown`` sign-in fetches. The safety Test reports any tool they add.
 
 opencode 1.19.0 announces each tool call its model makes as ``in_progress``
 before it looks the tool up, so the tripwire judges its own tools when the
@@ -298,4 +299,11 @@ SPEC = EngineSpec(
     mcp_call_timeout=math.inf,
     memory_cap_mb=MEMORY_CAP_MB,
     private_home=True,
+    # opencode 1.19.0 loads an active console account's organisation
+    # configuration from this database, and machine-wide configuration from
+    # this folder in place of the system's (config/managed.ts).
+    private_paths={
+        "OPENCODE_DB": "opencode.db",
+        "OPENCODE_TEST_MANAGED_CONFIG_DIR": "managed",
+    },
 )

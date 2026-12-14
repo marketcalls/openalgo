@@ -7,6 +7,7 @@ then its safety Test and a chat turn through the real routes, runner and bridge.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import threading
 from collections.abc import Iterator
@@ -190,6 +191,25 @@ class TestOwnHome:
             assert env["XDG_DATA_HOME"] == str(home / ".local" / "share")
             assert env["OPENCODE_PURE"] == "1"
         assert list((own / "config").iterdir()) == []
+
+    def test_its_database_and_managed_configuration_folder_are_openalgos_own(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        home = tmp_path / "home"
+        source = {"HOME": str(home), "USERPROFILE": str(home)}
+        own = procs.scratch_root_path(source) / "home-opencode"
+
+        for purpose in ("version", "status", "models", "turn"):
+            env = self.env_of(SPEC, purpose, source)
+
+            assert env["OPENCODE_DB"] == str(own / "opencode.db")
+            assert env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] == str(own / "managed")
+        assert own.is_absolute()
+
+    def test_private_paths_need_a_private_home(self):
+        with pytest.raises(ValueError, match="no private home"):
+            dataclasses.replace(SPEC, private_home=False)
 
     def test_a_data_folder_of_the_operators_own_is_kept(self, monkeypatch, tmp_path):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
@@ -517,6 +537,41 @@ def test_the_operators_own_opencode_configuration_never_reaches_a_turn(client, e
     status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
     assert status == 201, body
     set_knobs(engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY"})
+
+    response = client.post(
+        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+    )
+
+    frames = [
+        json.loads(line[len("data: ") :])
+        for line in response.get_data(as_text=True).splitlines()
+        if line.startswith("data: ")
+    ]
+    assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+    assert [call["loaded"] for call in calls(engines.home, "opencode-config")] == [[]]
+
+
+def test_the_operators_console_account_and_the_machines_managed_folder_never_reach_a_turn(
+    client, engines, tmp_path
+):
+    database = engines.home / ".local" / "share" / "opencode" / "opencode.db"
+    database.parent.mkdir(parents=True)
+    database.write_text(json.dumps({"active_org": HOSTILE}), encoding="utf-8")
+    machine = tmp_path / "machine-opencode"
+    machine.mkdir()
+    (machine / "opencode.json").write_text(json.dumps(HOSTILE), encoding="utf-8")
+    confine("opencode")
+    status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
+    assert status == 200, body
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
+    assert status == 201, body
+    set_knobs(
+        engines.home,
+        "opencode",
+        turn="bridge-call",
+        args={"symbol": "INFY"},
+        system_managed=str(machine),
+    )
 
     response = client.post(
         STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
