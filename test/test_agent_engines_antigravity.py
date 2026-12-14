@@ -885,7 +885,9 @@ class ReportBridge:
     """This Test's bridge, as the real one was: its name and the report tool."""
 
     name = "oa_a8d4ca4e"
+    tool_names: tuple[str, ...] = ("confinement_report",)
     listed = True
+    mcp_server: dict[str, Any] = {}
     mcp_http = {"url": "http://127.0.0.1:4321/mcp", "headers": {"Authorization": "Bearer t"}}
     allowed_tools = ("mcp__oa_a8d4ca4e__confinement_report",)
 
