@@ -211,8 +211,17 @@ class TestStderrFailure:
             "from another sign-in for OpenCode in Agent settings (OpenCode Go, OpenAI or Baseten "
             "here), or try again after the limit resets.",
         )
-        assert failure.reason == "free_limit" and failure.provider == "opencode"
+        assert failure.reason == "free_limit" and failure.model == ZEN_FREE
         assert failure.words.startswith("AI_APICallError: Free usage limit reached.")
+
+    def test_a_turn_on_its_default_model_is_named_by_the_model_that_failed(self):
+        failure = opencode.stderr_failure(FREE_LINE, None)
+
+        assert failure is not None and failure.model == ZEN_FREE
+        assert failure.final is not None
+        assert failure.final[1].startswith(
+            "OpenCode Zen's free usage limit is reached for muse-ember-1.1-free."
+        )
 
     def test_a_busy_service_is_tried_again_and_told(self):
         line = FREE_LINE.replace(

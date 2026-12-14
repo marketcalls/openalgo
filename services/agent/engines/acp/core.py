@@ -370,7 +370,7 @@ class AcpStream:
         logger.warning(f"{self._spec.title}'s model call failed: {words}")
         self._last_said = f'The last thing it said was an error from its model: "{words}"'
         if failure.final is not None:
-            self._tell_outcome(failure.reason)
+            self._tell_outcome(failure.reason, failure.model)
             kind, sentence = failure.final
             return self._give_up(kind, sentence, words)
         now = time.monotonic()
@@ -465,12 +465,12 @@ class AcpStream:
             engine_said=words or None,
         )
 
-    def _tell_outcome(self, reason: str | None) -> None:
+    def _tell_outcome(self, reason: str | None, model: str | None = None) -> None:
         hook = self._launch.outcome
         if hook is None:
             return
         try:
-            hook(self._model or self._request.model, reason)
+            hook(model or self._model or self._request.model, reason)
         except Exception:
             logger.exception(f"{self._spec.title}: recording how the turn ended failed")
 

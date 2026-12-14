@@ -467,6 +467,7 @@ def _sentence(failure: str | None, model: str | None, text: str) -> tuple[str, s
 # timestamp=... level=ERROR ... message="stream error" ... error.error="AI_APICallError: ..."
 _STREAM_ERROR = re.compile(r'\bmessage="stream error"')
 _LOGGED_ERROR = re.compile(r'\berror(?:\.\w+)*="((?:[^"\\]|\\.)*)"')
+_LOGGED_MODEL = re.compile(r"\bproviderID=(\S+) modelID=(\S+)")
 
 
 def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
@@ -475,6 +476,8 @@ def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
         return None
     logged = _LOGGED_ERROR.search(line)
     words = re.sub(r"\\(.)", r"\1", logged.group(1)) if logged else ""
+    named = _LOGGED_MODEL.search(line)
+    model = f"{named.group(1)}/{named.group(2)}" if named else model
     failure = _failure(words, None, model)
     said = _sentence(failure, model, words)
     provider = signins.provider_of(model)
@@ -489,9 +492,9 @@ def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
             f"{where} kept answering with an error, so OpenAlgo stopped the reply. Try again "
             f"later, or {_ANOTHER}.",
         )
-        return ModelFailure(words, None, retrying, gave_up, provider)
+        return ModelFailure(words, None, retrying, gave_up, model)
     final = said or (ErrorKind.PROVIDER, f"{where} refused the reply. {_ANOTHER.capitalize()}.")
-    return ModelFailure(words, final, "", final, provider, _SIGN_IN_REASON.get(failure or ""))
+    return ModelFailure(words, final, "", final, model, _SIGN_IN_REASON.get(failure or ""))
 
 
 def managed_files() -> tuple[Path, ...]:

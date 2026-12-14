@@ -43,7 +43,8 @@ class ModelFailure:
         retrying: What the trader is told while the engine tries again, without
             the attempt: "OpenCode Go is busy, retrying".
         gave_up: ``(kind, sentence)`` for a turn whose tries went on too long.
-        provider: The provider the model answers through, or None.
+        model: The model that failed, as the engine named it, else the turn's
+            model; None when neither is known.
         reason: What a final failure says about that provider's sign-in, one
             of :data:`SIGN_IN_FAILURES`, or None.
     """
@@ -52,7 +53,7 @@ class ModelFailure:
     final: tuple[str, str] | None
     retrying: str
     gave_up: tuple[str, str]
-    provider: str | None = None
+    model: str | None = None
     reason: str | None = None
 
 
