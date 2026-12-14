@@ -34,6 +34,7 @@ from services.agent.engines import approvals
 from services.agent.engines import chat as engine_chat
 from services.agent.safety.audit import REDACTED
 from services.agent.tools import ToolContext
+from utils import install_kind
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -48,6 +49,7 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Path]:
     workspaces = tmp_path / "db" / "agent_workspaces"
     monkeypatch.setattr(settings, "WORKSPACES", workspaces)
     monkeypatch.setattr(sandbox, "status", lambda: sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX))
+    monkeypatch.setattr(install_kind, "in_container", lambda: False)
     yield tmp_path
     cleanup()
 
@@ -504,20 +506,21 @@ class TestTheWarning:
         monkeypatch.setattr(sandbox, "status", lambda: request.param)
         return request.param
 
-    @pytest.mark.parametrize("docker", [False, True])
+    @pytest.mark.parametrize("container", [False, True])
     def test_the_switch_and_full_access_name_the_risk_and_the_box_states_only_what_is_true(
-        self, box: sandbox.Status, docker: bool, monkeypatch: pytest.MonkeyPatch
+        self, box: sandbox.Status, container: bool, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from services.agent.engines import discovery
-
-        monkeypatch.setattr(discovery, "in_docker", lambda: docker)
+        monkeypatch.setattr(install_kind, "in_container", lambda: container)
 
         shown = settings.view(None, USER)
 
         assert "127.0.0.1" in shown["warning"]
         assert "without the order approval card" in shown["warning"]
         (full,) = [level for level in shown["levels"] if level["level"] == "full"]
-        assert settings.UNBOXED_RISK in full["hint"]
+        assert "without the order approval card" in full["hint"]
+        risk = settings.CONTAINER_FULL_RISK if container else settings.FULL_RISK
+        assert full["hint"] == risk
+        assert shown["full_access_confirmation"] == (risk if container else None)
         notes = shown["notes"]
         assert settings.ENGINES_NOT_BOXED in notes
         for risk in (
@@ -529,13 +532,31 @@ class TestTheWarning:
         ):
             assert risk in notes
         assert (settings.MEMORY_CAP_PARTIAL in notes) is not settings.IS_WINDOWS
-        assert (settings.IN_DOCKER in notes) is docker
+        assert (settings.IN_CONTAINER in notes) is container
+        assert (settings.CONTAINER_FULL_ONLY in notes) is container
         assert (settings.HIDDEN in notes) is (box.state == sandbox.ON)
         unboxed = box.state == sandbox.OFF
         assert (settings.NOT_HIDDEN in notes) is unboxed
-        assert (settings.INSTALL_BWRAP in notes) is (box.reason == sandbox.NO_BWRAP)
+        no_bwrap = box.reason == sandbox.NO_BWRAP
+        assert (settings.INSTALL_BWRAP in notes) is (no_bwrap and not container)
         if box.state == sandbox.REFUSING:
-            assert settings.REFUSING[box.reason or ""] in notes
+            assert (settings.REFUSING[box.reason or ""] in notes) is not container
+            assert (settings.CONTAINER_BWRAP_REFUSED in notes) is container
+
+    def test_in_a_container_full_access_says_in_one_sentence_what_a_command_can_do(
+        self,
+    ) -> None:
+        for words in (
+            "without a sandbox",
+            "without approval cards",
+            "OpenAlgo's own files",
+            ".env",
+            "broker keys",
+            "could place an order without the order approval card",
+        ):
+            assert words in settings.CONTAINER_FULL_RISK
+        assert settings.CONTAINER_FULL_RISK.count(". ") == 0
+        assert settings.CONTAINER_FULL_RISK.endswith(".")
 
     def test_a_box_that_cannot_start_refuses_and_never_runs_unboxed(
         self, monkeypatch: pytest.MonkeyPatch
@@ -675,6 +696,54 @@ class TestTheGrant:
         assert "commands" not in {spec.key for spec in agent_tools.select_specs(base)}
         assert "commands" not in agent_tools.engine_keys()
         assert "commands" not in bots.toolkit_choices()
+
+    @pytest.mark.parametrize("level", levels.LEVELS)
+    def test_in_a_container_commands_run_only_at_full_access(
+        self, level: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": level, settings.CONFIRMED_FIELD: True})
+        conversation = chat(bot_id=bot_id)
+
+        granted = settings.granted(self.context(conversation), bot_id, "Ops", trades_alone=False)
+
+        if level == levels.FULL:
+            assert granted.commands is not None and granted.commands.level == levels.FULL
+            assert switches.Switch.BOT_COMMAND_LEVEL.value not in granted.switches_off
+            return
+        assert granted.commands is None
+        assert settings.grant_for(bot_id, "Ops", None, USER) is None
+        assert "commands" not in {spec.key for spec in agent_tools.select_specs(granted)}
+        for kind in ("claude_code", "codex"):
+            assert engine_chat.engine_commands(granted, kind) is None
+        assert switches.Switch.BOT_COMMAND_LEVEL in switches.off_for(granted)
+        assert switches.Switch.BOT_COMMANDS not in switches.off_for(granted)
+        assert switches.place(switches.Switch.BOT_COMMAND_LEVEL, bot_id).path == (
+            f"/agent?bot={bot_id}&settings=commands"
+        )
+        told = builder.switches_told(replace(granted, bot_id=bot_id))
+        assert any('"Full access" [bot_command_level]' in line for line in told.lines)
+
+    def test_in_a_container_a_chat_below_full_access_names_its_own_level_menu(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": "full", settings.CONFIRMED_FIELD: True})
+        conversation = chat(bot_id=bot_id)
+        agent_commands_db.set_conversation_level(conversation, USER, "ask")
+
+        granted = settings.granted(self.context(conversation), bot_id, "Ops", trades_alone=False)
+
+        assert granted.commands is None
+        assert granted.switches_off >= {switches.Switch.CHAT_COMMAND_LEVEL.value}
+        assert switches.Switch.BOT_COMMAND_LEVEL.value not in granted.switches_off
+        menu = switches.place(switches.Switch.CHAT_COMMAND_LEVEL, bot_id)
+        assert menu.where == "this chat"
+        assert menu.path == ""
+        told = builder.switches_told(replace(granted, bot_id=bot_id))
+        assert any('"Full access" [chat_level] in this chat.' in line for line in told.lines)
 
     def test_the_grant_never_comes_from_a_stored_session_state(self) -> None:
         grant = levels.CommandGrant(level="full", folder="/x", bot_id=None, bot_name="b")
@@ -850,8 +919,96 @@ class TestTheRoutes:
             "command_level": "ask",
             "bot_on": True,
             "bot_level": "full",
+            "full_access_confirmation": None,
         }
         assert theirs.status_code == 404
+
+    def test_in_a_container_a_chat_s_level_carries_what_full_access_must_confirm(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        conversation = chat()
+
+        read = client.get(f"{API}/conversations/{conversation}/level")
+
+        assert read.get_json()["data"]["full_access_confirmation"] == settings.CONTAINER_FULL_RISK
+
+    def test_in_a_container_a_bot_moves_to_full_access_only_when_confirmed(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        bot_id = new_bot()
+        client.put(f"{API}/bots/{bot_id}", json={"on": True})
+
+        asked = client.put(f"{API}/bots/{bot_id}", json={"level": "full"})
+        at_once = client.put(f"{API}/bots/{bot_id}", json={"on": True, "level": "full"})
+        wrong = client.put(
+            f"{API}/bots/{bot_id}", json={"level": "full", settings.CONFIRMED_FIELD: "yes"}
+        )
+
+        assert (asked.status_code, at_once.status_code, wrong.status_code) == (409, 409, 400)
+        assert asked.get_json()["message"] == settings.CONTAINER_FULL_RISK
+        assert agent_commands_db.stored_commands(bot_id, USER).level == "ask"
+        assert settings.grant_for(bot_id, "Ops", {"command_level": None}, USER) is None
+        confirmed = client.put(
+            f"{API}/bots/{bot_id}", json={"level": "full", settings.CONFIRMED_FIELD: True}
+        )
+        again = client.put(f"{API}/bots/{bot_id}", json={"level": "full"})
+        assert (confirmed.status_code, again.status_code) == (200, 200)
+        grant = settings.grant_for(bot_id, "Ops", None, USER)
+        assert grant is not None and grant.level == levels.FULL
+        recorded = [
+            row
+            for row in agent_db.bot_changes(USER, bot_id) or []
+            if row["field"] == settings.FULL_ACCESS_CHANGE
+        ]
+        assert [(row["summary"], row["after"]) for row in recorded] == [
+            ("Full access confirmed in a container", settings.CONTAINER_FULL_RISK)
+        ]
+
+    def test_in_a_container_a_chat_moves_to_full_access_only_when_confirmed(
+        self, client: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        bot_id = new_bot()
+        client.put(f"{API}/bots/{bot_id}", json={"on": True})
+        conversation = chat(bot_id=bot_id)
+        level = f"{API}/conversations/{conversation}/level"
+
+        asked = client.put(level, json={"level": "full"})
+        wrong = client.put(level, json={"level": "full", settings.CONFIRMED_FIELD: 1})
+
+        assert (asked.status_code, wrong.status_code) == (409, 400)
+        assert asked.get_json()["message"] == settings.CONTAINER_FULL_RISK
+        assert client.get(level).get_json()["data"]["command_level"] is None
+        confirmed = client.put(level, json={"level": "full", settings.CONFIRMED_FIELD: True})
+        assert confirmed.status_code == 200
+        assert client.get(level).get_json()["data"]["command_level"] == "full"
+        recorded = [
+            (row["summary"], row["after"])
+            for row in agent_db.bot_changes(USER, bot_id) or []
+            if row["field"] == settings.FULL_ACCESS_CHANGE
+        ]
+        assert recorded == [
+            (
+                f"Full access confirmed in a container for chat {conversation}",
+                settings.CONTAINER_FULL_RISK,
+            )
+        ]
+
+    def test_outside_a_container_full_access_needs_no_confirmation(self, client: Any) -> None:
+        bot_id = new_bot()
+        conversation = chat(bot_id=bot_id)
+
+        bot = client.put(f"{API}/bots/{bot_id}", json={"on": True, "level": "full"})
+        own = client.put(f"{API}/conversations/{conversation}/level", json={"level": "full"})
+
+        assert (bot.status_code, own.status_code) == (200, 200)
+        assert not [
+            row
+            for row in agent_db.bot_changes(USER, bot_id) or []
+            if row["field"] == settings.FULL_ACCESS_CHANGE
+        ]
 
     def test_the_runs_route_lists_the_record(self, client: Any) -> None:
         agent_commands_db.record_run(_run(None))

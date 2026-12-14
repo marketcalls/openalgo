@@ -19,6 +19,7 @@ from services.agent.engines.spec import (
     SignIn,
     StatusCheck,
     npm,
+    script,
 )
 from services.agent.engines.status import parse_claude_auth_status
 
@@ -65,6 +66,7 @@ SPEC = EngineSpec(
         },
         docs_url="https://claude.com/claude-code",
         update_args=("update",),
+        native=script("https://claude.ai/install.sh"),
     ),
     sign_in=SignIn(
         kind="terminal",

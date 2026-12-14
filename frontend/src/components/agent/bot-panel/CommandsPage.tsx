@@ -18,6 +18,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { FullAccessConfirm } from '../FullAccessConfirm'
 import { approverLabel, durationLabel, engineLabel, levelLabel } from '@/lib/agent/commands'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
@@ -87,7 +88,7 @@ export function CommandsPage({ bot, color }: CommandsPageProps) {
           <LevelPicker
             settings={shown}
             disabled={save.isPending}
-            onPick={(level) => save.mutate({ level })}
+            onPick={(change) => save.mutate(change)}
           />
           <WorkFolder
             settings={shown}
@@ -111,13 +112,21 @@ export function CommandsPage({ bot, color }: CommandsPageProps) {
 interface LevelPickerProps {
   settings: CommandSettings
   disabled: boolean
-  onPick: (level: CommandSettings['level']) => void
+  onPick: (change: Pick<CommandSettingsChange, 'level' | 'full_access_confirmed'>) => void
 }
 
 function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
   const id = useId()
+  const [confirming, setConfirming] = useState(false)
+  const pick = (level: CommandSettings['level']) =>
+    level === 'full' && settings.full_access_confirmation ? setConfirming(true) : onPick({ level })
   return (
     <section>
+      <FullAccessConfirm
+        sentence={confirming ? settings.full_access_confirmation : null}
+        onConfirm={() => onPick({ level: 'full', full_access_confirmed: true })}
+        onCancel={() => setConfirming(false)}
+      />
       <SectionLabel>
         <span id={id}>Level</span>
       </SectionLabel>
@@ -144,7 +153,7 @@ function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
                 disabled={disabled}
                 aria-labelledby={`${id}-${choice.level}`}
                 aria-describedby={`${id}-${choice.level}-hint`}
-                onChange={() => onPick(choice.level)}
+                onChange={() => pick(choice.level)}
                 className="sr-only"
               />
               <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-foreground">

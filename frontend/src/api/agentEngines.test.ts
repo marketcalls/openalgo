@@ -54,7 +54,26 @@ describe('engine routes', () => {
       refreshing: false,
       run_as: null,
       command_shell: 'sh',
+      docker: null,
     })
+  })
+
+  it('reads the container and its home volume, and a malformed one as no Docker', async () => {
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { engines: [], docker: { container: 'openalgo-web', volume: 'openalgo_home' } },
+      },
+    })
+    expect((await getEngines()).docker).toEqual({
+      container: 'openalgo-web',
+      volume: 'openalgo_home',
+    })
+
+    client.get.mockResolvedValue({
+      data: { status: 'success', data: { engines: [], docker: { container: 7 } } },
+    })
+    expect((await getEngines()).docker).toBeNull()
   })
 
   it('carries no preview switch, even from a server that still sends one', async () => {
@@ -71,6 +90,7 @@ describe('engine routes', () => {
       changed_since_test: _changed,
       confinement_reason: _reason,
       loads_personal_instructions: _instructions,
+      sandbox_blocked: _sandbox,
       ...older
     } = codexSnapshot()
     client.get.mockResolvedValue({
@@ -84,6 +104,7 @@ describe('engine routes', () => {
               confinement: 'cannot_confine',
               confinement_reason: 'Claude Code ran a shell command during the test.',
               loads_personal_instructions: true,
+              sandbox_blocked: true,
             }),
             older,
             codexSnapshot({ kind: 'grok', confinement_reason: '   ' }),
@@ -104,6 +125,7 @@ describe('engine routes', () => {
       false,
       false,
     ])
+    expect(read.engines.map((engine) => engine.sandbox_blocked)).toEqual([true, false, false])
     expect(read.engines.map((engine) => engine.changed_since_test)).toEqual([true, false, false])
   })
 

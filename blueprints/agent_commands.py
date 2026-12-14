@@ -118,7 +118,8 @@ def get_settings(bot_ref: str) -> ResponseReturnValue:
 @check_session_validity
 @_limit
 def put_settings(bot_ref: str) -> ResponseReturnValue:
-    """Change any of ``on``, ``level`` and ``folder``."""
+    """Change any of ``on``, ``level`` and ``folder``; Full access in a container also
+    needs ``full_access_confirmed``."""
     owner = _owner(bot_ref)
     if not isinstance(owner, _Owner):
         return owner
@@ -130,6 +131,8 @@ def put_settings(bot_ref: str) -> ResponseReturnValue:
         shown = settings.update(bot_id, username, body)
     except ValueError as exc:
         return _error(str(exc), 400)
+    except settings.FullAccessUnconfirmed as unconfirmed:
+        return _error(str(unconfirmed), 409)
     except agent_commands_db.BotNotFound:
         return _error(BOT_NOT_FOUND, 404)
     except OSError:
@@ -236,6 +239,7 @@ def get_conversation_level(conversation_id: int) -> ResponseReturnValue:
             "command_level": found.level,
             "bot_on": bot.on,
             "bot_level": bot.level,
+            "full_access_confirmation": settings.full_access_confirmation(),
         }
     )
 
@@ -251,13 +255,23 @@ def put_conversation_level(conversation_id: int) -> ResponseReturnValue:
     body = _body()
     if not isinstance(body, dict):
         return body
-    if set(body) != {"level"}:
-        return _error('The body must be {"level": ...} and nothing else', 400)
+    if "level" not in body or set(body) - {"level", settings.CONFIRMED_FIELD}:
+        return _error(
+            f'The body must be {{"level": ...}}, with "{settings.CONFIRMED_FIELD}": true '
+            "to confirm Full access in a container, and nothing else",
+            400,
+        )
     level = body["level"]
     if level is not None and level not in COMMAND_LEVELS:
         return _error(f"level must be null or one of {', '.join(COMMAND_LEVELS)}", 400)
     try:
-        found = agent_commands_db.set_conversation_level(conversation_id, username, level)
+        found = settings.set_chat_level(
+            conversation_id, username, level, confirmed_full=settings.confirmed(body)
+        )
+    except ValueError as invalid:
+        return _error(str(invalid), 400)
+    except settings.FullAccessUnconfirmed as unconfirmed:
+        return _error(str(unconfirmed), 409)
     except SQLAlchemyError:
         logger.exception("Could not save the command level of chat %s", conversation_id)
         return _error("Could not save the chat's command level", 500)

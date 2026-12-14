@@ -63,8 +63,38 @@ describe('SettingOffCard', () => {
     )
   })
 
-  it('draws nothing for a page outside the agent settings', () => {
+  it("opens a bot's Commands page over the chat on screen", () => {
+    renderAt('/agent/c/12', {
+      switch: 'bot_command_level',
+      ability: 'Running commands in a container below Full access',
+      name: 'Full access',
+      where: "this bot's settings",
+      path: '/agent?bot=7&settings=commands',
+    })
+    expect(screen.getByRole('link', { name: "Open this bot's settings" })).toHaveAttribute(
+      'href',
+      '/agent/c/12?settings=commands'
+    )
+  })
+
+  it('names a control in the chat itself, with no button', () => {
+    renderAt('/agent/c/12', {
+      switch: 'chat_level',
+      ability: 'Running commands in a container below Full access',
+      name: 'Full access',
+      where: 'this chat',
+      path: '',
+    })
+    expect(screen.getByTestId('setting-off-card')).toHaveTextContent(
+      'Running commands in a container below Full access is off. Turn on Full access in this chat.'
+    )
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('draws nothing for a page outside the agent settings, or with no path', () => {
     renderAt('/agent/c/12', { ...TRADING, path: 'https://evil.test/agent/config/trading' })
+    expect(screen.queryByTestId('setting-off-card')).toBeNull()
+    renderAt('/agent/c/12', { ...TRADING, path: undefined })
     expect(screen.queryByTestId('setting-off-card')).toBeNull()
   })
 
