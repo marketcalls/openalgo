@@ -265,6 +265,10 @@ def _messages(caplog, level):
     return [r.getMessage() for r in caplog.records if r.levelno == level]
 
 
+def _wait_for_log(caplog, level, message):
+    wait_until(lambda: message in _messages(caplog, level), repr(message))
+
+
 def _wait_for_retry(svc):
     wait_until(lambda: svc.connection_status()["state"] == "retrying", "the wait to retry")
 
@@ -291,7 +295,7 @@ def test_unreachable_longer_than_five_attempts_then_reachable_resumes(
         "Telegram bot was running before the restart and could not reach Telegram "
         "(attempt 7). Trying again in 300 s; Start Bot on /telegram tries now."
     ) in warnings
-    assert "Telegram bot @probe_bot resumed after restart." in _messages(caplog, logging.INFO)
+    _wait_for_log(caplog, logging.INFO, "Telegram bot @probe_bot resumed after restart.")
     assert _messages(caplog, logging.ERROR) == []
 
 
@@ -340,9 +344,9 @@ def test_a_slow_start_at_boot_logs_no_error_and_does_not_hold_the_boot(
     assert svc.is_running is False, "the boot waited for Telegram"
 
     fake.gate.set()
-    wait_until(lambda: svc.is_running, "the bot to resume")
+    _wait_for_log(caplog, logging.INFO, "Telegram bot @probe_bot resumed after restart.")
+    assert svc.is_running is True
     assert _messages(caplog, logging.ERROR) == []
-    assert "Telegram bot @probe_bot resumed after restart." in _messages(caplog, logging.INFO)
 
 
 def test_a_bot_the_trader_stopped_stays_stopped_after_a_restart(store, fake, started):
@@ -481,15 +485,18 @@ def test_a_failed_save_of_the_running_state_is_warned_and_tried_again(
 
     assert first.start_bot() == (True, "Bot started successfully")
 
-    assert (
+    _wait_for_log(
+        caplog,
+        logging.WARNING,
         "The Telegram bot is running, but its running state could not be saved, so it "
-        "will not resume after a restart. Trying to save it again in 30 s."
-    ) in _messages(caplog, logging.WARNING)
-    wait_until(lambda: store.saved["is_active"] is True, "the second save")
-    assert (
-        "The Telegram bot's running state is saved now, so it resumes after a restart."
-        in _messages(caplog, logging.INFO)
+        "will not resume after a restart. Trying to save it again in 30 s.",
     )
+    _wait_for_log(
+        caplog,
+        logging.INFO,
+        "The Telegram bot's running state is saved now, so it resumes after a restart.",
+    )
+    assert store.saved["is_active"] is True
 
     first._gen_stop.set()
     first.bot_thread.join(10)
