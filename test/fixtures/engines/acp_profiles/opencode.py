@@ -87,7 +87,7 @@ def providers(settings: dict) -> int:
         "in": ["OpenCode api"],
         "oauth": ["OpenAI oauth", "OpenCode Go api"],
     }.get(mode, [])
-    count = f"{len(rows)} credential" + ("" if len(rows) == 1 else "s")
+    count = f"{len(rows)} credentials"
     fake.out("\x1b[0m\r\n")
     fake.out(_section("Credentials", "~/.local/share/opencode", rows, count))
     return 0

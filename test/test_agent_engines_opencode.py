@@ -79,11 +79,18 @@ class TestStatus:
         assert status.signed_in is True and status.account == {"method": "subscription"}
 
     def test_api_rows_alone_name_no_method(self):
-        listed = "┌  Credentials\n│\n●  OpenCode api\n│\n└  1 credential\n"
+        listed = "┌  Credentials\n│\n●  OpenCode api\n│\n└  1 credentials\n"
 
         status = opencode.parse_providers(out(listed))
 
         assert status.signed_in is True and status.account == {}
+
+    def test_a_terminal_without_unicode_gets_its_ascii_bullet(self):
+        listed = "+  Credentials\n|\n•  OpenAI oauth\n|\n+  1 credentials\n"
+
+        status = opencode.parse_providers(out(listed))
+
+        assert status.signed_in is True and status.account == {"method": "subscription"}
 
     @pytest.mark.parametrize(
         ("stdout", "code"),
@@ -112,6 +119,16 @@ class TestModels:
         TurnRequest(
             engine_kind="opencode", conversation_id=1, message="hi", system_prompt="", model=longest
         )
+
+    def test_an_address_it_prints_is_not_a_model(self):
+        printed = (
+            "https://opencode.ai/docs/models\nhttp://127.0.0.1:4096/x\n"
+            "openrouter/meta-llama/llama-4:free\n"
+        )
+
+        options, _ = opencode.parse_models(out(printed))
+
+        assert [option.id for option in options] == ["openrouter/meta-llama/llama-4:free"]
 
     def test_the_list_is_bounded(self):
         printed = "".join(f"p/m{index}\n" for index in range(opencode.MAX_MODELS + 20))
@@ -271,6 +288,23 @@ class TestErrors:
 
     def test_an_error_it_does_not_know_is_left_to_the_core(self):
         assert opencode.error_sentence({"code": -32603, "message": "boom"}, None) is None
+
+    @pytest.mark.parametrize(
+        "message",
+        ["Request failed with status code 402", 'APIError {"statusCode":402}', "HTTP 402"],
+    )
+    def test_a_402_status_is_out_of_credit(self, message):
+        sentence = opencode.error_sentence({"code": -32603, "message": message}, None)
+
+        assert sentence is not None and "run out of credit" in sentence[1]
+
+    @pytest.mark.parametrize(
+        "message", ["Context of 402 tokens exceeded the window", "port 4021 is busy", "boom 402"]
+    )
+    def test_a_402_that_is_not_a_status_is_not_out_of_credit(self, message):
+        sentence = opencode.error_sentence({"code": -32603, "message": message}, None)
+
+        assert sentence is None or "run out of credit" not in sentence[1]
 
 
 class TestSpec:
