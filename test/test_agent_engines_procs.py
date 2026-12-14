@@ -488,6 +488,21 @@ def test_left_behind_run_and_canary_folders_go_once_older_than_any_turn(tmp_path
     ]
 
 
+def test_left_behind_plainly_named_safety_test_folders_go_too(tmp_path):
+    old = time.time() - 3600
+    for name in ("openalgo-check-12345678", "openalgo-check-87654321", "openalgo-check-notes"):
+        (tmp_path / name).mkdir()
+        if name != "openalgo-check-87654321":
+            os.utime(tmp_path / name, (old, old))
+
+    procs.remove_left_behind(tmp_path, older_than_s=1800)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "openalgo-check-87654321",
+        "openalgo-check-notes",
+    ]
+
+
 def test_argv_is_checked_before_anything_starts():
     with pytest.raises(ArgvRefused):
         check_argv([])

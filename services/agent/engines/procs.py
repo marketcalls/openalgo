@@ -450,11 +450,12 @@ def run_dir(run_id: str) -> Path:
     return _private_child(f"r-{run_id}", check_markers=True)
 
 
-_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}")
+_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}|openalgo-check-[0-9]{8}")
 
 
 def remove_left_behind(root: Path, *, older_than_s: float, now: float | None = None) -> None:
-    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up.
+    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up,
+    the safety Test's plainly named ones (``openalgo-check-<8 digits>``) included.
 
     A process stopped by a signal, a crash or a power cut cannot remove its
     run folder, and the folder still holds that turn's launch files. Only a
