@@ -13,6 +13,7 @@ import json
 import pytest
 
 from services.agent.engines import procs
+from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.spec import SignIn, get_spec
 from services.agent.frames import Error
 
@@ -79,11 +80,13 @@ def sent(step) -> list[dict]:
 MESSAGE = "What moved NIFTY today?"
 SYSTEM = "SYSTEM PROMPT FIXTURE"
 OPENCODE = get_spec("opencode")
+assert isinstance(OPENCODE.launch, AcpLaunch)
+OPENCODE_LAUNCH = OPENCODE.launch
 
 
 class FakeBridge:
     name = "oa_1234abcd"
-    tool_names = ("get_quote",)
+    tool_names: tuple[str, ...] = ("get_quote",)
     listed = True
     mcp_server = {"type": "stdio", "command": "python", "args": ["bridge.py"], "env": {"K": "v"}}
     mcp_http = {
@@ -97,6 +100,9 @@ class FakeBridge:
 
     def bare_name(self, qualified):
         return "get_quote" if qualified == "mcp__oa_1234abcd__get_quote" else None
+
+    def received(self, tool):
+        return 0
 
     def take_frames(self, tool, arguments):
         return []
@@ -119,7 +125,7 @@ class FakeBridge:
 
 def spec_with(**launch_fields):
     return dataclasses.replace(
-        OPENCODE, launch=dataclasses.replace(OPENCODE.launch, **launch_fields)
+        OPENCODE, launch=dataclasses.replace(OPENCODE_LAUNCH, **launch_fields)
     )
 
 

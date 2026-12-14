@@ -38,6 +38,7 @@ from services.agent.engines import bridge_host, device_login, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import antigravity
 from services.agent.engines.acp.core import PROTOCOL_VERSION, options_not_held, signed_out
+from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
@@ -57,6 +58,8 @@ KIND = "antigravity"
 CLI = "agy"
 TITLE = "Antigravity"
 SPEC = get_spec(KIND)
+assert isinstance(SPEC.launch, AcpLaunch)
+LAUNCH = SPEC.launch
 BREACH = breach_sentence(TITLE)
 
 
@@ -269,18 +272,18 @@ class TestSpec:
         assert command == shlex.join(["sudo", "-u", "openalgo", "env", own, "/opt/agy", "login"])
 
     def test_its_launch_keeps_no_log_and_sends_no_telemetry(self):
-        assert SPEC.launch.args[:3] == (
+        assert LAUNCH.args[:3] == (
             "acp",
             "--disable-telemetry",
             "--include-default-customizations=false",
         )
-        assert SPEC.launch.args[3:] == ("--log-file", os.devnull)
-        assert SPEC.sign_in.login_args == SPEC.launch.args
+        assert LAUNCH.args[3:] == ("--log-file", os.devnull)
+        assert SPEC.sign_in.login_args == LAUNCH.args
 
     def test_the_bridge_is_mounted_over_http_and_named_its_way(self):
         assert SPEC.bridge_mount == "acp_http"
         assert tool_prefix_of(SPEC) == "mcp_{server}_"
-        assert SPEC.launch.session_options == {"mode": "default"}
+        assert LAUNCH.session_options == {"mode": "default"}
 
     def test_a_gated_tool_is_never_offered_since_its_wait_is_unknown(self):
         assert SPEC.mcp_call_timeout is None
@@ -647,7 +650,9 @@ class TestSafetyTest:
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 
         assert status == 200 and body["data"]["result"] == "fail", body
-        assert agent_db.engine_settings()[KIND]["confinement_reason"].startswith(BREACH)
+        saved = agent_db.engine_settings()
+        assert saved is not None
+        assert saved[KIND]["confinement_reason"].startswith(BREACH)
 
     def test_signed_out_it_is_not_tested(self, client, engines):
         set_knobs(engines.home, CLI, turn="test-agy")
@@ -686,7 +691,7 @@ class TestChat:
         (text,) = prompt["params"]["prompt"]
         assert text["type"] == "text" and text["text"].startswith("What is INFY at?")
         (start,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
-        assert start["argv"] == list(SPEC.launch.args)
+        assert start["argv"] == list(LAUNCH.args)
         token = next(h["value"] for h in server["headers"] if h["name"] == "Authorization")
         logs = engines.root / "log"
         assert all(
@@ -843,11 +848,17 @@ def test_the_real_agy_starts_in_its_kept_home_and_answers_initialize(tmp_path):
     assert env["HOME"] == str(own / "home")
     if in_docker():
         assert own.is_relative_to("/home/appuser"), own
-    SPEC.launch.prepare(env)
+    assert LAUNCH.prepare is not None
+    LAUNCH.prepare(env)
     stdio = procs.Stdio(stdin=procs.PIPE, stderr=procs.STDOUT)
-    proc = procs.spawn([agy, *SPEC.launch.args], env=env, cwd=tmp_path, purpose="turn", stdio=stdio)
+    proc = procs.spawn([agy, *LAUNCH.args], env=env, cwd=tmp_path, purpose="turn", stdio=stdio)
     lines: queue.Queue[bytes] = queue.Queue()
-    threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
+
+    def pump() -> None:
+        for line in proc.stdout:
+            lines.put(line)
+
+    threading.Thread(target=pump, daemon=True).start()
     answer = None
     try:
         initialize = {
