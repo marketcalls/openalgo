@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeGuard
@@ -37,7 +37,8 @@ __all__ = [
 ]
 
 IST = ZoneInfo("Asia/Kolkata")
-MAX_COLUMNS = 24
+#: Columns a table reads; an option chain with its Greeks is 41. A column a view names is read past it.
+MAX_COLUMNS = 48
 MAX_ROWS = 500
 
 TEXT = "text"
@@ -144,6 +145,8 @@ class Table:
     dropped: int = 0
     #: What the read itself left out, in words, when its answer says it left rows out.
     cut: str | None = None
+    #: The headings of columns past :data:`MAX_COLUMNS` that are not read.
+    hidden: tuple[str, ...] = ()
 
     def index(self, key: str) -> int | None:
         for position, column in enumerate(self.columns):
@@ -380,7 +383,7 @@ def _flat(record: Mapping[str, Any], clashing: frozenset[str]) -> dict[str, Any]
     return out
 
 
-def read_table(payload: Any) -> Table | None:
+def read_table(payload: Any, keep: Collection[str] = ()) -> Table | None:
     """``payload`` as a table, or None when it holds no record and no figure.
 
     The rows are the longest list of records in the result, two levels down
@@ -388,6 +391,10 @@ def read_table(payload: Any) -> Table | None:
     list is one row of its own scalars. Each record keeps its scalars, and one
     level of nested record is read beside them (``{"symbol": ..., "data":
     {"ltp": ...}}`` reads ``symbol`` and ``ltp``).
+
+    Args:
+        payload: The stored result.
+        keep: Columns a view names, read even past :data:`MAX_COLUMNS`.
     """
     if is_number(payload):
         column = Column("value", "Value", NUMBER)
@@ -405,7 +412,8 @@ def read_table(payload: Any) -> Table | None:
         for key in record:
             if key not in keys:
                 keys.append(key)
-    keys = keys[:MAX_COLUMNS]
+    past = keys[MAX_COLUMNS:]
+    keys = keys[:MAX_COLUMNS] + [key for key in past if key in keep]
     if not keys:
         return None
     columns = tuple(
@@ -419,4 +427,9 @@ def read_table(payload: Any) -> Table | None:
         )
         for record in flat
     )
-    return Table(columns, rows, dropped=max(0, len(records) - MAX_ROWS))
+    return Table(
+        columns,
+        rows,
+        dropped=max(0, len(records) - MAX_ROWS),
+        hidden=tuple(_heading(key) for key in past if key not in keep),
+    )

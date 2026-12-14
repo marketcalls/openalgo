@@ -116,7 +116,7 @@ class ShowDataToolkit(OpenAlgoToolkit):
         asked = _options(options)
         drawn = data_shapes.choose(
             shape,
-            [Named(one.name, _table(one)) for one in kept],
+            [Named(one.name, _table(one, _named_columns(asked))) for one in kept],
             asked,
             hint=_shared_hint(kept),
         )
@@ -205,9 +205,14 @@ def _shared_hint(kept: Sequence[data_results.Kept]) -> str | None:
     return hints.pop() if len(hints) == 1 else None
 
 
-def _table(kept: data_results.Kept) -> Table:
+def _named_columns(asked: Mapping[str, Any]) -> list[str]:
+    """The columns the options name, which a table reads however wide the result is."""
+    return [*([asked["value"]] if "value" in asked else []), *asked.get("values", [])]
+
+
+def _table(kept: data_results.Kept, named: Sequence[str]) -> Table:
     """The kept read as a table, marked with what the read left out when it says it did."""
-    table = read_table(_answer(kept))
+    table = read_table(_answer(kept), keep=named)
     if table is None:
         invalid_argument(
             "source",

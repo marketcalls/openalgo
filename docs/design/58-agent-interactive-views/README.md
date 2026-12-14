@@ -627,7 +627,10 @@ different thing (a symbol, a company, an order id) are entries, never points on
 a line, so an order book, positions with their expiry and a results calendar
 stay tables whatever their times. A record nested in a row is read beside it;
 when two nested records share a name, as an option chain's CE and PE sides do,
-each is named by its side (CE LTP, PE LTP). A figure's format (percent, count,
+each is named by its side (CE LTP, PE LTP), and a chain's rows are named by
+their strike. A table reads 48 columns (an option chain with its Greeks is 41)
+and every column a view names; any more are named under the table, never
+dropped silently. A figure's format (percent, count,
 money) is read from the whole words of its key, so `pivot_point` is not open
 interest and `share_qty` is a count. A percent change is never a share of a
 whole. A connector read is read from

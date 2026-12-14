@@ -103,12 +103,13 @@ function ViewNotes({
   failed: boolean
 }) {
   const indexedAt = onChart && view.chart?.view === 'lines' ? view.chart.indexedAt : null
-  const { cut, dropped } = view.table
+  const { cut, dropped, hidden } = view.table
   return (
     <>
       {indexedAt && <Note>Indexed to 100 at {indexedAt}</Note>}
       {cut && !view.reason?.includes(cut) && <Note>{sentence(cut)}</Note>}
       {view.reason && <Note>Shown as a table: {view.reason}</Note>}
+      {hidden && <Note>{sentence(hidden)}</Note>}
       {failed && <Note>The chart could not be drawn, so the stored rows are shown.</Note>}
       {dropped > 0 && (
         <Note>

@@ -127,6 +127,19 @@ describe('a data view', () => {
     expect(screen.getAllByText(/172 rows out/)).toHaveLength(1)
   })
 
+  it('names the columns a wide result has past the reader', () => {
+    const wide = {
+      ...RANKED,
+      table: { ...TABLE, hidden: '13 more columns are not shown: M47, M48, and 11 more' },
+    }
+
+    render(<DataViewCard spec={wide} title="Wide" />)
+
+    expect(
+      screen.getByText('13 more columns are not shown: M47, M48, and 11 more.')
+    ).toBeInTheDocument()
+  })
+
   it('names each result whose rows sit in a table of their own', () => {
     const parts = {
       ...RANKED,

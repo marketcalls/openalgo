@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 import pytest
+from test_agent_data_shapes import option_chain
 from test_agent_flagship_parity import MODEL_KINDS, ApiChat, EngineChat, chat  # noqa: F401
 
 from services.agent import chat_bridge, data_results, data_shapes, prompts, viz_sink
@@ -32,6 +33,7 @@ CHAIN = [
 COLUMNS_ROWS = {"columns": ["symbol", "ltp"], "rows": [["SBIN", 812.5], ["TCS", 4100.0]]}
 CONNECTOR = {"ok": True, "server": "exdata", "tool": "movers"}
 LABEL = re.compile(r'<tool_result result="(r\d+-[a-z]{3})"')
+
 TAG = "kqd"
 R1, R2 = f"r1-{TAG}", f"r2-{TAG}"
 
@@ -499,6 +501,32 @@ class TestShowData:
         frame = drawn(sink)
         assert frame.spec["view"] == "rank_bars"
         assert frame.spec["chart"]["values"] == [4100.0, 812.5]
+
+    @pytest.mark.parametrize("greeks", [False, True])
+    def test_a_chain_s_put_open_interest_is_ranked_by_strike(self, greeks: bool) -> None:
+        context, sink, results = turn()
+        results.stamp("get_option_chain", block(option_chain(greeks), tool="get_option_chain"))
+
+        show(context, "ranking", R1, {"value": "pe_oi"})
+
+        frame = drawn(sink)
+        assert frame.spec["view"] == "rank_bars"
+        assert frame.spec["chart"]["labels"] == ["24000", "23900", "24100"]
+        assert frame.spec["chart"]["values"] == [120_000, 98_000, 52_000]
+
+    def test_a_column_named_past_the_reader_s_cap_is_still_drawn(self) -> None:
+        wide = [
+            {"symbol": name, **{f"m{i:02}": float(i + row) for i in range(60)}}
+            for row, name in enumerate(("SBIN", "TCS", "INFY"))
+        ]
+        context, sink, results = turn()
+        results.stamp("top_movers", block({"data": wide}))
+
+        show(context, "ranking", R1, {"value": "m59"})
+
+        frame = drawn(sink)
+        assert frame.spec["view"] == "rank_bars"
+        assert frame.spec["chart"]["values"] == [61.0, 60.0, 59.0]
 
     def test_a_list_of_labels_sent_as_text_is_read_as_that_list(self) -> None:
         context, sink, results = turn()

@@ -771,3 +771,157 @@ class TestTextOfAView:
         text = data_text.as_text(spec)
 
         assert "2025-01-01" in text and "1,73,56" not in text
+
+
+#: The fields option_chain_service gives every leg, in its order.
+LEG_FIELDS = (
+    "symbol",
+    "label",
+    "ltp",
+    "bid",
+    "ask",
+    "bid_qty",
+    "ask_qty",
+    "open",
+    "high",
+    "low",
+    "prev_close",
+    "volume",
+    "oi",
+    "lotsize",
+    "tick_size",
+)
+#: The fields the chain's Greeks add to a leg.
+GREEK_FIELDS = ("implied_volatility", "delta", "gamma", "theta", "vega")
+
+
+def leg(side: str, strike: float, ltp: float, oi: int, greeks: bool) -> dict[str, Any]:
+    """One leg as option_chain_service builds it, with the Greeks when asked."""
+    out: dict[str, Any] = {
+        "symbol": f"NIFTY30DEC26{int(strike)}{side}",
+        "label": "ATM"
+        if strike == 24000.0
+        else ("ITM1" if (strike < 24000) == (side == "CE") else "OTM1"),
+        "ltp": ltp,
+        "bid": ltp - 0.5,
+        "ask": ltp + 0.5,
+        "bid_qty": 75,
+        "ask_qty": 150,
+        "open": ltp + 3.0,
+        "high": ltp + 8.0,
+        "low": ltp - 6.0,
+        "prev_close": ltp + 2.0,
+        "volume": 10 * oi,
+        "oi": oi,
+        "lotsize": 75,
+        "tick_size": 0.05,
+    }
+    if greeks:
+        out |= {
+            "implied_volatility": 13.2,
+            "delta": 0.5,
+            "gamma": 0.001,
+            "theta": -9.1,
+            "vega": 12.3,
+        }
+    return out
+
+
+def option_chain(greeks: bool = False) -> dict[str, Any]:
+    """A NIFTY chain as get_option_chain answers it: three strikes, both sides."""
+    ladder = (
+        (23900.0, 180.0, 41_000, 60.0, 98_000),
+        (24000.0, 120.0, 87_000, 95.0, 120_000),
+        (24100.0, 75.0, 133_000, 150.0, 52_000),
+    )
+    return {
+        "status": "success",
+        "underlying": "NIFTY",
+        "underlying_ltp": 24012.5,
+        "expiry_date": "30DEC26",
+        "atm_strike": 24000.0,
+        "chain": [
+            {
+                "strike": strike,
+                "ce": leg("CE", strike, ce_ltp, ce_oi, greeks),
+                "pe": leg("PE", strike, pe_ltp, pe_oi, greeks),
+            }
+            for strike, ce_ltp, ce_oi, pe_ltp, pe_oi in ladder
+        ],
+    }
+
+
+class TestTheOptionChain:
+    @pytest.mark.parametrize("greeks", [False, True])
+    def test_both_sides_of_the_service_s_chain_are_read_whole(self, greeks: bool) -> None:
+        fields = LEG_FIELDS + (GREEK_FIELDS if greeks else ())
+
+        table = read_table(option_chain(greeks))
+
+        assert table is not None
+        assert [column.key for column in table.columns] == [
+            "strike",
+            *(f"ce_{field}" for field in fields),
+            *(f"pe_{field}" for field in fields),
+        ]
+        assert table.hidden == ()
+        assert table.values("pe_tick_size") == [0.05, 0.05, 0.05]
+
+    @pytest.mark.parametrize("greeks", [False, True])
+    def test_puts_open_interest_is_ranked_by_strike(self, greeks: bool) -> None:
+        drawn = choose("ranking", [named(option_chain(greeks))], {"value": "pe_oi"})
+
+        assert drawn.view == "rank_bars"
+        assert drawn.spec["chart"]["labels"] == ["24000", "23900", "24100"]
+        assert drawn.spec["chart"]["values"] == [120_000, 98_000, 52_000]
+        assert drawn.spec["chart"]["value_label"] == "PE OI"
+
+
+class TestColumnsPastTheCap:
+    WIDE = {
+        "data": [
+            {"symbol": name, **{f"m{i:02}": float(i + row) for i in range(60)}}
+            for row, name in enumerate(("SBIN", "TCS", "INFY"))
+        ]
+    }
+
+    def test_columns_past_the_cap_are_named_not_dropped_silently(self) -> None:
+        table = read_table(self.WIDE)
+
+        assert table is not None
+        assert len(table.columns) == data_table.MAX_COLUMNS
+        assert len(table.hidden) == 61 - data_table.MAX_COLUMNS
+        spec = choose("table", [Named("r1", table)]).spec
+        assert spec["table"]["hidden"].startswith(f"{61 - data_table.MAX_COLUMNS} more columns")
+        assert "M47, M48" in spec["table"]["hidden"] and spec["table"]["hidden"].endswith(
+            "and 1 more"
+        )
+        assert "more columns" in data_text.as_text(spec)
+
+    def test_a_column_a_view_names_is_read_past_the_cap(self) -> None:
+        table = read_table(self.WIDE, keep=("m59",))
+
+        assert table is not None and table.index("m59") is not None
+        drawn = choose("ranking", [Named("r1", table)], {"value": "m59"})
+        assert drawn.view == "rank_bars" and drawn.spec["chart"]["values"] == [61.0, 60.0, 59.0]
+
+
+class TestTheFigureALineIsDrawnFrom:
+    def test_an_exchange_history_s_closing_price_is_the_line(self) -> None:
+        rows = [
+            {
+                "CH_TIMESTAMP": f"2026-09-0{day}",
+                "CH_OPENING_PRICE": 1500.0 + day,
+                "CH_TRADE_HIGH_PRICE": 1520.0 + day,
+                "CH_TRADE_LOW_PRICE": 1490.0 + day,
+                "CH_PREVIOUS_CLS_PRICE": 1505.0 + day,
+                "CH_CLOSING_PRICE": 1510.0 + day,
+                "CH_TOT_TRADED_QTY": 1000 * day,
+            }
+            for day in (1, 2, 3)
+        ]
+
+        chart = choose("series", [named({"data": rows})]).spec["chart"]
+
+        assert [line["key"] for line in chart["series"]] == ["CH_CLOSING_PRICE"]
+        assert chart["series"][0]["values"] == [1511.0, 1512.0, 1513.0]

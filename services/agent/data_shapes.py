@@ -170,7 +170,11 @@ _METER_BOUNDS = (
     ("low_52w", "high_52w"),
 )
 #: The figure a source's line is drawn from: the first of these words its keys hold.
-_SERIES_WORDS = ("close", "value", "ltp", "price", "nav", "pnl")
+_SERIES_WORDS = ("close", "closing", "value", "ltp", "price", "nav", "pnl")
+#: Words of a key that name an earlier figure, never the one a line is drawn from.
+_EARLIER = frozenset({"prev", "previous", "pre"})
+#: Headings of hidden columns a table's note names before counting the rest.
+_HIDDEN_NAMED = 12
 _IGNORED_NUMBERS = re.compile(r"(?:^|_)(?:id|token|lotsize|lot_size|tick_size|ticksize|strike)$")
 #: The column that says which result a row of several results came from.
 SOURCE_KEY = "source"
@@ -204,11 +208,15 @@ def _distinct(cells: Sequence[Any]) -> bool:
 
 
 def _label_column(table: Table) -> Column | None:
+    """The column that names each row: a symbol or name, an option chain's strike, else any distinct text."""
     texts = [column for column in table.columns if column.kind == TEXT]
     for wanted in _LABEL_KEYS:
         for column in texts:
             if column.key.lower() == wanted and _distinct(table.values(column.key)):
                 return column
+    for column in table.columns:
+        if column.key.lower() == "strike" and _distinct(table.values(column.key)):
+            return column
     for column in texts:
         if _distinct(table.values(column.key)):
             return column
@@ -284,7 +292,14 @@ def _labelled(table: Table) -> tuple[Column, list[str]]:
     label = _label_column(table)
     if label is None:
         raise Misfit("it has no column that names each row")
-    return label, [str(cell) for cell in table.values(label.key)]
+    return label, [_name(cell) for cell in table.values(label.key)]
+
+
+def _name(cell: Any) -> str:
+    """A row's name as a label: a whole-number strike without its decimal point."""
+    if is_number(cell) and float(cell).is_integer():
+        return str(int(cell))
+    return str(cell)
 
 
 def _limit(options: Mapping[str, Any], ceiling: int) -> int:
@@ -482,14 +497,20 @@ def _lines_of(source: Named, several: bool, options: Mapping[str, Any]) -> list[
         return columns
     column = _pick(table, options.get("value"), None)
     if column is None and not options.get("value"):
-        measures = _measures(table)
-        column = next(
-            (found for word in _SERIES_WORDS for found in measures if word in key_words(found.key)),
-            None,
-        )
+        column = _series_column(_measures(table))
     if column is None:
         raise Misfit(f"{source.name} has no single figure over time: name one with options.value")
     return [column]
+
+
+def _series_column(measures: Sequence[Column]) -> Column | None:
+    """The figure a line is drawn from: a close, else a value, a price and on, never an earlier one."""
+    for word in _SERIES_WORDS:
+        for column in measures:
+            words = key_words(column.key)
+            if word in words and not words & _EARLIER:
+                return column
+    return None
 
 
 def _series(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, Any]:
@@ -684,11 +705,13 @@ def _joined(sources: Sequence[Named]) -> Table:
         ),
     )
     cuts = [source.table.cut for source in sources if source.table.cut]
+    hidden = dict.fromkeys(heading for source in sources for heading in source.table.hidden)
     return Table(
         columns,
         tuple(rows),
         dropped=sum(source.table.dropped for source in sources),
         cut="; ".join(cuts) or None,
+        hidden=tuple(hidden),
     )
 
 
@@ -899,6 +922,7 @@ def table_spec(sources: Sequence[Named]) -> dict[str, Any]:
             "rows": [[source.name] for source in sources],
             "dropped": 0,
             "cut": None,
+            "hidden": None,
             "by_source": False,
             "parts": [{**table_spec([source]), "name": source.name} for source in sources],
         }
@@ -922,8 +946,19 @@ def table_spec(sources: Sequence[Named]) -> dict[str, Any]:
         "rows": rows,
         "dropped": table.dropped + len(table.rows) - len(rows),
         "cut": table.cut,
+        "hidden": _hidden(table.hidden),
         "by_source": len(sources) > 1,
     }
+
+
+def _hidden(headings: Sequence[str]) -> str | None:
+    """The columns a table does not read, in words, or None when it reads them all."""
+    if not headings:
+        return None
+    named = ", ".join(headings[:_HIDDEN_NAMED])
+    others = len(headings) - _HIDDEN_NAMED
+    rest = f", and {others} more" if others > 0 else ""
+    return f"{len(headings)} more columns are not shown: {named}{rest}"
 
 
 def _same_columns(sources: Sequence[Named]) -> bool:

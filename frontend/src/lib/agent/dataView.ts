@@ -31,6 +31,8 @@ export interface DataTable {
   dropped: number
   /** What the read itself left out, in words, when its answer says it left rows out. */
   cut: string | null
+  /** The columns past the reader's cap that are not shown, in words. */
+  hidden: string | null
   /** The result a part's rows came from, for one of several results' own tables. */
   name: string | null
   /** One table per source, when the sources do not share their columns. */
@@ -288,6 +290,7 @@ function readTable(value: unknown, depth = 0): DataTable | null {
     rows,
     dropped: dropped !== null && dropped > 0 ? dropped : 0,
     cut: asText(table.cut),
+    hidden: asText(table.hidden),
     name: asText(table.name),
     parts,
   }

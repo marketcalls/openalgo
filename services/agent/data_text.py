@@ -90,10 +90,13 @@ def _closing(spec: Mapping[str, Any]) -> list[str]:
     reason = spec.get("reason")
     reason = reason if isinstance(reason, str) else ""
     found = spec.get("table")
-    cut = found.get("cut") if isinstance(found, Mapping) else None
+    table: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
+    cut, hidden = table.get("cut"), table.get("hidden")
     lines = []
     if isinstance(cut, str) and cut and cut not in reason:
         lines.append(f"{cut[:1].upper()}{cut[1:]}.")
+    if isinstance(hidden, str) and hidden:
+        lines.append(f"{hidden}.")
     if reason:
         lines.append(f"Shown as a table: {reason}.")
     return lines
