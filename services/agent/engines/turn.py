@@ -47,6 +47,12 @@ class BridgeMount(Protocol):
         """The stdio server entry mounted under :attr:`name`."""
         ...
 
+    @property
+    def mcp_http(self) -> dict[str, Any]:
+        """The HTTP endpoint mounted under :attr:`name` for an ``acp_http`` engine:
+        ``url`` and ``headers``, its bearer among them."""
+        ...
+
     def bare_name(self, qualified: str) -> str | None:
         """The bridge tool ``qualified`` names, or None for anything else."""
         ...

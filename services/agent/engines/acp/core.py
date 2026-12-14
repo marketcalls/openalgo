@@ -177,6 +177,17 @@ def mcp_server_entry(name: str, server: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def mcp_http_entry(name: str, endpoint: Mapping[str, Any]) -> dict[str, Any]:
+    """The bridge's HTTP entry as ACP's ``mcpServers`` takes it: the headers as a list."""
+    headers = endpoint.get("headers") or {}
+    return {
+        "type": "http",
+        "name": name,
+        "url": endpoint["url"],
+        "headers": [{"name": key, "value": str(value)} for key, value in headers.items()],
+    }
+
+
 def options_not_held(title: str) -> str:
     return (
         f"{title} did not start in the mode OpenAlgo runs it in, so OpenAlgo stopped the reply. "
@@ -482,6 +493,8 @@ class AcpStream:
         bridge = self._bridge
         if bridge is None:
             return []
+        if self._spec.bridge_mount == "acp_http":
+            return [mcp_http_entry(bridge.name, bridge.mcp_http)]
         return [mcp_server_entry(bridge.name, bridge.mcp_server)]
 
     def _session_params(self) -> dict[str, Any]:

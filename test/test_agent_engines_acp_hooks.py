@@ -277,3 +277,31 @@ class TestSessionOptions:
         )
 
         assert step.finished and "model" not in step.frames[0].message.lower()
+
+
+class TestHttpMount:
+    def test_an_http_mount_hands_the_agent_the_url_and_its_bearer(self):
+        spec = dataclasses.replace(OPENCODE, bridge_mount="acp_http")
+
+        new, _prompt = open_turn(turn(spec, bridge=FakeBridge()))
+
+        assert new["params"]["mcpServers"] == [
+            {
+                "type": "http",
+                "name": "oa_1234abcd",
+                "url": "http://127.0.0.1:4321/mcp",
+                "headers": [{"name": "Authorization", "value": "Bearer per-turn-token"}],
+            }
+        ]
+
+    def test_a_stdio_mount_is_unchanged(self):
+        new, _prompt = open_turn(turn(OPENCODE, bridge=FakeBridge()))
+
+        assert new["params"]["mcpServers"] == [
+            {
+                "name": "oa_1234abcd",
+                "command": "python",
+                "args": ["bridge.py"],
+                "env": [{"name": "K", "value": "v"}],
+            }
+        ]
