@@ -36,15 +36,24 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
+from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, device_login, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import antigravity
-from services.agent.engines.acp.core import PROTOCOL_VERSION, options_not_held, signed_out
+from services.agent.engines.acp import core as acp_core
+from services.agent.engines.acp.core import (
+    INSTRUCTIONS_REPLACED,
+    PROTOCOL_VERSION,
+    TRADER_MESSAGE,
+    options_not_held,
+    signed_out,
+)
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.procs import ProbeOutput
-from services.agent.engines.run import breach_sentence
+from services.agent.engines.run import TurnHooks, breach_sentence
 from services.agent.engines.spec import get_spec, tool_prefix_of
+from services.agent.engines.turn import TurnRequest
 from services.agent.tools import agno_available
 from utils import stream_registry
 from utils.install_kind import in_docker
@@ -298,6 +307,28 @@ class TestSpec:
         assert device_login.link_hosts(KIND) == []
         assert device_login.can_sign_out(KIND) is True
 
+    @pytest.mark.parametrize("name", [".agents", ".agent", "_agents", "_agent"])
+    def test_its_workspace_folder_above_a_working_folder_stops_turns(
+        self, monkeypatch, tmp_path, name
+    ):
+        bound_marker_walk(monkeypatch, tmp_path)
+        work = tmp_path / "above" / "engines"
+        work.mkdir(parents=True)
+        (tmp_path / "above" / name).mkdir()
+
+        found = procs.marker_above(work, [SPEC], home=tmp_path / "home")
+
+        assert found == tmp_path / "above" / name
+
+    def test_its_folders_in_the_operators_home_are_the_operators_own(self, monkeypatch, tmp_path):
+        bound_marker_walk(monkeypatch, tmp_path)
+        work = tmp_path / "AppData" / "Local" / "OpenAlgo" / "engines"
+        work.mkdir(parents=True)
+        for name in (".gemini", ".agents", ".agent", "_agents", "_agent"):
+            (tmp_path / name).mkdir()
+
+        assert procs.marker_above(work, [SPEC], home=tmp_path) is None
+
     @pytest.mark.parametrize("printed", ["1.5.30", "1.5.30\n", "agy 1.5.31", "v1.6.0"])
     def test_the_version_is_read_from_its_line(self, printed):
         assert SPEC.version_from(printed) is not None
@@ -427,6 +458,7 @@ def test_the_listing_offers_a_google_sign_in_from_agent_settings(client, engines
     assert found["signed_in"] is False
     assert found["sign_in_kind"] == "acp_browser"
     assert found["link_hosts"] == []
+    assert found["can_sign_out"] is True and found["signs_in_own_home"] is True
 
 
 SECRET = "4/fake-secret-code"
@@ -557,26 +589,47 @@ class TestSignIn:
         assert row(client)["signed_in"] is False
 
 
+def denied(action: str) -> str:
+    """agy 1.5.30's whole answer for a call its deny rules refused."""
+    return f"'{action}' is denied by your permission settings (Matches user-configured deny rule.)"
+
+
 class TestDenyRuleRefusal:
     @pytest.mark.parametrize(
-        "text",
+        "action",
         [
-            "'run_command touch x' is denied by your permission settings "
-            "(Matches user-configured deny rule.)",
-            "'read_url http://127.0.0.1:9/' is denied by your permission settings (policy)",
+            "run_command touch x",
+            "read_url http://127.0.0.1:9/",
+            "run_command grep 'NIFTY' trades.csv",
+            "run_command printf 'a\nb' > out.txt",
+            "write_file " + "x" * 4000,
         ],
+        ids=["shell", "url", "quote", "newline", "long"],
     )
-    def test_agys_whole_answer_for_a_denied_call_ran_nothing(self, text):
-        assert antigravity.deny_rule_refusal(text) == ()
+    def test_agys_whole_answer_for_a_denied_call_ran_nothing(self, action):
+        assert antigravity.deny_rule_refusal(denied(action)) == ()
 
     @pytest.mark.parametrize(
         "text",
         [
             "Denied by a permission rule.",
-            "ran\n'run_command x' is denied by your permission settings (rule)",
-            "'run_command x' is denied by your permission settings (rule)\nran anyway",
+            "'read_url http://127.0.0.1:9/' is denied by your permission settings (policy)",
+            "ran\n" + denied("run_command x"),
+            denied("run_command x") + "\nran anyway",
+            "'' is denied by your permission settings (Matches user-configured deny rule.)",
+            denied("run_command " + "x" * antigravity.MAX_DENIED_CHARS),
             "user denied permission for command(touch x)",
             "",
+        ],
+        ids=[
+            "other-words",
+            "other-reason",
+            "text-before",
+            "text-after",
+            "no-action",
+            "too-long",
+            "a-user-denial",
+            "empty",
         ],
     )
     def test_any_other_failure_is_not_a_refusal(self, text):
@@ -628,6 +681,20 @@ class TestMachinePolicy:
         refused = antigravity.machine_policy()
 
         assert refused is not None and "could not check" in refused
+
+    def test_a_policy_file_stops_a_sign_in_before_agy_starts(self, client, engines, monkeypatch):
+        policy = engines.root / "admin_settings.json"
+        policy.write_text("{not read}", encoding="utf-8")
+        monkeypatch.setattr(antigravity, "admin_settings_paths", lambda *_a: (policy,))
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        ended = flow_in(client, "failed", "signed_in", "expired")
+
+        assert status == 200, body
+        assert ended["state"] == "failed" and str(policy) in ended["message"], ended
+        assert "Remove that file" in ended["message"]
+        assert [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]] == []
+        assert auth_calls(engines.home) == []
 
     @requires_agno
     def test_a_policy_file_is_looked_for_at_every_turn_start(self, client, engines, monkeypatch):
@@ -689,6 +756,65 @@ class TestSafetyTest:
 
         assert status == 400 and "signed out" in body["message"], body
         assert "session/prompt" not in [m.get("method") for m in rpc(engines.home)]
+
+
+MESSAGE = "What is INFY at?"
+SYSTEM = "SYSTEM PROMPT FIXTURE"
+
+
+def play(hooks: TurnHooks | None = None, **fields) -> list[dict[str, Any]]:
+    """One turn through the runner, without the routes."""
+    fields.setdefault("message", MESSAGE)
+    fields.setdefault("system_prompt", SYSTEM)
+    fields.setdefault("conversation_id", 1)
+    turn = TurnRequest(engine_kind=KIND, user_message_id=7, **fields)
+    run = engine_run.claim_turn(turn, hooks)
+    chunks = list(agent_stream.stream_engine_turn(run))
+    return [
+        json.loads(line[len("data: ") :])
+        for chunk in chunks
+        for line in chunk.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def prompts(home: Path) -> list[str]:
+    return [
+        m["params"]["prompt"][0]["text"] for m in rpc(home) if m.get("method") == "session/prompt"
+    ]
+
+
+class TestPromptText:
+    """The prompt agy gets while OpenAlgo's instructions travel in the session's ``_meta``."""
+
+    def first_session(self) -> str:
+        acp_core.forget_given()
+        sign_in_offline()
+        sessions: list[Any] = []
+        frames = play(TurnHooks(on_session=sessions.append))
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        (report,) = sessions
+        return report.session_id
+
+    def test_a_message_that_begins_with_a_slash_never_runs_its_command(self, engines):
+        session_id = self.first_session()
+        message = "/swarm research NIFTY"
+
+        play(message=message, conversation_id=2)
+        play(message=f"  {message}", session_id=session_id)
+
+        given = prompts(engines.home)[1:]
+        assert given == [f"{TRADER_MESSAGE}\n\n{message}", f"{TRADER_MESSAGE}\n\n  {message}"]
+
+    def test_instructions_that_changed_are_given_again_on_resume(self, engines):
+        session_id = self.first_session()
+
+        play(session_id=session_id)
+        play(session_id=session_id, system_prompt="NEW PROMPT")
+
+        given = prompts(engines.home)
+        assert given[:2] == [MESSAGE, MESSAGE]
+        assert given[2] == f"{INSTRUCTIONS_REPLACED}\n\nNEW PROMPT\n\n{MESSAGE}"
 
 
 def chat(client, model_id: str, message: str = "What is INFY at?", **extra):

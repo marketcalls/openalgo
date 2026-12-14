@@ -86,7 +86,8 @@ LOGIN_LIFETIME_S = 15 * 60.0
 #: How long the CLI has to print its page and code after it starts.
 PROMPT_TIMEOUT_S = 30.0
 #: How long an ``acp_browser`` sign-in waits for ``authenticate`` to answer:
-#: agy 1.5.14 waits 300 s for the browser, plus time to start.
+#: 300 s for the person in the browser, as agy 1.5.14 waited (1.5.30 names its
+#: own wait only when it ends), plus time to start.
 BROWSER_SIGN_IN_S = 300.0 + PROMPT_TIMEOUT_S
 LOGOUT_TIMEOUT_S = 30.0
 KILL_GRACE_S = 5.0
@@ -831,6 +832,11 @@ def _login_failure(spec: EngineSpec, output: str) -> str:
 
 def _run_sign_in(op: _Op) -> None:
     spec = op.spec
+    check = spec.status
+    refused = check.refuse() if check is not None and check.refuse is not None else None
+    if refused is not None:
+        _end(op, "failed", refused)
+        return
     dirs = _dirs(op)
     if dirs is None:
         return

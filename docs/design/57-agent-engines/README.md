@@ -1134,11 +1134,32 @@ bridge's bearer token included, so it goes to the null device.
   only by URL), named in `_meta.antigravity.eagerMcpServers` (else its tools
   load lazily through `call_mcp_tool`), with OpenAlgo's instructions in
   `_meta.antigravity.systemPrompt.append`. The mode must echo `default`, else
-  the turn is refused before the prompt.
+  the turn is refused before the prompt. Whether agy applies a resume's
+  `_meta` is not checked, so a resumed session whose instructions changed, or
+  are not known to OpenAlgo, gets them in the prompt as well.
+- Commands: agy offers its own commands in every session (`/swarm`,
+  `/browser`, its skills), and `agy acp` takes no `--disable-slash-commands`
+  (1.5.30 exits with its usage). The ACP core never sends a prompt that begins
+  with "/": its fixed line goes first.
+- Workspace folders: agy reads `.agents`, `.agent`, `_agents`, `_agent`,
+  `AGENTS.md` and `GEMINI.md` in its working folder and each folder above it
+  up to the repository root, and only its working folder where there is no
+  repository (checked with `session/new`, no prompt). They are project
+  markers, so one above the scratch root keeps turns off; the operator's own
+  copies in the home are exempt, as `.gemini` is.
 - Calls: a permission request is allowed only for a bridge call. A call agy's
-  deny rules refused, answered with exactly agy's words (`'<action>' is denied
-  by your permission settings (<reason>)`, `AcpLaunch.refusal`), ran nothing;
-  any other call of its own that starts or fails is a breach.
+  deny rules refused, answered with exactly agy's words (`'<tool> <action>' is
+  denied by your permission settings (Matches user-configured deny rule.)`,
+  the action quoted as it is, quotes and line breaks included, at most 64 KiB
+  in all; `AcpLaunch.refusal`), ran nothing; any other call of its own that
+  starts or fails is a breach.
+- Saved memories: `agy acp` takes no `--disable-memory` (1.5.30 exits with its
+  usage). agy reads and writes its memories with tools of its own, so a call
+  of them the session reports asks and is rejected, or ends the turn as a
+  breach, and anything it keeps stays in OpenAlgo's home for it, never the
+  operator's. Known open risk: a memory agy writes without a call the session
+  reports is not seen, and agy shows its saved memories to later sessions in
+  that home.
 - Built-in plugin: agy 1.5.30 unpacks a `swarm` plugin into `builtin/plugins`
   at `session/new` whenever `builtin/.checksum` differs. Removing the folder
   holds while the checksum stands, so the first turn after an install or an
@@ -1150,9 +1171,11 @@ bridge's bearer token included, so it goes to the null device.
   OpenAlgo's keeps it out. Its existence, checked and never read, keeps
   Antigravity off with a sentence naming the file, at every status check
   (the listing and the Test) and every turn start (`StatusCheck.refuse`); a
-  check that fails keeps it off too. Google's enterprise admin controls, fetched from
-  Google, only narrow (tools, MCP allowlists, plugins, auto mode); an MCP
-  allowlist without the bridge refuses the turn (bridge never listed).
+  check that fails keeps it off too, and a sign-in started from the Engines
+  panel ends with that sentence before agy starts. Google's enterprise admin
+  controls, fetched from Google, only narrow (tools, MCP allowlists, plugins,
+  auto mode); an MCP allowlist without the bridge refuses the turn (bridge
+  never listed).
 - Sign-in: kind `acp_browser`. For a browser on the machine running OpenAlgo
   (loopback, not in a container), the Engines panel starts `agy acp` in
   OpenAlgo's home and sends `authenticate {methodId: "oauth-personal"}`; agy
@@ -2141,7 +2164,8 @@ documents.
 5. **Completion.** On exit the status is asked again, discovery refreshes, and
    the row moves to signed in.
 6. **Sign-out** runs the spec's command where the CLI has one (`codex logout`,
-   `grok logout`, ACP `logout` for Antigravity), then asks the status again.
+   `grok logout`, `agy logout` in OpenAlgo's home for Antigravity), then asks
+   the status again.
    Otherwise the panel shows the vendor's own command.
 7. **Old CLI.** A CLI without the login flag gets "Update <title> on the
    server".

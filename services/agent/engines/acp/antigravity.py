@@ -40,6 +40,17 @@ session start agy unpacks its built-in plugins under
 ``<home>/.gemini/antigravity-cli/builtin``; :func:`prepare` removes their
 folder, which agy does not restore while its checksum file stands.
 
+``agy acp`` 1.5.30 takes neither ``--disable-slash-commands`` nor
+``--disable-memory`` (it exits with its usage). It offers its own commands in
+every session (``/swarm``, ``/browser``, its skills); the ACP core never sends
+a prompt that begins with "/". Its saved memories are read and written by
+tools of its own: a call of them the session reports asks and is rejected, or
+ends the turn as a breach.
+
+Known open risk: a memory agy writes without a call the session reports is
+not seen; it stays in this home, and agy shows its saved memories to later
+sessions there.
+
 Known open risk: the first turn after agy installs or updates runs with the
 built-in plugins it has just unpacked; ``strict`` asks before each of their
 actions, the ACP core refuses every request but a bridge call's, and one
@@ -101,6 +112,11 @@ SETTINGS: Mapping[str, Any] = {
     },
 }
 MCP_CONFIG: Mapping[str, Any] = {"mcpServers": {}}
+#: The folders agy 1.5.30 reads skills, rules, workflows and plugins from in
+#: its working folder and each folder above it up to the repository root (the
+#: nearest one holding ``.git``); with no repository it reads only its working
+#: folder (checked with ``session/new``, no prompt).
+WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 #: Where agy 1.5.30 keeps plugins under ``<home>/.gemini``.
 PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins"))
 
@@ -214,12 +230,21 @@ def parse_status(out: ProbeOutput) -> SignInStatus:
     return SignInStatus(None)
 
 
-DENIED = re.compile(r"'[^'\n]{1,512}' is denied by your permission settings \([^()\n]{1,256}\)")
+MAX_DENIED_CHARS = 65536
+#: agy 1.5.30's whole answer for a call its deny rules refused, ``'%s %s' is denied
+#: by your permission settings (%s)``: the tool and its action quoted as they are,
+#: quotes and line breaks included, then the rule's reason.
+DENIED = re.compile(
+    r"'.+' is denied by your permission settings \(Matches user-configured deny rule\.\)",
+    re.DOTALL,
+)
 
 
 def deny_rule_refusal(text: str) -> tuple[str, ...] | None:
     """Empty when the text is agy 1.5.30's whole answer for a call its deny rules
     refused before running it, else None."""
+    if len(text) > MAX_DENIED_CHARS:
+        return None
     return () if DENIED.fullmatch(text) else None
 
 
@@ -298,8 +323,8 @@ SPEC = EngineSpec(
         "GOOGLE_CLOUD_PROJECT",
         "GEMINI_HOME",
     ),
-    project_markers=("AGENTS.md", "GEMINI.md", ".gemini"),
-    user_config_dirs=(".gemini",),
+    project_markers=("AGENTS.md", "GEMINI.md", ".gemini", *WORKSPACE_FOLDERS),
+    user_config_dirs=(".gemini", *WORKSPACE_FOLDERS),
     env_switches={
         "*": {
             "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
