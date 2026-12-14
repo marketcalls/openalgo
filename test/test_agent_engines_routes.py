@@ -296,7 +296,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
     assert listing["command_shell"] == ("powershell" if IS_WINDOWS else "sh")
     assert listing["refreshing"] is False
     assert listing["run_as"] is None or set(listing["run_as"]) == {"user", "home"}
-    assert [row["kind"] for row in listing["engines"]] == ["claude_code", "codex", "grok"]
+    assert [row["kind"] for row in listing["engines"]] == ["claude_code", "codex", "grok", "opencode"]
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]
         assert row["confinement"] == "untested" and row["changed_since_test"] is False

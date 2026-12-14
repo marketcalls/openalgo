@@ -1002,7 +1002,7 @@ def test_engine_rows_shape_and_values(engines):
 
     assert data["available"] is True and data["checked_at"].endswith("Z")
     rows = {row["kind"]: row for row in data["engines"]}
-    assert [row["kind"] for row in data["engines"]] == ["claude_code", "codex", "grok"]
+    assert [row["kind"] for row in data["engines"]] == ["claude_code", "codex", "grok", "opencode"]
     for row in rows.values():
         assert set(row) == ROW_KEYS
         assert row["confinement"] == "untested"

@@ -84,7 +84,7 @@ def providers(settings: dict) -> int:
     }.get(mode, [])
     count = f"{len(rows)} credential" + ("" if len(rows) == 1 else "s")
     fake.out("\x1b[0m\r\n")
-    fake.out(_section("Credentials", "~/.local/share/opencode/auth.json", rows, count))
+    fake.out(_section("Credentials", "~/.local/share/opencode", rows, count))
     return 0
 
 

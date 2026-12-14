@@ -318,7 +318,7 @@ def test_engine_names_are_plain_text():
         assert not any(
             hasattr(spec, field) for field in ("logo", "icon", "color", "colour", "brand")
         )
-    assert [spec.title for spec in all_specs()] == ["Claude Code", "Codex", "Grok Build"]
+    assert [spec.title for spec in all_specs()] == ["Claude Code", "Codex", "Grok Build", "OpenCode"]
 
 
 ENGINE_SOURCES = sorted(

@@ -58,7 +58,7 @@ def out(stdout: str, returncode: int | None = 0) -> ProbeOutput:
 
 ESC = "\x1b"
 LISTED = (
-    f"{ESC}[0m\n┌  Credentials {ESC}[90m~/.local/share/opencode/auth.json{ESC}[0m\n│\n"
+    f"{ESC}[0m\n┌  Credentials {ESC}[90m~/.local/share/opencode{ESC}[0m\n│\n"
     "●  OpenAI oauth\n│\n●  OpenCode Go api\n│\n└  2 credentials\n\n"
     "┌  Environment\n│\n└  0 environment variables\n"
 )
@@ -66,7 +66,7 @@ LISTED = (
 
 class TestStatus:
     def test_no_stored_sign_in_is_the_free_models(self):
-        listed = "┌  Credentials ~/.local/share/opencode/auth.json\n│\n└  0 credentials\n"
+        listed = "┌  Credentials ~/.local/share/opencode\n│\n└  0 credentials\n"
 
         status = opencode.parse_providers(out(listed))
 
