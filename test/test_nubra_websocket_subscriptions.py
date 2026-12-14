@@ -186,6 +186,7 @@ class RecordingSocket(nubra_websocket.NubraWebSocket):
         self.subscriptions_batch = set()
         self.sent = []
         self.last_quotes = {}
+        self.last_depth = {}
 
     def _send_subscribe_batch(self, *args, **kwargs):
         return True
@@ -273,3 +274,81 @@ def test_a_quote_frame_carries_milliseconds_when_nubra_sent_nanoseconds(adapter,
     adapter._on_index_data(tick)
 
     assert [frame["timestamp"] for frame in frames] == [1_797_249_462_000]
+
+
+def test_a_reconnect_does_not_bring_back_greeks_that_were_unsubscribed():
+    socket = RecordingSocket()
+    socket.subscribe_greeks([11, 22, 33])
+
+    socket.unsubscribe_greeks([22])
+
+    assert socket.subscriptions_batch == {(("11", "33"), "greeks", None)}
+
+
+def test_unsubscribing_drops_the_cached_ticks_of_that_symbol():
+    socket = RecordingSocket()
+    socket.last_quotes = {("NSE", "TCS"): {"ltp": 1}, ("NSE", "INFY"): {"ltp": 2}}
+    socket.last_depth = {22: {"ltp": 3}, 33: {"ltp": 4}}
+
+    socket.unsubscribe_index(["TCS"], exchange="NSE")
+    socket.unsubscribe_orderbook([22])
+    socket.unsubscribe_greeks([33])
+
+    assert socket.last_quotes == {("NSE", "INFY"): {"ltp": 2}}
+    assert socket.last_depth == {}
+
+
+def test_the_session_token_is_removed_from_text_that_is_logged():
+    socket = nubra_websocket.NubraWebSocket("secret-session-token")
+
+    redacted = socket._redact("batch_subscribe secret-session-token index {}")
+
+    assert "secret-session-token" not in redacted
+    assert redacted == "batch_subscribe <token> index {}"
+
+
+def test_subscribe_messages_are_logged_without_the_session_token(monkeypatch):
+    socket = nubra_websocket.NubraWebSocket("secret-session-token")
+    socket.ws = type("Open", (), {"sock": object(), "send": lambda self, msg: None})()
+    logged = []
+    monkeypatch.setattr(nubra_websocket.logger, "debug", logged.append)
+    monkeypatch.setattr(nubra_websocket.logger, "info", logged.append)
+
+    socket._send_subscribe_batch("index", index_symbol=["TCS"], exchange="NSE")
+    socket._send_subscribe_batch("orderbook", ref_ids=[1])
+    socket.change_orderbook_depth(5)
+
+    assert logged
+    assert not [line for line in logged if "secret-session-token" in line]
+
+
+def test_the_reconnect_count_starts_again_after_a_connection_that_worked(monkeypatch):
+    messages = []
+    monkeypatch.setattr(nubra_websocket.logger, "info", messages.append)
+
+    class Connects:
+        def __init__(self, url, on_open=None, **kwargs):
+            self.on_open = on_open
+
+        def run_forever(self, **kwargs):
+            self.on_open(self)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(nubra_websocket.websocket, "WebSocketApp", Connects)
+    socket = nubra_websocket.NubraWebSocket("token")
+    waits = []
+
+    def stop_after_three(timeout=None):
+        waits.append(timeout)
+        if len(waits) == 3:
+            socket._stop_event.set()
+        return True
+
+    monkeypatch.setattr(socket._stop_event, "wait", stop_after_three)
+
+    socket._run_forever()
+
+    retries = [m for m in messages if "Reconnecting in" in m]
+    assert [m.split("(attempt ")[1].split(")")[0] for m in retries] == ["1/50", "1/50", "1/50"]

@@ -559,7 +559,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "nubra_exchange": nubra_exchange,
             }
 
-        self.logger.info(
+        self.logger.debug(
             f"Subscribed to {exchange}:{symbol} via index channel "
             f"(sub_name: {sub_name}, mode: {mode})"
         )
@@ -649,7 +649,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "ref_id": ref_id,
             }
 
-        self.logger.info(
+        self.logger.debug(
             f"Subscribed to {exchange}:{symbol} via orderbook channel "
             f"(ref_id: {ref_id}, mode: {mode})"
         )
@@ -756,7 +756,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                             self.ref_id_to_symbol.pop(ref_id, None)
                             self.orderbook_subscribed.discard(ref_id)
 
-            self.logger.info(f"Unsubscribed from {exchange}:{symbol} (mode: {mode})")
+            self.logger.debug(f"Unsubscribed from {exchange}:{symbol} (mode: {mode})")
             return self._create_success_response(
                 f"Unsubscribed from {symbol}",
                 symbol=symbol,
