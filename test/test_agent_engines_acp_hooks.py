@@ -305,3 +305,48 @@ class TestHttpMount:
                 "env": [{"name": "K", "value": "v"}],
             }
         ]
+
+
+class TestStderrLog:
+    def read_log(self, folder) -> bytes:
+        (path,) = (folder / "engines").iterdir()
+        return path.read_bytes()
+
+    def test_a_hidden_value_never_reaches_the_log_even_split_across_reads(
+        self, monkeypatch, tmp_path
+    ):
+        from services.agent.engines import run as engine_run
+
+        monkeypatch.setenv("LOG_DIR", str(tmp_path))
+        secret = b"tok_" + b"x" * 40
+        log = engine_run._StderrLog("opencode", "run-1", hide=(secret,))
+
+        log.write(b"mcp server headers: Authorization: Bearer " + secret[:10])
+        log.write(secret[10:30])
+        log.write(secret[30:] + b"\nstarted\n")
+        log.write(secret + b" again\n")
+        log.close()
+
+        written = self.read_log(tmp_path)
+        assert secret not in written and secret[:20] not in written
+        assert b"Bearer [hidden]\nstarted\n[hidden] again\n" in written
+
+    def test_without_hidden_values_every_byte_is_written_at_once(self, monkeypatch, tmp_path):
+        from services.agent.engines import run as engine_run
+
+        monkeypatch.setenv("LOG_DIR", str(tmp_path))
+        log = engine_run._StderrLog("opencode", "run-1")
+
+        log.write(b"partial line")
+
+        assert self.read_log(tmp_path).endswith(b"partial line")
+        log.close()
+
+    def test_an_http_bridge_hides_its_token_from_the_turns_log(self):
+        from services.agent.engines import run as engine_run
+
+        spec = dataclasses.replace(OPENCODE, bridge_mount="acp_http")
+
+        assert engine_run.hidden_values(spec, FakeBridge()) == (b"per-turn-token",)
+        assert engine_run.hidden_values(OPENCODE, FakeBridge()) == ()
+        assert engine_run.hidden_values(spec, None) == ()
