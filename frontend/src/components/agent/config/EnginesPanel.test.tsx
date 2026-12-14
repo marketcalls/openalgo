@@ -660,6 +660,22 @@ describe('EnginesPanel', () => {
     ).toBeInTheDocument()
   })
 
+  it("says an own-home sign-out reaches the trader's own sign-in only through the keyring", async () => {
+    served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
+    renderPanel()
+
+    const antigravity = await row('Antigravity')
+    await userEvent.click(within(antigravity).getByRole('button', { name: 'Sign out' }))
+
+    expect(await screen.findByText('Sign Antigravity out')).toBeInTheDocument()
+    const said = screen.getByText(/sign-out in OpenAlgo's home for Antigravity/)
+    expect(said.textContent).toContain(
+      "Where Antigravity keeps its sign-in in that machine's keyring"
+    )
+    expect(screen.queryByText(/everywhere it runs/)).toBeNull()
+    expect(api.signOutEngine).not.toHaveBeenCalled()
+  })
+
   it('starts over only when asked, with force', async () => {
     served = listing([codexSnapshot()])
     startsWith(signInFlow())

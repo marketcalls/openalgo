@@ -91,6 +91,7 @@ describe('engine routes', () => {
       confinement_reason: _reason,
       loads_personal_instructions: _instructions,
       sandbox_blocked: _sandbox,
+      signs_in_own_home: _ownHome,
       ...older
     } = codexSnapshot()
     client.get.mockResolvedValue({
@@ -105,6 +106,7 @@ describe('engine routes', () => {
               confinement_reason: 'Claude Code ran a shell command during the test.',
               loads_personal_instructions: true,
               sandbox_blocked: true,
+              signs_in_own_home: true,
             }),
             older,
             codexSnapshot({ kind: 'grok', confinement_reason: '   ' }),
@@ -126,6 +128,7 @@ describe('engine routes', () => {
       false,
     ])
     expect(read.engines.map((engine) => engine.sandbox_blocked)).toEqual([true, false, false])
+    expect(read.engines.map((engine) => engine.signs_in_own_home)).toEqual([true, false, false])
     expect(read.engines.map((engine) => engine.changed_since_test)).toEqual([true, false, false])
   })
 

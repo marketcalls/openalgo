@@ -117,6 +117,7 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
 
       <SignOutDialog
         title={title}
+        ownHome={engine.signs_in_own_home}
         open={confirmingSignOut}
         onClose={() => setConfirmingSignOut(false)}
         onConfirm={() => {
@@ -182,12 +183,13 @@ function SignInActions({
 
 interface SignOutDialogProps {
   title: string
+  ownHome: boolean
   open: boolean
   onClose: () => void
   onConfirm: () => void
 }
 
-function SignOutDialog({ title, open, onClose, onConfirm }: SignOutDialogProps) {
+function SignOutDialog({ title, ownHome, open, onClose, onConfirm }: SignOutDialogProps) {
   return (
     <AlertDialog
       open={open}
@@ -199,8 +201,9 @@ function SignOutDialog({ title, open, onClose, onConfirm }: SignOutDialogProps) 
         <AlertDialogHeader>
           <AlertDialogTitle>Sign {title} out</AlertDialogTitle>
           <AlertDialogDescription>
-            This runs {title}'s own sign-out on the machine running OpenAlgo. {title} is then signed
-            out for that machine's user everywhere it runs, a terminal included.
+            {ownHome
+              ? `This runs ${title}'s own sign-out in OpenAlgo's home for ${title}, on the machine running OpenAlgo. Where ${title} keeps its sign-in in that machine's keyring, as on a desktop, your own ${title} there is signed out too, a terminal included.`
+              : `This runs ${title}'s own sign-out on the machine running OpenAlgo. ${title} is then signed out for that machine's user everywhere it runs, a terminal included.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

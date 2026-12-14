@@ -87,6 +87,7 @@ SNAPSHOT_KEYS = {
     "sign_in_kind",
     "sign_in_command",
     "can_sign_out",
+    "signs_in_own_home",
     "link_hosts",
     "docs_url",
     "models",

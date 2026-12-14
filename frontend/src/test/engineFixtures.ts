@@ -33,6 +33,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     sign_in_kind: 'device',
     sign_in_command: null,
     can_sign_out: true,
+    signs_in_own_home: false,
     link_hosts: ['auth.openai.com'],
     docs_url: 'https://developers.openai.com/codex/cli',
     models: null,
@@ -91,6 +92,7 @@ export function antigravitySnapshot(overrides: Partial<EngineSnapshot> = {}): En
     sign_in_method: null,
     install_command: 'irm https://antigravity.google/cli/install.ps1 | iex',
     sign_in_kind: 'acp_browser',
+    signs_in_own_home: true,
     sign_in_command:
       "& { $before = $env:USERPROFILE; try { $env:USERPROFILE = 'C:\\Users\\trader\\AppData\\Local\\OpenAlgo\\engines\\home-antigravity\\home'; & 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe' login } finally { $env:USERPROFILE = $before } }",
     can_sign_out: true,

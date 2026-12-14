@@ -198,6 +198,12 @@ export interface EngineSnapshot {
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
   /**
+   * The engine signs in inside OpenAlgo's own home for it, so its sign-out
+   * reaches the operator's own sign-in only where the CLI keeps it in the
+   * system keyring. False when the server does not say.
+   */
+  signs_in_own_home: boolean
+  /**
    * Hosts the engine's sign-in link may point at. The page shows a link only
    * when it is https on one of these hosts or a subdomain of one.
    */
@@ -310,6 +316,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
     sandbox_blocked: engine.sandbox_blocked === true,
+    signs_in_own_home: engine.signs_in_own_home === true,
   }
 }
 

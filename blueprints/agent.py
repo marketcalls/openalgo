@@ -2502,6 +2502,7 @@ def _engine_snapshot(
         ),
         "sign_in_command": row["sign_in_command"],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
+        "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
         "models": _engine_models(row["models"]),
