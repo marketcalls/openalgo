@@ -626,7 +626,10 @@ the server's own answer, never the page around it, so prose is never drawn. A co
 prose beside its `structuredContent` (the data its `outputSchema` declares)
 reaches the model as `{"summary": <text>, "data": <structuredContent>}`, so its
 rows are read and drawn like any other. A result that does not fit the shape
-asked for is drawn as the table, with one line saying why. `options` name columns (`value`, `values`), a `limit` and a
+asked for is drawn as the table, with one line saying why. A dumbbell keeps
+every row on one axis from zero, so a before and after whose widest gap is
+under 3% of that axis (five stocks' day lows and highs at very different
+prices) is a table too: its two marks would read as one. `options` name columns (`value`, `values`), a `limit` and a
 `sort`, never a figure. The only figures computed are a series rebased to 100,
 the Other slice, a whole's total and a day's move in percent from a previous
 close and a price (shown on the Table side beside them), each from the stored
@@ -645,8 +648,9 @@ Markdown after the text (`data_shapes.tables_drawn`).
   in the browser.
 - Figures from web search, the engines' own web search included, are text, not
   a stored result, and are never drawn: they would be figures the model typed.
-  A read whose answer is text, or one its tool cut short, is refused the same
-  way. A table in the answer may still be styled when its cells come from a
+  A read whose answer is text, or one its tool cut short (`truncated`, or a
+  `rows_omitted` count above zero, as a long history sends), is refused the
+  same way; the refusal asks for a larger interval. A table in the answer may still be styled when its cells come from a
   stored result.
 
 **Evals.** The `views` suite (hermetic) and `views-live` (each model kind) ask

@@ -74,8 +74,11 @@ fix, live in [docs/releases](releases/).
   text, and a routine's report and a check-back's answer carry it after their
   text.
 - **What is not drawn.** Figures from a web search or a web page, a result
-  from an earlier turn or another chat, and a result its tool cut short. A
-  saved view or page is not a source yet.
+  from an earlier turn or another chat, and a result its tool cut short (a
+  year of daily history is read as weekly candles instead). A before and
+  after whose two marks would overlap, such as five stocks' day lows and
+  highs at very different prices, is a table that says so. A saved view or
+  page is not a source yet.
 
 ## [Unreleased]
 

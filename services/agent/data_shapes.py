@@ -121,7 +121,7 @@ _LABEL_KEYS = (
 _TIME_KEYS = {"time", "timestamp", "date", "datetime", "ts", "day", "month", "period", "quarter"}
 _IGNORED_NUMBERS = re.compile(r"(?:^|_)(?:id|token|lotsize|lot_size|tick_size|ticksize|strike)$")
 _CHANGE_WORDS = re.compile(r"chg|change|pnl|p&l|return|gain|loss|growth|diff|delta|move", re.I)
-_PERCENT_WORDS = re.compile(r"pct|percent|perc|share|weight|%", re.I)
+_PERCENT_WORDS = re.compile(r"pct|percent|perc|pchange|share(?!s)|weight|%", re.I)
 _COUNT_WORDS = re.compile(r"qty|quantity|volume|count|lots|oi|orders|trades|shares", re.I)
 _MONEY_WORDS = re.compile(
     r"pnl|value|amount|cash|margin|collateral|investment|cost|turnover|payout|charges", re.I
@@ -143,8 +143,8 @@ _SPOKEN = {
     "oi": "OI",
     "fii": "FII",
     "dii": "DII",
-    "pe": "P/E",
-    "pb": "P/B",
+    "pe": "PE",
+    "pb": "PB",
     "eps": "EPS",
     "roe": "ROE",
     "nav": "NAV",
@@ -157,6 +157,13 @@ _SPOKEN = {
     "isin": "ISIN",
     "ce": "CE",
     "52w": "52 week",
+    "availablecash": "Available cash",
+    "utiliseddebits": "Utilised debits",
+    "m2mrealized": "Realised M2M",
+    "m2munrealized": "Unrealised M2M",
+    "averageprice": "Average price",
+    "pricetype": "Price type",
+    "orderid": "Order ID",
 }
 #: Brokers send many figures as text ("342.50"); such a column is read as figures.
 _FIGURE_TEXT = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
@@ -620,7 +627,10 @@ def _over_time(table: Table) -> tuple[Column, list[tuple[float, int]]]:
         raise Misfit("it has no time column")
     ordered = _monotonic(table, time)
     if ordered is None:
-        raise Misfit(f"{time.label} repeats a time or misses one")
+        raise Misfit(
+            f"{time.label} repeats a time or misses one, so its rows are entries, "
+            "not points on a line"
+        )
     if len(ordered) < 2:
         raise Misfit("a line over time needs at least two points")
     return time, ordered
@@ -704,6 +714,23 @@ def _series(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, A
     }
 
 
+#: The share of a dumbbell's axis two marks must sit apart to read as two.
+_VISIBLE_GAP = 0.03
+
+
+def _gaps_show(pairs: Sequence[tuple[float, float]]) -> bool:
+    """Whether a dumbbell of ``pairs`` parts at least one row's two marks.
+
+    The dashboard library's dumbbell puts every row on one axis that starts at
+    zero when no figure is below it, so rows at very different levels squeeze
+    each row's two marks into one.
+    """
+    figures = [figure for pair in pairs for figure in pair]
+    span = max(figures) - min(0.0, min(figures))
+    widest = max(abs(end - start) for start, end in pairs)
+    return span == 0 or widest >= span * _VISIBLE_GAP
+
+
 def _range(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     label, labels = _labelled(table)
     asked = options.get("values")
@@ -726,6 +753,11 @@ def _range(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     ][: _limit(options, MAX_BARS)]
     if not rows:
         raise Misfit(f"no row has both {before.label} and {after.label}")
+    if not _gaps_show([(start, end) for _, start, end in rows]):
+        raise Misfit(
+            f"each row's {before.label} and {after.label} sit too close together, on an axis "
+            "that holds every row, to tell apart"
+        )
     return {
         "labels": [name for name, _, _ in rows],
         "before": [start for _, start, _ in rows],

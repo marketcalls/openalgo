@@ -39,6 +39,11 @@ BREADTH = [
     {"side": "Unchanged", "count": 95},
 ]
 RANGE_52W = {"symbol": "INFY", "low_52w": 1351.65, "ltp": 1612.4, "high_52w": 2006.45}
+RANGES_52W = [
+    {"symbol": "TCS", "low_52w": 3311.0, "high_52w": 4590.1},
+    {"symbol": "INFY", "low_52w": 1351.65, "high_52w": 2006.45},
+    {"symbol": "WIPRO", "low_52w": 228.4, "high_52w": 324.6},
+]
 VOLUMES = [
     {"symbol": "IDEA", "volume": 412_500_000},
     {"symbol": "YESBANK", "volume": 198_300_000},
@@ -97,6 +102,7 @@ RESEARCH_TOOLS: list[dict[str, Any]] = [
         ("get_shareholding_history", "Shareholding pattern of one stock for the last quarters."),
         ("get_sector_returns", "Today's return of each NSE sector index, in percent."),
         ("get_target_prices", "Analysts' lowest and highest target price for a few stocks."),
+        ("get_52_week_ranges", "The 52-week low and high of a few stocks."),
         ("get_index_pe", "The current price to earnings ratio of an index."),
         ("get_research_note", "The desk's latest written note on one stock."),
     )
@@ -125,6 +131,7 @@ _ANSWERS: dict[str, Callable[[Mapping[str, Any]], dict[str, Any]]] = {
     "get_shareholding_history": lambda _a: _text({"data": SHAREHOLDING_BY_QUARTER}),
     "get_sector_returns": lambda _a: _text({"data": SECTORS}),
     "get_target_prices": lambda _a: _text({"data": TARGETS}),
+    "get_52_week_ranges": lambda _a: _text({"data": RANGES_52W}),
     "get_index_pe": lambda _a: _text(NIFTY_PE),
     "get_research_note": lambda _a: {"content": [{"type": "text", "text": NOTE}]},
 }
@@ -143,6 +150,7 @@ def facts() -> dict[str, Any]:
         ("holding_q", SHAREHOLDING_BY_QUARTER, "quarter"),
         ("sector", SECTORS, "sector"),
         ("target", TARGETS, "symbol"),
+        ("range52", RANGES_52W, "symbol"),
     ):
         for row in rows:
             label = str(row[key]).replace(" ", "_")

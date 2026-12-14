@@ -106,9 +106,42 @@ class TestReadingAResult:
             "Change %",
             "P&L",
             "FII",
-            "P/E",
+            "PE",
             "Low 52 week",
         ]
+
+    def test_funds_and_order_keys_read_as_words(self) -> None:
+        table = read_table(
+            {"availablecash": 1.0, "utiliseddebits": 2.0, "m2mrealized": 3.0, "orderid": "7"}
+        )
+
+        assert table is not None
+        assert [column.label for column in table.columns] == [
+            "Available cash",
+            "Utilised debits",
+            "Realised M2M",
+            "Order ID",
+        ]
+
+    @pytest.mark.parametrize(
+        ("key", "expected"),
+        [
+            ("pchange", "percent"),
+            ("change_pct", "percent"),
+            ("promoter_share", "percent"),
+            ("shares", "count"),
+            ("shares_held", "count"),
+            ("availablecash", "money"),
+            ("ltp", "number"),
+        ],
+    )
+    def test_a_figure_is_formatted_by_its_key(self, key: str, expected: str) -> None:
+        drawn = choose(
+            "ranking",
+            [named({"data": [{"symbol": "SBIN", key: 2.0}, {"symbol": "TCS", key: 1.0}]})],
+        )
+
+        assert drawn.spec["chart"]["format"] == expected
 
     def test_rows_past_the_cap_are_counted_not_kept(self) -> None:
         rows = [{"symbol": f"S{i}", "ltp": float(i)} for i in range(shapes.MAX_ROWS + 7)]
@@ -169,7 +202,10 @@ class TestDetecting:
 
         found, why = detect([named({"orders": orders})])
 
-        assert found == "table" and why
+        assert (found, why) == (
+            "table",
+            "Timestamp repeats a time or misses one, so its rows are entries, not points on a line",
+        )
 
     def test_rows_with_no_name_are_a_table(self) -> None:
         found, why = detect([named([{"a": 1.0}, {"a": 2.0}, {"a": 3.0}, {"a": 4.0}, {"a": 5.0}])])
@@ -326,6 +362,21 @@ class TestChoosing:
         assert drawn.view == "dumbbell"
         assert drawn.spec["chart"]["before"] == [790.0, 4000.0]
         assert drawn.spec["chart"]["after"] == [830.0, 4150.0]
+
+    def test_a_low_and_high_too_close_to_tell_apart_are_a_table(self) -> None:
+        rows = [
+            {"symbol": "SBIN", "low": 852.0, "high": 864.9},
+            {"symbol": "RELIANCE", "low": 4572.0, "high": 4691.9},
+            {"symbol": "TCS", "low": 3802.0, "high": 3840.4},
+        ]
+
+        drawn = choose("range", [named(rows)])
+
+        assert drawn.view == "table"
+        assert drawn.reason == (
+            "it does not fit a before and after: each row's Low and High sit too close "
+            "together, on an axis that holds every row, to tell apart"
+        )
 
     def test_a_value_in_its_range_is_a_meter_and_outside_it_a_table(self) -> None:
         inside = choose("meter", [named(QUOTE)])
