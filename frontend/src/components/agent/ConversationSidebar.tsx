@@ -396,7 +396,7 @@ export function ConversationSidebar({
 
   if (collapsed) {
     return (
-      <div className={cn('flex w-12 shrink-0 flex-col border-r border-border py-2.5', className)}>
+      <div className={cn('flex w-12 shrink-0 flex-col border-r border-border py-2', className)}>
         <SidebarTopRail
           onExpand={() => setCollapsed(false)}
           onSearch={openSearch}

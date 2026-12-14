@@ -532,7 +532,7 @@ describe('ConversationSidebar top row', () => {
     ] as const) {
       expect(icon).toHaveTextContent(/^$/)
       expect(icon).toHaveAttribute('title', words)
-      expect(icon).not.toHaveAttribute('data-active')
+      expect(icon).toHaveAttribute('data-variant', 'ghost')
     }
     expect(screen.queryByText('New chat')).toBeNull()
     expect(screen.queryByText('Automations')).toBeNull()
@@ -572,7 +572,7 @@ describe('ConversationSidebar top row', () => {
 
     expect(await screen.findByRole('dialog', { name: 'Inbox' })).toBeInTheDocument()
     expect(icon).toHaveAttribute('aria-expanded', 'true')
-    expect(icon).toHaveAttribute('data-active', 'true')
+    expect(icon).toHaveAttribute('data-variant', 'default')
   })
 
   it('fills the Automations icon on the Automations page', async () => {
@@ -582,8 +582,11 @@ describe('ConversationSidebar top row', () => {
 
     const automations = screen.getByRole('link', { name: 'Automations' })
     expect(automations).toHaveAttribute('aria-current', 'page')
-    expect(automations).toHaveAttribute('data-active', 'true')
-    expect(screen.getByRole('button', { name: 'New chat' })).not.toHaveAttribute('data-active')
+    expect(automations).toHaveAttribute('data-variant', 'default')
+    expect(screen.getByRole('button', { name: 'New chat' })).toHaveAttribute(
+      'data-variant',
+      'ghost'
+    )
   })
 
   it('starts a new chat with the bot on screen from the New chat icon', async () => {
@@ -666,8 +669,8 @@ describe('ConversationSidebar top row', () => {
 
     expect(await screen.findByRole('dialog', { name: 'Inbox' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Inbox', hidden: true })).toHaveAttribute(
-      'data-active',
-      'true'
+      'data-variant',
+      'default'
     )
   })
 

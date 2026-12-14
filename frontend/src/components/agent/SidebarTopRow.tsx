@@ -9,8 +9,11 @@ import { CalendarClock, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'l
 import type { Ref } from 'react'
 import { useMatch } from 'react-router'
 import type { BotListing } from '@/api/agent'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { automationsPath } from '@/lib/agent/automations'
 import { SEARCH_KEYS } from '@/lib/agent/searchShortcut'
+import { cn } from '@/lib/utils'
 import { InboxButton } from './Inbox'
 import { SidebarIconButton, SidebarIconLink } from './SidebarIconButton'
 
@@ -25,9 +28,14 @@ interface SearchPillProps {
 
 function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
   return (
-    <div className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-muted ps-2.5 pe-1 text-muted-foreground focus-within:ring-[3px] focus-within:ring-ring/50">
-      {!query && <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />}
-      <input
+    <div className="relative min-w-0 flex-1">
+      {!query && (
+        <Search
+          className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+      )}
+      <Input
         ref={inputRef}
         type="search"
         value={query}
@@ -41,18 +49,23 @@ function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
         placeholder="Search"
         aria-label={SEARCH_LABEL}
         title={`${SEARCH_LABEL} (${SEARCH_KEYS})`}
-        className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+        className={cn(
+          'rounded-full [&::-webkit-search-cancel-button]:hidden',
+          query ? 'pe-8' : 'ps-9'
+        )}
       />
       {query && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           onClick={onClear}
           aria-label="Clear the search"
           title="Clear"
-          className="flex size-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-background hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="absolute top-1/2 right-1 size-6 -translate-y-1/2 rounded-full text-muted-foreground"
         >
-          <X className="h-3.5 w-3.5" aria-hidden />
-        </button>
+          <X className="h-4 w-4" aria-hidden />
+        </Button>
       )}
     </div>
   )
@@ -99,7 +112,7 @@ export function SidebarTopRow({
   ...icons
 }: SidebarTopRowProps) {
   return (
-    <div className="flex shrink-0 items-center gap-0.5 px-2 py-2.5">
+    <div className="flex shrink-0 items-center gap-1 px-2 py-2">
       <SidebarIconButton label="Hide conversations" onClick={onCollapse}>
         <PanelLeftClose className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
