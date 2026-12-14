@@ -14,6 +14,9 @@ reply first, as an agent does, and never marks it.
 Knobs (``_fake_common``):
 
 - ``models``: the model ids ``session/new`` offers (``model`` select).
+- ``current``: the model a new session reports as its own, offered or not, as
+  opencode 1.19.6 reports the ``model`` of its configuration; by default the
+  first offered one.
 - ``progress``: false to call the bridge without a ``progressToken``; by
   default each call carries one, as opencode 1.19.0's do.
 - ``session``: ``happy`` (default), ``gone`` (resume and load answer as the
@@ -94,7 +97,7 @@ class Agent:
         self.clients: dict[str, StdioMcpClient] = {}
         self.tools: list[str] = []
         self.session = ""
-        self.model = ""
+        self.model = str(settings.get("current") or "")
         self.prompt_id: object = None
         self.message = ""
         self.cancelled = threading.Event()

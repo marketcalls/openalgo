@@ -65,6 +65,7 @@ from database import agent_engines_db
 from services.agent import stream as agent_stream
 from services.agent import usage_ledger
 from services.agent.engines import bridge_host, discovery, procs
+from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome
 from services.agent.engines.spec import EngineSpec, get_spec, tool_prefix_of
@@ -768,15 +769,18 @@ def account_default_model(kind: str) -> str | None:
 
     The Test runs on it: the model the operator's own configuration chooses may
     not be offered for the account, and the Test is of the program, not a model.
-    When the program's list could not be read, the spec's
-    ``ModelList.default_unlisted`` reads it.
+    When the program's list could not be read now, the spec's
+    ``ModelList.default_unlisted`` reads it against the last list the program
+    gave, and with none, there is no default to name.
     """
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
     if models is not None and models.source == "cli":
         return models.default
-    unlisted = get_spec(kind).models.default_unlisted
-    return unlisted() if unlisted is not None else None
+    spec = get_spec(kind)
+    unlisted = spec.models.default_unlisted
+    known = {model.id for model in engine_models.known_models(spec)}
+    return unlisted(known) if unlisted is not None and known else None
 
 
 def _test(plan: _Plan) -> SafetyTestResult:

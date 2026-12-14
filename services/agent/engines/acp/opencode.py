@@ -54,6 +54,7 @@ import math
 import os
 import re
 import shlex
+import stat
 import sys
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -343,6 +344,14 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
             f"{_own(SPEC.sign_in.terminal_args)} on the machine running OpenAlgo, or {_ANOTHER}.",
         )
+    account = _console_account(model, text)
+    if account is not None and _CONSOLE_REFUSAL.search(text):
+        return ErrorKind.PROVIDER, _console_sentence(account)
+    if _SUBSCRIPTION.search(text):
+        return (
+            ErrorKind.PROVIDER,
+            f"This model needs an active subscription with its provider. Renew it, or {_ANOTHER}.",
+        )
     if _BUSY.search(text):
         return ErrorKind.PROVIDER, _busy_sentence(model, text)
     if _UNREACHED.search(text) or (
@@ -353,14 +362,6 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
             ErrorKind.PROVIDER,
             f"{TITLE} could not reach the server of {model or 'its model'}. Check the "
             "machine's connection, or choose another model.",
-        )
-    account = _console_account(model, text)
-    if account is not None and _CONSOLE_REFUSAL.search(text):
-        return ErrorKind.PROVIDER, _console_sentence(account)
-    if _SUBSCRIPTION.search(text):
-        return (
-            ErrorKind.PROVIDER,
-            f"This model needs an active subscription with its provider. Renew it, or {_ANOTHER}.",
         )
     return None
 
@@ -465,31 +466,39 @@ def recent_file() -> Path:
     return Path(state) / "opencode" / "model.json"
 
 
-def recent_model(listed: Collection[str] | None = None) -> str | None:
+def _read_regular(path: Path, limit: int) -> bytes | None:
+    """Up to ``limit`` + 1 bytes of ``path``, or None when it is not a regular
+    file. Opened without blocking, so a FIFO or a device there cannot hold the
+    request thread that reads it."""
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            return None
+        return handle.read(limit + 1)
+
+
+def recent_model(listed: Collection[str]) -> str | None:
     """The newest model of the trader's own OpenCode recent list that is in
-    ``listed`` (any model, with None), or None.
+    ``listed``, or None.
 
     opencode 1.19 takes its default model from that list, which it cannot see
     under OpenAlgo's homes; without it, it falls back to a model of its own
     (an OpenCode Zen model), which a stored Zen key that has expired fails.
     """
     try:
-        with recent_file().open("rb") as handle:
-            raw = handle.read(RECENT_MAX_BYTES + 1)
-        recent = json.loads(raw).get("recent") if len(raw) <= RECENT_MAX_BYTES else None
-    except (OSError, ValueError, AttributeError):
+        raw = _read_regular(recent_file(), RECENT_MAX_BYTES)
+        too_big = raw is None or len(raw) > RECENT_MAX_BYTES
+        recent = None if too_big else json.loads(raw).get("recent")
+    except (OSError, ValueError, AttributeError, RecursionError):
         return None
     for entry in recent if isinstance(recent, list) else ():
         if not isinstance(entry, dict):
             continue
         provider, model = entry.get("providerID"), entry.get("modelID")
-        if not (isinstance(provider, str) and isinstance(model, str)):
-            continue
-        named = f"{provider}/{model}"
-        if listed is None and model_id_ok(named) and _MODEL_LINE.fullmatch(named):
-            return named
-        if listed is not None and named in listed:
-            return named
+        if isinstance(provider, str) and isinstance(model, str) and f"{provider}/{model}" in listed:
+            return f"{provider}/{model}"
     return None
 
 

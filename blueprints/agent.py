@@ -424,8 +424,9 @@ def _error(message: str, code: int, payload: dict | None = None):
     return jsonify(body), code
 
 
-def _json_body():
-    """The request body as a dict, or ``(None, error_response)``.
+def _json_body(*, optional: bool = False):
+    """The request body as a dict, or ``(None, error_response)``; with
+    ``optional``, an empty body reads as ``{}``.
 
     The size limit is a fact about these routes, not about the application, so
     it is applied per request rather than as ``MAX_CONTENT_LENGTH``, which would
@@ -452,6 +453,8 @@ def _json_body():
         return None, _error(
             f"The request body may be at most {MAX_REQUEST_BYTES // 1_000_000} MB", 413
         )
+    if payload is None and optional and not request.get_data(cache=True):
+        return {}, None
     if payload is None:
         return None, _error("A JSON body is required", 400)
     if not isinstance(payload, dict):
@@ -2789,7 +2792,8 @@ def test_engine(kind: str):
     costs, through the same runner as a chat turn with OpenAlgo's read tools,
     and the request answers when the Test has finished. The body may name the
     ``model`` to test on, one the engine lists or null for its own default,
-    which later Tests keep. A pass saves the
+    which later Tests keep once this one starts; an empty body or one without
+    ``model`` tests on the model kept. A pass saves the
     engine as confined for the program installed now; a fail switches it off
     with the reason; an inconclusive Test changes nothing.
 
@@ -2809,7 +2813,7 @@ def test_engine(kind: str):
     api_key = _openalgo_api_key(username)
     if not api_key:
         return _no_api_key()
-    body, refusal = _json_body()
+    body, refusal = _json_body(optional=True)
     if refusal:
         return refusal
     model = body.get("model", engine_chat.UNPICKED)
