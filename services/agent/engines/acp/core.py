@@ -32,11 +32,11 @@ it is ``in_progress``; for one whose spec says it announces every call before
 it knows whether it has that tool (``AcpLaunch.own_calls_end_first``), it is
 when the call completes, or fails with anything but the agent's own refusal
 (``AcpLaunch.refusal``), or is still open when the turn ends, however it
-ends (``unfinished``). A call
-OpenAlgo rejected ran nothing. The title that names a call is the agent's,
-and an agent may let its model write it, so a call read as a bridge call
-that ends without having reached the bridge (``BridgeMount.received``) is a
-breach too, unless it failed with the agent's own refusal.
+ends (``unfinished``). A call OpenAlgo rejected ran nothing. The title that
+names a call is the agent's, and an agent may let its model write it, so a
+call read as a bridge call that ends without having reached the bridge
+(``BridgeMount.received``) is a breach too, unless it failed with the
+agent's own refusal.
 """
 
 from __future__ import annotations
