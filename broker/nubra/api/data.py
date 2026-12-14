@@ -366,7 +366,7 @@ class BrokerData:
             # --- Attempt 1: WebSocket index channel ---
             ws_quote = self._get_quotes_via_websocket(symbol, exchange)
             if ws_quote:
-                return ws_quote
+                return self._with_prev_close(ws_quote, symbol, exchange)
 
             # --- Attempt 2: REST API (only for non-index symbols) ---
             if not exchange.endswith('_INDEX'):
@@ -395,12 +395,35 @@ class BrokerData:
             logger.error(f"Error fetching quotes for {symbol} on {exchange}: {str(e)}")
             raise Exception(f"Error fetching quotes: {str(e)}")
 
+    def _with_prev_close(self, quote: dict, symbol: str, exchange: str) -> dict:
+        """Fill a zero prev_close of an instrument quote from the REST orderbook.
+
+        The index feed carries the previous close and the orderbook feed does
+        not, so a quote answered from the orderbook feed (whichever feed delivers
+        first wins) left it 0, intermittently. /orderbooks sends it with every
+        reply. An index has no REST quote, so its previous close comes from the
+        index feed alone.
+        """
+        if quote.get("prev_close") or exchange.endswith("_INDEX"):
+            return quote
+        try:
+            rest_quote = self._get_quotes_via_rest(symbol, exchange)
+        except NubraSessionExpired:
+            raise
+        except Exception:
+            logger.exception(f"Previous close for {symbol} on {exchange} could not be read")
+            return quote
+        if rest_quote and rest_quote.get("prev_close"):
+            return {**quote, "prev_close": rest_quote["prev_close"]}
+        return quote
+
     @_feed_gated(on_busy=lambda self, symbol, exchange: None)
     def _get_quotes_via_websocket(self, symbol: str, exchange: str) -> dict:
         """
         Try to get quotes via WebSocket channels.
 
-        For indices: subscribes to OHLCV channel.
+        For indices: subscribes to the OHLCV channel (open) and the index
+        channel (previous close, which the OHLCV channel does not carry).
         For instruments: subscribes to BOTH index and orderbook channels in
         parallel, waits once, then checks both — eliminating the double
         subscribe/wait cycle that previously added ~5s latency.
@@ -416,6 +439,7 @@ class BrokerData:
         ws_exchange = None
         token_int = None
         orderbook_subscribed = False
+        index_also = False  # index request that also holds the index channel
 
         try:
             websocket = self.get_websocket()
@@ -443,6 +467,7 @@ class BrokerData:
                 success = websocket.subscribe_ohlcv([br_symbol], "1m", ws_exchange)
                 if success:
                     subscribed_type = "ohlcv"
+                    index_also = bool(websocket.subscribe_index([br_symbol], ws_exchange))
             else:
                 logger.info(f"Subscribing to WS index for {br_symbol} on {ws_exchange}")
                 success = websocket.subscribe_index([br_symbol], ws_exchange)
@@ -466,10 +491,12 @@ class BrokerData:
             # ends as soon as the index channel, which is read first below, has
             # its quote; otherwise it lasts the full time, as before.
             def index_quote_arrived():
-                if is_index_request:
-                    return False
                 quote = websocket.get_quote(ws_exchange, br_symbol)
-                return bool(quote) and quote.get("ltp", 0) > 0
+                if not quote or quote.get("ltp", 0) <= 0:
+                    return False
+                # An index quote is complete once the index channel has added
+                # the previous close to the candle channel's open.
+                return not is_index_request or not index_also or quote.get("prev_close", 0) > 0
 
             _wait_for_feed(index_quote_arrived, _QUOTE_WAIT_SECONDS)
 
@@ -524,6 +551,8 @@ class BrokerData:
                     if subscribed_type == "ohlcv" and br_symbol and ws_exchange:
                         websocket.unsubscribe_ohlcv([br_symbol], "1m", ws_exchange)
                     elif subscribed_type == "index" and br_symbol and ws_exchange:
+                        websocket.unsubscribe_index([br_symbol], ws_exchange)
+                    if index_also:
                         websocket.unsubscribe_index([br_symbol], ws_exchange)
                     if orderbook_subscribed and token_int is not None:
                         websocket.unsubscribe_orderbook([token_int])
