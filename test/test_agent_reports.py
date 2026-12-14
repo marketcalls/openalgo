@@ -600,9 +600,10 @@ class TestEndToEnd:
 
         routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
 
-        assert wait_until(
-            lambda: (agent_db.routine_runs(routine_id, USER, 1) or [{}])[0].get("report") == "quiet"
-        )
+        def last_run() -> dict[str, Any]:
+            return (agent_db.routine_runs(routine_id, USER, 1) or [{}])[0]
+
+        assert wait_until(lambda: last_run().get("report") == "quiet"), last_run()
         assert written(main_chat()) == []
         assert sent == []
 
