@@ -278,12 +278,11 @@ def code_output_section(conversation_id: int | None) -> prompts.PromptSection | 
     if conversation_id is None:
         return None
     try:
-        messages = compaction.since_fresh_start(agent_db.list_messages(conversation_id))
+        opening = agent_db.code_run_opening(conversation_id)
+        if opening is None or int(opening["id"]) < compaction.fresh_start_id(conversation_id):
+            return None
     except Exception:
         logger.exception("Left the code output out of chat %s", conversation_id)
-        return None
-    opening = next((row for row in messages if row.get("origin") == agent_db.CODE_RUN_ORIGIN), None)
-    if opening is None:
         return None
     return prompts.PromptSection(
         key=CODE_OUTPUT_SECTION_KEY,

@@ -4063,6 +4063,28 @@ def list_messages(conversation_id: int, limit: int = 500, through: int | None = 
 _view_state_writers = KeyedLocks(name="agent view state")
 
 
+def code_run_opening(conversation_id: int) -> dict | None:
+    """The message a Code routine's run opened the chat with; None in any other chat.
+
+    Raises:
+        Exception: The read failed.
+    """
+    try:
+        row = (
+            db_session.query(AgMessage)
+            .filter(
+                AgMessage.conversation_id == conversation_id,
+                AgMessage.origin == CODE_RUN_ORIGIN,
+            )
+            .order_by(AgMessage.id)
+            .first()
+        )
+    except Exception:
+        db_session.rollback()
+        raise
+    return message_to_dict(row) if row is not None else None
+
+
 def save_view_state(conversation_id: int, view: str, state: dict[str, Any]) -> bool:
     """Keep a view's picked values on the message that drew it.
 
@@ -8548,8 +8570,9 @@ def _same_skill(made: LearnedSkill, deleted: LearnedSkill) -> bool:
 
 
 def _folded_name(name: str) -> str:
-    """``name`` without its hyphens or each part's trailing s: trade-plans and tradeplan read alike."""
-    return "".join(part.rstrip("s") for part in name.split("-"))
+    """``name`` without its hyphens or each part's one plural s: trade-plans and tradeplan read
+    alike."""
+    return "".join(part.removesuffix("s") for part in name.split("-"))
 
 
 def _folded_words(text: str) -> str:

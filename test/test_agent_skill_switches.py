@@ -460,6 +460,24 @@ class TestLearnedSkillSwitch:
         assert (stored.name, stored.enabled) == (name, False)
         assert f"Saved the skill {name}. It starts off" in reply
 
+    def test_a_name_that_differs_by_more_than_a_plural_s_starts_on(self) -> None:
+        from services.agent import memory
+
+        kit = self.kit()
+        kit.skill_manage(
+            "create", name="option-class", description="Use for option classes", body="- x"
+        )
+        agent_db.set_learned_skill_enabled(USER, memory.BUILTIN_BOT, "option-class", False)
+        kit.skill_manage("delete", name="option-class")
+
+        reply = kit.skill_manage(
+            "create", name="option-cla", description="Use for call ladders", body="- y"
+        )
+
+        (stored,) = learned()
+        assert (stored.name, stored.enabled) == ("option-cla", True)
+        assert "starts off" not in reply
+
     def test_another_skill_the_bot_makes_after_deleting_an_off_one_starts_on(self) -> None:
         kit = self.off_then_deleted()
 
