@@ -173,12 +173,18 @@ Agent settings shows these same commands for your container. The program and you
 - **OpenCode runs only OpenAlgo's tools**, in the container as on a computer: it runs no command and reads no file, even for a bot whose commands are on, and OpenCode settings in appuser's home do not load.
 - **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout`.
 - **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode`, so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
+
 ### Google Antigravity for the Agent (optional)
 
-Google ships the Antigravity CLI (`agy`, 1.5.30 or newer) for Linux on x64 and arm64, so it runs in the container on both. Install it with Google's installer, which puts `agy` in `/home/appuser/.local/bin` on the `openalgo_home` volume, then sign in once in a terminal:
+Google ships the Antigravity CLI (`agy`, 1.5.30 or newer) for Linux on x64 and arm64, so it runs in the container on both. Install it with Google's installer, which puts `agy` in `/home/appuser/.local/bin` on the `openalgo_home` volume:
 
 ```bash
 docker exec -it openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
+```
+
+Then open Agent settings, Engines, and choose Check again: OpenAlgo finds `agy` and makes its own home for Antigravity, a folder only appuser can open. Sign in once in that home after that: OpenAlgo refuses a home that other users can open, which one made first by `agy login` can be.
+
+```bash
 docker exec -it openalgo-web env HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home /home/appuser/.local/bin/agy login
 ```
 
