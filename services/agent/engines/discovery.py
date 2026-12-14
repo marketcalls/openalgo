@@ -821,15 +821,16 @@ def probe_engine(
     if not to_try:
         return EngineState(spec.kind, installed=False, candidates=found)
 
+    search = os.pathsep.join(dirs)
     try:
         cwd, tmp = probe_dirs()
+        version_env = child_env(spec, "version", search_path=search, tmp_dir=tmp, source=source)
+        status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     except ScratchRootError as exc:
         logger.exception(f"Could not prepare the engines folder to check {spec.title}")
         return EngineState(
             spec.kind, installed=None, candidates=found, cli_path=cli_path, reason=exc.sentence
         )
-    search = os.pathsep.join(dirs)
-    version_env = child_env(spec, "version", search_path=search, tmp_dir=tmp, source=source)
     chosen = _choose_copy(spec, to_try, dirs=dirs, source=source, env=version_env, cwd=cwd)
     if isinstance(chosen, EngineState):
         return replace(chosen, candidates=found, cli_path=cli_path)
@@ -838,7 +839,6 @@ def probe_engine(
     reason = None
     if chosen.outdated:
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
-    status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
     sandbox_blocked = own_sandbox_blocked(
         spec, chosen.argv, version=chosen.version, env=version_env, cwd=cwd
@@ -1288,6 +1288,15 @@ def sign_in_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> 
     return _program_command(ctx, path, spec.sign_in.terminal_args)
 
 
+def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
+    """The CLI's own command with ``args`` as the trader types it on the machine
+    that runs OpenAlgo: the program last found, else its name, with the server
+    or ``docker exec`` prefix."""
+    state = current_state(spec.kind)
+    path = state.path if state is not None and state.path else spec.cli_names[0]
+    return _program_command(command_context(remote_client=True), path, args)
+
+
 def sign_out_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
     if not path or not spec.sign_in.logout_args:
         return None
@@ -1480,11 +1489,11 @@ def _check_cli_path(spec: EngineSpec, raw: str) -> CliPathCheck:
     try:
         argv = resolve_command(candidate, dirs=dirs)
         cwd, tmp = probe_dirs()
+        env = child_env(spec, "version", search_path=os.pathsep.join(dirs), tmp_dir=tmp)
     except CommandRefused as exc:
         return CliPathCheck(False, exc.sentence)
     except ScratchRootError as exc:
         return CliPathCheck(False, exc.sentence)
-    env = child_env(spec, "version", search_path=os.pathsep.join(dirs), tmp_dir=tmp)
     check = probe_version(spec, argv, env=env, cwd=cwd, path=path)
     if check.outcome != "ok":
         return CliPathCheck(False, check.reason or f"{path} is not {spec.title}.")

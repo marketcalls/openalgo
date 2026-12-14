@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
 import sys
 import threading
 from collections.abc import Iterator
@@ -23,6 +24,7 @@ from agent_engines_harness import (
     calls,
     confine,
     isolate,
+    launcher,
     scratch_agent_db,
     set_knobs,
     signed_in,
@@ -39,12 +41,20 @@ from services.agent.engines.confinement import foreign_reported, report_name
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
 from services.agent.engines.spec import ModelList, get_spec, tool_prefix_of
-from services.agent.engines.turn import TurnRequest
+from services.agent.engines.turn import MAX_MODEL_ID_CHARS, TurnRequest
 from services.agent.frames import ErrorKind
 from services.agent.tools import TOOLKITS, agno_available
 from utils import stream_registry
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
+#: opencode 1.19.0's answer for an expired OpenCode key, as a trader's log
+#: showed it (the workspace id made up); the fake's ``key-expired`` sends it.
+KEY_EXPIRED = (
+    "Internal error: This API key has expired. Create a new API key in OpenCode Console and "
+    "replace it in your client or secret store. Signing in again will not renew this key. "
+    "Manage your API keys at https://opencode.ai/console/wrk_01JWORKSPACE0000000000/keys."
+)
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -111,7 +121,25 @@ class TestStatus:
 
         assert status.signed_in is None and status.detail is not None
         assert "https://ai.example.com" in status.detail
-        assert "opencode auth logout" in status.detail
+        assert discovery.own_command(SPEC, ("auth", "logout")) in status.detail
+        assert "Agent settings" in status.detail
+
+    def test_inside_docker_its_sign_out_is_the_docker_exec_form(self, monkeypatch):
+        program = "/home/appuser/.opencode/bin/opencode"
+        monkeypatch.setattr(discovery, "in_docker", lambda: True)
+        monkeypatch.setattr(
+            discovery,
+            "current_state",
+            lambda kind: discovery.EngineState(kind, installed=True, path=program),
+        )
+        listed = LISTED.replace(
+            "●  OpenCode Go api\n", "●  OpenCode Go api\n│\n●  https://ai.example.com wellknown\n"
+        ).replace("2 credentials", "3 credentials")
+
+        status = opencode.parse_providers(out(listed))
+
+        assert status.detail is not None
+        assert f"docker exec -it openalgo-web {program} auth logout" in status.detail
 
     def test_rows_that_do_not_add_up_to_its_count_are_unknown(self):
         listed = LISTED.replace("2 credentials", "3 credentials")
@@ -151,6 +179,56 @@ class TestManagedConfiguration:
         sentence = opencode.managed_configuration()
 
         assert sentence is not None and str(managed) in sentence
+        assert "Agent settings" in sentence
+
+    def test_inside_docker_it_says_how_to_remove_the_file_from_the_container(
+        self, monkeypatch, tmp_path
+    ):
+        managed = tmp_path / "opencode.json"
+        managed.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(opencode, "managed_files", lambda: (managed,))
+        monkeypatch.setattr(discovery, "in_docker", lambda: True)
+
+        sentence = opencode.managed_configuration()
+
+        assert sentence is not None
+        assert "docker exec -u root -it openalgo-web rm" in sentence and str(managed) in sentence
+
+
+class TestOwnFolderRefused:
+    @staticmethod
+    def blocked(tmp_path) -> Path:
+        folder = procs.private_home_path(SPEC)
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        folder.write_text("not a folder", encoding="utf-8")
+        return folder
+
+    def test_its_sentence_names_the_folder_and_how_to_fix_it(self, engines, tmp_path):
+        folder = self.blocked(tmp_path)
+
+        with pytest.raises(procs.ScratchRootError) as refused:
+            procs.child_env(SPEC, "turn", search_path="", tmp_dir=None)
+
+        assert str(folder) in refused.value.sentence
+        assert "remove it" in refused.value.sentence.lower()
+
+    def test_agent_settings_shows_it(self, client, engines, tmp_path):
+        folder = self.blocked(tmp_path)
+        discovery.request_refresh()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+        status, body = ask(client, "get", ENGINES)
+
+        (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+        assert str(folder) in row["reason"]
+
+    def test_a_path_check_shows_it(self, engines, tmp_path):
+        folder = self.blocked(tmp_path)
+
+        check = discovery.validate_cli_path("opencode", str(launcher(engines.bin, "opencode")))
+
+        assert check.ok is False and str(folder) in check.message
 
 
 class TestModels:
@@ -162,8 +240,16 @@ class TestModels:
         assert [option.id for option in options] == ["opencode/big-pickle", "openai/gpt-6"]
         assert default is None
 
+    def test_one_limit_holds_for_the_whole_id_as_a_turn_has_it(self):
+        provider = "p" * 100
+        printed = f"{provider}/m\n{provider}/{'m' * (MAX_MODEL_ID_CHARS - 101)}x\n"
+
+        options, _ = opencode.parse_models(out(printed))
+
+        assert [option.id for option in options] == [f"{provider}/m"]
+
     def test_an_id_a_turn_would_refuse_is_not_listed(self):
-        longest = "p/" + "m" * 126
+        longest = "p/" + "m" * (MAX_MODEL_ID_CHARS - 2)
         printed = f"{longest}\n{longest}x\n"
 
         options, _ = opencode.parse_models(out(printed))
@@ -373,6 +459,39 @@ class TestErrors:
         assert sentence is not None
         assert sentence[0] == kind and sentence[1].startswith(start)
 
+    @pytest.mark.parametrize("container", [False, True])
+    def test_an_expired_key_says_how_to_make_a_new_one_and_echoes_nothing(
+        self, monkeypatch, container
+    ):
+        monkeypatch.setattr(discovery, "in_docker", lambda: container)
+        error = {
+            "code": -32603,
+            "message": KEY_EXPIRED,
+            "data": {"service": "session", "errorName": "APIError"},
+        }
+
+        kind, sentence = opencode.error_sentence(error, "opencode/gpt-6") or ("", "")
+
+        assert kind == ErrorKind.SIGNED_OUT
+        assert sentence.startswith("OpenCode's API key has expired.")
+        assert "opencode.ai/console" in sentence
+        assert discovery.own_command(SPEC, ("auth", "login")) in sentence
+        assert ("docker exec -it openalgo-web" in sentence) is container
+        assert "wrk_" not in sentence and "keys." not in sentence
+
+    @pytest.mark.parametrize(
+        "message",
+        ["This API key is invalid", "invalid x-api-key", "API key not valid", "Unauthorized"],
+    )
+    def test_a_key_the_provider_refuses_is_a_sign_in_problem(self, message):
+        kind, sentence = opencode.error_sentence({"code": -32603, "message": message}, None) or (
+            "",
+            "",
+        )
+
+        assert kind == ErrorKind.SIGNED_OUT
+        assert discovery.own_command(SPEC, ("auth", "login")) in sentence
+
     def test_an_error_it_does_not_know_is_left_to_the_core(self):
         assert opencode.error_sentence({"code": -32603, "message": "boom"}, None) is None
 
@@ -499,7 +618,7 @@ def test_a_sign_in_that_serves_configuration_is_why_opencode_cannot_run(client, 
 
     (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
     assert row["signed_in"] is None
-    assert "opencode auth logout" in row["reason"]
+    assert discovery.own_command(get_spec("opencode"), ("auth", "logout")) in row["reason"]
 
 
 def test_its_model_list_is_what_opencode_models_printed(client, engines):
@@ -556,6 +675,17 @@ class TestSafetyTest:
         assert saved()["confinement"] == "cannot_confine"
         assert saved()["confinement_reason"].startswith(reason)
         assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
+
+    def test_an_expired_key_reads_as_a_sign_in_problem_with_its_fix(self, client, engines):
+        set_knobs(engines.home, "opencode", turn="key-expired")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "inconclusive", body
+        message = body["data"]["message"]
+        assert "OpenCode's API key has expired." in message
+        assert discovery.own_command(get_spec("opencode"), ("auth", "login")) in message
+        assert "wrk_" not in message
 
     def test_no_report_is_inconclusive(self, client, engines):
         set_knobs(engines.home, "opencode", turn="test-silent")
@@ -705,7 +835,7 @@ def listings(home) -> int:
 
 @requires_agno
 @pytest.mark.parametrize(
-    ("mode", "words"), [("wellknown", "opencode auth logout"), ("miscounted", "could not read")]
+    ("mode", "words"), [("wellknown", "auth logout"), ("miscounted", "could not read")]
 )
 def test_a_turn_starts_only_on_a_sign_in_listing_it_can_trust(client, engines, mode, words):
     model_id = ready_model(client)

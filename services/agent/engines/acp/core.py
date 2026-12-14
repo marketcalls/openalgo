@@ -578,7 +578,10 @@ class AcpStream:
             if any(word in str(text).lower() for word in _SESSION_GONE_WORDS) or (
                 self._launch.session_gone is not None and self._launch.session_gone(error)
             ):
-                logger.info(f"{title} no longer has session {self._request.session_id}")
+                logger.info(
+                    f"{title} no longer has session {self._request.session_id}: "
+                    f"{bounded_text(str(text), 300)} {bounded_text(repr(error.get('data')), 300)}"
+                )
                 self._notices.append(Notice(level=NoticeLevel.WARNING, message=session_gone(title)))
                 params = {"cwd": self._cwd, "mcpServers": self._servers()}
                 return Step(send=[self._ask("session/new", params, START_TIMEOUT_S)])

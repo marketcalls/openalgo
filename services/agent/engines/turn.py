@@ -19,12 +19,16 @@ from services.agent.frames import Frame
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from services.agent.commands.engine import EngineCommands
 
-_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{0,127}")
+#: The longest model id a turn takes, whole: an engine's listing offers no
+#: longer one (``model_id_ok``).
+MAX_MODEL_ID_CHARS = 128
+_MODEL_ID = re.compile(rf"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{{0,{MAX_MODEL_ID_CHARS - 1}}}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 
 def model_id_ok(model: str) -> bool:
-    """Whether a turn takes ``model``: no flag lookalike, at most 128 characters."""
+    """Whether a turn takes ``model``: no flag lookalike, at most
+    :data:`MAX_MODEL_ID_CHARS` characters."""
     return _MODEL_ID.fullmatch(model) is not None
 
 

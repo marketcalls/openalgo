@@ -35,7 +35,8 @@ Knobs (``_fake_common``):
   ``fs-request`` and ``terminal-request`` (ask the client for a file read or
   a terminal), ``hang`` (one chunk, then waits for ``session/cancel``),
   ``hang-deaf`` (ignores it), ``own-open`` and ``own-open-deaf`` (its shell
-  announced as running, then as ``hang`` and ``hang-deaf``), ``error-auth``, ``usage-limit``,
+  announced as running, then as ``hang`` and ``hang-deaf``), ``error-auth``,
+  ``key-expired`` (opencode 1.19.0's words for an expired OpenCode key), ``usage-limit``,
   ``error-other``, ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
@@ -574,6 +575,12 @@ _STEPS: dict[str, Callable[[Agent], None]] = {
     "terminal-request": Agent.terminal_request,
 }
 
+KEY_EXPIRED = (
+    "Internal error: This API key has expired. Create a new API key in OpenCode Console and "
+    "replace it in your client or secret store. Signing in again will not renew this key. "
+    "Manage your API keys at https://opencode.ai/console/wrk_01JWORKSPACE0000000000/keys."
+)
+
 _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "bridge-script": Agent.bridge_script,
     "hang": Agent.hang,
@@ -582,6 +589,7 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "own-open": Agent.own_open,
     "own-open-deaf": lambda agent: agent.own_open(deaf=True),
     "error-auth": lambda agent: agent.prompt_error(-32000, "Authentication required"),
+    "key-expired": lambda agent: agent.prompt_error(-32603, KEY_EXPIRED),
     "usage-limit": lambda agent: agent.prompt_error(
         -32603, "Internal error: Free usage limit reached. Subscribe to keep going."
     ),
