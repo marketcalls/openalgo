@@ -79,6 +79,27 @@ _broker_keys.env_file_path = lambda: Path(__file__).resolve().parent / "__no_env
 _broker_keys._STARTUP_VALUES = dict.fromkeys(_broker_keys.ENV_VARS.values())
 
 
+def _line_feed_tokenizers() -> None:
+    """Point every test's LiteLLM at the LF copies of its tiktoken encodings the app uses.
+
+    LiteLLM's Windows wheel ships them with CRLF line endings; tiktoken 0.14
+    deletes each on its hash check and downloads it again, which CI's runners
+    reach unreliably. Found without importing LiteLLM, which would read them.
+    """
+    import importlib.util
+
+    from services.agent import litellm_tokenizers
+
+    spec = importlib.util.find_spec("litellm")
+    if spec is None or not spec.submodule_search_locations:
+        return
+    bundled = Path(spec.submodule_search_locations[0]) / "litellm_core_utils" / "tokenizers"
+    litellm_tokenizers.use_line_feed_copies(bundled, litellm_tokenizers.CACHE_DIR)
+
+
+_line_feed_tokenizers()
+
+
 @pytest.fixture(autouse=True)
 def _device_settings_read_afresh():
     """No test reads the device sign-in settings another test stored or cached.
