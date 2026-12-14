@@ -296,6 +296,12 @@ class TelegramBotService:
         self._gen_resumed = False
         self._retry_wait: RetryWait | None = None
         self._token_rejected = False
+        # Held from a generation check through the is_active write that
+        # follows it, so a late write for an older generation cannot land
+        # after a newer one's. Only the bot thread and the stopped-state retry
+        # take it, never request code: it is held across a database write,
+        # and under eventlet a greenlet waiting on a real lock stops the hub.
+        self._active_flag_lock = real_threading.Lock()
 
     @property
     def _stop_event(self):
@@ -944,23 +950,27 @@ class TelegramBotService:
         a restart. A failed save is logged, and checked again later by
         :meth:`_confirm_running_flag`.
         """
-        with self._lifecycle_lock:
-            if not self._is_current(gen) or stop.is_set():
-                return False
-            self.is_running = True
-            self._retry_wait = None
-        if not update_bot_config({"is_active": True}):
+        with self._active_flag_lock:
+            with self._lifecycle_lock:
+                if not self._is_current(gen) or stop.is_set():
+                    return False
+                self.is_running = True
+                self._retry_wait = None
+            saved = update_bot_config({"is_active": True})
+        if not saved:
             logger.warning(ACTIVE_FLAG_UNSAVED_WARNING)
         return True
 
     def _confirm_running_flag(self, gen: int | None, stop: Event) -> None:
         """Save the running state once more if the first save did not land."""
-        with self._lifecycle_lock:
-            if not self._is_current(gen) or stop.is_set():
+        with self._active_flag_lock:
+            with self._lifecycle_lock:
+                if not self._is_current(gen) or stop.is_set():
+                    return
+            if get_bot_config().get("is_active"):
                 return
-        if get_bot_config().get("is_active"):
-            return
-        if update_bot_config({"is_active": True}):
+            saved = update_bot_config({"is_active": True})
+        if saved:
             logger.info(
                 "The Telegram bot's running state is saved now, so it resumes after a restart."
             )
@@ -1457,12 +1467,14 @@ class TelegramBotService:
     def _confirm_stopped_flag(self, gen: int) -> None:
         """Save the stopped state once more, unless the bot was started since."""
         real_threading.sleep(ACTIVE_FLAG_RECHECK_SECONDS)
-        with self._lifecycle_lock:
-            started_again = self._gen != gen
+        with self._active_flag_lock:
+            with self._lifecycle_lock:
+                started_again = self._gen != gen
+            saved = not started_again and update_bot_config({"is_active": False})
         if started_again:
             logger.debug("The Telegram bot was started again, so its stopped state is not saved.")
             return
-        if update_bot_config({"is_active": False}):
+        if saved:
             logger.info(
                 "The Telegram bot's stopped state is saved now, so it stays stopped after a "
                 "restart."

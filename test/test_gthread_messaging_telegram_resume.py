@@ -787,6 +787,76 @@ def test_a_retried_stopped_state_leaves_a_newer_start_alone(
     assert store.saved["is_active"] is True
 
 
+class _WatchedLock:
+    """A lock that counts the callers that had to wait for it."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.waited = 0
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.waited += 1
+            self._lock.acquire()
+        return self
+
+    def __exit__(self, *_exc):
+        self._lock.release()
+
+
+def test_a_slow_stopped_state_retry_cannot_undo_a_start_saved_meanwhile(
+    store, fake, started, monkeypatch
+):
+    """THE DEFECT: the retry checked for a newer start, one saved its running state
+    while the retry's write was slow, and the late write left a polling bot that would
+    not resume after a restart."""
+    monkeypatch.setattr(tg, "ACTIVE_FLAG_RECHECK_SECONDS", 0.05)
+    svc = _service(started)
+    flag_lock = _WatchedLock()
+    monkeypatch.setattr(svc, "_active_flag_lock", flag_lock, raising=False)
+    retry_writing = threading.Event()
+    release = threading.Event()
+    asked = []
+    saved = []
+
+    def update(values):
+        asked.append(values)
+        if asked.count({"is_active": False}) == 2 and values == {"is_active": False}:
+            retry_writing.set()
+            release.wait(WAIT_LIMIT_S)
+        result = store.update(values)
+        saved.append(values)
+        return result
+
+    monkeypatch.setattr(tg, "update_bot_config", update)
+    assert svc.start_bot() == (True, "Bot started successfully")
+    store.refusals.append({"is_active": False})
+    svc.stop_bot()
+    assert retry_writing.wait(WAIT_LIMIT_S), "the stopped state was not tried again"
+
+    answers = []
+    starter = threading.Thread(target=lambda: answers.append(svc.start_bot()))
+    starter.start()
+    try:
+        wait_until(
+            lambda: saved.count({"is_active": True}) == 2 or flag_lock.waited > 0,
+            "the new start to save its running state",
+        )
+    finally:
+        release.set()
+    starter.join(WAIT_LIMIT_S)
+    wait_until(
+        lambda: saved.count({"is_active": False}) == 2 and saved.count({"is_active": True}) >= 2,
+        "both saves to land",
+    )
+
+    assert answers == [(True, "Bot started successfully")]
+    new_start_saved = [i for i, values in enumerate(saved) if values == {"is_active": True}][1]
+    assert {"is_active": False} not in saved[new_start_saved:], (
+        f"the retry's late write undid the new start's save: {saved}"
+    )
+
+
 # --- what the Telegram page reads ------------------------------------------------------
 
 
