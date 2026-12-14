@@ -797,31 +797,34 @@ class AcpStream:
         if self._loading:
             return Step()
         if kind in ("tool_call", "tool_call_update"):
-            if not self._agent_named():
-                logger.warning(
-                    f"{self._spec.title} reported a tool call before it said which commands "
-                    "it offers; reply stopped"
-                )
-                return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
-            return self._tool(update)
+            return self._tool(update) if self._agent_named() else self._call_before_commands()
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
-            content = update.get("content")
-            text = content.get("text") if isinstance(content, dict) else None
-            if not isinstance(text, str) or not text:
-                return Step()
-            if kind == "agent_thought_chunk":
-                return Step([Reasoning(delta=text)])
-            if self._first_token_at is None:
-                self._first_token_at = time.monotonic()
-            return Step([Token(delta=text)])
+            return self._chunk(kind, update.get("content"))
         if kind == "usage_update":
             used, size = _count(update.get("used")), _count(update.get("size"))
             if used or size:
                 self._context = (used, size)
         return Step()
 
+    def _chunk(self, kind: str, content: object) -> Step:
+        text = content.get("text") if isinstance(content, dict) else None
+        if not isinstance(text, str) or not text:
+            return Step()
+        if kind == "agent_thought_chunk":
+            return Step([Reasoning(delta=text)])
+        if self._first_token_at is None:
+            self._first_token_at = time.monotonic()
+        return Step([Token(delta=text)])
+
     def _agent_named(self) -> bool:
         return self._launch.agent_commands is None or self._commands is not None
+
+    def _call_before_commands(self) -> Step:
+        logger.warning(
+            f"{self._spec.title} reported a tool call before it said which commands it offers; "
+            "reply stopped"
+        )
+        return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
 
     def _offered_commands(self, offered: object) -> Step:
         wanted = self._launch.agent_commands
