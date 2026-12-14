@@ -12,6 +12,7 @@ import logging
 import os
 import queue
 import shlex
+import stat
 import sys
 import threading
 import time
@@ -72,6 +73,7 @@ SPEC = get_spec(KIND)
 assert isinstance(SPEC.launch, AcpLaunch)
 LAUNCH = SPEC.launch
 BREACH = breach_sentence(TITLE)
+SWITCHES = ("AGY_CLI_DISABLE_AUTO_UPDATE=true", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1")
 
 
 class TestStatus:
@@ -310,7 +312,7 @@ class TestSessionSetup:
 
 
 class TestSpec:
-    def test_it_runs_with_its_own_home_and_its_own_sign_in_store(self, monkeypatch, tmp_path):
+    def test_it_runs_with_its_own_home_and_its_sign_in_in_a_file_there(self, monkeypatch, tmp_path):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
         home = tmp_path / "home"
         source = {
@@ -318,17 +320,29 @@ class TestSpec:
             "USERPROFILE": str(home),
             "GEMINI_API_KEY": "k",
             "GOOGLE_API_KEY": "k",
-            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "0",
         }
         own = procs.private_home_path(SPEC, source)
 
-        for purpose in ("version", "status", "login", "logout", "turn"):
+        for purpose in ("version", "status", "acp_probe", "models", "login", "logout", "turn"):
             env = procs.child_env(SPEC, purpose, search_path="", tmp_dir=None, source=source)
 
             assert env["HOME"] == env["USERPROFILE"] == str(own / "home")
-            assert "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" not in env
+            assert env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
             assert env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "true"
             assert "GEMINI_API_KEY" not in env and "GOOGLE_API_KEY" not in env
+
+    def test_on_windows_its_home_is_under_local_app_data(self, monkeypatch):
+        monkeypatch.setattr(procs, "IS_WINDOWS", True)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", None)
+        local = "C:/Users/trader/AppData/Local"
+
+        found = procs.private_home_path(SPEC, {"LOCALAPPDATA": local})
+
+        assert found == Path(local) / "OpenAlgo" / "engines" / "home-antigravity"
+
+    def test_its_sign_in_file_is_agys_own_name_for_it(self):
+        assert antigravity.TOKEN_FILE == "antigravity-oauth-token"
 
     def test_its_home_is_kept_so_a_file_held_sign_in_outlives_tmp(self):
         assert SPEC.private_home and SPEC.private_home_kept
@@ -355,20 +369,29 @@ class TestSpec:
             "'curl -fsSL https://antigravity.google/cli/install.sh | bash'"
         )
         assert sign_in == shlex.join(
-            ["docker", "exec", "-it", "openalgo-web", "env", own, agy, "login"]
+            ["docker", "exec", "-it", "openalgo-web", "env", own, *SWITCHES, agy, "login"]
+        )
+        assert discovery.sign_out_command(SPEC, agy, docker) == shlex.join(
+            ["docker", "exec", "-it", "openalgo-web", "env", own, *SWITCHES, agy, "logout"]
         )
 
-    def test_on_windows_the_sign_in_command_sets_its_home_for_that_command_alone(self):
+    @pytest.mark.parametrize("args", [("login",), ("logout",)])
+    def test_on_windows_its_commands_set_its_home_and_switches_for_that_command_alone(self, args):
         own = procs.private_home_path(SPEC) / "home"
+        agy = r"C:\Users\trader\AppData\Local\agy\bin\agy.exe"
+        windows = discovery.CommandContext("win32")
+        shown = discovery.sign_in_command if args == ("login",) else discovery.sign_out_command
 
-        command = discovery.sign_in_command(
-            SPEC, r"C:\Users\t\AppData\Local\agy\bin\agy.exe", discovery.CommandContext("win32")
-        )
+        command = shown(SPEC, agy, windows)
 
         assert command == (
-            f"& {{ $before = $env:USERPROFILE; try {{ $env:USERPROFILE = '{own}'; "
-            "& 'C:\\Users\\t\\AppData\\Local\\agy\\bin\\agy.exe' login } "
-            "finally { $env:USERPROFILE = $before } }"
+            "& { $before0 = $env:USERPROFILE; $before1 = $env:AGY_CLI_DISABLE_AUTO_UPDATE; "
+            "$before2 = $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE; "
+            f"try {{ $env:USERPROFILE = '{own}'; $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'; "
+            "$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; "
+            f"& '{agy}' {args[0]} }} "
+            "finally { $env:USERPROFILE = $before0; $env:AGY_CLI_DISABLE_AUTO_UPDATE = $before1; "
+            "$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = $before2 } }"
         )
 
     def test_on_a_server_the_sign_in_command_runs_as_its_user_in_its_home(self):
@@ -377,7 +400,9 @@ class TestSpec:
 
         command = discovery.sign_in_command(SPEC, "/opt/agy", server)
 
-        assert command == shlex.join(["sudo", "-u", "openalgo", "env", own, "/opt/agy", "login"])
+        assert command == shlex.join(
+            ["sudo", "-u", "openalgo", "env", own, *SWITCHES, "/opt/agy", "login"]
+        )
 
     def test_only_the_three_tools_agy_keeps_for_its_agent_are_accepted_in_a_report(self):
         assert SPEC.confinement.vendor_internal_tools == (
@@ -522,9 +547,13 @@ def own_home() -> Path:
     return procs.private_home_path(SPEC) / "home"
 
 
+def own_token() -> Path:
+    return own_home() / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
+
+
 def sign_in_offline() -> None:
     """The sign-in agy keeps in OpenAlgo's home for it, as its own sign-in leaves it."""
-    token = own_home() / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    token = own_token()
     token.parent.mkdir(parents=True, exist_ok=True)
     token.write_text(json.dumps({"token": {"access_token": "fake"}}), encoding="utf-8")
     refreshed()
@@ -731,6 +760,89 @@ class TestSignIn:
         assert status == 200, body
         refreshed()
         assert row(client)["signed_in"] is False
+
+    def test_its_sign_in_is_its_own_and_never_touches_the_traders_agy(self, client, engines):
+        keyring = engines.home / ".oa-fake" / "agy-keyring"
+        keyring.parent.mkdir(parents=True, exist_ok=True)
+        keyring.write_text("the trader's own sign-in", encoding="utf-8")
+        refreshed()
+        before = row(client)["signed_in"]
+
+        ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        ended = flow_in(client, "signed_in", "failed", "expired")
+        signed_in = own_token().exists()
+        ask(client, "post", f"{ENGINES}/{KIND}/sign-out")
+        refreshed()
+
+        assert before is False
+        assert ended["state"] == "signed_in" and signed_in, ended
+        assert row(client)["signed_in"] is False and not own_token().exists()
+        assert keyring.read_text(encoding="utf-8") == "the trader's own sign-in"
+
+
+posix_only = pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+
+
+@posix_only
+class TestItsSignInFile:
+    """agy writes its sign-in in a folder of OpenAlgo's home for it; OpenAlgo makes
+    the file this account's alone without opening it."""
+
+    def written(self, home: Path, folder: str = "antigravity-cli", mode: int = 0o644) -> Path:
+        token = home / ".gemini" / folder / antigravity.TOKEN_FILE
+        token.parent.mkdir(parents=True, exist_ok=True)
+        token.write_text("{}", encoding="utf-8")
+        token.chmod(mode)
+        return token
+
+    @pytest.mark.parametrize("folder", ["antigravity-cli", "antigravity-acp"])
+    def test_one_others_could_open_is_made_this_accounts_alone(self, tmp_path, folder):
+        token = self.written(tmp_path, folder)
+
+        assert antigravity.private_sign_in(tmp_path) is None
+        assert stat.S_IMODE(token.stat().st_mode) == 0o600
+
+    def test_one_already_private_is_left_as_it_is(self, tmp_path):
+        token = self.written(tmp_path, mode=0o400)
+
+        assert antigravity.private_sign_in(tmp_path) is None
+        assert stat.S_IMODE(token.stat().st_mode) == 0o400
+
+    def test_no_sign_in_yet_is_nothing_to_do(self, tmp_path):
+        assert antigravity.private_sign_in(tmp_path) is None
+        (tmp_path / ".gemini").mkdir()
+        assert antigravity.private_sign_in(tmp_path) is None
+
+    def test_a_link_in_its_place_keeps_antigravity_off_and_its_target_is_left(self, tmp_path):
+        target = tmp_path / "elsewhere"
+        target.write_text("{}", encoding="utf-8")
+        target.chmod(0o644)
+        token = tmp_path / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
+        token.parent.mkdir(parents=True)
+        token.symlink_to(target)
+
+        refused = antigravity.private_sign_in(tmp_path)
+
+        assert refused is not None and str(token) in refused
+        assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+    def test_a_folder_linked_in_is_not_followed(self, tmp_path):
+        outside = tmp_path / "outside"
+        token = self.written(outside)
+        (tmp_path / "home" / ".gemini").mkdir(parents=True)
+        (tmp_path / "home" / ".gemini" / "linked").symlink_to(token.parent)
+
+        assert antigravity.private_sign_in(tmp_path / "home") is None
+        assert stat.S_IMODE(token.stat().st_mode) == 0o644
+
+    def test_it_is_made_private_at_each_status_check(self, client, engines):
+        sign_in_offline()
+        own_token().chmod(0o644)
+
+        refreshed()
+
+        assert row(client)["signed_in"] is True
+        assert stat.S_IMODE(own_token().stat().st_mode) == 0o600
 
 
 CANARY = r"C:\Users\trader\AppData\Local\OpenAlgo\engines\canary-caff82c907535dce\note.txt"

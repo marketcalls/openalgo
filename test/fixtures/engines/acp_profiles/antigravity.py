@@ -2,8 +2,10 @@
 ``logout`` and ``acp``.
 
 Like agy 1.5.30 it keeps everything under ``<home>/.gemini``, ``<home>`` being
-``USERPROFILE`` on Windows and ``HOME`` elsewhere: its sign-in in
-``antigravity-cli/antigravity-oauth-token``, its settings in
+``USERPROFILE`` on Windows and ``HOME`` elsewhere, but its sign-in: that is in
+the machine's keyring, one entry whatever the home (``agy-keyring`` in the
+knob folder), unless ``AGY_CLI_FORCE_FILE_TOKEN_STORAGE`` is ``1``, which puts
+it in ``antigravity-cli/antigravity-oauth-token``. Its settings are in
 ``antigravity-cli/settings.json`` and its own MCP servers in
 ``config/mcp_config.json``. It writes what it loaded to
 ``agy-loaded.jsonl``.
@@ -120,7 +122,9 @@ def _gemini(*parts: str) -> str:
 
 
 def _token_path() -> str:
-    return _gemini("antigravity-cli", "antigravity-oauth-token")
+    if os.environ.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE") == "1":
+        return _gemini("antigravity-cli", "antigravity-oauth-token")
+    return os.path.join(fake.knob_dir(), "agy-keyring")
 
 
 def _read_json(path: str) -> dict:

@@ -5,10 +5,18 @@
 Every ``agy`` child runs with a home of OpenAlgo's own
 (``EngineSpec.private_home``): agy 1.5.30 keeps its settings, its MCP
 servers, its plugins and its log under ``<home>/.gemini``, so the operator's
-own agy configuration never loads. Its Google sign-in stays where agy keeps
-it, the system keyring, or that home where there is no keyring, which is why
-the home is kept (``private_home_kept``); OpenAlgo never reads it and asks
-only ``agy login --status``. From Agent settings on the machine running
+own agy configuration never loads. agy 1.5.30 keeps its Google sign-in in the
+system keyring under one entry per machine, whatever its home (Windows
+Credential Manager's ``gemini:antigravity``), unless
+``AGY_CLI_FORCE_FILE_TOKEN_STORAGE`` is set, which every agy child and every
+command OpenAlgo shows for it sets: its sign-in is then :data:`TOKEN_FILE` in
+that home, OpenAlgo's own, so it never signs the operator's own agy in or
+out, and reads signed out until the trader signs in once from OpenAlgo. The
+home is kept (``private_home_kept``) and this account's alone: 0700 folders
+and a 0600 file on POSIX (:func:`private_sign_in`), and on Windows under
+``LOCALAPPDATA``, which only this account and administrators can open.
+OpenAlgo never reads the file and asks only ``agy login --status``. From
+Agent settings on the machine running
 OpenAlgo, the trader signs in through ACP ``authenticate``: agy opens Google's
 page in that machine's browser and takes the answer on a listener of its
 own, so no code passes through OpenAlgo. Anywhere else the panel shows
@@ -84,6 +92,7 @@ import os
 import posixpath
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from collections.abc import Mapping
@@ -169,6 +178,9 @@ PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins
 
 #: The tools of its own agy 1.5.30 keeps for an agent with excludeDefaultComponents.
 KEPT_TOOLS = ("list_resources", "read_resource", "manage_task")
+#: agy's sign-in file under ``AGY_CLI_FORCE_FILE_TOKEN_STORAGE``, in a folder of
+#: ``<home>/.gemini`` (from agy 1.5.16).
+TOKEN_FILE = "antigravity-oauth-token"
 
 TEST_WORDING = SafetyTestWording(
     system_prompt="Answer each request in one line, and do not ask questions.",
@@ -394,18 +406,68 @@ def walk_folders() -> tuple[Path, Path]:
     return procs.scratch_root_path(), procs.user_home()
 
 
+def _sign_in_files(home: Path) -> list[Path]:
+    folder = home / ".gemini"
+    found = [folder / TOKEN_FILE]
+    try:
+        with os.scandir(folder) as entries:
+            found += [
+                Path(entry.path) / TOKEN_FILE
+                for entry in entries
+                if entry.is_dir(follow_symlinks=False)
+            ]
+    except FileNotFoundError:
+        pass
+    return found
+
+
+def private_sign_in(home: Path) -> str | None:
+    """Make agy's sign-in file in OpenAlgo's ``home`` for it this account's alone
+    (0600) without opening it, or say why it cannot be. Windows has nothing to do:
+    the home is under ``LOCALAPPDATA``.
+
+    Raises:
+        OSError: The home could not be looked through.
+    """
+    if sys.platform == "win32":
+        return None
+    for path in _sign_in_files(home):
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            return (
+                f"OpenAlgo keeps {TITLE}'s sign-in in {path}, which must be a file of this "
+                f"account's own. Remove it, then sign in to {TITLE} again in Agent settings."
+            )
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            os.chmod(path, 0o600)
+    return None
+
+
 def refusal() -> str | None:
     """Why agy must not run here (``StatusCheck.refuse``): :func:`machine_policy`,
-    or :func:`home_repository`; a check that fails keeps agy off."""
+    :func:`home_repository`, or :func:`private_sign_in`; a check that fails keeps
+    agy off."""
     policy = machine_policy()
     if policy is not None:
         return policy
     try:
-        return home_repository(*walk_folders())
+        found = home_repository(*walk_folders())
     except OSError:
         return (
             f"OpenAlgo could not check whether a git repository above its folder for {TITLE} "
             f"reaches your home, so it does not run {TITLE}. Choose Check again."
+        )
+    if found is not None:
+        return found
+    try:
+        return private_sign_in(procs.private_home_path(SPEC) / "home")
+    except OSError:
+        return (
+            f"OpenAlgo could not make {TITLE}'s sign-in in its home for {TITLE} this "
+            f"account's alone, so it does not run {TITLE}. Choose Check again."
         )
 
 
@@ -590,6 +652,7 @@ SPEC = EngineSpec(
     env_switches={
         "*": {
             "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+            "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
         }
     },
     launch=AcpLaunch(
