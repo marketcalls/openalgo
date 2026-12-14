@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 #: The names a web call is shown under, whatever the engine calls its tool.
 WEB_SEARCH = "web_search"
 WEB_FETCH = "web_fetch"
+#: The name every command is shown under, whichever model kind runs it.
+RUN_COMMAND = "run_command"
 #: ACP tool kinds that are never a bridge call, whatever the tool's name.
 NOT_BRIDGE_KINDS = frozenset({"read", "edit", "delete", "move", "search", "execute", "fetch"})
 #: A tool name an MCP server may list.
@@ -40,6 +42,9 @@ class CallClass(StrEnum):
     #: The engine's own tool lookup its spec declares, on a turn with the
     #: bridge: it loads a deferred bridge tool's schema and runs nothing.
     LOOKUP = "lookup"
+    #: The engine's own shell tool, on a turn whose bot runs commands: the
+    #: bot's command level governs it.
+    COMMAND = "command"
     #: A name the engine's own tool list for this turn does not hold, of the
     #: form its spec's ``Confinement.missing_tools`` allows, such as a bridge
     #: tool called without its ``mcp__<bridge>__`` prefix. The engine has no
@@ -56,6 +61,7 @@ def classify_call(
     kind: object = None,
     web: Collection[str] = (),
     lookup: Collection[str] = (),
+    commands: Collection[str] = (),
     listed: Collection[str] | None = None,
     missing: MissingTools | None = None,
 ) -> CallClass:
@@ -81,6 +87,8 @@ def classify_call(
         kind: The ACP tool kind, or None where the protocol has none.
         web: The engine's own web tools on this turn, empty when they are off.
         lookup: The engine's own tool lookup (``Confinement.lookup_tools``).
+        commands: The engine's own shell tools, on a turn with commands on;
+            empty on every other turn.
         listed: Every tool the engine reported it has this turn, from the
             report the launch check read; None before that report.
         missing: How the engine refuses a name it has no tool for
@@ -90,6 +98,8 @@ def classify_call(
         return CallClass.OWN
     if name in web:
         return CallClass.WEB
+    if name in commands:
+        return CallClass.COMMAND
     if bridge is None:
         return CallClass.OWN
     if name in lookup:

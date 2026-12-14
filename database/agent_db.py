@@ -149,6 +149,16 @@ REASONING_EFFORTS = ("off", "low", "medium", "high")
 
 SURFACES = ("chat", "chart", "voice")
 
+#: How a bot's commands are approved: ask the trader, let the engine's own reviewer
+#: decide (an API model asks), or run without asking.
+COMMAND_LEVELS = ("ask", "auto", "full")
+#: A bot's command settings: on its row, changed only on its Commands page, never
+#: through the bot fields.
+COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder")
+#: Who let a command run: the trader on its card, an exact saved command, or the level.
+COMMAND_APPROVERS = ("trader", "saved", "level", "denied")
+COMMAND_OUTCOMES = ("ran", "failed", "denied", "stopped", "timed_out", "refused")
+
 #: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /trading.
 #: Such a chat is stored as the built-in bot's ``chat``: the panel is that bot.
 OPENED_ON_TRADING = "trading"
@@ -367,6 +377,14 @@ class _BotProfile:
     paper = Column(Boolean, nullable=False, default=False)
     #: Its routines start runs; off holds every one, each keeping its own switch.
     automations_on = Column(Boolean, nullable=False, default=True, server_default=true())
+    #: Whether its runs may run commands on this computer; off for every bot until the
+    #: trader turns it on (``services.agent.commands.settings``).
+    commands_on = Column(Boolean, nullable=False, default=False, server_default=false())
+    #: One of COMMAND_LEVELS; turning commands on sets ``ask``, and any other stored
+    #: value is read as ``ask``.
+    command_level = Column(String(8), nullable=False, default="ask", server_default="ask")
+    #: The folder its commands run in; None is its own folder in this user's data folder.
+    command_folder = Column(Text, nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -458,6 +476,56 @@ class AgBotChange(Base):
     before = Column(Text, nullable=False)
     after = Column(Text, nullable=False)
     restorable = Column(Boolean, nullable=False, default=False)
+
+
+class AgCommandRule(Base):
+    """One command the trader saved with "Always allow this command".
+
+    A rule allows exactly ``command`` in exactly ``folder`` for one bot on one
+    engine kind (``api`` or an engine spec kind), compared as whole strings.
+    ``bot_id`` None is the built-in bot.
+    """
+
+    __tablename__ = "ag_command_rule"
+    __table_args__ = (Index("ix_ag_command_rule_owner", "user_id", "bot_id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=True)
+    engine = Column(String(20), nullable=False)
+    folder = Column(Text, nullable=False)
+    command = Column(Text, nullable=False)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+
+class AgCommandRun(Base):
+    """One command a bot ran, or asked to run and was refused.
+
+    ``approved_by`` is one of COMMAND_APPROVERS and ``outcome`` one of
+    COMMAND_OUTCOMES. ``bot_id`` None is the built-in bot.
+    """
+
+    __tablename__ = "ag_command_run"
+    __table_args__ = (Index("ix_ag_command_run_owner", "user_id", "bot_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=True)
+    conversation_id = Column(Integer, nullable=True)
+    run_id = Column(String(120), nullable=True)
+    engine = Column(String(20), nullable=False)
+    command = Column(Text, nullable=False)
+    folder = Column(Text, nullable=False)
+    level = Column(String(8), nullable=False)
+    approved_by = Column(String(10), nullable=False)
+    outcome = Column(String(12), nullable=False)
+    exit_code = Column(Integer, nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    started_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
 
 
 class AgSkill(Base):
@@ -594,6 +662,8 @@ class AgConversation(Base):
     bot_id = Column(Integer, nullable=True, index=True)
     #: The model this conversation was moved to; None follows its bot's.
     model_id = Column(Integer, nullable=True)
+    #: The level this chat runs commands at, one of COMMAND_LEVELS; None follows its bot's.
+    command_level = Column(String(8), nullable=True)
     #: The last message a noticing pass read; None before the first.
     noticed_through = Column(Integer, nullable=True)
     #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
@@ -1579,6 +1649,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "engine_kind": engine_kind,
         "bot_id": row.bot_id,
         "model_id": row.model_id,
+        "command_level": row.command_level,
         "setting_up": bool(row.setting_up),
         "opened_on": row.opened_on,
         "kind": row.kind,
@@ -3620,6 +3691,8 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         )
         for owned in (
             AgBotChange,
+            AgCommandRule,
+            AgCommandRun,
             AgSkill,
             AgSkillChange,
             AgCheckBack,

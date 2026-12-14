@@ -132,6 +132,13 @@ export interface ToolEndFrame {
   reason?: string | null
 }
 
+/** Output a running call wrote so far: a command's next piece, appended in order. */
+export interface ToolOutputFrame {
+  type: 'tool_output'
+  id: string
+  text: string
+}
+
 /** One chunk of the model's reasoning trace, appended like a token. */
 export interface ReasoningFrame {
   type: 'reasoning'
@@ -354,6 +361,7 @@ export type AgentFrame =
   | TokenFrame
   | ToolStartFrame
   | ToolEndFrame
+  | ToolOutputFrame
   | ReasoningFrame
   | UiFrame
   | VizFrame
