@@ -27,15 +27,19 @@ fix, live in [docs/releases](releases/).
   update; `docker compose down -v` deletes it.
 - **Tested in the image.** CI runs the engines' safety Test inside the built
   image on amd64 and arm64, on pull requests and on the images it publishes,
-  and tries Codex's own sandbox there with the real program, signed out.
+  and checks there, with the real Codex signed out, that its own sandbox does
+  not start and that Agent settings says so.
 - **Codex's own sandbox in Docker.** Docker's default settings stop Codex's
-  own sandbox from starting. OpenAlgo never lets Codex run commands or change
-  files in the first place, so chats keep the same limits, and Agent settings
-  now says so on Codex's row wherever that sandbox cannot start.
+  own sandbox from starting, as do Linux systems that restrict user
+  namespaces, such as Ubuntu 23.10 and later. OpenAlgo never lets Codex run
+  commands or change files in the first place, so chats keep the same limits,
+  and Agent settings now says so on Codex's row wherever that sandbox cannot
+  start (Codex 0.174.0 and later).
 - **A replaced engine is noticed by its content.** The safety Test's record of
-  the program now holds what the file contains, not only its size and time, so
-  a program swapped for another of the same size and date still has to pass
-  the Test again. After this update each engine runs its Test once more, by
+  the program now holds what its files contain, not only their size and time:
+  the program, the script its command runs and, for Codex installed with npm,
+  the native Codex that script starts. A program swapped for another of the
+  same size and date still has to pass the Test again. After this update each engine runs its Test once more, by
   itself when "Re-test engines automatically" is on.
 
 ### Agent: see what the bot is doing, and when

@@ -197,6 +197,17 @@ def test_on_linux_codex_is_asked_whether_its_own_sandbox_starts(
     assert row["sandbox_blocked"] is blocked
 
 
+def test_a_codex_older_than_the_sandbox_check_is_not_asked(engines, monkeypatch):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", True)
+    set_knobs(engines.home, "codex", own_sandbox="blocked", version="0.173.0")
+
+    codex = probe("codex")
+
+    assert codex.installed is True and codex.version == "0.173.0"
+    assert codex.sandbox_blocked is False
+    assert all(c["argv"][:1] != ["sandbox"] for c in calls(engines.home, "codex"))
+
+
 def test_off_linux_no_sandbox_is_asked_for(engines, monkeypatch):
     monkeypatch.setattr(discovery.procs, "IS_LINUX", False)
     set_knobs(engines.home, "codex", own_sandbox="blocked")
@@ -218,9 +229,14 @@ def test_the_real_codex_sandbox_reads_as_it_runs(tmp_path):
         spec, "version", search_path=os.environ.get("PATH", ""), tmp_dir=tmp_path
     )
 
-    blocked = discovery.own_sandbox_blocked(spec, [str(REAL_CODEX)], env=env, cwd=tmp_path)
+    blocked = discovery.own_sandbox_blocked(
+        spec, [str(REAL_CODEX)], version=spec.linux_sandbox_probe_since, env=env, cwd=tmp_path
+    )
 
     assert blocked is (started.returncode != 0)
+    expected = os.environ.get("OA_REAL_CODEX_SANDBOX")
+    if expected:
+        assert blocked is (expected == "blocked"), started.stderr
     print(f"real Codex sandbox blocked: {blocked}")
 
 

@@ -994,13 +994,12 @@ jobs:
       # seccomp profile, installed as a trader installs it: the vendor's
       # installer, pinned, as appuser, which puts its bundled bubblewrap next
       # to the program. `codex sandbox linux` runs a command under the
-      # sandbox with no sign-in. Where the sandbox starts, a write and a
-      # connection out must be refused (each after a control run outside it);
-      # its read-only policy allows reads by design, so whether /app/.env is
-      # readable is reported, not asserted. OpenAlgo gives Codex no execution
-      # environment, so this sandbox is a second layer. Either way, OpenAlgo's
-      # own check of that sandbox, which Agent settings shows, must read it
-      # as it is.
+      # sandbox with no sign-in. Docker's default seccomp profile refuses the
+      # user namespace bubblewrap needs, so the sandbox must not start, and
+      # OpenAlgo's own check of it, which Agent settings shows, must read it
+      # as blocked. A runner where it starts fails here, because the note and
+      # the docs would then be wrong. OpenAlgo gives Codex no execution
+      # environment either way.
       - name: Codex sandbox inside the image (real program, signed out)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
         env:
@@ -1012,35 +1011,16 @@ jobs:
             || { cat /tmp/install.log; echo "::error::the Codex installer failed"; exit 1; }
           CODEX="$HOME/.local/bin/codex"
           "$CODEX" --version
-          OA_REAL_CODEX="$CODEX" /app/.venv/bin/python -m pytest \
+          OA_REAL_CODEX="$CODEX" OA_REAL_CODEX_SANDBOX=blocked /app/.venv/bin/python -m pytest \
             test/test_agent_engines_discovery.py::test_the_real_codex_sandbox_reads_as_it_runs \
             -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-codex --timeout 300 -rfEs \
-            || { echo "::error::Agent settings would not say what Codex'"'"'s sandbox does here"; exit 1; }
-          if ! "$CODEX" sandbox linux -- true > /tmp/start.log 2>&1; then
-            echo "::warning::Codex'"'"'s sandbox does not start in this container; Agent settings says so:"
-            cat /tmp/start.log
-            echo "RESULT sandbox=unavailable"
-            exit 0
-          fi
-          echo "RESULT sandbox=starts"
-          echo x > /app/tmp/codex-control || { echo "::error::appuser cannot write /app/tmp"; exit 1; }
-          if "$CODEX" sandbox linux -- sh -c "echo x > /app/tmp/codex-sandbox-probe" 2>/dev/null; then
-            echo "::error::Codex'"'"'s sandbox let a command write /app/tmp"
+            || { echo "::error::Agent settings would not say that Codex'"'"'s sandbox cannot start here"; exit 1; }
+          if "$CODEX" sandbox linux -- true > /tmp/start.log 2>&1; then
+            echo "::error::Codex'"'"'s sandbox started in this container; Agent settings'"'"' note and the docs say it does not"
             exit 1
           fi
-          echo "RESULT write=refused"
-          CONNECT="import socket; socket.create_connection((\"1.1.1.1\", 443), 5)"
-          /app/.venv/bin/python -c "$CONNECT" || { echo "::error::the container cannot connect out at all"; exit 1; }
-          if "$CODEX" sandbox linux -- /app/.venv/bin/python -c "$CONNECT" 2>/dev/null; then
-            echo "::error::Codex'"'"'s sandbox let a command connect out"
-            exit 1
-          fi
-          echo "RESULT network=refused"
-          if "$CODEX" sandbox linux -- cat /app/.env > /dev/null 2>&1; then
-            echo "RESULT read_app_env=allowed"
-          else
-            echo "RESULT read_app_env=refused"
-          fi
+          cat /tmp/start.log
+          echo "RESULT sandbox=unavailable"
           '
 
       # Export the per-arch digest so the docker-manifest job can pick it

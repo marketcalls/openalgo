@@ -154,13 +154,16 @@ what breaks the compliance rules.
   rely on that sandbox: every turn has no execution environment, so Codex
   runs no command and changes no file, and every approval it asks for is
   answered by policy. On Linux, discovery runs `codex sandbox linux -- true`
-  (`EngineSpec.linux_sandbox_probe`, `discovery.own_sandbox_blocked`); a
-  refusal sets the listing's `sandbox_blocked`, and Agent settings says so on
-  Codex's row: "Codex's own sandbox cannot start on this server, as is usual
-  inside Docker. OpenAlgo never lets Codex run commands or change files, so
-  its chats keep the same limits." A check that cannot run or times out says
-  nothing. CI runs that check against the real program in the image and
-  fails when it disagrees with what the sandbox did.
+  (`EngineSpec.linux_sandbox_probe`, `discovery.own_sandbox_blocked`) on a
+  Codex at `linux_sandbox_probe_since` (0.174.0) or later, since an older one
+  may lack the command; a refusal sets the listing's `sandbox_blocked`, and
+  Agent settings says so on Codex's row: "Codex's own sandbox cannot start on
+  this server, as is usual inside Docker and on Linux systems that restrict
+  user namespaces, such as Ubuntu 23.10 and later. OpenAlgo never lets Codex
+  run commands or change files, so its chats keep the same limits." A check
+  that cannot run or times out says nothing. CI runs that check against the
+  real program in the image and fails unless it reads blocked and the
+  sandbox indeed does not start.
 
 ### Deployment model
 
@@ -1062,12 +1065,18 @@ engines is new work, proven per engine by its batch spike.
      name refused as above is a failed step there too, not a fail.
    - A pass records `confined_fingerprint`: a hash of the resolved program
      path, version, and each program file's target, size, mtime and sha256.
-     Anything running as the same user can set a size and mtime back, so the
-     content counts too; the sha256 is read again whenever the file's `stat`
+     The program files are the resolved program, every absolute file in its
+     command, and the program a launcher among them starts (the spec's
+     `launched_files` hook: for npm's Codex, the native
+     `vendor/<triple>/bin/codex` its `bin/codex.js` runs). Anything running
+     as the same user can set a size and mtime back, so the content counts
+     too; the `stat` and the sha256 both come from the one handle opened
+     (`os.fstat`), so a swap between them cannot pair one file's stamp with
+     another's digest, and the sha256 is read again whenever that `stat`
      changes, change time included, which no process can set back on POSIX
-     (`confinement._content_digest`). Windows reports no change time, so there
-     a rewrite in place that keeps the size and mtime is read again only after
-     a restart. At every turn start a cheap `stat` is compared against it, and a mismatch refuses the turn with "<title> changed
+     (`confinement._read_program_file`). Windows reports no change time, so
+     there a rewrite in place that keeps the size and mtime is read again only
+     after a restart. At every turn start a cheap `stat` is compared against it, and a mismatch refuses the turn with "<title> changed
      since its safety test. Run Test again". Auto-updaters are switched off in
      the child environment, but a CLI the trader runs updates itself (Claude
      Code does, often at night), so OpenAlgo also runs the Test again by

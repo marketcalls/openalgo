@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import re
 import sys
 import threading
@@ -45,6 +46,7 @@ from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
+from services.agent.engines import codex as codex_spec
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_calls import CallClass, classify_call, is_bridge_call
 from services.agent.engines.claude import SPEC
@@ -1175,6 +1177,79 @@ class TestFingerprint:
         program.write_text("three", encoding="utf-8")
         assert confinement.program_fingerprint(self.state(program)) != first
         assert len(reads) == 2
+
+    def test_the_stamp_and_the_digest_come_from_the_file_that_was_read(self, tmp_path, monkeypatch):
+        program = tmp_path / "claude"
+        program.write_text("the bad one", encoding="utf-8")
+        good = tmp_path / "good"
+        good.write_text("good", encoding="utf-8")
+        real_open = open
+        swapped: list[str] = []
+
+        def swap_then_open(file, *args, **kwargs):
+            if not swapped and os.path.normcase(str(file)) == os.path.normcase(str(program)):
+                swapped.append(str(file))
+                os.replace(good, program)
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", swap_then_open)
+        across = confinement.program_fingerprint(self.state(program))
+        monkeypatch.setattr("builtins.open", real_open)
+
+        assert swapped
+        assert across == confinement.program_fingerprint(self.state(program))
+
+    @pytest.mark.parametrize("where", ["inside", "beside", "own vendor"])
+    def test_the_native_codex_an_npm_launcher_starts_counts_too(self, tmp_path, where):
+        target = codex_spec.npm_target(sys.platform, platform.machine())
+        if target is None:
+            pytest.skip("npm ships no Codex for this machine")
+        triple, platform_package = target
+        package = tmp_path / "node_modules" / "@openai" / "codex"
+        script = package / "bin" / "codex.js"
+        script.parent.mkdir(parents=True)
+        script.write_text("launcher", encoding="utf-8")
+        scope = {
+            "inside": package / "node_modules" / "@openai" / platform_package,
+            "beside": package.parent / platform_package,
+            "own vendor": package,
+        }[where]
+        if where != "own vendor":
+            scope.mkdir(parents=True)
+            (scope / "package.json").write_text("{}", encoding="utf-8")
+        name = "codex.exe" if sys.platform == "win32" else "codex"
+        native = scope / "vendor" / triple / "bin" / name
+        native.parent.mkdir(parents=True)
+        native.write_text("one", encoding="utf-8")
+        node = tmp_path / "node"
+        node.write_text("node", encoding="utf-8")
+        state = EngineState(
+            kind="codex",
+            installed=True,
+            path=str(node),
+            argv=(str(node), str(script)),
+            version="0.174.0",
+        )
+        first = confinement.program_fingerprint(state)
+
+        native.write_text("three", encoding="utf-8")
+
+        assert confinement.program_fingerprint(state) != first
+
+    @pytest.mark.parametrize(
+        ("system", "machine", "triple"),
+        [
+            ("linux", "x86_64", "x86_64-unknown-linux-musl"),
+            ("linux", "aarch64", "aarch64-unknown-linux-musl"),
+            ("darwin", "arm64", "aarch64-apple-darwin"),
+            ("win32", "AMD64", "x86_64-pc-windows-msvc"),
+            ("win32", "ARM64", "aarch64-pc-windows-msvc"),
+            ("linux", "riscv64", None),
+        ],
+    )
+    def test_npm_codex_is_looked_for_where_its_launcher_looks(self, system, machine, triple):
+        target = codex_spec.npm_target(system, machine)
+        assert (target[0] if target else None) == triple
 
     def test_a_script_the_launcher_runs_counts_too(self, tmp_path):
         launcher = tmp_path / "node"

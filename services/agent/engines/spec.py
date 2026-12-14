@@ -365,6 +365,7 @@ class EngineSpec:
     mcp_call_timeout: float | None = None
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
     linux_sandbox_probe: tuple[str, ...] = ()
+    linux_sandbox_probe_since: str | None = None
 
     def __post_init__(self) -> None:
         if self.protocol not in PROTOCOLS:

@@ -67,7 +67,7 @@ from services.agent import usage_ledger
 from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome
-from services.agent.engines.spec import EngineSpec
+from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
 from services.agent.engines.turn import TurnRequest
 from services.agent.safety import audit
 from services.agent.tools import ToolContext
@@ -220,12 +220,25 @@ def switch_off(kind: str, reason: str) -> bool:
 
 
 def _program_files(state: discovery.EngineState) -> list[str]:
-    """The resolved program and every file its command runs, as absolute paths."""
+    """The resolved program, every file its command runs, and the program a
+    launcher among them starts, as absolute paths."""
     files = [state.path] if state.path else []
     for word in state.argv:
         if os.path.isabs(word) and word not in files and os.path.isfile(word):
             files.append(word)
+    for file in _launched_files(state.kind, files):
+        if file not in files:
+            files.append(file)
     return files
+
+
+def _launched_files(kind: str, files: list[str]) -> list[str]:
+    try:
+        hook = get_spec(kind).hooks.get("launched_files")
+    except UnknownEngine:
+        return []
+    started = hook(files) if hook is not None else []
+    return [file for file in started if isinstance(file, str)] if isinstance(started, list) else []
 
 
 _FileStamp = tuple[int, int, int, int, int]
@@ -233,24 +246,26 @@ _digests: dict[str, tuple[_FileStamp, str]] = {}
 _digests_lock = real_threading.Lock()
 
 
-def _content_digest(file: str, info: os.stat_result) -> str:
-    """The sha256 of ``file``, read again whenever its stat changes.
+def _read_program_file(file: str) -> tuple[os.stat_result, str]:
+    """The stat and the sha256 of ``file``, both of the one handle opened, the
+    sha256 read again whenever that stat changes.
 
     Anything running as the same user can set a file's size and mtime back, but
     not its change time, so on POSIX every rewrite is read again. Windows
     reports no change time: there a rewrite in place that keeps the size and
     mtime is read again only when OpenAlgo restarts.
     """
-    stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-    with _digests_lock:
-        cached = _digests.get(file)
-    if cached is not None and cached[0] == stamp:
-        return cached[1]
     with open(file, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        with _digests_lock:
+            cached = _digests.get(file)
+        if cached is not None and cached[0] == stamp:
+            return info, cached[1]
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
     with _digests_lock:
         _digests[file] = (stamp, digest)
-    return digest
+    return info, digest
 
 
 def program_fingerprint(state: discovery.EngineState | None) -> str | None:
@@ -264,8 +279,7 @@ def program_fingerprint(state: discovery.EngineState | None) -> str | None:
     parts: list[object] = [state.path, state.version or ""]
     for file in _program_files(state):
         try:
-            info = os.stat(file)
-            digest = _content_digest(file, info)
+            info, digest = _read_program_file(file)
         except OSError:
             return None
         parts += [file, os.path.realpath(file), info.st_size, info.st_mtime_ns, digest]

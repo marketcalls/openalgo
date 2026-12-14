@@ -457,7 +457,8 @@ class Session:
 
     def compact(self, request_id: object) -> None:
         """``thread/compact/start`` as codex-cli 0.174.0 answers it: ``{}`` at once,
-        then a turn of its own. Knob ``compact``: ``ok`` (default) or ``error``."""
+        then a turn of its own. Knob ``compact``: ``ok`` (default), ``error``, or
+        ``command`` (a command starts in that turn first)."""
         send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         self.turn = f"turn-{fake.count(CLI, 'turns')}"
         started = {"id": self.turn, "items": [], "status": "inProgress"}
@@ -465,6 +466,9 @@ class Session:
         if self.settings.get("compact") == "error":
             self.complete("failed", {"message": "Compaction failed."})
             return
+        if self.settings.get("compact") == "command":
+            command = {"type": "commandExecution", "id": "cmd-c", "command": "cat /etc/hosts"}
+            self.item("item/started", {**command, "status": "inProgress"})
         item = {"type": "contextCompaction", "id": "compact-1"}
         self.item("item/started", item)
         self.item("item/completed", item)

@@ -675,14 +675,22 @@ def can_update_in_place(program: Path) -> bool:
 
 
 def own_sandbox_blocked(
-    spec: EngineSpec, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path
+    spec: EngineSpec,
+    argv: Sequence[str],
+    *,
+    version: str | None,
+    env: Mapping[str, str],
+    cwd: Path,
 ) -> bool:
     """Whether the program's own sandbox refused to start on this Linux server.
 
-    False when it starts, when the engine has no such check, off Linux, and
-    when the check could not run or timed out: only a refusal says so.
+    False when it starts, when the engine has no such check, off Linux, below
+    the version the check needs, and when the check could not run or timed
+    out: only a refusal says so.
     """
     if not procs.IS_LINUX or not spec.linux_sandbox_probe:
+        return False
+    if at_least(version, spec.linux_sandbox_probe_since) is not True:
         return False
     out = run_probe(
         [*argv, *spec.linux_sandbox_probe],
@@ -828,7 +836,9 @@ def probe_engine(
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
     status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     sign_in = check_sign_in(spec, chosen.argv, env=status_env, cwd=cwd)
-    sandbox_blocked = own_sandbox_blocked(spec, chosen.argv, env=version_env, cwd=cwd)
+    sandbox_blocked = own_sandbox_blocked(
+        spec, chosen.argv, version=chosen.version, env=version_env, cwd=cwd
+    )
     if chosen.outdated:
         models = outdated_models(spec)
     else:
