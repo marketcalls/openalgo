@@ -1110,6 +1110,21 @@ describe('EnginesPanel safety test', () => {
     expect(within(await row('Codex')).queryByText(/personal instructions/)).toBeNull()
   })
 
+  it('names the tools of its own that switch an engine off when its model calls one', async () => {
+    served = listing([
+      antigravitySnapshot({ confinement: 'confined', signed_in: true }),
+      codexSnapshot({ confinement: 'confined' }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Antigravity')).getByText(
+        "If Antigravity's model calls list_resources, read_resource or manage_task, OpenAlgo switches it off until you run the Test again."
+      )
+    ).toBeVisible()
+    expect(within(await row('Codex')).queryByText(/switches it off/)).toBeNull()
+  })
+
   it("says when Codex's own sandbox cannot start on this server", async () => {
     served = listing([
       claudeSnapshot({ confinement: 'confined' }),

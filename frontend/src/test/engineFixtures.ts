@@ -27,6 +27,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     last_retest: null,
     confinement_reason: null,
     loads_personal_instructions: false,
+    tripped_by: [],
     sandbox_blocked: false,
     reason: null,
     install_command: 'npm install -g @openai/codex',
@@ -104,6 +105,7 @@ export function antigravitySnapshot(overrides: Partial<EngineSnapshot> = {}): En
     can_sign_out: true,
     link_hosts: [],
     docs_url: 'https://antigravity.google/docs/getting-started?tab=cli',
+    tripped_by: ['list_resources', 'read_resource', 'manage_task'],
     ...overrides,
   })
 }

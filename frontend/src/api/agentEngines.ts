@@ -180,6 +180,12 @@ export interface EngineSnapshot {
    */
   loads_personal_instructions: boolean
   /**
+   * Tools of its own the engine keeps whatever OpenAlgo sets; a call of any of
+   * them switches the engine off until its Test passes again. Empty when the
+   * server does not say.
+   */
+  tripped_by: string[]
+  /**
    * True when the program's own sandbox refused to start on this Linux
    * server, as inside Docker. OpenAlgo's limits on the engine do not rely on
    * it. False when the server does not say.
@@ -326,6 +332,11 @@ function readRetest(retest: unknown): EngineRetest | null {
   return { result: readTestResult(result), message, at }
 }
 
+function readNames(names: unknown): string[] {
+  if (!Array.isArray(names)) return []
+  return names.filter((name): name is string => typeof name === 'string' && name.trim() !== '')
+}
+
 function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
   const confinementReason = engine.confinement_reason
   return {
@@ -337,6 +348,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
+    tripped_by: readNames(engine.tripped_by),
     sandbox_blocked: engine.sandbox_blocked === true,
     signs_in_own_home: engine.signs_in_own_home === true,
     sign_out_command:
