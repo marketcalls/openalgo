@@ -1,7 +1,7 @@
 /**
  * The round icons at the top of the agent sidebar. Each says its words in a
- * tooltip and to a screen reader, is at least 36 px square for a finger, and
- * is filled while what it opens is on screen.
+ * tooltip and to a screen reader, is 32 px square for a mouse and 36 px for a
+ * finger, and is filled while what it opens is on screen.
  */
 
 import type { ComponentProps, ReactNode } from 'react'
@@ -9,7 +9,7 @@ import { Link } from 'react-router'
 import { cn } from '@/lib/utils'
 
 const ICON =
-  'relative inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none'
+  'relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none [@media(pointer:coarse)]:size-9'
 
 const ICON_ACTIVE = 'bg-foreground text-background hover:bg-foreground/90 hover:text-background'
 

@@ -411,7 +411,7 @@ export function ConversationSidebar({
 
   return (
     <aside
-      className={cn('flex w-64 shrink-0 flex-col border-r border-border', className)}
+      className={cn('flex w-68 shrink-0 flex-col border-r border-border', className)}
       aria-label="Conversations"
     >
       <SidebarTopRow

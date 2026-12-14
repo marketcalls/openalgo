@@ -26,7 +26,7 @@ interface SearchPillProps {
 function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
   return (
     <div className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-muted ps-2.5 pe-1 text-muted-foreground focus-within:ring-[3px] focus-within:ring-ring/50">
-      <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      {!query && <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />}
       <input
         ref={inputRef}
         type="search"
@@ -49,7 +49,7 @@ function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
           onClick={onClear}
           aria-label="Clear the search"
           title="Clear"
-          className="flex size-7 shrink-0 items-center justify-center rounded-full outline-none hover:bg-background hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="flex size-6 shrink-0 items-center justify-center rounded-full outline-none hover:bg-background hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           <X className="h-3.5 w-3.5" aria-hidden />
         </button>
@@ -99,7 +99,7 @@ export function SidebarTopRow({
   ...icons
 }: SidebarTopRowProps) {
   return (
-    <div className="flex shrink-0 items-center gap-1 px-2 py-2.5">
+    <div className="flex shrink-0 items-center gap-0.5 px-2 py-2.5">
       <SidebarIconButton label="Hide conversations" onClick={onCollapse}>
         <PanelLeftClose className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
