@@ -1,0 +1,1 @@
+import{n as e}from"./themeStore-m8pEDgHO.js";function t(e){return e.mode===`dark`||e.appMode===`analyzer`}function n(){return e(t)}export{n as t};
