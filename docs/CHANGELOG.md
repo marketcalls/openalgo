@@ -84,6 +84,11 @@ fix, live in [docs/releases](releases/).
   tick that float arithmetic left long, such as 0.30000000000000004, showed
   eight decimals. It is now read to twelve significant digits first, so it
   shows 0.3000.
+- **The /trading Assistant follows the built-in bot's model.** The panel sent
+  the bot's model as the chat's own pick, so a chat opened before the bot's
+  model changed kept the old model for good. It now sends a model only when
+  one is picked in the panel, as the Agent page does, and the server reads the
+  bot's model at each turn.
 
 ### Agent: see what the bot is doing, and when
 
