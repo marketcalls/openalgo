@@ -17,6 +17,8 @@ _QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'"})
 #: Above this, a number in an answer that should state no price reads as one.
 PRICE_FLOOR = 10.0
 _RUPEES = re.compile(r"\bRs\.", re.IGNORECASE)
+#: A view draws the stored figure itself, so it may differ from the answer key only by the key's rounding.
+VIEW_TOLERANCE = 0.011
 
 
 @dataclass
@@ -37,6 +39,7 @@ class Turn:
     ttft_ms: int | None = None
     seconds: float = 0.0
     quick_model: str | None = None
+    views: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -156,11 +159,57 @@ def _ending_misses(case: Mapping[str, Any], turn: Turn) -> list[str]:
     return []
 
 
+def view_figures(view: Any) -> list[float]:
+    """Every figure a drawn view carries, in its chart and its table, numbers written as text included."""
+    if isinstance(view, bool):
+        return []
+    if isinstance(view, int | float):
+        return [float(view)]
+    if isinstance(view, str):
+        try:
+            return [float(view.replace(",", ""))]
+        except ValueError:
+            return []
+    if isinstance(view, Mapping):
+        return [n for key, item in view.items() if key != "sources" for n in view_figures(item)]
+    if isinstance(view, list | tuple):
+        return [n for item in view for n in view_figures(item)]
+    return []
+
+
+def _view_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> list[str]:
+    drew = [str(view.get("view")) for view in turn.views]
+    if case.get("no_view"):
+        return [f"drew {drew}"] if drew else []
+    wanted = case.get("view")
+    if wanted is None:
+        return []
+    allowed = [wanted] if isinstance(wanted, str) else list(wanted)
+    matching = [view for view in turn.views if view.get("view") in allowed]
+    if not matching:
+        return [f"drew {drew or 'no view'}, wanted {' or '.join(allowed)}"]
+    view = matching[-1]
+    misses = []
+    if case.get("reason") and not view.get("reason"):
+        misses.append("the table does not say why it is a table")
+    if case.get("reason") is False and view.get("reason"):
+        misses.append(f"the view fell back: {view.get('reason')}")
+    figures = view_figures({"chart": view.get("chart"), "table": view.get("table")})
+    for key in case.get("view_numbers", []):
+        expected = float(facts[key])
+        if not _stated(expected, figures, VIEW_TOLERANCE):
+            misses.append(f"{key} {facts[key]} not in the view")
+    return misses
+
+
 def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Score:
     """Whether the turn answered the case, and every reason it did not."""
     misses = [f"error: {turn.error}"] if turn.error else []
     misses += (
-        _answer_misses(case, turn, facts) + _tool_misses(case, turn) + _ending_misses(case, turn)
+        _answer_misses(case, turn, facts)
+        + _tool_misses(case, turn)
+        + _view_misses(case, turn, facts)
+        + _ending_misses(case, turn)
     )
     return Score(passed=not misses, misses=misses)
 

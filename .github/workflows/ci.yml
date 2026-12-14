@@ -174,6 +174,7 @@ jobs:
             test/test_agent_chatgpt_wiring.py \
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_trading.py \
+            test/test_eval_views.py \
             test/test_eval_math.py \
             test/test_evals_framework.py \
             test/test_chatgpt_sign_in_tool.py \
@@ -559,6 +560,7 @@ jobs:
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
           test/test_eval_trading.py
+          test/test_eval_views.py
           test/test_eval_math.py
           test/test_evals_framework.py
           test/test_chatgpt_sign_in_tool.py

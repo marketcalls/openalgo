@@ -20,7 +20,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo
 
 __all__ = [
@@ -325,7 +325,7 @@ def read_table(payload: Any) -> Table | None:
     return Table(columns, rows, dropped=max(0, len(records) - MAX_ROWS))
 
 
-def _figure_text(cell: Any) -> bool:
+def _figure_text(cell: Any) -> TypeGuard[str]:
     return isinstance(cell, str) and _FIGURE_TEXT.match(cell) is not None
 
 
@@ -848,6 +848,24 @@ def _shares_each_time(table: Table, measures: Sequence[Column]) -> bool:
     return True
 
 
+def _over_time_shape(
+    sources: Sequence[Named], table: Table, measures: Sequence[Column]
+) -> tuple[str, str | None]:
+    """Parts over time when every time's figures are shares of 100, else lines, else a table."""
+    if _shares_each_time(table, measures):
+        try:
+            _parts_over_time(table, {})
+        except Misfit:
+            pass
+        else:
+            return COMPOSITION_OVER_TIME, None
+    try:
+        _series(sources, {})
+    except Misfit as why:
+        return TABLE, str(why)
+    return SERIES, None
+
+
 def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
     """The one shape a result plainly fits, or the table and why none or several do.
 
@@ -869,18 +887,7 @@ def detect(sources: Sequence[Named]) -> tuple[str, str | None]:
             return TABLE, "it is one row of several figures; name the one to show"
         return METER, None
     if _time_column(table) is not None:
-        if _shares_each_time(table, measures):
-            try:
-                _parts_over_time(table, {})
-            except Misfit:
-                pass
-            else:
-                return COMPOSITION_OVER_TIME, None
-        try:
-            _series(sources, {})
-        except Misfit as why:
-            return TABLE, str(why)
-        return SERIES, None
+        return _over_time_shape(sources, table, measures)
     if MIN_COMPARE <= len(table.rows) <= MAX_COMPARE and len(measures) >= 2:
         return COMPARE, None
     if _label_column(table) is None:

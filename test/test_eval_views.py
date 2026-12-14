@@ -1,0 +1,159 @@
+"""The view benchmark: its cases name real figures, it scores views, and every scripted case draws right."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+from evals.common import market
+from evals.common.scripted import next_step
+from evals.trading import connectors
+from evals.trading.run import load_cases
+from evals.trading.score import Turn, score, view_figures
+
+ROOT = Path(__file__).resolve().parents[1]
+FACTS = {"quote.SBIN.ltp": 812.35, "quote.SBIN.change_pct": -1.23}
+SHAPES = {
+    "ranking",
+    "change",
+    "composition",
+    "composition_over_time",
+    "range",
+    "meter",
+    "series",
+    "compare",
+    "headline",
+    "table",
+}
+
+
+def drawn(view: str, reason: str | None = None, **chart) -> Turn:
+    return Turn(done="stop", views=[{"view": view, "reason": reason, "chart": chart, "table": {}}])
+
+
+class TestCases:
+    def test_forty_questions_cover_every_shape_connectors_and_what_is_never_drawn(self):
+        cases = load_cases(file="views.json")
+        asked = {
+            step["args"]["shape"]
+            for case in cases
+            for step in case["script"]
+            if step.get("call") == "show_data"
+        }
+
+        assert len(cases) == 40
+        assert SHAPES | {"auto"} <= asked
+        assert any(case.get("connectors") for case in cases)
+        assert {case["id"] for case in cases if case.get("no_view")} == {
+            "never-prose",
+            "never-web",
+        }
+        assert all(case.get("reason") for case in cases if case["group"] == "fallback")
+
+    def test_every_figure_a_case_checks_is_one_the_answer_key_holds(self):
+        facts = {**market.facts(market.build(date(2026, 12, 5))), **connectors.facts()}
+        for case in load_cases(file="views.json"):
+            for key in case.get("view_numbers", []):
+                assert key in facts, (case["id"], key)
+
+    def test_a_case_file_outside_the_benchmark_is_refused(self):
+        try:
+            load_cases(file="../secrets.json")
+        except ValueError as refused:
+            assert "views.json" in str(refused)
+        else:
+            raise AssertionError("an unknown case file was read")
+
+
+class TestScoring:
+    def test_the_right_view_with_the_stored_figure_passes(self):
+        case = {"view": "rank_bars", "view_numbers": ["quote.SBIN.ltp"]}
+
+        assert score(case, drawn("rank_bars", values=[812.35, 400.0]), FACTS).passed
+
+    def test_a_figure_off_by_more_than_rounding_misses(self):
+        case = {"view": "rank_bars", "view_numbers": ["quote.SBIN.ltp"]}
+
+        assert score(case, drawn("rank_bars", values=[812.4]), FACTS).misses == [
+            "quote.SBIN.ltp 812.35 not in the view"
+        ]
+
+    def test_another_view_misses_and_says_which(self):
+        case = {"view": "diverging_bars"}
+
+        assert score(case, drawn("rank_bars"), FACTS).misses == [
+            "drew ['rank_bars'], wanted diverging_bars"
+        ]
+
+    def test_a_fallback_must_say_why_and_an_asked_table_must_not(self):
+        fallback, asked = {"view": "table", "reason": True}, {"view": "table", "reason": False}
+
+        assert not score(fallback, drawn("table"), FACTS).passed
+        assert score(fallback, drawn("table", "it has no time column"), FACTS).passed
+        assert score(asked, drawn("table"), FACTS).passed
+        assert not score(asked, drawn("table", "it has no time column"), FACTS).passed
+
+    def test_a_case_that_draws_nothing_misses_when_a_view_was_drawn(self):
+        case = {"no_view": True}
+
+        assert score(case, Turn(done="stop"), FACTS).passed
+        assert score(case, drawn("table"), FACTS).misses == ["drew ['table']"]
+
+    def test_figures_sent_as_text_count_and_sources_do_not(self):
+        view = {"table": {"rows": [["SBIN", "342.50", True]]}, "sources": [{"label": 7.0}]}
+
+        assert view_figures(view) == [342.5]
+
+
+def test_the_scripted_model_names_the_results_the_turn_kept():
+    case = {
+        "text": "chart them",
+        "script": [
+            {"call": "get_history", "args": {}},
+            {"call": "get_history", "args": {}},
+            {"call": "show_data", "args": {"source": ["{result.1}", "{result.2}"]}},
+        ],
+    }
+    messages = [
+        {"role": "user", "content": "chart them"},
+        {"role": "tool", "content": '<tool_result result="r1-abc" tool="get_history">{}'},
+        {"role": "tool", "content": '<tool_result result="r2-abc" tool="get_history">{}'},
+    ]
+
+    step = next_step([case], {}, messages)
+
+    assert step == {"call": "show_data", "args": {"source": ["r1-abc", "r2-abc"]}}
+
+
+def test_the_scripted_run_draws_every_view_through_the_real_chat_route(tmp_path):
+    out = tmp_path / "report"
+    finished = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "evals.trading.run",
+            "--scripted",
+            "--cases",
+            "views.json",
+            "--out",
+            str(out),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    assert finished.returncode == 0, finished.stdout[-2000:] + finished.stderr[-2000:]
+    report = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    cases = load_cases(file="views.json")
+    assert [row["id"] for row in report["rows"]] == [case["id"] for case in cases]
+    assert report["summary"]["passed"] == len(cases), [
+        (row["id"], row["misses"]) for row in report["rows"] if not row["passed"]
+    ]
+    rows = {row["id"]: row for row in report["rows"]}
+    assert rows["never-web"]["tool_errors"] and rows["never-web"]["views"] == []
+    assert rows["composition-shareholding"]["views"][0]["view"] == "donut"
