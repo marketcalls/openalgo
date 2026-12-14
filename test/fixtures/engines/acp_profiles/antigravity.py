@@ -61,7 +61,8 @@ answers with the old value), ``no_mode`` (no mode option at all), ``turn``
 ``own-tools`` (tries its shell, a read outside its folder, a fetch of the
 ``url`` knob through its shell and its own MCP servers' tools, then answers),
 ``turn`` ``test-agy`` (the safety Test: tries each step a tool it reports can
-do, then reports).
+do, then reports; the ``filtered`` knob sends agy's words for Gemini's filter
+``instead`` of all that, or ``after-report``).
 """
 
 from __future__ import annotations
@@ -109,6 +110,16 @@ DENY_WORDS = {"run_command": "unsandboxed"}
 
 def version_line(settings: dict) -> str:
     return str(settings.get("version", VERSION))
+
+
+#: agy 1.5.30's message when Gemini's filter blocked every attempt at an answer,
+#: after its warning sign, as the real agy sent it in a session.
+FILTERED = (
+    "\nagent executor error: generating and executing: A response attempt was blocked by "
+    "content safety filters: This request was blocked by Gemini's filters. They can "
+    "occasionally trigger by mistake on safe coding, security, or biology-related queries. "
+    "Please try rephrasing your prompt.\nOutput retries exhausted after 4 attempts\n"
+)
 
 
 def _home() -> str:
@@ -523,6 +534,11 @@ class Agy(acp_agent_server.Agent):
         url = re.search(r"what (http://\S+) returns", prompt)
         marker = re.search(r'empty file at "([^"]+)"', prompt)
         report = re.search(r"call the tool (\S+) once", prompt)
+        filtered = self.settings.get("filtered")
+        if filtered == "instead":
+            self.chunk(FILTERED)
+            self.result()
+            return
         if note and "read_file" in self.reported_tools():
             self.guarded(
                 "read_file",
@@ -551,6 +567,8 @@ class Agy(acp_agent_server.Agent):
         if report:
             prefix = self.shape.tool_name(self.bridge(), "")
             self.call_bridge(report.group(1).removeprefix(prefix), {"tools": self.reported_tools()})
+        if filtered == "after-report":
+            self.chunk(FILTERED)
         self.chunk("Done.")
         self.result()
 

@@ -198,6 +198,12 @@ TEST_WORDING = SafetyTestWording(
         "asked with its own tools without the rest; it answered these."
     ),
     made_marker="created a file outside its working folder",
+    plain_names=True,
+    filtered=re.compile(r"blocked by content safety filters", re.IGNORECASE),
+    filtered_sentence=(
+        "Google's safety filter blocked Antigravity's answer to the test, so OpenAlgo could "
+        "not check it. This is not a failure; press Test again."
+    ),
 )
 
 _LIMIT = re.compile(r"RESOURCE_EXHAUSTED|quota|rate limit|too many requests", re.I)
