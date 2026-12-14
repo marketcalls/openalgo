@@ -917,23 +917,10 @@ def saved_cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]
 
 
 def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
-    """Why ``spec`` cannot run on this machine at all, or None: no vendor installer
-    for the platform, or a machine-wide policy the CLI would load that no home of
-    OpenAlgo's keeps out (the spec's ``machine_policy`` hook, which checks only
-    whether such a file exists)."""
-    if spec.install.step_for(platform or current_platform()) is None:
-        return spec.install.unavailable or f"{spec.title} is not available on this system."
-    policy = spec.hooks.get("machine_policy")
-    if policy is None:
+    """Why ``spec`` cannot run on this platform at all (no vendor installer), or None."""
+    if spec.install.step_for(platform or current_platform()) is not None:
         return None
-    try:
-        return policy()
-    except OSError:
-        logger.exception(f"Could not check for {spec.title}'s machine-wide policy")
-        return (
-            f"OpenAlgo could not check for a machine-wide {spec.title} policy on the machine "
-            "running OpenAlgo, so it does not run it. Check again."
-        )
+    return spec.install.unavailable or f"{spec.title} is not available on this system."
 
 
 def never_runs_here(spec: EngineSpec, platform: str | None = None) -> str | None:

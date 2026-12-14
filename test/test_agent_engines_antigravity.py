@@ -15,6 +15,7 @@ import shlex
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psutil
@@ -605,19 +606,45 @@ class TestMachinePolicy:
         policy = engines.root / "admin_settings.json"
         policy.write_text("{not read}", encoding="utf-8")
         monkeypatch.setattr(antigravity, "admin_settings_paths", lambda *_a: (policy,))
-        refreshed()
         sign_in_offline()
 
         found = row(client)
-        test = ask(client, "post", f"{ENGINES}/{KIND}/test")
-        sign_in = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 
-        assert found["available"] is False
-        assert str(policy) in found["unavailable_reason"]
-        assert "Remove that file" in found["unavailable_reason"]
-        assert test[0] in (400, 409) and str(policy) in test[1]["message"]
-        assert sign_in[0] in (400, 409)
+        assert found["signed_in"] is None
+        assert str(policy) in found["reason"] and "Remove that file" in found["reason"]
+        assert status == 200 and body["data"]["result"] == "inconclusive", body
+        assert str(policy) in body["data"]["message"]
         assert [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]] == []
+
+    def test_a_policy_that_cannot_be_checked_keeps_antigravity_off(self, monkeypatch):
+        def unreadable():
+            raise PermissionError("denied")
+
+        policy = SimpleNamespace(exists=unreadable)
+        monkeypatch.setattr(antigravity, "admin_settings_paths", lambda *_a: (policy,))
+
+        refused = antigravity.machine_policy()
+
+        assert refused is not None and "could not check" in refused
+
+    @requires_agno
+    def test_a_policy_file_is_looked_for_at_every_turn_start(self, client, engines, monkeypatch):
+        policy = engines.root / "admin_settings.json"
+        monkeypatch.setattr(antigravity, "admin_settings_paths", lambda *_a: (policy,))
+        sign_in_offline()
+        model_id = enable(client)
+        set_knobs(engines.home, CLI, turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"})
+
+        first = frames_of(chat(client, model_id))
+        policy.write_text("{not read}", encoding="utf-8")
+        second = frames_of(chat(client, model_id))
+
+        assert first[-1] == {"type": "done", "reason": "stop"}, first
+        assert second[-1] == {"type": "done", "reason": "incomplete"}, second
+        error = next(frame for frame in second if frame["type"] == "error")
+        assert str(policy) in error["message"] and error["kind"] == "config"
+        assert len([c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]) == 1
 
 
 def enable(client) -> str:

@@ -34,7 +34,8 @@ a bridge tool it leaves out is a tool the model does not have.
 
 agy 1.5.30 also reads its machine's administrator policy,
 ``admin_settings.json``, which no home of OpenAlgo's replaces, so Antigravity
-does not run where that file exists (:func:`machine_policy`). On every
+does not run where that file exists (:func:`machine_policy`, asked at every
+status check and every turn start as ``StatusCheck.refuse``). On every
 session start agy unpacks its built-in plugins under
 ``<home>/.gemini/antigravity-cli/builtin``; :func:`prepare` removes their
 folder, which agy does not restore while its checksum file stands.
@@ -185,8 +186,15 @@ def admin_settings_paths(platform: str | None = None) -> tuple[Path, ...]:
 def machine_policy() -> str | None:
     """Why agy must not run here: an administrator policy it would load and OpenAlgo
     cannot keep out, which can route its model calls, turn plugins and the browser on
-    or off and change how it asks. Only whether the file exists is checked."""
-    found = next((path for path in admin_settings_paths() if path.exists()), None)
+    or off and change how it asks. Only whether the file exists is checked, and a
+    check that fails keeps agy off."""
+    try:
+        found = next((path for path in admin_settings_paths() if path.exists()), None)
+    except OSError:
+        return (
+            f"OpenAlgo could not check for an administrator policy file for {TITLE} on the "
+            f"machine running OpenAlgo, so it does not run {TITLE}. Choose Check again."
+        )
     if found is None:
         return None
     return (
@@ -282,7 +290,7 @@ SPEC = EngineSpec(
         acp_method="oauth-personal",
         terminal_in_own_home=True,
     ),
-    status=StatusCheck(args=("login", "--status"), parse=parse_status),
+    status=StatusCheck(args=("login", "--status"), parse=parse_status, refuse=machine_policy),
     keep_out_env=(
         "GEMINI_API_KEY",
         "GOOGLE_API_KEY",
@@ -320,5 +328,5 @@ SPEC = EngineSpec(
     memory_cap_mb=4096,
     private_home=True,
     private_home_kept=True,
-    hooks={"machine_policy": machine_policy, "login_failure": login_failure},
+    hooks={"login_failure": login_failure},
 )

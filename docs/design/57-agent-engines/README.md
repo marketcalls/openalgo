@@ -1130,8 +1130,9 @@ bridge's bearer token included, so it goes to the null device.
   `/Library/Application Support/Antigravity`, `%ProgramData%\Antigravity`)
   can turn plugins, a gateway and browser controls on, and no home of
   OpenAlgo's keeps it out. Its existence, checked and never read, keeps
-  Antigravity off with a sentence naming the file, at the listing, the Test,
-  sign-in and every turn. Google's enterprise admin controls, fetched from
+  Antigravity off with a sentence naming the file, at every status check
+  (the listing and the Test) and every turn start (`StatusCheck.refuse`); a
+  check that fails keeps it off too. Google's enterprise admin controls, fetched from
   Google, only narrow (tools, MCP allowlists, plugins, auto mode); an MCP
   allowlist without the bridge refuses the turn (bridge never listed).
 - Sign-in: kind `acp_browser`. For a browser on the machine running OpenAlgo
