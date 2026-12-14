@@ -91,6 +91,8 @@ from services.agent import (
     chatgpt_transfer,
     check_backs,
     compaction,
+    data_results,
+    data_text,
     follow_ups,
     inbox,
     journal,
@@ -6018,6 +6020,10 @@ class _TurnRecorder:
         """The assistant's prose for this turn."""
         return "".join(self.text)
 
+    def data_tables(self) -> list[str]:
+        """The Markdown table of each data view this turn drew, for a report sent as text."""
+        return data_text.tables_drawn(self._viz)
+
     def questions(self) -> list[dict[str, Any]]:
         """The question cards this turn showed."""
         return [entry for entry in self.notices if entry.get("type") == Question.FRAME_TYPE]
@@ -6296,11 +6302,17 @@ def _stream_response(
         ):
             leave_items()
         if not recorder.waits_on_trader():
+            tables = recorder.data_tables()
             reports.turn_ended(
-                conversation_id, username, recorder.content(), errors=recorder.errors()
+                conversation_id,
+                username,
+                recorder.content(),
+                errors=recorder.errors(),
+                tables=tables,
             )
             if unattended is not None and unattended.also is not None:
-                _send_answer(username, unattended, unattended.also, recorder.content())
+                answer = "\n\n".join(part for part in (recorder.content(), *tables) if part)
+                _send_answer(username, unattended, unattended.also, answer)
         reports.flush(conversation_id)
         if not approved:
             _send_next_queued(ended)
@@ -7026,6 +7038,7 @@ def _build_context(
         extras[viz_sink_module.SINK_KEY] = viz_sink
     extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
+    extras[data_results.KEY] = data_results.TurnResults()
     if body.get(CHAT_APP_FIELD) is not True:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
     return ToolContext(

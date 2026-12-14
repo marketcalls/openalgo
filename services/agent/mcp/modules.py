@@ -61,8 +61,10 @@ OpenAlgo never exposes or calls). ``tool_names``, ``read_tools``,
 ``spec_kwargs()`` gives the keyword arguments of an ``McpServerSpec`` that
 offers exactly the exposed tools.
 
-:class:`ModuleTool`: ``name``, ``access`` (``read`` or ``write``) and
-``title`` (the name the Permissions tab shows; "" to show ``name``). A
+:class:`ModuleTool`: ``name``, ``access`` (``read`` or ``write``),
+``title`` (the name the Permissions tab shows; "" to show ``name``) and
+``shape`` (for a ``read`` tool, the view ``show_data`` tries first for its
+answer, one of ``data_shapes.SHAPES``; "" to leave it to the detector). A
 ``read`` tool runs without approval until the trader sets it otherwise; a
 ``write`` tool always asks first or is blocked, and runs only through
 ``request_mcp_action`` and the trader's confirmation. A manifest tool marked
@@ -96,6 +98,7 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
+from services.agent import data_shapes
 from services.agent.mcp import tool_names as tool_rules
 from services.agent.tools import ALL_SURFACES
 from utils import real_threading
@@ -357,6 +360,9 @@ class ModuleTool:
     name: str
     access: str
     title: str = ""
+    #: The view ``show_data`` tries first for the tool's answer (a ``data_shapes``
+    #: shape); "" leaves it to the shape detector.
+    shape: str = ""
 
 
 @dataclass(frozen=True)
@@ -455,6 +461,13 @@ class ModuleServer:
         for item in self.tools:
             if item.name == tool:
                 return item.access
+        return None
+
+    def shape_of(self, tool: str) -> str | None:
+        """The shape the manifest gives one read tool's answer, or None when it gives none."""
+        for item in self.tools:
+            if item.name == tool and item.shape:
+                return item.shape
         return None
 
     def spec_kwargs(self) -> dict[str, Any]:
@@ -724,7 +737,7 @@ def _tools(value: Any, where: str) -> tuple[tuple[ModuleTool, ...], frozenset[st
     seen: set[str] = set()
     for index, item in enumerate(value):
         place = f"{where}[{index}]"
-        _fields(item, place, ("name", "access"), ("title",))
+        _fields(item, place, ("name", "access"), ("title", "shape"))
         name = item["name"]
         if not tool_rules.is_plain_tool_name(name):
             raise ModuleInvalid(
@@ -739,13 +752,22 @@ def _tools(value: Any, where: str) -> tuple[tuple[ModuleTool, ...], frozenset[st
             raise ModuleInvalid(f"{place}.access must be read, write or hidden")
         _check_order_verbs(name, access, f"{place}:")
         title = _text(item["title"], f"{place}.title", 80) if "title" in item else ""
+        shape = _shape(item["shape"], access, place) if "shape" in item else ""
         if access == ACCESS_HIDDEN:
             hidden.add(name)
         else:
-            tools.append(ModuleTool(name=name, access=access, title=title))
+            tools.append(ModuleTool(name=name, access=access, title=title, shape=shape))
     if not tools:
         raise ModuleInvalid(f"{where} must expose at least one read or write tool")
     return tuple(tools), frozenset(hidden)
+
+
+def _shape(value: Any, access: str, place: str) -> str:
+    if access != ACCESS_READ:
+        raise ModuleInvalid(f"{place}.shape is for read tools only: only a read is drawn")
+    if value not in data_shapes.SHAPES:
+        raise ModuleInvalid(f"{place}.shape must be one of {', '.join(data_shapes.SHAPES)}")
+    return str(value)
 
 
 def _highlights(value: Any, where: str) -> tuple[ModuleHighlight, ...]:
