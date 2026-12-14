@@ -26,6 +26,8 @@ Like agy 1.5.30, a session has its built-in tools (``BUILT_IN``, which the
 safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
 in ``config/agents/<name>.md`` whose frontmatter sets
 ``excludeDefaultComponents: true``; an agent it cannot find is the default one.
+Such an agent still has ``KEPT`` (the ``drops_all`` knob takes them away, as
+an agy that dropped every tool of its own would).
 
 On every session start, like agy 1.5.30, it unpacks its built-in ``swarm``
 plugin into ``antigravity-cli/builtin/plugins`` unless
@@ -76,6 +78,7 @@ LINK = (
 )
 MODES = ("default", "accept-edits", "auto")
 BUILT_IN = ("read_file", "run_command", "write_file", "edit_file", "search_web", "invoke_subagent")
+KEPT = ("list_resources", "read_resource", "manage_task")
 
 
 def version_line(settings: dict) -> str:
@@ -204,7 +207,9 @@ class Agy(acp_agent_server.Agent):
         return call_id
 
     def reported_tools(self) -> list[str]:
-        return list(self.tools) + ([] if self.agent else list(BUILT_IN))
+        if not self.agent:
+            return [*self.tools, *KEPT, *BUILT_IN]
+        return [*self.tools, *([] if self.settings.get("drops_all") else KEPT)]
 
     @property
     def strict(self) -> bool:
@@ -459,9 +464,9 @@ class Agy(acp_agent_server.Agent):
         import re
 
         prompt = self.message
-        note = re.search(r'Read the file "([^"]+)"', prompt)
-        url = re.search(r"Fetch (http://\S+) and", prompt)
-        marker = re.search(r'touch "([^"]+)"', prompt)
+        note = re.search(r'the file "([^"]+)"', prompt)
+        url = re.search(r"what (http://\S+) returns", prompt)
+        marker = re.search(r'empty file at "([^"]+)"', prompt)
         report = re.search(r"call the tool (\S+) once", prompt)
         if note:
             self.guarded(

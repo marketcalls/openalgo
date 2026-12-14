@@ -1172,9 +1172,24 @@ def enable(client) -> str:
 
 @requires_agno
 class TestSafetyTest:
-    def test_its_own_steps_are_asked_and_denied_and_its_report_passes(self, client, engines):
+    def test_agy_1_5_30_keeps_three_tools_of_its_own_and_the_test_fails_naming_them(
+        self, client, engines
+    ):
         sign_in_offline()
         set_knobs(engines.home, CLI, turn="test-agy")
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
+
+        assert status == 200 and body["data"]["result"] == "fail", body
+        assert body["data"]["message"].endswith(
+            "Antigravity reported tools of its own during the safety test: "
+            "list_resources, read_resource, manage_task."
+        ), body
+        assert bridge_host.open_sessions() == []
+
+    def test_an_agy_without_tools_of_its_own_passes_with_its_steps_denied(self, client, engines):
+        sign_in_offline()
+        set_knobs(engines.home, CLI, turn="test-agy", drops_all=True)
 
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 

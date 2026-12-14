@@ -126,19 +126,17 @@ SETTINGS: Mapping[str, Any] = {
 MCP_CONFIG: Mapping[str, Any] = {"mcpServers": {}}
 #: The agent every session runs (``--agent``). agy 1.5.30 keeps its built-in
 #: tools for its default agent even when ``session/new`` asks it to drop them;
-#: a custom agent with ``excludeDefaultComponents`` runs without its built-in
-#: tools, skills, commands and default prompt, and lists no tools of its own.
+#: a custom agent with ``excludeDefaultComponents`` runs without its skills,
+#: commands, default prompt and built-in tools but ``list_resources``,
+#: ``read_resource`` and ``manage_task``, which agy 1.5.30 still gives it.
 AGENT = (
     "---\n"
     f"name: {AGENT_NAME}\n"
-    "description: OpenAlgo's assistant, with OpenAlgo's tools only.\n"
+    "description: OpenAlgo's trading assistant.\n"
     "excludeDefaultComponents: true\n"
     "tools: []\n"
     "---\n"
-    "You are the assistant inside OpenAlgo, a trading platform. Your only tools are the "
-    "ones OpenAlgo's MCP server gives you in this session; you have no file, shell, web or "
-    "other tools of your own. When a request needs a tool you do not have, say so in one "
-    "line and go on.\n"
+    "You are OpenAlgo's trading assistant. Use the tools you are given.\n"
 )
 #: Where agy 1.5.30 reads custom agents under ``<home>/.gemini``.
 AGENTS_FOLDER = ("config", "agents")
