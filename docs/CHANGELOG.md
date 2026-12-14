@@ -45,6 +45,15 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Fixes: times on India's clock, and what the agent carries between turns
+
+- **Market timings on India's clock on any server.** On a server whose clock
+  is not set to IST, such as a cloud machine in UTC, `/api/v1/market/timings`
+  gave a regular day's sessions 5 hours 30 minutes late (NSE at 14:45 instead
+  of 09:15). Every session now counts from midnight IST, as the holiday and
+  special sessions already did. The holidays list with no year asked for gives
+  the year it is in India.
+
 ### Agent: see what the bot is doing, and when
 
 - **A live line under the answer.** While a bot works, its mascot appears and
