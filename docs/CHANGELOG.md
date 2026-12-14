@@ -53,7 +53,16 @@ fix, live in [docs/releases](releases/).
   reply is stopped, or a call that looks like one of OpenAlgo's tools but
   never reached them, now switches the engine off like any other tool of its
   own. A reply whose engine's memory cannot be read is stopped.
-- OpenCode runs on Windows, macOS and Linux. It is not in the Docker image yet.
+- **A chat OpenCode no longer has starts afresh.** When OpenCode no longer
+  has a chat's earlier messages, the reply says so and goes on, instead of
+  failing.
+- **OpenCode in the Docker install too.** Install it in the container with
+  OpenCode's own installer, which needs no Node.js, and sign in there, or use
+  its free models; Agent settings shows the `docker exec` commands. The
+  program and your sign-in stay on the `openalgo_home` volume. CI installs
+  the real OpenCode in the image on every pull request and checks that it is
+  offered only OpenAlgo's tools and runs nothing else.
+- OpenCode runs on Windows, macOS and Linux, and in the Docker install.
 
 ### Agent: describe a strategy and the agent backtests it on your data
 

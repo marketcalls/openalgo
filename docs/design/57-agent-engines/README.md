@@ -1091,8 +1091,21 @@ OpenAlgo does not know adds.
 - Memory: opencode 1.19.0 on Windows grew past 2 GB, and once to 6.5 GB, while
   it retried a free model's usage limit without answering the prompt, so its
   turns are capped at 4 GB.
-- Platforms: Windows, macOS and Linux through npm (`opencode-ai`). Not in the
-  Docker image (engines refuse to run in Docker for now).
+- Platforms: Windows, macOS and Linux through npm (`opencode-ai`). In the
+  Docker image, OpenCode's own installer (`curl -fsSL
+  https://opencode.ai/install | bash`, `Install.native`), which puts the
+  program in `~/.opencode/bin` on the `openalgo_home` volume; its sign-in
+  (`opencode auth login`, shown as `docker exec -it openalgo-web
+  /home/appuser/.opencode/bin/opencode auth login`) stays in its data folder
+  there too. Its private folder is under the scratch root in the container's
+  `/tmp`, so after the container is recreated a chat starts afresh with the
+  session-gone notice. CI's docker-build job installs opencode 1.19.0 in the
+  image with that installer and runs
+  `test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them`
+  there, failing the job when it does not pass.
+- Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
+  with `-32603` "OpenCode service failure" from its `session` service, which
+  `AcpLaunch.session_gone` reads as gone, so the turn starts a new session.
 
 ### Confinement
 

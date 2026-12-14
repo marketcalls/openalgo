@@ -67,6 +67,7 @@ from services.agent.engines.spec import (
     SignIn,
     StatusCheck,
     npm,
+    script,
 )
 from services.agent.engines.status import SignInStatus, bounded_text
 from services.agent.engines.turn import model_id_ok
@@ -336,6 +337,7 @@ SPEC = EngineSpec(
         steps={"posix": npm("opencode-ai"), "win32": npm("opencode-ai")},
         docs_url="https://opencode.ai/docs/",
         update_args=("upgrade",),
+        native=script("https://opencode.ai/install"),
     ),
     sign_in=SignIn(kind="terminal", terminal_args=("auth", "login"), account_label=TITLE),
     status=StatusCheck(
