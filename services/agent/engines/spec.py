@@ -372,6 +372,9 @@ class ModelList:
     listed: tuple[EngineModel, ...] = ()
     live_args: tuple[str, ...] = ()
     parse: ModelParser | None = None
+    #: A turn on the engine's default names the default ``parse`` read, which
+    #: the program run with OpenAlgo's own homes would not choose itself.
+    default_named: bool = False
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:

@@ -2045,6 +2045,23 @@ def get_default_model() -> AgProviderModel | None:
         return None
 
 
+def model_names(provider_kind: str) -> list[str]:
+    """The ``model_name`` of each model row of ``provider_kind``, oldest first;
+    empty when the table cannot be read."""
+    try:
+        rows = (
+            db_session.query(AgProviderModel.model_name)
+            .filter(AgProviderModel.provider_kind == provider_kind)
+            .order_by(AgProviderModel.id.asc())
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the agent model names")
+        return []
+    return [str(row.model_name or "") for row in rows]
+
+
 def list_models(enabled_only: bool = False) -> list[dict]:
     """Every registered model, with its key described but not shown.
 

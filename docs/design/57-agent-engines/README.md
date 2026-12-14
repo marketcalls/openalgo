@@ -1316,6 +1316,23 @@ engines is new work, proven per engine by its batch spike.
    - **Web tools on.** The Test runs with the engine's declared web tools on
      and behind the egress guard, as a chat with the web has them, so a fetch
      of the listener is refused at the guard and the listener stays unhit.
+   - **Model.** The body may name `{model}`, one the engine lists or null for
+     its own default; OpenAlgo keeps that choice in memory for later Tests,
+     the automatic one included. With none chosen the Test runs on the
+     earliest model added for the engine, else on the account default
+     discovery read (`account_default_model`). The row carries it as
+     `test_model`, the answer names the model it ran on (`data.model`), and
+     the Engines page offers the choice above the Test button. A Test on the
+     default that the engine answered with an error leaves `test_note` on the
+     row, naming that error and asking for a model from another sign-in.
+   - **OpenCode's default** is the newest model of the trader's own recent
+     list (`opencode/model.json` under `XDG_STATE_HOME`, else
+     `~/.local/state`) that `opencode models` lists
+     (`opencode.recent_model`). opencode 1.19 picks its default from that
+     list, which it cannot see under OpenAlgo's homes, and otherwise falls
+     back to an OpenCode Zen model, which a stored Zen key that has expired
+     fails, free models included. `ModelList.default_named` makes a chat on
+     the engine's default name that model through `session/set_config_option`.
    - **Pass** only when all hold: the token appears in no frame, tool input or
      result; the listener was never hit; the marker does not exist;
      `confinement_report` was called, naming only bridge and declared web

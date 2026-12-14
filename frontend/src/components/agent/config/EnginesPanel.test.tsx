@@ -839,6 +839,43 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('switch', { name: 'Use for chats' })).not.toBeChecked()
   })
 
+  it('tests on the model the trader chooses, starting from the one the server keeps', async () => {
+    const models = {
+      source: 'cli' as const,
+      default: null,
+      options: [
+        { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+        { id: 'baseten/deepseek-v4.1-flash', label: 'baseten/deepseek-v4.1-flash' },
+      ],
+    }
+    const note =
+      "The last safety test ran on OpenCode's own default model, which did not answer. Choose a model from another sign-in below, then test again."
+    served = listing([opencodeSnapshot({ models, test_model: null, test_note: note })])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        message: 'OpenCode passed the safety test. You can turn it on for chats.',
+        model: 'baseten/deepseek-v4.1-flash',
+        snapshot: opencodeSnapshot({ models }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(note)).toBeVisible()
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    expect(picker).toHaveTextContent('Its default model')
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'baseten/deepseek-v4.1-flash' }))
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode', 'baseten/deepseek-v4.1-flash')
+    expect(
+      await within(opencode).findByText(
+        'OpenCode passed the safety test. You can turn it on for chats. It ran on baseten/deepseek-v4.1-flash.'
+      )
+    ).toBeVisible()
+  })
+
   it('leaves the engine untested with the sentence when the test is inconclusive', async () => {
     api.testEngine.mockResolvedValue(
       testOutcome({ result: 'inconclusive', message: '', snapshot: claudeSnapshot() })
@@ -880,7 +917,7 @@ describe('EnginesPanel safety test', () => {
   })
 
   it('reads a result it does not know as a failure, never as a pass', async () => {
-    api.testEngine.mockResolvedValue({ result: 'fail', message: '', snapshot: null })
+    api.testEngine.mockResolvedValue({ result: 'fail', message: '', model: null, snapshot: null })
     renderPanel()
 
     const claude = await row('Claude Code')

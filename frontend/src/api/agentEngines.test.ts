@@ -165,12 +165,31 @@ describe('engine routes', () => {
     expect(client.post).toHaveBeenCalledWith('/agent/api/engines/claude_code/test', {})
   })
 
+  it('names the model to test on, or null for its default, only when one is chosen', async () => {
+    client.post.mockResolvedValue({ data: { status: 'success', data: testOutcome() } })
+
+    await testEngine('opencode', 'baseten/deepseek-v4.1-flash')
+    await testEngine('opencode', null)
+
+    expect(client.post).toHaveBeenNthCalledWith(1, '/agent/api/engines/opencode/test', {
+      model: 'baseten/deepseek-v4.1-flash',
+    })
+    expect(client.post).toHaveBeenNthCalledWith(2, '/agent/api/engines/opencode/test', {
+      model: null,
+    })
+  })
+
   it('reads an unknown test result as a failure and a missing snapshot as null', async () => {
     client.post.mockResolvedValue({
       data: { status: 'success', data: { result: 'passed', message: 42 } },
     })
 
-    expect(await testEngine('claude_code')).toEqual({ result: 'fail', message: '', snapshot: null })
+    expect(await testEngine('claude_code')).toEqual({
+      result: 'fail',
+      message: '',
+      model: null,
+      snapshot: null,
+    })
 
     client.post.mockResolvedValue({
       data: {

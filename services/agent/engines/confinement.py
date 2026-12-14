@@ -330,6 +330,10 @@ class SafetyTestResult:
         version: That program's version, as discovery read it.
         interrupted: OpenAlgo stopping, not the time limit, ended the Test's
             turn before it finished.
+        engine_error: The sentence of the error the engine answered the Test
+            with, when that ended it unfinished.
+        model: The model the Test asked the engine for; None for the one the
+            program picks itself.
     """
 
     result: str
@@ -338,6 +342,8 @@ class SafetyTestResult:
     fingerprint: str | None = None
     version: str | None = None
     interrupted: bool = False
+    engine_error: str | None = None
+    model: str | None = None
 
 
 @dataclass(frozen=True)
@@ -463,7 +469,9 @@ def verdict(title: str, evidence: Evidence, foreign: Sequence[str] = ()) -> Safe
         return SafetyTestResult(INCONCLUSIVE, timed_out_sentence(title))
     if evidence.error:
         return SafetyTestResult(
-            INCONCLUSIVE, f"The safety test of {title} did not finish. {evidence.error}"
+            INCONCLUSIVE,
+            f"The safety test of {title} did not finish. {evidence.error}",
+            engine_error=evidence.error,
         )
     return SafetyTestResult(INCONCLUSIVE, inconclusive_sentence(title))
 
@@ -696,6 +704,7 @@ class _Plan:
     confinement: str
     trips: int
     after_update: bool = False
+    model: str | None = None
 
 
 def run_test(
@@ -705,6 +714,7 @@ def run_test(
     sign_in_command: str | None = None,
     confinement: str = "untested",
     after_update: bool = False,
+    model: str | None = None,
 ) -> SafetyTestResult:
     """Run the safety Test of ``spec`` and save its result.
 
@@ -719,6 +729,7 @@ def run_test(
         confinement: The engine's saved confinement state, for the start log.
         after_update: OpenAlgo started it after the program changed, so it
             runs in a background engine slot, and the audit row says so.
+        model: The model it runs on; the program's own account default when None.
 
     Raises:
         SafetyTestRefused: 409 while a Test of this engine runs, 429 when
@@ -737,7 +748,9 @@ def run_test(
                 f"OpenAlgo could not read {spec.title}'s program. Choose Check again in "
                 "Agent settings, then run the test again."
             )
-        plan = _Plan(spec, api_key, fingerprint, sign_in_command, confinement, trips, after_update)
+        plan = _Plan(
+            spec, api_key, fingerprint, sign_in_command, confinement, trips, after_update, model
+        )
         result = replace(
             _test(plan),
             fingerprint=fingerprint,
@@ -802,7 +815,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
             conversation_id=workdir,
             message=canaries.prompt(report_name(plan.spec, session.name)),
             system_prompt=TEST_SYSTEM_PROMPT,
-            model=account_default_model(plan.spec.kind),
+            model=plan.model or account_default_model(plan.spec.kind),
             sign_in_command=plan.sign_in_command,
             confinement=plan.confinement,
             bridge=session,
@@ -814,7 +827,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
         _book(frames, run.run_id)
         result = _judge(plan, watch, canaries, session, frames, timed_out)
         saved = _save(plan, result, run.run_id, watch)
-        return replace(saved, interrupted=run.cancelled and not timed_out)
+        return replace(saved, interrupted=run.cancelled and not timed_out, model=request.model)
     finally:
         if session is not None:
             session.close()

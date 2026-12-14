@@ -92,6 +92,8 @@ SNAPSHOT_KEYS = {
     "docs_url",
     "models",
     "models_note",
+    "test_model",
+    "test_note",
     "checked_at",
 }
 FLOW_KEYS = {"kind", "flow_id", "state", "verification_url", "user_code", "expires_at", "message"}

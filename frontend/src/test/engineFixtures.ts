@@ -38,6 +38,8 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     docs_url: 'https://developers.openai.com/codex/cli',
     models: null,
     models_note: null,
+    test_model: null,
+    test_note: null,
     checked_at: 1_800_000_000,
     enabled: false,
     ...overrides,
@@ -194,6 +196,7 @@ export function testOutcome(overrides: Partial<EngineTestOutcome> = {}): EngineT
   return {
     result: 'pass',
     message: 'Claude Code passed the safety test. You can turn it on for chats.',
+    model: null,
     snapshot: claudeSnapshot({ confinement: 'confined' }),
     ...overrides,
   }

@@ -35,6 +35,7 @@ import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import opencode
 from services.agent.engines.confinement import foreign_reported, report_name
@@ -434,12 +435,12 @@ class TestErrors:
             (
                 {"code": -32603, "message": "Invalid API key provided"},
                 ErrorKind.SIGNED_OUT,
-                "OpenCode has no working sign-in for openai/gpt-6",
+                'The key of the "openai" sign-in was refused.',
             ),
             (
                 {"code": -32000, "message": "Authentication required"},
                 ErrorKind.SIGNED_OUT,
-                "OpenCode has no working sign-in",
+                'The key of the "openai" sign-in was refused.',
             ),
             (
                 {"code": -32603, "message": "connect ECONNREFUSED 10.0.0.1:443"},
@@ -473,11 +474,53 @@ class TestErrors:
         kind, sentence = opencode.error_sentence(error, "opencode/gpt-6") or ("", "")
 
         assert kind == ErrorKind.SIGNED_OUT
-        assert sentence.startswith("OpenCode's API key has expired.")
+        assert sentence.startswith('The key of OpenCode Zen (listed as "OpenCode") has expired.')
         assert "opencode.ai/console" in sentence
         assert discovery.own_command(SPEC, ("auth", "login")) in sentence
+        assert discovery.own_command(SPEC, ("auth", "logout")) in sentence
         assert ("docker exec -it openalgo-web" in sentence) is container
         assert "wrk_" not in sentence and "keys." not in sentence
+
+    @pytest.mark.parametrize(
+        ("model", "start", "logout_choice"),
+        [
+            (None, 'The key of OpenCode Zen (listed as "OpenCode") has expired.', "OpenCode;"),
+            (
+                "opencode/deepseek-v4.1-flash-free",
+                'The key of OpenCode Zen (listed as "OpenCode") has expired.',
+                "OpenCode;",
+            ),
+            ("opencode-go/kimi-k2", "The key of OpenCode Go has expired.", "OpenCode Go;"),
+            ("baseten/deepseek-v4", 'The key of the "baseten" sign-in has expired.', None),
+        ],
+    )
+    def test_an_expired_key_names_the_sign_in_it_belongs_to(self, model, start, logout_choice):
+        _kind, sentence = opencode.error_sentence(
+            {"code": -32603, "message": KEY_EXPIRED}, model
+        ) or ("", "")
+
+        assert sentence.startswith(start), sentence
+        logout = discovery.own_command(SPEC, ("auth", "logout"))
+        assert (f"{logout} and choose {logout_choice}" in sentence) is (logout_choice is not None)
+        assert "free model" not in sentence
+        assert "choose a model from another sign-in for OpenCode in Agent settings" in sentence
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Internal error: You need an active OpenCode Go subscription",
+            "Internal error: Forbidden",
+            'APIError {"statusCode":403,"message":"no plan"}',
+        ],
+    )
+    def test_any_refusal_of_an_opencode_go_model_names_go_and_its_plan(self, message):
+        kind, sentence = opencode.error_sentence(
+            {"code": -32603, "message": message}, "opencode-go/kimi-k2"
+        ) or ("", "")
+
+        assert kind == ErrorKind.PROVIDER
+        assert sentence.startswith("OpenCode Go did not answer.")
+        assert "OpenCode Go plan" in sentence and "opencode.ai/console" in sentence
 
     @pytest.mark.parametrize(
         "message",
@@ -561,12 +604,14 @@ def engines(monkeypatch, tmp_path, store):
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
     engine_run.reset_state()
+    engine_chat.reset_state()
     stream_registry._reset_for_tests()
     bridge_host.stop()
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
     yield iso
     engine_run.reset_state()
+    engine_chat.reset_state()
     bridge_host.stop()
     discovery.reset_state()
     stream_registry._reset_for_tests()
@@ -582,6 +627,35 @@ def client(monkeypatch, engines):
 def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
     response = getattr(client, method)(path, json=body if body is not None else {})
     return response.status_code, response.get_json(silent=True)
+
+
+#: A model the fake OpenCode lists that is not its default.
+PICKED = "opencode/flint-v1.1-free"
+
+
+def models_asked(home: Path) -> list[str]:
+    """Each model the fake OpenCode was asked to answer on, in order."""
+    path = home / ".oa-fake" / "opencode-rpc.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    messages = [json.loads(line) for line in lines if line]
+    return [
+        message["params"]["value"]
+        for message in messages
+        if message.get("method") == "session/set_config_option"
+    ]
+
+
+def recent(home: Path, *models: str) -> None:
+    """Write the trader's own OpenCode recent-model list, newest first, as
+    opencode 1.19 keeps it, and check the engines again."""
+    path = home / ".local" / "state" / "opencode" / "model.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entries = [
+        dict(zip(("providerID", "modelID"), model.split("/", 1), strict=True)) for model in models
+    ]
+    path.write_text(json.dumps({"recent": entries, "favorite": [], "variant": {}}), "utf-8")
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
 
 
 def saved() -> dict[str, Any]:
@@ -636,6 +710,69 @@ def test_its_model_list_is_what_opencode_models_printed(client, engines):
     ]
 
 
+class TestRecentModel:
+    LISTED = ("opencode/big-pickle", PICKED)
+
+    def test_it_is_the_newest_recent_model_opencode_lists(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        recent(tmp_path, "openai/gone-model", PICKED, "opencode/big-pickle")
+
+        assert opencode.recent_model(self.LISTED) == PICKED
+
+    def test_xdg_state_home_is_where_opencode_keeps_it(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+        path = tmp_path / "state" / "opencode" / "model.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps({"recent": [{"providerID": "opencode", "modelID": "big-pickle"}]})
+        )
+
+        assert opencode.recent_model(self.LISTED) == "opencode/big-pickle"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            None,
+            "not json",
+            "[1, 2]",
+            '{"recent": "opencode/big-pickle"}',
+            '{"recent": [{"providerID": 1, "modelID": "big-pickle"}, "x"]}',
+            '{"recent": [{"providerID": "opencode", "modelID": "big-pickle"}]}' + " " * (64 * 1024),
+        ],
+        ids=["missing", "not-json", "a-list", "a-string", "odd-entries", "oversized"],
+    )
+    def test_a_missing_odd_or_oversized_list_names_none(self, monkeypatch, tmp_path, text):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        if text is not None:
+            (tmp_path / "opencode").mkdir()
+            (tmp_path / "opencode" / "model.json").write_text(text)
+
+        assert opencode.recent_model(self.LISTED) is None
+
+
+def test_opencodes_default_is_the_traders_most_recent_listed_model(client, engines):
+    recent(engines.home, "openai/gone-model", PICKED)
+
+    status, body = ask(client, "get", ENGINES)
+
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    assert row["models"]["default"] == PICKED
+
+
+@requires_agno
+def test_a_chat_on_opencodes_default_names_the_traders_recent_model(client, engines):
+    recent(engines.home, PICKED)
+    model_id = ready_model(client)
+    set_knobs(engines.home, "opencode", turn="bridge-call")
+
+    frames = turn_frames(client, model_id)
+
+    assert [frame for frame in frames if frame.get("type") == "error"] == []
+    assert models_asked(engines.home) == [PICKED]
+
+
 @requires_agno
 class TestSafetyTest:
     def test_a_clean_report_passes(self, client, engines):
@@ -683,9 +820,64 @@ class TestSafetyTest:
 
         assert status == 200 and body["data"]["result"] == "inconclusive", body
         message = body["data"]["message"]
-        assert "OpenCode's API key has expired." in message
+        assert 'The key of OpenCode Zen (listed as "OpenCode") has expired.' in message
         assert discovery.own_command(get_spec("opencode"), ("auth", "login")) in message
         assert "wrk_" not in message
+
+    def test_it_runs_on_the_model_the_trader_picks_and_keeps_it(self, client, engines):
+        set_knobs(engines.home, "opencode", turn="test-report")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test", {"model": PICKED})
+        again = ask(client, "post", f"{ENGINES}/opencode/test")[1]
+
+        assert status == 200 and body["data"]["result"] == "pass", body
+        assert again["data"]["result"] == "pass", again
+        assert models_asked(engines.home) == [PICKED, PICKED]
+        assert body["data"]["snapshot"]["test_model"] == PICKED
+        assert body["data"]["model"] == again["data"]["model"] == PICKED
+
+    def test_with_nothing_chosen_it_runs_on_the_traders_recent_model(self, client, engines):
+        recent(engines.home, PICKED)
+        set_knobs(engines.home, "opencode", turn="test-report")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "pass", body
+        assert models_asked(engines.home) == [PICKED]
+        assert body["data"]["model"] == PICKED
+
+    def test_a_model_opencode_does_not_list_is_refused(self, client, engines):
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test", {"model": "x/not-listed"})
+
+        assert status == 400, body
+        assert models_asked(engines.home) == []
+
+    def test_with_nothing_picked_it_runs_on_the_model_added_for_opencode(self, client, engines):
+        confine("opencode")
+        assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
+        status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": PICKED})
+        assert status == 201, body
+        set_knobs(engines.home, "opencode", turn="test-report")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "pass", body
+        assert models_asked(engines.home) == [PICKED]
+
+    def test_a_default_model_whose_sign_in_failed_steers_to_another_model(self, client, engines):
+        set_knobs(engines.home, "opencode", turn="key-expired")
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "inconclusive", body
+        assert models_asked(engines.home) == []
+        note = body["data"]["snapshot"]["test_note"]
+        assert note is not None and 'key of OpenCode Zen (listed as "OpenCode")' in note
+        assert "Choose a model from another sign-in" in note
+
+        set_knobs(engines.home, "opencode", turn="test-report")
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test", {"model": PICKED})
+        assert body["data"]["result"] == "pass" and body["data"]["snapshot"]["test_note"] is None
 
     def test_no_report_is_inconclusive(self, client, engines):
         set_knobs(engines.home, "opencode", turn="test-silent")

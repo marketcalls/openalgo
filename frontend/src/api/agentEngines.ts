@@ -19,7 +19,7 @@
  * | getEngineSignIn      | GET    /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
- * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{}`              | EngineTestOutcome    |
+ * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{model?}`        | EngineTestOutcome    |
  *
  * `setEngineEnabled` and `addEngineModel` answer `{status, data, message}`;
  * the page shows that `message`. A PUT carries `enabled` or `cli_path`, never
@@ -30,7 +30,8 @@
  * fixed short prompt, on the account that program is signed in to, and can
  * take about three minutes. It answers 409 while a test of that engine runs
  * and 400 for an engine that cannot be tested now (not installed, signed out,
- * outdated, or one whose chats come in a later update).
+ * outdated, or one whose chats come in a later update) or for a `model` it
+ * does not list.
  *
  * Security invariants of this contract:
  *
@@ -214,6 +215,17 @@ export interface EngineSnapshot {
   models: EngineModelList | null
   /** Why an installed engine has no list (signed out, no answer), or null. */
   models_note: string | null
+  /**
+   * The model the safety test runs on unless the trader chooses another: the
+   * one chosen for it last, else the earliest model added for the engine;
+   * null for the engine's own default.
+   */
+  test_model: string | null
+  /**
+   * Why the next safety test should run on another model, as when the last
+   * one ran on the engine's own default and its sign-in did not answer; or null.
+   */
+  test_note: string | null
   /** Unix seconds of the last probe; null before the first one finishes. */
   checked_at: number | null
   /** Turned on for chats (`ag_engine.enabled`); false when the engine has no row. */
@@ -246,6 +258,8 @@ export interface EngineTestOutcome {
   result: EngineTestResult
   /** The server's sentence about the result, shown as is; empty when it sent none. */
   message: string
+  /** The model the test ran on, or null for the one the program picks itself. */
+  model: string | null
   /** The engine as it stands after the test, or null when the reply carried none. */
   snapshot: EngineSnapshot | null
 }
@@ -317,6 +331,9 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     loads_personal_instructions: engine.loads_personal_instructions === true,
     sandbox_blocked: engine.sandbox_blocked === true,
     signs_in_own_home: engine.signs_in_own_home === true,
+    test_model: typeof engine.test_model === 'string' ? engine.test_model : null,
+    test_note:
+      typeof engine.test_note === 'string' && engine.test_note.trim() ? engine.test_note : null,
   }
 }
 
@@ -342,16 +359,24 @@ function readTestResult(result: unknown): EngineTestResult {
   return result === 'pass' || result === 'inconclusive' ? result : 'fail'
 }
 
-/** Run the safety test. Resolves when the test has finished, which can take about three minutes. */
-export async function testEngine(kind: EngineKind): Promise<EngineTestOutcome> {
+/**
+ * Run the safety test, on `model` when given (a model the engine lists, or
+ * null for its own default), which later tests keep. Resolves when the test
+ * has finished, which can take about three minutes.
+ */
+export async function testEngine(
+  kind: EngineKind,
+  model?: string | null
+): Promise<EngineTestOutcome> {
   const response = await webClient.post<{ data?: Partial<EngineTestOutcome> }>(
     engineUrl(kind, '/test'),
-    {}
+    model === undefined ? {} : { model }
   )
   const outcome = response.data?.data
   return {
     result: readTestResult(outcome?.result),
     message: typeof outcome?.message === 'string' ? outcome.message : '',
+    model: typeof outcome?.model === 'string' && outcome.model ? outcome.model : null,
     snapshot: outcome?.snapshot ? readSnapshot(outcome.snapshot) : null,
   }
 }

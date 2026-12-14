@@ -341,8 +341,56 @@ def _refusal_kind(status: int) -> str:
     return str(ErrorKind.INTERNAL if status >= 500 else ErrorKind.CONFIG)
 
 
+class _Unpicked:
+    """No model named in a safety Test request."""
+
+
+UNPICKED = _Unpicked()
+#: The model the trader last chose for each engine's safety Test; None is the
+#: engine's own default.
+_test_models: dict[str, str | None] = {}
+#: Why the last Test on each engine's own default model did not answer.
+_default_refused: dict[str, str] = {}
+_test_choice_lock = real_threading.Lock()
+
+
+def safety_test_model(kind: str) -> str | None:
+    """The model the safety Test of ``kind`` runs on: the one the trader chose for
+    it last, else the earliest model added for the engine, else None, the
+    engine's own default."""
+    with _test_choice_lock:
+        if kind in _test_models:
+            return _test_models[kind]
+    for name in agent_db.model_names(ENGINE_PROVIDER_KIND):
+        target = parse_model_name(name)
+        if target is not None and target.engine_kind == kind and target.model is not None:
+            return target.model
+    return None
+
+
+def safety_test_note(kind: str, test_model: str | None) -> str | None:
+    """Why the next Test should run on another model: it would run on the
+    engine's own default (``test_model``, from :func:`safety_test_model`, is
+    None), on which the last Test did not answer."""
+    if test_model is not None:
+        return None
+    with _test_choice_lock:
+        refused = _default_refused.get(kind)
+    if refused is None:
+        return None
+    return (
+        f"The last safety test ran on {get_spec(kind).title}'s own default model, which did "
+        f"not answer. {refused} Choose a model from another sign-in below, then test again."
+    )
+
+
 def run_engine_test(
-    kind: str, *, api_key: str, sign_in_command: str | None, after_update: bool = False
+    kind: str,
+    *,
+    api_key: str,
+    sign_in_command: str | None,
+    after_update: bool = False,
+    model: str | None | _Unpicked = UNPICKED,
 ) -> confinement.SafetyTestResult:
     """Run the safety Test of ``kind`` and record what it means for its model rows.
 
@@ -353,11 +401,15 @@ def run_engine_test(
         api_key: The trader's OpenAlgo API key, for the bridge's read tools.
         sign_in_command: The sign-in command Agent settings shows.
         after_update: OpenAlgo started it after the program changed.
+        model: The model the trader chose for the Test, one the engine lists,
+            or None for its own default; kept for later Tests. Unpicked runs
+            on :func:`safety_test_model`.
 
     Raises:
         UnknownEngine: ``kind`` names no engine.
-        EngineRefusal: 400 for an engine whose chats are not in this release
-            or whose program cannot answer now, 409 while a Test of it runs,
+        EngineRefusal: 400 for an engine whose chats are not in this release,
+            whose program cannot answer now or that does not list ``model``,
+            409 while a Test of it runs,
             429 when every engine slot is taken, 500 when it could not be
             prepared.
         SQLAlchemyError: The engine's saved switch could not be read.
@@ -366,6 +418,14 @@ def run_engine_test(
     refusal = test_refusal(spec)
     if refusal is not None:
         raise EngineRefusal(refusal)
+    if not isinstance(model, _Unpicked):
+        if model is not None and model not in _model_options(kind):
+            raise EngineRefusal(
+                f"Choose one of the models {spec.title} lists, or its default model."
+            )
+        with _test_choice_lock:
+            _test_models[kind] = model
+    chosen = safety_test_model(kind)
     switch = agent_engines_db.engine_switch(kind)
     try:
         result = confinement.run_test(
@@ -374,11 +434,18 @@ def run_engine_test(
             sign_in_command=sign_in_command,
             confinement=switch.confinement,
             after_update=after_update,
+            model=chosen,
         )
     except confinement.SafetyTestRefused as exc:
         raise EngineRefusal(
             exc.sentence, status=exc.status, kind=_refusal_kind(exc.status)
         ) from None
+    if chosen is None:
+        with _test_choice_lock:
+            if result.engine_error is not None:
+                _default_refused[kind] = result.engine_error
+            else:
+                _default_refused.pop(kind, None)
     if not after_update:
         retest.forget_outcome(kind)
     record_engine_rows(spec)
@@ -396,6 +463,14 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
             f"{row.display_name} does not name an engine OpenAlgo knows. Remove it from the "
             "model list and add the engine again from Agent settings."
         ) from None
+
+
+def named_default(spec: EngineSpec) -> str | None:
+    """The model a turn on ``spec``'s default names, for an engine that would not
+    choose that default itself (``ModelList.default_named``); else None."""
+    if not spec.models.default_named:
+        return None
+    return confinement.account_default_model(spec.kind)
 
 
 def _model_options(kind: str) -> dict[str, str]:
@@ -711,10 +786,13 @@ def forget_conversation(conversation_id: int) -> None:
 
 
 def reset_state() -> None:
-    """Forget every kept session and every delete. For tests."""
+    """Forget every kept session, every delete and the chosen Test models. For tests."""
     with _unsaved_lock:
         _unsaved.clear()
         _deleted.clear()
+    with _test_choice_lock:
+        _test_models.clear()
+        _default_refused.clear()
 
 
 def _prune_deleted(now: float) -> None:
@@ -1055,7 +1133,7 @@ def _claim(
             images=images_of(files),
             documents=_documents(files),
             system_prompt=system_prompt(tools=tools),
-            model=model or turn.target.model,
+            model=model or turn.target.model or named_default(turn.spec),
             effort=effort,
             session_id=turn.session_id,
             sign_in_command=sign_in_command,
