@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from agent_engines_harness import (
     write_launcher,
 )
 
-from services.agent.engines import discovery
+from services.agent.engines import discovery, jsonrpc, procs
 from services.agent.engines.discovery import (
     CommandContext,
     CommandRefused,
@@ -242,6 +243,51 @@ def test_the_real_codex_sandbox_reads_as_it_runs(tmp_path):
     if expected:
         assert blocked is (expected == "blocked"), started.stderr
     print(f"real Codex sandbox blocked: {blocked}")
+
+
+REAL_GROK = os.environ.get("OA_REAL_GROK")
+#: grok serves ACP on stdin and stdout with `agent stdio`; --permission-mode is a
+#: global flag, so it goes first (grok 1.0.x).
+GROK_ACP = ("--permission-mode", "default", "agent", "stdio")
+ACP_INITIALIZE = {
+    "protocolVersion": 1,
+    "clientCapabilities": {
+        "fs": {"readTextFile": False, "writeTextFile": False},
+        "terminal": False,
+    },
+}
+
+
+@pytest.mark.skipif(not REAL_GROK, reason="CI installs the real Grok Build in the image for this")
+def test_the_real_grok_is_found_where_its_installer_puts_it_and_answers_acp_initialize():
+    spec = get_spec("grok")
+    state = discovery.probe_engine(spec, dirs=discovery.build_search_path(login_shell=False))
+
+    assert state.installed is True and not state.outdated, state.reason
+    assert os.path.realpath(state.path or "") == os.path.realpath(str(REAL_GROK))
+    assert state.sign_in is not None and state.sign_in.signed_in is False, state.sign_in
+
+    cwd, tmp = procs.probe_dirs()
+    env = procs.child_env(spec, "acp_probe", search_path=os.environ.get("PATH", ""), tmp_dir=tmp)
+    piped = procs.Stdio(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = procs.spawn([*state.argv, *GROK_ACP], env=env, cwd=cwd, purpose="acp_probe", stdio=piped)
+    answer: object
+    try:
+        answer = jsonrpc.Channel(proc, output_cap=1 << 20).request(
+            "initialize", ACP_INITIALIZE, deadline=time.monotonic() + 60
+        )
+    except (jsonrpc.ChannelClosed, jsonrpc.RpcError, TimeoutError) as failed:
+        answer = failed
+    finally:
+        reaped = procs.kill_tree(proc)
+        procs.kill_leftover_group(proc)
+    said = proc.stderr.read().decode("utf-8", "replace")[-2000:]
+
+    assert reaped, said
+    assert isinstance(answer, dict) and answer.get("protocolVersion") == 1, (answer, said)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(proc.pid, 0)
+    print(f"real Grok Build {state.version} answered ACP initialize in {sorted(answer)}")
 
 
 def test_the_wrong_program_knob_is_refused_too(engines):
@@ -912,6 +958,11 @@ def test_docker_commands_run_in_the_container_with_installers_that_need_no_node(
     assert sign_in_command(codex, codex_path, DOCKER) == (
         f"{IN_DOCKER} {codex_path} login --device-auth"
     )
+    grok_path = "/home/appuser/.grok/bin/grok"
+    assert (
+        sign_in_command(grok, grok_path, DOCKER) == f"{IN_DOCKER} {grok_path} login --device-auth"
+    )
+    assert sign_out_command(grok, grok_path, DOCKER) == f"{IN_DOCKER} {grok_path} logout"
 
 
 def test_an_engine_whose_vendor_ships_only_through_npm_says_so_in_docker():
@@ -980,12 +1031,18 @@ def test_a_copy_this_account_cannot_write_is_updated_by_a_per_user_install():
     assert install_command(claude, local) == ("npm install -g @anthropic-ai/claude-code", None)
 
 
+WINDOWS_GROK = (
+    "OpenAlgo does not support Grok Build on Windows yet. "
+    "On this system OpenAlgo offers Claude Code, Codex and OpenCode."
+)
+
+
 def test_windows_commands_are_written_for_powershell_and_grok_has_none():
     claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
     windows = CommandContext("win32")
 
     assert windows.shell == "powershell" and CommandContext("linux").shell == "sh"
-    assert install_command(grok, windows) == (None, "Grok Build is not available on Windows.")
+    assert install_command(grok, windows) == (None, WINDOWS_GROK)
     assert install_command(claude, windows) == ("npm install -g @anthropic-ai/claude-code", None)
     assert sign_in_command(claude, r"C:\Users\a b\AppData\Roaming\npm\claude.cmd", windows) == (
         r"& 'C:\Users\a b\AppData\Roaming\npm\claude.cmd' auth login"
@@ -1081,8 +1138,8 @@ def test_grok_is_not_looked_for_or_started_on_windows(monkeypatch, engines):
     assert grok.folders_for("win32") == ()
     assert not any(".grok" in str(folder) for folder in discovery.known_folders(platform="win32"))
     assert state.available is False and state.installed is None
-    assert state.reason == "Grok Build is not available on Windows."
-    assert not check.ok and check.message == "Grok Build is not available on Windows."
+    assert state.reason == WINDOWS_GROK
+    assert not check.ok and check.message == WINDOWS_GROK
     assert calls(engines.home, "grok") == []
 
 
