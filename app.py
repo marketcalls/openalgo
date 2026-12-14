@@ -52,6 +52,7 @@ from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.agent_backtests import agent_backtests_bp  # The agent's backtest files
 from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
+from blueprints.agent_transfer import agent_transfer_bp
 from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
@@ -377,6 +378,7 @@ def create_app():
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
     app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
+    app.register_blueprint(agent_transfer_bp)
     app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
     app.register_blueprint(agent_backtests_bp)  # The agent's backtest files
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint

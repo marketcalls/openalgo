@@ -22,7 +22,7 @@ from sqlalchemy.exc import OperationalError
 
 import blueprints.agent as agent_routes
 from database import agent_db
-from services.agent import automation_switches, bot_file, bots, learned_skills, memory
+from services.agent import automation_switches, bots, learned_skills, memory
 from services.agent.engines import bridge_host
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
@@ -342,24 +342,6 @@ class TestEditing:
         assert call(routes, "get", "/bots/builtin/automations")[1]["data"]["on"] == {
             "builtin": False
         }
-
-    def test_its_file_carries_its_name_look_job_and_tools(self, routes: Any) -> None:
-        values = {
-            "name": "Desk",
-            "description": "Watches NIFTY",
-            "instructions": "Only options.",
-            "color": "purple",
-            "shape": "star",
-            "toolkits": ["market"],
-        }
-        assert call(routes, "patch", "/bots/builtin", values)[0] == 200
-
-        response = routes.client.get(f"{API}/bots/builtin/export")
-
-        assert response.status_code == 200
-        exported = response.get_json()["bot"]
-        assert {field: exported[field] for field in values} == values
-        assert bot_file.file_name("Desk") in response.headers["Content-Disposition"]
 
     def test_its_memory_and_journal_are_read_by_the_same_ref(self, routes: Any) -> None:
         assert call(routes, "get", "/bots/builtin/memory")[0] == 200

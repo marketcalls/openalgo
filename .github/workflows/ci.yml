@@ -199,6 +199,7 @@ jobs:
             test/test_agent_search.py \
             test/test_agent_memory.py \
             test/test_agent_memory_search.py \
+            test/test_agent_redaction.py \
             test/test_agent_memory_notice.py \
             test/test_agent_bot_history.py \
             test/test_agent_learned_skills.py \
@@ -249,6 +250,8 @@ jobs:
             test/test_agent_routines.py \
             test/test_agent_watches.py \
             test/test_agent_bot_file.py \
+            test/test_agent_transfer.py \
+            test/test_agent_transfer_safety.py \
             test/test_agent_order_watches.py \
             test/test_agent_inbox.py \
             test/test_agent_reports.py \
@@ -563,6 +566,7 @@ jobs:
           test/test_agent_search.py
           test/test_agent_memory.py
           test/test_agent_memory_search.py
+          test/test_agent_redaction.py
           test/test_agent_memory_notice.py
           test/test_agent_bot_history.py
           test/test_agent_learned_skills.py
@@ -611,6 +615,8 @@ jobs:
           test/test_agent_routines.py
           test/test_agent_watches.py
           test/test_agent_bot_file.py
+          test/test_agent_transfer.py
+          test/test_agent_transfer_safety.py
           test/test_agent_order_watches.py
           test/test_agent_inbox.py
           test/test_agent_reports.py
