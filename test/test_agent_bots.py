@@ -32,6 +32,7 @@ from services.agent import (
     prompts,
 )
 from services.agent import tools as agent_tools
+from services.agent.commands.levels import CommandGrant
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.chat import TurnTools
 from services.agent.mcp import prompt as mcp_prompt
@@ -401,15 +402,24 @@ class TestScope:
 
         assert replace(scoped, skill_toolkits=frozenset(), skills_off=()) == asked
         assert scoped.skills == frozenset()
-        assert [name for name, _title in scoped.skills_off] == ["openscript", "flow-builder"]
+        assert [name for name, _title in scoped.skills_off] == [
+            "openscript",
+            "flow-builder",
+            "backtesting",
+        ]
         assert scoped.skill_toolkits == {bots.SKILL_CARD_TOOLKIT}
 
-    def test_a_bot_offers_only_its_toolkits(self) -> None:
+    @pytest.mark.parametrize("commands_on", [False, True], ids=["commands off", "commands on"])
+    def test_a_bot_offers_only_its_toolkits(self, commands_on: bool, tmp_path: Path) -> None:
         bot = bots.Bot(id=1, name="b", toolkits=frozenset({"market", "symbols"}), may_trade=True)
+        grant = CommandGrant(level="ask", folder=str(tmp_path), bot_id=1, bot_name="b")
+        asked = context(commands=grant if commands_on else None)
 
-        keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(context(), bot))}
+        keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(asked, bot))}
 
-        assert keys == {"market", "symbols", *bots.ALWAYS_OFFERED, bots.SKILL_CARD_TOOLKIT}
+        offered = {"market", "symbols", bots.ORDERS_TOOLKIT, bots.SETTING_TOOLKIT}
+        offered |= {bots.SKILL_CARD_TOOLKIT}
+        assert keys == offered | ({bots.COMMANDS_TOOLKIT} if commands_on else set())
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:
         with pytest.raises(ValueError, match="does not exist: orders"):
@@ -458,6 +468,7 @@ def tool_owners(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, st
                 surface=surface,
                 mcp_enabled=False,
                 skills=frozenset({"openscript"}),
+                skill_toolkits=skill_registry.brought_toolkits(),
                 skills_off=(("flow-builder", "Flow"),),
             )
             for spec in agent_tools.select_specs(asked):

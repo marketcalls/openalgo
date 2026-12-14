@@ -4,6 +4,7 @@ import {
   ROUTINE_RESUME_TOOL,
 } from '@/lib/agent/automations'
 import { isSaveTool } from '@/lib/agent/saves'
+import { CommandRequest } from './CommandRequest'
 import { McpActionRequest } from './McpActionRequest'
 import {
   RoutineCodeRequest,
@@ -58,6 +59,8 @@ interface ParkedCallProps {
   missing: readonly string[]
   /** A call to a connector, shown as the exact arguments that would leave this machine. */
   connector: boolean
+  /** A command for this computer, shown whole with its folder. */
+  command?: boolean
 }
 
 /**
@@ -65,8 +68,9 @@ interface ParkedCallProps {
  * what they approve is what they read: a routine's whole code, a resume, a
  * delete, a save, a connector call, else the call and its arguments.
  */
-export function ParkedCall({ tool, args, missing, connector }: ParkedCallProps) {
+export function ParkedCall({ tool, args, missing, connector, command }: ParkedCallProps) {
   if (connector) return <McpActionRequest args={args} />
+  if (command) return <CommandRequest args={args} />
   if (tool === ROUTINE_CODE_TOOL) return <RoutineCodeRequest args={args} missing={missing} />
   if (tool === ROUTINE_RESUME_TOOL) return <RoutineResumeRequest args={args} missing={missing} />
   if (tool === ROUTINE_DELETE_TOOL) return <RoutineDeleteRequest args={args} missing={missing} />

@@ -59,7 +59,11 @@ def skills_section(skills: Sequence[LoadedSkill], *, saves: bool = True) -> Prom
         key="skills",
         title="SKILLS",
         order=SKILLS_SECTION_ORDER,
-        toolkits=frozenset({"skills", "flow_gen", "openscript_gen"}),
+        toolkits=frozenset(
+            {"skills", "flow_gen", "openscript_gen"}.union(
+                *(skill.spec.toolkits for skill in skills)
+            )
+        ),
         body="\n\n".join((_PREAMBLE, *(() if saves else (_NO_SAVES,)), "\n".join(entries))),
     )
 

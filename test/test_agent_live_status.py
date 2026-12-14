@@ -36,6 +36,7 @@ from services.agent import tools as agent_tools  # noqa: E402
 from services.agent.engines import bridge_tools  # noqa: E402
 from services.agent.frames import STATUS_PHRASE_MAX, STATUS_STEPS  # noqa: E402
 from services.agent.mcp import registry  # noqa: E402
+from services.agent.skills import registry as skill_registry  # noqa: E402
 from services.agent.tools import ToolContext  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -85,6 +86,8 @@ def every_tool_name(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> set[str]
                 web_search_enabled=True,
                 mcp_enabled=True,
                 surface=surface,
+                skills=frozenset(skill.name for skill in skill_registry.SKILLS),
+                skill_toolkits=skill_registry.brought_toolkits(),
             )
             for toolkit in agent_tools.build_toolkits(asked):
                 names.update(toolkit.functions)
@@ -164,6 +167,26 @@ def test_every_tool_a_bot_can_run_has_words_a_trader_would_use(
             "analysis",
         ),
         ("close_position", {"symbol": "SBIN"}, "Closing your SBIN position", "orders"),
+        (
+            "run_backtest",
+            {"strategy_code": 'class A(bt.Strategy):\n    symbol, interval = "sbin", "D"\n'},
+            "Backtesting a strategy on SBIN",
+            "analysis",
+        ),
+        (
+            "run_backtest",
+            {"strategy_code": "class A(bt.Strategy):\n    symbol = 'RELIANCE'\n"},
+            "Backtesting a strategy on RELIANCE",
+            "analysis",
+        ),
+        (
+            "run_backtest",
+            {"strategy_code": 'class A(bt.Strategy):\n    symbol = "{x}"\n'},
+            "Backtesting a strategy",
+            "analysis",
+        ),
+        ("run_backtest", {}, "Backtesting a strategy", "analysis"),
+        ("indicator_help", {"names": "ema"}, "Reading about indicators", "reading"),
     ],
 )
 def test_a_tool_is_said_from_its_arguments(name, args, phrase, step) -> None:

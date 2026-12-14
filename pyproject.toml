@@ -207,6 +207,7 @@ exclude = [
     "db",
     "log",
     "strategies",
+    ".claude/skills/backtesting/examples",
 ]
 
 [tool.ruff.lint]

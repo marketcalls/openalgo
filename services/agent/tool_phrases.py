@@ -31,6 +31,8 @@ QUERY_MAX = 32
 
 _SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9&_.\-]{0,29}$")
 _INDICATOR = re.compile(r"^[A-Za-z][A-Za-z0-9_ ]{0,23}$")
+#: The ``symbol`` a backtest strategy's class sets, alone or first in a tuple.
+_STRATEGY_SYMBOL = re.compile(r"""^[ \t]*symbol\b[^=\n]*=[ \t]*["']([^"'\n]{1,30})["']""", re.M)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +152,13 @@ def _compute(args: Args) -> str:
     return _with("Working out an indicator on {}", sym, "Working out an indicator")
 
 
+def _backtest(args: Args) -> str:
+    code = args.get("strategy_code")
+    found = _STRATEGY_SYMBOL.search(code) if isinstance(code, str) else None
+    sym = symbol(found.group(1)) if found else None
+    return _with("Backtesting a strategy on {}", sym, "Backtesting a strategy")
+
+
 def _tool(step: str, words: str) -> ToolWords:
     return ToolWords(step, lambda _args: words)
 
@@ -213,6 +222,9 @@ PHRASES: Mapping[str, ToolWords] = {
         ANALYSIS, "Working out indicators on {}", "Working out indicators"
     ),
     "scan_symbols": ToolWords(ANALYSIS, _scan),
+    # Backtesting
+    "run_backtest": ToolWords(ANALYSIS, _backtest),
+    "indicator_help": _tool(READING, "Reading about indicators"),
     # Market
     "show_instrument": _sym(PRICES, "Pulling up {}", "Pulling up an instrument"),
     "stream_quotes": ToolWords(PRICES, _stream_quotes),
@@ -233,6 +245,7 @@ PHRASES: Mapping[str, ToolWords] = {
     "read_ui_guide": _tool(READING, "Reading how to draw a view"),
     "describe_tools": _tool(READING, "Looking through its tools"),
     "call_tool": _tool("working", "Working on it"),
+    "run_command": _tool("working", "Running a command on this computer"),
     "show_setting": _tool(READING, "Finding the setting for that"),
     # Views and charts
     "render_ui": _tool(CHARTS, "Drawing a view"),

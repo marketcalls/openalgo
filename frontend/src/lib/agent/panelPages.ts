@@ -13,13 +13,21 @@ export interface PanelView {
 }
 
 /** A page of a bot's panel, opened over its details. */
-export type PanelPage = 'settings' | 'instructions' | 'tools' | 'connectors' | 'skills' | 'history'
+export type PanelPage =
+  | 'settings'
+  | 'instructions'
+  | 'tools'
+  | 'connectors'
+  | 'commands'
+  | 'skills'
+  | 'history'
 
 export const PAGE_TITLES: Record<PanelPage, string> = {
   settings: 'Settings',
   instructions: 'Instructions',
   tools: 'Tools',
   connectors: 'Connectors',
+  commands: 'Commands',
   skills: 'Skills',
   history: 'History',
 }
@@ -33,7 +41,7 @@ export const PAGE_TITLES: Record<PanelPage, string> = {
  */
 export function viewForSettings(value: string | null): PanelView | null {
   if (value === 'details') return { tab: 'details', pages: [] }
-  if (value === 'tools' || value === 'connectors' || value === 'skills')
+  if (value === 'tools' || value === 'connectors' || value === 'skills' || value === 'commands')
     return { tab: 'details', pages: [value] }
   return null
 }

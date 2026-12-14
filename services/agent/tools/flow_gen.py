@@ -215,15 +215,14 @@ def literal_secret(value: Any, path: str = "") -> str | None:
         return None
     if not isinstance(value, str):
         return None
-    if audit.redact_secrets(value) != value:
-        return path
     if value.lstrip().startswith("{"):
         try:
             inner = json.loads(value)
         except ValueError:
-            return None
-        return literal_secret(inner, path) if isinstance(inner, dict) else None
-    return None
+            inner = None
+        if isinstance(inner, dict):
+            return literal_secret(inner, path)
+    return path if audit.redact_secrets(value) != value else None
 
 
 #: Most validator errors handed back in one message. A graph with hundreds of

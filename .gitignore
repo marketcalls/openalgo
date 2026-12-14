@@ -57,6 +57,9 @@ db/attachments/
 # DB backup files (created by upgrade/rotate_pepper.py and other migrations)
 db/backups/
 
+# Agent bots' work folders and their homes (services/agent/commands/settings.py)
+db/agent_workspaces/
+
 # The newest release already announced to the alert channels (services/update_check)
 db/update_check.json
 
@@ -66,6 +69,7 @@ db/update_check.json
 !all_symbols.csv
 !data/qtyfreeze.csv
 !docs/migration/*.csv
+!test/fixtures/backtest/*.csv
 
 # Environments 
 .env 

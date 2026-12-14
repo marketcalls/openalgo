@@ -215,6 +215,32 @@ ask_fail2ban() {
     return 0
 }
 
+# Optional bubblewrap, default No. It lets an agent bot's commands run in a box
+# that hides OpenAlgo's folder, .env and database; without it the bot's
+# Commands page says a command can read them. Only an interactive run is asked.
+BWRAP_WANTED="false"
+
+ask_bubblewrap() {
+    BWRAP_WANTED="false"
+    command -v apt-get >/dev/null 2>&1 || return 0
+    command -v bwrap >/dev/null 2>&1 && return 0
+    [ -t 0 ] || return 0
+    local answer=""
+    read -r -p "Install bubblewrap so agent bot commands cannot read OpenAlgo's keys? [y/N]: " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) BWRAP_WANTED="true" ;;
+    esac
+    return 0
+}
+
+setup_bubblewrap() {
+    [ "$BWRAP_WANTED" = "true" ] || return 0
+    if ! sudo apt-get install -y bubblewrap; then
+        log_message "Warning: bubblewrap could not be installed. Agent bot commands will not be boxed." "$YELLOW"
+    fi
+    return 0
+}
+
 ask_remote_mcp_orders() {
     MCP_ALLOW_ORDERS="false"
     local answer=""
@@ -555,6 +581,9 @@ fi
 
 # Optional fail2ban for this server (default No)
 ask_fail2ban
+
+# Optional bubblewrap for agent bot commands (default No)
+ask_bubblewrap
 
 # Generate random keys
 APP_KEY=$(generate_hex)
@@ -1444,6 +1473,7 @@ if [ "$OS_TYPE" = "centos" ] || [ "$OS_TYPE" = "fedora" ] || [ "$OS_TYPE" = "rhe
 fi
 
 setup_fail2ban
+setup_bubblewrap
 
 log_message "\nInstallation completed successfully!" "$GREEN"
 log_message "\nInstallation Summary:" "$YELLOW"
