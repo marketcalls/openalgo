@@ -41,7 +41,8 @@ Knobs (``_fake_common``):
   announced as running, then as ``hang`` and ``hang-deaf``), ``error-auth``,
   ``key-expired`` (opencode 1.19.0's words for an expired OpenCode key), ``usage-limit``,
   ``error-other``, ``error-said`` (answers the prompt with the ``message`` knob's
-  words), ``exit-early``, ``grow`` (one chunk, then waits), and the
+  words, and ``data.errorName`` the ``error_type`` knob's, as opencode 2.5.1
+  answers a failed model call it does not try again), ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
   As opencode 1.19.6 does while it waits to try a failed model call again,
@@ -49,7 +50,12 @@ Knobs (``_fake_common``):
   until cancelled; ``retry-busy`` logs an overloaded service (or the
   ``message`` knob's words) twice, 1.5 s apart, then waits; ``retry-recovers`` logs it once and answers 1.5 s later;
   ``silent`` sends nothing at all until cancelled. The ``extra`` knob's words
-  end each logged line.
+  end each logged line. As opencode 2.5.1 does, ``retry-info`` reports a try it
+  will make again as a ``session_info_update`` with ``_meta["opencode/retry"]``
+  (the ``error_type`` and ``message`` knobs), twice 1.5 s apart, then waits.
+- ``no_models``: true to offer no model at all.
+- ``Shape.session_capabilities``: ``session/delete`` answers ``{}`` and
+  ``session/fork`` a new session id when they are offered.
 
 Every answer of the client to a request the agent made is appended to
 ``$HOME/.oa-fake/<cli>-answers.jsonl``.
@@ -89,6 +95,7 @@ class Shape:
     session_gone: dict = field(
         default_factory=lambda: {"code": -32603, "message": "Internal error: Session not found"}
     )
+    session_capabilities: dict = field(default_factory=lambda: {"resume": {}, "close": {}})
 
 
 def send(message: dict) -> None:
@@ -135,11 +142,14 @@ class Agent:
                 return message
 
     def models(self) -> list[str]:
+        if self.settings.get("no_models"):
+            return []
         models = self.settings.get("models") or ["fake/default", "fake/other"]
         return [str(model) for model in models]
 
     def current_model(self) -> str:
-        return self.model or self.models()[0]
+        offered = self.models()
+        return self.model or (offered[0] if offered else "")
 
     def config_options(self) -> list[dict]:
         models = self.models()
@@ -503,6 +513,27 @@ class Agent:
         self.stream_error(FREE_LIMIT)
         self.wait_cancel()
 
+    def retry_info(self) -> None:
+        error = {
+            "type": str(self.settings.get("error_type") or "provider.internal"),
+            "message": str(self.settings.get("message") or OVERLOADED),
+        }
+        for attempt in (1, 2):
+            self.update(
+                {
+                    "sessionUpdate": "session_info_update",
+                    "_meta": {
+                        "opencode/retry": {
+                            "attempt": attempt,
+                            "nextRetryAt": "2026-12-15T10:00:00.000Z",
+                            "error": error,
+                        }
+                    },
+                }
+            )
+            time.sleep(1.5)
+        self.wait_cancel()
+
     def retry_busy(self) -> None:
         words = str(self.settings.get("message") or OVERLOADED)
         self.stream_error(words)
@@ -517,7 +548,8 @@ class Agent:
         self.result()
 
     def prompt_error(self, code: int, message: str) -> None:
-        data = None if code == -32000 else {"service": "session", "errorName": "APIError"}
+        name = str(self.settings.get("error_type", "APIError"))
+        data = None if code == -32000 else {"service": "session", "errorName": name}
         self.error(self.prompt_id, code, message, data)
 
     def exit_early(self) -> int:
@@ -530,7 +562,7 @@ class Agent:
             "promptCapabilities": {"image": True, "embeddedContext": True},
         }
         if self.settings.get("session") != "no-resume":
-            capabilities["sessionCapabilities"] = {"resume": {}, "close": {}}
+            capabilities["sessionCapabilities"] = dict(self.shape.session_capabilities)
         send(
             {
                 "jsonrpc": "2.0",
@@ -649,6 +681,7 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "exit-early": Agent.exit_early,
     "retry-free": Agent.retry_free,
     "retry-busy": Agent.retry_busy,
+    "retry-info": Agent.retry_info,
     "retry-recovers": Agent.retry_recovers,
     "silent": Agent.wait_cancel,
 }
@@ -671,6 +704,12 @@ def serve(shape: Shape, settings: dict) -> int:
                 agent.open_session(request_id, method, params)
             elif method == "session/set_config_option":
                 agent.set_option(request_id, params)
+            elif method == "session/delete" and "delete" in shape.session_capabilities:
+                send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+            elif method == "session/fork" and "fork" in shape.session_capabilities:
+                forked = f"ses_fork{fake.count(shape.cli, 'sessions')}"
+                agent.remember(forked, "")
+                send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": forked}})
             elif method == "session/prompt":
                 code = agent.prompt(request_id, params)
                 if code is not None:

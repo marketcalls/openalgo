@@ -89,7 +89,13 @@ from services.agent.engines import bridge_calls, limits, procs
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
+from services.agent.engines.turn import (
+    INTERRUPT_GRACE_S,
+    Step,
+    TurnImage,
+    TurnRequest,
+    Violation,
+)
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -809,6 +815,7 @@ class CodexStream:
         ]
 
     steers_images = False
+    interrupt_grace_s = INTERRUPT_GRACE_S
 
     def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         if (

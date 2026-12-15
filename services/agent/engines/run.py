@@ -26,7 +26,7 @@ Each started run has two real threads:
 A protocol may ask for one relaunch (Codex does, to switch off MCP servers its
 own configuration adds): the first process is killed and reaped, with its
 ``-in`` thread, before the second starts. On Stop, a protocol with an
-interrupt request gets :data:`INTERRUPT_GRACE_S` to end the turn itself before
+interrupt request gets its ``interrupt_grace_s`` to end the turn itself before
 the tree is killed.
 
 No green code waits on either: cancelling sets a real Event, and the frames
@@ -97,9 +97,6 @@ REAP_LIMIT_S = 30.0
 RECORD_WAIT_LIMIT_S = 60.0
 FEED_JOIN_S = 5.0
 STOP_ALL_WAIT_S = 20.0
-#: How long a stopped turn waits for the CLI to end it after the protocol's interrupt.
-INTERRUPT_GRACE_S = 0.75
-
 #: How long a page's message waits for the turn's reader to hand it to the CLI.
 STEER_WAIT_S = 2.0
 #: Processes one turn may start: the first, and one relaunch the protocol asks for.
@@ -708,7 +705,7 @@ class EngineRun:
         self._log = _StderrLog(spec.kind, self.run_id)
         self._end_source = TURN_END
         self._relaunch_asked = False
-        self._grace_until: float | None = None
+        self._interrupted_at: float | None = None
         self._memory_read_at = 0.0
         self._steers: Any = real_threading.Queue()
         if request.bridge is not None:
@@ -1179,16 +1176,17 @@ class EngineRun:
         return False
 
     def _interrupting(self, now: float) -> bool:
-        """Whether a stopped turn is still within :data:`INTERRUPT_GRACE_S` of the
-        protocol's interrupt request, sending it the first time."""
+        """Whether a stopped turn is still within the protocol's ``interrupt_grace_s``
+        of its interrupt request, sending it the first time. The grace is read at
+        every check, so a protocol may lengthen it while it ends the turn."""
         if self._ended:
             return False
-        if self._grace_until is None:
+        if self._interrupted_at is None:
             lines = self._protocol.interrupt()
-            self._grace_until = now + INTERRUPT_GRACE_S if lines else now
+            self._interrupted_at = now if lines else float("-inf")
             for line in lines:
                 self._outbox.put(line)
-        return now < self._grace_until
+        return now < self._interrupted_at + self._protocol.interrupt_grace_s
 
     def _over_memory(self, proc: Any, now: float) -> bool:
         """Stop the turn once its tree holds more than the spec's ``memory_cap_mb``,

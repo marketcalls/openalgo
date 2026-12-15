@@ -541,12 +541,30 @@ class UnknownEngine(KeyError):
     """Raised by :func:`get_spec` for a kind this release does not define."""
 
 
-def get_spec(kind: str) -> EngineSpec:
-    """The spec for ``kind``. Raises :class:`UnknownEngine` for anything else."""
+#: The version of each kind's program as the last engine check found it.
+_found_versions: dict[str, str | None] = {}
+
+
+def follow_versions(found: Mapping[str, str | None]) -> None:
+    """Make :func:`get_spec` give the spec for these programs' versions, by kind:
+    the engine check's answer, every kind it checked."""
+    global _found_versions
+    _found_versions = dict(found)
+
+
+def base_spec(kind: str) -> EngineSpec:
+    """``kind``'s spec as its module defines it, whatever program was found.
+    Raises :class:`UnknownEngine` for anything else."""
     module = _SPEC_MODULES.get(kind)
     if module is None:
         raise UnknownEngine(kind)
     return importlib.import_module(module).SPEC
+
+
+def get_spec(kind: str) -> EngineSpec:
+    """The spec for ``kind``'s program as the last engine check found it
+    (:meth:`EngineSpec.at_version`). Raises :class:`UnknownEngine` for anything else."""
+    return base_spec(kind).at_version(_found_versions.get(kind))
 
 
 def all_specs() -> tuple[EngineSpec, ...]:

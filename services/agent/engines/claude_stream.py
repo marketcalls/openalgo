@@ -57,6 +57,7 @@ from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import (
+    INTERRUPT_GRACE_S,
     BridgeMount,
     Step,
     TurnDocument,
@@ -694,6 +695,7 @@ class ClaudeStream:
         return []
 
     steers_images = True
+    interrupt_grace_s = INTERRUPT_GRACE_S
 
     def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         if self._ended or self._refused or not self._saw_init:

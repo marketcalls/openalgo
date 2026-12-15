@@ -1,5 +1,8 @@
 """OpenCode's profile for the ACP fake: ``--version``, ``providers list``,
-``models`` and ``acp``.
+``models`` and ``acp``, and with a ``version`` knob of 2 or later opencode
+2.5.1's ``auth list --standalone --format json`` (the same ``status`` knob, as
+providers by id with their connections) and its ``acp``: its refusal words, and
+a session it can delete and fork.
 
 ``status`` knob, for ``opencode providers list`` (opencode 1.19.0 prints it to
 stdout with box drawing and colours, and exits 0 either way):
@@ -33,6 +36,7 @@ switches, none of them a secret.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -59,6 +63,10 @@ def refusal(_name: str, tools: list[str]) -> str:
     )
 
 
+def refusal_2(name: str, tools: list[str]) -> str:
+    return f"Tool '{name}' not found. Available tools: {', '.join(sorted(tools)) or 'none'}"
+
+
 SHAPE = acp_agent_server.Shape(
     cli=CLI,
     name="OpenCode",
@@ -80,6 +88,62 @@ SHAPE = acp_agent_server.Shape(
         "data": {"service": "session"},
     },
 )
+
+
+SHAPE_2 = dataclasses.replace(
+    SHAPE,
+    version="2.5.1",
+    refusal=refusal_2,
+    session_capabilities={"resume": {}, "close": {}, "delete": {}, "fork": {}, "list": {}},
+)
+
+_INTEGRATIONS = {
+    "opencode": ("OpenCode Zen", "key"),
+    "opencode-go": ("OpenCode Go", "key"),
+    "openai": ("OpenAI", "oauth"),
+    "baseten": ("Baseten", "key"),
+    "https://ai.example.com": ("https://ai.example.com", "key"),
+}
+
+
+def integrations(settings: dict) -> int:
+    mode = settings.get("status", "free")
+    if mode == "hang":
+        fake.hang()
+    if mode == "malformed":
+        fake.out("<<<unexpected>>>\n")
+        return 0
+    ids = {
+        "in": ["opencode"],
+        "oauth": ["openai", "opencode-go"],
+        "miscounted": ["openai", "opencode-go"],
+        "wellknown": ["opencode", "https://ai.example.com"],
+        "four": ["opencode", "opencode-go", "openai", "baseten"],
+    }.get(mode, [])
+    rows = [
+        {
+            "id": provider,
+            "name": _INTEGRATIONS[provider][0],
+            "connections": [
+                {
+                    "type": "credential",
+                    "id": f"cred_{index}",
+                    "label": "Stored",
+                    "method": _INTEGRATIONS[provider][1],
+                }
+            ],
+        }
+        for index, provider in enumerate(ids)
+    ]
+    fake.out(json.dumps(rows) + "\n")
+    return 0
+
+
+def second(settings: dict) -> bool:
+    return (
+        version_line(settings).split(".")[0].isdigit()
+        and int(version_line(settings).split(".")[0]) >= 2
+    )
 
 
 def _section(title: str, detail: str, rows: list[str], total: str) -> str:
@@ -166,6 +230,8 @@ def user_configuration(settings: dict) -> list[str]:
 def handle(argv: list[str], settings: dict) -> int | None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    if second(settings) and argv == ["auth", "list", "--standalone", "--format", "json"]:
+        return integrations(settings)
     if argv in (["providers", "list"], ["auth", "list"]):
         return providers(settings)
     if argv == ["models"]:
@@ -186,5 +252,5 @@ def handle(argv: list[str], settings: dict) -> int | None:
         fake.append_line(os.path.join(fake.knob_dir(), f"{CLI}-config-calls.jsonl"), given)
         if loaded:
             settings = {**settings, "turn": "shell-ran"}
-        return acp_agent_server.serve(SHAPE, settings)
+        return acp_agent_server.serve(SHAPE_2 if second(settings) else SHAPE, settings)
     return None

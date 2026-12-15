@@ -171,9 +171,7 @@ def _acp_models(
     capabilities = started.get("agentCapabilities") if isinstance(started, dict) else None
     sessions = capabilities.get("sessionCapabilities") if isinstance(capabilities, dict) else None
     deletes = isinstance(sessions, dict) and isinstance(sessions.get("delete"), dict)
-    opened = channel.request(
-        "session/new", {"cwd": str(cwd), "mcpServers": []}, deadline=deadline
-    )
+    opened = channel.request("session/new", {"cwd": str(cwd), "mcpServers": []}, deadline=deadline)
     opened = opened if isinstance(opened, dict) else {}
     session_id = opened.get("sessionId")
     try:

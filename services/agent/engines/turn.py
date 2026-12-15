@@ -240,6 +240,10 @@ class Step:
     engine_said: str | None = None
 
 
+#: How long a stopped turn usually gets to end itself before its tree is killed.
+INTERRUPT_GRACE_S = 0.75
+
+
 class TurnProtocol(Protocol):
     """One engine's wire protocol for one turn. Called only on the turn's ``-out`` thread."""
 
@@ -271,6 +275,11 @@ class TurnProtocol(Protocol):
         """The stdin lines that ask the CLI to stop its turn, sent on Stop before the
         kill; empty when it has no such request."""
         ...
+
+    #: How long a stopped turn may take to end itself after :meth:`interrupt`
+    #: before its tree is killed. Read at every check, so it may grow while the
+    #: protocol ends the turn.
+    interrupt_grace_s: float
 
     #: Whether :meth:`steer` passes pictures on; one that does not is never given any.
     steers_images: bool

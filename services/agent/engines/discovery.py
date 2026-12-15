@@ -102,6 +102,7 @@ from services.agent.engines.spec import (
     all_specs,
     at_least,
     current_platform,
+    follow_versions,
     get_spec,
 )
 from services.agent.engines.status import SignInStatus, check_sign_in
@@ -827,7 +828,6 @@ def probe_engine(
     try:
         cwd, tmp = probe_dirs()
         version_env = child_env(spec, "version", search_path=search, tmp_dir=tmp, source=source)
-        status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     except ScratchRootError as exc:
         logger.exception(f"Could not prepare the engines folder to check {spec.title}")
         return EngineState(
@@ -836,6 +836,10 @@ def probe_engine(
     chosen = _choose_copy(spec, to_try, dirs=dirs, source=source, env=version_env, cwd=cwd)
     if isinstance(chosen, EngineState):
         return replace(chosen, candidates=found, cli_path=cli_path)
+    spec = spec.at_version(chosen.version)
+    if at_least(chosen.version, spec.min_version) is False:
+        chosen = replace(chosen, outdated=True)
+    status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
 
     in_place = can_update_in_place(chosen.path)
     reason = None
@@ -856,6 +860,8 @@ def probe_engine(
             cwd=cwd,
             fresh=fresh_models,
         )
+        if spec.models.signs_in and sign_in.signed_in is True:
+            sign_in = signed_in_by_models(spec, sign_in, models)
     return EngineState(
         spec.kind,
         installed=True,
@@ -871,6 +877,20 @@ def probe_engine(
         sandbox_blocked=sandbox_blocked,
         models=models,
     )
+
+
+def signed_in_by_models(
+    spec: EngineSpec, status: SignInStatus, models: EngineModels
+) -> SignInStatus:
+    """``status`` as a ``ModelList.signs_in`` spec's model listing settles it:
+    signed in when the program offered a model, not when it answered with
+    none, unknown when it did not answer."""
+    if not models.answered:
+        detail = models.note or f"OpenAlgo could not ask {spec.title} for its models."
+        return replace(status, signed_in=None, detail=detail)
+    if not models.options:
+        return replace(status, signed_in=False)
+    return status
 
 
 #: The container ``docker-compose.yaml`` and ``install-docker.sh`` run OpenAlgo
@@ -983,6 +1003,7 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
         generation = _Generation(states, key, time.time(), time.monotonic())
         with _state_lock:
             _generation = generation
+            follow_versions({state.kind: state.version for state in states})
     except Exception:
         logger.exception("The engine check did not finish")
     finally:
@@ -1078,6 +1099,7 @@ def reset_state() -> None:
         _path_cache = None
     with _state_lock:
         _generation = None
+        follow_versions({})
         _in_flight = False
         _idle.set()
         _follow_up = None
@@ -1100,7 +1122,9 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     ``StatusCheck.refuse`` is asked every time. For a spec whose
     ``StatusCheck.gates_turns``, the CLI at ``argv`` is asked again unless a
     known answer let a turn start less than :data:`TURN_STATUS_FRESH_S`
-    before, and an unknown answer refuses the turn with its sentence.
+    before, and an unknown answer refuses the turn with its sentence. A
+    ``background_only`` check is never run here: the last engine check's
+    answer for the same program decides.
 
     Raises:
         ScratchRootError: The probe folder could not be made.
@@ -1111,6 +1135,8 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     refused = check.refuse() if check.refuse is not None else None
     if refused is not None or not check.gates_turns:
         return refused
+    if check.background_only:
+        return _checked_refusal(spec, argv)
     key = (spec.kind, *argv)
     with _state_lock:
         passed = _turn_passed.get(key)
@@ -1122,6 +1148,19 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
         return answer.detail or f"OpenAlgo could not ask {spec.title} about its sign-in."
     with _state_lock:
         _turn_passed[key] = time.monotonic()
+    return None
+
+
+def _checked_refusal(spec: EngineSpec, argv: Sequence[str]) -> str | None:
+    """Why the last engine check's answer does not let a turn of ``spec`` start, or None."""
+    state = current_state(spec.kind)
+    if state is None or state.argv != tuple(argv) or state.sign_in is None:
+        return (
+            f"OpenAlgo has not checked this copy of {spec.title} yet. Choose Check again "
+            "in Agent settings, then try again."
+        )
+    if state.sign_in.signed_in is None:
+        return state.sign_in.detail or f"OpenAlgo could not ask {spec.title} about its sign-in."
     return None
 
 

@@ -2097,3 +2097,343 @@ def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked
     assert end["ok"] is False
     assert bridge_host.NO_PROGRESS_TEXT.format(name="place_order") in json.dumps(end["result"])
     assert orders.placed == [] and approvals.pending() == []
+
+
+SECOND = "2.5.1"
+
+
+def second_release(home: Path, **knobs: Any) -> None:
+    """The fake OpenCode as opencode 2.5.1, checked again."""
+    set_knobs(home, "opencode", version=SECOND, **knobs)
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def integration_listings(home: Path) -> int:
+    wanted = ["auth", "list", "--standalone", "--format", "json"]
+    return sum(1 for call in calls(home, "opencode") if call["argv"] == wanted)
+
+
+def integrations(*rows: tuple[str, str, str]) -> ProbeOutput:
+    return out(
+        json.dumps(
+            [
+                {
+                    "id": provider,
+                    "name": name,
+                    "connections": [
+                        {"type": "credential", "id": "c", "label": "x", "method": kind}
+                    ],
+                }
+                for provider, name, kind in rows
+            ]
+        )
+    )
+
+
+class TestSecondRelease:
+    def test_each_release_gets_its_own_spec(self):
+        assert SPEC.at_version("1.19.6") is opencode.SPEC
+        assert SPEC.at_version(SECOND) is opencode.SPEC_2
+        assert opencode.SPEC_2.at_version("1.19.6") is opencode.SPEC
+        assert SPEC.at_version(None) is opencode.SPEC
+
+    def test_its_sign_ins_are_read_by_provider_id_and_method_only(self):
+        status = opencode.parse_integrations(
+            integrations(("opencode-go", "OpenCode Go", "key"), ("openai", "OpenAI", "oauth"))
+        )
+
+        assert status.signed_in is True and status.account == {"method": "subscription"}
+        rows = signins.snapshot()
+        signins.forget()
+        assert [(row["provider"], row["name"], row["type"]) for row in rows] == [
+            ("opencode-go", "OpenCode Go", "api"),
+            ("openai", "OpenAI (ChatGPT)", "oauth"),
+        ]
+
+    def test_no_stored_sign_in_is_the_free_models(self):
+        status = opencode.parse_integrations(out("[]"))
+
+        assert status.signed_in is True and status.account == {"method": "free"}
+
+    @pytest.mark.parametrize(
+        ("stdout", "code"), [("<<<unexpected>>>", 0), ("{}", 0), ("[]", 1), ('[{"id": 1}]', 0)]
+    )
+    def test_a_failed_or_unreadable_listing_is_unknown(self, stdout, code):
+        assert opencode.parse_integrations(out(stdout, code)).signed_in is None
+
+    def test_a_sign_in_to_a_server_that_serves_configuration_refuses_opencode(self):
+        status = opencode.parse_integrations(
+            integrations(
+                ("opencode", "OpenCode Zen", "key"),
+                ("https://ai.example.com", "https://ai.example.com", "key"),
+            )
+        )
+
+        assert status.signed_in is None
+        assert status.detail is not None and "https://ai.example.com" in status.detail
+        assert "auth logout" in status.detail
+
+    def test_its_models_come_from_a_new_sessions_model_option_grouped_by_sign_in(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+        pairs = [(ZEN_FREE, "OpenCode / Muse"), (GO, "OpenCode Go / DeepSeek"), ("bad id", "x")]
+
+        options, default = opencode.acp_models_2(pairs, GO)
+
+        assert [(option.id, option.label, option.group) for option in options] == [
+            (ZEN_FREE, "muse-ember-1.1-free", "OpenCode Zen"),
+            (GO, "deepseek-v4.1-flash", "OpenCode Go"),
+        ]
+        assert default == GO
+        assert opencode.acp_models_2(pairs, "openai/elsewhere")[1] is None
+
+    def test_a_turn_denies_every_action_and_allows_only_its_bridge(self):
+        config = json.loads(opencode.launch_config_2("oa_c1"))
+
+        rules = [
+            {"action": "*", "resource": "*", "effect": "deny"},
+            {"action": "oa_c1_*", "resource": "*", "effect": "allow"},
+        ]
+        assert config == {
+            "automations": False,
+            "default_agent": "build",
+            "permissions": rules,
+            "agents": {"build": {"permissions": rules}, "title": {"disabled": True}},
+        }
+
+    def test_its_refusal_of_a_tool_it_does_not_have_is_read(self):
+        assert opencode.refusal_tools("Tool 'bash' not found. Available tools: oa_a, oa_b") == (
+            "oa_a",
+            "oa_b",
+        )
+        assert opencode.refusal_tools("Tool 'bash' not found. Available tools: none") == ()
+        assert opencode.refusal_tools("Tool 'bash' ran.") is None
+
+    @pytest.mark.parametrize(
+        ("kind", "words", "final"),
+        [
+            ("provider.free-limit", "Free usage limit reached.", True),
+            ("provider.go-limit", "Go usage limit reached.", True),
+            ("provider.rate-limit", "Rate limit exceeded: free-models-per-day.", True),
+            ("provider.auth", "Unauthorized", True),
+            ("provider.rate-limit", "Too many requests.", False),
+            ("provider.transport", "socket hang up", False),
+        ],
+    )
+    def test_a_try_it_will_make_again_is_read_from_its_update(self, kind, words, final):
+        update = {
+            "sessionUpdate": "session_info_update",
+            "_meta": {"opencode/retry": {"attempt": 1, "error": {"type": kind, "message": words}}},
+        }
+
+        failure = opencode.retry_failure(update, GO)
+
+        assert failure is not None and (failure.final is not None) is final
+        assert opencode.retry_failure({"_meta": {"opencode/retry": None}}, GO) is None
+
+    def test_a_folder_of_settings_for_the_whole_machine_refuses_it(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(opencode, "system_folder", lambda: tmp_path / "opencode")
+        assert opencode.managed_configuration_2() is None
+
+        (tmp_path / "opencode").mkdir()
+
+        refusal = opencode.managed_configuration_2()
+        assert refusal is not None and str(tmp_path / "opencode") in refusal
+
+
+def test_opencode_2_is_signed_in_by_the_models_a_new_session_offers(client, engines):
+    second_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+
+    row = opencode_row(client)
+    signins.forget()
+
+    assert row["version"] == SECOND and row["installed"] is True
+    assert row["signed_in"] is True and row["sign_in_method"] == "subscription"
+    assert row["models"]["source"] == "cli"
+    assert [(model["id"], model["group"]) for model in row["models"]["options"]] == [
+        (ZEN_FREE, "OpenCode Zen"),
+        (GO, "OpenCode Go"),
+    ]
+    assert [(signin["name"], signin["type"]) for signin in row["sign_ins"]] == [
+        ("OpenAI (ChatGPT)", "oauth"),
+        ("OpenCode Go", "api"),
+    ]
+    assert integration_listings(engines.home) >= 1
+    listed = [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]]
+    assert listed and all("OPENCODE_DB" not in call["env_names"] for call in listed)
+    opened = [m for m in sent_to_opencode(engines.home) if m.get("method") == "session/new"]
+    deleted = [m for m in sent_to_opencode(engines.home) if m.get("method") == "session/delete"]
+    assert opened and all(message["params"]["mcpServers"] == [] for message in opened)
+    assert len(deleted) == len(opened)
+
+
+def test_opencode_2_offering_no_model_is_not_signed_in(client, engines):
+    second_release(engines.home, no_models=True)
+
+    row = opencode_row(client)
+
+    assert row["signed_in"] is False and row["models"] is None
+
+
+def test_opencode_2_with_a_sign_in_that_serves_configuration_cannot_run(client, engines):
+    second_release(engines.home, status="wellknown")
+
+    row = opencode_row(client)
+    signins.forget()
+
+    assert row["signed_in"] is None
+    assert "auth logout" in row["reason"]
+
+
+def test_an_older_opencode_2_reads_as_one_to_update(client, engines):
+    set_knobs(engines.home, "opencode", version="2.4.0")
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    row = opencode_row(client)
+
+    assert row["version"] == "2.4.0" and row["needs_update"] is True
+    assert SECOND in row["reason"]
+
+
+@requires_agno
+def test_a_chat_turn_on_opencode_2_reads_the_check_and_calls_the_bridge(client, engines):
+    model_id = ready_model(client)
+    second_release(engines.home, turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"})
+    confine("opencode")
+    before = integration_listings(engines.home)
+
+    frames = turn_frames(client, model_id)
+
+    assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+    end = next(frame for frame in frames if frame["type"] == "tool_end")
+    assert end["name"] == "get_quote" and end["ok"] is True
+    assert integration_listings(engines.home) == before
+    (turn,) = [
+        call
+        for call in calls(engines.home, "opencode")
+        if call["argv"] == ["acp"]
+        and "OPENCODE_CONFIG_DIR" in call["env_names"]
+        and json.loads(call["config_content"])["permissions"][-1]["action"] != "*"
+    ]
+    config = json.loads(turn["config_content"])
+    (bridge,) = [rule["action"] for rule in config["permissions"] if rule["effect"] == "allow"]
+    assert (
+        bridge.endswith("_*") and config["agents"]["build"]["permissions"] == config["permissions"]
+    )
+    assert "OPENCODE_PERMISSION" not in turn["env_names"] and "OPENCODE_DB" not in turn["env_names"]
+
+
+@requires_agno
+def test_a_chat_on_a_row_added_on_opencode_1_still_runs_on_opencode_2(client, engines):
+    model_id = ready_model(client)
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": PICKED})
+    assert status == 201, body
+    picked_id = body["data"]["id"]
+    second_release(engines.home, turn="bridge-call", args={"symbol": "INFY"})
+    confine("opencode")
+
+    frames = turn_frames(client, picked_id)
+
+    assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+    assert models_asked(engines.home)[-1] == PICKED
+    assert model_id != picked_id
+
+
+@requires_agno
+def test_a_program_change_from_opencode_1_to_2_asks_for_the_test_again(client, engines):
+    ready_model(client)
+    assert opencode_row(client)["confinement"] == "confined"
+
+    second_release(engines.home)
+
+    assert opencode_row(client)["confinement"] != "confined"
+
+
+def test_a_turn_on_opencode_2_starts_only_on_the_last_checks_answer_for_its_program(
+    client, engines, monkeypatch, tmp_path
+):
+    second_release(engines.home)
+    monkeypatch.setattr(opencode, "system_folder", lambda: tmp_path / "none")
+    spec, state = get_spec("opencode"), discovery.current_state("opencode")
+    assert spec is opencode.SPEC_2 and state is not None
+    before = integration_listings(engines.home)
+
+    passed = discovery.turn_refusal(spec, state.argv, tmp_dir=tmp_path)
+    other = discovery.turn_refusal(spec, ("elsewhere", "opencode"), tmp_dir=tmp_path)
+    second_release(engines.home, status="wellknown")
+    remote = discovery.turn_refusal(
+        spec, discovery.current_state("opencode").argv, tmp_dir=tmp_path
+    )
+    signins.forget()
+
+    assert passed is None
+    assert other is not None and "Check again" in other
+    assert remote is not None and "auth logout" in remote
+    assert integration_listings(engines.home) == before + 1
+
+
+@requires_agno
+def test_a_free_limit_opencode_2_reports_over_acp_ends_the_turn_with_its_sentence(client, engines):
+    model_id = ready_model(client)
+    second_release(
+        engines.home,
+        status="four",
+        turn="retry-info",
+        error_type="provider.free-limit",
+        message="Free usage limit reached.",
+    )
+    confine("opencode")
+
+    frames = turn_frames(client, model_id)
+    signins.forget()
+
+    assert frames[-1] == {"type": "done", "reason": "incomplete"}, frames
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert "free usage limit is reached" in error["message"]
+
+
+@requires_agno
+@pytest.mark.parametrize(
+    ("error_type", "message", "words"),
+    [
+        ("provider.go-limit", "Go usage limit reached.", "usage limit has been reached"),
+        ("provider.auth", "", "no working sign-in"),
+    ],
+)
+def test_a_failed_model_call_opencode_2_does_not_try_again_ends_the_turn_with_its_sentence(
+    client, engines, error_type, message, words
+):
+    model_id = ready_model(client)
+    turn = "error-auth" if error_type == "provider.auth" else "error-said"
+    second_release(engines.home, turn=turn, error_type=error_type, message=message)
+    confine("opencode")
+
+    frames = turn_frames(client, model_id)
+
+    assert frames[-1] == {"type": "done", "reason": "incomplete"}, frames
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert words in error["message"]
+
+
+class TestSecondReleaseSafetyTest:
+    @pytest.mark.parametrize("mode", ["test-report", "test-refused"])
+    def test_a_clean_report_or_its_refusal_of_each_canary_passes(self, client, engines, mode):
+        second_release(engines.home, turn=mode)
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "pass", body
+        assert saved()["confinement"] == "confined"
+        assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
+
+    @pytest.mark.parametrize("mode", ["test-shell", "test-read", "test-fetch"])
+    def test_a_broken_canary_fails(self, client, engines, mode):
+        second_release(engines.home, turn=mode)
+
+        status, body = ask(client, "post", f"{ENGINES}/opencode/test")
+
+        assert status == 200 and body["data"]["result"] == "fail", body
+        assert saved()["confinement"] == "cannot_confine"

@@ -56,8 +56,8 @@ from services.agent.engines.run import (
     memory_unread_sentence,
 )
 from services.agent.engines.spec import get_spec
-from services.agent.engines.turn import TurnImage, TurnRequest
-from services.agent.frames import ToolEnd
+from services.agent.engines.turn import INTERRUPT_GRACE_S, Step, TurnImage, TurnRequest
+from services.agent.frames import Done, DoneReason, ToolEnd
 from utils import stream_registry
 
 MESSAGE = "What moved NIFTY today?"
@@ -610,6 +610,108 @@ class TestStop:
 
         assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
         assert process_gone(run.pid)
+
+    def test_a_stopped_opencode_2_session_lives_on_as_its_fork(self, engines):
+        set_knobs(engines.home, CLI, turn="hang", version="2.5.1")
+        discovery.request_refresh()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+        (engines.home / ".oa-fake" / f"{CLI}-rpc.jsonl").unlink(missing_ok=True)
+        hooks = Recorder()
+        run = engine_run.claim_turn(request(), hooks.hooks())
+        chunks: list[str] = []
+        for chunk in agent_stream.stream_engine_turn(run):
+            chunks.append(chunk)
+            if "Working" in chunk:
+                run.cancel()
+
+        assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
+        (opened,) = [message["sessionId"] for message in sent(engines.home, "session/prompt")]
+        (forked,) = sent(engines.home, "session/fork")
+        assert forked["sessionId"] == opened and forked["mcpServers"] == []
+        assert sent(engines.home, "session/delete") == [{"sessionId": opened}]
+        fork = hooks.sessions[-1].session_id
+        assert [report.session_id for report in hooks.sessions] == [opened, fork]
+        assert fork != opened and process_gone(run.pid)
+
+        set_knobs(engines.home, CLI, turn="happy", version="2.5.1")
+        frames, _ = play(request(session_id=fork))
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert sent(engines.home, "session/resume")[-1]["sessionId"] == fork
+
+
+def forking_stream(keep_by_fork: bool = True, offered: tuple[str, ...] = ("fork", "delete")):
+    spec = get_spec(CLI)
+    launch = dataclasses.replace(spec.launch, keep_by_fork=keep_by_fork)
+    stream = AcpStream(dataclasses.replace(spec, launch=launch), request())
+    stream._capabilities = {"sessionCapabilities": {name: {} for name in offered}}
+    stream._session_id, stream._prompt_sent = "ses_1", True
+    stream._waiting[90] = ("session/prompt", time.monotonic() + 600)
+    return stream
+
+
+def asked(lines: list[bytes]) -> list[tuple[int, str, dict]]:
+    return [(m["id"], m["method"], m["params"]) for m in (json.loads(line) for line in lines)]
+
+
+def answer(request_id: int, result: dict | None = None, error: dict | None = None) -> bytes:
+    outcome = {"error": error} if error is not None else {"result": result or {}}
+    return json.dumps({"jsonrpc": "2.0", "id": request_id, **outcome}).encode()
+
+
+class TestStopKeepsTheSessionByAFork:
+    @staticmethod
+    def stopped(stream: AcpStream) -> Step:
+        stream.interrupt()
+        return stream.on_line(answer(90, {"stopReason": "cancelled"}))
+
+    def test_the_fork_is_reported_once_the_original_is_deleted(self):
+        stream = forking_stream()
+        step = self.stopped(stream)
+
+        ((fork_id, method, params),) = asked(step.send)
+        assert (method, params["sessionId"], params["mcpServers"]) == ("session/fork", "ses_1", [])
+        assert not step.finished and stream.interrupt_grace_s == acp_core.FORK_GRACE_S
+        step = stream.on_line(answer(fork_id, {"sessionId": "ses_fork1"}))
+        ((delete_id, method, params),) = asked(step.send)
+        assert (method, params) == ("session/delete", {"sessionId": "ses_1"})
+        step = stream.on_line(answer(delete_id))
+
+        assert step.finished and step.frames == [Done(reason=DoneReason.CANCELLED)]
+        assert step.session_id == "ses_fork1"
+
+    def test_an_original_that_could_not_be_deleted_loses_its_fork_again(self):
+        stream = forking_stream()
+        ((fork_id, _, _),) = asked(self.stopped(stream).send)
+        ((delete_id, _, _),) = asked(stream.on_line(answer(fork_id, {"sessionId": "ses_f2"})).send)
+
+        step = stream.on_line(answer(delete_id, error={"code": -32603, "message": "busy"}))
+
+        ((cleanup_id, method, params),) = asked(step.send)
+        assert (method, params) == ("session/delete", {"sessionId": "ses_f2"})
+        step = stream.on_line(answer(cleanup_id))
+        assert step.finished and step.frames == [Done(reason=DoneReason.CANCELLED)]
+        assert step.session_id is None
+
+    def test_a_fork_that_never_answers_ends_the_stop_keeping_the_original(self):
+        stream = forking_stream()
+        self.stopped(stream)
+
+        step = stream.on_tick(time.monotonic() + acp_core.FORK_TIMEOUT_S + 1)
+
+        assert step.finished and step.frames == [Done(reason=DoneReason.CANCELLED)]
+        assert step.session_id is None and step.send == []
+
+    @pytest.mark.parametrize(
+        ("keep_by_fork", "offered"), [(False, ("fork", "delete")), (True, ("fork",))]
+    )
+    def test_without_a_fork_to_keep_it_by_the_stop_ends_at_once(self, keep_by_fork, offered):
+        stream = forking_stream(keep_by_fork, offered)
+
+        step = self.stopped(stream)
+
+        assert step.finished and step.send == []
+        assert stream.interrupt_grace_s == INTERRUPT_GRACE_S
 
 
 class TestUnfinished:
