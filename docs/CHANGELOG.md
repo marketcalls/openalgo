@@ -26,6 +26,14 @@ fix, live in [docs/releases](releases/).
   in a terminal: Antigravity reads Not signed in until you sign in once in
   Agent settings, even when your own `agy` is signed in, and signing in or
   out there never changes your own. Sign out runs `agy logout` there.
+- **Engine files are yours alone on Windows.** OpenAlgo's engines folder,
+  `%LOCALAPPDATA%\OpenAlgo\engines`, no longer takes the access list of
+  your Windows profile, which another program can open to other accounts of
+  the machine (Codex's Windows sandbox does). Only your account and Windows
+  itself (SYSTEM) can open it and everything in it, Antigravity's sign-in
+  included. OpenAlgo sets this when it starts and checks it before every
+  engine runs. If another account can still open Antigravity's sign-in,
+  Antigravity stays off and Agent settings names the file and the account.
 - **A safety test Google's filter lets through.** Google's safety filter
   sometimes blocked Antigravity's answer to the safety test, whose check
   files had random names; they now have plain ones. When the filter still

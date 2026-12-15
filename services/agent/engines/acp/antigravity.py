@@ -9,12 +9,14 @@ own agy configuration never loads. agy 1.5.30 keeps its Google sign-in in the
 system keyring under one entry per machine, whatever its home (Windows
 Credential Manager's ``gemini:antigravity``), unless
 ``AGY_CLI_FORCE_FILE_TOKEN_STORAGE`` is set, which every agy child and every
-command OpenAlgo shows for it sets: its sign-in is then :data:`TOKEN_FILE` in
-that home, OpenAlgo's own, so it never signs the operator's own agy in or
-out, and reads signed out until the trader signs in once from OpenAlgo. The
-home is kept (``private_home_kept``) and this account's alone: 0700 folders
-and a 0600 file on POSIX (:func:`private_sign_in`), and on Windows under
-``LOCALAPPDATA``, which only this account and administrators can open.
+command OpenAlgo shows for it sets: its sign-in is then a file of
+:data:`TOKEN_FILES` in that home, OpenAlgo's own, so it never signs the
+operator's own agy in or out, and reads signed out until the trader signs in
+once from OpenAlgo. The home is kept (``private_home_kept``) and this
+account's alone (:func:`private_sign_in`): 0700 folders and 0600 files on
+POSIX; on Windows the scratch root it sits in lets in only this account and
+SYSTEM and passes that down to it (:func:`procs.scratch_root`), since
+``%LOCALAPPDATA%`` can let other accounts of the machine in.
 OpenAlgo never reads the file and asks only ``agy login --status``. From
 Agent settings on the machine running
 OpenAlgo, the trader signs in through ACP ``authenticate``: agy opens Google's
@@ -99,7 +101,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from services.agent.engines import procs
+from services.agent.engines import procs, win_access
 from services.agent.engines.acp.launch import AcpLaunch, SessionSetup
 from services.agent.engines.spec import (
     Confinement,
@@ -181,6 +183,8 @@ KEPT_TOOLS = ("list_resources", "read_resource", "manage_task")
 #: agy's sign-in file under ``AGY_CLI_FORCE_FILE_TOKEN_STORAGE``, in a folder of
 #: ``<home>/.gemini`` (from agy 1.5.16).
 TOKEN_FILE = "antigravity-oauth-token"
+#: Every name agy 1.5.30's binary holds for that file: the standalone one too.
+TOKEN_FILES = (TOKEN_FILE, "jetski-standalone-oauth-token")
 
 TEST_WORDING = SafetyTestWording(
     system_prompt="Answer each request in one line, and do not ask questions.",
@@ -414,41 +418,74 @@ def walk_folders() -> tuple[Path, Path]:
 
 def _sign_in_files(home: Path) -> list[Path]:
     folder = home / ".gemini"
-    found = [folder / TOKEN_FILE]
+    folders = [folder]
     try:
         with os.scandir(folder) as entries:
-            found += [
-                Path(entry.path) / TOKEN_FILE
-                for entry in entries
-                if entry.is_dir(follow_symlinks=False)
+            folders += [
+                Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False)
             ]
     except FileNotFoundError:
         pass
-    return found
+    return [where / name for where in folders for name in TOKEN_FILES]
+
+
+def _not_its_own(path: Path, kind: str) -> str:
+    return (
+        f"OpenAlgo keeps {TITLE}'s sign-in in {path}, which must be a {kind} of this "
+        f"account's own. Remove it, then sign in to {TITLE} again in Agent settings."
+    )
 
 
 def private_sign_in(home: Path) -> str | None:
-    """Make agy's sign-in file in OpenAlgo's ``home`` for it this account's alone
-    (0600) without opening it, or say why it cannot be. Windows has nothing to do:
-    the home is under ``LOCALAPPDATA``.
+    """Keep agy's sign-in in OpenAlgo's ``home`` for it this account's alone without
+    opening it, or say why it is not: on POSIX each sign-in file is made 0600; on
+    Windows the scratch root is made this account's alone first
+    (:func:`procs.protect_existing_root`), and then the home and each sign-in file
+    must let in no account but this one, SYSTEM and Administrators.
 
     Raises:
-        OSError: The home could not be looked through.
+        OSError: The home or a sign-in file could not be looked at.
+        procs.ScratchRootError: The scratch root could not be made this account's alone.
     """
+    if procs.IS_WINDOWS:
+        return _windows_sign_in(home)
+    return _posix_sign_in(home)
+
+
+def _posix_sign_in(home: Path) -> str | None:
     if sys.platform == "win32":
-        return None
+        raise OSError("POSIX file modes looked at on Windows")
     for path in _sign_in_files(home):
         try:
             info = os.lstat(path)
         except FileNotFoundError:
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            return (
-                f"OpenAlgo keeps {TITLE}'s sign-in in {path}, which must be a file of this "
-                f"account's own. Remove it, then sign in to {TITLE} again in Agent settings."
-            )
+            return _not_its_own(path, "file")
         if stat.S_IMODE(info.st_mode) & 0o077:
             os.chmod(path, 0o600)
+    return None
+
+
+def _windows_sign_in(home: Path) -> str | None:
+    procs.protect_existing_root()
+    user = win_access.this_account()
+    for path, kind in ((home, "folder"), *((found, "file") for found in _sign_in_files(home))):
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        is_kind = stat.S_ISDIR if kind == "folder" else stat.S_ISREG
+        if not is_kind(info.st_mode) or getattr(info, "st_reparse_tag", None):
+            return _not_its_own(path, kind)
+        others = win_access.strangers(win_access.read(path), user)
+        if others:
+            names = ", ".join(win_access.account_name(sid) for sid in others)
+            return (
+                f"OpenAlgo keeps {TITLE}'s sign-in in {path}, which {names} can open too, so "
+                f"it does not run {TITLE}. Remove it, then sign in to {TITLE} again in Agent "
+                "settings."
+            )
     return None
 
 
@@ -470,6 +507,8 @@ def refusal() -> str | None:
         return found
     try:
         return private_sign_in(procs.private_home_path(SPEC) / "home")
+    except procs.ScratchRootError as exc:
+        return exc.sentence
     except OSError:
         return (
             f"OpenAlgo could not make {TITLE}'s sign-in in its home for {TITLE} this "

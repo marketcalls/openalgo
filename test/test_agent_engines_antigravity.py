@@ -24,14 +24,19 @@ from typing import Any
 import psutil
 import pytest
 from agent_engines_harness import (
+    STRANGER_SID,
+    access_entries,
     agent_app,
     bound_marker_walk,
     calls,
     confine,
     isolate,
+    let_in,
+    my_sid,
     scratch_agent_db,
     set_knobs,
     signed_in,
+    take_from_parent,
     wait_until,
 )
 
@@ -39,7 +44,7 @@ import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_host, device_login, discovery, procs
+from services.agent.engines import bridge_host, device_login, discovery, procs, win_access
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import antigravity
 from services.agent.engines.acp import core as acp_core
@@ -355,6 +360,12 @@ class TestSpec:
 
     def test_its_sign_in_file_is_agys_own_name_for_it(self):
         assert antigravity.TOKEN_FILE == "antigravity-oauth-token"
+
+    def test_both_of_agys_names_for_a_sign_in_file_are_looked_after(self):
+        assert antigravity.TOKEN_FILES == (
+            "antigravity-oauth-token",
+            "jetski-standalone-oauth-token",
+        )
 
     def test_its_home_is_kept_so_a_file_held_sign_in_outlives_tmp(self):
         assert SPEC.private_home and SPEC.private_home_kept
@@ -816,8 +827,14 @@ class TestItsSignInFile:
     """agy writes its sign-in in a folder of OpenAlgo's home for it; OpenAlgo makes
     the file this account's alone without opening it."""
 
-    def written(self, home: Path, folder: str = "antigravity-cli", mode: int = 0o644) -> Path:
-        token = home / ".gemini" / folder / antigravity.TOKEN_FILE
+    def written(
+        self,
+        home: Path,
+        folder: str = "antigravity-cli",
+        mode: int = 0o644,
+        name: str = antigravity.TOKEN_FILE,
+    ) -> Path:
+        token = home / ".gemini" / folder / name
         token.parent.mkdir(parents=True, exist_ok=True)
         token.write_text("{}", encoding="utf-8")
         token.chmod(mode)
@@ -826,6 +843,12 @@ class TestItsSignInFile:
     @pytest.mark.parametrize("folder", ["antigravity-cli", "antigravity-acp"])
     def test_one_others_could_open_is_made_this_accounts_alone(self, tmp_path, folder):
         token = self.written(tmp_path, folder)
+
+        assert antigravity.private_sign_in(tmp_path) is None
+        assert stat.S_IMODE(token.stat().st_mode) == 0o600
+
+    def test_the_standalone_name_is_made_this_accounts_alone_too(self, tmp_path):
+        token = self.written(tmp_path, name="jetski-standalone-oauth-token")
 
         assert antigravity.private_sign_in(tmp_path) is None
         assert stat.S_IMODE(token.stat().st_mode) == 0o600
@@ -871,6 +894,165 @@ class TestItsSignInFile:
 
         assert row(client)["signed_in"] is True
         assert stat.S_IMODE(own_token().stat().st_mode) == 0o600
+
+
+ME = "S-1-5-21-1-2-3-1001"
+SANDBOX = "S-1-5-21-1-2-3-1012"
+SANDBOX_NAME = "TRADER-PC\\CodexSandboxUsers"
+MINE = win_access.AccessList(protected=False, owner=ME, allowed=(win_access.SYSTEM, ME))
+SHARED = win_access.AccessList(protected=False, owner=ME, allowed=(SANDBOX, win_access.SYSTEM, ME))
+
+
+class TestItsSignInOnWindows:
+    """On Windows OpenAlgo's home for agy and agy's sign-in files in it let in no
+    account but this one, SYSTEM and Administrators, or agy stays off."""
+
+    @pytest.fixture
+    def windows(self, monkeypatch, tmp_path):
+        lists: dict[Path, win_access.AccessList] = {}
+        roots: list[str] = []
+        monkeypatch.setattr(procs, "IS_WINDOWS", True)
+        monkeypatch.setattr(procs, "protect_existing_root", lambda: roots.append("root"))
+        monkeypatch.setattr(win_access, "this_account", lambda: ME)
+        monkeypatch.setattr(win_access, "read", lambda path: lists.get(path, MINE))
+        monkeypatch.setattr(
+            win_access, "account_name", lambda sid: SANDBOX_NAME if sid == SANDBOX else sid
+        )
+        return SimpleNamespace(lists=lists, roots=roots, home=tmp_path / "home")
+
+    def written(self, home: Path, name: str = antigravity.TOKEN_FILE) -> Path:
+        token = home / ".gemini" / "antigravity-cli" / name
+        token.parent.mkdir(parents=True, exist_ok=True)
+        token.write_text("{}", encoding="utf-8")
+        return token
+
+    @pytest.mark.parametrize("name", antigravity.TOKEN_FILES)
+    def test_a_sign_in_file_another_account_can_open_keeps_antigravity_off(self, windows, name):
+        token = self.written(windows.home, name)
+        windows.lists[token] = SHARED
+
+        refused = antigravity.private_sign_in(windows.home)
+
+        assert refused == (
+            f"OpenAlgo keeps Antigravity's sign-in in {token}, which {SANDBOX_NAME} can open "
+            "too, so it does not run Antigravity. Remove it, then sign in to Antigravity "
+            "again in Agent settings."
+        )
+
+    def test_a_home_another_account_can_open_keeps_antigravity_off(self, windows):
+        self.written(windows.home)
+        windows.lists[windows.home] = SHARED
+
+        refused = antigravity.private_sign_in(windows.home)
+
+        assert refused is not None and str(windows.home) in refused and SANDBOX_NAME in refused
+
+    def test_a_sign_in_owned_by_another_account_keeps_antigravity_off(self, windows):
+        token = self.written(windows.home)
+        windows.lists[token] = win_access.AccessList(False, SANDBOX, (ME,))
+
+        refused = antigravity.private_sign_in(windows.home)
+
+        assert refused is not None and str(token) in refused and SANDBOX_NAME in refused
+
+    def test_one_only_this_account_system_and_administrators_open_is_kept(self, windows):
+        token = self.written(windows.home)
+        windows.lists[token] = win_access.AccessList(
+            False, win_access.ADMINISTRATORS, (win_access.SYSTEM, win_access.ADMINISTRATORS, ME)
+        )
+
+        assert antigravity.private_sign_in(windows.home) is None
+        assert windows.roots == ["root"]
+
+    def test_the_scratch_root_is_made_this_accounts_alone_before_the_check(self, windows):
+        assert antigravity.private_sign_in(windows.home) is None
+        assert windows.roots == ["root"]
+
+    def test_a_folder_where_a_sign_in_file_should_be_keeps_antigravity_off(self, windows):
+        token = windows.home / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
+        token.mkdir(parents=True)
+
+        refused = antigravity.private_sign_in(windows.home)
+
+        assert refused is not None and str(token) in refused and "must be a file" in refused
+
+    def through_refusal(self, monkeypatch) -> str | None:
+        monkeypatch.setattr(antigravity, "machine_policy", lambda: None)
+        monkeypatch.setattr(antigravity, "home_repository", lambda *_folders: None)
+        return antigravity.refusal()
+
+    def test_a_scratch_root_that_cannot_be_made_so_keeps_antigravity_off(
+        self, monkeypatch, windows
+    ):
+        def shared():
+            raise procs.ScratchRootError("x", sentence="the root's own sentence")
+
+        monkeypatch.setattr(procs, "protect_existing_root", shared)
+
+        assert self.through_refusal(monkeypatch) == "the root's own sentence"
+
+    def test_a_list_that_cannot_be_read_keeps_antigravity_off(self, monkeypatch, windows):
+        monkeypatch.setattr(procs, "private_home_path", lambda spec: windows.home.parent)
+        windows.home.mkdir()
+
+        def unreadable(path):
+            raise OSError(5, "Access is denied")
+
+        monkeypatch.setattr(win_access, "read", unreadable)
+
+        assert self.through_refusal(monkeypatch) == (
+            "OpenAlgo could not make Antigravity's sign-in in its home for Antigravity this "
+            "account's alone, so it does not run Antigravity. Choose Check again."
+        )
+
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+
+
+@windows_only
+class TestItsSignInOnARealWindows:
+    """The same with real access lists, set and read back with icacls."""
+
+    @pytest.fixture
+    def home(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        home = procs.scratch_root(check_markers=False) / "home-antigravity" / "home"
+        token = home / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
+        token.parent.mkdir(parents=True)
+        token.write_text("{}", encoding="utf-8")
+        return home
+
+    def test_one_made_under_the_root_lets_in_only_this_account_and_system(self, home, tmp_path):
+        token = home / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
+
+        assert antigravity.private_sign_in(home) is None
+        assert access_entries(token, tmp_path) == (False, {"SY", my_sid()})
+
+    @pytest.mark.parametrize("where", ["home", "file"])
+    def test_one_another_account_was_let_into_keeps_antigravity_off(self, home, where):
+        token = home / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
+        opened = home if where == "home" else token
+        let_in(opened)
+
+        refused = antigravity.private_sign_in(home)
+
+        assert refused is not None and str(opened) in refused
+        assert win_access.account_name(STRANGER_SID) in refused
+
+
+@windows_only
+def test_at_a_status_check_a_sign_in_the_profile_let_others_into_is_made_this_accounts_alone(
+    client, engines
+):
+    sign_in_offline()
+    let_in(engines.scratch, passed_down=True)
+    take_from_parent(procs.scratch_root_path())
+    assert "BU" in access_entries(own_token(), engines.root)[1]
+
+    refreshed()
+
+    assert row(client)["signed_in"] is True
+    assert access_entries(own_token(), engines.root) == (False, {"SY", my_sid()})
 
 
 CANARY = r"C:\Users\trader\AppData\Local\OpenAlgo\engines\canary-caff82c907535dce\note.txt"

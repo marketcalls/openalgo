@@ -591,9 +591,16 @@ sign-outs, and turns.
     `os.mkdir(mode=0o700)`. If it exists, `os.lstat` must show a directory,
     not a link, owned by this uid, mode 0700; anything else is refused with
     "OpenAlgo cannot prepare a private folder for engines".
-  - **Windows:** `%LOCALAPPDATA%\OpenAlgo\engines`. The profile's own ACL
-    already admits only that user and administrators, which a folder under
-    `%ProgramData%` would need written by hand.
+  - **Windows:** `%LOCALAPPDATA%\OpenAlgo\engines`, with an access list of
+    its own: inheritance off, full control for this account and SYSTEM,
+    passed down to every file and folder in it (`win_access.protect`,
+    through the Win32 security calls). The profile's list, which it would
+    otherwise take, can let other accounts of the machine in: Codex's Windows
+    sandbox gives its `CodexSandboxUsers` group read access to `AppData`. The
+    list is checked at every use of the root and set again when it is not
+    that (Windows then replaces what every file and folder in it took from
+    it), and an existing root gets it at app start. A root that cannot be
+    made so keeps engines off with a sentence naming it.
   - **Folders:** each conversation gets `<root>/c-<sha256(conversation_id)[:16]>`
     (0700) as its working folder. Each run gets `<root>/r-<run_id>` (0700) for
     `mcp.json`, `system.md`, launch files and `tmp/`, deleted in the run's
@@ -1420,12 +1427,16 @@ bridge's bearer token included, so it goes to the null device.
   its sign-in in the OS keyring under one entry per machine whatever its home
   (Windows Credential Manager's `gemini:antigravity`), so every agy child and
   every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the
-  sign-in is then `antigravity-oauth-token` in OpenAlgo's home, its own,
-  which never signs the trader's own agy in or out. The row says it reads
-  signed out until the trader signs in from OpenAlgo once. The home is this
-  account's alone: 0700 folders and the file made 0600 at every status check
-  and turn start on POSIX (a link or another owner's file refuses agy), and
-  under `LOCALAPPDATA` on Windows. Status is `agy login --status`'s exit code
+  sign-in is then `antigravity-oauth-token` (or, by the other name agy
+  1.5.30's binary holds, `jetski-standalone-oauth-token`) in OpenAlgo's home,
+  its own, which never signs the trader's own agy in or out. The row says it
+  reads signed out until the trader signs in from OpenAlgo once. The home is
+  this account's alone, checked at every status check, sign-in start and turn
+  start: on POSIX 0700 folders and each sign-in file made 0600 (a link or
+  another owner's file refuses agy); on Windows the scratch root's own access
+  list (above) is set first, and then the home and each sign-in file must let
+  in no account but this one, SYSTEM and Administrators, or agy stays off
+  with a sentence naming the file and the accounts. Status is `agy login --status`'s exit code
   in that home, and every turn's `session/new` answers `-32000` when signed
   out; sign-out is `agy logout` there. Decision 13 holds: OpenAlgo never
   relays a Google code.
