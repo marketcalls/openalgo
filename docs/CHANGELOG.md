@@ -25,6 +25,8 @@ fix, live in [docs/releases](releases/).
   the pasted code before it hands it to Antigravity, and never logs, keeps
   or shows the code again; it never reads what Antigravity stores. The
   sign-in expires 10 minutes after the link appears, and Cancel stops it.
+  A code Google refuses ends the sign-in at once with "The Google sign-in
+  failed. Start sign-in again." rather than a minute later.
   The sign-in belongs to OpenAlgo's own Antigravity folder, apart from the `agy` you use
   in a terminal: Antigravity reads Not signed in until you sign in once in
   Agent settings, even when your own `agy` is signed in, and signing in or
@@ -36,9 +38,13 @@ fix, live in [docs/releases](releases/).
   itself (SYSTEM) can open it and everything in it, Antigravity's sign-in
   included. OpenAlgo sets this for the account it runs as, when it starts
   and before every engine runs, so your existing engines, their sign-ins
-  and their safety tests keep working. If Windows will not let OpenAlgo set
-  it, the other engines run as before and only Antigravity stays off, with
-  a sentence naming the folder. If another account can still open
+  and their safety tests keep working. At start it does so in the
+  background, so a large engines folder never delays OpenAlgo's start;
+  until it is done the other engines run as before and Antigravity waits,
+  with a sentence saying so. If Windows will not let OpenAlgo set it, the
+  other engines run as before and only Antigravity stays off, with a
+  sentence naming the folder, and Agent settings shows no terminal sign-in
+  command for it. If another account can still open
   Antigravity's sign-in, Antigravity stays off and Agent settings names the
   file and the account.
 - **A safety test Google's filter lets through.** Google's safety filter

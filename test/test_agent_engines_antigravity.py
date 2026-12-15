@@ -901,6 +901,23 @@ class TestSignIn:
         assert not any(word in json.dumps(ended) for word in (SECRET, EMAIL, "evil", "Got "))
         assert not own_token().exists()
 
+    def test_a_code_agy_refuses_ends_the_sign_in_at_once(self, client, engines, monkeypatch):
+        monkeypatch.setattr(device_login, "PASTED_SUBMIT_S", 50.0)
+        set_knobs(engines.home, CLI, login="retry")
+        waiting = waiting_for_code(client)
+        sent_at = time.monotonic()
+
+        assert send(client, waiting["flow_id"], SECRET)[0] == 200
+        ended = flow_in(client, "failed", "signed_in", "expired")
+
+        assert ended["state"] == "failed", ended
+        assert ended["message"] == "The Google sign-in failed. Start sign-in again."
+        assert time.monotonic() - sent_at < 20
+        pid = logins(engines.home)[-1]["pid"]
+        assert wait_until(lambda: not psutil.pid_exists(pid), 30)
+        assert not own_token().exists()
+        assert send(client, waiting["flow_id"], SECRET)[0] == 409
+
     def test_no_link_in_time_fails_and_stops_the_tree(self, client, engines, monkeypatch):
         monkeypatch.setattr(device_login, "PASTED_LINK_TIMEOUT_S", 2.0)
         set_knobs(engines.home, CLI, login="silent")
@@ -925,6 +942,7 @@ class TestSignIn:
         pid = logins(engines.home)[-1]["pid"]
         assert wait_until(lambda: not psutil.pid_exists(pid), 30)
         assert send(client, waiting["flow_id"], SECRET)[0] == 409
+        assert device_login._sign_ins[KIND].link is None
 
     @pytest.mark.parametrize("mode", ["hang", "chatty"])
     def test_cancel_stops_the_tree(self, client, engines, mode):
@@ -937,6 +955,23 @@ class TestSignIn:
         pid = logins(engines.home)[-1]["pid"]
         assert wait_until(lambda: not psutil.pid_exists(pid), 30)
         assert send(client, waiting["flow_id"], SECRET)[0] == 409
+        assert device_login._sign_ins[KIND].link is None
+
+    @pytest.mark.parametrize(
+        ("state", "message"),
+        [("cancelled", device_login.CANCELLED), ("expired", "The Google sign-in expired.")],
+    )
+    def test_a_code_not_yet_handed_to_agy_and_its_link_are_dropped_when_it_ends(
+        self, state, message
+    ):
+        op = device_login._Op(SPEC, "sign_in", ("agy",), False, {})
+        op.status = device_login.LoginStatus(KIND, "verifying", op.flow_id)
+        op.link, op.link_state, op.answer = AUTHORIZE, "fake-state", SECRET
+
+        assert device_login._end(op, state, message) is True
+
+        assert (op.answer, op.link, op.link_state) == (None, None, None)
+        assert op.status is not None and op.status.state == state
 
     def test_a_link_printed_in_parts_is_shown_whole(self, client, engines):
         set_knobs(engines.home, CLI, login="split")
@@ -1182,6 +1217,19 @@ class TestItsSignInOnWindows:
             "alone, so it does not run Antigravity. The other engines are not affected. "
             "Choose Check again in Agent settings."
         )
+
+    def test_a_scratch_root_app_start_is_still_making_its_own_keeps_antigravity_waiting(
+        self, monkeypatch, windows
+    ):
+        root = Path(r"C:\Users\trader\AppData\Local\OpenAlgo\engines")
+        monkeypatch.setattr(procs, "root_being_protected", lambda: root)
+
+        assert self.through_refusal(monkeypatch) == (
+            f"OpenAlgo is still making {root}, where it keeps Antigravity's sign-in, this "
+            "account's alone after the update, so Antigravity waits until it is. The other "
+            "engines are not affected. Choose Check again in Agent settings in a minute."
+        )
+        assert windows.roots == []
 
     def test_a_scratch_root_that_cannot_be_created_keeps_antigravity_off(
         self, monkeypatch, windows
@@ -1956,7 +2004,7 @@ class TestMachinePolicy:
         found = row(client)
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 
-        assert found["signed_in"] is None
+        assert found["signed_in"] is None and found["sign_in_command"] is None
         assert str(policy) in found["reason"] and "Remove that file" in found["reason"]
         assert status == 200 and body["data"]["result"] == "inconclusive", body
         assert str(policy) in body["data"]["message"]

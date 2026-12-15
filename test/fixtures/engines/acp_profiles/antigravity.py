@@ -20,8 +20,10 @@ carrying it (``ok``, the default), exits 1 (``reject``), prints no link and
 exits (``no-link``), prints nothing and waits (``silent``), prints a link on
 another host (``bad-link``), prints its link in two parts a second apart
 (``split``), never reads the line (``hang``), prints without end instead
-(``chatty``), or reads it and stays up signed in (``stay``) or signed out
-(``stuck``). Its sign-in goes where every other command's does.
+(``chatty``), reads it and stays up signed in (``stay``) or signed out
+(``stuck``), or, as agy 1.5.31 does when Google refuses the code, prints
+:data:`CODE_REFUSED` in two parts, asks again and waits (``retry``). Its sign-in
+goes where every other command's does.
 
 Like agy 1.5.30, it announces each call as ``in_progress`` before its
 permission check, with the tool's ``name``, its ``args`` and a ``title`` of
@@ -95,6 +97,7 @@ AUTHORIZE = (
     "&response_type=code&scope=openid%20email&state=fake-state"
 )
 EMAIL = "trader@example.com"
+CODE_REFUSED = "Invalid authorization code. Please copy the code again and retry."
 MODES = ("default", "accept-edits", "auto")
 BUILT_IN = ("read_file", "run_command", "write_file", "edit_file", "search_web", "invoke_subagent")
 KEPT = ("list_resources", "read_resource", "manage_task")
@@ -607,6 +610,14 @@ def login(settings: dict) -> int:
     line = sys.stdin.readline()
     digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
     fake.append_line(record, {"line_sha256": digest, "ends_line": line.endswith("\n")})
+    if mode == "retry":
+        half = len(CODE_REFUSED) // 2
+        out.write(f"\n{CODE_REFUSED[:half]}")
+        out.flush()
+        time.sleep(0.5)
+        out.write(f"{CODE_REFUSED[half:]}\nEnter the authorization code: ")
+        out.flush()
+        fake.hang()
     out.write(f"\nGot {line.strip()}\nOAuth: authenticated successfully as {EMAIL}\n")
     out.flush()
     if mode == "stay":

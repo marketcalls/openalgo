@@ -1026,7 +1026,7 @@ def setup_environment(app):
             try:
                 from services.agent.engines import procs as engine_procs
 
-                engine_procs.protect_existing_root()
+                engine_procs.protect_existing_root_in_background()
             except Exception:
                 logger.exception("Could not make the engines' folder this account's alone")
 
