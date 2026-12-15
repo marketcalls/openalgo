@@ -418,7 +418,7 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
     model_name = str(row.model_name or "").strip()
     base_url = str(row.base_url or "").strip() or None
     row_id = int(row.id)
-    display_name = str(row.display_name or model_name or f"model {row_id}")
+    display_name = str(agent_db.shown_name(row) or model_name or f"model {row_id}")
 
     # The key is fetched only to learn whether one exists. The plaintext is not
     # returned to the caller and does not leave this function.

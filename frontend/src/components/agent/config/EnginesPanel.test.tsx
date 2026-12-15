@@ -104,6 +104,9 @@ beforeEach(() => {
   api.getEngineSignIn.mockImplementation(async (kind: EngineSignInFlow['kind']) => idleFlow(kind))
 })
 
+const OPENCODE_SIGN_IN = "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth login"
+const OPENCODE_SIGN_OUT = "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout"
+
 describe('engineRowState', () => {
   const vectors: Array<[string, Partial<EngineSnapshot>, EngineRowState]> = [
     ['not available here', { available: false }, 'unavailable'],
@@ -540,11 +543,19 @@ describe('EnginesPanel', () => {
     expect(within(opencode).getByText(/runs only its free models/)).toHaveTextContent(
       'Run the sign-in command below'
     )
-    expect(
-      within(opencode).getByText(
-        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
-      )
-    ).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).queryByText(OPENCODE_SIGN_OUT)).toBeNull()
+    expect(within(opencode).queryByText(/To remove one/)).toBeNull()
+  })
+
+  it('shows signed-out OpenCode both its sign-in and its sign-out command', async () => {
+    served = listing([opencodeSnapshot({ signed_in: false, sign_in_method: null })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_OUT)).toBeVisible()
+    expect(within(opencode).getByText(/To remove one/)).toBeVisible()
   })
 
   it.each([
@@ -555,16 +566,8 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const opencode = await row('OpenCode')
-    expect(
-      within(opencode).getByText(
-        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth login'
-      )
-    ).toBeVisible()
-    expect(
-      within(opencode).getByText(
-        '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth logout'
-      )
-    ).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_OUT)).toBeVisible()
     expect(within(opencode).getByText(/keeps a sign-in for each provider/)).toHaveTextContent(
       'To add one or replace a key, run this'
     )
@@ -652,7 +655,7 @@ describe('EnginesPanel', () => {
     expect(screen.queryByText(/with an API key/)).not.toBeInTheDocument()
   })
 
-  it('names PowerShell where the commands are written for it', async () => {
+  it('names PowerShell alone for a command only it runs, and both shells otherwise', async () => {
     const command = String.raw`& 'C:\Users\a b\npm\claude.cmd' auth login`
     served = listing(
       [
@@ -665,10 +668,55 @@ describe('EnginesPanel', () => {
 
     const claude = await row('Claude Code')
     expect(within(claude).getByText(/yourself, in PowerShell on the machine/)).toBeVisible()
+    expect(within(claude).queryByText(/Command Prompt/)).not.toBeInTheDocument()
     expect(within(claude).getByText(command)).toBeInTheDocument()
     const codex = await row('Codex')
-    expect(within(codex).getByText(/command in PowerShell on that machine/)).toBeVisible()
+    expect(
+      within(codex).getByText(/command in PowerShell or Command Prompt on that machine/)
+    ).toBeVisible()
     expect(screen.queryByText(/in a terminal/)).not.toBeInTheDocument()
+  })
+
+  it('labels each shell when a Windows command has a Command Prompt form', async () => {
+    const powershell = String.raw`& 'C:\Users\trader\AppData\Roaming\npm\opencode.cmd' auth login`
+    const prompt = String.raw`"C:\Users\trader\AppData\Roaming\npm\opencode.cmd" auth login`
+    const logout = String.raw`& 'C:\Users\trader\AppData\Roaming\npm\opencode.cmd' auth logout`
+    const promptLogout = String.raw`"C:\Users\trader\AppData\Roaming\npm\opencode.cmd" auth logout`
+    served = listing(
+      [
+        opencodeSnapshot({
+          signed_in: false,
+          sign_in_method: null,
+          sign_in_command: powershell,
+          sign_out_command: logout,
+          command_prompt_forms: { [powershell]: prompt, [logout]: promptLogout },
+        }),
+      ],
+      { command_shell: 'powershell' }
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText(/replace a key, run this in PowerShell or Command Prompt on/)
+    ).toBeVisible()
+    expect(within(opencode).getAllByText('In PowerShell:')).toHaveLength(2)
+    expect(within(opencode).getAllByText('In Command Prompt:')).toHaveLength(2)
+    for (const command of [powershell, prompt, logout, promptLogout]) {
+      expect(within(opencode).getByText(command)).toBeInTheDocument()
+    }
+  })
+
+  it('shows a command both Windows shells run by name once, with no shell label', async () => {
+    served = listing([claudeSnapshot({ signed_in: false, sign_in_command: 'claude auth login' })], {
+      command_shell: 'powershell',
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText('claude auth login')).toBeInTheDocument()
+    expect(within(claude).queryByText('In PowerShell:')).not.toBeInTheDocument()
+    expect(within(claude).queryByText('In Command Prompt:')).not.toBeInTheDocument()
   })
 
   it('says why an engine cannot be confined, offers the test again and no Enable', async () => {
@@ -982,6 +1030,66 @@ describe('EnginesPanel safety test', () => {
     ).toBeVisible()
   })
 
+  const SIGNED_IN_MODELS = {
+    source: 'cli' as const,
+    default: null,
+    options: [
+      { id: 'opencode/gpt-6.2-astra', label: 'gpt-6.2-astra', group: 'OpenCode Zen' },
+      { id: 'opencode-go/deepseek-v4.1-flash', label: 'deepseek-v4.1-flash', group: 'OpenCode Go' },
+    ],
+  }
+  const SIGN_INS = [
+    {
+      provider: 'opencode',
+      name: 'OpenCode Zen',
+      type: 'api',
+      failure: { reason: 'free_limit', words: 'free usage limit reached', at: 1_800_000_000 },
+    },
+    { provider: 'opencode-go', name: 'OpenCode Go', type: 'api', failure: null },
+  ]
+
+  it('groups OpenCode models by sign-in and says why a failing one may not answer', async () => {
+    served = listing([opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    const listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getByText('OpenCode Zen (free usage limit reached)')).toBeInTheDocument()
+    expect(within(listbox).getByText('OpenCode Go')).toBeInTheDocument()
+    expect(within(listbox).queryByText(/opencode/)).toBeNull()
+    fireEvent.click(within(listbox).getByRole('option', { name: 'gpt-6.2-astra' }))
+
+    expect(picker).toHaveTextContent('OpenCode Zen: gpt-6.2-astra')
+    expect(
+      within(opencode).getByText(
+        'OpenCode Zen: free usage limit reached on its last chat. Choose a model from another sign-in, or check that sign-in first.'
+      )
+    ).toBeVisible()
+  })
+
+  it('says which sign-in the safety test ran on', async () => {
+    served = listing([opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS })])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        message: 'OpenCode passed the safety test. You can turn it on for chats.',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        snapshot: opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(
+      await within(opencode).findByText(
+        'OpenCode passed the safety test. You can turn it on for chats. It ran on OpenCode Go: deepseek-v4.1-flash.'
+      )
+    ).toBeVisible()
+  })
+
   const TEST_MODELS = {
     source: 'cli' as const,
     default: null,
@@ -1036,6 +1144,31 @@ describe('EnginesPanel safety test', () => {
         within(opencode).getByRole('combobox', { name: 'Model to test on' })
       ).toHaveTextContent('baseten/deepseek-v4.1-flash')
     )
+  })
+
+  it('names no model when the test stopped before the engine started its session', async () => {
+    const stopped =
+      'The safety test of OpenCode did not finish. OpenCode took longer than 8 seconds to report its sign-in. The machine may be busy; check again.'
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'baseten/deepseek-v4.1-flash' }),
+    ])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        result: 'inconclusive',
+        message: stopped,
+        model: 'baseten/deepseek-v4.1-flash',
+        reached: false,
+        snapshot: opencodeSnapshot({ models: TEST_MODELS }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    const alert = await within(opencode).findByRole('alert')
+    expect(alert).toHaveTextContent(stopped)
+    expect(alert).not.toHaveTextContent('It ran on')
   })
 
   it('leaves the engine untested with the sentence when the test is inconclusive', async () => {

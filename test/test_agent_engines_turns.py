@@ -508,6 +508,28 @@ class TestSpawnLine:
         assert log.stat().st_size <= 12
 
 
+class TestStderrLines:
+    def test_a_key_at_the_bound_of_an_overlong_line_is_never_split(self):
+        key = b"sk-ant-api03-" + b"k" * 80
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        head = b"x " * ((bound - 20) // 2) + key[:30]
+        lines = engine_run._StderrLines()
+
+        pieces = lines.feed(head) + lines.feed(key[30:] + b" done\n")
+
+        assert any(key in piece for piece in pieces), [piece[-40:] for piece in pieces]
+        assert all(len(piece) <= bound for piece in pieces)
+
+    def test_one_run_longer_than_the_bound_is_cut_at_the_bound(self):
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        lines = engine_run._StderrLines()
+
+        pieces = lines.feed(b"z" * (bound + 10))
+
+        assert [len(piece) for piece in pieces] == [bound]
+        assert lines.rest() == [b"z" * 10]
+
+
 class TestConfinement:
     def test_a_tool_use_block_kills_the_tree_and_switches_the_engine_off(self, engines):
         set_knobs(engines.home, "claude", turn="tool-calls")

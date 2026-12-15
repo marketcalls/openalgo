@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
 import { formatRelative } from '@/lib/agent/relativeTime'
-import { EngineModelSelect } from './EngineModelSelect'
+import { ChosenSignInNote, EngineModelSelect } from './EngineModelSelect'
 import { chosenModel, ITS_DEFAULT } from './engineModelChoice'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
@@ -178,6 +178,7 @@ function AddAsModel({ engine }: { engine: EngineSnapshot }) {
           {add.isPending ? 'Adding' : 'Add as model'}
         </Button>
       </div>
+      <ChosenSignInNote engine={engine} value={choice} />
       <OutcomeLine outcome={outcome} />
     </div>
   )

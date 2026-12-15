@@ -53,7 +53,7 @@ from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
-from services.agent.engines.acp.launch import AcpLaunch
+from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
@@ -87,6 +87,19 @@ METHOD_NOT_FOUND = -32601
 #: Seconds the agent may take to start, open a session or set an option.
 START_TIMEOUT_S = 120.0
 RPC_TIMEOUT_S = 60.0
+#: How long the engine must stay quiet after a failed model call before the
+#: trader is told it is trying again; a prompt answered with the error at once
+#: is no retry.
+RETRY_NOTICE_WAIT_S = 1.0
+#: How long the engine may go on trying a failed model call again before the
+#: reply ends.
+RETRY_LIMIT_S = 90.0
+#: How long the engine may send nothing at all, with none of its tool calls
+#: open, before the reply ends: long enough for a reasoning model that thinks
+#: at high effort without streaming its thoughts.
+NO_PROGRESS_S = 20 * 60.0
+#: The most of the reply's last words a silent turn's sentence repeats.
+LAST_WORDS_CHARS = 160
 MAX_NAME_CHARS = 64
 MAX_MODEL_CHARS = 128
 MAX_CALLS = 4096
@@ -353,6 +366,14 @@ class AcpStream:
         self._launched_at = time.monotonic()
         self._first_token_at: float | None = None
         self._notices: list[Frame] = []
+        self._heard_at: float | None = None
+        self._last_said = ""
+        self._reply_tail = ""
+        self._failure: ModelFailure | None = None
+        self._failures = 0
+        self._told = 0
+        self._failed_at = 0.0
+        self._failing_since: float | None = None
         self._holds_home = False
         self._commands: tuple[str, ...] | None = None
 
@@ -415,6 +436,8 @@ class AcpStream:
     def _on_line(self, line: bytes) -> Step:
         if self._ended:
             return Step()
+        if self._prompt_sent:
+            self._heard_at = time.monotonic()
         message = decode_object(line)
         if message is None:
             if not self._warned_malformed:
@@ -432,6 +455,32 @@ class AcpStream:
             return Step()
         return self._reply(message)
 
+    def on_stderr(self, line: bytes) -> Step:
+        hook = self._launch.stderr_failure
+        if hook is None or self._ended or self._stopping or not self._prompt_sent:
+            return Step()
+        failure = hook(line.decode("utf-8", "replace"), self._model or self._request.model)
+        if failure is None:
+            return Step()
+        words = masked(failure.words)
+        logger.warning(f"{self._spec.title}'s model call failed: {words}")
+        self._last_said = (
+            f"The last thing it reported was a failed model call ({failure.phrase})"
+            if failure.phrase
+            else "The last thing it reported was a failed model call"
+        )
+        if failure.final is not None:
+            self._tell_outcome(failure.reason, failure.model)
+            kind, sentence = failure.final
+            return self._give_up(kind, sentence, words)
+        now = time.monotonic()
+        self._failure = failure
+        self._failures += 1
+        self._failed_at = now
+        if self._failing_since is None:
+            self._failing_since = now
+        return Step()
+
     def on_tick(self, now: float) -> Step:
         return self._settled(self._on_tick(now))
 
@@ -440,6 +489,10 @@ class AcpStream:
             return Step()
         if self._request.compact:
             return self._refuse(cannot_compact(self._spec.title), ErrorKind.INPUT)
+        if self._prompt_sent and not self._stopping:
+            watched = self._watch_quiet(now)
+            if watched is not None:
+                return watched
         late = next(
             (method for method, deadline in self._waiting.values() if now >= deadline), None
         )
@@ -455,6 +508,11 @@ class AcpStream:
         if self._ended or self._session_id is None or not self._prompt_sent:
             return []
         self._stopping = True
+        return self._cancel()
+
+    def _cancel(self) -> list[bytes]:
+        if self._session_id is None:
+            return []
         return [
             self._line(
                 {
@@ -464,6 +522,60 @@ class AcpStream:
                 }
             )
         ]
+
+    def _watch_quiet(self, now: float) -> Step | None:
+        """End a turn whose engine keeps trying a failed model call, or has gone
+        silent; tell the trader about each try. None while the turn is fine."""
+        failure = self._failure
+        if failure is not None and self._failing_since is not None:
+            if now - self._failing_since >= RETRY_LIMIT_S:
+                kind, sentence = failure.gave_up
+                return self._give_up(kind, sentence, masked(failure.words))
+            if self._told < self._failures and now - self._failed_at >= RETRY_NOTICE_WAIT_S:
+                self._told = self._failures
+                notice = f"{failure.retrying} (attempt {self._failures})."
+                return Step([Notice(level=NoticeLevel.WARNING, message=notice)])
+        heard = self._heard_at
+        if heard is not None and not self._calls and now - heard >= NO_PROGRESS_S:
+            logger.warning(f"{self._spec.title} sent nothing for {NO_PROGRESS_S:.0f} s")
+            return self._give_up(ErrorKind.PROVIDER, self._silent_sentence(), self._last_said)
+        return None
+
+    def _model_answered(self) -> None:
+        self._failure = self._failing_since = None
+        self._failures = self._told = 0
+
+    def _silent_sentence(self) -> str:
+        span = (
+            f"{NO_PROGRESS_S:.0f} seconds"
+            if NO_PROGRESS_S < 120
+            else f"{round(NO_PROGRESS_S / 60)} minutes"
+        )
+        last = self._last_said or "It had said nothing since the message was sent"
+        return (
+            f"{self._spec.title} sent nothing for {span}, so OpenAlgo stopped the reply. "
+            f"{last}. Try again, or choose another model."
+        )
+
+    def _give_up(self, kind: str, sentence: str, words: str) -> Step:
+        """End the turn with ``sentence``, asking the engine to stop its prompt; the
+        runner stops the engine if it has not exited soon after."""
+        self._ended = self._explained = True
+        return Step(
+            [Error(message=sentence, kind=kind), _incomplete()],
+            send=self._cancel(),
+            finished=True,
+            engine_said=words or None,
+        )
+
+    def _tell_outcome(self, reason: str | None, model: str | None = None) -> None:
+        hook = self._launch.outcome
+        if hook is None:
+            return
+        try:
+            hook(model or self._model or self._request.model, reason)
+        except Exception:
+            logger.exception(f"{self._spec.title}: recording how the turn ended failed")
 
     def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         return None
@@ -739,6 +851,7 @@ class AcpStream:
             for image in self._request.images
         ]
         self._prompt_sent = True
+        self._heard_at = time.monotonic()
         params = {"sessionId": self._session_id, "prompt": blocks}
         return Step(send=[self._ask("session/prompt", params, float("inf"))])
 
@@ -768,6 +881,10 @@ class AcpStream:
             self._ended = True
             return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
         self._ended = self._explained = True
+        if method == "session/prompt" and self._launch.failure_of is not None:
+            reason = self._launch.failure_of(error, self._model or self._request.model)
+            if reason is not None:
+                self._tell_outcome(reason)
         return Step(
             [self._error_frame(error), _incomplete()],
             finished=True,
@@ -810,6 +927,10 @@ class AcpStream:
         if self._loading:
             return Step()
         if kind in ("tool_call", "tool_call_update"):
+            self._model_answered()
+            title = update.get("title")
+            if kind == "tool_call" and isinstance(title, str) and title:
+                self._last_said = f"The last thing it did was call {bounded_text(title, 64)}"
             return self._tool(update) if self._agent_named() else self._call_before_commands(update)
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             return self._chunk(kind, update.get("content"))
@@ -823,10 +944,13 @@ class AcpStream:
         text = content.get("text") if isinstance(content, dict) else None
         if not isinstance(text, str) or not text:
             return Step()
+        self._model_answered()
         if kind == "agent_thought_chunk":
             return Step([Reasoning(delta=text)])
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()
+        self._reply_tail = (self._reply_tail + text)[-LAST_WORDS_CHARS:]
+        self._last_said = f'The last thing it said was "{masked(self._reply_tail.strip())}"'
         return Step([Token(delta=text)])
 
     def _agent_named(self) -> bool:
@@ -1033,6 +1157,7 @@ class AcpStream:
                     message=f"{self._spec.title} stopped at its length limit for one reply.",
                 )
             )
+        self._tell_outcome(None)
         usage = self._usage_frame(result.get("usage"))
         if usage is not None:
             frames.append(usage)

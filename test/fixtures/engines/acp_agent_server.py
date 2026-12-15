@@ -44,6 +44,12 @@ Knobs (``_fake_common``):
   words), ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
+  As opencode 1.19.6 does while it waits to try a failed model call again,
+  ``retry-free`` logs Zen's free usage limit to stderr and then says nothing
+  until cancelled; ``retry-busy`` logs an overloaded service (or the
+  ``message`` knob's words) twice, 1.5 s apart, then waits; ``retry-recovers`` logs it once and answers 1.5 s later;
+  ``silent`` sends nothing at all until cancelled. The ``extra`` knob's words
+  end each logged line.
 
 Every answer of the client to a request the agent made is appended to
 ``$HOME/.oa-fake/<cli>-answers.jsonl``.
@@ -132,9 +138,12 @@ class Agent:
         models = self.settings.get("models") or ["fake/default", "fake/other"]
         return [str(model) for model in models]
 
+    def current_model(self) -> str:
+        return self.model or self.models()[0]
+
     def config_options(self) -> list[dict]:
         models = self.models()
-        current = self.model or models[0]
+        current = self.current_model()
         return [
             {
                 "id": "model",
@@ -481,6 +490,32 @@ class Agent:
         self.chunk("Working")
         self.wait_cancel(deaf=deaf)
 
+    def stream_error(self, words: str) -> None:
+        provider, _, model = self.current_model().partition("/")
+        line = STREAM_ERROR.format(
+            provider=provider, model=model, session=self.session, words=words
+        )
+        extra = self.settings.get("extra")
+        sys.stderr.write(line + (f" {extra}" if extra else "") + "\n")
+        sys.stderr.flush()
+
+    def retry_free(self) -> None:
+        self.stream_error(FREE_LIMIT)
+        self.wait_cancel()
+
+    def retry_busy(self) -> None:
+        words = str(self.settings.get("message") or OVERLOADED)
+        self.stream_error(words)
+        time.sleep(1.5)
+        self.stream_error(words)
+        self.wait_cancel()
+
+    def retry_recovers(self) -> None:
+        self.stream_error(OVERLOADED)
+        time.sleep(1.5)
+        self.answer()
+        self.result()
+
     def prompt_error(self, code: int, message: str) -> None:
         data = None if code == -32000 else {"service": "session", "errorName": "APIError"}
         self.error(self.prompt_id, code, message, data)
@@ -582,6 +617,18 @@ _STEPS: dict[str, Callable[[Agent], None]] = {
     "terminal-request": Agent.terminal_request,
 }
 
+# opencode 1.19.6 with --print-logs, as it logged Zen's refusal.
+STREAM_ERROR = (
+    'timestamp=2026-12-14T20:06:37.388Z level=ERROR run=9ec18ca4 message="stream error" '
+    "providerID={provider} modelID={model} session.id={session} small=false agent=build "
+    'mode=primary error.error="AI_APICallError: {words}"'
+)
+FREE_LIMIT = (
+    "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); "
+    "subscribe to OpenCode Go to keep going: https://opencode.ai/go"
+)
+OVERLOADED = "The inference service is overloaded"
+
 KEY_EXPIRED = (
     "Internal error: This API key has expired. Create a new API key in OpenCode Console and "
     "replace it in your client or secret store. Signing in again will not renew this key. "
@@ -603,6 +650,10 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "error-other": lambda agent: agent.prompt_error(-32603, "Internal error: upstream overloaded"),
     "error-said": lambda agent: agent.prompt_error(-32603, str(agent.settings.get("message"))),
     "exit-early": Agent.exit_early,
+    "retry-free": Agent.retry_free,
+    "retry-busy": Agent.retry_busy,
+    "retry-recovers": Agent.retry_recovers,
+    "silent": Agent.wait_cancel,
 }
 
 

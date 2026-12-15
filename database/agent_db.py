@@ -141,6 +141,8 @@ PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
 ENGINE_PROVIDER_KIND = "engine"
+#: An engine row's ``model_name`` is ``<engine kind>/<model id or this>``.
+DEFAULT_MODEL = "default"
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -1557,6 +1559,20 @@ def _secret_index(names: list[str]) -> dict[str, AgSecret]:
 # ---------------------------------------------------------------------------
 
 
+def shown_name(row: AgProviderModel) -> str:
+    """The row's name wherever OpenAlgo shows it: an OpenCode row still named as
+    it was when it was added is named by its sign-in, its stored name and model
+    kept."""
+    kind, _, model = str(row.model_name or "").partition("/")
+    if row.provider_kind != ENGINE_PROVIDER_KIND or kind != "opencode" or not model:
+        return row.display_name
+    from services.agent.engines.acp import opencode_signins
+
+    return opencode_signins.shown_row_name(
+        row.display_name, None if model == DEFAULT_MODEL else model
+    )
+
+
 def provider_model_to_dict(
     row: AgProviderModel, secret_index: dict[str, AgSecret] | None = None
 ) -> dict:
@@ -1585,7 +1601,7 @@ def provider_model_to_dict(
         "id": row.id,
         "provider_kind": row.provider_kind,
         "model_name": row.model_name,
-        "display_name": row.display_name,
+        "display_name": shown_name(row),
         "base_url": row.base_url,
         "enabled": bool(row.enabled),
         "is_default": bool(row.is_default),

@@ -106,6 +106,28 @@ export interface EngineModel {
   id: string
   /** Plain-text name, shown as is. */
   label: string
+  /** The sign-in the model answers through, for an engine with several, or null. */
+  group?: string | null
+}
+
+/** The last failure real chats met on one sign-in, until a chat on it answers. */
+export interface EngineSignInFailure {
+  /** `key_expired`, `key_refused`, `plan`, `free_limit` or `limit`. */
+  reason: string
+  /** What it says next to the sign-in's models: "key expired". */
+  words: string
+  /** Seconds since the epoch. */
+  at: number
+}
+
+/** One of the engine's sign-ins, by name and type only. */
+export interface EngineSignIn {
+  provider: string
+  /** As the pickers group its models: "OpenCode Zen", "OpenAI (ChatGPT)". */
+  name: string
+  /** `api`, `oauth` or `wellknown`; null for a provider with no stored sign-in. */
+  type: string | null
+  failure: EngineSignInFailure | null
 }
 
 /**
@@ -210,6 +232,12 @@ export interface EngineSnapshot {
   /** The CLI's own sign-out from a terminal, in the same form, or null when it has none. */
   sign_out_command: string | null
   /**
+   * On Windows, each command shown for this engine that is written for
+   * PowerShell, mapped to the same command for Command Prompt. Empty off
+   * Windows and when a command runs in both shells as written.
+   */
+  command_prompt_forms: Record<string, string>
+  /**
    * The CLI keeps one sign-in per provider (OpenCode): its sign-in command adds
    * a provider or replaces a key, so both commands stay useful while it is
    * signed in.
@@ -217,6 +245,8 @@ export interface EngineSnapshot {
   sign_in_per_provider: boolean
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
+  /** The engine's sign-ins with their last failure, for an engine with several. */
+  sign_ins: EngineSignIn[]
   /**
    * The engine signs in inside OpenAlgo's own home for it, apart from the
    * operator's own sign-in: it reads signed out until it is signed in from
@@ -278,8 +308,13 @@ export interface EngineTestOutcome {
   result: EngineTestResult
   /** The server's sentence about the result, shown as is; empty when it sent none. */
   message: string
-  /** The model the test ran on, or null for the one the program picks itself. */
+  /** The model the test asked for, or null for the one the program picks itself. */
   model: string | null
+  /**
+   * The engine started the test's session, so the test reached `model`; false
+   * when it stopped before, and then it ran on no model.
+   */
+  reached: boolean
   /** The engine as it stands after the test, or null when the reply carried none. */
   snapshot: EngineSnapshot | null
 }
@@ -340,6 +375,15 @@ function readRetest(retest: unknown): EngineRetest | null {
   return { result: readTestResult(result), message, at }
 }
 
+function readPromptForms(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== ''
+    )
+  )
+}
+
 function readNames(names: unknown): string[] {
   if (!Array.isArray(names)) return []
   return names.filter((name): name is string => typeof name === 'string' && name.trim() !== '')
@@ -363,7 +407,9 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
       typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
         ? engine.sign_out_command
         : null,
+    command_prompt_forms: readPromptForms(engine.command_prompt_forms),
     sign_in_per_provider: engine.sign_in_per_provider === true,
+    sign_ins: Array.isArray(engine.sign_ins) ? engine.sign_ins : [],
     sign_in_account:
       typeof engine.sign_in_account === 'string' && engine.sign_in_account.trim()
         ? engine.sign_in_account
@@ -414,6 +460,7 @@ export async function testEngine(
     result: readTestResult(outcome?.result),
     message: typeof outcome?.message === 'string' ? outcome.message : '',
     model: typeof outcome?.model === 'string' && outcome.model ? outcome.model : null,
+    reached: outcome?.reached === true,
     snapshot: outcome?.snapshot ? readSnapshot(outcome.snapshot) : null,
   }
 }

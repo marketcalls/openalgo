@@ -62,7 +62,8 @@ from pathlib import Path
 from typing import Any
 
 from services.agent.engines import discovery
-from services.agent.engines.acp.launch import AcpLaunch
+from services.agent.engines.acp import opencode_signins as signins
+from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.procs import ProbeOutput, user_home
 from services.agent.engines.spec import (
     Confinement,
@@ -121,14 +122,26 @@ REFUSAL = re.compile(
 
 _FUNDS = re.compile(
     r"insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|"
-    r"no credits? (?:left|remaining)|payment required|"
+    r"no credits? (?:left|remaining)|not enough credits?|payment required|"
+    r"\bbalance is too low\b|\bused all (?:of )?(?:your |its |the )?(?:available )?credits?\b|"
     r"\b(?:status(?:\s*code)?|statusCode|http)[\"']?\s*[:=]?\s*402\b",
     re.I,
 )
-_FREE_LIMIT = re.compile(r"\bfree(?:UsageLimitError|\s+usage\s+limit)\b", re.I)
+_FREE_LIMIT = re.compile(
+    r"\bFreeUsageLimitError\b|\bfree\s+usage\s+(?:limit|exceeded)\b|"
+    r"\bfree\s+(?:tier|quota|models?)\s+(?:limit\s+)?(?:reached|exceeded|exhausted|used up)\b",
+    re.I,
+)
+# A quota for a day, a week or a month, which waiting a minute does not lift,
+# whatever words a provider wraps it in: OpenRouter's "Rate limit exceeded:
+# free-models-per-day", Groq's "Rate limit reached ... on tokens per day
+# (TPD)", OpenAI's requests per day (RPD), Cerebras's "Tokens per day limit
+# exceeded", xAI's "monthly spending limit", Anthropic's "API usage limits".
 _LIMIT = re.compile(
-    r"\bquota\b|usage limit|\b(?:Free|Go)UsageLimitError\b|"
-    r"(?:hourly|daily|weekly|monthly|5-hour) limit",
+    r"\bquota\b|usage limits?\b|\b(?:Free|Go)UsageLimitError\b|"
+    r"\b(?:hourly|daily|weekly|monthly|5-hour)\s+(?:(?:token|request|usage|spend(?:ing)?|rate)\s+)?"
+    r"limits?\b|\bper[ _-](?:day|week|month)\b|\b[TR]PD\b|"
+    r"\bspend(?:ing)? limit\b|\bkey limit exceeded\b",
     re.I,
 )
 _SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
@@ -329,6 +342,68 @@ def _console_sentence(account: _Account) -> str:
     )
 
 
+_FIRST_MATCH = (
+    ("free_limit", _FREE_LIMIT),
+    ("funds", _FUNDS),
+    ("limit", _LIMIT),
+    ("key_expired", _KEY_EXPIRED),
+    ("key_refused", _KEY),
+)
+#: What each failure says about the model's sign-in (``opencode_signins``).
+_SIGN_IN_REASON = {
+    "free_limit": "free_limit",
+    "funds": "plan",
+    "limit": "limit",
+    "key_expired": "key_expired",
+    "key_refused": "key_refused",
+    "console": "plan",
+    "subscription": "plan",
+}
+#: Failures opencode 1.19.6 tries again on its own; any other ends the turn.
+_TRIED_AGAIN = frozenset({"busy", "unreached", None})
+
+
+def _failure(text: str, code: object, model: str | None) -> str | None:
+    """Which failure an error's words are, in the order their sentences are tried:
+    a usage limit, a plan or a key before a busy service, whose words a limit
+    can share ("try again later")."""
+    for reason, pattern in _FIRST_MATCH:
+        if pattern.search(text):
+            return reason
+    if _NO_SIGN_IN.search(text) or code == -32000:
+        return "no_sign_in"
+    if _console_account(model, text) is not None and _CONSOLE_REFUSAL.search(text):
+        return "console"
+    if _SUBSCRIPTION.search(text):
+        return "subscription"
+    if _BUSY.search(text):
+        return "busy"
+    if _UNREACHED.search(text):
+        return "unreached"
+    return None
+
+
+def _spoken(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+
+
+def _free_limit_sentence(model: str | None) -> str:
+    provider = signins.provider_of(model)
+    others = signins.others(provider)
+    here = f" ({_spoken(others)} here)" if others else ""
+    named = signins.name_of(provider) if provider else TITLE
+    limit = (
+        f"{named}'s free usage limit"
+        if named != provider
+        else f'The free usage limit of the "{bounded_text(provider, 64)}" sign-in'
+    )
+    subject = f" for {bounded_text(signins.short(model), 64)}" if model else ""
+    return (
+        f"{limit} is reached{subject}. Choose a model from another sign-in for {TITLE} "
+        f"in Agent settings{here}, or try again after the limit resets."
+    )
+
+
 def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
     """The trader's sentence for an error OpenCode answered the prompt with.
 
@@ -338,54 +413,142 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
     never repeats the provider's words, which can carry a key or an account.
     """
     text = _error_text(error)
-    if _FREE_LIMIT.search(text):
-        return (
-            ErrorKind.LIMIT,
-            f"{TITLE}'s free models reached their usage limit. Wait for it to reset, or sign "
-            f"in to {TITLE} and choose a paid model.",
-        )
-    if _FUNDS.search(text):
+    failure = _failure(text, error.get("code"), model)
+    data = error.get("data")
+    if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
+        failure = "unreached"
+    return _sentence(failure, model, text)
+
+
+def failure_of(error: Mapping[str, Any], model: str | None) -> str | None:
+    """What an error the prompt was answered with says about the model's sign-in."""
+    return _SIGN_IN_REASON.get(_failure(_error_text(error), error.get("code"), model) or "")
+
+
+def _sentence(failure: str | None, model: str | None, text: str) -> tuple[str, str] | None:
+    if failure == "free_limit":
+        return ErrorKind.LIMIT, _free_limit_sentence(model)
+    if failure == "funds":
         return (
             ErrorKind.LIMIT,
             f"The {TITLE} account behind this model has run out of credit. Add credit there, "
             f"or choose one of {TITLE}'s free models.",
         )
-    if _LIMIT.search(text):
+    if failure == "limit":
         return (
             ErrorKind.LIMIT,
             f"{TITLE} says this account's usage limit has been reached. Wait for it to reset, "
             f"or choose another {TITLE} model.",
         )
-    if _KEY_EXPIRED.search(text):
+    if failure == "key_expired":
         return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "has expired")
-    if _KEY.search(text):
+    if failure == "key_refused":
         return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "was refused")
-    if _NO_SIGN_IN.search(text) or error.get("code") == -32000:
+    if failure == "no_sign_in":
         return (
             ErrorKind.SIGNED_OUT,
             f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
             f"{_own(SPEC.sign_in.terminal_args)} on the machine running OpenAlgo, or {_ANOTHER}.",
         )
     account = _console_account(model, text)
-    if account is not None and _CONSOLE_REFUSAL.search(text):
+    if failure == "console" and account is not None:
         return ErrorKind.PROVIDER, _console_sentence(account)
-    if _SUBSCRIPTION.search(text):
+    if failure == "subscription":
         return (
             ErrorKind.PROVIDER,
             f"This model needs an active subscription with its provider. Renew it, or {_ANOTHER}.",
         )
-    if _BUSY.search(text):
+    if failure == "busy":
         return ErrorKind.PROVIDER, _busy_sentence(model, text)
-    if _UNREACHED.search(text) or (
-        isinstance(error.get("data"), dict)
-        and error["data"].get("errorName") == "provider.no-route"
-    ):
+    if failure == "unreached":
         return (
             ErrorKind.PROVIDER,
             f"{TITLE} could not reach the server of {model or 'its model'}. Check the "
             "machine's connection, or choose another model.",
         )
     return None
+
+
+# opencode 1.19.6 with --print-logs writes one logfmt line to stderr for each
+# failed model call, then may wait out the provider's retry-after (up to 2^31
+# ms) before trying again, five times at most, with nothing sent over ACP:
+# timestamp=... level=ERROR ... message="stream error" ... error.error="AI_APICallError: ..."
+_STREAM_ERROR = re.compile(r'\bmessage="stream error"')
+#: The attributes that hold a failed call's message, the first found kept:
+#: opencode 1.19.6 writes it as ``error.error``.
+_LOGGED_ERRORS = tuple(
+    re.compile(rf'(?:^|\s){re.escape(name)}="((?:[^"\\]|\\.)*)"')
+    for name in ("error.error", "error.message")
+)
+_LOGGED_MODEL = re.compile(r"\bproviderID=(\S+) modelID=(\S+)")
+
+
+#: The fields of an opencode 1.19.6 log line the engines log keeps. Its line
+#: for a failed call also holds the request it sent and the provider's whole
+#: answer, which carry the conversation.
+LOGGED_FIELDS = frozenset(
+    {
+        "timestamp",
+        "level",
+        "run",
+        "message",
+        "service",
+        "providerID",
+        "modelID",
+        "session.id",
+        "small",
+        "agent",
+        "mode",
+        "error.name",
+        "error.error",
+        "error.message",
+        "error.statusCode",
+        "error.isRetryable",
+    }
+)
+_LOGFMT_FIELD = re.compile(r'(?:^|\s)([A-Za-z_][\w.]*)=("(?:[^"\\]|\\.)*"|\S*)')
+
+
+def logged_stderr(line: str) -> str:
+    """What the engines log keeps of one line opencode wrote to stderr: of one of
+    its log lines, only the :data:`LOGGED_FIELDS`; any other line whole."""
+    fields = _LOGFMT_FIELD.findall(line)
+    if not any(name == "level" for name, _ in fields):
+        return line
+    kept = [f"{name}={value}" for name, value in fields if name in LOGGED_FIELDS]
+    dropped = len(fields) - len(kept)
+    return " ".join(kept) + (f" ({dropped} other fields not kept)" if dropped else "")
+
+
+def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
+    """A failed model call in one line opencode 1.19.6 wrote to stderr."""
+    if not _STREAM_ERROR.search(line):
+        return None
+    logged = next((found for pattern in _LOGGED_ERRORS if (found := pattern.search(line))), None)
+    words = re.sub(r"\\(.)", r"\1", logged.group(1)) if logged else ""
+    named = _LOGGED_MODEL.search(line)
+    model = f"{named.group(1)}/{named.group(2)}" if named else model
+    failure = _failure(words, None, model)
+    said = _sentence(failure, model, words)
+    provider = signins.provider_of(model)
+    where = signins.name_of(provider) if provider else TITLE
+    reason = _SIGN_IN_REASON.get(failure or "")
+    if failure in _TRIED_AGAIN:
+        reach = f"{TITLE} could not reach {where if provider else 'its model'}"
+        answered = f"{where} answered with an error"
+        phrase, retrying = {
+            "busy": (f"{where} was busy", f"{where} is busy, retrying"),
+            "unreached": (reach, f"{reach}, retrying"),
+        }.get(failure or "", (answered, f"{answered}, retrying"))
+        gave_up = said or (
+            ErrorKind.PROVIDER,
+            f"{where} kept answering with an error, so OpenAlgo stopped the reply. Try again "
+            f"later, or {_ANOTHER}.",
+        )
+        return ModelFailure(words, None, retrying, gave_up, model, phrase=phrase)
+    final = said or (ErrorKind.PROVIDER, f"{where} refused the reply. {_ANOTHER.capitalize()}.")
+    phrase = f"{where}: {signins.FAILURE_WORDS.get(reason or '', 'refused')}"
+    return ModelFailure(words, final, "", final, model, reason, phrase)
 
 
 def managed_files() -> tuple[Path, ...]:
@@ -468,6 +631,7 @@ def parse_providers(out: ProbeOutput) -> SignInStatus:
     rows = [match for line in text.splitlines() if (match := _ROW.match(line.strip()))]
     if len(rows) != int(count.group(1)):
         return SignInStatus(None)
+    signins.remember((row.group("name"), row.group("type")) for row in rows)
     if not rows:
         return SignInStatus(True, {"method": "free"})
     remote = [row.group("name") for row in rows if row.group("type") == "wellknown"]
@@ -541,7 +705,9 @@ def parse_models(out: ProbeOutput) -> tuple[tuple[EngineModel, ...], str | None]
         if model in seen or not (model_id_ok(model) and _MODEL_LINE.fullmatch(model)):
             continue
         seen.add(model)
-        options.append(EngineModel(model, model))
+        provider = signins.provider_of(model)
+        group = signins.name_of(provider) if provider else None
+        options.append(EngineModel(model, signins.short(model), group))
         if len(options) >= MAX_MODELS:
             break
     return tuple(options), recent_model(seen)
@@ -596,14 +762,20 @@ SPEC = EngineSpec(
         },
     },
     launch=AcpLaunch(
-        args=("acp",),
+        args=("acp", "--print-logs", "--log-level", "ERROR"),
         turn_env=turn_env,
         model_option="model",
         own_calls_end_first=True,
         refusal=refusal_tools,
         error_sentence=error_sentence,
         session_gone=session_gone,
+        stderr_failure=stderr_failure,
+        failure_of=failure_of,
+        outcome=signins.record,
     ),
+    row_name=signins.row_name,
+    hooks={"stderr_logged": logged_stderr},
+    sign_ins=signins.snapshot,
     bridge_mount="acp_stdio",
     confinement=Confinement(
         lever=(
