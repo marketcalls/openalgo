@@ -13,8 +13,11 @@ One process per turn, one JSON message per line, protocol version 1:
 3. The model, through ``session/set_config_option``, when the trader chose
    one: it must come back as the option's current value. Then each of the
    spec's ``session_options`` the session does not hold, and the turn's
-   effort as the model's thinking level where that model offers it
-   (``AcpLaunch.effort_option``), each echoed the same way.
+   effort as the model's thinking level (``AcpLaunch.effort_option``), the
+   level the model offers nearest it, each echoed the same way. What the
+   turn wants is fixed once the model is held: every later echo must still
+   hold the chosen model and each option already set, and still offer the
+   rest, or the turn is refused before the prompt.
 4. With a bridge, the bridge must have been asked for its tool list by now,
    or the turn is refused: an agent that ignores an MCP server that failed
    to start would answer without OpenAlgo's tools (opencode 1.19.0 registers
@@ -49,7 +52,7 @@ import json
 import re
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -136,29 +139,70 @@ HOME_HOLD_S = 2 * START_TIMEOUT_S
 #: How often a turn waiting for its engine's home checks whether it was stopped.
 HOME_WAIT_SLICE_S = 0.25
 _homes = real_threading.Condition()
-_home_holders: dict[str, tuple[object, float]] = {}
 
 
-def hold_home(kind: str, holder: object, cancelled: Callable[[], bool]) -> bool:
+@dataclass
+class _Hold:
+    holder: object
+    until: float
+    gives_way: Callable[[], None] | None = None
+
+
+_home_holders: dict[str, _Hold] = {}
+_home_wanted: Counter[str] = Counter()
+
+
+def hold_home(
+    kind: str,
+    holder: object,
+    cancelled: Callable[[], bool],
+    *,
+    gives_way: Callable[[], None] | None = None,
+) -> bool:
     """Wait until no other turn, nor the model listing, holds ``kind``'s home, then
-    hold it. False when ``cancelled`` said stop first."""
-    with _homes:
-        while True:
-            if cancelled():
-                return False
+    hold it. False when ``cancelled`` said stop first.
+
+    A holder with ``gives_way`` (the model listing) waits for no one: it holds the
+    home only while no turn holds it or waits for it, and once a turn wants it,
+    ``gives_way`` is called, once, and must free it soon.
+    """
+    if gives_way is not None:
+        with _homes:
             now = time.monotonic()
             held = _home_holders.get(kind)
-            if held is None or held[0] is holder or held[1] <= now:
-                _home_holders[kind] = (holder, now + HOME_HOLD_S)
-                return True
-            _homes.wait(min(HOME_WAIT_SLICE_S, held[1] - now))
+            if _home_wanted[kind] or (held is not None and held.until > now):
+                return False
+            _home_holders[kind] = _Hold(holder, now + HOME_HOLD_S, gives_way)
+            return True
+    with _homes:
+        _home_wanted[kind] += 1
+    try:
+        while True:
+            with _homes:
+                if cancelled():
+                    return False
+                now = time.monotonic()
+                held = _home_holders.get(kind)
+                if held is None or held.holder is holder or held.until <= now:
+                    _home_holders[kind] = _Hold(holder, now + HOME_HOLD_S)
+                    return True
+                told, held.gives_way = held.gives_way, None
+                if told is None:
+                    _homes.wait(min(HOME_WAIT_SLICE_S, held.until - now))
+                    continue
+            told()
+    finally:
+        with _homes:
+            _home_wanted[kind] -= 1
+            if not _home_wanted[kind]:
+                del _home_wanted[kind]
 
 
 def free_home(kind: str, holder: object) -> None:
     """Free ``kind``'s home if ``holder`` holds it."""
     with _homes:
         held = _home_holders.get(kind)
-        if held is not None and held[0] is holder:
+        if held is not None and held.holder is holder:
             del _home_holders[kind]
             _homes.notify_all()
 
@@ -291,6 +335,36 @@ def options_not_held(title: str) -> str:
     )
 
 
+def option_changed(title: str, name: str) -> str:
+    return (
+        f"{title} changed its {name} while OpenAlgo set up the reply, so OpenAlgo stopped "
+        "the reply before sending your message. Try again."
+    )
+
+
+def level_substituted(model: str, asked: str, used: str) -> str:
+    return f"{model} has no {asked} thinking level, so this reply uses {used}."
+
+
+#: Thinking levels from least to most, by the ids ACP agents give them; ``none``
+#: is no thinking, so it never stands in for an effort.
+LEVEL_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def nearest_level(effort: str, offered: Iterable[str]) -> str | None:
+    """``effort`` when offered, else the offered level of :data:`LEVEL_ORDER` nearest
+    it, the lower of two as near; None when none is offered."""
+    levels = [level for level in offered if level in LEVEL_ORDER]
+    if effort in levels:
+        return effort
+    if effort not in LEVEL_ORDER or not levels:
+        return None
+    asked = LEVEL_ORDER.index(effort)
+    return min(
+        levels, key=lambda level: (abs(LEVEL_ORDER.index(level) - asked), LEVEL_ORDER.index(level))
+    )
+
+
 def _content_text(update: Mapping[str, Any]) -> str:
     """A tool call's result as text: its content blocks, else its raw output."""
     parts: list[str] = []
@@ -338,6 +412,20 @@ def _model_option(options: object, option_id: str) -> Mapping[str, Any] | None:
     return None
 
 
+def _option_label(option: Mapping[str, Any], value: str) -> str:
+    """The name ``option`` gives ``value``, else ``value`` itself."""
+    for entry in option.get("options") or ():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("value") == value and isinstance(entry.get("name"), str) and entry["name"]:
+            return bounded_text(entry["name"], MAX_MODEL_CHARS)
+        if isinstance(entry.get("options"), list):
+            named = _option_label(entry, value)
+            if named != value:
+                return named
+    return value
+
+
 def _offered(option: Mapping[str, Any]) -> list[str]:
     values: list[str] = []
     for entry in option.get("options") or ():
@@ -369,6 +457,9 @@ class AcpStream:
         self._initialize: Mapping[str, Any] = {}
         self._in_session = False
         self._setting: str | None = None
+        self._wanted: dict[str, str] | None = None
+        self._option_names: dict[str, str] = {}
+        self._switched: set[str] = set()
         self._session_id: str | None = None
         self._reported = request.session_id
         self._loading = False
@@ -805,13 +896,23 @@ class AcpStream:
         return merge([step, self._held_or_prompt(result.get("configOptions"))])
 
     def _held_or_prompt(self, options: object) -> Step:
-        """Switch the next option the turn wants (:meth:`_wanted_options`) the session
-        does not hold, else prompt.
+        """Switch the next option the turn wants the session does not hold, else prompt.
 
-        An option that was switched and still differs in the echo, or that the
-        session does not report or offer, refuses the turn.
+        What the turn wants (:meth:`_wanted_options`) is fixed by the first echo
+        that holds the chosen model. An option that was switched and still differs
+        in its own echo, or that the session does not report or offer then,
+        refuses the turn, as does any change :meth:`_changed` finds in a later one.
         """
-        for option_id, wanted in self._wanted_options(options).items():
+        said: list[Frame] = []
+        if self._wanted is None:
+            self._wanted, notice = self._wanted_options(options)
+            said = [notice] if notice is not None else []
+        else:
+            changed = self._changed(options)
+            if changed is not None:
+                logger.warning(f"{self._spec.title} changed its {changed} before the prompt")
+                return self._refuse(option_changed(self._spec.title, changed))
+        for option_id, wanted in self._wanted.items():
             found = _model_option(options, option_id)
             if found is not None and found.get("currentValue") == wanted:
                 continue
@@ -819,20 +920,63 @@ class AcpStream:
                 logger.warning(f"{self._spec.title} did not hold its {option_id} option")
                 return self._refuse(options_not_held(self._spec.title))
             self._setting = option_id
+            self._switched.add(option_id)
             params = {"sessionId": self._session_id, "configId": option_id, "value": wanted}
-            return Step(send=[self._ask("session/set_config_option", params, RPC_TIMEOUT_S)])
+            ask = self._ask("session/set_config_option", params, RPC_TIMEOUT_S)
+            return Step(list(said), send=[ask])
         self._setting = None
-        return self._prompt()
+        return merge([Step(list(said)), self._prompt()])
 
-    def _wanted_options(self, options: object) -> dict[str, str]:
-        """``session_options``, then the turn's effort where the session's model offers it."""
+    def _changed(self, options: object) -> str | None:
+        """What a later echo changed: the chosen model when it is no longer the current
+        one, an option already set when it no longer holds its value, or one still
+        to set when it is gone or no longer offers it; None when nothing did. The
+        option the echo answers is checked by :meth:`_held_or_prompt`."""
+        option_id = self._launch.model_option
+        if self._request.model and option_id:
+            found = _model_option(options, option_id)
+            if found is None or found.get("currentValue") != self._request.model:
+                return "model"
+        for option_id, wanted in (self._wanted or {}).items():
+            if option_id == self._setting:
+                continue
+            found = _model_option(options, option_id)
+            gone = found is None or wanted not in _offered(found)
+            if gone or (option_id in self._switched and found.get("currentValue") != wanted):
+                return self._option_names.get(option_id, option_id.replace("_", " "))
+        return None
+
+    def _wanted_options(self, options: object) -> tuple[dict[str, str], Notice | None]:
+        """``session_options``, then the turn's effort as the level the session's model
+        offers nearest it, with a notice when that is not the effort itself."""
+        self._option_names = {
+            str(option["id"]): option["name"].lower()
+            for option in (options if isinstance(options, list) else ())
+            if isinstance(option, dict)
+            and isinstance(option.get("id"), str)
+            and isinstance(option.get("name"), str)
+            and option["name"]
+        }
         wanted = dict(self._launch.session_options)
         option_id, effort = self._launch.effort_option, self._request.effort
-        if option_id and effort:
-            found = _model_option(options, option_id)
-            if found is not None and effort in _offered(found):
-                wanted[option_id] = effort
-        return wanted
+        found = _model_option(options, option_id) if option_id and effort else None
+        level = nearest_level(effort or "", _offered(found)) if found is not None else None
+        if option_id is None or effort is None or level is None:
+            return wanted, None
+        wanted[option_id] = level
+        if level == effort:
+            return wanted, None
+        used = _option_label(found, level) if found is not None else level
+        message = level_substituted(self._model_label(options), effort.title(), used)
+        return wanted, Notice(level=NoticeLevel.INFO, message=message)
+
+    def _model_label(self, options: object) -> str:
+        option_id = self._launch.model_option
+        found = _model_option(options, option_id) if option_id else None
+        current = found.get("currentValue") if found is not None else None
+        if found is None or not isinstance(current, str):
+            return f"{self._spec.title}'s model"
+        return _option_label(found, current)
 
     def _configured(self, result: Mapping[str, Any]) -> Step:
         if self._setting is not None:
