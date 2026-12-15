@@ -1055,9 +1055,10 @@ SPEC_2 = replace(
         stderr_failure=None,
         info_failure=retry_failure,
         # opencode 2.5.1's sessions live in the trader's database, where the
-        # trader's own background service takes up a stopped session's work
-        # when it restarts (resumeSuspendedSessions), with the trader's tools.
-        keep_by_fork=True,
+        # trader's own background service takes up, when it starts, every
+        # session a process claimed and never released (time_suspended) and
+        # any with work waiting (wake_on_restart), with the trader's tools.
+        shared_sessions=True,
     ),
     confinement=replace(
         SPEC.confinement,

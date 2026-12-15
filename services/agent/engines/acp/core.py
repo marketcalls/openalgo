@@ -53,6 +53,7 @@ from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
+from services.agent.engines.acp import sessions
 from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
@@ -60,6 +61,7 @@ from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec, tool_prefix_of
 from services.agent.engines.turn import (
     INTERRUPT_GRACE_S,
+    Launched,
     Step,
     TurnImage,
     TurnRequest,
@@ -108,8 +110,8 @@ NO_PROGRESS_S = 20 * 60.0
 #: How long each request that keeps a stopped turn's session by a fork may take.
 FORK_TIMEOUT_S = 5.0
 #: How long a stopped turn may take to end once its session is being forked: the
-#: fork, the delete, and the fork's own delete when the original's failed.
-FORK_GRACE_S = 3 * FORK_TIMEOUT_S + 2.0
+#: fork and the delete.
+FORK_GRACE_S = 2 * FORK_TIMEOUT_S + 2.0
 #: The most of the reply's last words a silent turn's sentence repeats.
 LAST_WORDS_CHARS = 160
 MAX_NAME_CHARS = 64
@@ -181,6 +183,12 @@ def forget_homes() -> None:
 def _given_digest(session_id: str) -> str | None:
     with _given_lock:
         return _given.get(session_id)
+
+
+def _copy_given(original: str, copy: str) -> None:
+    digest = _given_digest(original)
+    if digest is not None:
+        _remember_given(copy, digest)
 
 
 def _remember_given(session_id: str, digest: str) -> None:
@@ -363,6 +371,10 @@ class AcpStream:
         self._session_id: str | None = None
         self._reported = request.session_id
         self._fork: str | None = None
+        self._prompted: str | None = None
+        self._prompt_finished = False
+        self._original_gone = False
+        self._occupied: Path | None = None
         self._loading = False
         self._fresh = True
         self._prompt_sent = False
@@ -397,7 +409,11 @@ class AcpStream:
         env: MutableMapping[str, str],
         cancelled: Callable[[], bool] = never,
     ) -> list[str]:
-        self._cwd = str(procs.conversation_dir(self._request.conversation_id))
+        folder = procs.conversation_dir(self._request.conversation_id)
+        self._cwd = str(folder)
+        if self._launch.shared_sessions and self._occupied is None:
+            sessions.occupy(folder)
+            self._occupied = folder
         self._launched_at = time.monotonic()
         if self._launch.prepare is not None:
             if not _hold_home(self._spec.kind, self, cancelled):
@@ -618,7 +634,38 @@ class AcpStream:
             and call_id not in self._rejected
         ]
 
+    def settle(self, launched: Launched, breached: bool) -> str | None:
+        """Leave no session of a ``shared_sessions`` engine unfinished: fork the
+        prompted one, then delete it, from a cleanup child; after a breach,
+        delete it and any fork without one."""
+        session = self._prompted
+        if not self._launch.shared_sessions or session is None:
+            return None
+        kind, title = self._spec.kind, self._spec.title
+        if self._original_gone or (self._prompt_finished and not breached):
+            sessions.mark_settled(kind, session)
+            return None
+        saved = self._fork
+        doomed = [session, saved] if breached and saved is not None else [session]
+        copy = None if breached or saved is not None else session
+        settled = sessions.settle(title, launched, doomed, fork=copy)
+        if session in settled.deleted:
+            sessions.mark_settled(kind, session)
+        else:
+            logger.warning(f"{title} kept session {session}; the next sweep removes it")
+        if breached:
+            return ""
+        if saved is not None:
+            return None
+        if settled.fork is not None:
+            _copy_given(session, settled.fork)
+            return settled.fork
+        return "" if session in settled.deleted else None
+
     def close(self) -> None:
+        if self._occupied is not None:
+            sessions.vacate(self._occupied)
+            self._occupied = None
         self._free_home()
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
@@ -733,11 +780,11 @@ class AcpStream:
     def _stopped(self) -> Step:
         """End a stopped turn, first forking its session and deleting the original
         where the launch keeps a stopped session that way."""
-        sessions = self._capabilities.get("sessionCapabilities")
-        offered = sessions if isinstance(sessions, dict) else {}
-        session = self._session_id
+        capabilities = self._capabilities.get("sessionCapabilities")
+        offered = capabilities if isinstance(capabilities, dict) else {}
+        session = self._prompted
         if (
-            not self._launch.keep_by_fork
+            not self._launch.shared_sessions
             or session is None
             or not isinstance(offered.get("fork"), dict)
             or not isinstance(offered.get("delete"), dict)
@@ -752,37 +799,28 @@ class AcpStream:
         return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
 
     def _forked(self, fork: object) -> Step:
-        if not isinstance(fork, str) or not _SESSION_ID.fullmatch(fork) or self._session_id is None:
+        """Save the fork for the next turn first, then delete the stopped session."""
+        original = self._prompted
+        if not isinstance(fork, str) or not _SESSION_ID.fullmatch(fork) or original is None:
             logger.warning(f"{self._spec.title} forked a stopped session without a usable id")
             return self._cancelled()
         self._fork = fork
-        params = {"sessionId": self._session_id}
-        return Step(send=[self._ask("session/delete", params, FORK_TIMEOUT_S)])
+        _copy_given(original, fork)
+        self._session_id = self._reported = fork
+        params = {"sessionId": original}
+        return Step(send=[self._ask("session/delete", params, FORK_TIMEOUT_S)], session_id=fork)
 
     def _deleted(self) -> Step:
-        """The stopped session is gone, and the next turn resumes its fork; or the
-        fork of one that could not be deleted is gone again."""
-        fork, original = self._fork, self._session_id
-        if fork is None or original is None:
-            return self._cancelled()
-        digest = _given_digest(original)
-        if digest is not None:
-            _remember_given(fork, digest)
-        self._session_id = self._reported = fork
-        step = self._cancelled()
-        step.session_id = fork
-        return step
+        self._original_gone = True
+        return self._cancelled()
 
     def _fork_failed(self, method: str, text: object) -> Step:
-        """A stopped session that could not be forked stays as it is; one whose
-        original could not be deleted loses its fork again."""
+        """A stopped session that could not be forked or deleted is settled once
+        the tree is gone; a fork already saved is kept."""
         title = self._spec.title
         logger.warning(
             f"{title} did not answer {method} for a stopped session: {masked(str(text), 300)}"
         )
-        fork, self._fork = self._fork, None
-        if method == "session/delete" and fork is not None:
-            return Step(send=[self._ask("session/delete", {"sessionId": fork}, FORK_TIMEOUT_S)])
         return self._cancelled()
 
     def _prompt_answered(self) -> None:
@@ -934,6 +972,9 @@ class AcpStream:
             for image in self._request.images
         ]
         self._prompt_sent = True
+        self._prompted = self._session_id
+        if self._launch.shared_sessions and self._session_id is not None:
+            sessions.mark_open(self._spec.kind, self._session_id)
         self._heard_at = time.monotonic()
         params = {"sessionId": self._session_id, "prompt": blocks}
         return Step(send=[self._ask("session/prompt", params, float("inf"))])
@@ -1227,6 +1268,7 @@ class AcpStream:
         stop = result.get("stopReason")
         if stop == "cancelled" or self._stopping:
             return self._stopped()
+        self._prompt_finished = True
         self._ended = True
         frames: list[Frame] = []
         if stop == "refusal":

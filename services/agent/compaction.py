@@ -657,6 +657,13 @@ _fresh_lock = real_threading.Lock()
 _fresh_starts: dict[int, _FreshStart] = {}
 
 
+def undoable_engine_sessions() -> set[str]:
+    """The engine sessions a fresh start in this process may still give back."""
+    with _fresh_lock:
+        held = [fresh.had.engine_session_id for fresh in _fresh_starts.values()]
+    return {session for session in held if session}
+
+
 def refusal_by_hand(conversation_id: int) -> str | None:
     """Why a fold at the operator's request cannot run now, or None when it can."""
     fold_row = agent_db.latest_compaction(conversation_id)

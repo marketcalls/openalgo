@@ -1011,26 +1011,36 @@ class TestStderrLog:
         (path,) = (folder / "engines").iterdir()
         return path.read_bytes()
 
-    def test_a_hidden_value_never_reaches_the_log_even_split_across_reads(
-        self, monkeypatch, tmp_path
-    ):
+    def test_a_hidden_value_is_hidden_even_split_across_reads(self):
         from services.agent.engines import run as engine_run
 
-        monkeypatch.setenv("LOG_DIR", str(tmp_path))
         secret = b"tok_" + b"x" * 40
-        log = engine_run._StderrLog("opencode", "run-1", hide=(secret,))
+        hider = engine_run._Hider((secret,))
 
-        log.write(b"mcp server headers: Authorization: Bearer " + secret[:10])
-        log.write(secret[10:30])
-        log.write(secret[30:] + b"\nstarted\n")
-        log.write(secret + b" again\n")
-        log.close()
+        given = [
+            hider.feed(b"mcp server headers: Authorization: Bearer " + secret[:10]),
+            hider.feed(secret[10:30]),
+            hider.feed(secret[30:] + b"\nstarted\n"),
+            hider.feed(secret + b" again\n"),
+            hider.rest(),
+        ]
 
-        written = self.read_log(tmp_path)
-        assert secret not in written and secret[:20] not in written
-        assert b"Bearer [hidden]\nstarted\n[hidden] again\n" in written
+        assert given[1:3] == [b"", b"[hidden]\nstarted\n"]
+        assert b"".join(given) == (
+            b"mcp server headers: Authorization: Bearer [hidden]\nstarted\n[hidden] again\n"
+        )
 
-    def test_without_hidden_values_every_byte_is_written_at_once(self, monkeypatch, tmp_path):
+    def test_only_what_could_begin_a_hidden_value_waits_for_the_next_read(self):
+        from services.agent.engines import run as engine_run
+
+        hider = engine_run._Hider((b"tok_secret",))
+
+        assert hider.feed(b"failed model call\n") == b"failed model call\n"
+        assert hider.feed(b"partial to") == b"partial "
+        assert hider.rest() == b"to"
+        assert engine_run._Hider(()).feed(b"partial line") == b"partial line"
+
+    def test_the_log_writes_every_byte_at_once(self, monkeypatch, tmp_path):
         from services.agent.engines import run as engine_run
 
         monkeypatch.setenv("LOG_DIR", str(tmp_path))

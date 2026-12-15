@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -255,6 +255,15 @@ def never() -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class Launched:
+    """How a turn's program was started: its argv, environment and folder."""
+
+    argv: tuple[str, ...]
+    env: Mapping[str, str]
+    cwd: Path
+
+
 class TurnProtocol(Protocol):
     """One engine's wire protocol for one turn. Called only on the turn's ``-out`` thread."""
 
@@ -317,6 +326,21 @@ class TurnProtocol(Protocol):
         """The breach of a tool of the CLI's own still running when the turn ended
         (Stop, a limit, an exit), or None. A protocol that judges each such call when
         it starts has none."""
+        ...
+
+    def settle(self, launched: Launched, breached: bool) -> str | None:
+        """Called once the turn's tree is gone and before its conversation is
+        released, with how the program was started.
+
+        Security invariant: an engine that keeps its sessions where another
+        program may take up one left unfinished (OpenCode 2.x, whose sessions
+        live in the trader's database) must leave none such behind. After a
+        breach the session goes without a copy.
+
+        Returns:
+            The session the conversation goes on with, "" for none, or None
+            when nothing changed.
+        """
         ...
 
     def close(self) -> None:

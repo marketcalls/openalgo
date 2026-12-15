@@ -141,11 +141,15 @@ class AcpLaunch:
             without a word over ACP.
         info_failure: Reads a model call failure from a ``session_info_update``,
             for an engine that reports each try it schedules over ACP.
-        keep_by_fork: Security invariant: a stopped turn's session is forked,
-            to keep its history for the next turn, and then deleted, when the
-            agent offers ``session/fork`` and ``session/delete``. Set for an
-            engine whose sessions live where another of its processes may
-            take up a stopped one's work later.
+        shared_sessions: Security invariant: set for an engine whose sessions
+            live where another of its processes takes up an unfinished one's
+            work later, with that process's own tools. A turn that ends any way
+            but a finished prompt leaves no such session: a clean Stop forks
+            the session, saves the fork for the next turn and deletes the
+            original; any other ending, and a Stop whose fork or delete failed,
+            is settled by :mod:`services.agent.engines.acp.sessions` once the
+            tree is gone, before the conversation is released. After a breach
+            the session is deleted without a fork.
         failure_of: The failure an error the prompt was answered with says
             about the model's sign-in, as :attr:`ModelFailure.reason`.
         outcome: Told how each turn ended for the sign-in of its model.
@@ -184,7 +188,7 @@ class AcpLaunch:
     session_gone: Callable[[Mapping[str, Any]], bool] | None = None
     stderr_failure: StderrFailure | None = None
     info_failure: InfoFailure | None = None
-    keep_by_fork: bool = False
+    shared_sessions: bool = False
     failure_of: Callable[[Mapping[str, Any], str | None], str | None] | None = None
     outcome: TurnOutcome | None = None
     prepare: Prepare | None = None

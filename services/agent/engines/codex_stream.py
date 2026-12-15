@@ -91,6 +91,7 @@ from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import (
     INTERRUPT_GRACE_S,
+    Launched,
     Step,
     TurnImage,
     TurnRequest,
@@ -846,6 +847,9 @@ class CodexStream:
         ]
 
     def unfinished(self) -> Violation | None:
+        return None
+
+    def settle(self, _launched: Launched, _breached: bool) -> str | None:
         return None
 
     def close(self) -> None:

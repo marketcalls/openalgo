@@ -1123,6 +1123,10 @@ def test_a_sentence_names_powershell_alone_for_a_command_only_it_runs(tmp_path):
     assert discovery.shells_named(ctx, r"C:\100%\claude.exe", login) == "PowerShell"
     assert discovery.shells_named(ctx, None, login) == "PowerShell or Command Prompt"
     assert discovery.shells_named(CommandContext("linux"), "/x/claude", login) == "a terminal"
+    assert discovery.shells_named(ctx, str(named), login, own_home=True) == "PowerShell"
+    assert discovery.shells_named(CommandContext("linux"), "/x/claude", login, own_home=True) == (
+        "a terminal"
+    )
 
 
 def test_the_search_path_is_looked_in_once_per_check(tmp_path, monkeypatch):

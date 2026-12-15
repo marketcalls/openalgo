@@ -819,6 +819,22 @@ def _unsaved_for(conversation_id: int, generation: int) -> str | None:
         return unsaved[1] if unsaved[0] == generation else None
 
 
+def unsaved_sessions() -> set[str]:
+    """The engine sessions kept in this process because their write failed."""
+    with _unsaved_lock:
+        return {session for _generation, session in _unsaved.values() if session}
+
+
+def pinned_kind(conversation_id: int) -> str | None:
+    """The engine ``conversation_id`` runs on, or None; None too when it cannot be read."""
+    try:
+        pinned = agent_engines_db.conversation_engine(conversation_id)
+    except SQLAlchemyError:
+        logger.exception("Could not read the engine of conversation %s", conversation_id)
+        return None
+    return pinned.engine_kind if pinned is not None else None
+
+
 def forget_conversation(conversation_id: int) -> None:
     """Drop the session this process keeps for a deleted conversation, and keep none
     that a turn still running in it reports afterwards."""

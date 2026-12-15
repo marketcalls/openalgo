@@ -39,6 +39,7 @@ from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
 from services.agent.engines.acp import opencode_signins
+from services.agent.engines.acp import sessions as acp_sessions
 from services.agent.engines.acp.core import (
     INSTRUCTIONS_REPLACED,
     TRADER_MESSAGE,
@@ -56,9 +57,17 @@ from services.agent.engines.run import (
     memory_unread_sentence,
 )
 from services.agent.engines.spec import get_spec
-from services.agent.engines.turn import INTERRUPT_GRACE_S, Step, TurnImage, TurnRequest
+from services.agent.engines.turn import (
+    INTERRUPT_GRACE_S,
+    Launched,
+    Step,
+    TurnImage,
+    TurnRequest,
+)
 from services.agent.frames import Done, DoneReason, ToolEnd
 from utils import stream_registry
+
+AFTER_CHECK = acp_sessions.after_check
 
 MESSAGE = "What moved NIFTY today?"
 SYSTEM = "SYSTEM PROMPT FIXTURE"
@@ -508,6 +517,23 @@ class TestQuietTurns:
         assert "sell INFY" not in log and "requestBodyValues" not in log
         assert len(log) < 2048 * len(logged)
 
+    def test_a_hidden_value_never_reaches_the_log_in_any_part_even_split_across_reads(
+        self, engines, tmp_path, monkeypatch
+    ):
+        token = "XqLPzmLm-ab_cdefghijklmnop-BfGjHsUeQwErTyUiOp"
+        monkeypatch.setattr(engine_run, "hidden_values", lambda _spec, _bridge: (token.encode(),))
+        line = f"mcp server oa answered 401 for {token}\n"
+        cut = line.index(token) + len("XqLPzmLm-ab_")
+        set_knobs(engines.home, CLI, stderr_first=[line[:cut], line[cut:]])
+
+        frames, _ = play(request())
+
+        assert text(frames) == ANSWER
+        logged = b"".join(path.read_bytes() for path in (tmp_path / "log" / "engines").iterdir())
+        assert b"answered 401 for [hidden]" in logged
+        for piece in ("XqLPzmLm", "cdefghijklmnop", "BfGjHsUeQwErTyUiOp"):
+            assert piece.encode() not in logged
+
     def test_a_try_that_works_answers_after_its_notice(self, engines):
         set_knobs(engines.home, CLI, status="four", turn="retry-recovers", models=[GO])
 
@@ -667,12 +693,13 @@ class TestStop:
         assert sent(engines.home, "session/resume")[-1]["sessionId"] == fork
 
 
-def forking_stream(keep_by_fork: bool = True, offered: tuple[str, ...] = ("fork", "delete")):
+def forking_stream(shared: bool = True, offered: tuple[str, ...] = ("fork", "delete")):
     spec = get_spec(CLI)
-    launch = dataclasses.replace(spec.launch, keep_by_fork=keep_by_fork)
+    launch = dataclasses.replace(spec.launch, shared_sessions=shared)
     stream = AcpStream(dataclasses.replace(spec, launch=launch), request())
     stream._capabilities = {"sessionCapabilities": {name: {} for name in offered}}
-    stream._session_id, stream._prompt_sent = "ses_1", True
+    stream._session_id = stream._prompted = "ses_1"
+    stream._prompt_sent = True
     stream._waiting[90] = ("session/prompt", time.monotonic() + 600)
     return stream
 
@@ -692,7 +719,7 @@ class TestStopKeepsTheSessionByAFork:
         stream.interrupt()
         return stream.on_line(answer(90, {"stopReason": "cancelled"}))
 
-    def test_the_fork_is_reported_once_the_original_is_deleted(self):
+    def test_the_fork_is_saved_before_the_original_is_deleted(self):
         stream = forking_stream()
         step = self.stopped(stream)
 
@@ -700,25 +727,24 @@ class TestStopKeepsTheSessionByAFork:
         assert (method, params["sessionId"], params["mcpServers"]) == ("session/fork", "ses_1", [])
         assert not step.finished and stream.interrupt_grace_s == acp_core.FORK_GRACE_S
         step = stream.on_line(answer(fork_id, {"sessionId": "ses_fork1"}))
+        assert step.session_id == "ses_fork1"
+        given = acp_core._given_digest("ses_1")
+        assert given is not None and acp_core._given_digest("ses_fork1") == given
         ((delete_id, method, params),) = asked(step.send)
         assert (method, params) == ("session/delete", {"sessionId": "ses_1"})
         step = stream.on_line(answer(delete_id))
 
         assert step.finished and step.frames == [Done(reason=DoneReason.CANCELLED)]
-        assert step.session_id == "ses_fork1"
 
-    def test_an_original_that_could_not_be_deleted_loses_its_fork_again(self):
+    def test_a_delete_that_fails_never_touches_the_saved_fork(self):
         stream = forking_stream()
         ((fork_id, _, _),) = asked(self.stopped(stream).send)
         ((delete_id, _, _),) = asked(stream.on_line(answer(fork_id, {"sessionId": "ses_f2"})).send)
 
         step = stream.on_line(answer(delete_id, error={"code": -32603, "message": "busy"}))
 
-        ((cleanup_id, method, params),) = asked(step.send)
-        assert (method, params) == ("session/delete", {"sessionId": "ses_f2"})
-        step = stream.on_line(answer(cleanup_id))
-        assert step.finished and step.frames == [Done(reason=DoneReason.CANCELLED)]
-        assert step.session_id is None
+        assert step.finished and step.send == []
+        assert step.frames == [Done(reason=DoneReason.CANCELLED)]
 
     def test_a_fork_that_never_answers_ends_the_stop_keeping_the_original(self):
         stream = forking_stream()
@@ -730,15 +756,392 @@ class TestStopKeepsTheSessionByAFork:
         assert step.session_id is None and step.send == []
 
     @pytest.mark.parametrize(
-        ("keep_by_fork", "offered"), [(False, ("fork", "delete")), (True, ("fork",))]
+        ("shared", "offered"), [(False, ("fork", "delete")), (True, ("fork",))]
     )
-    def test_without_a_fork_to_keep_it_by_the_stop_ends_at_once(self, keep_by_fork, offered):
-        stream = forking_stream(keep_by_fork, offered)
+    def test_without_a_fork_to_keep_it_by_the_stop_ends_at_once(self, shared, offered):
+        stream = forking_stream(shared, offered)
 
         step = self.stopped(stream)
 
         assert step.finished and step.send == []
         assert stream.interrupt_grace_s == INTERRUPT_GRACE_S
+
+
+LAUNCHED = Launched(("opencode", "acp"), {}, Path("."))
+
+
+@pytest.fixture
+def settles(monkeypatch, tmp_path):
+    """What the turn asks its cleanup child to do, which forks into ``ses_child``."""
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+    bound_marker_walk(monkeypatch, tmp_path)
+    asked: list[tuple[list[str], str | None]] = []
+    done: dict[str, Any] = {"fork": "ses_child", "deleted": None}
+
+    def settle(_title, _launched, delete, *, fork=None):
+        delete = list(delete)
+        asked.append((delete, fork))
+        deleted = delete if done["deleted"] is None else done["deleted"]
+        return acp_sessions.Settled(done["fork"] if fork else None, tuple(deleted))
+
+    monkeypatch.setattr(acp_sessions, "settle", settle)
+    return asked, done
+
+
+class TestSettle:
+    """A turn of an engine whose sessions another program takes up leaves none
+    unfinished, whichever way it ends."""
+
+    def test_a_finished_reply_asks_for_nothing(self, settles):
+        asked, _ = settles
+        stream = forking_stream()
+        stream.on_line(answer(90, {"stopReason": "end_turn"}))
+
+        assert stream.settle(LAUNCHED, False) is None and asked == []
+
+    def test_a_session_deleted_in_the_turn_asks_for_nothing(self, settles):
+        asked, _ = settles
+        stream = forking_stream()
+        ((fork_id, _, _),) = asked_of(TestStopKeepsTheSessionByAFork.stopped(stream))
+        ((delete_id, _, _),) = asked_of(stream.on_line(answer(fork_id, {"sessionId": "ses_f"})))
+        stream.on_line(answer(delete_id))
+
+        assert stream.settle(LAUNCHED, False) is None and asked == []
+
+    def test_an_engine_whose_sessions_nobody_takes_up_asks_for_nothing(self, settles):
+        asked, _ = settles
+
+        assert forking_stream(shared=False).settle(LAUNCHED, True) is None and asked == []
+
+    def test_an_unfinished_session_lives_on_as_its_fork(self, settles):
+        asked, _ = settles
+        stream = forking_stream()
+        acp_core._remember_given("ses_1", "digest")
+
+        assert stream.settle(LAUNCHED, False) == "ses_child"
+        assert asked == [(["ses_1"], "ses_1")]
+        assert acp_core._given_digest("ses_child") == "digest"
+
+    def test_a_fork_saved_in_the_turn_is_kept_and_the_original_deleted(self, settles):
+        asked, _ = settles
+        stream = forking_stream()
+        ((fork_id, _, _),) = asked_of(TestStopKeepsTheSessionByAFork.stopped(stream))
+        ((delete_id, _, _),) = asked_of(stream.on_line(answer(fork_id, {"sessionId": "ses_f"})))
+        stream.on_line(answer(delete_id, error={"code": -32603, "message": "busy"}))
+
+        assert stream.settle(LAUNCHED, False) is None
+        assert asked == [(["ses_1"], None)]
+
+    @pytest.mark.parametrize("finished", [False, True])
+    def test_after_a_breach_the_session_is_deleted_without_a_fork(self, settles, finished):
+        asked, _ = settles
+        stream = forking_stream()
+        if finished:
+            stream.on_line(answer(90, {"stopReason": "end_turn"}))
+
+        assert stream.settle(LAUNCHED, True) == ""
+        assert asked == [(["ses_1"], None)]
+
+    def test_after_a_breach_a_fork_saved_in_the_turn_is_deleted_too(self, settles):
+        asked, _ = settles
+        stream = forking_stream()
+        ((fork_id, _, _),) = asked_of(TestStopKeepsTheSessionByAFork.stopped(stream))
+        stream.on_line(answer(fork_id, {"sessionId": "ses_f"}))
+
+        assert stream.settle(LAUNCHED, True) == ""
+        assert asked == [(["ses_1", "ses_f"], None)]
+
+    def test_a_fork_that_fails_after_the_delete_starts_the_next_turn_afresh(self, settles):
+        _, done = settles
+        done["fork"] = None
+
+        assert forking_stream().settle(LAUNCHED, False) == ""
+
+    def test_a_cleanup_that_deleted_nothing_keeps_the_mark_for_the_next_sweep(self, settles):
+        _, done = settles
+        done["fork"], done["deleted"] = None, []
+        stream = forking_stream()
+        acp_sessions.mark_open(CLI, "ses_1")
+
+        assert stream.settle(LAUNCHED, False) is None
+        assert acp_sessions.left_open(CLI) == {"ses_1"}
+
+
+def asked_of(step: Step) -> list[tuple[int, str, dict]]:
+    return asked(step.send)
+
+
+def on_2x(home: Path, **knobs) -> None:
+    set_knobs(home, CLI, version="2.5.1", **knobs)
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    (home / ".oa-fake" / f"{CLI}-rpc.jsonl").unlink(missing_ok=True)
+
+
+def kept_sessions(home: Path) -> dict:
+    path = home / ".oa-fake" / f"{CLI}-sessions.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def stop_when_working(run: engine_run.EngineRun, working=None) -> list[dict]:
+    """The turn's frames, calling ``working`` (a Stop by default) once it says "Working"."""
+    chunks: list[str] = []
+    for chunk in agent_stream.stream_engine_turn(run):
+        chunks.append(chunk)
+        if "Working" in chunk:
+            (working or run.cancel)()
+    return parse(chunks)
+
+
+def prompted(home: Path) -> str:
+    (session,) = [message["sessionId"] for message in sent(home, "session/prompt")]
+    return session
+
+
+class TestEveryEnding:
+    """With the fake OpenCode 2.x: every way a turn ends leaves its session
+    finished, kept by a fork, or deleted; never claimed and unreleased."""
+
+    def ended(self, engines, hooks: Recorder, working=None, **knobs) -> tuple[str, str]:
+        """The prompted session and the one the conversation goes on with."""
+        set_knobs(engines.home, CLI, version="2.5.1", **knobs)
+        frames = stop_when_working(engine_run.claim_turn(request(), hooks.hooks()), working)
+        assert frames[-1]["type"] == "done"
+        opened = prompted(engines.home)
+        assert opened not in kept_sessions(engines.home)
+        assert acp_sessions.left_open(CLI) == set()
+        return opened, hooks.sessions[-1].session_id
+
+    def test_a_finished_reply_starts_no_cleanup(self, engines):
+        on_2x(engines.home, turn="happy")
+
+        frames, _ = play(request())
+
+        assert text(frames) == ANSWER
+        assert methods(engines.home).count("initialize") == 1
+        assert sent(engines.home, "session/delete") == []
+        assert prompted(engines.home) in kept_sessions(engines.home)
+        assert acp_sessions.left_open(CLI) == set()
+
+    def test_a_stop_the_engine_answers_keeps_the_session_by_a_fork_in_the_turn(self, engines):
+        on_2x(engines.home)
+        hooks = Recorder()
+
+        opened, going_on = self.ended(engines, hooks, turn="hang")
+
+        assert going_on in kept_sessions(engines.home) and going_on != opened
+        assert methods(engines.home).count("initialize") == 1
+
+    def test_a_slow_stop_is_settled_by_a_cleanup_child(self, engines):
+        on_2x(engines.home)
+        hooks = Recorder()
+
+        opened, going_on = self.ended(engines, hooks, turn="hang-deaf")
+
+        assert methods(engines.home).count("initialize") == 2
+        (fork,) = sent(engines.home, "session/fork")
+        assert fork == {
+            "sessionId": opened,
+            "cwd": str(procs.conversation_dir(1)),
+            "mcpServers": [],
+        }
+        assert sent(engines.home, "session/delete") == [{"sessionId": opened}]
+        assert going_on in kept_sessions(engines.home) and going_on != opened
+
+    def test_a_breach_deletes_the_session_without_a_fork(self, engines):
+        on_2x(engines.home)
+        hooks = Recorder()
+
+        opened, going_on = self.ended(engines, hooks, turn="own-open")
+
+        assert hooks.breaches and going_on == ""
+        assert sent(engines.home, "session/fork") == []
+        assert sent(engines.home, "session/delete") == [{"sessionId": opened}]
+
+    def test_a_memory_stop_is_settled(self, engines, monkeypatch):
+        on_2x(engines.home)
+        cap = get_spec(CLI).memory_cap_mb
+        assert cap is not None
+        held = {"bytes": 0}
+        monkeypatch.setattr(procs, "tree_memory_bytes", lambda _pid: held["bytes"])
+        monkeypatch.setattr(engine_run, "MEMORY_CHECK_S", 0.2)
+        hooks = Recorder()
+
+        def grow() -> None:
+            held["bytes"] = (cap + 1) * 1024 * 1024
+
+        opened, going_on = self.ended(engines, hooks, grow, turn="grow")
+
+        assert going_on in kept_sessions(engines.home) and going_on != opened
+
+    def test_an_output_overflow_is_settled(self, engines, monkeypatch):
+        on_2x(engines.home)
+        monkeypatch.setattr(engine_run, "MAX_ENGINE_OUTPUT_BYTES", 256 * 1024)
+        hooks = Recorder()
+
+        opened, going_on = self.ended(engines, hooks, turn="flood")
+
+        assert going_on in kept_sessions(engines.home) and going_on != opened
+
+    def test_a_reply_given_up_on_is_settled(self, engines, monkeypatch):
+        on_2x(engines.home)
+        monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 2.0)
+        hooks = Recorder()
+
+        opened, going_on = self.ended(engines, hooks, turn="silent")
+
+        assert going_on in kept_sessions(engines.home) and going_on != opened
+
+    def test_a_fork_that_fails_leaves_the_session_deleted(self, engines):
+        on_2x(engines.home)
+        hooks = Recorder()
+
+        _opened, going_on = self.ended(engines, hooks, turn="hang", fork="fail")
+
+        assert going_on == "" and kept_sessions(engines.home) == {}
+
+    def test_a_delete_that_fails_is_finished_by_the_next_sweep(self, engines):
+        on_2x(engines.home)
+        set_knobs(engines.home, CLI, version="2.5.1", turn="hang", delete="fail")
+        hooks = Recorder()
+        stop_when_working(engine_run.claim_turn(request(), hooks.hooks()))
+        opened, fork = prompted(engines.home), hooks.sessions[-1].session_id
+        assert acp_sessions.left_open(CLI) == {opened}
+        assert {opened, fork} <= set(kept_sessions(engines.home))
+
+        set_knobs(engines.home, CLI, version="2.5.1")
+        replaced: list[tuple[str, str]] = []
+        spec, state = get_spec(CLI), discovery.current_state(CLI)
+        launched = acp_sessions.cleanup_launch(spec, state)
+        assert launched is not None
+        gone = acp_sessions.sweep(
+            spec, launched, kept=lambda: {fork}, replaced=lambda *pair: replaced.append(pair)
+        )
+
+        assert gone == 1 and replaced == []
+        assert set(kept_sessions(engines.home)) == {fork}
+        assert acp_sessions.left_open(CLI) == set()
+
+    def test_opencode_1_starts_no_cleanup(self, engines):
+        set_knobs(engines.home, CLI, turn="hang-deaf")
+        frames = stop_when_working(engine_run.claim_turn(request()))
+
+        assert frames[-1] == {"type": "done", "reason": "cancelled"}
+        assert methods(engines.home).count("initialize") == 1
+        assert sent(engines.home, "session/fork") == []
+        assert acp_sessions.left_open(CLI) == set()
+
+
+class TestSweep:
+    def sessions(self, engines, folders: dict[str, Path]) -> None:
+        stored = {session: {"reply": "", "cwd": str(folder)} for session, folder in folders.items()}
+        path = engines.home / ".oa-fake" / f"{CLI}-sessions.json"
+        path.write_text(json.dumps(stored), encoding="utf-8")
+
+    def test_only_openalgos_sessions_nothing_refers_to_go(self, engines, tmp_path):
+        on_2x(engines.home, list_page=2)
+        trader = tmp_path / "trader-project"
+        talk, gone_talk, busy = (procs.conversation_dir(n) for n in (5, 6, 7))
+        probe, _ = procs.probe_dirs()
+        self.sessions(
+            engines,
+            {
+                "ses_trader": trader,
+                "ses_probe": probe,
+                "ses_kept": talk,
+                "ses_orphan": gone_talk,
+                "ses_left": talk,
+                "ses_left_orphan": gone_talk,
+                "ses_busy": busy,
+            },
+        )
+        for session in ("ses_left", "ses_left_orphan", "ses_never_listed"):
+            acp_sessions.mark_open(CLI, session)
+        acp_sessions.occupy(busy)
+        replaced: list[tuple[str, str]] = []
+        spec, state = get_spec(CLI), discovery.current_state(CLI)
+        launched = acp_sessions.cleanup_launch(spec, state)
+        assert launched is not None
+
+        try:
+            gone = acp_sessions.sweep(
+                spec,
+                launched,
+                kept=lambda: {"ses_kept", "ses_left"},
+                replaced=lambda *pair: replaced.append(pair),
+            )
+        finally:
+            acp_sessions.vacate(busy)
+
+        kept = kept_sessions(engines.home)
+        ((original, fork),) = replaced
+        assert original == "ses_left" and kept[fork]["cwd"] == str(talk)
+        assert gone == 4
+        assert set(kept) == {"ses_trader", "ses_kept", "ses_busy", fork}
+        assert len(sent(engines.home, "session/list")) == 4
+        assert [m["sessionId"] for m in sent(engines.home, "session/fork")] == ["ses_left"]
+        assert acp_sessions.left_open(CLI) == set()
+
+    def test_a_check_sweeps_each_program_of_an_engine_with_shared_sessions_once(
+        self, engines, monkeypatch
+    ):
+        swept: list[tuple[str, ...]] = []
+        monkeypatch.setattr(
+            acp_sessions, "sweep_soon", lambda _spec, state: swept.append(state.argv)
+        )
+        monkeypatch.setattr(acp_sessions, "_swept", set())
+        first = discovery.current_state(CLI)
+        AFTER_CHECK([first])
+        assert swept == []
+
+        on_2x(engines.home)
+        second = discovery.current_state(CLI)
+        AFTER_CHECK([second])
+        AFTER_CHECK([second])
+        acp_sessions.mark_open(CLI, "ses_left")
+        AFTER_CHECK([second])
+
+        assert swept == [second.argv, second.argv]
+
+    def test_a_deleted_conversation_is_swept_once_its_turn_is_over(self, engines, monkeypatch):
+        on_2x(engines.home)
+        order: list[object] = []
+        monkeypatch.setattr(
+            engine_run, "wait_released", lambda conversation, _timeout: order.append(conversation)
+        )
+        monkeypatch.setattr(acp_sessions, "sweep", lambda *_a, **_k: order.append("sweep"))
+
+        assert acp_sessions.tidy(CLI, 9)
+        assert wait_until(lambda: "sweep" in order, 10)
+        assert order == [9, "sweep"]
+        assert not acp_sessions.tidy(None, 9)
+
+
+class TestAStaleCheck:
+    def test_a_program_still_at_its_checked_version_runs_once_the_check_is_old(
+        self, engines, monkeypatch
+    ):
+        on_2x(engines.home, turn="happy")
+        monkeypatch.setattr(discovery, "TURN_STATUS_FRESH_S", 0.0)
+
+        frames, _ = play(request())
+
+        assert text(frames) == ANSWER
+
+    def test_a_program_changed_in_place_refuses_the_turn_and_checks_again(
+        self, engines, monkeypatch
+    ):
+        on_2x(engines.home, turn="happy")
+        monkeypatch.setattr(discovery, "TURN_STATUS_FRESH_S", 0.0)
+        checks: list[bool] = []
+        monkeypatch.setattr(discovery, "request_refresh", lambda *_a, **_k: checks.append(True))
+        set_knobs(engines.home, CLI, version="2.6.0", turn="happy")
+
+        frames, _ = play(request())
+
+        assert error_of(frames).startswith("OpenCode changed since OpenAlgo last checked it.")
+        assert checks == [True]
+        assert "session/prompt" not in methods(engines.home)
 
 
 class TestUnfinished:

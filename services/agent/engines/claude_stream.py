@@ -59,6 +59,7 @@ from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import (
     INTERRUPT_GRACE_S,
     BridgeMount,
+    Launched,
     Step,
     TurnDocument,
     TurnImage,
@@ -734,6 +735,9 @@ class ClaudeStream:
         return step
 
     def unfinished(self) -> Violation | None:
+        return None
+
+    def settle(self, _launched: Launched, _breached: bool) -> str | None:
         return None
 
     def close(self) -> None:

@@ -138,6 +138,7 @@ from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import (
@@ -3071,7 +3072,12 @@ def sign_out_engine(kind: str):
             path = state.path
             command = engine_discovery.sign_out_command(spec, path, ctx, spoken=True)
         where = _where_to_run(
-            engine_discovery.shells_named(ctx, path, spec.sign_in.logout_args or ())
+            engine_discovery.shells_named(
+                ctx,
+                path,
+                spec.sign_in.logout_args or (),
+                own_home=spec.sign_in.terminal_in_own_home,
+            )
         )
         return _error(
             f"Sign {spec.title} out yourself, {where}: {command}"
@@ -5625,6 +5631,7 @@ def truncate_conversation(conversation_id: int, message_id: int):
     if conversation is None:
         return _error(NOT_FOUND, 404)
 
+    engine = engine_chat.pinned_kind(conversation_id)
     try:
         removed = agent_db.truncate_messages_from(
             conversation_id, message_id, kept_notice=reports.NOTICE
@@ -5643,6 +5650,8 @@ def truncate_conversation(conversation_id: int, message_id: int):
     ]
 
     forgotten = _forget_agno_runs(run_ids)
+    if removed:
+        engine_sessions.tidy(engine, conversation_id)
 
     logger.info(
         "Truncated conversation %s from message %s: %d messages, %d runs forgotten",
@@ -5884,11 +5893,13 @@ def delete_conversation(conversation_id: int):
     # An answer still running there would go on, and bill, for a chat that is gone.
     live_turns.stop(conversation_id, username)
 
+    engine = engine_chat.pinned_kind(conversation_id)
     removed, message = agent_db.delete_conversation(conversation_id, username)
     if not removed:
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    engine_sessions.tidy(engine, conversation_id)
     media_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})

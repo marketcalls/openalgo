@@ -83,6 +83,7 @@ from typing import Any
 
 from services.agent import events
 from services.agent.engines import procs
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.models import EngineModels, engine_models, outdated_models
 from services.agent.engines.models import forget as forget_models
 from services.agent.engines.procs import (
@@ -1004,6 +1005,7 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
         with _state_lock:
             _generation = generation
             follow_versions({state.kind: state.version for state in states})
+        engine_sessions.after_check(states)
     except Exception:
         logger.exception("The engine check did not finish")
     finally:
@@ -1136,7 +1138,7 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     if refused is not None or not check.gates_turns:
         return refused
     if check.background_only:
-        return _checked_refusal(spec, argv)
+        return _checked_refusal(spec, argv, tmp_dir=tmp_dir)
     key = (spec.kind, *argv)
     with _state_lock:
         passed = _turn_passed.get(key)
@@ -1151,8 +1153,12 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     return None
 
 
-def _checked_refusal(spec: EngineSpec, argv: Sequence[str]) -> str | None:
-    """Why the last engine check's answer does not let a turn of ``spec`` start, or None."""
+def _checked_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str | None:
+    """Why the last engine check's answer does not let a turn of ``spec`` start, or None.
+
+    An answer older than :data:`TURN_STATUS_FRESH_S` holds only while the
+    program still reports the version the check found; a program changed in
+    place refuses the turn and starts a check."""
     state = current_state(spec.kind)
     if state is None or state.argv != tuple(argv) or state.sign_in is None:
         return (
@@ -1161,6 +1167,24 @@ def _checked_refusal(spec: EngineSpec, argv: Sequence[str]) -> str | None:
         )
     if state.sign_in.signed_in is None:
         return state.sign_in.detail or f"OpenAlgo could not ask {spec.title} about its sign-in."
+    key = (spec.kind, *argv)
+    with _state_lock:
+        passed = _turn_passed.get(key)
+    if time.time() - state.checked_at < TURN_STATUS_FRESH_S or (
+        passed is not None and time.monotonic() - passed < TURN_STATUS_FRESH_S
+    ):
+        return None
+    cwd, _ = probe_dirs()
+    env = env_for(spec, "version", tmp_dir=tmp_dir)
+    found = probe_version(spec, list(argv), env=env, cwd=cwd, path=state.path or argv[0])
+    if found.outcome != "ok" or found.version != state.version:
+        request_refresh()
+        return (
+            f"{spec.title} changed since OpenAlgo last checked it. OpenAlgo is checking it "
+            "again; try again in a moment."
+        )
+    with _state_lock:
+        _turn_passed[key] = time.monotonic()
     return None
 
 
@@ -1408,11 +1432,16 @@ def _command_prompt_command(ctx: CommandContext, path: str, args: Iterable[str])
     return None if None in words else " ".join(word for word in words if word is not None)
 
 
-def shells_named(ctx: CommandContext, path: str | None, args: Iterable[str]) -> str:
+def shells_named(
+    ctx: CommandContext, path: str | None, args: Iterable[str], *, own_home: bool = False
+) -> str:
     """The shells a shown command runs in, as a sentence names them: PowerShell
-    alone for a Windows command written only for it."""
+    alone for a Windows command written only for it, as one run in the
+    engine's own home (``sign_in.terminal_in_own_home``) is."""
     if ctx.shell != "powershell":
         return "a terminal"
+    if own_home:
+        return "PowerShell"
     args = list(args)
     if path and _program_command(ctx, path, args).startswith("& "):
         if _command_prompt_command(ctx, path, args) is None:
@@ -1576,7 +1605,9 @@ def command_prompt_forms(
         shown.append(spec.install.update_args)
     forms = {}
     for args in shown:
-        prompt = _command_prompt_command(ctx, state.path, args) if args else None
+        if not args:
+            continue
+        prompt = _command_prompt_command(ctx, state.path, args)
         if prompt is not None:
             forms[_program_command(ctx, state.path, args)] = prompt
     return forms

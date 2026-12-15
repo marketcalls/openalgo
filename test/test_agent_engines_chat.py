@@ -43,6 +43,7 @@ from services.agent import settings as agent_settings
 from services.agent.engines import bridge_host, claude_stream, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.run import BUSY, breach_sentence
 from utils import stream_registry
 
@@ -761,6 +762,38 @@ def test_deleting_a_conversation_removes_its_engine_session(client, engines, rea
     assert status == 200
     assert agent_engines_db.conversation_engine(conversation_id) is None
     assert agent_db.db_session.query(agent_db.AgEngineSession).count() == 0
+
+
+@pytest.fixture
+def tidied(monkeypatch) -> list[tuple[str | None, int]]:
+    calls: list[tuple[str | None, int]] = []
+    monkeypatch.setattr(
+        engine_sessions, "tidy", lambda kind, conversation: calls.append((kind, conversation))
+    )
+    return calls
+
+
+def test_a_deleted_conversation_has_its_engines_sessions_swept(client, engines, ready, tidied):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{conversation_id}")
+
+    assert status == 200
+    assert tidied == [("claude", conversation_id)]
+
+
+def test_an_edit_that_drops_the_engine_session_has_it_swept(client, engines, ready, tidied):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    (question,) = [m for m in agent_db.list_messages(conversation_id) if m["role"] == "user"]
+
+    path = f"{API}/conversations/{conversation_id}/messages/{question['id']}"
+    status, _body = ask(client, "delete", path)
+
+    assert status == 200
+    assert tidied == [("claude", conversation_id)]
+    assert agent_engines_db.conversation_engine(conversation_id).session_id is None
 
 
 # ---------------------------------------------------------------------------

@@ -500,6 +500,11 @@ def login_dirs(kind: str) -> tuple[Path, Path]:
     return cwd, _ensure_private_dir(cwd / "tmp")
 
 
+def open_sessions_dir() -> Path:
+    """Where a turn marks an engine session it may leave unfinished, until it is settled."""
+    return _private_child("open-sessions", check_markers=True)
+
+
 def conversation_dir(conversation_id: object) -> Path:
     """A conversation's working folder, ``<root>/c-<sha256(id)[:16]>``."""
     digest = hashlib.sha256(str(conversation_id).encode("utf-8")).hexdigest()[:16]

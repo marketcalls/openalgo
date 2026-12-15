@@ -56,9 +56,10 @@ from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.codex_stream import CodexStream
 from services.agent.engines.lines import LineReader, OutputOverflow
-from services.agent.engines.spec import EngineSpec, get_spec
+from services.agent.engines.spec import EngineSpec, base_spec
 from services.agent.engines.turn import (
     BridgeMount,
+    Launched,
     PumpHandle,
     Step,
     TurnImage,
@@ -175,7 +176,8 @@ class EngineUnavailable(TurnRefused):
 
 @dataclass(frozen=True)
 class SessionReport:
-    """The engine reported the session this conversation now resumes from."""
+    """The engine reported the session this conversation now resumes from; ""
+    when its session is gone and the next turn starts a new one."""
 
     engine_kind: str
     conversation_id: int | str
@@ -256,6 +258,14 @@ def _conversation_key(conversation_id: int | str) -> str:
     return str(conversation_id)
 
 
+def wait_released(conversation_id: int | str, timeout: float) -> bool:
+    """Wait up to ``timeout`` for the turn holding ``conversation_id`` to let it go.
+    True once no turn holds it."""
+    with _lock:
+        holder = _conversations.get(_conversation_key(conversation_id))
+    return holder is None or real_threading.wait_for(holder.released, timeout)
+
+
 def trip(kind: str, reason: str) -> int:
     """Keep ``kind`` off in this process until :func:`clear_trip`, with the reason to save.
 
@@ -299,11 +309,18 @@ def clear_trip(kind: str, saved_at: int | None = None) -> None:
             _tripped.pop(kind, None)
 
 
-def _program(spec: EngineSpec) -> tuple[str, ...]:
+def _checked(kind: str) -> tuple[EngineSpec, discovery.EngineState | None]:
+    """``kind``'s spec for the program its last check found, with that check's
+    state, both read once."""
+    base = base_spec(kind)
+    state = discovery.current_state(base.kind)
+    return base.at_version(state.version if state is not None else None), state
+
+
+def _program(spec: EngineSpec, state: discovery.EngineState | None) -> tuple[str, ...]:
     never = discovery.never_runs_here(spec)
     if never is not None:
         raise EngineUnavailable(never)
-    state = discovery.current_state(spec.kind)
     title = spec.title
     if state is None:
         raise EngineUnavailable(
@@ -334,7 +351,7 @@ def unavailable_sentence(spec: EngineSpec) -> str | None:
     if protocol_for(spec) is None:
         return f"OpenAlgo cannot run {spec.title} replies yet."
     try:
-        _program(spec)
+        _program(*_checked(spec.kind))
     except EngineUnavailable as exc:
         return exc.sentence
     return None
@@ -370,11 +387,11 @@ def claim_turn(
         EngineSlotsFull: Every slot of the turn's kind is taken (429): the
             trader's :data:`MAX_ENGINE_PROCESSES`, or the background's.
     """
-    spec = get_spec(request.engine_kind)
+    spec, state = _checked(request.engine_kind)
     factory = protocol_for(spec)
     if factory is None:
         raise EngineUnavailable(f"OpenAlgo cannot run {spec.title} replies yet.")
-    program = _program(spec)
+    program = _program(spec, state)
     run = EngineRun(
         spec,
         request,
@@ -618,33 +635,57 @@ def hidden_values(spec: EngineSpec, bridge: BridgeMount | None) -> tuple[bytes, 
     )
 
 
+class _Hider:
+    """A child's raw stderr with each of ``hide`` replaced by :data:`HIDDEN`,
+    before anything reads or masks it. A read that ends in the first bytes of
+    one keeps them back until the next read or :meth:`rest`, so a value split
+    across reads is hidden too."""
+
+    def __init__(self, hide: tuple[bytes, ...]) -> None:
+        self._hide = tuple(value for value in hide if value)
+        self._held = b""
+
+    def feed(self, chunk: bytes) -> bytes:
+        if not self._hide:
+            return chunk
+        chunk = self._held + chunk
+        for value in self._hide:
+            chunk = chunk.replace(value, HIDDEN)
+        keep = self._started(chunk)
+        self._held = chunk[len(chunk) - keep :] if keep else b""
+        return chunk[: len(chunk) - keep]
+
+    def rest(self) -> bytes:
+        held, self._held = self._held, b""
+        return held
+
+    def _started(self, chunk: bytes) -> int:
+        """How many of the last bytes of ``chunk`` could begin a hidden value."""
+        kept = 0
+        for value in self._hide:
+            for size in range(min(len(value) - 1, len(chunk)), kept, -1):
+                if chunk.endswith(value[:size]):
+                    kept = size
+                    break
+        return kept
+
+
 class _StderrLog:
     """A turn's stderr, appended to ``<LOG_DIR>/engines/<kind>-<date>.log``.
 
     At most :data:`ENGINE_LOG_CAP_BYTES` a day per engine, however many turns
-    write to it at once. Each of ``hide`` is written as :data:`HIDDEN`, also
-    when it arrives split across reads: the bytes that could begin one wait
-    for the next read or :meth:`close`.
+    write to it at once.
     """
 
-    def __init__(self, kind: str, run_id: str, hide: tuple[bytes, ...] = ()) -> None:
+    def __init__(self, kind: str, run_id: str) -> None:
         self._kind = kind
         self._run_id = run_id
         self._handle: Any = None
         self._full = False
-        self._hide = tuple(value for value in hide if value)
-        self._held = b""
 
     def write(self, chunk: bytes) -> None:
         if self._handle is None and not self._full:
             self._open()
-        if self._hide:
-            chunk = self._held + chunk
-            for value in self._hide:
-                chunk = chunk.replace(value, HIDDEN)
-            keep = max(len(value) for value in self._hide) - 1
-            self._held = chunk[len(chunk) - keep :] if len(chunk) > keep else chunk
-            chunk = chunk[: len(chunk) - len(self._held)]
         self._put(chunk)
 
     def _put(self, chunk: bytes) -> None:
@@ -683,8 +724,6 @@ class _StderrLog:
         self._put(f"--- {stamp} run {self._run_id}\n".encode())
 
     def close(self) -> None:
-        held, self._held = self._held, b""
-        self._put(held)
         if self._handle is not None:
             try:
                 self._handle.close()
@@ -778,8 +817,10 @@ class EngineRun:
         self._ended = False
         self._breached = False
         self._run_folder: Path | None = None
+        self._started_as: Launched | None = None
         self._guard: egress.Guard | None = None
-        self._log = _StderrLog(spec.kind, self.run_id, hidden_values(spec, request.bridge))
+        self._log = _StderrLog(spec.kind, self.run_id)
+        self._hidden = hidden_values(spec, request.bridge)
         self._end_source = TURN_END
         self._relaunch_asked = False
         self._interrupted_at: float | None = None
@@ -1012,7 +1053,9 @@ class EngineRun:
             if self._cancel.is_set():
                 self._end([Done(reason=DoneReason.CANCELLED)])
                 return
-            proc = self._spawn([*self._program, *args], env=env, cwd=cwd)
+            argv = [*self._program, *args]
+            self._started_as = Launched(tuple(argv), dict(env), cwd)
+            proc = self._spawn(argv, env=env, cwd=cwd)
             if proc is None or not self._watch(proc):
                 return
             if launch + 1 < MAX_LAUNCHES:
@@ -1115,6 +1158,7 @@ class EngineRun:
         self._start_feeder(proc)
         lines = LineReader(proc.stdout, output_cap=MAX_ENGINE_OUTPUT_BYTES)
         errors = procs.PipeReader(proc.stderr)
+        hider = _Hider(self._hidden)
         error_lines = _StderrLines()
         while True:
             try:
@@ -1140,9 +1184,11 @@ class EngineRun:
             chunk = errors.read()
             if chunk:
                 busy = True
-                if self._take_stderr(error_lines.feed(chunk)):
+                if self._take_stderr(error_lines.feed(hider.feed(chunk))):
                     return self._relaunch_asked
-            if errors.eof and self._take_stderr(error_lines.rest()):
+            if errors.eof and self._take_stderr(
+                error_lines.feed(hider.rest()) + error_lines.rest()
+            ):
                 return self._relaunch_asked
             now = time.monotonic()
             if self._interrupted(now) or self._settled(proc, now, lines.eof and errors.eof):
@@ -1428,6 +1474,7 @@ class EngineRun:
             if proc is not None:
                 procs.close_pipes(proc)
             self._log.close()
+            self._settle()
             self._remove_run_folder()
         except Exception:
             logger.exception(f"Could not clean up {self.spec.title} reply {self.run_id}")
@@ -1436,6 +1483,22 @@ class EngineRun:
             remove_all_scoped_sessions()
             _release(self)
             self._deliver_pending()
+
+    def _settle(self) -> None:
+        started_as = self._started_as
+        if started_as is None:
+            return
+        session = self._protocol.settle(started_as, self._breached)
+        if session is not None:
+            self._call_hook(
+                self._hooks.on_session,
+                SessionReport(
+                    engine_kind=self.spec.kind,
+                    conversation_id=self.request.conversation_id,
+                    run_id=self.run_id,
+                    session_id=session,
+                ),
+            )
 
     def _close_protocol(self) -> None:
         try:
