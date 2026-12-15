@@ -59,6 +59,15 @@ fix, live in [docs/releases](releases/).
   Antigravity makes for itself, so only that reply's OpenAlgo tools run. A
   tool of its own that runs anyway stops the reply and switches Antigravity
   off. Its log is turned off and its usage reports are not sent.
+- **OpenAlgo's own agent, on agy 1.5.30 and 1.5.31.** Every reply checks
+  the commands Antigravity offers, to make sure it runs OpenAlgo's agent and
+  not its default one with tools of its own. agy 1.5.31 adds a `usage`
+  command to every session, which reports the account's quota without the
+  model or any tool; OpenAlgo accepts it, so replies and the safety test no
+  longer stop at once on agy 1.5.31. When the check does stop a reply, the
+  safety test says "OpenAlgo could not confirm that Antigravity runs
+  OpenAlgo's own agent" and no longer blames Antigravity's default model or
+  suggests choosing a model from another sign-in.
 - **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
   servers, plugins and rules are not loaded. If the machine has an
   Antigravity administrator policy file (`admin_settings.json`), OpenAlgo

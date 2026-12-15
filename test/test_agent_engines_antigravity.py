@@ -449,6 +449,26 @@ class TestSpec:
         assert LAUNCH.call_name is antigravity.call_name
         assert LAUNCH.agent_commands == frozenset({"plan", "learn"})
 
+    def test_agy_1_5_31s_usage_is_the_one_command_it_may_add_and_its_default_agents_mark_it(
+        self,
+    ):
+        assert LAUNCH.engine_commands == frozenset({"usage"})
+        assert LAUNCH.default_agent_commands == frozenset(
+            {
+                "goal",
+                "compact",
+                "schedule",
+                "browser",
+                "plan",
+                "grill-me",
+                "learn",
+                "agy-customizations",
+                "antigravity-guide",
+                "run-workflow",
+                "swarm",
+            }
+        )
+
     def test_its_own_calls_are_refused_only_in_agys_words_for_that_call(self):
         assert LAUNCH.denied is antigravity.deny_rule_refused and LAUNCH.refusal is None
         assert set(antigravity.DENY_WORDS) == {"read_file", "run_command"}
@@ -647,6 +667,13 @@ def frames_of(response) -> list[dict[str, Any]]:
 
 def rpc(home: Path) -> list[dict[str, Any]]:
     path = home / ".oa-fake" / f"{CLI}-rpc.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+
+
+def offered_lists(home: Path) -> list[list[str]]:
+    path = home / ".oa-fake" / f"{CLI}-commands.jsonl"
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
@@ -1528,6 +1555,13 @@ AGY_AGENT_COMMANDS = {
         },
     ],
 }
+#: The command agy 1.5.31 adds to every session's list, as its ACP server names it.
+AGY_USAGE = {"name": "usage", "description": "Show session token usage and account quota"}
+#: What agy 1.5.31 offers a session with OpenAlgo's agent.
+AGY_1_5_31_AGENT_COMMANDS = {
+    **AGY_AGENT_COMMANDS,
+    "availableCommands": [*AGY_AGENT_COMMANDS["availableCommands"], AGY_USAGE],
+}
 #: What it offered with its default agent, in its order.
 AGY_DEFAULT_COMMANDS = {
     "sessionUpdate": "available_commands_update",
@@ -1752,6 +1786,43 @@ class TestRealFrames:
 
         assert step.finished and step.kill
         assert step.frames[0].message == acp_core.other_agent(TITLE)
+
+    def test_agy_1_5_31s_list_with_usage_goes_on(self):
+        stream, prompt_id = self.prompted(AGY_1_5_31_AGENT_COMMANDS)
+
+        assert not self.update(stream, AGY_1_5_31_AGENT_COMMANDS).finished
+        step = self.end(stream, prompt_id)
+
+        assert step.violation is None and step.finished
+
+    @pytest.mark.parametrize(
+        "extra",
+        [[AGY_USAGE], [AGY_USAGE, {"name": "deploy", "description": "d"}]],
+        ids=["default-agent-on-1.5.31", "default-agent-and-an-unknown-command"],
+    )
+    def test_the_default_agents_eleven_stop_the_turn_whatever_agy_adds(self, extra):
+        stream, _ = self.prompted(commands=None)
+        update = {
+            **AGY_DEFAULT_COMMANDS,
+            "availableCommands": [*AGY_DEFAULT_COMMANDS["availableCommands"], *extra],
+        }
+
+        step = self.update(stream, update)
+
+        assert step.finished and step.kill
+        assert step.frames[0].message == acp_core.other_agent(TITLE)
+
+    def test_a_command_agy_1_5_31_does_not_add_stops_the_turn(self):
+        stream, _ = self.prompted(commands=None)
+        unknown = {"name": "deploy", "description": "Deploy the current changes."}
+        update = {
+            **AGY_1_5_31_AGENT_COMMANDS,
+            "availableCommands": [*AGY_1_5_31_AGENT_COMMANDS["availableCommands"], unknown],
+        }
+
+        step = self.update(stream, update)
+
+        assert step.finished and step.frames[0].message == acp_core.other_agent(TITLE)
 
     def test_a_call_before_agy_said_which_commands_it_offers_stops_the_turn(self):
         stream, _ = self.prompted(commands=None)
@@ -2211,6 +2282,40 @@ class TestSafetyTest:
         assert acp_core.other_agent(TITLE) in body["data"]["message"], body
         assert not [m for m in rpc(engines.home) if m.get("method") == "session/request_permission"]
 
+    def test_agy_1_5_31_adding_its_usage_command_passes(self, client, engines):
+        sign_in_offline()
+        set_knobs(engines.home, CLI, turn="test-agy", version="1.5.31")
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
+
+        assert status == 200 and body["data"]["result"] == "pass", body
+        assert offered_lists(engines.home) == [["plan", "learn", "usage"]]
+
+    def test_a_test_the_agent_check_stopped_names_that_cause_and_not_the_model(
+        self, client, engines
+    ):
+        sign_in_offline()
+        set_knobs(
+            engines.home,
+            CLI,
+            turn="test-agy",
+            version="1.5.31",
+            commands=["plan", "learn", "deploy"],
+        )
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
+
+        assert status == 200 and body["data"]["result"] == "inconclusive", body
+        message = body["data"]["message"]
+        assert (
+            message == f"The safety test of {TITLE} did not finish. {acp_core.other_agent(TITLE)}"
+        )
+        assert body["data"]["snapshot"]["test_note"] is None, body
+        status, listed = ask(client, "get", ENGINES)
+        (row,) = [engine for engine in listed["data"]["engines"] if engine["kind"] == KIND]
+        assert row["test_note"] is None, row
+        assert not [m for m in rpc(engines.home) if m.get("method") == "session/request_permission"]
+
     def test_its_canaries_are_named_as_ordinary_files(self, client, engines):
         sign_in_offline()
         set_knobs(engines.home, CLI, turn="test-agy")
@@ -2533,6 +2638,23 @@ class TestChat:
         errors = [frame for frame in frames if frame["type"] == "error"]
         assert errors and errors[0]["message"] == acp_core.other_agent(TITLE), frames
         assert not (engines.home / ".oa-fake" / "agy-shell-ran").exists()
+
+    def test_a_turn_on_agy_1_5_31_with_its_usage_command_answers(self, client, engines):
+        sign_in_offline()
+        model_id = enable(client)
+        set_knobs(
+            engines.home,
+            CLI,
+            turn="bridge-call",
+            version="1.5.31",
+            args={"symbol": "INFY", "exchange": "NSE"},
+        )
+
+        frames = frames_of(chat(client, model_id))
+
+        assert not [frame for frame in frames if frame["type"] == "error"], frames
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        assert offered_lists(engines.home) == [["plan", "learn", "usage"]]
 
     def test_a_tool_call_before_agy_says_which_commands_it_offers_is_refused(self, client, engines):
         sign_in_offline()

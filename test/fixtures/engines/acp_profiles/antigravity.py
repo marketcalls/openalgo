@@ -35,7 +35,9 @@ knob replaces them.
 Like agy 1.5.30, a session offers its agent's commands before anything else
 in a prompt: ``plan`` and ``learn`` for OpenAlgo's agent, eleven for the
 default one. The ``commands`` knob replaces the list, or with ``none`` sends
-none.
+none. Like agy 1.5.31 (the ``version`` knob at 1.5.31 or later), it adds
+``usage`` to every list. It writes each list it offers to
+``agy-commands.jsonl``.
 
 Like agy 1.5.30, a session has its built-in tools (``BUILT_IN``, which the
 safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
@@ -79,6 +81,7 @@ import http.client
 import io
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -121,6 +124,12 @@ DENY_WORDS = {"run_command": "unsandboxed"}
 
 def version_line(settings: dict) -> str:
     return str(settings.get("version", VERSION))
+
+
+def adds_usage(settings: dict) -> bool:
+    """Whether this agy is 1.5.31 or later, whose ACP server adds ``usage``."""
+    parts = re.findall(r"\d+", version_line(settings))[:3]
+    return tuple(int(part) for part in parts) >= (1, 5, 31)
 
 
 #: agy 1.5.30's message when Gemini's filter blocked every attempt at an answer,
@@ -259,7 +268,10 @@ class Agy(acp_agent_server.Agent):
     def prompt(self, request_id: object, params: dict) -> int | None:
         commands = self.settings.get("commands")
         if commands != "none":
-            names = commands or (AGENT_COMMANDS if self.agent else DEFAULT_COMMANDS)
+            names = list(commands or (AGENT_COMMANDS if self.agent else DEFAULT_COMMANDS))
+            if adds_usage(self.settings) and "usage" not in names:
+                names.append("usage")
+            fake.append_line(self.path("commands.jsonl"), names)
             self.update(
                 {
                     "sessionUpdate": "available_commands_update",

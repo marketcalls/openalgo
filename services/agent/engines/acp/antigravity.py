@@ -33,9 +33,20 @@ its built-in tools but three (``Confinement.vendor_internal_tools``). Under
 ``strict`` agy 1.5.30 asks before the actions its rules cover, not before
 every one: ``list_resources`` on the session's own MCP server ran without
 asking. agy 1.5.30 runs its default agent, built-in tools included, when the
-agent it is given is not there; a session that offers any command but
-:data:`AGENT_COMMANDS`, or reports a tool call before saying which it offers,
-is refused. :func:`prepare` writes the agent before it removes anything, and
+agent it is given is not there, so the commands a session offers tell
+whether it honoured ``--agent`` (``AcpLaunch.agent_commands``): agy 1.5.30
+and 1.5.31 give OpenAlgo's agent :data:`AGENT_COMMANDS` alone, and their
+default agent eleven (:data:`DEFAULT_AGENT_COMMANDS`). agy 1.5.31's ACP
+server adds ``usage`` (:data:`ENGINE_COMMANDS`) to the list of every session,
+whatever its agent, and answers a prompt of ``/usage`` alone itself, with the
+session's token count and the account's quota: no model, no tool, and
+OpenAlgo never sends a prompt that starts with ``/``. ``usage`` therefore
+says nothing of the agent and gives it no tool, and the default agent is
+still told by its nine other commands; a session that offers any other
+command, lacks one of :data:`AGENT_COMMANDS`, or reports a tool call before
+saying which it offers, is refused. Only a conversation agy serves from the
+cloud adds commands of a remote agent, and OpenAlgo never opens one.
+:func:`prepare` writes the agent before it removes anything, and
 every Antigravity turn holds the home from :func:`prepare` until its session
 opens, so no agy starts on a half-written home. The session must hold mode
 ``default``. The ACP core rejects every permission request but a bridge
@@ -173,9 +184,26 @@ AGENT = (
     "---\n"
     "You are OpenAlgo's trading assistant. Use the tools you are given.\n"
 )
-#: The commands agy 1.5.30 offers a session that runs :data:`AGENT`; its default
-#: agent offers eleven.
+#: The commands agy 1.5.30 and 1.5.31 offer a session that runs :data:`AGENT`.
 AGENT_COMMANDS = frozenset({"plan", "learn"})
+#: The command agy 1.5.31 adds to every session's list and answers itself.
+ENGINE_COMMANDS = frozenset({"usage"})
+#: The commands agy 1.5.30 and 1.5.31 offer a session that runs their default agent.
+DEFAULT_AGENT_COMMANDS = frozenset(
+    {
+        "goal",
+        "compact",
+        "schedule",
+        "browser",
+        "plan",
+        "grill-me",
+        "learn",
+        "agy-customizations",
+        "antigravity-guide",
+        "run-workflow",
+        "swarm",
+    }
+)
 #: Where agy 1.5.30 reads custom agents under ``<home>/.gemini``.
 AGENTS_FOLDER = ("config", "agents")
 #: The folders agy 1.5.30 reads skills, rules and workflows from in its working
@@ -726,6 +754,8 @@ SPEC = EngineSpec(
         call_name=call_name,
         denied=deny_rule_refused,
         agent_commands=AGENT_COMMANDS,
+        engine_commands=ENGINE_COMMANDS,
+        default_agent_commands=DEFAULT_AGENT_COMMANDS,
     ),
     bridge_mount="acp_http",
     confinement=Confinement(

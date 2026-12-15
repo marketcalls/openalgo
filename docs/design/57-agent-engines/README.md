@@ -1261,10 +1261,22 @@ bridge's bearer token included, so it goes to the null device.
   find runs the default agent without a word. So every turn checks the
   commands agy offers (`AcpLaunch.agent_commands`): agy 1.5.30 sends them
   right after `session/new` answers, and after `session/resume` alike (seen
-  with no prompt), `plan` and `learn` for OpenAlgo's agent. A session that
-  offers any other command, or reports a tool call before it has offered
-  its commands, is refused with "Antigravity did not start with OpenAlgo's
-  own agent", before any tool of its own is answered.
+  with no prompt), `plan` and `learn` for OpenAlgo's agent. agy 1.5.31's
+  ACP server adds `usage` to every session's list, whatever its agent
+  (`AcpLaunch.engine_commands`), and sends the list again after each
+  `session/set_config_option`; it answers a prompt of `/usage` alone itself
+  with the session's token count and the account's quota, with neither the
+  model nor a tool, and OpenAlgo never sends a prompt that starts with `/`.
+  A session must offer `plan` and `learn`, may offer `usage`, and may offer
+  nothing else; any of the default agent's other nine commands marks that
+  agent (`AcpLaunch.default_agent_commands`). Only a conversation agy serves
+  from the cloud lists a remote agent's commands, and OpenAlgo never opens
+  one. A session that offers any other list, or reports a tool call before
+  it has offered its commands, is refused with "OpenAlgo could not confirm
+  that Antigravity runs OpenAlgo's own agent", before any tool of its own is
+  answered. That stop is OpenAlgo's own, so the safety test names it and
+  never says the default model did not answer: only an error the engine
+  answered with (its provider, its usage limit or its sign-in) does.
 - The Test's words are Antigravity's own (`Confinement.test_wording`); every
   other engine keeps the shared ones. With OpenAlgo's agent, Gemini's
   response filter (four attempts each; agy's record names it
