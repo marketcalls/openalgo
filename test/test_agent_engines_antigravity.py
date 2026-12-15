@@ -389,7 +389,7 @@ class TestSpec:
     def test_in_docker_it_installs_and_signs_in_inside_the_container(self):
         docker = discovery.CommandContext("linux", home="/home/appuser", container="openalgo-web")
         agy = "/home/appuser/.local/bin/agy"
-        own = f"HOME={procs.private_home_path(SPEC) / 'home'}"
+        own = [f"{name}={value}" for name, value in own_homes()]
 
         install, note = discovery.install_command(SPEC, docker)
         sign_in = discovery.sign_in_command(SPEC, agy, docker)
@@ -400,39 +400,41 @@ class TestSpec:
             "'curl -fsSL https://antigravity.google/cli/install.sh | bash'"
         )
         assert sign_in == shlex.join(
-            ["docker", "exec", "-it", "openalgo-web", "env", own, *SWITCHES, agy, "login"]
+            ["docker", "exec", "-it", "openalgo-web", "env", *SWITCHES, *own, agy, "login"]
         )
         assert discovery.sign_out_command(SPEC, agy, docker) == shlex.join(
-            ["docker", "exec", "-it", "openalgo-web", "env", own, *SWITCHES, agy, "logout"]
+            ["docker", "exec", "-it", "openalgo-web", "env", *SWITCHES, *own, agy, "logout"]
         )
 
     @pytest.mark.parametrize("args", [("login",), ("logout",)])
     def test_on_windows_its_commands_set_its_home_and_switches_for_that_command_alone(self, args):
-        own = procs.private_home_path(SPEC) / "home"
         agy = r"C:\Users\trader\AppData\Local\agy\bin\agy.exe"
         windows = discovery.CommandContext("win32")
         shown = discovery.sign_in_command if args == ("login",) else discovery.sign_out_command
+        names = [
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1"),
+            *own_homes(),
+        ]
 
         command = shown(SPEC, agy, windows)
 
-        assert command == (
-            "& { $before0 = $env:USERPROFILE; $before1 = $env:AGY_CLI_DISABLE_AUTO_UPDATE; "
-            "$before2 = $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE; "
-            f"try {{ $env:USERPROFILE = '{own}'; $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'; "
-            "$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; "
-            f"& '{agy}' {args[0]} }} "
-            "finally { $env:USERPROFILE = $before0; $env:AGY_CLI_DISABLE_AUTO_UPDATE = $before1; "
-            "$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = $before2 } }"
+        kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
+        given = "; ".join(f"$env:{name} = '{value}'" for name, value in names)
+        back = "; ".join(f"$env:{name} = $before{i}" for i, (name, _) in enumerate(names))
+        assert (
+            command
+            == f"& {{ {kept}; try {{ {given}; & '{agy}' {args[0]} }} finally {{ {back} }} }}"
         )
 
     def test_on_a_server_the_sign_in_command_runs_as_its_user_in_its_home(self):
         server = discovery.CommandContext("linux", run_as="openalgo", home="/opt/openalgo/tmp")
-        own = f"HOME={procs.private_home_path(SPEC) / 'home'}"
+        own = [f"{name}={value}" for name, value in own_homes()]
 
         command = discovery.sign_in_command(SPEC, "/opt/agy", server)
 
         assert command == shlex.join(
-            ["sudo", "-u", "openalgo", "env", own, *SWITCHES, "/opt/agy", "login"]
+            ["sudo", "-u", "openalgo", "env", *SWITCHES, *own, "/opt/agy", "login"]
         )
 
     def test_only_the_three_tools_agy_keeps_for_its_agent_are_accepted_in_a_report(self):
@@ -600,6 +602,18 @@ def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
 
 def own_home() -> Path:
     return procs.private_home_path(SPEC) / "home"
+
+
+def own_homes() -> list[tuple[str, str]]:
+    """The homes a child of agy is set, as the sign-in commands set them."""
+    own = procs.private_home_path(SPEC)
+    data = os.environ.get("XDG_DATA_HOME") or str(procs.user_home() / ".local" / "share")
+    return [
+        ("HOME", str(own / "home")),
+        ("USERPROFILE", str(own / "home")),
+        ("XDG_CONFIG_HOME", str(own / "config")),
+        ("XDG_DATA_HOME", data),
+    ]
 
 
 def own_token() -> Path:

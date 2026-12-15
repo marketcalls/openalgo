@@ -777,6 +777,8 @@ def settles(monkeypatch, tmp_path):
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
     monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
     monkeypatch.setattr(acp_sessions, "_live", set())
+    monkeypatch.setattr(acp_sessions, "_held", {})
+    monkeypatch.setattr(acp_sessions, "_tries", {})
     bound_marker_walk(monkeypatch, tmp_path)
     asked: list[tuple[list[str], str | None]] = []
     done: dict[str, Any] = {"fork": "ses_child", "deleted": None}
@@ -1125,6 +1127,100 @@ class TestSweep:
 
         assert gone == 0 and set(kept_sessions(engines.home)) == {"ses_saved"}
         assert sent(engines.home, "session/delete") == []
+
+    @staticmethod
+    @contextlib.contextmanager
+    def held_by_another_turn(session: str) -> Iterator[None]:
+        """``session``'s mark locked as a turn of another process holds it."""
+        path = procs.private_home_folder(get_spec(CLI), acp_sessions.MARKS_FOLDER) / session
+        fd = os.open(path, os.O_RDWR)
+        try:
+            assert acp_sessions._try_lock(fd)
+            yield
+        finally:
+            acp_sessions._unlock(fd)
+            os.close(fd)
+
+    def test_a_turn_holds_its_mark_until_it_is_over(self, engines):
+        on_2x(engines.home)
+        spec = get_spec(CLI)
+        acp_sessions.mark_open(spec, "ses_turn")
+        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_turn"
+        fd = os.open(path, os.O_RDWR)
+        try:
+            assert not acp_sessions._try_lock(fd)
+            acp_sessions.hand_over(spec, "ses_turn")
+            assert acp_sessions._try_lock(fd)
+            acp_sessions._unlock(fd)
+        finally:
+            os.close(fd)
+
+    def test_a_mark_a_turn_of_another_process_holds_is_not_swept(self, engines):
+        on_2x(engines.home)
+        talk = procs.conversation_dir(5)
+        self.sessions(engines, {"ses_running": talk})
+        self.left_by_an_earlier_process("ses_running")
+
+        with self.held_by_another_turn("ses_running"):
+            assert self.swept(lambda: {"ses_running"}) == 0
+        assert sent(engines.home, "session/fork") == sent(engines.home, "session/delete") == []
+        assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_running"}
+
+        assert self.swept(lambda: {"ses_running"}) == 1
+        assert acp_sessions.left_open(get_spec(CLI)) == set()
+
+    def test_a_mark_that_never_settles_is_left_after_a_few_sweeps(self, engines, tmp_path):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_stuck": tmp_path / "trader-project"})
+        self.left_by_an_earlier_process("ses_stuck")
+        spec = get_spec(CLI)
+
+        for _ in range(acp_sessions.SETTLE_TRIES):
+            assert acp_sessions.left_behind(spec) == {"ses_stuck"}
+            assert self.swept() == 0
+
+        assert acp_sessions.left_behind(spec) == set()
+        assert acp_sessions.left_open(spec) == {"ses_stuck"}
+        assert set(kept_sessions(engines.home)) == {"ses_stuck"}
+
+    def test_a_mark_waiting_on_a_turn_in_its_folder_is_not_counted_as_a_try(self, engines):
+        on_2x(engines.home)
+        busy = procs.conversation_dir(7)
+        self.sessions(engines, {"ses_waiting": busy})
+        self.left_by_an_earlier_process("ses_waiting")
+        acp_sessions.occupy(busy)
+        try:
+            for _ in range(acp_sessions.SETTLE_TRIES + 1):
+                assert self.swept() == 0
+        finally:
+            acp_sessions.vacate(busy)
+
+        assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_waiting"}
+        assert self.swept() == 1
+
+    def test_a_turn_that_starts_in_its_folder_after_the_listing_keeps_a_left_session(self, engines):
+        on_2x(engines.home)
+        talk = procs.conversation_dir(5)
+        self.sessions(engines, {"ses_left": talk})
+        self.left_by_an_earlier_process("ses_left")
+        reads = 0
+
+        def kept() -> set[str]:
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                acp_sessions.occupy(talk)
+            return {"ses_left"}
+
+        try:
+            gone = self.swept(kept)
+        finally:
+            acp_sessions.vacate(talk)
+
+        assert gone == 0 and reads >= 2
+        assert sent(engines.home, "session/fork") == sent(engines.home, "session/delete") == []
+        assert set(kept_sessions(engines.home)) == {"ses_left"}
+        assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_left"}
 
     def test_one_process_of_an_install_sweeps_at_a_time(self, engines):
         on_2x(engines.home)

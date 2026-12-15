@@ -682,8 +682,9 @@ class TestOwnHome:
 
             assert env["HOME"] == env["USERPROFILE"] == str(own / "home")
             assert env["XDG_CONFIG_HOME"] == str(own / "config")
-            assert env["XDG_DATA_HOME"] == str(home / ".local" / "share")
             assert env["OPENCODE_PURE"] == "1"
+            if purpose != "version":
+                assert env["XDG_DATA_HOME"] == str(home / ".local" / "share")
         assert list((own / "config").iterdir()) == []
 
     def test_its_database_and_managed_configuration_folder_are_openalgos_own(
@@ -694,12 +695,29 @@ class TestOwnHome:
         source = {"HOME": str(home), "USERPROFILE": str(home)}
         own = procs.private_home_path(SPEC, source)
 
-        for purpose in ("version", "status", "models", "turn"):
+        for purpose in ("status", "models", "turn"):
             env = self.env_of(SPEC, purpose, source)
 
             assert env["OPENCODE_DB"] == str(own / "opencode.db")
             assert env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] == str(own / "managed")
         assert own.is_absolute()
+
+    def test_asking_its_version_reaches_no_data_folder_or_database_of_either_release(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
+        home = tmp_path / "home"
+        traders = {name: str(home / name) for name in ("XDG_DATA_HOME", "XDG_CACHE_HOME")}
+        source = {"HOME": str(home), "USERPROFILE": str(home), **traders}
+
+        for spec in (SPEC, SPEC_2):
+            env = self.env_of(spec, "version", source)
+
+            assert "XDG_DATA_HOME" not in env and "OPENCODE_DB" not in env, spec.min_version
+            assert not any(str(home) in value for value in env.values()), spec.min_version
+            assert env["HOME"] == str(procs.private_home_path(spec, source) / "home")
+            assert "XDG_DATA_HOME" not in procs.set_for_child(spec, "version", source)
 
     def test_its_folder_outlives_tmp_off_windows_and_stays_put_on_windows(self, monkeypatch):
         monkeypatch.setattr(procs, "IS_WINDOWS", False)
@@ -747,17 +765,30 @@ class TestOwnProfile:
         monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
 
     def test_no_child_of_any_purpose_gets_the_traders_data_folder(self, named, tmp_path):
-        home, trader = tmp_path / "home", tmp_path / "trader-data"
-        source = {"HOME": str(home), "USERPROFILE": str(home), "XDG_DATA_HOME": str(trader)}
+        home = tmp_path / "home"
+        traders = {
+            "XDG_DATA_HOME": tmp_path / "trader-data",
+            "XDG_CACHE_HOME": tmp_path / "trader-cache",
+            "XDG_STATE_HOME": tmp_path / "trader-state",
+        }
+        source = {
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            **{name: str(path) for name, path in traders.items()},
+        }
         own = procs.private_home_path(SPEC_2, source)
 
         for purpose in PURPOSES:
             env = TestOwnHome.env_of(SPEC_2, purpose, source)
 
-            assert env["XDG_DATA_HOME"] == str(own / "data"), purpose
-            assert env["OPENCODE_DB"] == str(own / "data" / "opencode" / "opencode.db"), purpose
+            if purpose != "version":
+                assert env["XDG_DATA_HOME"] == str(own / "data"), purpose
+                assert env["OPENCODE_DB"] == str(own / "data" / "opencode" / "opencode.db")
+            assert env["XDG_CACHE_HOME"] == str(own / "cache"), purpose
+            assert env["XDG_STATE_HOME"] == str(own / "state"), purpose
             assert env["OPENCODE_CONFIG_DIR"] == str(own / "config"), purpose
-            assert not any(str(trader) in value for value in env.values()), purpose
+            for trader in traders.values():
+                assert not any(str(trader) in value for value in env.values()), purpose
         assert own.name == f"home-opencode-{TEST_INSTANCE}"
         assert [path.name for path in (own / "data").rglob("*")] == ["opencode"]
 
@@ -814,31 +845,51 @@ class TestOwnProfile:
             discovery.sign_in_command(SPEC_2, "/usr/bin/opencode", CommandContext("linux")) is None
         )
 
+    #: Every variable a sign-in or sign-out child of OpenCode 2.x is set.
+    SET_FOR_SIGN_IN = frozenset(
+        {
+            "HOME",
+            "USERPROFILE",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_STATE_HOME",
+            "OPENCODE_CONFIG_DIR",
+            "OPENCODE_DB",
+            "OPENCODE_DISABLE_AUTOUPDATE",
+            "OPENCODE_DISABLE_PROJECT_CONFIG",
+            "OPENCODE_DISABLE_CLAUDE_CODE",
+            "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT",
+            "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
+        }
+    )
+
     def test_its_sign_in_and_sign_out_run_in_its_profile_as_a_child_would(self, named):
-        child = procs.child_env(SPEC_2, "status", search_path="", tmp_dir=None)
         posix = CommandContext("linux")
 
         for command, args in (
             (discovery.sign_in_command(SPEC_2, "/usr/bin/opencode", posix), "login"),
             (discovery.sign_out_command(SPEC_2, "/usr/bin/opencode", posix), "logout"),
         ):
+            child = procs.child_env(SPEC_2, args, search_path="", tmp_dir=None)
             words = shlex.split(command or "")
             assert words[0] == "env"
             assert words[-4:] == ["/usr/bin/opencode", "auth", args, "--standalone"]
             given = dict(word.split("=", 1) for word in words[1:-4])
-            for name in ("HOME", "XDG_DATA_HOME", "OPENCODE_DB", "OPENCODE_CONFIG_DIR"):
-                assert given[name] == child[name], name
+            assert set(given) == self.SET_FOR_SIGN_IN, args
+            assert given == {name: child[name] for name in given}, args
 
     def test_on_windows_its_sign_in_is_a_powershell_block_with_no_command_prompt_form(self, named):
-        child = procs.child_env(SPEC_2, "status", search_path="", tmp_dir=None)
+        child = procs.child_env(SPEC_2, "login", search_path="", tmp_dir=None)
         windows = CommandContext("win32")
         path = r"C:\npm\opencode.cmd"
 
         command = discovery.sign_in_command(SPEC_2, path, windows) or ""
 
-        assert command.startswith("& { $before0 = $env:USERPROFILE;")
-        for name in ("XDG_DATA_HOME", "OPENCODE_DB", "OPENCODE_CONFIG_DIR"):
-            assert f"$env:{name} = '{child[name]}'" in command, name
+        assert command.startswith("& { $before0 = $env:")
+        given = dict(re.findall(r"\$env:(\w+) = '([^']*)'", command))
+        assert set(given) == self.SET_FOR_SIGN_IN
+        assert given == {name: child[name] for name in given}
         assert "auth login --standalone }" in command
         state = EngineState("opencode", installed=True, path=path, update_in_place=True)
         forms = discovery.command_prompt_forms(SPEC_2, state, windows)

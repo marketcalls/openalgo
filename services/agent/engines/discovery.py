@@ -1539,7 +1539,7 @@ def sign_in_command(
     """The terminal sign-in, with the absolute path: a per-user install's folder
     (``~/.local/bin``) is not on sudo's ``secure_path``. With
     ``sign_in.terminal_in_own_home`` it runs in the engine's own home, where its
-    turns look for the sign-in, with the switches OpenAlgo's own sign-in sets.
+    turns look for the sign-in, with every variable a sign-in child is set.
     ``spoken`` is for a sentence: on Windows it names both shells' forms when
     there are two."""
     if not path:
@@ -1554,23 +1554,19 @@ def sign_in_command(
 def _own_home_command(
     spec: EngineSpec, purpose: str, ctx: CommandContext, path: str, args: Iterable[str]
 ) -> str | None:
-    """``path`` and ``args`` run with the engine's own home, its ``private_paths``
-    and its switches for ``purpose``, for that command alone, as a child of that
-    purpose gets them; None when the engine's folder cannot be named.
+    """``path`` and ``args`` run with every variable a child of ``purpose`` is set
+    (:func:`procs.set_for_child`), for that command alone; None when the
+    engine's folder cannot be named.
 
     PowerShell has no per-command environment, so each variable is set inside
     a script block and put back in ``finally``, which also runs on Ctrl+C.
     """
     try:
-        own = procs.private_home_path(spec)
+        names = sorted(procs.set_for_child(spec, purpose).items())
     except procs.ScratchRootError:
         return None
-    home = str(own / "home")
-    placed = sorted((name, str(own / rel)) for name, rel in spec.private_paths.items())
-    switches = [*placed, *sorted(spec.env_switches_for(purpose).items())]
     if ctx.platform == "win32":
         program = _program_command(ctx, path, args)
-        names = [("USERPROFILE", home), *switches]
         kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
         given = "; ".join(
             f"$env:{name} = {_powershell_word(value, quote=True)}" for name, value in names
@@ -1583,8 +1579,8 @@ def _own_home_command(
         prefix = ["sudo", "-u", ctx.run_as]
     else:
         prefix = []
-    variables = [f"{name}={value}" for name, value in switches]
-    return shlex.join([*prefix, "env", f"HOME={home}", *variables, path, *args])
+    variables = [f"{name}={value}" for name, value in names]
+    return shlex.join([*prefix, "env", *variables, path, *args])
 
 
 def own_command(spec: EngineSpec, args: Iterable[str]) -> str:

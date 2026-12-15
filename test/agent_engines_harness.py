@@ -226,6 +226,8 @@ def isolate(
     monkeypatch.setattr(discovery, "SYSTEM_FOLDERS", ())
     monkeypatch.setattr(sessions, "after_check", lambda _states: None)
     monkeypatch.setattr(sessions, "_live", set())
+    monkeypatch.setattr(sessions, "_held", {})
+    monkeypatch.setattr(sessions, "_tries", {})
     monkeypatch.setattr(sessions, "SETTLE_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(procs, "SCRATCH_BASE", scratch)
     monkeypatch.setattr(instance, "_known", TEST_INSTANCE)

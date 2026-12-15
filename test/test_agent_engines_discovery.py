@@ -1268,18 +1268,42 @@ def in_own_home(kind: str):
     )
 
 
-def test_a_command_shown_in_an_engines_own_home_carries_its_switches_for_that_command():
+TRADERS_DATA = "/data/trader"
+
+
+def set_for(spec, *switches: tuple[str, str]) -> list[tuple[str, str]]:
+    """``switches`` and the homes a child of ``spec`` is set, in the order its
+    shown commands set them, with the trader's data folder at ``TRADERS_DATA``."""
+    own = procs.private_home_path(spec)
+    homes = [
+        ("HOME", str(own / "home")),
+        ("USERPROFILE", str(own / "home")),
+        ("XDG_CONFIG_HOME", str(own / "config")),
+        ("XDG_DATA_HOME", TRADERS_DATA),
+    ]
+    return sorted([*switches, *homes])
+
+
+def test_a_command_shown_in_an_engines_own_home_sets_what_a_child_of_it_gets(monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", TRADERS_DATA)
     spec = in_own_home("codex")
-    own = str(procs.private_home_path(spec) / "home")
+    login = set_for(spec, ("EVERY_CHILD", "1"), ("SIGN_IN_ONLY", "a b"))
+    logout = set_for(spec, ("EVERY_CHILD", "1"))
 
     assert sign_in_command(spec, "/x/codex", SERVER) == shlex.join(
         [
-            *("sudo", "-u", "openalgo", "env", f"HOME={own}"),
-            *("EVERY_CHILD=1", "SIGN_IN_ONLY=a b", "/x/codex", "login", "--device-auth"),
+            *("sudo", "-u", "openalgo", "env"),
+            *(f"{name}={value}" for name, value in login),
+            *("/x/codex", "login", "--device-auth"),
         ]
     )
     assert sign_out_command(spec, "/x/codex", DOCKER) == shlex.join(
-        [*IN_DOCKER.split(), "env", f"HOME={own}", "EVERY_CHILD=1", "/x/codex", "logout"]
+        [
+            *IN_DOCKER.split(),
+            "env",
+            *(f"{name}={value}" for name, value in logout),
+            *("/x/codex", "logout"),
+        ]
     )
 
 
@@ -1295,24 +1319,27 @@ def test_a_sign_in_in_an_engines_own_home_gets_no_command_prompt_form(tmp_path):
     assert sign_in_command(spec, str(cmd), ctx).startswith("& { $before0")
 
 
-def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone():
+def powershell_block(names: list[tuple[str, str]], program: str) -> str:
+    kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
+    quoted = [(name, value.replace("'", "''")) for name, value in names]
+    given = "; ".join(f"$env:{name} = '{value}'" for name, value in quoted)
+    back = "; ".join(f"$env:{name} = $before{i}" for i, (name, _) in enumerate(names))
+    return f"& {{ {kept}; try {{ {given}; {program} }} finally {{ {back} }} }}"
+
+
+def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone(
+    monkeypatch,
+):
+    monkeypatch.setenv("XDG_DATA_HOME", TRADERS_DATA)
     spec = in_own_home("codex")
-    own = str(procs.private_home_path(spec) / "home").replace("'", "''")
     windows = CommandContext("win32")
 
-    assert sign_in_command(spec, r"C:\npm\codex.cmd", windows) == (
-        "& { $before0 = $env:USERPROFILE; $before1 = $env:EVERY_CHILD; "
-        "$before2 = $env:SIGN_IN_ONLY; "
-        f"try {{ $env:USERPROFILE = '{own}'; $env:EVERY_CHILD = '1'; $env:SIGN_IN_ONLY = 'a b'; "
-        r"& 'C:\npm\codex.cmd' login --device-auth } "
-        "finally { $env:USERPROFILE = $before0; $env:EVERY_CHILD = $before1; "
-        "$env:SIGN_IN_ONLY = $before2 } }"
+    assert sign_in_command(spec, r"C:\npm\codex.cmd", windows) == powershell_block(
+        set_for(spec, ("EVERY_CHILD", "1"), ("SIGN_IN_ONLY", "a b")),
+        r"& 'C:\npm\codex.cmd' login --device-auth",
     )
-    assert sign_out_command(spec, r"C:\npm\codex.cmd", windows) == (
-        "& { $before0 = $env:USERPROFILE; $before1 = $env:EVERY_CHILD; "
-        f"try {{ $env:USERPROFILE = '{own}'; $env:EVERY_CHILD = '1'; "
-        r"& 'C:\npm\codex.cmd' logout } "
-        "finally { $env:USERPROFILE = $before0; $env:EVERY_CHILD = $before1 } }"
+    assert sign_out_command(spec, r"C:\npm\codex.cmd", windows) == powershell_block(
+        set_for(spec, ("EVERY_CHILD", "1")), r"& 'C:\npm\codex.cmd' logout"
     )
 
 
