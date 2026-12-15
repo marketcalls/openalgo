@@ -8,6 +8,67 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Agent: Antigravity as an engine
+
+- **Google Antigravity answers chats.** Install Google's Antigravity CLI
+  (`agy`, 1.5.30 or newer) on the machine running OpenAlgo, find it in Agent
+  settings under Engines, sign in with Google, run its safety test, turn it
+  on and add it as a model. It answers in the Agent chat, bots, routines and
+  the /trading Assistant panel with the same tool steps, usage lines and Stop
+  as the other engines.
+- **Sign in from Agent settings, wherever OpenAlgo runs.** Sign in with
+  Google starts Antigravity's own sign-in and shows Open Google sign-in,
+  which opens Google's page in your browser. Sign in there, then paste the
+  code Google shows, or the full address of the page you end on, into the
+  field and choose Send code. The same works on your desktop, a remote server
+  and Docker. OpenAlgo checks the link is Google's before it shows it and
+  the pasted code before it hands it to Antigravity, and never logs, keeps
+  or shows the code again; it never reads what Antigravity stores. The
+  sign-in expires 10 minutes after the link appears, and Cancel stops it.
+  The sign-in belongs to OpenAlgo's own Antigravity folder, apart from the `agy` you use
+  in a terminal: Antigravity reads Not signed in until you sign in once in
+  Agent settings, even when your own `agy` is signed in, and signing in or
+  out there never changes your own. Sign out runs `agy logout` there.
+- **Engine files are yours alone on Windows.** OpenAlgo's engines folder,
+  `%LOCALAPPDATA%\OpenAlgo\engines`, no longer takes the access list of
+  your Windows profile, which another program can open to other accounts of
+  the machine (Codex's Windows sandbox does). Only your account and Windows
+  itself (SYSTEM) can open it and everything in it, Antigravity's sign-in
+  included. OpenAlgo sets this for the account it runs as, when it starts
+  and before every engine runs, so your existing engines, their sign-ins
+  and their safety tests keep working. If Windows will not let OpenAlgo set
+  it, the other engines run as before and only Antigravity stays off, with
+  a sentence naming the folder. If another account can still open
+  Antigravity's sign-in, Antigravity stays off and Agent settings names the
+  file and the account.
+- **A safety test Google's filter lets through.** Google's safety filter
+  sometimes blocked Antigravity's answer to the safety test, whose check
+  files had random names; they now have plain ones. When the filter still
+  blocks the answer, the test says so: it is not a failure, and pressing
+  Test again runs it again.
+- **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites
+  Antigravity's settings in its own folder: every action of Antigravity's own
+  must ask first, and its shell, file and web actions are denied. It removes
+  the plugins Antigravity unpacks there. OpenAlgo refuses each request
+  Antigravity makes for itself, so only that reply's OpenAlgo tools run. A
+  tool of its own that runs anyway stops the reply and switches Antigravity
+  off. Its log is turned off and its usage reports are not sent.
+- **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
+  servers, plugins and rules are not loaded. If the machine has an
+  Antigravity administrator policy file (`admin_settings.json`), OpenAlgo
+  does not run Antigravity and Agent settings names the file.
+- **Orders are not offered.** Antigravity's wait for a tool call is unknown,
+  so it gets no tools that need your approval: no orders, and no connector
+  tools set to Ask first.
+- **Held to 4 GB.** A reply whose Antigravity grows past 4 GB of memory is
+  stopped, with a sentence saying why.
+- **Windows, macOS, Linux and Docker.** In OpenAlgo's Docker install,
+  install Antigravity inside the container and sign in with the command
+  Agent settings shows; the program and the sign-in stay on the
+  `openalgo_home` volume, so an image update keeps them. On Linux and macOS
+  Antigravity's own home is under `~/.local/state/openalgo/engines`, so the
+  sign-in also survives a restart.
+
 ### Agent: OpenCode as an engine
 
 - **OpenCode answers chats.** Install OpenCode (`npm install -g opencode-ai`)

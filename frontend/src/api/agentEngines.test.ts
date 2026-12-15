@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  antigravitySnapshot,
   claudeSnapshot,
   codexSnapshot,
   engineModelRow,
@@ -92,6 +93,7 @@ describe('engine routes', () => {
       confinement_reason: _reason,
       loads_personal_instructions: _instructions,
       sandbox_blocked: _sandbox,
+      signs_in_own_home: _ownHome,
       ...older
     } = codexSnapshot()
     client.get.mockResolvedValue({
@@ -106,6 +108,7 @@ describe('engine routes', () => {
               confinement_reason: 'Claude Code ran a shell command during the test.',
               loads_personal_instructions: true,
               sandbox_blocked: true,
+              signs_in_own_home: true,
             }),
             older,
             codexSnapshot({ kind: 'grok', confinement_reason: '   ' }),
@@ -127,7 +130,36 @@ describe('engine routes', () => {
       false,
     ])
     expect(read.engines.map((engine) => engine.sandbox_blocked)).toEqual([true, false, false])
+    expect(read.engines.map((engine) => engine.signs_in_own_home)).toEqual([true, false, false])
     expect(read.engines.map((engine) => engine.changed_since_test)).toEqual([true, false, false])
+  })
+
+  it('reads the tools that switch an engine off, and anything odd as none', async () => {
+    const { tripped_by: _tripped, ...older } = antigravitySnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [
+            antigravitySnapshot(),
+            older,
+            codexSnapshot({ kind: 'grok', tripped_by: 'read_resource' as unknown as string[] }),
+            codexSnapshot({
+              kind: 'opencode',
+              tripped_by: ['list_resources', 7, ' ', null] as unknown as string[],
+            }),
+          ],
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.engines.map((engine) => engine.tripped_by)).toEqual([
+      ['list_resources', 'read_resource', 'manage_task'],
+      [],
+      [],
+      ['list_resources'],
+    ])
   })
 
   it('reads the sign-out command and a per-provider sign-in, and anything odd as none', async () => {

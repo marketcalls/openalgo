@@ -58,6 +58,7 @@ from services.agent.engines.codex_stream import CodexStream
 from services.agent.engines.lines import LineReader, OutputOverflow
 from services.agent.engines.spec import EngineSpec, get_spec
 from services.agent.engines.turn import (
+    BridgeMount,
     PumpHandle,
     Step,
     TurnImage,
@@ -522,22 +523,47 @@ def holds(conversation_id: int | str) -> bool:
 _log_lock = real_threading.Lock()
 
 
+HIDDEN = b"[hidden]"
+
+
+def hidden_values(spec: EngineSpec, bridge: BridgeMount | None) -> tuple[bytes, ...]:
+    """What the turn's stderr log must never hold: the bearer of an HTTP bridge, which
+    the engine was handed in the session request and may print."""
+    if bridge is None or spec.bridge_mount != "acp_http":
+        return ()
+    headers = bridge.mcp_http.get("headers") or {}
+    return tuple(
+        str(value).split(" ")[-1].encode("utf-8") for value in headers.values() if str(value)
+    )
+
+
 class _StderrLog:
     """A turn's stderr, appended to ``<LOG_DIR>/engines/<kind>-<date>.log``.
 
     At most :data:`ENGINE_LOG_CAP_BYTES` a day per engine, however many turns
-    write to it at once.
+    write to it at once. Each of ``hide`` is written as :data:`HIDDEN`, also
+    when it arrives split across reads: the bytes that could begin one wait
+    for the next read or :meth:`close`.
     """
 
-    def __init__(self, kind: str, run_id: str) -> None:
+    def __init__(self, kind: str, run_id: str, hide: tuple[bytes, ...] = ()) -> None:
         self._kind = kind
         self._run_id = run_id
         self._handle: Any = None
         self._full = False
+        self._hide = tuple(value for value in hide if value)
+        self._held = b""
 
     def write(self, chunk: bytes) -> None:
         if self._handle is None and not self._full:
             self._open()
+        if self._hide:
+            chunk = self._held + chunk
+            for value in self._hide:
+                chunk = chunk.replace(value, HIDDEN)
+            keep = max(len(value) for value in self._hide) - 1
+            self._held = chunk[len(chunk) - keep :] if len(chunk) > keep else chunk
+            chunk = chunk[: len(chunk) - len(self._held)]
         self._put(chunk)
 
     def _put(self, chunk: bytes) -> None:
@@ -576,6 +602,8 @@ class _StderrLog:
         self._put(f"--- {stamp} run {self._run_id}\n".encode())
 
     def close(self) -> None:
+        held, self._held = self._held, b""
+        self._put(held)
         if self._handle is not None:
             try:
                 self._handle.close()
@@ -670,7 +698,7 @@ class EngineRun:
         self._breached = False
         self._run_folder: Path | None = None
         self._guard: egress.Guard | None = None
-        self._log = _StderrLog(spec.kind, self.run_id)
+        self._log = _StderrLog(spec.kind, self.run_id, hidden_values(spec, request.bridge))
         self._end_source = TURN_END
         self._relaunch_asked = False
         self._grace_until: float | None = None
@@ -896,7 +924,7 @@ class EngineRun:
             return
         for launch in range(MAX_LAUNCHES):
             try:
-                args = self._protocol.launch(folder, env)
+                args = self._protocol.launch(folder, env, self._cancel.is_set)
             except OSError:
                 self._folder_failed()
                 return
@@ -1303,9 +1331,16 @@ class EngineRun:
         except Exception:
             logger.exception(f"Could not clean up {self.spec.title} reply {self.run_id}")
         finally:
+            self._close_protocol()
             remove_all_scoped_sessions()
             _release(self)
             self._deliver_pending()
+
+    def _close_protocol(self) -> None:
+        try:
+            self._protocol.close()
+        except Exception:
+            logger.exception(f"Could not close {self.spec.title} reply {self.run_id}")
 
     def _remove_run_folder(self) -> None:
         folder = self._run_folder

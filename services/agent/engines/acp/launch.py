@@ -9,7 +9,7 @@ module holds data only and starts no process.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 #: ``(environment, bridge name or None, web on this turn, model or None) ->
@@ -22,10 +22,41 @@ TurnEnv = Callable[[Mapping[str, str], str | None, bool, str | None], Mapping[st
 #: classifies; the error's text is never repeated, since it can carry a key.
 ErrorSentence = Callable[[Mapping[str, Any], str | None], tuple[str, str] | None]
 
+#: ``(turn environment) -> None``: writes what the engine reads from its own
+#: home before a turn starts. Raises ``OSError`` when it cannot.
+Prepare = Callable[[Mapping[str, str]], None]
+
 #: ``text -> tools or None``: when a failed call's whole text is the CLI's own
 #: answer that it has no such tool, so nothing ran, the tools that answer says
 #: it does have; None for any other text.
 Refusal = Callable[[str], tuple[str, ...] | None]
+
+#: ``(failed call's whole text, its tool's name, its raw input) -> bool``: whether
+#: the text is exactly the CLI's answer that a deny rule of its own refused that
+#: very call, for that very argument, before it ran.
+Denied = Callable[[str, str, object], bool]
+
+
+@dataclass(frozen=True)
+class SessionSetup:
+    """What a session is opened, resumed or loaded with beside its folder and MCP servers.
+
+    Attributes:
+        meta: Sent as the request's ``_meta``.
+        carries_instructions: ``meta`` holds OpenAlgo's instructions, so the
+            prompt carries the trader's message alone, unless the session is
+            resumed or loaded and the instructions it was last given are not
+            these: those are given again in the prompt.
+    """
+
+    meta: Mapping[str, Any]
+    carries_instructions: bool
+
+
+#: ``(initialize result, instructions, bridge name or None) -> setup or None``.
+SessionSetupHook = Callable[[Mapping[str, Any], str, str | None], SessionSetup | None]
+#: ``tool call update -> the tool's name``, as :attr:`AcpLaunch.call_name` reads it.
+CallName = Callable[[Mapping[str, Any]], object]
 
 
 @dataclass(frozen=True)
@@ -42,8 +73,9 @@ class AcpLaunch:
         model_option: The ``configOptions`` id ``session/set_config_option``
             takes for the model, or None when the engine takes none.
         own_calls_end_first: The engine reports every tool call its model
-            makes as ``in_progress`` before it knows whether it has that tool,
-            so the tripwire judges a call of its own when the call ends: one
+            makes as ``in_progress`` before it knows whether it has that tool
+            or whether its own rules let it run, so the tripwire judges a call
+            of its own when the call ends: one
             that completed, or failed with anything but :attr:`refusal`, is
             a breach. Without it, ``in_progress`` is already a breach.
         refusal: Reads the engine's own answer for a tool it does not have. A
@@ -55,6 +87,30 @@ class AcpLaunch:
         session_gone: Whether the error the engine answered a resume or a
             load with says it no longer has that session, where its words do
             not say so; the turn then starts a new session.
+        prepare: Called with the turn's environment before ``turn_env``.
+            Security invariant: an engine held off by a settings file in its
+            own home writes that file here, every turn. That home is shared
+            by every turn of the engine, so from ``prepare`` until its session
+            opens or it ends, a turn holds it and no other turn prepares.
+        session_setup: What each session request carries for this engine.
+        session_options: Each ``configOptions`` id with the value a session
+            must hold before the prompt. A session that reports another value
+            is switched and must echo it; one that does not report the
+            option, or does not offer the value, is refused.
+        call_name: Reads a tool call's name from its update, for an engine
+            whose ``title`` is not the tool's name; None reads the title. The
+            name is classified as the title would be: a bridge call only for
+            a tool this turn's bridge offers, by its exact name, and still a
+            breach if it never reaches the bridge. A call the hook names None
+            is a call of the engine's own, shown by its title.
+        denied: Reads the engine's answer for a call of its own that a deny
+            rule of its configuration refused: a call that failed with exactly
+            that answer ran nothing. Any other failure is a breach.
+        agent_commands: The commands the engine offers when it runs the agent
+            OpenAlgo gave it. Security invariant: a session that offers any
+            other command runs another agent, with tools of its own, and a
+            tool call before the engine has said which commands it offers
+            comes from an agent OpenAlgo cannot name; either refuses the turn.
     """
 
     args: tuple[str, ...]
@@ -64,3 +120,9 @@ class AcpLaunch:
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
     session_gone: Callable[[Mapping[str, Any]], bool] | None = None
+    prepare: Prepare | None = None
+    session_setup: SessionSetupHook | None = None
+    session_options: Mapping[str, str] = field(default_factory=dict)
+    call_name: CallName | None = None
+    denied: Denied | None = None
+    agent_commands: frozenset[str] | None = None

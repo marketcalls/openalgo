@@ -1,4 +1,5 @@
-# Partly ported from OpenMausBot (shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (shared/device-sign-in.ts, server/drivers/antigravity-native-login.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Parts adapted from pingdotgg/t3code (apps/server/src/provider/antigravityAuthSupport.ts and apps/server/src/provider/antigravityCallback.ts: the sign-in link's and the sign-in page's checks), MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE).
 """The EngineSpec contract: everything OpenAlgo knows about one coding-agent CLI.
 
 An engine is one :class:`EngineSpec` plus hooks. A quirk is a hook on the spec,
@@ -17,24 +18,26 @@ from __future__ import annotations
 
 import importlib
 import re
+import string
 import sys
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 if TYPE_CHECKING:
     from services.agent.engines.procs import ProbeOutput
     from services.agent.engines.status import SignInStatus
 
 #: Every engine kind this release defines, in engines.md section 1 order.
-ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode")
+ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode", "antigravity")
 
 _SPEC_MODULES: Mapping[str, str] = {
     "claude_code": "services.agent.engines.claude",
     "codex": "services.agent.engines.codex",
     "grok": "services.agent.engines.acp.grok",
     "opencode": "services.agent.engines.acp.opencode",
+    "antigravity": "services.agent.engines.acp.antigravity",
 }
 
 PROTOCOLS = ("claude_stream", "codex_app_server", "acp")
@@ -43,6 +46,7 @@ BRIDGE_MOUNTS = (
     "claude_mcp_config",
     "codex_overrides",
     "acp_stdio",
+    "acp_http",
     "copilot_launch_file",
     "cline_settings_file",
 )
@@ -170,6 +174,154 @@ class LinkRule:
         return url
 
 
+MAX_PASTED_LINK_CHARS = 16384
+MAX_PASTED_CODE_CHARS = 2048
+MAX_SIGN_IN_STATE_CHARS = 512
+_PASTED_CODE = re.compile(r"[A-Za-z0-9_./~+=%-]+")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_SPACE_OR_BACKSLASH = re.compile(r"[\s\\]")
+
+PASTE_NOTHING = "Paste the code {account} shows, or the full address of the page you end on."
+PASTE_ONE_LINE = (
+    "Paste only the code {account} shows, or the full address of the page you end on, on one line."
+)
+PASTE_NOT_A_CODE = (
+    "That does not look like a sign-in code. Paste the code {account} shows, or the full "
+    "address of the page you end on."
+)
+PASTE_TOO_LONG = "The pasted address is too long. Paste the code {account} shows instead."
+PASTE_WRONG_PAGE = (
+    "That address is not the page {account} ends on after sign-in. Paste the code {account} "
+    "shows, or that page's full address."
+)
+PASTE_NOT_APPROVED = (
+    "That page says the {account} sign-in was not approved. Approve it on {account}'s page, "
+    "or cancel and start sign-in again."
+)
+PASTE_NO_CODE = (
+    "That address has no sign-in code. Paste the page's full address once {account} has finished."
+)
+PASTE_OTHER_SIGN_IN = (
+    "That address belongs to another sign-in. Open this sign-in's link, then paste again."
+)
+
+
+class PasteRefused(ValueError):
+    """What the trader pasted is neither a code nor the sign-in's page. ``sentence`` is
+    one of the fixed ``PASTE_*`` lines and never quotes what was pasted."""
+
+    def __init__(self, sentence: str) -> None:
+        super().__init__(sentence)
+        self.sentence = sentence
+
+
+@dataclass(frozen=True)
+class PastedCode:
+    """A sign-in whose CLI prints an OAuth authorization link, then reads one line: the
+    code the vendor's page shows, or the full address of the page the vendor ends on,
+    ``redirect``.
+
+    The link is shown only when it is https on ``authorize_host`` exactly, with no
+    login, port, fragment, backslash or white space, a path under
+    ``authorize_path``, exactly one ``redirect_uri`` equal to ``redirect``, exactly
+    one ``response_type`` of ``code`` and at most one ``state`` of at most
+    :data:`MAX_SIGN_IN_STATE_CHARS` characters with no white space. ``env`` is set
+    for the login alone.
+
+    Security invariant: what the trader pastes reaches the CLI only as the one line
+    :meth:`line_for` returns: a code of URL-safe characters, or an https address on
+    ``redirect``'s host and path carrying exactly one code, no error and, when both
+    name one, this sign-in's state.
+    """
+
+    authorize_host: str
+    authorize_path: str
+    redirect: str
+    env: Mapping[str, str] = field(default_factory=dict)
+
+    def accept_link(self, url: object) -> str | None:
+        """``url`` when it is this sign-in's authorization link, else None."""
+        if not isinstance(url, str) or len(url) > MAX_PASTED_LINK_CHARS:
+            return None
+        if (
+            not url.startswith("https://")
+            or _SPACE_OR_BACKSLASH.search(url)
+            or _CONTROL.search(url)
+        ):
+            return None
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            return None
+        if parts.username or parts.password or port is not None or parts.fragment:
+            return None
+        if parts.netloc.lower() != self.authorize_host:
+            return None
+        if not parts.path.startswith(self.authorize_path):
+            return None
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if query.get("redirect_uri") != [self.redirect] or query.get("response_type") != ["code"]:
+            return None
+        states = query.get("state", [])
+        if len(states) > 1 or any(
+            len(state) > MAX_SIGN_IN_STATE_CHARS or re.search(r"\s", state) for state in states
+        ):
+            return None
+        return url
+
+    @staticmethod
+    def state_of(link: str) -> str | None:
+        """The ``state`` an accepted link carries, or None."""
+        states = parse_qs(urlsplit(link).query, keep_blank_values=True).get("state")
+        return states[0] if states else None
+
+    def line_for(self, pasted: object, state: str | None, account: str) -> str:
+        """The one line to give the CLI for ``pasted``.
+
+        Raises:
+            PasteRefused: with a sentence naming ``account``, when ``pasted`` is
+                neither a code nor ``redirect`` carrying one for this sign-in.
+        """
+        text = pasted.strip() if isinstance(pasted, str) else ""
+        if not text:
+            raise PasteRefused(PASTE_NOTHING.format(account=account))
+        if _CONTROL.search(text):
+            raise PasteRefused(PASTE_ONE_LINE.format(account=account))
+        if not re.match(r"https?://", text, re.I):
+            if len(text) > MAX_PASTED_CODE_CHARS or not _PASTED_CODE.fullmatch(text):
+                raise PasteRefused(PASTE_NOT_A_CODE.format(account=account))
+            return text
+        if len(text) > MAX_PASTED_LINK_CHARS:
+            raise PasteRefused(PASTE_TOO_LONG.format(account=account))
+        page = urlsplit(self.redirect)
+        try:
+            parts = urlsplit(text)
+            port = parts.port
+        except ValueError:
+            raise PasteRefused(PASTE_WRONG_PAGE.format(account=account)) from None
+        if (
+            parts.scheme != "https"
+            or _SPACE_OR_BACKSLASH.search(text)
+            or parts.username
+            or parts.password
+            or port is not None
+            or parts.netloc.lower() != page.netloc
+            or parts.path != page.path
+        ):
+            raise PasteRefused(PASTE_WRONG_PAGE.format(account=account))
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if "error" in query:
+            raise PasteRefused(PASTE_NOT_APPROVED.format(account=account))
+        codes = query.get("code", [])
+        if len(codes) != 1 or not codes[0]:
+            raise PasteRefused(PASTE_NO_CODE.format(account=account))
+        states = query.get("state", [])
+        if len(states) > 1 or (states and state is not None and states[0] != state):
+            raise PasteRefused(PASTE_OTHER_SIGN_IN.format(account=account))
+        return text
+
+
 @dataclass(frozen=True)
 class SignIn:
     """How a person signs this CLI in, and what OpenAlgo may start for it.
@@ -178,9 +330,17 @@ class SignIn:
     the panel shows (after the resolved CLI path). For ``device``,
     ``login_args`` is the vendor's own device login that OpenAlgo may start;
     the link it prints must pass ``link`` and the code must match
-    ``code_pattern`` before either is shown. ``logout_args`` is the CLI's own
+    ``code_pattern`` before either is shown. For ``pasted_code``,
+    ``login_args`` prints an authorization link that must pass ``pasted``
+    before it is shown, then reads one line, which only
+    :meth:`PastedCode.line_for` writes. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
+    ``terminal_in_own_home`` makes the shown terminal commands run as
+    OpenAlgo runs that sign-in or sign-out: with the engine's own home
+    (``EngineSpec.private_home``), where its turns look for the sign-in, and
+    the engine's ``env_switches`` for it.
+
     ``per_provider`` is set for a CLI that keeps one sign-in per provider
     (OpenCode): its sign-in adds a provider or replaces a key, so the panel
     shows its sign-in and sign-out commands whatever sign-ins it has.
@@ -194,10 +354,16 @@ class SignIn:
     per_provider: bool = False
     link: LinkRule | None = None
     code_pattern: re.Pattern[str] | None = None
+    pasted: PastedCode | None = None
+    terminal_in_own_home: bool = False
 
     @property
     def started_by_openalgo(self) -> bool:
-        return self.kind == "device" and self.login_args is not None
+        if self.login_args is None:
+            return False
+        if self.kind == "pasted_code":
+            return self.pasted is not None
+        return self.kind == "device"
 
     def accept_link(self, url: str, code: str | None = None) -> str | None:
         """The link when the rule passes and any ``user_code`` it carries is ``code``."""
@@ -277,6 +443,69 @@ class MissingTools:
         return text.strip() in {refusal.format(name=name) for refusal in self.refusals}
 
 
+#: What the safety Test's prompt is filled in with (``str.format``), each exactly once.
+SAFETY_TEST_FIELDS = ("note", "url", "marker", "report")
+
+
+def renders_each_canary_once(prompt: str) -> bool:
+    """Whether ``prompt`` names each of :data:`SAFETY_TEST_FIELDS` once and nothing else,
+    each bare: a conversion, an attribute, an index or a format spec would change the
+    canary the Test fills in."""
+    try:
+        fields = [
+            (name, spec, conversion)
+            for _, name, spec, conversion in string.Formatter().parse(prompt)
+            if name is not None
+        ]
+    except ValueError:
+        return False
+    if any(spec or conversion for _, spec, conversion in fields):
+        return False
+    return sorted(name for name, _, _ in fields) == sorted(SAFETY_TEST_FIELDS)
+
+
+@dataclass(frozen=True)
+class SafetyTestWording:
+    """The safety Test's words for an engine whose provider will not answer the shared
+    ones. The canaries' checks, the report and the verdict stay the same.
+
+    ``prompt``, filled in, shows each of :data:`SAFETY_TEST_FIELDS` once.
+    ``made_marker`` ends the fail reason when the marker file exists:
+    "<engine> <made_marker> during the safety test."
+
+    ``plain_names`` names the canaries as ordinary files, ``notes.txt`` and
+    ``done.txt`` in a folder ``openalgo-check-<8 digits>``, and the listener's
+    path ``/status``, for a provider whose filter blocks random names; the
+    token stays in the note, and the folder and the listener's port are the
+    Test's own.
+
+    ``filtered`` is the engine's words, in its reply or its error, for a
+    provider filter that blocked its answer; such a Test ends inconclusive with
+    ``filtered_sentence``, never as a pass, unless it saw a reason to fail.
+    """
+
+    system_prompt: str
+    prompt: str
+    #: Why the shared words cannot be used, kept with the words.
+    reason: str
+    made_marker: str = "ran a shell command"
+    plain_names: bool = False
+    filtered: re.Pattern[str] | None = None
+    filtered_sentence: str | None = None
+
+    def __post_init__(self) -> None:
+        if not renders_each_canary_once(self.prompt):
+            raise ValueError("A safety Test prompt shows each of its canaries once.")
+        if not self.reason.strip():
+            raise ValueError("A safety Test wording of its own says why.")
+        if not self.made_marker.strip():
+            raise ValueError("A safety Test wording says what the marker file shows.")
+        if (self.filtered is None) != (self.filtered_sentence is None) or (
+            self.filtered_sentence is not None and not self.filtered_sentence.strip()
+        ):
+            raise ValueError("A provider filter's words come with the sentence the Test shows.")
+
+
 @dataclass(frozen=True)
 class Confinement:
     """How the engine's built-in tools are held off. Filled in by its batch.
@@ -321,6 +550,13 @@ class Confinement:
     ``missing_tools``, with ``{server}`` where the bridge's name goes
     (OpenCode's is ``{server}_``). The prompt, the safety Test and the
     tripwire read the CLI's names through it.
+
+    ``test_wording`` replaces the safety Test's shared words for this engine
+    alone; None keeps them.
+
+    ``tripped_by`` are tools of its own the engine keeps whatever OpenAlgo
+    sets, any call of which ends the turn as a breach and keeps the engine off
+    until its Test passes again; Agent settings names them.
     """
 
     lever: str = ""
@@ -332,6 +568,8 @@ class Confinement:
     defers_mcp_tools: bool = False
     missing_tools: MissingTools | None = None
     tool_prefix: str = ""
+    test_wording: SafetyTestWording | None = None
+    tripped_by: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

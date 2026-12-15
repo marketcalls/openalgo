@@ -9,6 +9,7 @@ fakes in ``test/fixtures/engines``.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1033,7 +1034,7 @@ def test_a_copy_this_account_cannot_write_is_updated_by_a_per_user_install():
 
 WINDOWS_GROK = (
     "OpenAlgo does not support Grok Build on Windows yet. "
-    "On this system OpenAlgo offers Claude Code, Codex and OpenCode."
+    "On this system OpenAlgo offers Claude Code, Codex, OpenCode and Antigravity."
 )
 
 
@@ -1058,6 +1059,58 @@ def test_windows_commands_are_written_for_powershell_and_grok_has_none():
     )
     assert update_command(claude, r"C:\npm\claude.cmd", windows) == r"& 'C:\npm\claude.cmd' update"
     assert update_command(grok, None, windows) is None
+
+
+def in_own_home(kind: str):
+    """``kind``'s spec, its terminal sign-in run in its own home, with switches of its
+    own for every child, for its sign-in alone and for its turns alone."""
+    base = get_spec(kind)
+    return replace(
+        base,
+        private_home=True,
+        sign_in=replace(base.sign_in, terminal_in_own_home=True, logout_args=("logout",)),
+        env_switches={
+            "*": {"EVERY_CHILD": "1"},
+            "login": {"SIGN_IN_ONLY": "a b"},
+            "turn": {"TURN_ONLY": "1"},
+        },
+    )
+
+
+def test_a_command_shown_in_an_engines_own_home_carries_its_switches_for_that_command():
+    spec = in_own_home("codex")
+    own = str(procs.private_home_path(spec) / "home")
+
+    assert sign_in_command(spec, "/x/codex", SERVER) == shlex.join(
+        [
+            *("sudo", "-u", "openalgo", "env", f"HOME={own}"),
+            *("EVERY_CHILD=1", "SIGN_IN_ONLY=a b", "/x/codex", "login", "--device-auth"),
+        ]
+    )
+    assert sign_out_command(spec, "/x/codex", DOCKER) == shlex.join(
+        [*IN_DOCKER.split(), "env", f"HOME={own}", "EVERY_CHILD=1", "/x/codex", "logout"]
+    )
+
+
+def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone():
+    spec = in_own_home("codex")
+    own = str(procs.private_home_path(spec) / "home").replace("'", "''")
+    windows = CommandContext("win32")
+
+    assert sign_in_command(spec, r"C:\npm\codex.cmd", windows) == (
+        "& { $before0 = $env:USERPROFILE; $before1 = $env:EVERY_CHILD; "
+        "$before2 = $env:SIGN_IN_ONLY; "
+        f"try {{ $env:USERPROFILE = '{own}'; $env:EVERY_CHILD = '1'; $env:SIGN_IN_ONLY = 'a b'; "
+        r"& 'C:\npm\codex.cmd' login --device-auth } "
+        "finally { $env:USERPROFILE = $before0; $env:EVERY_CHILD = $before1; "
+        "$env:SIGN_IN_ONLY = $before2 } }"
+    )
+    assert sign_out_command(spec, r"C:\npm\codex.cmd", windows) == (
+        "& { $before0 = $env:USERPROFILE; $before1 = $env:EVERY_CHILD; "
+        f"try {{ $env:USERPROFILE = '{own}'; $env:EVERY_CHILD = '1'; "
+        r"& 'C:\npm\codex.cmd' logout } "
+        "finally { $env:USERPROFILE = $before0; $env:EVERY_CHILD = $before1 } }"
+    )
 
 
 AWKWARD_WINDOWS_PATHS = (
@@ -1184,7 +1237,13 @@ def test_engine_rows_shape_and_values(engines):
 
     assert "available" not in data and data["checked_at"].endswith("Z")
     rows = {row["kind"]: row for row in data["engines"]}
-    assert [row["kind"] for row in data["engines"]] == ["claude_code", "codex", "grok", "opencode"]
+    assert [row["kind"] for row in data["engines"]] == [
+        "claude_code",
+        "codex",
+        "grok",
+        "opencode",
+        "antigravity",
+    ]
     for row in rows.values():
         assert set(row) == ROW_KEYS
         assert row["confinement"] == "untested"

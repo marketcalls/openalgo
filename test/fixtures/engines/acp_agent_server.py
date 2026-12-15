@@ -539,6 +539,9 @@ class Agent:
             result["sessionId"] = self.session
         send({"jsonrpc": "2.0", "id": request_id, "result": result})
 
+    def authenticate(self, request_id: object, _params: dict) -> None:
+        self.error(request_id, -32601, "Method not found")
+
     def set_option(self, request_id: object, params: dict) -> None:
         if params.get("configId") != "model" or params.get("value") not in self.models():
             self.error(request_id, -32602, "Invalid params")
@@ -603,8 +606,8 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
 }
 
 
-def serve(shape: Shape, settings: dict) -> int:
-    agent = Agent(shape, settings)
+def serve(shape: Shape, settings: dict, agent: Agent | None = None) -> int:
+    agent = agent if agent is not None else Agent(shape, settings)
     try:
         while True:
             message = agent.read()
@@ -620,6 +623,8 @@ def serve(shape: Shape, settings: dict) -> int:
                 agent.open_session(request_id, method, params)
             elif method == "session/set_config_option":
                 agent.set_option(request_id, params)
+            elif method == "authenticate":
+                agent.authenticate(request_id, params)
             elif method == "session/prompt":
                 code = agent.prompt(request_id, params)
                 if code is not None:

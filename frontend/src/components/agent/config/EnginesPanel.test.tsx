@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
 import { AgentEvents } from '@/components/agent/AgentEvents'
 import {
+  antigravitySnapshot,
   claudeSnapshot,
   codexSnapshot,
   grokSnapshot,
@@ -23,6 +24,7 @@ const api = vi.hoisted(() => ({
   startEngineSignIn: vi.fn(),
   getEngineSignIn: vi.fn(),
   cancelEngineSignIn: vi.fn(),
+  sendEngineSignInCode: vi.fn(),
   signOutEngine: vi.fn(),
   setEngineEnabled: vi.fn(),
   addEngineModel: vi.fn(),
@@ -321,6 +323,95 @@ describe('EnginesPanel', () => {
     expect(await within(grok).findByText('QWER-TYUI')).toBeInTheDocument()
     expect(api.startEngineSignIn).toHaveBeenCalledWith('grok', false)
     expect(within(grok).getByRole('link', { name: 'accounts.x.ai/device' })).toBeInTheDocument()
+  })
+
+  it('signs Antigravity in with the code Google shows, pasted back here', async () => {
+    const link =
+      'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=s1'
+    const waiting = signInFlow({
+      kind: 'antigravity',
+      verification_url: link,
+      user_code: null,
+      expires_at: Date.now() / 1000 + 600,
+    })
+    served = listing([antigravitySnapshot()])
+    startsWith(waiting)
+    api.sendEngineSignInCode.mockImplementation(async () => {
+      const verifying = { ...waiting, state: 'verifying' as const, verification_url: null }
+      api.getEngineSignIn.mockResolvedValue(verifying)
+      return verifying
+    })
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    expect(within(agy).getByText(/paste back the code it shows/)).toBeInTheDocument()
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+    const open = await within(agy).findByRole('link', { name: 'Open Google sign-in' })
+    expect(open).toHaveAttribute('href', link)
+    expect(open).toHaveAttribute('target', '_blank')
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(agy).getByText(/Sign-in expires at/)).toBeInTheDocument()
+    const field = within(agy).getByRole('textbox', { name: 'Sign-in code or page address' })
+    await userEvent.type(field, '  4/fake-secret-code ')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Send code' }))
+
+    expect(api.sendEngineSignInCode).toHaveBeenCalledWith(
+      'antigravity',
+      'flow-1',
+      '4/fake-secret-code'
+    )
+    expect(await within(agy).findByText(/Checking the code with Google/)).toBeInTheDocument()
+    expect(within(agy).queryByRole('textbox', { name: 'Sign-in code or page address' })).toBeNull()
+    expect(agy.textContent).not.toContain('4/fake-secret-code')
+  })
+
+  it('shows the sentence for a refused code and keeps the sign-in waiting', async () => {
+    const link =
+      'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code'
+    served = listing([antigravitySnapshot()])
+    startsWith(signInFlow({ kind: 'antigravity', verification_url: link, user_code: null }))
+    api.sendEngineSignInCode.mockRejectedValue({
+      response: {
+        data: {
+          message:
+            "That address is not the page Google ends on after sign-in. Paste the code Google shows, or that page's full address.",
+        },
+      },
+    })
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+    const field = await within(agy).findByRole('textbox', { name: 'Sign-in code or page address' })
+    await userEvent.type(field, 'https://evil.example/?code=x')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Send code' }))
+
+    expect(await within(agy).findByRole('alert')).toHaveTextContent(
+      'That address is not the page Google ends on after sign-in.'
+    )
+    expect(within(agy).getByRole('link', { name: 'Open Google sign-in' })).toBeInTheDocument()
+    expect(field).toHaveValue('')
+  })
+
+  it('never shows a link off Google, and offers the same sign-in wherever OpenAlgo runs', async () => {
+    served = listing([antigravitySnapshot()])
+    startsWith(
+      signInFlow({
+        kind: 'antigravity',
+        verification_url: 'https://accounts.google.com.evil.example/o/oauth2/v2/auth',
+        user_code: null,
+      })
+    )
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    expect(within(agy).queryByText(antigravitySnapshot().sign_in_command as string)).toBeNull()
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+
+    expect(await within(agy).findByText(/not on Google's own site/)).toBeInTheDocument()
+    expect(within(agy).queryByRole('link', { name: 'Open Google sign-in' })).toBeNull()
+    expect(within(agy).queryByRole('textbox', { name: 'Sign-in code or page address' })).toBeNull()
+    expect(agy.textContent).not.toContain('evil')
   })
 
   it('shows a sign-in that is already running when the page opens', async () => {
@@ -652,6 +743,48 @@ describe('EnginesPanel', () => {
     expect(
       await within(codex).findByText('Not signed in', { selector: '[data-settings-status]' })
     ).toBeInTheDocument()
+  })
+
+  it("says an own-home sign-out signs out OpenAlgo's sign-in alone", async () => {
+    served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
+    renderPanel()
+
+    const antigravity = await row('Antigravity')
+    await userEvent.click(within(antigravity).getByRole('button', { name: 'Sign out' }))
+
+    expect(await screen.findByText('Sign Antigravity out')).toBeInTheDocument()
+    const said = screen.getByText(/sign-out in OpenAlgo's home for Antigravity/)
+    expect(said.textContent).toContain(
+      "That sign-in is OpenAlgo's own: your own Antigravity, a terminal included, stays signed in."
+    )
+    expect(screen.queryByText(/keyring/)).toBeNull()
+    expect(screen.queryByText(/everywhere it runs/)).toBeNull()
+    expect(api.signOutEngine).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'pasted_code',
+    'terminal',
+  ] as const)('says an own-home engine reads signed out until it is signed in here once (%s)', async (kind) => {
+    served = listing([
+      antigravitySnapshot({ sign_in_kind: kind }),
+      codexSnapshot({ signed_in: false }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Antigravity')).getByText(
+        "OpenAlgo's sign-in to Antigravity is its own, apart from your own Antigravity: it reads Not signed in until you sign in here once, even where Antigravity is signed in on the machine running OpenAlgo, and signing in or out here never changes your own."
+      )
+    ).toBeInTheDocument()
+    expect(within(await row('Codex')).queryByText(/is its own, apart from/)).toBeNull()
+  })
+
+  it('says nothing of a separate sign-in once an own-home engine is signed in', async () => {
+    served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
+    renderPanel()
+
+    expect(within(await row('Antigravity')).queryByText(/is its own, apart from/)).toBeNull()
   })
 
   it('starts over only when asked, with force', async () => {
@@ -1058,6 +1191,21 @@ describe('EnginesPanel safety test', () => {
       within(await row('Claude Code')).getByText(/also reads your personal instructions file/)
     ).toBeVisible()
     expect(within(await row('Codex')).queryByText(/personal instructions/)).toBeNull()
+  })
+
+  it('names the tools of its own that switch an engine off when its model calls one', async () => {
+    served = listing([
+      antigravitySnapshot({ confinement: 'confined', signed_in: true }),
+      codexSnapshot({ confinement: 'confined' }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Antigravity')).getByText(
+        "If Antigravity's model calls list_resources, read_resource or manage_task, OpenAlgo switches it off until you run the Test again."
+      )
+    ).toBeVisible()
+    expect(within(await row('Codex')).queryByText(/switches it off/)).toBeNull()
   })
 
   it("says when Codex's own sandbox cannot start on this server", async () => {

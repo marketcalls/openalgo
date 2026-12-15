@@ -18,6 +18,7 @@
  * | startEngineSignIn    | POST   /agent/api/engines/<kind>/sign-in | `{force}`        | EngineSignInFlow     |
  * | getEngineSignIn      | GET    /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
+ * | sendEngineSignInCode | POST   /agent/api/engines/<kind>/sign-in/code | `{flow_id, code}` | EngineSignInFlow |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
  * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{model?}`        | EngineTestOutcome    |
  *
@@ -40,6 +41,8 @@
  * - `user_code` and `verification_url` travel only in sign-in flow replies, to
  *   the operator who started the flow. The browser keeps them in memory, never
  *   in storage, and never logs them.
+ * - A pasted code goes only in `sendEngineSignInCode`'s body; no reply carries
+ *   it back, and the field that held it is cleared once it is sent.
  * - Every command string is text for the operator to run in their own
  *   terminal. OpenAlgo never installs or wraps a CLI.
  */
@@ -48,7 +51,7 @@ import { type AgentModel, agentQueryKeys } from './agent'
 import { webClient } from './client'
 
 /** The engines this release serves. */
-export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode'
+export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode' | 'antigravity'
 
 /**
  * How the operator signs an engine's CLI in.
@@ -57,7 +60,11 @@ export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode'
  *   is always this kind.
  * - `device`: OpenAlgo starts the vendor CLI's own device login and shows only
  *   the vendor's link and code.
- * - `acp_browser`, `pasted_code`, `none`: later engines.
+ * - `pasted_code`: OpenAlgo starts the CLI's own sign-in and shows only the
+ *   vendor's authorization link; the trader opens it in their own browser and
+ *   pastes back the code the vendor shows, or the address of the page it ends
+ *   on (`sendEngineSignInCode`). The same wherever OpenAlgo runs.
+ * - `acp_browser`, `none`: later engines.
  */
 export type EngineSignInKind = 'terminal' | 'device' | 'acp_browser' | 'pasted_code' | 'none'
 
@@ -176,6 +183,12 @@ export interface EngineSnapshot {
    */
   loads_personal_instructions: boolean
   /**
+   * Tools of its own the engine keeps whatever OpenAlgo sets; a call of any of
+   * them switches the engine off until its Test passes again. Empty when the
+   * server does not say.
+   */
+  tripped_by: string[]
+  /**
    * True when the program's own sandbox refused to start on this Linux
    * server, as inside Docker. OpenAlgo's limits on the engine do not rely on
    * it. False when the server does not say.
@@ -186,6 +199,8 @@ export interface EngineSnapshot {
   /** The vendor's install command, complete and copyable, or null when there is none. */
   install_command: string | null
   sign_in_kind: EngineSignInKind
+  /** The account the CLI signs in to, as sentences name it ("ChatGPT", "Google"); null when the server does not say. */
+  sign_in_account: string | null
   /**
    * The command to sign in from a terminal, complete and copyable: the
    * absolute resolved path, with the `sudo -u <user> env HOME=<home>` prefix
@@ -202,6 +217,13 @@ export interface EngineSnapshot {
   sign_in_per_provider: boolean
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
+  /**
+   * The engine signs in inside OpenAlgo's own home for it, apart from the
+   * operator's own sign-in: it reads signed out until it is signed in from
+   * OpenAlgo once, and its sign-in and sign-out never change the operator's.
+   * False when the server does not say.
+   */
+  signs_in_own_home: boolean
   /**
    * Hosts the engine's sign-in link may point at. The page shows a link only
    * when it is https on one of these hosts or a subdomain of one.
@@ -276,13 +298,15 @@ export interface EngineChange<T> {
 }
 
 /**
- * The states one device sign-in moves through. `starting` and `pending` are
- * the live ones; `idle` means no flow has run since the server started.
+ * The states one device sign-in moves through. `starting`, `pending` and
+ * `verifying` (a pasted code was sent and the CLI is finishing) are the live
+ * ones; `idle` means no flow has run since the server started.
  */
 export type EngineSignInState =
   | 'idle'
   | 'starting'
   | 'pending'
+  | 'verifying'
   | 'signed_in'
   | 'failed'
   | 'expired'
@@ -295,7 +319,7 @@ export interface EngineSignInFlow {
   state: EngineSignInState
   /** The vendor's page, as the CLI printed it; null until it has. */
   verification_url: string | null
-  /** The code to enter on that page; null when the link alone finishes the sign-in. */
+  /** The code to enter on that page; null when the link alone finishes the sign-in, or for a pasted-code sign-in. */
   user_code: string | null
   /** Unix seconds the code stops being accepted, or null when the CLI names no deadline. */
   expires_at: number | null
@@ -316,6 +340,11 @@ function readRetest(retest: unknown): EngineRetest | null {
   return { result: readTestResult(result), message, at }
 }
 
+function readNames(names: unknown): string[] {
+  if (!Array.isArray(names)) return []
+  return names.filter((name): name is string => typeof name === 'string' && name.trim() !== '')
+}
+
 function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
   const confinementReason = engine.confinement_reason
   return {
@@ -327,12 +356,18 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
+    tripped_by: readNames(engine.tripped_by),
     sandbox_blocked: engine.sandbox_blocked === true,
+    signs_in_own_home: engine.signs_in_own_home === true,
     sign_out_command:
       typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
         ? engine.sign_out_command
         : null,
     sign_in_per_provider: engine.sign_in_per_provider === true,
+    sign_in_account:
+      typeof engine.sign_in_account === 'string' && engine.sign_in_account.trim()
+        ? engine.sign_in_account
+        : null,
     test_model: typeof engine.test_model === 'string' ? engine.test_model : null,
     test_note:
       typeof engine.test_note === 'string' && engine.test_note.trim() ? engine.test_note : null,
@@ -450,6 +485,19 @@ export async function cancelEngineSignIn(kind: EngineKind): Promise<EngineSignIn
   return response.data.data
 }
 
+/** A pasted-code sign-in's code, or the full address of the page the vendor ended on. */
+export async function sendEngineSignInCode(
+  kind: EngineKind,
+  flowId: string,
+  code: string
+): Promise<EngineSignInFlow> {
+  const response = await webClient.post<{ data: EngineSignInFlow }>(
+    engineUrl(kind, '/sign-in/code'),
+    { flow_id: flowId, code }
+  )
+  return response.data.data
+}
+
 export async function signOutEngine(kind: EngineKind): Promise<EngineSnapshot> {
   const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/sign-out'), {})
   return readSnapshot(response.data.data)
@@ -463,7 +511,7 @@ export function engineErrorMessage(error: unknown, fallback: string): string {
 }
 
 export function isLiveSignIn(state: EngineSignInState | undefined): boolean {
-  return state === 'starting' || state === 'pending'
+  return state === 'starting' || state === 'pending' || state === 'verifying'
 }
 
 export const engineQueryKeys = {
