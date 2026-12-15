@@ -1,4 +1,5 @@
-# Partly ported from OpenMausBot (server/drivers/device-auth.ts, server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts, shared/device-sign-in.ts, server/drivers/antigravity-acp.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/device-auth.ts, server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts, shared/device-sign-in.ts, server/drivers/antigravity-native-login.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Parts adapted from pingdotgg/t3code (apps/server/src/provider/AntigravityAuth.ts: the Google sign-in's fixed failure lines), MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE).
 """A vendor CLI's own device sign-in and sign-out, started from Agent settings.
 
 Only for a spec whose ``sign_in.started_by_openalgo`` is True: Codex
@@ -8,12 +9,15 @@ once both pass the spec's rules (:meth:`SignIn.accept_link`,
 :meth:`SignIn.accept_code`). The vendor's page and the CLI do the rest.
 Claude Code is signed in only in a terminal, so nothing here starts it.
 
-An ``acp_browser`` sign-in (Antigravity) starts the CLI's ACP server and
-sends ``initialize``, then ``authenticate`` with the spec's method. The CLI
-opens the vendor's page in the browser of the machine running OpenAlgo and
-takes the answer on a listener of its own, so the sign-in shows neither a
-page nor a code; the routes offer it only to a browser on that machine. It
-waits at most :data:`BROWSER_SIGN_IN_S` for the answer.
+A ``pasted_code`` sign-in (Antigravity, ``agy acp --login``) prints the
+vendor's authorization link and then reads one line from its stdin. The link
+is shown once it passes the spec's :class:`~services.agent.engines.spec.PastedCode`
+rule; the trader opens it in their own browser, signs in, and pastes the code
+the vendor shows, or the address of the page it ends on, which
+:func:`send_code` checks with that rule before the sign-in's thread writes it
+as the CLI's one line. The CLI opens no browser and needs no listener, so a
+desktop, a remote server and a container all sign in the same way. Nothing
+the CLI prints after its link is read into memory that outlives a chunk.
 
 **For the routes.** All of these are safe from a request: none waits on a
 child, and every wait polls a real Event with ``real_threading.wait_for``.
@@ -23,6 +27,8 @@ child, and every wait polls a real Event with ``real_threading.wait_for``.
 - :func:`status` -> :class:`LoginStatus`, the engine's newest sign-in.
 - :func:`cancel` -> :class:`LoginStatus`, after the login's process tree is
   gone (bounded by ``wait``).
+- :func:`send_code` -> :class:`LoginStatus` (``verifying``): a pasted-code
+  sign-in's code or page address, checked and handed to its thread.
 - :func:`sign_out` -> :class:`SignOutResult`: the CLI's own sign-out, then its
   status again. Waits for the outcome (bounded by ``wait``).
 - :func:`can_sign_out` and :func:`link_hosts`, for the engine rows.
@@ -52,15 +58,14 @@ is a 404.
    check it again before the outcome is published, so the engine rows never
    keep the answer from before a sign-in or sign-out.
 
-Security invariants: the code, the page and the CLI's output are never
-logged, never written to a file and never put in an error sentence; sign-in
-state only ever comes from the CLI's own status command; nothing here reads,
-stats or deletes a CLI's credential files.
+Security invariants: the code, the page, what the trader pastes and the
+CLI's output are never logged, never written to a file and never put in an
+error sentence; sign-in state only ever comes from the CLI's own status
+command; nothing here reads, stats or deletes a CLI's credential files.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import time
 import uuid
@@ -71,8 +76,14 @@ from typing import Any
 
 from services.agent import events
 from services.agent.engines import discovery, procs
-from services.agent.engines.lines import decode_object
-from services.agent.engines.spec import ENGINE_KINDS, EngineSpec, SignIn, get_spec
+from services.agent.engines.spec import (
+    ENGINE_KINDS,
+    EngineSpec,
+    PastedCode,
+    PasteRefused,
+    SignIn,
+    get_spec,
+)
 from services.agent.engines.status import SignInStatus, check_sign_in
 from utils import real_threading
 from utils.logging import get_logger
@@ -85,10 +96,12 @@ MAX_LOGIN_FLOWS = 2
 LOGIN_LIFETIME_S = 15 * 60.0
 #: How long the CLI has to print its page and code after it starts.
 PROMPT_TIMEOUT_S = 30.0
-#: How long an ``acp_browser`` sign-in waits for ``authenticate`` to answer:
-#: 300 s for the person in the browser, as agy 1.5.14 waited (1.5.30 names its
-#: own wait only when it ends), plus time to start.
-BROWSER_SIGN_IN_S = 300.0 + PROMPT_TIMEOUT_S
+#: How long a pasted-code CLI has to print its link after it starts.
+PASTED_LINK_TIMEOUT_S = 90.0
+#: How long a pasted-code sign-in's link stays usable once shown.
+PASTED_LIFETIME_S = 10 * 60.0
+#: How long a pasted-code CLI has to finish once its line is written.
+PASTED_SUBMIT_S = 60.0
 LOGOUT_TIMEOUT_S = 30.0
 KILL_GRACE_S = 5.0
 ENDED_SIGN_IN_WAIT_S = 2 * KILL_GRACE_S
@@ -96,10 +109,21 @@ READ_POLL_S = 0.05
 CANCEL_WAIT_S = 30.0
 SIGN_OUT_WAIT_S = 90.0
 
-STATES = ("idle", "starting", "pending", "signed_in", "failed", "expired", "cancelled")
-LIVE_STATES = frozenset({"starting", "pending"})
+STATES = (
+    "idle",
+    "starting",
+    "pending",
+    "verifying",
+    "signed_in",
+    "failed",
+    "expired",
+    "cancelled",
+)
+LIVE_STATES = frozenset({"starting", "pending", "verifying"})
 
 CANCELLED = "Sign-in cancelled."
+NOT_WAITING = "This sign-in is no longer waiting for a code. Start sign-in again."
+ALREADY_SENT = "The code was already sent. Wait for the sign-in to finish."
 
 
 class SignInRefused(Exception):
@@ -253,9 +277,9 @@ class _Op:
     cli_ran: bool = False
     refreshed: bool = False
     expires_mono: float = 0.0
-    authenticating: bool = False
-    authenticated: bool | None = None
-    refusal: str = ""
+    link: str | None = field(default=None, repr=False)
+    link_state: str | None = field(default=None, repr=False)
+    answer: str | None = field(default=None, repr=False)
 
     @property
     def kind(self) -> str:
@@ -280,7 +304,10 @@ def _account(spec: EngineSpec) -> str:
 def link_hosts(kind: str) -> list[str]:
     """The hosts a sign-in page for ``kind`` may be on (each also covers its subdomains
     where the spec says so)."""
-    rule = get_spec(kind).sign_in.link
+    sign_in = get_spec(kind).sign_in
+    if sign_in.pasted is not None:
+        return [sign_in.pasted.authorize_host]
+    rule = sign_in.link
     return [] if rule is None else [*rule.hosts, *rule.host_suffixes]
 
 
@@ -433,6 +460,53 @@ def start(
     _launch(op, _run_sign_in)
     if wait > 0:
         real_threading.wait_for(op.shown, wait)
+    return status(kind)
+
+
+def _waiting_for_code_locked(kind: str, flow_id: object) -> _Op:
+    op = _sign_ins.get(kind)
+    current = op.status if op is not None else None
+    if op is None or current is None or op.done.is_set() or current.flow_id != flow_id:
+        raise SignInRefused("not_waiting", NOT_WAITING)
+    if current.state == "verifying":
+        raise SignInRefused("already_sent", ALREADY_SENT)
+    if current.state != "pending" or op.link is None or time.monotonic() >= op.expires_mono:
+        raise SignInRefused("not_waiting", NOT_WAITING)
+    return op
+
+
+def send_code(kind: str, flow_id: object, pasted: object) -> LoginStatus:
+    """Hand what the trader pasted to ``kind``'s pasted-code sign-in ``flow_id``.
+
+    The spec's rule turns it into the CLI's one line, which the sign-in's own
+    thread writes; this returns at once with ``verifying``. What was pasted is
+    never logged, kept past that write or repeated in a sentence.
+
+    Raises:
+        UnknownEngine: for a kind this release does not define.
+        SignInRefused: 400 with the rule's sentence when ``pasted`` is neither a
+            code nor the sign-in's page; 409 when that sign-in is not waiting for
+            a code, or already has one.
+    """
+    spec = get_spec(kind)
+    rule = spec.sign_in.pasted
+    if spec.sign_in.kind != "pasted_code" or rule is None:
+        raise SignInRefused(
+            "not_supported", f"{spec.title} takes no pasted sign-in code.", status_code=400
+        )
+    with _lock:
+        state = _waiting_for_code_locked(kind, flow_id).link_state
+    try:
+        line = rule.line_for(pasted, state, _account(spec))
+    except PasteRefused as exc:
+        raise SignInRefused("not_a_code", exc.sentence, status_code=400) from None
+    with _lock:
+        op = _waiting_for_code_locked(kind, flow_id)
+        op.answer = line
+        if op.status is not None:
+            op.status = replace(op.status, state="verifying", verification_url=None, message="")
+    logger.info(f"{spec.title}'s sign-in code was handed over")
+    events.sign_in_moved(kind)
     return status(kind)
 
 
@@ -621,10 +695,20 @@ def _ask(op: _Op, cwd: Path, tmp: Path) -> SignInStatus:
 
 
 def _spawn(
-    op: _Op, args: tuple[str, ...], purpose: str, cwd: Path, tmp: Path, *, stdin: bool = False
+    op: _Op,
+    args: tuple[str, ...],
+    purpose: str,
+    cwd: Path,
+    tmp: Path,
+    *,
+    pasted: PastedCode | None = None,
 ) -> Any:
+    """Start the CLI. A pasted-code login gets a stdin for its one line, its rule's
+    ``env``, and no stderr: its link is on stdout."""
     spec = op.spec
     env = discovery.env_for(spec, purpose, tmp_dir=tmp)
+    if pasted is not None:
+        env.update(pasted.env)
     try:
         proc = procs.spawn(
             [*op.argv, *args],
@@ -632,9 +716,9 @@ def _spawn(
             cwd=cwd,
             purpose=purpose,
             stdio=procs.Stdio(
-                stdin=procs.PIPE if stdin else procs.DEVNULL,
+                stdin=procs.DEVNULL if pasted is None else procs.PIPE,
                 stdout=procs.PIPE,
-                stderr=procs.STDOUT,
+                stderr=procs.STDOUT if pasted is None else procs.DEVNULL,
             ),
         )
     except FileNotFoundError:
@@ -661,28 +745,19 @@ def _spawn(
     return proc
 
 
-def _watch(
-    op: _Op,
-    proc: Any,
-    *,
-    deadline: float,
-    prompt_deadline: float | None,
-    scan: bool | None = None,
-) -> str:
+def _watch(op: _Op, proc: Any, *, deadline: float, prompt_deadline: float | None) -> str:
     """Read the child's output until it exits or something ends it.
 
     Returns ``exited``, or after killing the tree one of ``cancelled``,
-    ``deadline``, ``no_prompt``, ``refused``, ``overflow`` and ``answered``;
-    ``stuck`` when the tree could not be stopped. ``scan`` reads the output as
-    it comes, by default only while a page and code are awaited.
+    ``deadline``, ``no_prompt``, ``refused`` and ``overflow``; ``stuck`` when
+    the tree could not be stopped.
     """
-    scanning = prompt_deadline is not None if scan is None else scan
     output = procs.PipeReader(proc.stdout)
     exited_at: float | None = None
     while True:
         chunk = output.read()
         if chunk:
-            ended = _take_output(op, proc, chunk, scan=scanning)
+            ended = _take_output(op, proc, chunk, scan=prompt_deadline is not None)
             if ended is not None:
                 return ended
             continue
@@ -710,72 +785,11 @@ def _take_output(op: _Op, proc: Any, chunk: bytes, *, scan: bool) -> str | None:
         return _stop(proc, "overflow")
     if not scan:
         return None
-    if op.spec.sign_in.kind == "acp_browser":
-        return _take_answer(op, proc)
     found = scan_output(op.spec.sign_in, op.buffer.text())
     if found.refused:
         return _stop(proc, "refused")
     if found.prompt is not None and found.prompt != op.prompt:
         _show(op, found.prompt)
-    return None
-
-
-def _rpc(request_id: int, method: str, params: Mapping[str, Any]) -> bytes:
-    message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-    return (json.dumps(message) + "\n").encode("utf-8")
-
-
-def _initialize() -> bytes:
-    from services.agent.engines.acp.core import PROTOCOL_VERSION
-
-    return _rpc(
-        1,
-        "initialize",
-        {
-            "protocolVersion": PROTOCOL_VERSION,
-            "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
-            "clientCapabilities": {
-                "fs": {"readTextFile": False, "writeTextFile": False},
-                "terminal": False,
-            },
-        },
-    )
-
-
-def _send(proc: Any, line: bytes) -> bool:
-    try:
-        proc.stdin.write(line)
-        proc.stdin.flush()
-    except (OSError, ValueError):
-        return False
-    return True
-
-
-def _error_text(message: Mapping[str, Any]) -> str:
-    error = message.get("error")
-    text = error.get("message") if isinstance(error, dict) else None
-    return text if isinstance(text, str) else ""
-
-
-def _take_answer(op: _Op, proc: Any) -> str | None:
-    """Read the ACP answers so far: after ``initialize``, send ``authenticate``;
-    its answer ends the sign-in. The CLI's other lines are never kept."""
-    for line in op.buffer.text().splitlines():
-        message = decode_object(line.encode("utf-8"))
-        if message is None or "method" in message:
-            continue
-        if message.get("id") == 1 and not op.authenticating:
-            if "result" not in message:
-                op.authenticated, op.refusal = False, _error_text(message)
-                return _stop(proc, "answered")
-            op.authenticating = True
-            method = op.spec.sign_in.acp_method or ""
-            if not _send(proc, _rpc(2, "authenticate", {"methodId": method})):
-                op.authenticated = False
-                return _stop(proc, "answered")
-        elif message.get("id") == 2:
-            op.authenticated, op.refusal = "result" in message, _error_text(message)
-            return _stop(proc, "answered")
     return None
 
 
@@ -856,8 +870,8 @@ def _run_sign_in(op: _Op) -> None:
                 message = f"{spec.title} is already signed in."
             _end(op, "signed_in", message)
             return
-    if spec.sign_in.kind == "acp_browser":
-        _run_browser_sign_in(op, cwd, tmp)
+    if spec.sign_in.pasted is not None:
+        _run_pasted_sign_in(op, spec.sign_in.pasted, cwd, tmp)
         return
     proc = _spawn(op, spec.sign_in.login_args or (), "login", cwd, tmp)
     if proc is None:
@@ -886,56 +900,174 @@ def _run_sign_in(op: _Op) -> None:
     _end(op, "failed", _login_failure(spec, op.buffer.text()))
 
 
-def _run_browser_sign_in(op: _Op, cwd: Path, tmp: Path) -> None:
+_LINK = re.compile(r"https?://\S+(?=\s)", re.I)
+
+
+def _run_pasted_sign_in(op: _Op, rule: PastedCode, cwd: Path, tmp: Path) -> None:
     spec = op.spec
-    proc = _spawn(op, spec.sign_in.login_args or (), "login", cwd, tmp, stdin=True)
+    proc = _spawn(op, spec.sign_in.login_args or (), "login", cwd, tmp, pasted=rule)
     if proc is None:
         return
-    _show_waiting(op)
-    if _send(proc, _initialize()):
-        outcome = _watch(
-            op,
-            proc,
-            deadline=min(op.expires_mono, time.monotonic() + BROWSER_SIGN_IN_S),
-            prompt_deadline=None,
-            scan=True,
-        )
-    else:
-        outcome = _stop(proc, "exited")
-    if outcome == "deadline":
-        _end(
-            op,
-            "expired",
-            f"The {_account(spec)} sign-in was not finished in time. Start sign-in again.",
-        )
+    outcome = _watch_pasted(op, proc, rule)
+    if outcome == "late":
+        after = _ask(op, cwd, tmp)
+        if _stop(proc, "late") == "stuck":
+            _end(op, "failed", _could_not_stop(spec, "sign-in"))
+            return
+        _end_after_code(op, after.signed_in is True)
         return
-    if outcome not in ("answered", "exited"):
-        _end(op, *_sign_in_outcome(spec, outcome))
+    if outcome != "exited":
+        _end(op, *_pasted_outcome(spec, outcome))
         return
-    if op.authenticated is not True:
-        _end(op, "failed", _login_failure(spec, op.refusal))
+    if op.link is None:
+        _end(op, *_pasted_outcome(spec, "gone"))
+        return
+    if op.answer is not None or op.status is None or op.status.state != "verifying":
+        _end(op, "failed", _pasted_failed(spec))
+        return
+    if proc.returncode != 0:
+        _end(op, "failed", _pasted_failed(spec))
         return
     after = _ask(op, cwd, tmp)
-    if after.signed_in is True:
+    _end_after_code(op, after.signed_in is True)
+
+
+def _end_after_code(op: _Op, signed_in: bool) -> None:
+    spec = op.spec
+    if signed_in:
         _end(op, "signed_in", f"{spec.title} is signed in.")
-    else:
-        _end(
-            op,
-            "failed",
-            f"{spec.title} finished its sign-in but does not report a {_account(spec)} "
-            "account yet. Choose Check again in a moment.",
-        )
+        return
+    _end(
+        op,
+        "failed",
+        f"{spec.title} finished its sign-in but does not report a {_account(spec)} "
+        "account yet. Choose Check again in a moment.",
+    )
 
 
-def _show_waiting(op: _Op) -> None:
-    """A browser sign-in is waiting for the trader on the vendor's page."""
+def _watch_pasted(op: _Op, proc: Any, rule: PastedCode) -> str:
+    """Read a pasted-code login until it exits or something ends it.
+
+    Before its link, at most :data:`procs.LOGIN_OUTPUT_CAP` bytes are kept to find
+    it; after it, every chunk is dropped unread. Returns ``exited`` or ``late``
+    (its line written and no exit within :data:`PASTED_SUBMIT_S`, tree still
+    running), or after killing the tree one of ``cancelled``, ``deadline``,
+    ``no_link``, ``refused`` and ``overflow``; ``stuck`` when it could not be
+    stopped.
+    """
+    output = procs.PipeReader(proc.stdout)
+    head = bytearray()
+    link_by = time.monotonic() + PASTED_LINK_TIMEOUT_S
+    sent_by: float | None = None
+    exited_at: float | None = None
+    while True:
+        chunk = output.read()
+        if chunk:
+            if op.link is None:
+                head += chunk
+                ended = _find_link(op, proc, rule, head)
+                if ended is not None:
+                    return ended
+            continue
+        now = time.monotonic()
+        if op.cancel.is_set():
+            return _stop(proc, "cancelled")
+        if sent_by is None and _write_answer(op, proc):
+            sent_by = now + PASTED_SUBMIT_S
+        if proc.poll() is not None:
+            if output.eof:
+                return "exited"
+            exited_at = exited_at if exited_at is not None else now
+            if now - exited_at >= procs.EXIT_DRAIN_S:
+                return "exited"
+        if op.link is None and now >= link_by:
+            return _stop(proc, "no_link")
+        if op.link is not None and sent_by is None and now >= op.expires_mono:
+            return _stop(proc, "deadline")
+        if sent_by is not None and now >= sent_by:
+            return "late"
+        real_threading.sleep(READ_POLL_S)
+
+
+def _find_link(op: _Op, proc: Any, rule: PastedCode, head: bytearray) -> str | None:
+    """Show the first whole address the CLI printed when it is the rule's link.
+    Returns the outcome when the output ends the login."""
+    text = terminal_text(bytes(head).decode("utf-8", "replace"))
+    found = _LINK.search(text)
+    if found is None:
+        return _stop(proc, "overflow") if len(head) > procs.LOGIN_OUTPUT_CAP else None
+    head.clear()
+    link = rule.accept_link(found.group(0))
+    if link is None:
+        return _stop(proc, "refused")
+    now = time.monotonic()
     with _lock:
         current = op.status
         if current is None or current.state not in LIVE_STATES:
-            return
-        op.status = replace(current, state="pending", message="")
+            return None
+        op.link, op.link_state = link, rule.state_of(link)
+        op.expires_mono = now + PASTED_LIFETIME_S
+        op.status = replace(
+            current,
+            state="pending",
+            verification_url=link,
+            user_code=None,
+            expires_at=time.time() + PASTED_LIFETIME_S,
+            message="",
+        )
     op.shown.set()
     events.sign_in_moved(op.kind)
+    return None
+
+
+def _write_answer(op: _Op, proc: Any) -> bool:
+    """Write the line :func:`send_code` left, once, from a thread of its own: a pipe
+    write blocks until the CLI reads. True once it is on its way."""
+    with _lock:
+        line, op.answer = op.answer, None
+    if line is None:
+        return False
+    data = (line + "\n").encode("utf-8")
+    writer = real_threading.Thread(
+        target=_write_line, args=(proc, data), name=f"engine-login-{op.kind}-code", daemon=True
+    )
+    writer.start()
+    return True
+
+
+def _write_line(proc: Any, data: bytes) -> None:
+    try:
+        proc.stdin.write(data)
+        proc.stdin.flush()
+    except (OSError, ValueError):
+        return
+
+
+def _pasted_failed(spec: EngineSpec) -> str:
+    return f"The {_account(spec)} sign-in failed. Start sign-in again."
+
+
+def _pasted_outcome(spec: EngineSpec, outcome: str) -> tuple[str, str]:
+    title, account = spec.title, _account(spec)
+    if outcome == "deadline":
+        return "expired", f"The {account} sign-in expired. Start sign-in again."
+    if outcome == "no_link":
+        return "failed", (
+            f"{title} did not show a {account} sign-in link within "
+            f"{int(PASTED_LINK_TIMEOUT_S)} seconds. Check that the machine running OpenAlgo can "
+            f"reach {account}, update {title}, then try again."
+        )
+    if outcome == "gone":
+        return "failed", (
+            f"{title} stopped before it showed a {account} sign-in link. Check that the machine "
+            f"running OpenAlgo can reach {account}, update {title}, then try again."
+        )
+    if outcome == "refused":
+        return "failed", (
+            f"{title} showed a sign-in link that is not {account}'s own, so OpenAlgo did not "
+            f"show it. Update {title} on the machine running OpenAlgo, then try again."
+        )
+    return _sign_in_outcome(spec, outcome)
 
 
 def _run_sign_out(op: _Op) -> None:

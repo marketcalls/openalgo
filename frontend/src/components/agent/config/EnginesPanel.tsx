@@ -35,7 +35,7 @@ function signedInText(engine: EngineSnapshot): string {
 }
 
 function startsSignIn(engine: EngineSnapshot): boolean {
-  return engine.sign_in_kind === 'device' || engine.sign_in_kind === 'acp_browser'
+  return engine.sign_in_kind === 'device' || engine.sign_in_kind === 'pasted_code'
 }
 
 function onApiKey(engine: EngineSnapshot): boolean {

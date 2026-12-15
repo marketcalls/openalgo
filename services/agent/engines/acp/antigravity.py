@@ -1,5 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/antigravity-acp.ts, server/drivers/antigravity.ts, server/drivers/antigravity-auth.ts, server/drivers/antigravity-found-cli.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
-# Parts adapted from pingdotgg/t3code (apps/server/src/provider/AntigravityAuth.ts: the sign-in's fixed failure lines), MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE).
+# Partly ported from OpenMausBot (server/drivers/antigravity-acp.ts, server/drivers/antigravity.ts, server/drivers/antigravity-native-login.ts, server/drivers/antigravity-found-cli.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """Google Antigravity (``agy``): its spec. Its turn protocol is the ACP core (``acp/core.py``).
 
 Every ``agy`` child runs with a home of OpenAlgo's own
@@ -17,12 +16,12 @@ account's alone (:func:`private_sign_in`): 0700 folders and 0600 files on
 POSIX; on Windows the scratch root it sits in lets in only this account and
 SYSTEM and passes that down to it (:func:`procs.scratch_root`), since
 ``%LOCALAPPDATA%`` can let other accounts of the machine in.
-OpenAlgo never reads the file and asks only ``agy login --status``. From
-Agent settings on the machine running
-OpenAlgo, the trader signs in through ACP ``authenticate``: agy opens Google's
-page in that machine's browser and takes the answer on a listener of its
-own, so no code passes through OpenAlgo. Anywhere else the panel shows
-``agy login`` run in OpenAlgo's home for agy.
+OpenAlgo never reads the file and asks only ``agy login --status``. The
+trader signs in from Agent settings, wherever OpenAlgo runs: ``agy acp
+--login`` in that home prints Google's authorization link, which the panel
+opens in the trader's own browser, and reads one line, the code Google shows
+or the address of the page it ends on (:data:`SIGN_IN_PAGE`), which the
+trader pastes back (``SignIn.pasted``).
 
 Security invariant, the confinement lever, written before every turn
 (:func:`prepare`): ``settings.json`` replaced whole with ``toolPermission``
@@ -108,6 +107,7 @@ from services.agent.engines.spec import (
     EngineSpec,
     Install,
     InstallStep,
+    PastedCode,
     SafetyTestWording,
     SignIn,
     StatusCheck,
@@ -117,6 +117,14 @@ from services.agent.frames import ErrorKind
 
 TITLE = "Antigravity"
 ACCOUNT = "Google"
+#: The page Google sends the browser to after ``agy acp --login``'s sign-in; its
+#: link names it as ``redirect_uri`` (agy 1.5.31).
+SIGN_IN_PAGE = "https://antigravity.google/oauth-callback"
+#: agy 1.5.31 opens no browser of its own while it believes it runs over SSH
+#: ("remote SSH session detected", beside its url.dll launcher), so its login
+#: only prints the link; the value is fixed, so no address of this machine
+#: reaches it.
+LOGIN_ENV: Mapping[str, str] = {"SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0"}
 
 AGENT_NAME = "openalgo"
 #: agy's log records every ACP message, the bridge's bearer token included.
@@ -617,23 +625,6 @@ def deny_rule_refused(text: str, name: str, raw_input: object) -> bool:
     )
 
 
-def login_failure(message: str) -> str | None:
-    """A fixed sentence for an ``authenticate`` that failed; agy's own words can carry
-    a sign-in code, so they are never repeated."""
-    if "SUBSCRIPTION_REQUIRED" in message:
-        return f"{ACCOUNT} requires an eligible {TITLE} subscription for this account."
-    if re.search(
-        r"access_denied|denied access|access was denied|denied in the browser|cancel", message, re.I
-    ):
-        return f"{ACCOUNT} sign-in was not approved. Start sign-in again."
-    if re.search(r"browser sign-in isn't available|no browser|could not open", message, re.I):
-        return (
-            f"{TITLE} could not open a browser on the machine running OpenAlgo. Run the "
-            f"sign-in command shown for {TITLE} there, then choose Check again."
-        )
-    return None
-
-
 def error_sentence(error: Mapping[str, Any], _model: str | None) -> tuple[str, str] | None:
     message = error.get("message")
     if isinstance(message, str) and _LIMIT.search(message):
@@ -676,12 +667,17 @@ SPEC = EngineSpec(
         update_args=("update",),
     ),
     sign_in=SignIn(
-        kind="acp_browser",
+        kind="pasted_code",
         terminal_args=("login",),
         account_label=ACCOUNT,
-        login_args=LAUNCH_ARGS,
+        login_args=("acp", "--login"),
         logout_args=("logout",),
-        acp_method="oauth-personal",
+        pasted=PastedCode(
+            authorize_host="accounts.google.com",
+            authorize_path="/o/oauth2/",
+            redirect=SIGN_IN_PAGE,
+            env=LOGIN_ENV,
+        ),
         terminal_in_own_home=True,
     ),
     status=StatusCheck(args=("login", "--status"), parse=parse_status, refuse=refusal),
@@ -735,5 +731,4 @@ SPEC = EngineSpec(
     memory_cap_mb=4096,
     private_home=True,
     private_home_kept=True,
-    hooks={"login_failure": login_failure},
 )

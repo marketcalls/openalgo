@@ -38,7 +38,7 @@ waits on a probe and returns::
           "install_note": str | None,     # e.g. "OpenAlgo does not support Grok Build on Windows yet. ..."
           "update_command": str | None,   # set when outdated
           "sandbox_blocked": bool,        # the CLI's own sandbox refused to start (Linux)
-          "sign_in_kind": "terminal" | "device" | "acp_browser",
+          "sign_in_kind": "terminal" | "device" | "pasted_code",
           "sign_in_command": str | None,  # absolute path, server prefix when needed
           "sign_out_command": str | None,
           "docs_url": str,

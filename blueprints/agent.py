@@ -162,7 +162,6 @@ from services.agent.switches import Switch
 from services.agent.tools import ToolContext, snapshot_cards
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
-from utils.install_kind import in_container
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -2391,15 +2390,6 @@ def _browser_is_remote() -> bool:
     return not (mapped or peer).is_loopback
 
 
-def _browser_sign_in_here() -> bool:
-    """Whether a CLI's own browser sign-in (``acp_browser``) can open its page in
-    this request's browser: only for a browser on the machine running OpenAlgo,
-    and never from a container, which has no browser of its own."""
-    if engine_discovery.in_docker() or in_container():
-        return False
-    return not _browser_is_remote()
-
-
 def _engine_unavailable(spec: EngineSpec) -> str | None:
     """Why the engine cannot run on this server at all, or None."""
     return engine_discovery.never_runs_here(spec, current_platform())
@@ -2453,18 +2443,13 @@ def _unix_seconds(stamp: str | None) -> int | None:
 
 
 def _engine_snapshot(
-    spec: EngineSpec,
-    row: Mapping[str, Any],
-    saved: Mapping[str, Any] | None,
-    *,
-    browser_here: bool,
+    spec: EngineSpec, row: Mapping[str, Any], saved: Mapping[str, Any] | None
 ) -> dict[str, Any]:
     """One discovery row in the shape of ``EngineSnapshot``.
 
     ``installed`` is False only when discovery found no program: an engine it
     could not ask (a timeout, a permission) is installed with no version, so
-    the panel asks for attention instead of offering an install. An
-    ``acp_browser`` sign-in is ``terminal`` unless :func:`_browser_sign_in_here`.
+    the panel asks for attention instead of offering an install.
     """
     saved = saved or {}
     unavailable = _engine_unavailable(spec)
@@ -2504,9 +2489,8 @@ def _engine_snapshot(
         "enabled": bool(saved.get("enabled")),
         "reason": row["reason"],
         "install_command": install,
-        "sign_in_kind": (
-            "terminal" if sign_in.kind == "acp_browser" and not browser_here else sign_in.kind
-        ),
+        "sign_in_kind": sign_in.kind,
+        "sign_in_account": sign_in.account_label,
         "sign_in_command": row["sign_in_command"],
         "sign_out_command": row["sign_out_command"],
         "sign_in_per_provider": sign_in.per_provider,
@@ -2543,11 +2527,8 @@ def _engine_listing(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]
         engine_discovery.saved_cli_paths(settings), remote_client=remote
     )
     ctx = engine_discovery.command_context(remote_client=remote)
-    browser_here = _browser_sign_in_here()
     engines = [
-        _engine_snapshot(
-            get_spec(row["kind"]), row, settings.get(row["kind"]), browser_here=browser_here
-        )
+        _engine_snapshot(get_spec(row["kind"]), row, settings.get(row["kind"]))
         for row in data["engines"]
     ]
     run_as = {"user": ctx.run_as, "home": ctx.home} if ctx.run_as else None
@@ -2604,14 +2585,19 @@ def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
 
     raw_code = fields.get("user_code")
     raw_url = fields.get("verification_url")
-    code = (
-        raw_code
-        if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
-        else None
-    )
-    url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
-    if url is None:
+    pasted = spec.sign_in.pasted
+    if pasted is not None:
         code = None
+        url = pasted.accept_link(raw_url) if state == "pending" else None
+    else:
+        code = (
+            raw_code
+            if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
+            else None
+        )
+        url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
+        if url is None:
+            code = None
 
     expires = fields.get("expires_at")
     if (
@@ -2924,9 +2910,9 @@ def add_engine_model(kind: str):
 def start_engine_sign_in(kind: str):
     """Start the vendor CLI's own device login and return its link and code.
 
-    Only for an engine whose CLI has one (Codex, Grok Build, and Antigravity
-    for a browser on the machine running OpenAlgo); Claude Code is signed in
-    only in a terminal. A login already in flight is returned as it
+    Only for an engine whose CLI has one (Codex, Grok Build, and Antigravity,
+    whose link takes a pasted code); Claude Code is signed in only in a
+    terminal. A login already in flight is returned as it
     stands unless ``{"force": true}`` asks to start over, which is also what
     replaces a working sign-in.
 
@@ -2946,14 +2932,6 @@ def start_engine_sign_in(kind: str):
         return _error(
             f"Sign in to {spec.title} yourself, in a terminal on the machine running OpenAlgo, "
             f"then check again. OpenAlgo never signs in to {spec.title} for you.",
-            400,
-        )
-    if spec.sign_in.kind == "acp_browser" and not _browser_sign_in_here():
-        command = _engine_sign_in_command(spec.kind)
-        run = f" Run this on the machine running OpenAlgo: {command}" if command else ""
-        return _error(
-            f"{spec.title} opens its sign-in page in a browser on the machine running "
-            f"it, which this browser is not.{run}",
             400,
         )
     unavailable = _engine_unavailable(spec)
@@ -2998,6 +2976,41 @@ def engine_sign_in_status(kind: str):
     except Exception:
         logger.exception("Could not read the %s sign-in", spec.title)
         return _error(f"OpenAlgo could not read {spec.title}'s sign-in. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in/code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def send_engine_sign_in_code(kind: str):
+    """Give a pasted-code sign-in what the trader pasted: the code the vendor's page
+    showed, or the full address of the page it ended on.
+
+    The body is ``{flow_id, code}``. Security invariant: the pasted value is
+    checked by the spec's rule, written once to the CLI by the sign-in's own
+    thread, and never logged, kept or sent back.
+
+    Returns:
+        ``{data: EngineSignInFlow}`` (``verifying``); 400 with the trader's
+        sentence for anything but a code or the page's address; 409 when the
+        sign-in is not waiting for a code.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body, refusal = _json_body()
+    if refusal:
+        return refusal
+    if set(body) != {"flow_id", "code"} or not isinstance(body["flow_id"], str):
+        return _error("Send the sign-in's flow_id and the code you pasted.", 400)
+    try:
+        flow = _device_login().send_code(spec.kind, body["flow_id"], body["code"])
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.error("Could not hand over the %s sign-in code: %s", spec.title, type(exc).__name__)
+        return _error(f"{spec.title}'s sign-in code could not be sent. Try again.", 500)
     return _ok({"data": _sign_in_flow(spec, flow)})
 
 

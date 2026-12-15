@@ -102,8 +102,6 @@ export interface DeviceCodeCardProps {
   title: string
   flow: EngineSignInFlow
   linkHosts: readonly string[]
-  /** The CLI opens the page in this computer's browser and shows no link or code. */
-  inBrowser?: boolean
   onCancel: () => void
   cancelling: boolean
 }
@@ -112,7 +110,6 @@ export function DeviceCodeCard({
   title,
   flow,
   linkHosts,
-  inBrowser = false,
   onCancel,
   cancelling,
 }: DeviceCodeCardProps) {
@@ -134,20 +131,13 @@ export function DeviceCodeCard({
 
       {link ? <SignInSteps link={link} userCode={flow.user_code} /> : null}
 
-      {!refused && !link && inBrowser ? (
-        <p className="text-sm text-muted-foreground">
-          Finish signing in in the browser window {title} opened on this computer. This section
-          notices on its own within a few seconds.
-        </p>
-      ) : null}
-
-      {!refused && !link && !inBrowser ? (
+      {!refused && !link ? (
         <p className="text-sm text-muted-foreground">
           Waiting for {title} to show its sign-in link on the machine running OpenAlgo.
         </p>
       ) : null}
 
-      {refused || inBrowser ? null : <Countdown expiresAt={flow.expires_at} />}
+      {refused ? null : <Countdown expiresAt={flow.expires_at} />}
 
       <Button type="button" size="sm" variant="outline" disabled={cancelling} onClick={onCancel}>
         {cancelling ? 'Cancelling' : 'Cancel sign-in'}

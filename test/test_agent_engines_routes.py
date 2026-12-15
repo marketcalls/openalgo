@@ -86,6 +86,7 @@ SNAPSHOT_KEYS = {
     "reason",
     "install_command",
     "sign_in_kind",
+    "sign_in_account",
     "sign_in_command",
     "sign_out_command",
     "sign_in_per_provider",

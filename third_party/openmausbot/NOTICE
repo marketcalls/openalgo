@@ -74,14 +74,18 @@ The ported parts are:
 
 - Google Antigravity as an engine: its launch flags, private home and
   settings lever, the session's system prompt and MCP servers, the sign-in
-  through ACP authenticate and its failure lines, and the search for a
-  user-installed agy (services/agent/engines/acp/antigravity.py and the
-  acp_browser sign-in in services/agent/engines/device_login.py, from
+  with Google's link and a pasted code and its failure lines, and the search
+  for a user-installed agy (services/agent/engines/acp/antigravity.py, the
+  pasted-code sign-in in services/agent/engines/device_login.py and the
+  link and pasted-line checks in services/agent/engines/spec.py, from
   server/drivers/antigravity-acp.ts, server/drivers/antigravity.ts,
-  server/drivers/antigravity-auth.ts and
-  server/drivers/antigravity-found-cli.ts). The sign-in failure lines there
-  adapt T3 Code (apps/server/src/provider/AntigravityAuth.ts), Copyright (c)
-  2026 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
+  server/drivers/antigravity-native-login.ts and
+  server/drivers/antigravity-found-cli.ts). The sign-in link's and the
+  sign-in page's checks and the sign-in failure lines adapt T3 Code
+  (apps/server/src/provider/antigravityAuthSupport.ts,
+  apps/server/src/provider/antigravityCallback.ts and
+  apps/server/src/provider/AntigravityAuth.ts), Copyright (c) 2026 T3 Tools
+  Inc., used under the MIT License (third_party/t3-code/LICENSE).
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

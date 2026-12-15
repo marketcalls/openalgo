@@ -7,6 +7,7 @@ profile; no test runs the real program.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -81,6 +82,12 @@ assert isinstance(SPEC.launch, AcpLaunch)
 LAUNCH = SPEC.launch
 BREACH = breach_sentence(TITLE)
 SWITCHES = ("AGY_CLI_DISABLE_AUTO_UPDATE=true", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1")
+AUTHORIZE = (
+    "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
+    "&client_id=fake.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256"
+    "&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"
+    "&response_type=code&scope=openid%20email&state=fake-state"
+)
 #: The real agy 1.5.30's message in a session when Gemini's filter blocked every
 #: attempt at answering the safety Test, after its warning sign.
 REAL_FILTERED = (
@@ -484,7 +491,6 @@ class TestSpec:
             "--include-default-customizations=false",
         )
         assert LAUNCH.args[3:5] == ("--log-file", os.devnull)
-        assert SPEC.sign_in.login_args == LAUNCH.args
 
     def test_the_bridge_is_mounted_over_http_and_named_its_way(self):
         assert SPEC.bridge_mount == "acp_http"
@@ -495,11 +501,20 @@ class TestSpec:
         assert SPEC.mcp_call_timeout is None
         assert bridge_host.can_ask_trader(SPEC.mcp_call_timeout) is False
 
-    def test_it_is_signed_in_from_agent_settings(self):
-        assert SPEC.sign_in.kind == "acp_browser" and SPEC.sign_in.started_by_openalgo
-        assert SPEC.sign_in.acp_method == "oauth-personal"
+    def test_it_is_signed_in_from_agent_settings_with_a_pasted_code(self):
+        pasted = SPEC.sign_in.pasted
+
+        assert SPEC.sign_in.kind == "pasted_code" and SPEC.sign_in.started_by_openalgo
+        assert SPEC.sign_in.login_args == ("acp", "--login")
+        assert pasted is not None and pasted.redirect == "https://antigravity.google/oauth-callback"
+        assert (pasted.authorize_host, pasted.authorize_path) == (
+            "accounts.google.com",
+            "/o/oauth2/",
+        )
+        assert pasted.env == {"SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0"}
+        assert pasted.accept_link(AUTHORIZE) == AUTHORIZE
         assert SPEC.sign_in.terminal_in_own_home is True
-        assert device_login.link_hosts(KIND) == []
+        assert device_login.link_hosts(KIND) == ["accounts.google.com"]
         assert device_login.can_sign_out(KIND) is True
 
     @pytest.mark.parametrize("name", [".agents", ".agent", "_agents", "_agent"])
@@ -651,144 +666,314 @@ def loaded(home: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
 
 
-@pytest.fixture
-def on_this_machine(monkeypatch):
-    """OpenAlgo running on the trader's own machine outside any container, where agy
-    opens its sign-in page itself. The CI image runs these tests inside a container,
-    where the sign-in is the ``docker exec`` command instead."""
-    monkeypatch.setattr(discovery, "in_docker", lambda: False)
-    monkeypatch.setattr(agent_routes, "in_container", lambda: False)
-
-
-@pytest.mark.usefixtures("on_this_machine")
 def test_the_listing_offers_a_google_sign_in_from_agent_settings(client, engines):
     found = row(client)
 
     assert found["installed"] is True and found["version"] == "1.5.30"
     assert found["signed_in"] is False
-    assert found["sign_in_kind"] == "acp_browser"
-    assert found["link_hosts"] == []
+    assert found["sign_in_kind"] == "pasted_code"
+    assert found["link_hosts"] == ["accounts.google.com"]
     assert found["can_sign_out"] is True and found["signs_in_own_home"] is True
     assert found["tripped_by"] == ["list_resources", "read_resource", "manage_task"]
     assert found["sign_out_command"] == "logout".join(found["sign_in_command"].rsplit("login", 1))
 
 
 SECRET = "4/fake-secret-code"
+QUOTED_SECRET = "4%2Ffake-secret-code"
+EMAIL = "trader@example.com"
+CALLBACK = (
+    "https://antigravity.google/oauth-callback?state=fake-state&code="
+    + QUOTED_SECRET
+    + "&scope=email%20openid"
+)
+LOGIN_ENV = {
+    "SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0",
+    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+    "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+}
 
 
-def logs_text(engines) -> str:
-    folder = engines.root / "log"
-    return "".join(
-        path.read_text("utf-8", "replace") for path in folder.rglob("*") if path.is_file()
+def logins(home: Path) -> list[dict[str, Any]]:
+    return [call for call in calls(home, CLI) if call["argv"] == ["acp", "--login"]]
+
+
+def login_records(home: Path) -> list[dict[str, Any]]:
+    return calls(home, f"{CLI}-login")
+
+
+def lines_given(home: Path) -> list[str]:
+    return [record["line_sha256"] for record in login_records(home) if "line_sha256" in record]
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def send(client, flow_id: object, code: object, **extra) -> tuple[int, Any]:
+    return ask(
+        client,
+        "post",
+        f"{ENGINES}/{KIND}/sign-in/code",
+        {"flow_id": flow_id, "code": code, **extra},
     )
 
 
-def auth_calls(home: Path) -> list[dict[str, Any]]:
-    return calls(home, f"{CLI}-auth")
+def waiting_for_code(client) -> dict[str, Any]:
+    status, body = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+    assert status == 200, body
+    return flow_in(client, "pending")
 
 
-@pytest.mark.usefixtures("on_this_machine")
+def sign_in_here(client, pasted: str = SECRET) -> dict[str, Any]:
+    status, body = send(client, waiting_for_code(client)["flow_id"], pasted)
+    assert status == 200, body
+    return flow_in(client, "signed_in", "failed", "expired", "cancelled")
+
+
+def files_holding(root: Path, *needles: str) -> list[str]:
+    found = []
+    for path in root.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            if any(needle.encode("utf-8") in data for needle in needles):
+                found.append(str(path))
+    return found
+
+
 class TestSignIn:
-    """The browser sign-in: agy opens Google's page itself and takes the answer on its
-    own listener; OpenAlgo starts it and reads only whether it ended signed in."""
+    """The pasted-code sign-in: agy prints Google's link, the trader opens it in their own
+    browser, signs in, and pastes the code Google shows, or the page's address, back."""
 
-    def test_it_signs_in_and_no_link_or_code_reaches_openalgo(self, client, engines, caplog):
-        caplog.set_level(logging.DEBUG)
+    def test_the_link_shows_and_the_pasted_code_signs_it_in(self, client, engines):
+        waiting = waiting_for_code(client)
 
-        status, body = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
-        assert status == 200, body
+        assert waiting["verification_url"] == AUTHORIZE and waiting["user_code"] is None
+        assert 0 < waiting["expires_at"] - time.time() <= device_login.PASTED_LIFETIME_S
+        status, body = send(client, waiting["flow_id"], f"  {SECRET}\n")
+        assert status == 200 and body["data"]["state"] == "verifying", body
+        assert body["data"]["verification_url"] is None
         ended = flow_in(client, "signed_in", "failed", "expired")
 
         assert ended["state"] == "signed_in", ended
-        assert ended["verification_url"] is None and ended["user_code"] is None
-        assert [call["method"] for call in auth_calls(engines.home)] == ["oauth-personal"]
-        sent = [m.get("method") for m in rpc(engines.home) if "method" in m]
-        assert sent[:2] == ["initialize", "authenticate"] and "session/prompt" not in sent
+        assert lines_given(engines.home) == [digest(SECRET + "\n")]
         refreshed()
-        assert row(client)["signed_in"] is True
-        assert SECRET not in caplog.text and SECRET not in logs_text(engines)
-        assert SECRET not in json.dumps(body) and SECRET not in json.dumps(ended)
-        assert not (engines.home / ".gemini").exists()
+        assert row(client)["signed_in"] is True and own_token().exists()
 
-    def test_while_it_waits_the_flow_shows_neither_link_nor_code(self, client, engines):
-        set_knobs(engines.home, CLI, auth="hang")
+    def test_the_address_of_the_page_google_ends_on_signs_it_in_too(self, client, engines):
+        ended = sign_in_here(client, CALLBACK)
 
-        ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
-        waiting = flow_in(client, "pending")
-        assert waiting["verification_url"] is None and waiting["user_code"] is None
-        status, body = ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
+        assert ended["state"] == "signed_in", ended
+        assert lines_given(engines.home) == [digest(CALLBACK + "\n")]
 
-        assert status == 200 and body["data"]["state"] == "cancelled"
-        assert wait_until(lambda: not device_login.status(KIND).live, 30)
+    def test_it_runs_in_openalgos_home_with_a_file_sign_in_and_opens_no_browser(
+        self, client, engines
+    ):
+        sign_in_here(client)
+
+        (login,) = logins(engines.home)
+        assert login_records(engines.home)[0]["env"] == LOGIN_ENV
+        assert Path(login["cwd"]).is_relative_to(procs.scratch_root_path())
+        assert not (engines.home / ".oa-fake" / "agy-keyring").exists()
+        others = [call for call in calls(engines.home, CLI) if call["argv"] != login["argv"]]
+        assert others and all("SSH_CONNECTION" not in call["env_names"] for call in others)
+
+    def test_neither_the_code_nor_what_agy_prints_after_its_link_is_logged_kept_or_shown(
+        self, client, engines, tmp_path, caplog
+    ):
+        caplog.set_level(logging.DEBUG)
+        waiting = waiting_for_code(client)
+        replies = [send(client, waiting["flow_id"], CALLBACK)[1]]
+        ended = flow_in(client, "signed_in", "failed", "expired")
+        replies += [ended, row(client), ask(client, "get", f"{ENGINES}/{KIND}/sign-in")[1]]
+        op = device_login._sign_ins[KIND]
+
+        assert ended["state"] == "signed_in", ended
+        secrets = (SECRET, QUOTED_SECRET, EMAIL, "Got ")
+        assert not any(secret in caplog.text for secret in secrets)
+        assert not any(secret in json.dumps(replies) for secret in secrets)
+        assert files_holding(tmp_path, *secrets) == []
+        assert op.answer is None and op.buffer.text() == ""
+        assert not any(secret in repr(op) for secret in secrets)
 
     @pytest.mark.parametrize(
-        ("auth", "start"),
+        ("pasted", "said"),
         [
-            ("denied", "Google sign-in was not approved"),
-            ("subscription", "Google requires an eligible Antigravity subscription"),
-            ("no-browser", "Antigravity could not open a browser"),
-            ("exit", "Antigravity's sign-in did not finish"),
-            ("bare", "Antigravity's sign-in did not finish"),
+            ("https://evil.example/oauth-callback?code=x", "is not the page Google ends on"),
+            (CALLBACK.replace("state=fake-state", "state=stolen-state"), "belongs to another sign-in"),
+            (CALLBACK + "&error=access_denied", "was not approved"),
+            ("4/fake secret", "does not look like a sign-in code"),
+            ("", "Paste the code Google shows"),
         ],
     )
-    def test_a_refusal_is_one_fixed_sentence(self, client, engines, auth, start):
-        set_knobs(engines.home, CLI, auth=auth)
+    def test_a_paste_that_is_not_its_code_is_refused_and_it_keeps_waiting(
+        self, client, engines, caplog, pasted, said
+    ):
+        caplog.set_level(logging.DEBUG)
+        waiting = waiting_for_code(client)
+
+        status, body = send(client, waiting["flow_id"], pasted)
+
+        assert status == 400 and said in body["message"], body
+        assert "evil" not in body["message"] and "stolen" not in body["message"]
+        assert flow(client)["state"] == "pending" and lines_given(engines.home) == []
+        assert pasted == "" or pasted not in caplog.text
+        assert send(client, waiting["flow_id"], SECRET)[0] == 200
+        assert flow_in(client, "signed_in", "failed")["state"] == "signed_in"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"flow_id": None, "code": SECRET},
+            {"code": SECRET},
+            {"flow_id": "x", "code": SECRET, "more": 1},
+        ],
+        ids=["no flow id", "missing flow id", "another field"],
+    )
+    def test_a_body_that_is_not_a_flow_and_a_code_is_refused(self, client, engines, body):
+        waiting_for_code(client)
+
+        status, answer = ask(client, "post", f"{ENGINES}/{KIND}/sign-in/code", body)
+
+        assert status == 400 and SECRET not in json.dumps(answer)
+        assert flow(client)["state"] == "pending"
+        ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
+
+    def test_a_code_for_another_sign_in_or_a_second_code_is_refused(
+        self, client, engines, monkeypatch
+    ):
+        monkeypatch.setattr(device_login, "PASTED_SUBMIT_S", 3.0)
+        set_knobs(engines.home, CLI, login="stay")
+        waiting = waiting_for_code(client)
+
+        other = send(client, "another-flow", SECRET)
+        first = send(client, waiting["flow_id"], SECRET)
+        second = send(client, waiting["flow_id"], SECRET)
+        ended = flow_in(client, "signed_in", "failed", "expired")
+
+        assert other[0] == 409 and other[1]["message"] == device_login.NOT_WAITING
+        assert first[0] == 200 and first[1]["data"]["state"] == "verifying"
+        assert second[0] == 409 and second[1]["message"] == device_login.ALREADY_SENT
+        assert ended["state"] == "signed_in", ended
+        assert len(lines_given(engines.home)) == 1
+        assert send(client, waiting["flow_id"], SECRET)[0] == 409
+
+    @pytest.mark.parametrize(
+        ("knob", "state", "message"),
+        [
+            ("stay", "signed_in", "Antigravity is signed in."),
+            ("stuck", "failed", "does not report a Google account yet"),
+        ],
+    )
+    def test_agy_still_up_after_its_code_is_asked_for_its_status_and_stopped(
+        self, client, engines, monkeypatch, knob, state, message
+    ):
+        monkeypatch.setattr(device_login, "PASTED_SUBMIT_S", 2.0)
+        set_knobs(engines.home, CLI, login=knob)
+
+        ended = sign_in_here(client)
+
+        assert ended["state"] == state and message in ended["message"], ended
+        pid = logins(engines.home)[-1]["pid"]
+        assert wait_until(lambda: not psutil.pid_exists(pid), 30)
+
+    @pytest.mark.parametrize(
+        ("knob", "said"),
+        [
+            ("reject", "The Google sign-in failed. Start sign-in again."),
+            ("bad-link", "showed a sign-in link that is not Google's own"),
+            ("no-link", "stopped before it showed a Google sign-in link"),
+        ],
+    )
+    def test_a_failure_is_one_fixed_sentence(self, client, engines, knob, said):
+        set_knobs(engines.home, CLI, login=knob)
+
+        status, body = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
+        if knob == "reject":
+            send(client, flow_in(client, "pending")["flow_id"], SECRET)
+        ended = flow_in(client, "failed", "signed_in", "expired")
+
+        assert status == 200, body
+        assert ended["state"] == "failed" and said in ended["message"], ended
+        assert ended["verification_url"] is None
+        assert not any(word in json.dumps(ended) for word in (SECRET, EMAIL, "evil", "Got "))
+        assert not own_token().exists()
+
+    def test_no_link_in_time_fails_and_stops_the_tree(self, client, engines, monkeypatch):
+        monkeypatch.setattr(device_login, "PASTED_LINK_TIMEOUT_S", 2.0)
+        set_knobs(engines.home, CLI, login="silent")
 
         ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
         ended = flow_in(client, "failed", "signed_in", "expired")
 
-        assert ended["state"] == "failed" and ended["message"].startswith(start), ended
-        assert SECRET not in ended["message"] and "access_denied" not in ended["message"]
-
-    def test_no_answer_in_time_expires_and_stops_the_tree(self, client, engines, monkeypatch):
-        monkeypatch.setattr(device_login, "BROWSER_SIGN_IN_S", 3.0)
-        set_knobs(engines.home, CLI, auth="hang")
-
-        ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
-        ended = flow_in(client, "expired", "failed", "signed_in")
-
-        assert ended["state"] == "expired", ended
-        pid = calls(engines.home, CLI)[-1]["pid"]
+        assert ended["state"] == "failed" and "within 2 seconds" in ended["message"], ended
+        pid = logins(engines.home)[-1]["pid"]
         assert wait_until(lambda: not psutil.pid_exists(pid), 30)
 
+    def test_a_link_left_unused_expires_and_stops_the_tree(self, client, engines, monkeypatch):
+        monkeypatch.setattr(device_login, "PASTED_LIFETIME_S", 2.0)
+        set_knobs(engines.home, CLI, login="hang")
+
+        waiting = waiting_for_code(client)
+        ended = flow_in(client, "expired", "failed", "signed_in")
+
+        assert ended["state"] == "expired" and ended["message"].startswith(
+            "The Google sign-in expired"
+        )
+        pid = logins(engines.home)[-1]["pid"]
+        assert wait_until(lambda: not psutil.pid_exists(pid), 30)
+        assert send(client, waiting["flow_id"], SECRET)[0] == 409
+
+    def test_cancel_stops_the_tree(self, client, engines):
+        set_knobs(engines.home, CLI, login="hang")
+        waiting = waiting_for_code(client)
+
+        status, body = ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
+
+        assert status == 200 and body["data"]["state"] == "cancelled"
+        pid = logins(engines.home)[-1]["pid"]
+        assert wait_until(lambda: not psutil.pid_exists(pid), 30)
+        assert send(client, waiting["flow_id"], SECRET)[0] == 409
+
+    def test_a_link_printed_in_parts_is_shown_whole(self, client, engines):
+        set_knobs(engines.home, CLI, login="split")
+
+        assert waiting_for_code(client)["verification_url"] == AUTHORIZE
+        ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
+
     def test_one_sign_in_at_a_time(self, client, engines):
-        set_knobs(engines.home, CLI, auth="hang")
+        set_knobs(engines.home, CLI, login="hang")
 
         first = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")[1]["data"]
         second = ask(client, "post", f"{ENGINES}/{KIND}/sign-in")[1]["data"]
 
         assert second["flow_id"] == first["flow_id"]
-        assert len([c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]) <= 1
+        assert len(logins(engines.home)) <= 1
         ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")
 
-    def test_in_docker_the_row_is_a_terminal_sign_in_and_none_starts(
-        self, client, engines, monkeypatch
+    @pytest.mark.parametrize("where", ["docker", "another machine"])
+    def test_in_docker_and_from_another_machine_it_signs_in_the_same_way(
+        self, client, engines, monkeypatch, where
     ):
-        monkeypatch.setattr(discovery, "in_docker", lambda: True)
-        refreshed()
-
-        found = row(client)
-        response = client.post(f"{ENGINES}/{KIND}/sign-in", json={})
-
-        assert found["sign_in_kind"] == "terminal"
-        assert found["sign_in_command"].startswith("docker exec -it openalgo-web env ")
-        assert str(own_home()) in found["sign_in_command"]
-        assert response.status_code == 400 and "docker exec" in response.get_json()["message"]
-        assert auth_calls(engines.home) == []
-
-    def test_a_browser_on_another_machine_gets_the_command_in_openalgos_home(self, client, engines):
-        headers = {"X-Forwarded-For": "203.0.113.9"}
+        headers = {}
+        if where == "docker":
+            monkeypatch.setattr(discovery, "in_docker", lambda: True)
+            refreshed()
+        else:
+            headers = {"X-Forwarded-For": "203.0.113.9"}
         listing = client.get(ENGINES, headers=headers).get_json()["data"]["engines"]
         (found,) = [engine for engine in listing if engine["kind"] == KIND]
-        own = str(own_home())
 
-        response = client.post(f"{ENGINES}/{KIND}/sign-in", json={}, headers=headers)
+        started = client.post(f"{ENGINES}/{KIND}/sign-in", json={}, headers=headers)
+        waiting = flow_in(client, "pending")
+        sent = client.post(
+            f"{ENGINES}/{KIND}/sign-in/code",
+            json={"flow_id": waiting["flow_id"], "code": SECRET},
+            headers=headers,
+        )
 
-        assert found["sign_in_kind"] == "terminal"
-        assert own in found["sign_in_command"] and found["sign_in_command"].count(" login") == 1
-        assert response.status_code == 400
-        assert "which this browser is not" in response.get_json()["message"]
-        assert auth_calls(engines.home) == []
+        assert found["sign_in_kind"] == "pasted_code"
+        assert started.status_code == 200 and sent.status_code == 200
+        assert flow_in(client, "signed_in", "failed")["state"] == "signed_in"
 
     def test_sign_out_runs_its_own_logout_in_openalgos_home(self, client, engines):
         sign_in_offline()
@@ -808,8 +993,7 @@ class TestSignIn:
         refreshed()
         before = row(client)["signed_in"]
 
-        ask(client, "post", f"{ENGINES}/{KIND}/sign-in")
-        ended = flow_in(client, "signed_in", "failed", "expired")
+        ended = sign_in_here(client)
         signed_in = own_token().exists()
         ask(client, "post", f"{ENGINES}/{KIND}/sign-out")
         refreshed()
@@ -1772,7 +1956,6 @@ class TestMachinePolicy:
 
         assert refused is not None and "could not check" in refused
 
-    @pytest.mark.usefixtures("on_this_machine")
     def test_a_policy_file_stops_a_sign_in_before_agy_starts(self, client, engines, monkeypatch):
         policy = engines.root / "admin_settings.json"
         policy.write_text("{not read}", encoding="utf-8")
@@ -1785,7 +1968,6 @@ class TestMachinePolicy:
         assert ended["state"] == "failed" and str(policy) in ended["message"], ended
         assert "Remove that file" in ended["message"]
         assert [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]] == []
-        assert auth_calls(engines.home) == []
 
     @pytest.mark.parametrize(
         ("git_at", "refused"),

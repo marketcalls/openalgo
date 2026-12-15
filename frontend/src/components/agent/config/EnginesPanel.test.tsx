@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   startEngineSignIn: vi.fn(),
   getEngineSignIn: vi.fn(),
   cancelEngineSignIn: vi.fn(),
+  sendEngineSignInCode: vi.fn(),
   signOutEngine: vi.fn(),
   setEngineEnabled: vi.fn(),
   addEngineModel: vi.fn(),
@@ -324,37 +325,93 @@ describe('EnginesPanel', () => {
     expect(within(grok).getByRole('link', { name: 'accounts.x.ai/device' })).toBeInTheDocument()
   })
 
-  it('starts Antigravity, which opens Google in this browser and shows no link or code', async () => {
+  it('signs Antigravity in with the code Google shows, pasted back here', async () => {
+    const link =
+      'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=s1'
+    const waiting = signInFlow({
+      kind: 'antigravity',
+      verification_url: link,
+      user_code: null,
+      expires_at: Date.now() / 1000 + 600,
+    })
+    served = listing([antigravitySnapshot()])
+    startsWith(waiting)
+    api.sendEngineSignInCode.mockImplementation(async () => {
+      const verifying = { ...waiting, state: 'verifying' as const, verification_url: null }
+      api.getEngineSignIn.mockResolvedValue(verifying)
+      return verifying
+    })
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    expect(within(agy).getByText(/paste back the code it shows/)).toBeInTheDocument()
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+    const open = await within(agy).findByRole('link', { name: 'Open Google sign-in' })
+    expect(open).toHaveAttribute('href', link)
+    expect(open).toHaveAttribute('target', '_blank')
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(agy).getByText(/Sign-in expires at/)).toBeInTheDocument()
+    const field = within(agy).getByRole('textbox', { name: 'Sign-in code or page address' })
+    await userEvent.type(field, '  4/fake-secret-code ')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Send code' }))
+
+    expect(api.sendEngineSignInCode).toHaveBeenCalledWith(
+      'antigravity',
+      'flow-1',
+      '4/fake-secret-code'
+    )
+    expect(await within(agy).findByText(/Checking the code with Google/)).toBeInTheDocument()
+    expect(within(agy).queryByRole('textbox', { name: 'Sign-in code or page address' })).toBeNull()
+    expect(agy.textContent).not.toContain('4/fake-secret-code')
+  })
+
+  it('shows the sentence for a refused code and keeps the sign-in waiting', async () => {
+    const link =
+      'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code'
+    served = listing([antigravitySnapshot()])
+    startsWith(signInFlow({ kind: 'antigravity', verification_url: link, user_code: null }))
+    api.sendEngineSignInCode.mockRejectedValue({
+      response: {
+        data: {
+          message:
+            "That address is not the page Google ends on after sign-in. Paste the code Google shows, or that page's full address.",
+        },
+      },
+    })
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+    const field = await within(agy).findByRole('textbox', { name: 'Sign-in code or page address' })
+    await userEvent.type(field, 'https://evil.example/?code=x')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Send code' }))
+
+    expect(await within(agy).findByRole('alert')).toHaveTextContent(
+      'That address is not the page Google ends on after sign-in.'
+    )
+    expect(within(agy).getByRole('link', { name: 'Open Google sign-in' })).toBeInTheDocument()
+    expect(field).toHaveValue('')
+  })
+
+  it('never shows a link off Google, and offers the same sign-in wherever OpenAlgo runs', async () => {
     served = listing([antigravitySnapshot()])
     startsWith(
       signInFlow({
         kind: 'antigravity',
-        verification_url: null,
+        verification_url: 'https://accounts.google.com.evil.example/o/oauth2/v2/auth',
         user_code: null,
-        expires_at: null,
       })
     )
     renderPanel()
 
     const agy = await row('Antigravity')
-    expect(within(agy).getByText(/OpenAlgo sees no code/)).toBeInTheDocument()
-    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in to Antigravity' }))
+    expect(within(agy).queryByText(antigravitySnapshot().sign_in_command as string)).toBeNull()
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
 
-    expect(
-      await within(agy).findByText(/Finish signing in in the browser window Antigravity opened/)
-    ).toBeInTheDocument()
-    expect(api.startEngineSignIn).toHaveBeenCalledWith('antigravity', false)
-    expect(within(agy).queryByRole('link', { name: /google/i })).toBeNull()
-  })
-
-  it('gives a browser on another machine the command in OpenAlgo home, not a button', async () => {
-    const command = antigravitySnapshot().sign_in_command
-    served = listing([antigravitySnapshot({ sign_in_kind: 'terminal' })])
-    renderPanel()
-
-    const agy = await row('Antigravity')
-    expect(within(agy).getByText(command as string)).toBeVisible()
-    expect(within(agy).queryByRole('button', { name: 'Sign in to Antigravity' })).toBeNull()
+    expect(await within(agy).findByText(/not on Google's own site/)).toBeInTheDocument()
+    expect(within(agy).queryByRole('link', { name: 'Open Google sign-in' })).toBeNull()
+    expect(within(agy).queryByRole('textbox', { name: 'Sign-in code or page address' })).toBeNull()
+    expect(agy.textContent).not.toContain('evil')
   })
 
   it('shows a sign-in that is already running when the page opens', async () => {
@@ -706,7 +763,7 @@ describe('EnginesPanel', () => {
   })
 
   it.each([
-    'acp_browser',
+    'pasted_code',
     'terminal',
   ] as const)('says an own-home engine reads signed out until it is signed in here once (%s)', async (kind) => {
     served = listing([

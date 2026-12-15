@@ -1,5 +1,5 @@
 """Google Antigravity's profile for the ACP fake: ``--version``, ``login --status``,
-``logout`` and ``acp``.
+``logout``, ``acp --login`` and ``acp``.
 
 Like agy 1.5.30 it keeps everything under ``<home>/.gemini``, ``<home>`` being
 ``USERPROFILE`` on Windows and ``HOME`` elsewhere, but its sign-in: that is in
@@ -10,13 +10,18 @@ it in ``antigravity-cli/antigravity-oauth-token``. Its settings are in
 ``config/mcp_config.json``. It writes what it loaded to
 ``agy-loaded.jsonl``.
 
-ACP ``authenticate`` with ``oauth-personal`` plays agy's browser sign-in: it
-writes Google's link, carrying a code, to its stderr as agy logs the browser
-it opens, then by the ``auth`` knob signs in and answers (``ok``, the
-default), refuses with Google's or agy's words (``denied``, ``subscription``,
-``no-browser``), never answers (``hang``), exits (``exit``) or answers with
-neither a result nor an error (``bare``). It writes each attempt's method to
-``agy-auth-calls.jsonl``.
+``acp --login`` plays agy 1.5.31's sign-in with piped output: a line, Google's
+authorization link (:data:`AUTHORIZE`) on stdout, a prompt, then one line read
+from stdin. It writes the variables that steer it and the SHA-256 of that
+line, never the line, to ``agy-login-calls.jsonl``, and then echoes the line and the
+account to stdout, as output OpenAlgo must never keep. By the ``login`` knob it
+signs in and exits 0 when the line is :data:`SECRET_CODE` or Google's page
+carrying it (``ok``, the default), exits 1 (``reject``), prints no link and
+exits (``no-link``), prints nothing and waits (``silent``), prints a link on
+another host (``bad-link``), prints its link in two parts a second apart
+(``split``), never reads the line (``hang``), or reads it and stays up signed
+in (``stay``) or signed out (``stuck``). Its sign-in goes where every other
+command's does.
 
 Like agy 1.5.30, it announces each call as ``in_progress`` before its
 permission check, with the tool's ``name``, its ``args`` and a ``title`` of
@@ -67,11 +72,13 @@ do, then reports; the ``filtered`` knob sends agy's words for Gemini's filter
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import io
 import json
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -81,12 +88,13 @@ import acp_agent_server
 CLI = "agy"
 VERSION = "1.5.30"
 SECRET_CODE = "4/fake-secret-code"
-LINK = (
+AUTHORIZE = (
     "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
     "&client_id=fake.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256"
     "&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"
-    "&response_type=code&scope=openid%20email&state=fake-state&code=" + SECRET_CODE
+    "&response_type=code&scope=openid%20email&state=fake-state"
 )
+EMAIL = "trader@example.com"
 MODES = ("default", "accept-edits", "auto")
 BUILT_IN = ("read_file", "run_command", "write_file", "edit_file", "search_web", "invoke_subagent")
 KEPT = ("list_resources", "read_resource", "manage_task")
@@ -319,37 +327,6 @@ class Agy(acp_agent_server.Agent):
         acp_agent_server.send(
             {"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": self.config_options()}}
         )
-
-    def authenticate(self, request_id: object, params: dict) -> None:
-        method = params.get("methodId")
-        fake.append_line(self.path("auth-calls.jsonl"), {"method": method})
-        if method != "oauth-personal":
-            self.error(request_id, -32602, "Invalid params")
-            return
-        sys.stderr.write(f"Opening browser for Google sign-in: {LINK}\n")
-        sys.stderr.flush()
-        outcome = str(self.settings.get("auth") or "ok")
-        if outcome == "hang":
-            self.wait_cancel()
-            return
-        if outcome == "exit":
-            sys.stdout.flush()
-            os._exit(3)
-        if outcome == "bare":
-            acp_agent_server.send({"jsonrpc": "2.0", "id": request_id})
-            return
-        words = {
-            "denied": f"OAuth failed: access_denied ({SECRET_CODE})",
-            "subscription": f"SUBSCRIPTION_REQUIRED for this account ({SECRET_CODE})",
-            "no-browser": "browser sign-in isn't available here: no display",
-        }
-        if outcome in words:
-            self.error(request_id, -32603, words[outcome])
-            return
-        os.makedirs(os.path.dirname(_token_path()), exist_ok=True)
-        with open(_token_path(), "w", encoding="utf-8") as handle:
-            json.dump({"token": {"access_token": "fake"}, "auth_method": "consumer"}, handle)
-        acp_agent_server.send({"jsonrpc": "2.0", "id": request_id, "result": {}})
 
     def unpack_builtin(self) -> None:
         builtin = _gemini("antigravity-cli", "builtin")
@@ -584,6 +561,61 @@ class Agy(acp_agent_server.Agent):
         return super().play(mode)
 
 
+def _write_token() -> None:
+    os.makedirs(os.path.dirname(_token_path()), exist_ok=True)
+    with open(_token_path(), "w", encoding="utf-8") as handle:
+        json.dump({"token": {"access_token": "fake"}, "auth_method": "consumer"}, handle)
+
+
+def _code_in(line: str) -> str:
+    text = line.strip()
+    if not text.startswith("https://"):
+        return text
+    codes = urllib.parse.parse_qs(urllib.parse.urlsplit(text).query).get("code") or [""]
+    return codes[0]
+
+
+def login(settings: dict) -> int:
+    watched = ("SSH_CONNECTION", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "AGY_CLI_DISABLE_AUTO_UPDATE")
+    record = os.path.join(fake.knob_dir(), f"{CLI}-login-calls.jsonl")
+    fake.append_line(record, {"env": {name: os.environ.get(name) for name in watched}})
+    mode = str(settings.get("login") or "ok")
+    out = sys.stdout
+    if mode == "silent":
+        fake.hang()
+    if mode == "no-link":
+        out.write("Could not start the Google sign-in.\n")
+        out.flush()
+        return 1
+    link = AUTHORIZE
+    if mode == "bad-link":
+        link = AUTHORIZE.replace("accounts.google.com", "accounts.google.com.evil.example")
+    out.write("Signing in to Antigravity with Google.\n")
+    if mode == "split":
+        out.write(link[:40])
+        out.flush()
+        time.sleep(1)
+        link = link[40:]
+    out.write(f"{link}\n\nEnter the authorization code: ")
+    out.flush()
+    if mode == "hang":
+        fake.hang()
+    line = sys.stdin.readline()
+    digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+    fake.append_line(record, {"line_sha256": digest, "ends_line": line.endswith("\n")})
+    out.write(f"\nGot {line.strip()}\nOAuth: authenticated successfully as {EMAIL}\n")
+    out.flush()
+    if mode == "stay":
+        _write_token()
+        fake.hang()
+    if mode in ("stuck", "reject") or _code_in(line) != SECRET_CODE:
+        if mode == "stuck":
+            fake.hang()
+        return 1
+    _write_token()
+    return 0
+
+
 def handle(argv: list[str], settings: dict) -> int | None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -595,6 +627,8 @@ def handle(argv: list[str], settings: dict) -> int | None:
         if os.path.exists(_token_path()):
             os.remove(_token_path())
         return 0
+    if argv == ["acp", "--login"]:
+        return login(settings)
     if argv[:1] == ["acp"]:
         agent = Agy(SHAPE, settings, argv)
         return acp_agent_server.serve(SHAPE, settings, agent=agent)
