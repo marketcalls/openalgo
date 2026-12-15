@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 import psutil
 
+from services.agent.engines import win_access
 from services.agent.engines.spec import PURPOSES
 from utils import real_threading, runtime
 from utils.logging import get_logger
@@ -365,6 +366,62 @@ def marker_above(root: Path, specs: Iterable[EngineSpec], *, home: Path) -> Path
     return None
 
 
+_root_lock = real_threading.Lock()
+_warned_shared: set[Path] = set()
+
+
+def _this_accounts_alone(root: Path) -> bool:
+    """Windows: give ``root`` an access list of its own that lets in only the account
+    this process runs as and SYSTEM, passed down to everything in it, unless it
+    already has one. Returns whether it has one; when it cannot get one, the root
+    is used as it is and the log says so once."""
+    with _root_lock:
+        try:
+            user = win_access.this_account()
+            alone = win_access.is_this_accounts_alone(win_access.read(root), user)
+            if not alone:
+                win_access.protect(root)
+                alone = win_access.is_this_accounts_alone(win_access.read(root), user)
+            problem = "it still lets other accounts in"
+        except OSError as exc:
+            alone, problem = False, str(exc)
+        if alone:
+            _warned_shared.discard(root)
+        elif root not in _warned_shared:
+            _warned_shared.add(root)
+            logger.warning(
+                f"The engines' folder {root} could not be made this account's alone: {problem}"
+            )
+        return alone
+
+
+def protect_existing_root(source: Mapping[str, str] | None = None) -> None:
+    """At app start on Windows: make the scratch root, if there is one, this account's
+    alone, as :func:`scratch_root` does at every use. Nothing is created, and a root
+    that cannot be made so is used as it is."""
+    if not IS_WINDOWS:
+        return
+    root = _default_scratch_root(os.environ if source is None else source)
+    if root.is_dir() and not root.is_symlink() and not root.is_junction():
+        _this_accounts_alone(root)
+
+
+def root_left_shared(source: Mapping[str, str] | None = None) -> Path | None:
+    """For an engine whose sign-in lives under the scratch root: on Windows, make the
+    root, created when missing, this account's alone as at every use, and return it
+    when other accounts can still open it. None when it is this account's alone and
+    on POSIX, where :func:`scratch_root` refuses a root that is not.
+
+    Raises:
+        ScratchRootError: The root could not be created.
+    """
+    if not IS_WINDOWS:
+        return None
+    root = _default_scratch_root(os.environ if source is None else source)
+    _ensure_private_dir(root, parents=True)
+    return None if _this_accounts_alone(root) else root
+
+
 def scratch_root(
     *,
     check_markers: bool = True,
@@ -375,8 +432,12 @@ def scratch_root(
     """Create or check the scratch root and return it.
 
     POSIX: ``/tmp/openalgo-engines-<uid>``, 0700, a real folder owned by this
-    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines``, whose profile ACL
-    already admits only this user and administrators.
+    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines`` with an access list of its
+    own that lets in only the account this process runs as and SYSTEM and is
+    passed down to every file and folder in it (:mod:`win_access`): the
+    profile's list, which it would otherwise take, can let other accounts of
+    the machine in. A root that cannot be given one is used as it is
+    (:func:`root_left_shared`).
 
     With ``check_markers`` (every working folder), no folder from the root up
     may hold a spec's project marker; probes and logins, which do not run in
@@ -388,6 +449,8 @@ def scratch_root(
     source = os.environ if source is None else source
     root = _default_scratch_root(source)
     _ensure_private_dir(root, parents=True)
+    if IS_WINDOWS:
+        _this_accounts_alone(root)
     if check_markers:
         from services.agent.engines.spec import all_specs
 
@@ -450,11 +513,12 @@ def run_dir(run_id: str) -> Path:
     return _private_child(f"r-{run_id}", check_markers=True)
 
 
-_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}")
+_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}|openalgo-check-[0-9]{8}")
 
 
 def remove_left_behind(root: Path, *, older_than_s: float, now: float | None = None) -> None:
-    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up.
+    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up,
+    the safety Test's plainly named ones (``openalgo-check-<8 digits>``) included.
 
     A process stopped by a signal, a crash or a power cut cannot remove its
     run folder, and the folder still holds that turn's launch files. Only a
