@@ -43,15 +43,7 @@ import {
   Sparkles,
   SquareTerminal,
 } from 'lucide-react'
-import {
-  Fragment,
-  type KeyboardEvent,
-  type ReactNode,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { Fragment, type KeyboardEvent, useId, useMemo, useRef, useState } from 'react'
 import {
   type AgentModel,
   agentErrorMessage,
@@ -673,8 +665,268 @@ function ModelPage({ ai, currentKey, botRowId, pending, failure, onPick, onBack 
   )
 }
 
-function MenuBody({ children }: { children: ReactNode }) {
-  return <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+function useMenuAis(hideEngines: boolean, pin: ConversationPin) {
+  const models = useQuery({
+    queryKey: agentQueryKeys.models(),
+    queryFn: listModels,
+    staleTime: 60_000,
+  })
+  const catalog = useQuery({
+    queryKey: agentQueryKeys.modelCatalog(),
+    queryFn: listModelCatalog,
+    staleTime: 60_000,
+  })
+  const rows = useMemo(() => models.data ?? [], [models.data])
+  const usesEngines =
+    !hideEngines &&
+    (rows.some((row) => row.provider_kind === 'engine') ||
+      (catalog.data ?? []).some((ai) => ai.key.startsWith('engine:')))
+  const titles = useEngineTitles(usesEngines)
+  const readiness = useEngineReadiness(usesEngines)
+  const ais = useMemo(
+    () => menuAis(rows, catalog.data, { titles, readiness, pin, hideEngines }),
+    [rows, catalog.data, titles, readiness, pin, hideEngines]
+  )
+  const loading = models.isLoading || (ais.length === 0 && catalog.isLoading)
+  return { rows, ais, titles, readiness, loading }
+}
+
+function useCatalogPick() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (model: MenuModel) => pickCatalogModel(model.aiKey, model.name),
+    onSuccess: (row) => {
+      queryClient.setQueryData<AgentModel[]>(agentQueryKeys.models(), (old) =>
+        old && !old.some((entry) => entry.id === row.id) ? [...old, row] : old
+      )
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.modelCatalog() })
+    },
+  })
+}
+
+interface Selection {
+  /** The row the pill names: the pick, else the followed bot's, else the default. */
+  selected: AgentModel | null
+  /** The row a following chat or bot runs on; null when nothing is followed. */
+  followModel: AgentModel | null
+  /** The followed bot's row, tagged in the model list. */
+  botRowId: number | null
+  showFollow: boolean
+  followsDefault: boolean
+  /** The selected row as the menu lists it, and its AI. */
+  ai: MenuAi | null
+  model: MenuModel | null
+}
+
+function selectionOf(
+  rows: AgentModel[],
+  ais: MenuAi[],
+  value: number | null,
+  follow: FollowBot | undefined,
+  scope: 'chat' | 'bot'
+): Selection {
+  const enabled = rows.filter((row) => row.enabled)
+  const defaultRow = enabled.find((row) => row.is_default) ?? null
+  const followsDefault = scope === 'bot' && !follow
+  const showFollow = Boolean(follow) || followsDefault
+  const fallbackId = follow?.modelId ?? defaultRow?.id ?? null
+  const selected = enabled.find((row) => row.id === (value ?? fallbackId)) ?? defaultRow
+  const followModel = showFollow ? (enabled.find((row) => row.id === fallbackId) ?? null) : null
+  const found = findRow(ais, selected?.id ?? null)
+  return {
+    selected,
+    followModel,
+    botRowId: follow ? fallbackId : null,
+    showFollow,
+    followsDefault,
+    ai: found.ai,
+    model: found.model,
+  }
+}
+
+interface MainPageProps {
+  selection: Selection
+  label: string
+  refusal: string | null
+  follow: FollowBot | undefined
+  followRefusal: string | null
+  following: boolean
+  effort: ReasoningEffort
+  onEffortChange?: (effort: ReasoningEffort) => void
+  onManage?: () => void
+  onFollow: () => void
+  onOpen: (page: Page) => void
+}
+
+function MainPage({
+  selection,
+  label,
+  refusal,
+  follow,
+  followRefusal,
+  following,
+  effort,
+  onEffortChange,
+  onManage,
+  onFollow,
+  onOpen,
+}: MainPageProps) {
+  const { ai } = selection
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {selection.showFollow ? (
+        <FollowRow
+          label={follow ? `Use ${follow.botName}'s model` : 'Use the default model'}
+          followModel={selection.followModel}
+          refusal={followRefusal}
+          checked={following}
+          onPick={onFollow}
+        />
+      ) : null}
+      <div className="flex flex-col gap-0.5 p-1.5">
+        <PageRow
+          mark={aiMark(ai)}
+          label="AI"
+          value={ai?.title ?? 'Choose an AI'}
+          warning={ai?.refusal ?? null}
+          onOpen={() => onOpen('ai')}
+        />
+        <PageRow
+          mark={Sparkles}
+          label="Model"
+          value={label}
+          warning={ai?.refusal ? null : refusal}
+          onOpen={() => onOpen('model')}
+        />
+      </div>
+      {onEffortChange ? (
+        <Thinking
+          effort={effort}
+          onEffortChange={onEffortChange}
+          canReason={selection.selected?.supports_reasoning ?? false}
+          modelName={label}
+        />
+      ) : null}
+      {onManage ? <ManageRow onManage={onManage} /> : null}
+    </div>
+  )
+}
+
+function focusFirstItem(content: HTMLElement | null) {
+  requestAnimationFrame(() => {
+    const target =
+      content?.querySelector<HTMLElement>('[role="menuitemradio"][data-state="checked"]') ??
+      content?.querySelector<HTMLElement>(
+        '[role^="menuitem"]:not([data-disabled]):not([aria-disabled="true"])'
+      )
+    target?.focus()
+  })
+}
+
+/** The menu's page, the AI being browsed, and a pick that adds a row first when it has none. */
+function useMenuState(
+  onChange: (modelId: number | null) => void,
+  onEffortChange: ((effort: ReasoningEffort) => void) | undefined
+) {
+  const [open, setOpen] = useState(false)
+  const [page, setPage] = useState<Page>('main')
+  const [browsing, setBrowsing] = useState<string | null>(null)
+  const [pending, setPending] = useState<string | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const add = useCatalogPick()
+
+  const go = (next: Page, ai: string | null = browsing) => {
+    setPage(next)
+    setBrowsing(ai)
+    setFailure(null)
+    focusFirstItem(contentRef.current)
+  }
+
+  const close = () => {
+    setOpen(false)
+    setPage('main')
+    setBrowsing(null)
+    setFailure(null)
+  }
+
+  const picked = (rowId: number | null, reasons: boolean) => {
+    onChange(rowId)
+    if (onEffortChange && reasons) go('main', null)
+    else close()
+  }
+
+  const pick = (model: MenuModel) => {
+    setFailure(null)
+    if (model.row) {
+      picked(model.row.id, model.reasoning)
+      return
+    }
+    setPending(model.key)
+    add.mutate(model, {
+      onSuccess: (row) => picked(row.id, row.supports_reasoning),
+      onError: (cause) =>
+        setFailure(agentErrorMessage(cause, `OpenAlgo could not add ${model.label}. Try again.`)),
+      onSettled: () => setPending(null),
+    })
+  }
+
+  return { open, setOpen, page, browsing, pending, failure, contentRef, go, close, picked, pick }
+}
+
+type MenuState = ReturnType<typeof useMenuState>
+
+interface MenuPagesProps {
+  menu: MenuState
+  ais: MenuAi[]
+  selection: Selection
+  value: number | null
+  label: string
+  refusal: string | null
+  follow: FollowBot | undefined
+  followRefusal: string | null
+  effort: ReasoningEffort
+  onEffortChange?: (effort: ReasoningEffort) => void
+  onManage?: () => void
+}
+
+function MenuPages({ menu, ais, selection, value, ...main }: MenuPagesProps) {
+  const following = selection.showFollow && value === null
+  if (menu.page === 'ai') {
+    return (
+      <AiPage
+        ais={ais}
+        currentKey={selection.ai?.key ?? null}
+        onBrowse={(key) => menu.go('model', key)}
+        onBack={() => menu.go('main', null)}
+      />
+    )
+  }
+  if (menu.page === 'model') {
+    const browsed = ais.find((ai) => ai.key === menu.browsing) ?? selection.ai ?? ais[0]
+    return (
+      <ModelPage
+        key={browsed.key}
+        ai={browsed}
+        currentKey={following ? null : (selection.model?.key ?? null)}
+        botRowId={selection.botRowId}
+        pending={menu.pending}
+        failure={menu.failure}
+        onPick={menu.pick}
+        onBack={() => menu.go(menu.browsing ? 'ai' : 'main')}
+      />
+    )
+  }
+  return (
+    <MainPage
+      selection={selection}
+      following={following}
+      onFollow={() => menu.picked(null, false)}
+      onOpen={(next) => menu.go(next)}
+      {...main}
+    />
+  )
 }
 
 export function ModelPicker({
@@ -691,141 +943,35 @@ export function ModelPicker({
   variant = 'pill',
   className,
 }: ModelPickerProps) {
-  const [open, setOpen] = useState(false)
-  const [page, setPage] = useState<Page>('main')
-  const [browsing, setBrowsing] = useState<string | null>(null)
-  const [pending, setPending] = useState<string | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
-  const queryClient = useQueryClient()
+  const { rows, ais, titles, readiness, loading } = useMenuAis(hideEngines, pin)
+  const menu = useMenuState(onChange, onEffortChange)
 
-  const { data, isLoading } = useQuery({
-    queryKey: agentQueryKeys.models(),
-    queryFn: listModels,
-    staleTime: 60_000,
-  })
-  const catalog = useQuery({
-    queryKey: agentQueryKeys.modelCatalog(),
-    queryFn: listModelCatalog,
-    staleTime: 60_000,
-  })
-  const rows = useMemo(() => data ?? [], [data])
-  const usesEngines =
-    !hideEngines &&
-    (rows.some((row) => row.provider_kind === 'engine') ||
-      (catalog.data ?? []).some((ai) => ai.key.startsWith('engine:')))
-  const titles = useEngineTitles(usesEngines)
-  const readiness = useEngineReadiness(usesEngines)
-  const ais = useMemo(
-    () => menuAis(rows, catalog.data, { titles, readiness, pin, hideEngines }),
-    [rows, catalog.data, titles, readiness, pin, hideEngines]
-  )
-  const add = useMutation({
-    mutationFn: (model: MenuModel) => pickCatalogModel(model.aiKey, model.name),
-    onSuccess: (row) => {
-      queryClient.setQueryData<AgentModel[]>(agentQueryKeys.models(), (old) =>
-        old && !old.some((entry) => entry.id === row.id) ? [...old, row] : old
-      )
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
-      void queryClient.invalidateQueries({
-        queryKey: agentQueryKeys.modelCatalog(),
-      })
-    },
-  })
-
-  if (isLoading) return <Placeholder text="Loading models" className={className} />
   if (ais.length === 0) {
-    const text = catalog.isLoading ? 'Loading models' : 'No enabled model'
-    return <Placeholder text={text} className={className} />
+    return (
+      <Placeholder text={loading ? 'Loading models' : 'No enabled model'} className={className} />
+    )
   }
 
-  const enabled = rows.filter((row) => row.enabled)
-  const defaultRow = enabled.find((row) => row.is_default) ?? null
-  const followsDefault = scope === 'bot' && !follow
-  const fallbackId = follow?.modelId ?? defaultRow?.id ?? null
-  const selectedId = value ?? fallbackId
-  const selected = enabled.find((row) => row.id === selectedId) ?? defaultRow
-  const followModel =
-    follow || followsDefault ? (enabled.find((row) => row.id === fallbackId) ?? null) : null
-  const current = findRow(ais, selected?.id ?? null)
-  const currentAi = current.ai
-  const browsed = ais.find((ai) => ai.key === browsing) ?? currentAi ?? ais[0]
-  const selectedLabel = modelLabel(selected) || 'Select a model'
-  const selectedOnPlan = isSubscriptionModel(selected?.model_name)
-  const selectedRefusal = pinRefusal(selected, pin, titles) ?? turnRefusal(selected, readiness)
+  const selection = selectionOf(rows, ais, value, follow, scope)
+  const { selected } = selection
+  const label = modelLabel(selected) || 'Select a model'
+  const onPlan = isSubscriptionModel(selected?.model_name)
+  const refusal = pinRefusal(selected, pin, titles) ?? turnRefusal(selected, readiness)
   const canReason = selected?.supports_reasoning ?? false
-  const showFollow = Boolean(follow) || followsDefault
-  const followChecked = showFollow && value === null
-
-  const focusFirst = () =>
-    requestAnimationFrame(() => {
-      const content = contentRef.current
-      const target =
-        content?.querySelector<HTMLElement>('[role="menuitemradio"][data-state="checked"]') ??
-        content?.querySelector<HTMLElement>(
-          '[role^="menuitem"]:not([data-disabled]):not([aria-disabled="true"])'
-        )
-      target?.focus()
-    })
-
-  const go = (next: Page, ai: string | null = browsing) => {
-    setPage(next)
-    setBrowsing(ai)
-    setFailure(null)
-    focusFirst()
-  }
-
-  const reset = () => go('main', null)
-
-  const finish = (reasons: boolean) => {
-    if (onEffortChange && reasons) {
-      reset()
-      return
-    }
-    setOpen(false)
-    setPage('main')
-    setBrowsing(null)
-  }
-
-  const pick = (model: MenuModel) => {
-    setFailure(null)
-    if (model.row) {
-      onChange(model.row.id)
-      finish(model.reasoning)
-      return
-    }
-    setPending(model.key)
-    add.mutate(model, {
-      onSuccess: (row) => {
-        onChange(row.id)
-        finish(row.supports_reasoning)
-      },
-      onError: (cause) =>
-        setFailure(agentErrorMessage(cause, `OpenAlgo could not add ${model.label}. Try again.`)),
-      onSettled: () => setPending(null),
-    })
-  }
 
   return (
     <DropdownMenu
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next)
-        if (!next) {
-          setPage('main')
-          setBrowsing(null)
-          setFailure(null)
-        }
-      }}
+      open={menu.open}
+      onOpenChange={(next) => (next ? menu.setOpen(true) : menu.close())}
     >
       <PickerTrigger
-        label={selectedLabel}
-        followsDefault={followsDefault && value === null && selected !== null}
-        onPlan={selectedOnPlan}
+        label={label}
+        followsDefault={selection.followsDefault && value === null && selected !== null}
+        onPlan={onPlan}
         effort={effort}
         showEffort={Boolean(onEffortChange) && canReason}
-        mark={aiMark(currentAi)}
-        title={triggerTitle(selectedRefusal, selectedOnPlan, follow, followsDefault, value)}
+        mark={aiMark(selection.ai)}
+        title={triggerTitle(refusal, onPlan, follow, selection.followsDefault, value)}
         disabled={disabled}
         variant={variant}
         className={className}
@@ -834,75 +980,29 @@ export function ModelPicker({
       <DropdownMenuContent
         align="end"
         sideOffset={6}
-        ref={contentRef}
+        ref={menu.contentRef}
         aria-label="Choose model"
         onEscapeKeyDown={(event) => {
-          if (page !== 'main') {
+          if (menu.page !== 'main') {
             event.preventDefault()
-            reset()
+            menu.go('main', null)
           }
         }}
         className="flex max-h-[min(560px,var(--radix-dropdown-menu-content-available-height))] w-[340px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border-foreground/[0.08] p-0 shadow-lg"
       >
-        {page === 'ai' ? (
-          <AiPage
-            ais={ais}
-            currentKey={currentAi?.key ?? null}
-            onBrowse={(key) => go('model', key)}
-            onBack={reset}
-          />
-        ) : page === 'model' ? (
-          <ModelPage
-            key={browsed.key}
-            ai={browsed}
-            currentKey={value === null && showFollow ? null : (current.model?.key ?? null)}
-            botRowId={follow ? fallbackId : null}
-            pending={pending}
-            failure={failure}
-            onPick={pick}
-            onBack={() => go(browsing ? 'ai' : 'main')}
-          />
-        ) : (
-          <MenuBody>
-            {showFollow ? (
-              <FollowRow
-                label={follow ? `Use ${follow.botName}'s model` : 'Use the default model'}
-                followModel={followModel}
-                refusal={pinRefusal(followModel, pin, titles)}
-                checked={followChecked}
-                onPick={() => {
-                  onChange(null)
-                  setOpen(false)
-                }}
-              />
-            ) : null}
-            <div className="flex flex-col gap-0.5 p-1.5">
-              <PageRow
-                mark={aiMark(currentAi)}
-                label="AI"
-                value={currentAi?.title ?? 'Choose an AI'}
-                warning={currentAi?.refusal ?? null}
-                onOpen={() => go('ai')}
-              />
-              <PageRow
-                mark={Sparkles}
-                label="Model"
-                value={selectedLabel}
-                warning={currentAi?.refusal ? null : selectedRefusal}
-                onOpen={() => go('model')}
-              />
-            </div>
-            {onEffortChange ? (
-              <Thinking
-                effort={effort}
-                onEffortChange={onEffortChange}
-                canReason={canReason}
-                modelName={selectedLabel}
-              />
-            ) : null}
-            {onManage ? <ManageRow onManage={onManage} /> : null}
-          </MenuBody>
-        )}
+        <MenuPages
+          menu={menu}
+          ais={ais}
+          selection={selection}
+          value={value}
+          label={label}
+          refusal={refusal}
+          follow={follow}
+          followRefusal={pinRefusal(selection.followModel, pin, titles)}
+          effort={effort}
+          onEffortChange={onEffortChange}
+          onManage={onManage}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   )
