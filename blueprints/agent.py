@@ -103,6 +103,7 @@ from services.agent import (
     media_store,
     memory,
     memory_notice,
+    model_catalog,
     prompts,
     providers,
     quick_model,
@@ -790,6 +791,47 @@ def list_models():
     returns a key value, masked or otherwise.
     """
     return _ok({"data": _with_resolved_capabilities(agent_db.list_models())})
+
+
+@agent_bp.route("/api/model-catalog", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_model_catalog():
+    """Every AI the trader can pick from, each with all its models and the rows already added."""
+    return _ok({"data": [ai.as_dict() for ai in model_catalog.connected_ais()]})
+
+
+@agent_bp.route("/api/model-catalog/pick", methods=["POST"])
+@check_session_validity
+@_api_limit
+def pick_catalog_model():
+    """The model row for a model an AI lists, added when it has none yet.
+
+    The body is ``{ai, model}``: an AI key and a model name from
+    ``GET /model-catalog``.
+
+    Returns:
+        200 ``{data: model row as GET /models lists it}``; 400 for an AI that
+        is not connected or a model it does not list; 409 when the row was
+        added meanwhile under another pick.
+    """
+    body, error = _json_body()
+    if error:
+        return error
+    ai, model = body.get("ai"), body.get("model")
+    if set(body) != {"ai", "model"} or not isinstance(ai, str) or not isinstance(model, str):
+        return _error("Name the AI and the model to pick.", 400)
+    try:
+        row_id = model_catalog.pick(ai, model)
+    except model_catalog.CatalogRefusal as exc:
+        return _error(exc.sentence, exc.status)
+    return _ok(
+        {
+            "data": _with_resolved_capabilities(
+                agent_db.provider_model_to_dict(agent_db.get_model(row_id))
+            )
+        }
+    )
 
 
 @agent_bp.route("/api/models", methods=["POST"])
