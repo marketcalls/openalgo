@@ -478,7 +478,7 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
         return get_spec(target.engine_kind), target
     except UnknownEngine:
         raise EngineRefusal(
-            f"{row.display_name} does not name an engine OpenAlgo knows. Remove it from the "
+            f"{agent_db.shown_name(row)} does not name an engine OpenAlgo knows. Remove it from the "
             "model list and add the engine again from Agent settings."
         ) from None
 

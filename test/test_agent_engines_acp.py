@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
@@ -455,6 +456,31 @@ class TestQuietTurns:
         assert "session/cancel" in methods(engines.home)
         assert all(row["failure"] is None for row in opencode_signins.snapshot())
 
+    def test_the_engines_log_keeps_no_key_and_no_request_body(self, engines, tmp_path, monkeypatch):
+        monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 2.0)
+        key = "sk-or-v1-" + "0f" * 32
+        body = (
+            'error.requestBodyValues="{\\"messages\\":[{\\"content\\":\\"sell INFY at 1500\\"}]}"'
+        )
+        set_knobs(
+            engines.home,
+            CLI,
+            status="four",
+            turn="retry-busy",
+            models=[GO],
+            message=f"The inference service is overloaded for key {key}",
+            extra=body,
+        )
+
+        play(request(model=GO))
+
+        log = (tmp_path / "log" / "engines" / f"{CLI}-{date.today().isoformat()}.log").read_text(
+            encoding="utf-8"
+        )
+        assert 'message="stream error"' in log and "providerID=opencode-go" in log
+        assert key not in log
+        assert "sell INFY" not in log and "requestBodyValues" not in log
+
     def test_a_try_that_works_answers_after_its_notice(self, engines):
         set_knobs(engines.home, CLI, status="four", turn="retry-recovers", models=[GO])
 
@@ -510,6 +536,37 @@ class TestQuietTurns:
             "OpenCode Go is busy, retrying (attempt 1).",
             "OpenCode Go is busy, retrying (attempt 1).",
         ]
+
+    def test_a_model_thinking_for_minutes_without_a_word_is_not_stopped(self):
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent, stream._heard_at = "ses_1", True, 0.0
+
+        assert stream.on_tick(10 * 60.0).frames == []
+        assert "sent nothing" in stream.on_tick(acp_core.NO_PROGRESS_S).frames[0].message
+
+    def test_a_silent_turn_names_its_failure_in_openalgos_words_never_the_providers(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 1.0)
+        monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 1000.0)
+        key = "a1B2" * 8
+        busy = (
+            b'timestamp=x level=ERROR message="stream error" providerID=opencode-go '
+            b"modelID=deepseek-v4.1-flash session.id=ses_1 small=false "
+            b'error.error="AI_APICallError: overloaded, account ' + key.encode() + b'"'
+        )
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent = "ses_1", True
+
+        stream.on_stderr(busy)
+        stream._heard_at = 0.0
+        said = [stream.on_tick(time.monotonic() + 5).frames for _ in range(2)]
+
+        message = said[1][0].message
+        assert (
+            "The last thing it reported was a failed model call (OpenCode Go was busy)" in message
+        )
+        assert key not in message and "overloaded" not in message
 
     def test_a_tool_call_still_open_is_not_silence(self, monkeypatch):
         monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 1.0)

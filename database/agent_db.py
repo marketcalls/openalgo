@@ -1559,9 +1559,10 @@ def _secret_index(names: list[str]) -> dict[str, AgSecret]:
 # ---------------------------------------------------------------------------
 
 
-def _shown_name(row: AgProviderModel) -> str:
-    """The row's name as the pages show it: an OpenCode row still named as it was
-    when it was added is named by its sign-in, its stored name and model kept."""
+def shown_name(row: AgProviderModel) -> str:
+    """The row's name wherever OpenAlgo shows it: an OpenCode row still named as
+    it was when it was added is named by its sign-in, its stored name and model
+    kept."""
     kind, _, model = str(row.model_name or "").partition("/")
     if row.provider_kind != ENGINE_PROVIDER_KIND or kind != "opencode" or not model:
         return row.display_name
@@ -1600,7 +1601,7 @@ def provider_model_to_dict(
         "id": row.id,
         "provider_kind": row.provider_kind,
         "model_name": row.model_name,
-        "display_name": _shown_name(row),
+        "display_name": shown_name(row),
         "base_url": row.base_url,
         "enabled": bool(row.enabled),
         "is_default": bool(row.is_default),

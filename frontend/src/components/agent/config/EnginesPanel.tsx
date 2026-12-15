@@ -109,8 +109,17 @@ interface RescanProps {
 
 type RescanButtonProps = Pick<RescanProps, 'onRescan' | 'rescanBusy'>
 
-function whereToRun(shell: EngineCommandShell): string {
-  return shell === 'powershell' ? 'in PowerShell or Command Prompt' : 'in a terminal'
+/** PowerShell alone for a command written only for it: its call operator form
+ * with no Command Prompt form beside it. */
+function whereToRun(
+  shell: EngineCommandShell,
+  engine: EngineSnapshot,
+  command: string | null | undefined
+): string {
+  if (shell !== 'powershell') return 'in a terminal'
+  const onlyPowerShell =
+    command?.startsWith('& ') === true && !Object.hasOwn(engine.command_prompt_forms, command)
+  return onlyPowerShell ? 'in PowerShell' : 'in PowerShell or Command Prompt'
 }
 
 function CheckAgain({ onRescan, rescanBusy }: RescanButtonProps) {
@@ -208,19 +217,19 @@ function PerProviderSignIn({
   rescanBusy,
   commandShell,
 }: { engine: EngineSnapshot; signIn: string } & RescanProps) {
-  const where = whereToRun(commandShell)
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
         {engine.title} keeps a sign-in for each provider. To add one or replace a key, run this{' '}
-        {where} on the machine running OpenAlgo, then check again. OpenAlgo never signs in to{' '}
-        {engine.title} for you.
+        {whereToRun(commandShell, engine, signIn)} on the machine running OpenAlgo, then check
+        again. OpenAlgo never signs in to {engine.title} for you.
       </p>
       <EngineCommand engine={engine} command={signIn} />
       {engine.sign_out_command && engine.sign_in_method !== 'free' ? (
         <>
           <p className="text-sm text-muted-foreground">
-            To remove one, run this {where} and choose it:
+            To remove one, run this {whereToRun(commandShell, engine, engine.sign_out_command)} and
+            choose it:
           </p>
           <EngineCommand engine={engine} command={engine.sign_out_command} />
         </>
@@ -252,8 +261,9 @@ function TerminalSignIn({
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        Sign in to {engine.title} yourself, {whereToRun(commandShell)} on the machine running
-        OpenAlgo, then check again. OpenAlgo never signs in to {engine.title} for you.
+        Sign in to {engine.title} yourself,{' '}
+        {whereToRun(commandShell, engine, engine.sign_in_command)} on the machine running OpenAlgo,
+        then check again. OpenAlgo never signs in to {engine.title} for you.
       </p>
       <EngineCommand engine={engine} command={engine.sign_in_command} />
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
@@ -275,7 +285,8 @@ function NotInstalled({
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
         {engine.title} is not installed on the machine running OpenAlgo, and OpenAlgo never installs
-        it for you. Run the vendor's command {whereToRun(commandShell)} on that machine, then check
+        it for you. Run the vendor's command{' '}
+        {whereToRun(commandShell, engine, engine.install_command)} on that machine, then check
         again.
       </p>
       <InstallHelp engine={engine} />

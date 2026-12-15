@@ -972,6 +972,7 @@ def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tupl
                     reason=f"OpenAlgo could not check {spec.title}. Check again.",
                 )
             )
+    _learn_windows_names(states)
     return tuple(states)
 
 
@@ -1072,6 +1073,7 @@ def reset_state() -> None:
     and rescans."""
     global _path_cache, _generation, _in_flight, _follow_up, _invalidated
     forget_models()
+    _forget_windows_names()
     with _path_lock:
         _path_cache = None
     with _state_lock:
@@ -1232,13 +1234,73 @@ _WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 _COMMAND_PROMPT_UNQUOTABLE = re.compile(r'["%!\x00-\x1f]')
 
 
+_names_lock = real_threading.Lock()
+#: ``(PATH, PATHEXT, program)`` to the bare name both Windows shells run the
+#: program by, or None: each resolved once per check (:func:`_windows_name`).
+_windows_names: dict[tuple[str, str, str], str | None] = {}
+_DRIVE_REMOTE = 4
+
+
+def _remote_folder(folder: str) -> bool:
+    """Whether ``folder`` is on a network share, where a look can hang for as long
+    as the share takes to time out."""
+    if folder.startswith(("\\\\", "//")):
+        return True
+    drive = os.path.splitdrive(folder)[0]
+    if sys.platform != "win32" or len(drive) != 2:
+        return False
+    import ctypes
+
+    return ctypes.windll.kernel32.GetDriveTypeW(f"{drive}\\") == _DRIVE_REMOTE
+
+
+def _name_key(ctx: CommandContext, path: str) -> tuple[str, str, str]:
+    return (ctx.path_env or "", ctx.pathext or "", _norm(path))
+
+
+def _learn_windows_names(states: Iterable[EngineState]) -> None:
+    """Resolve each found program's bare name for the next check's commands, in
+    one swap, so a command shown while a check runs looks at no folder."""
+    if current_platform() != "win32":
+        return
+    ctx = command_context(remote_client=False)
+    learned = {
+        _name_key(ctx, state.path): _resolve_windows_name(ctx, state.path)
+        for state in states
+        if state.path
+    }
+    with _names_lock:
+        _windows_names.clear()
+        _windows_names.update(learned)
+
+
 def _windows_name(ctx: CommandContext, path: str) -> str | None:
+    """:func:`_resolve_windows_name`, kept for each program and search path until
+    the next check."""
+    key = _name_key(ctx, path)
+    with _names_lock:
+        if key in _windows_names:
+            return _windows_names[key]
+    name = _resolve_windows_name(ctx, path)
+    with _names_lock:
+        _windows_names[key] = name
+    return name
+
+
+def _forget_windows_names() -> None:
+    with _names_lock:
+        _windows_names.clear()
+
+
+def _resolve_windows_name(ctx: CommandContext, path: str) -> str | None:
     """The bare name both Windows shells run ``path`` by from the search path, or None.
 
     Command Prompt takes the first folder on ``PATH`` holding the name with an
     extension from ``PATHEXT``, in that order. PowerShell looks in the same
     folders but runs ``<name>.ps1`` first, such as the one npm writes next to
-    its ``.cmd``, and Windows' default script policy refuses to run it.
+    its ``.cmd``, and Windows' default script policy refuses to run it. A
+    network folder before the program's own is never looked in, so the
+    program is not shown by name: what that folder holds is unknown.
     """
     folder, _, file_name = path.replace("\\", "/").rpartition("/")
     name, dot, suffix = file_name.rpartition(".")
@@ -1251,6 +1313,8 @@ def _windows_name(ctx: CommandContext, path: str) -> str | None:
         entry = entry.strip().strip('"')
         if not entry:
             continue
+        if _remote_folder(entry):
+            return None
         found = next(
             (
                 candidate
@@ -1303,6 +1367,18 @@ def _command_prompt_command(ctx: CommandContext, path: str, args: Iterable[str])
         return None
     words = [_command_prompt_word(path, quote=True), *(_command_prompt_word(arg) for arg in args)]
     return None if None in words else " ".join(word for word in words if word is not None)
+
+
+def shells_named(ctx: CommandContext, path: str | None, args: Iterable[str]) -> str:
+    """The shells a shown command runs in, as a sentence names them: PowerShell
+    alone for a Windows command written only for it."""
+    if ctx.shell != "powershell":
+        return "a terminal"
+    args = list(args)
+    if path and _program_command(ctx, path, args).startswith("& "):
+        if _command_prompt_command(ctx, path, args) is None:
+            return "PowerShell"
+    return "PowerShell or Command Prompt"
 
 
 def _spoken(ctx: CommandContext, path: str, args: Iterable[str]) -> str:

@@ -47,6 +47,8 @@ class ModelFailure:
             model; None when neither is known.
         reason: What a final failure says about that provider's sign-in, one
             of :data:`SIGN_IN_FAILURES`, or None.
+        phrase: The failure in OpenAlgo's own few words, never the engine's,
+            for a sentence the trader sees: "OpenCode Go was busy".
     """
 
     words: str
@@ -55,6 +57,7 @@ class ModelFailure:
     gave_up: tuple[str, str]
     model: str | None = None
     reason: str | None = None
+    phrase: str = ""
 
 
 #: What a failure says about the sign-in a model answers through.
