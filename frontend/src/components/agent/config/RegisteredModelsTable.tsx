@@ -419,12 +419,7 @@ export function RegisteredModelsTable() {
                         ) : null}
                       </div>
                       {model.sign_in_needed ? (
-                        <Link
-                          to={sectionPath('engines')}
-                          className="mt-0.5 block text-xs text-amber-700 underline-offset-2 hover:underline dark:text-amber-400"
-                        >
-                          {model.sign_in_needed}
-                        </Link>
+                        <SignInNeeded sentence={model.sign_in_needed} />
                       ) : null}
                     </TableCell>
 
@@ -795,6 +790,17 @@ export function RegisteredModelsTable() {
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+function SignInNeeded({ sentence }: { sentence: string }) {
+  return (
+    <Link
+      to={sectionPath('engines')}
+      className="mt-0.5 block text-xs text-amber-700 underline-offset-2 hover:underline dark:text-amber-400"
+    >
+      {sentence}
+    </Link>
   )
 }
 
