@@ -524,6 +524,18 @@ _log_lock = real_threading.Lock()
 
 #: The longest stderr line kept whole; a longer one is passed on in pieces.
 MAX_STDERR_LINE_BYTES = 64 * 1024
+#: The characters a key can be written in: a piece never ends inside a run of
+#: them, so masking sees every key whole.
+_KEY_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.+/=-")
+
+
+def _piece_end(held: bytes) -> int:
+    """Where the next piece of an over-long line ends: before the run of key
+    characters that reaches the bound, unless the whole piece is one run."""
+    cut = MAX_STDERR_LINE_BYTES
+    while cut > 0 and held[cut - 1] in _KEY_BYTES:
+        cut -= 1
+    return cut or MAX_STDERR_LINE_BYTES
 
 
 class _StderrLines:
@@ -534,9 +546,10 @@ class _StderrLines:
 
     def feed(self, chunk: bytes) -> list[bytes]:
         *lines, self._held = (self._held + chunk).split(b"\n")
-        if len(self._held) > MAX_STDERR_LINE_BYTES:
-            lines.append(self._held)
-            self._held = b""
+        while len(self._held) > MAX_STDERR_LINE_BYTES:
+            cut = _piece_end(self._held)
+            lines.append(self._held[:cut])
+            self._held = self._held[cut:]
         return [line.rstrip(b"\r") for line in lines]
 
     def rest(self) -> list[bytes]:
@@ -1066,11 +1079,13 @@ class EngineRun:
                 real_threading.sleep(READ_POLL_S)
 
     def _take_stderr(self, lines: list[bytes]) -> bool:
-        """Log each stderr line, masked, and give it to the protocol. True when the
-        watch is over."""
+        """Log each stderr line, masked and cut to what the spec's ``stderr_logged``
+        hook keeps of it, and give it to the protocol. True when the watch is over."""
+        keep = self.spec.hooks.get("stderr_logged")
         for line in lines:
             text = line.decode("utf-8", "replace")
-            self._log.write(masked(text, MAX_STDERR_LINE_BYTES).encode("utf-8") + b"\n")
+            logged = str(keep(text)) if keep is not None else text
+            self._log.write(masked(logged, MAX_STDERR_LINE_BYTES).encode("utf-8") + b"\n")
             if self._take_step(self._protocol.on_stderr(line)):
                 return True
         return False

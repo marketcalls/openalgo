@@ -1109,6 +1109,76 @@ def test_an_npm_program_on_windows_is_shown_for_each_shell(tmp_path):
     }
 
 
+def test_a_sentence_names_powershell_alone_for_a_command_only_it_runs(tmp_path):
+    claude = get_spec("claude_code")
+    named = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(named.parent))
+    login = claude.sign_in.terminal_args
+
+    assert discovery.shells_named(ctx, str(named), login) == "PowerShell or Command Prompt"
+    assert discovery.shells_named(ctx, str(tmp_path / "x y" / "claude.exe"), login) == (
+        "PowerShell or Command Prompt"
+    )
+    assert discovery.shells_named(ctx, r"C:\100%\claude.exe", login) == "PowerShell"
+    assert discovery.shells_named(ctx, None, login) == "PowerShell or Command Prompt"
+    assert discovery.shells_named(CommandContext("linux"), "/x/claude", login) == "a terminal"
+
+
+def test_the_search_path_is_looked_in_once_per_check(tmp_path, monkeypatch):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(exe.parent))
+    looked: list[str] = []
+    real_isfile = discovery.os.path.isfile
+    monkeypatch.setattr(
+        discovery.os.path, "isfile", lambda path: looked.append(path) or real_isfile(path)
+    )
+    discovery.reset_state()
+
+    first = sign_in_command(claude, str(exe), ctx)
+    after_first = len(looked)
+    again = sign_in_command(claude, str(exe), ctx), sign_out_command(claude, str(exe), ctx)
+
+    assert first == "claude auth login" and again == ("claude auth login", "claude auth logout")
+    assert after_first > 0 and len(looked) == after_first
+    discovery.reset_state()
+    sign_in_command(claude, str(exe), ctx)
+    assert len(looked) > after_first
+
+
+def test_a_check_learns_each_program_s_name_so_a_shown_command_looks_at_no_folder(
+    tmp_path, monkeypatch
+):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(exe.parent))
+    monkeypatch.setattr(discovery, "current_platform", lambda: "win32")
+    monkeypatch.setattr(discovery, "command_context", lambda **_: ctx)
+    discovery.reset_state()
+    discovery._learn_windows_names([EngineState("claude_code", installed=True, path=str(exe))])
+    looked: list[str] = []
+    monkeypatch.setattr(discovery.os.path, "isfile", lambda path: looked.append(path) or False)
+
+    assert sign_in_command(claude, str(exe), ctx) == "claude auth login"
+    assert looked == []
+
+
+def test_a_network_folder_on_the_search_path_is_never_looked_in(tmp_path, monkeypatch):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    share = r"\\fileserver\tools"
+    ctx = CommandContext("win32", path_env=f"{share};{exe.parent}")
+    looked: list[str] = []
+    real_isfile = discovery.os.path.isfile
+    monkeypatch.setattr(
+        discovery.os.path, "isfile", lambda path: looked.append(path) or real_isfile(path)
+    )
+    discovery.reset_state()
+
+    assert sign_in_command(claude, str(exe), ctx) == f"& '{exe}' auth login"
+    assert not any(path.startswith(share) for path in looked)
+
+
 @pytest.mark.parametrize("first", [("claude.exe",), ("claude.ps1",), ()])
 def test_a_windows_program_path_does_not_run_by_name_is_shown_for_each_shell(tmp_path, first):
     claude = get_spec("claude_code")

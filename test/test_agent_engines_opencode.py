@@ -37,6 +37,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
+from services.agent import bot_history
 from services.agent.engines import bridge_host, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import models as engine_models
@@ -103,6 +104,32 @@ FREE_LINE = (
 )
 
 
+# Daily and monthly quotas as providers word them; waiting a minute lifts none.
+DAILY_QUOTAS = [
+    "AI_APICallError: Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 "
+    "free model requests per day",
+    "AI_APICallError: Rate limit reached for model `llama-4-maverick` in organization "
+    "`org_01` service tier `on_demand` on tokens per day (TPD): Limit 500000, Used 499812, "
+    "Requested 1630. Please try again in 5m6.048s.",
+    "AI_APICallError: Rate limit reached for gpt-5 in organization org-1 on requests per day "
+    "(RPD): Limit 200, Used 200, Requested 1.",
+    "AI_APICallError: Tokens per day limit exceeded - too many tokens processed.",
+    "AI_APICallError: Your team has either used all available credits or reached its monthly "
+    "spending limit.",
+    "AI_APICallError: You have reached your specified API usage limits. You will regain access "
+    "on 2027-01-01 at 00:00 UTC.",
+]
+# Limits that lift within a minute, which OpenCode waits out itself.
+MINUTE_LIMITS = [
+    "AI_APICallError: Rate limit exceeded: free-models-per-min.",
+    "AI_APICallError: Rate limit reached for model `llama-4-maverick` in organization "
+    "`org_01` service tier `on_demand` on tokens per minute (TPM): Limit 6000, Used 5800. "
+    "Please try again in 2s.",
+    "AI_APICallError: This request would exceed your organization's rate limit of 400000 "
+    "input tokens per minute.",
+]
+
+
 @pytest.fixture
 def four_sign_ins():
     opencode.parse_providers(out(FOUR))
@@ -156,6 +183,26 @@ class TestSignInNames:
             shown.append(agent_db.provider_model_to_dict(row)["display_name"])
 
         assert shown == ["OpenCode Zen: gpt-6.2-astra", "My Go model"]
+
+    def test_a_bots_history_names_a_row_added_before_by_its_sign_in(self, store):
+        created, failure = agent_db.create_model(
+            {
+                "provider_kind": agent_db.ENGINE_PROVIDER_KIND,
+                "model_name": "opencode/opencode/gpt-6.2-astra",
+                "display_name": "OpenCode: opencode/gpt-6.2-astra",
+                "base_url": None,
+                "default_reasoning_effort": "off",
+                "enabled": True,
+            }
+        )
+        assert created is not None, failure
+        before = {"model_id": None}
+
+        (change,) = bot_history.changes(before, {"model_id": int(created["id"])})
+
+        assert change.summary == "Model: the default model to OpenCode Zen: gpt-6.2-astra"
+        row = agent_db.get_model(int(created["id"]))
+        assert row is not None and row.display_name == "OpenCode: opencode/gpt-6.2-astra"
 
 
 class TestSignIns:
@@ -300,6 +347,66 @@ class TestStderrFailure:
         failure = opencode.stderr_failure(busy, None)
 
         assert failure is not None and failure.retrying == "OpenCode is busy, retrying"
+
+    @pytest.mark.parametrize("words", DAILY_QUOTAS)
+    def test_a_daily_quota_ends_the_turn_at_once_and_is_never_busy(self, words):
+        line = FREE_LINE[: FREE_LINE.index("AI_APICallError")] + words + '"'
+
+        failure = opencode.stderr_failure(line, GO)
+
+        assert failure is not None and failure.retrying == ""
+        assert failure.final is not None and failure.final[0] == ErrorKind.LIMIT
+        assert "busy" not in failure.final[1]
+
+    @pytest.mark.parametrize("words", MINUTE_LIMITS)
+    def test_a_limit_per_minute_is_still_tried_again(self, words):
+        line = FREE_LINE[: FREE_LINE.index("AI_APICallError")] + words + '"'
+
+        failure = opencode.stderr_failure(line, GO)
+
+        assert failure is not None and failure.final is None
+        assert failure.retrying == "OpenCode Zen is busy, retrying"
+
+    def test_the_words_come_from_the_message_attribute_not_another_error_field(self):
+        line = (
+            'timestamp=x level=ERROR message="stream error" providerID=opencode-go '
+            'modelID=deepseek-v4.1-flash error.name="AI_APICallError" '
+            'error.error="AI_APICallError: Your credit balance is too low"'
+        )
+
+        failure = opencode.stderr_failure(line, GO)
+
+        assert failure is not None
+        assert failure.words == "AI_APICallError: Your credit balance is too low"
+        assert failure.final is not None and "run out of credit" in failure.final[1]
+
+    def test_the_engines_log_keeps_no_request_or_answer_body_of_a_log_line(self):
+        line = (
+            FREE_LINE + ' error.requestBodyValues="{\\"messages\\":[\\"sell INFY\\"]}"'
+            ' error.responseBody="{\\"echo\\":\\"sell INFY\\"}" error.url=https://x'
+        )
+
+        logged = opencode.logged_stderr(line)
+
+        assert "sell INFY" not in logged and "requestBodyValues" not in logged
+        assert 'message="stream error"' in logged and "providerID=opencode" in logged
+        assert 'error.error="AI_APICallError: Free usage limit reached.' in logged
+        assert logged.endswith("(3 other fields not kept)")
+
+    def test_a_line_that_is_no_log_line_is_kept_whole(self):
+        assert (
+            opencode.logged_stderr("opencode acp: server exited") == "opencode acp: server exited"
+        )
+
+    def test_each_failure_carries_a_phrase_of_openalgos_own_words(self):
+        key = "sk-or-v1-" + "a" * 48
+        busy = FREE_LINE[: FREE_LINE.index("AI_APICallError")] + f"overloaded for {key}" + '"'
+
+        retried = opencode.stderr_failure(busy, GO)
+        final = opencode.stderr_failure(FREE_LINE, ZEN_FREE)
+
+        assert retried is not None and retried.phrase == "OpenCode Zen was busy"
+        assert final is not None and final.phrase == "OpenCode Zen: free usage limit reached"
 
 
 class TestStatus:
@@ -844,6 +951,26 @@ class TestErrors:
         ["Request failed with status code 402", 'APIError {"statusCode":402}', "HTTP 402"],
     )
     def test_a_402_status_is_out_of_credit(self, message):
+        sentence = opencode.error_sentence({"code": -32603, "message": message}, None)
+
+        assert sentence is not None and "run out of credit" in sentence[1]
+
+    @pytest.mark.parametrize("message", DAILY_QUOTAS)
+    def test_a_daily_quota_the_prompt_ends_with_is_the_limit_sentence(self, message):
+        sentence = opencode.error_sentence({"code": -32603, "message": message}, GO)
+
+        assert sentence is not None and sentence[0] == ErrorKind.LIMIT
+        assert "busy" not in sentence[1]
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Your credit balance is too low to access the Anthropic API. Please go to Plans & "
+            "Billing to upgrade or purchase credits.",
+            "Your team has used all available credits.",
+        ],
+    )
+    def test_a_balance_too_low_is_out_of_credit(self, message):
         sentence = opencode.error_sentence({"code": -32603, "message": message}, None)
 
         assert sentence is not None and "run out of credit" in sentence[1]

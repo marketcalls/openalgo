@@ -46,9 +46,10 @@ Knobs (``_fake_common``):
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
   As opencode 1.19.6 does while it waits to try a failed model call again,
   ``retry-free`` logs Zen's free usage limit to stderr and then says nothing
-  until cancelled; ``retry-busy`` logs an overloaded service twice, 1.5 s
-  apart, then waits; ``retry-recovers`` logs it once and answers 1.5 s later;
-  ``silent`` sends nothing at all until cancelled.
+  until cancelled; ``retry-busy`` logs an overloaded service (or the
+  ``message`` knob's words) twice, 1.5 s apart, then waits; ``retry-recovers`` logs it once and answers 1.5 s later;
+  ``silent`` sends nothing at all until cancelled. The ``extra`` knob's words
+  end each logged line.
 
 Every answer of the client to a request the agent made is appended to
 ``$HOME/.oa-fake/<cli>-answers.jsonl``.
@@ -494,7 +495,8 @@ class Agent:
         line = STREAM_ERROR.format(
             provider=provider, model=model, session=self.session, words=words
         )
-        sys.stderr.write(line + "\n")
+        extra = self.settings.get("extra")
+        sys.stderr.write(line + (f" {extra}" if extra else "") + "\n")
         sys.stderr.flush()
 
     def retry_free(self) -> None:
@@ -502,9 +504,10 @@ class Agent:
         self.wait_cancel()
 
     def retry_busy(self) -> None:
-        self.stream_error(OVERLOADED)
+        words = str(self.settings.get("message") or OVERLOADED)
+        self.stream_error(words)
         time.sleep(1.5)
-        self.stream_error(OVERLOADED)
+        self.stream_error(words)
         self.wait_cancel()
 
     def retry_recovers(self) -> None:

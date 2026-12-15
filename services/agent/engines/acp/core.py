@@ -95,8 +95,9 @@ RETRY_NOTICE_WAIT_S = 1.0
 #: reply ends.
 RETRY_LIMIT_S = 90.0
 #: How long the engine may send nothing at all, with none of its tool calls
-#: open, before the reply ends.
-NO_PROGRESS_S = 180.0
+#: open, before the reply ends: long enough for a reasoning model that thinks
+#: at high effort without streaming its thoughts.
+NO_PROGRESS_S = 20 * 60.0
 #: The most of the reply's last words a silent turn's sentence repeats.
 LAST_WORDS_CHARS = 160
 MAX_NAME_CHARS = 64
@@ -368,7 +369,11 @@ class AcpStream:
             return Step()
         words = masked(failure.words)
         logger.warning(f"{self._spec.title}'s model call failed: {words}")
-        self._last_said = f'The last thing it said was an error from its model: "{words}"'
+        self._last_said = (
+            f"The last thing it reported was a failed model call ({failure.phrase})"
+            if failure.phrase
+            else "The last thing it reported was a failed model call"
+        )
         if failure.final is not None:
             self._tell_outcome(failure.reason, failure.model)
             kind, sentence = failure.final

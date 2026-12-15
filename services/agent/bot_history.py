@@ -55,7 +55,7 @@ def _value(field: str, value: Any) -> str:
         return "on" if value else "off"
     if field == "model_id":
         row = agent_db.get_model(int(value))
-        return str(row.display_name) if row is not None else f"model {value}"
+        return agent_db.shown_name(row) if row is not None else f"model {value}"
     if isinstance(value, list):
         return ", ".join(str(item) for item in value) or "none"
     text = " ".join(str(value).split())[:ONE_LINE]

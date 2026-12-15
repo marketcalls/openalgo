@@ -122,7 +122,8 @@ REFUSAL = re.compile(
 
 _FUNDS = re.compile(
     r"insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|"
-    r"no credits? (?:left|remaining)|payment required|"
+    r"no credits? (?:left|remaining)|not enough credits?|payment required|"
+    r"\bbalance is too low\b|\bused all (?:of )?(?:your |its |the )?(?:available )?credits?\b|"
     r"\b(?:status(?:\s*code)?|statusCode|http)[\"']?\s*[:=]?\s*402\b",
     re.I,
 )
@@ -131,9 +132,16 @@ _FREE_LIMIT = re.compile(
     r"\bfree\s+(?:tier|quota|models?)\s+(?:limit\s+)?(?:reached|exceeded|exhausted|used up)\b",
     re.I,
 )
+# A quota for a day, a week or a month, which waiting a minute does not lift,
+# whatever words a provider wraps it in: OpenRouter's "Rate limit exceeded:
+# free-models-per-day", Groq's "Rate limit reached ... on tokens per day
+# (TPD)", OpenAI's requests per day (RPD), Cerebras's "Tokens per day limit
+# exceeded", xAI's "monthly spending limit", Anthropic's "API usage limits".
 _LIMIT = re.compile(
-    r"\bquota\b|usage limit|\b(?:Free|Go)UsageLimitError\b|"
-    r"(?:hourly|daily|weekly|monthly|5-hour) limit",
+    r"\bquota\b|usage limits?\b|\b(?:Free|Go)UsageLimitError\b|"
+    r"\b(?:hourly|daily|weekly|monthly|5-hour)\s+(?:(?:token|request|usage|spend(?:ing)?|rate)\s+)?"
+    r"limits?\b|\bper[ _-](?:day|week|month)\b|\b[TR]PD\b|"
+    r"\bspend(?:ing)? limit\b|\bkey limit exceeded\b",
     re.I,
 )
 _SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
@@ -466,15 +474,57 @@ def _sentence(failure: str | None, model: str | None, text: str) -> tuple[str, s
 # ms) before trying again, five times at most, with nothing sent over ACP:
 # timestamp=... level=ERROR ... message="stream error" ... error.error="AI_APICallError: ..."
 _STREAM_ERROR = re.compile(r'\bmessage="stream error"')
-_LOGGED_ERROR = re.compile(r'\berror(?:\.\w+)*="((?:[^"\\]|\\.)*)"')
+#: The attributes that hold a failed call's message, the first found kept:
+#: opencode 1.19.6 writes it as ``error.error``.
+_LOGGED_ERRORS = tuple(
+    re.compile(rf'(?:^|\s){re.escape(name)}="((?:[^"\\]|\\.)*)"')
+    for name in ("error.error", "error.message")
+)
 _LOGGED_MODEL = re.compile(r"\bproviderID=(\S+) modelID=(\S+)")
+
+
+#: The fields of an opencode 1.19.6 log line the engines log keeps. Its line
+#: for a failed call also holds the request it sent and the provider's whole
+#: answer, which carry the conversation.
+LOGGED_FIELDS = frozenset(
+    {
+        "timestamp",
+        "level",
+        "run",
+        "message",
+        "service",
+        "providerID",
+        "modelID",
+        "session.id",
+        "small",
+        "agent",
+        "mode",
+        "error.name",
+        "error.error",
+        "error.message",
+        "error.statusCode",
+        "error.isRetryable",
+    }
+)
+_LOGFMT_FIELD = re.compile(r'(?:^|\s)([A-Za-z_][\w.]*)=("(?:[^"\\]|\\.)*"|\S*)')
+
+
+def logged_stderr(line: str) -> str:
+    """What the engines log keeps of one line opencode wrote to stderr: of one of
+    its log lines, only the :data:`LOGGED_FIELDS`; any other line whole."""
+    fields = _LOGFMT_FIELD.findall(line)
+    if not any(name == "level" for name, _ in fields):
+        return line
+    kept = [f"{name}={value}" for name, value in fields if name in LOGGED_FIELDS]
+    dropped = len(fields) - len(kept)
+    return " ".join(kept) + (f" ({dropped} other fields not kept)" if dropped else "")
 
 
 def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
     """A failed model call in one line opencode 1.19.6 wrote to stderr."""
     if not _STREAM_ERROR.search(line):
         return None
-    logged = _LOGGED_ERROR.search(line)
+    logged = next((found for pattern in _LOGGED_ERRORS if (found := pattern.search(line))), None)
     words = re.sub(r"\\(.)", r"\1", logged.group(1)) if logged else ""
     named = _LOGGED_MODEL.search(line)
     model = f"{named.group(1)}/{named.group(2)}" if named else model
@@ -482,19 +532,23 @@ def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
     said = _sentence(failure, model, words)
     provider = signins.provider_of(model)
     where = signins.name_of(provider) if provider else TITLE
+    reason = _SIGN_IN_REASON.get(failure or "")
     if failure in _TRIED_AGAIN:
-        retrying = {
-            "busy": f"{where} is busy, retrying",
-            "unreached": f"{TITLE} could not reach {where if provider else 'its model'}, retrying",
-        }.get(failure or "", f"{where} answered with an error, retrying")
+        reach = f"{TITLE} could not reach {where if provider else 'its model'}"
+        answered = f"{where} answered with an error"
+        phrase, retrying = {
+            "busy": (f"{where} was busy", f"{where} is busy, retrying"),
+            "unreached": (reach, f"{reach}, retrying"),
+        }.get(failure or "", (answered, f"{answered}, retrying"))
         gave_up = said or (
             ErrorKind.PROVIDER,
             f"{where} kept answering with an error, so OpenAlgo stopped the reply. Try again "
             f"later, or {_ANOTHER}.",
         )
-        return ModelFailure(words, None, retrying, gave_up, model)
+        return ModelFailure(words, None, retrying, gave_up, model, phrase=phrase)
     final = said or (ErrorKind.PROVIDER, f"{where} refused the reply. {_ANOTHER.capitalize()}.")
-    return ModelFailure(words, final, "", final, model, _SIGN_IN_REASON.get(failure or ""))
+    phrase = f"{where}: {signins.FAILURE_WORDS.get(reason or '', 'refused')}"
+    return ModelFailure(words, final, "", final, model, reason, phrase)
 
 
 def managed_files() -> tuple[Path, ...]:
@@ -720,6 +774,7 @@ SPEC = EngineSpec(
         outcome=signins.record,
     ),
     row_name=signins.row_name,
+    hooks={"stderr_logged": logged_stderr},
     sign_ins=signins.snapshot,
     bridge_mount="acp_stdio",
     confinement=Confinement(
