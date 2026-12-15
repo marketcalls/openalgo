@@ -39,7 +39,6 @@ from .nubra_mapping import NubraCapabilityRegistry, NubraExchangeMapper
 # Import the existing working Nubra WebSocket client
 from broker.nubra.api.nubrawebsocket import (
     INDEX_NAME_MAP,
-    SUBSCRIPTION_MAP,
     NubraWebSocket,
 )
 
@@ -484,29 +483,20 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         """
         nubra_exchange = NubraExchangeMapper.to_nubra_exchange(exchange)
 
-        if is_index:
-            # For index symbols, use SUBSCRIPTION_MAP name (e.g., "Nifty 50")
-            sub_name = SUBSCRIPTION_MAP.get(symbol)
-            if not sub_name:
-                sub_name = get_br_symbol(symbol, exchange)
-                if not sub_name:
-                    return self._create_error_response(
-                        "SYMBOL_NOT_FOUND",
-                        f"No index mapping for {symbol}",
-                    )
-        else:
-            # Instruments are named by their Nubra symbol on this channel
-            # ("RELIANCE", "FUT_CRUDEOIL_20261218", "NIFTY26DECFUT"), which is the
-            # OpenAlgo symbol only for a stock; sending the OpenAlgo name of a
-            # future or option streamed nothing. Nubra also acknowledges any name
-            # and then sends nothing, so a symbol missing from the master contract
-            # is refused here instead of being reported as subscribed.
-            sub_name = get_br_symbol(symbol, exchange)
-            if not sub_name:
-                return self._create_error_response(
-                    "SYMBOL_NOT_FOUND",
-                    f"{symbol} is not listed on {exchange}",
-                )
+        # Both an index and an instrument are named on this channel by their Nubra
+        # symbol ("NIFTY", "SENSEX", "RELIANCE", "FUT_CRUDEOIL_20261218",
+        # "NIFTY26DECFUT"), which is the master contract's broker symbol. The
+        # display names ("Nifty 50") are rejected as an invalid request body, and a
+        # rejected name fails the whole batch it travels in. Nubra also
+        # acknowledges an unknown name and then sends nothing, so a symbol missing
+        # from the master contract is refused here instead of being reported as
+        # subscribed.
+        sub_name = get_br_symbol(symbol, exchange)
+        if not sub_name:
+            return self._create_error_response(
+                "SYMBOL_NOT_FOUND",
+                f"{symbol} is not listed on {exchange}",
+            )
 
         # Hold lock for entire subscribe + tracking to prevent race with callbacks
         with self.lock:

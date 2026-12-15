@@ -47,16 +47,6 @@ INDEX_NAME_MAP = {
     "BSE SENSEX 50": "SENSEX50",
 }
 
-# Map "symbol" (DB Token) -> "indexname" (Subscription Key)
-# Inverse/Cleanup of above, used for sending subscriptions
-SUBSCRIPTION_MAP = {
-    "NIFTY": "Nifty 50",
-    "BANKNIFTY": "Nifty Bank",
-    "FINNIFTY": "Nifty Financial Services",
-    "SENSEX": "Bse Sensex",
-    "SENSEX50": "Bse Sensex 50",
-}
-
 
 class NubraWebSocket:
     """

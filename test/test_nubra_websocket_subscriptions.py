@@ -35,6 +35,8 @@ def adapter(monkeypatch):
         ("TCS", "NSE"): "TCS",
         ("CRUDEOIL18DEC26FUT", "MCX"): "FUT_CRUDEOIL_20261218",
         ("NIFTY29DEC26FUT", "NFO"): "NIFTY26DECFUT",
+        ("NIFTY", "NSE_INDEX"): "NIFTY",
+        ("SENSEX", "BSE_INDEX"): "SENSEX",
     }
     monkeypatch.setattr(nubra_adapter, "get_br_symbol", lambda s, e: listed.get((s, e)))
     adapter = NubraWebSocketAdapter()
@@ -116,6 +118,20 @@ def test_an_index_tick_streams_under_the_name_nubra_sent_it_with(
     adapter._on_index_data(Tick(sent_as))
 
     assert published == [f"{exchange}_{symbol}_QUOTE"]
+
+
+def test_an_index_is_subscribed_under_its_short_nubra_name(adapter):
+    adapter.subscribe("NIFTY", "NSE_INDEX", mode=2)
+    adapter.subscribe("SENSEX", "BSE_INDEX", mode=2)
+
+    assert sorted(item["sub_name"] for item in adapter.subscription_queue) == ["NIFTY", "SENSEX"]
+
+
+def test_an_index_missing_from_the_master_contract_is_refused(adapter):
+    reply = adapter.subscribe("NOSUCHINDEX", "NSE_INDEX", mode=1)
+
+    assert reply["code"] == "SYMBOL_NOT_FOUND"
+    assert adapter.subscription_queue == []
 
 
 def test_a_tick_for_an_index_nobody_subscribed_is_ignored(adapter, monkeypatch):
