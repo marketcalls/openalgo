@@ -458,3 +458,45 @@ class TestRoutes:
         response = _app().test_client().get(CATALOG)
 
         assert response.status_code in (302, 401)
+
+
+class TestListingOrder:
+    def test_lists_the_vendors_latest_aliases_then_newest_general_models_then_snapshots(
+        self, monkeypatch, connected
+    ):
+        listed = [
+            "gpt-4o-2024-11-20",
+            "gpt-audio-mini",
+            "gpt-5",
+            "ft:davinci-002",
+            "gpt-5-2",
+            "gpt-4.1",
+            "gpt-sol-latest",
+            "gpt-5-1",
+            "gpt-4o-search-preview",
+        ]
+        monkeypatch.setitem(LISTED, "openai", [info("openai", name) for name in listed])
+        store_key(agent_db.provider_secret_name("openai"))
+
+        (ai,) = model_catalog.connected_ais()
+
+        assert [model.name for model in ai.models] == [
+            "gpt-sol-latest",
+            "gpt-5-2",
+            "gpt-5-1",
+            "gpt-5",
+            "gpt-4.1",
+            "ft:davinci-002",
+            "gpt-4o-2024-11-20",
+            "gpt-4o-search-preview",
+            "gpt-audio-mini",
+        ]
+
+    def test_lists_a_model_the_catalogue_repeats_once(self, monkeypatch, connected):
+        repeated = [info("anthropic", "claude-opus-latest")] * 2
+        monkeypatch.setitem(LISTED, "anthropic", repeated)
+        store_key(agent_db.provider_secret_name("anthropic"))
+
+        (ai,) = model_catalog.connected_ais()
+
+        assert [model.name for model in ai.models] == ["claude-opus-latest"]

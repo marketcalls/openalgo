@@ -510,8 +510,9 @@ function FoldRow({
   onToggle: () => void
 }) {
   const Chevron = expanded ? ChevronUp : ChevronDown
-  return (
+  const row = (
     <DropdownMenuPrimitive.Item
+      aria-expanded={expanded}
       onSelect={(event) => {
         event.preventDefault()
         onToggle()
@@ -523,6 +524,12 @@ function FoldRow({
       </span>
       <Chevron size={16} className="shrink-0" aria-hidden />
     </DropdownMenuPrimitive.Item>
+  )
+  if (!expanded) return row
+  return (
+    <div className="sticky -bottom-1.5 z-[1] -mx-1.5 -mb-1.5 bg-gradient-to-b from-transparent to-popover to-[12px] px-1.5 pt-3 pb-1.5">
+      {row}
+    </div>
   )
 }
 
@@ -800,7 +807,7 @@ function MainPage({
           onOpen={() => onOpen('model')}
         />
       </div>
-      {onEffortChange ? (
+      {onEffortChange && selection.selected ? (
         <Thinking
           effort={effort}
           onEffortChange={onEffortChange}

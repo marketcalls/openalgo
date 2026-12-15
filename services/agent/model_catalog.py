@@ -20,6 +20,7 @@ Security invariants:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
@@ -166,17 +167,53 @@ def _add_engine_model(ai: Ai, model: CatalogModel) -> int:
     return int(row["id"])
 
 
-def _catalog_models(provider: str, *, qualified: bool) -> tuple[CatalogModel, ...]:
-    return tuple(
-        CatalogModel(
-            name=info.qualified_id if qualified else info.id,
-            label=info.id.removeprefix(f"{provider}/"),
-            reasoning=bool(info.supports_reasoning),
-            vision=bool(info.supports_vision),
-        )
-        for info in catalog.list_models(provider)
-        if info.supports_function_calling is not False
+SNAPSHOT = re.compile(r"(-\d{4}-\d{2}-\d{2}|-\d{8}|-\d{4}|-\d{2}-\d{4})$")
+SPECIALISED = re.compile(
+    r"^ft:|audio|realtime|search|transcribe|tts|image|embed|moderation|guard"
+    r"|computer-use|robotics|customtools|preview|-exp|instruct"
+)
+NAME_PART = re.compile(r"\d+|[a-z]+")
+
+
+def _shelf(label: str) -> int:
+    """0 for a vendor's -latest alias, 1 for a general model, 2 for a snapshot or a special use."""
+    if SNAPSHOT.search(label) or SPECIALISED.search(label):
+        return 2
+    return 0 if label.endswith("-latest") else 1
+
+
+def _newest_first(label: str) -> tuple[tuple[int, int, str], ...]:
+    """Versions descending, a point release before its base, and the base before a variant.
+
+    So gpt-5-2, gpt-5-1, gpt-5, gpt-5-mini, gpt-4.1.
+    """
+    parts = tuple(
+        (0, -int(part), "") if part.isdigit() else (2, 0, part)
+        for part in NAME_PART.findall(label.lower())
     )
+    return (*parts, (1, 0, ""))
+
+
+def _listing_order(model: CatalogModel) -> tuple[int, tuple[tuple[int, int, str], ...]]:
+    return (_shelf(model.label), _newest_first(model.label))
+
+
+def _catalog_models(provider: str, *, qualified: bool) -> tuple[CatalogModel, ...]:
+    """The provider's tool-calling models, newest general ones first: LiteLLM lists them in no useful order."""
+    listed = {
+        model.name: model
+        for model in (
+            CatalogModel(
+                name=info.qualified_id if qualified else info.id,
+                label=info.id.removeprefix(f"{provider}/"),
+                reasoning=bool(info.supports_reasoning),
+                vision=bool(info.supports_vision),
+            )
+            for info in catalog.list_models(provider)
+            if info.supports_function_calling is not False
+        )
+    }
+    return tuple(sorted(listed.values(), key=_listing_order))
 
 
 class EngineModels:
