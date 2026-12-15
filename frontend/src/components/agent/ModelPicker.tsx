@@ -750,7 +750,7 @@ export function ModelPicker({
   const current = findRow(ais, selected?.id ?? null)
   const currentAi = current.ai
   const browsed = ais.find((ai) => ai.key === browsing) ?? currentAi ?? ais[0]
-  const selectedLabel = modelLabel(selected) || 'Choose a model'
+  const selectedLabel = modelLabel(selected) || 'Select a model'
   const selectedOnPlan = isSubscriptionModel(selected?.model_name)
   const selectedRefusal = pinRefusal(selected, pin, titles) ?? turnRefusal(selected, readiness)
   const canReason = selected?.supports_reasoning ?? false

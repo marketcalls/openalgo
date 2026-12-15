@@ -15,6 +15,7 @@ let models: AgentModel[] = []
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
+  listModelCatalog: async () => [],
 }))
 
 const css = readFileSync(join(process.cwd(), 'src', 'index.css'), 'utf8')
@@ -52,22 +53,31 @@ describe('the agent pages move as designed', () => {
   })
 
   it('draws every icon at a 1.9 stroke inside the agent pages', () => {
-    expect(css).toMatch(/\[data-agent-ui\] :where\(svg\.lucide\[stroke-width='2'\]\) \{\s*stroke-width: 1\.9;/)
+    expect(css).toMatch(
+      /\[data-agent-ui\] :where\(svg\.lucide\[stroke-width='2'\]\) \{\s*stroke-width: 1\.9;/
+    )
   })
 
   it('holds every animation still for reduced motion', () => {
     const still = css.slice(css.lastIndexOf('@media (prefers-reduced-motion: reduce)'))
-    for (const selector of ['.icon-swap-in', '.check-pop', '.menu-in', '.mascot-in', '.side-panel', '.chevron-turn']) {
+    for (const selector of [
+      '.icon-swap-in',
+      '.check-pop',
+      '.menu-in',
+      '.mascot-in',
+      '.side-panel',
+      '.chevron-turn',
+    ]) {
       expect(still, selector).toContain(selector)
     }
   })
 })
 
 describe('the agent pages keep their measured sizes', () => {
-  it('opens the model menu at 380px with a 56px rail, 36px providers and 30px rows', async () => {
+  it('opens the model menu at 340px with 32px rows, and its pages keep them', async () => {
     models = [
       modelRow({ id: 1, is_default: true, supports_reasoning: true }),
-      modelRow({ id: 2, display_name: 'GPT Two' }),
+      modelRow({ id: 2, model_name: 'gpt-two', display_name: 'GPT Two' }),
     ]
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
@@ -85,20 +95,24 @@ describe('the agent pages keep their measured sizes', () => {
     expectClasses(trigger, 'h-8', 'rounded-full', 'text-[13px]')
     await userEvent.click(trigger)
 
-    expectClasses(await screen.findByRole('menu'), 'w-[380px]', 'rounded-xl', 'p-0')
-    const rail = screen.getByRole('group', { name: 'Providers' })
-    expectClasses(rail, 'w-14', 'p-2')
-    for (const entry of within(rail).getAllByRole('menuitemradio')) {
-      expectClasses(entry, 'size-9', 'rounded-[8px]')
+    expectClasses(await screen.findByRole('menu'), 'w-[340px]', 'rounded-xl', 'p-0')
+    expectClasses(screen.getByRole('menuitemradio', { name: /^Use Scout's model/ }), 'h-9')
+    for (const name of [/^AI: /, /^Model: /]) {
+      expectClasses(screen.getByRole('menuitem', { name }), 'h-8', 'text-[13px]', 'rounded-md')
     }
-    for (const row of within(screen.getByRole('group', { name: 'Suggested' })).getAllByRole(
+    for (const level of within(screen.getByRole('group', { name: 'Thinking' })).getAllByRole(
       'menuitemradio'
     )) {
-      expectClasses(row, 'h-[30px]', 'text-[13px]', 'rounded-md')
+      expectClasses(level, 'h-7', 'rounded-full')
     }
-    expectClasses(screen.getByRole('menuitemradio', { name: /^Use Scout's model/ }), 'h-9')
-    expectClasses(screen.getByRole('group', { name: 'Reasoning' }).parentElement, 'h-10')
     expectClasses(screen.getByRole('menuitem', { name: 'Manage models' }).parentElement, 'h-9')
+
+    await userEvent.click(screen.getByRole('menuitem', { name: /^Model: / }))
+    for (const row of within(screen.getByRole('group', { name: 'Your models' })).getAllByRole(
+      'menuitemradio'
+    )) {
+      expectClasses(row, 'h-8', 'text-[13px]', 'rounded-md')
+    }
   })
 
   it('lays a panel row at least 46px tall and shows the bot at 64px', () => {
