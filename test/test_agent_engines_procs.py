@@ -720,6 +720,15 @@ class TestWindowsScratchRootIsThisAccountsAlone:
         root = base / "engines"
         root.mkdir(parents=True)
         lists_out_of_reach(root)
+        trial = tmp_path / "trial"
+        trial.mkdir()
+        lists_out_of_reach(trial)
+        try:
+            win_access.protect(trial)
+        except OSError:
+            pass
+        else:
+            pytest.skip("this account may change any access list (an elevated runner)")
         (root / "home-opencode").mkdir()
         (root / "home-opencode" / "kept.txt").write_text("kept", encoding="utf-8")
         monkeypatch.setattr(procs, "SCRATCH_BASE", base)
