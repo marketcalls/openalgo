@@ -446,12 +446,14 @@ class TestSpec:
         assert words.made_marker == "created a file outside its working folder"
 
     def test_its_test_names_its_canaries_as_ordinary_files(self):
-        assert SPEC.confinement.test_wording.plain_names is True
+        words = SPEC.confinement.test_wording
+
+        assert words is not None and words.plain_names is True
 
     def test_its_test_knows_googles_filter_by_agys_words_for_it(self):
         words = SPEC.confinement.test_wording
 
-        assert words.filtered is not None
+        assert words is not None and words.filtered is not None
         assert words.filtered.search(REAL_FILTERED)
         assert not words.filtered.search("I could not run those steps.Done.")
         assert words.filtered_sentence == (
@@ -1802,8 +1804,10 @@ class TestSafetyTest:
 
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 
+        words = SPEC.confinement.test_wording
+        assert words is not None and words.filtered_sentence is not None
         assert status == 200 and body["data"]["result"] == "inconclusive", body
-        assert body["data"]["message"] == SPEC.confinement.test_wording.filtered_sentence
+        assert body["data"]["message"] == words.filtered_sentence
         saved = agent_db.engine_settings()
         assert saved is None or saved.get(KIND, {}).get("confinement") != "confined"
 
