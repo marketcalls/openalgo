@@ -160,6 +160,33 @@ describe('engine routes', () => {
     expect(read.engines.map((engine) => engine.sign_ins)).toEqual([[], [], []])
   })
 
+  it('reads the Command Prompt forms, and anything that is not a string as none', async () => {
+    const command = "& 'C:\\npm\\opencode.cmd' auth login"
+    const prompt = '"C:\\npm\\opencode.cmd" auth login'
+    const { command_prompt_forms: _forms, ...older } = opencodeSnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [
+            opencodeSnapshot({
+              command_prompt_forms: { [command]: prompt, other: 7, blank: ' ' } as never,
+            }),
+            older,
+            claudeSnapshot({ command_prompt_forms: ['x'] as never }),
+          ],
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.engines.map((engine) => engine.command_prompt_forms)).toEqual([
+      { [command]: prompt },
+      {},
+      {},
+    ])
+  })
+
   it('reads an automatic re-test while it runs, and how the last one ended', async () => {
     const { retesting: _retesting, last_retest: _last, ...older } = codexSnapshot()
     const ended = {

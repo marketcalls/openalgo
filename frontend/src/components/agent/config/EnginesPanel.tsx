@@ -87,6 +87,20 @@ function CommandLine({ command }: { command: string }) {
   )
 }
 
+function EngineCommand({ engine, command }: { engine: EngineSnapshot; command: string }) {
+  const forms = engine.command_prompt_forms
+  const prompt = Object.hasOwn(forms, command) ? forms[command] : undefined
+  if (!prompt) return <CommandLine command={command} />
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs text-muted-foreground">In PowerShell:</p>
+      <CommandLine command={command} />
+      <p className="text-xs text-muted-foreground">In Command Prompt:</p>
+      <CommandLine command={prompt} />
+    </div>
+  )
+}
+
 interface RescanProps {
   onRescan: () => void
   rescanBusy: boolean
@@ -96,7 +110,7 @@ interface RescanProps {
 type RescanButtonProps = Pick<RescanProps, 'onRescan' | 'rescanBusy'>
 
 function whereToRun(shell: EngineCommandShell): string {
-  return shell === 'powershell' ? 'in PowerShell' : 'in a terminal'
+  return shell === 'powershell' ? 'in PowerShell or Command Prompt' : 'in a terminal'
 }
 
 function CheckAgain({ onRescan, rescanBusy }: RescanButtonProps) {
@@ -111,7 +125,9 @@ function InstallHelp({ engine }: { engine: EngineSnapshot }) {
   const docs = httpsUrl(engine.docs_url)
   return (
     <>
-      {engine.install_command ? <CommandLine command={engine.install_command} /> : null}
+      {engine.install_command ? (
+        <EngineCommand engine={engine} command={engine.install_command} />
+      ) : null}
       {docs ? (
         <p className="text-xs">
           <a
@@ -200,13 +216,13 @@ function PerProviderSignIn({
         {where} on the machine running OpenAlgo, then check again. OpenAlgo never signs in to{' '}
         {engine.title} for you.
       </p>
-      <CommandLine command={signIn} />
+      <EngineCommand engine={engine} command={signIn} />
       {engine.sign_out_command && engine.sign_in_method !== 'free' ? (
         <>
           <p className="text-sm text-muted-foreground">
             To remove one, run this {where} and choose it:
           </p>
-          <CommandLine command={engine.sign_out_command} />
+          <EngineCommand engine={engine} command={engine.sign_out_command} />
         </>
       ) : null}
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
@@ -239,7 +255,7 @@ function TerminalSignIn({
         Sign in to {engine.title} yourself, {whereToRun(commandShell)} on the machine running
         OpenAlgo, then check again. OpenAlgo never signs in to {engine.title} for you.
       </p>
-      <CommandLine command={engine.sign_in_command} />
+      <EngineCommand engine={engine} command={engine.sign_in_command} />
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
     </div>
   )

@@ -2421,7 +2421,7 @@ def _sign_in_method(row: Mapping[str, Any]) -> str | None:
 
 def _where_to_run(ctx: Any) -> str:
     """Where a shown command is typed, in the words of a trader's sentence."""
-    shell = "PowerShell" if ctx.shell == "powershell" else "a terminal"
+    shell = "PowerShell or Command Prompt" if ctx.shell == "powershell" else "a terminal"
     return f"in {shell} on the machine running OpenAlgo"
 
 
@@ -2492,6 +2492,7 @@ def _engine_snapshot(
         "sign_in_kind": sign_in.kind,
         "sign_in_command": row["sign_in_command"],
         "sign_out_command": row["sign_out_command"],
+        "command_prompt_forms": row["command_prompt_forms"],
         "sign_in_per_provider": sign_in.per_provider,
         "sign_ins": spec.sign_ins() if spec.sign_ins is not None else [],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
@@ -2866,6 +2867,7 @@ def _engine_sign_in_command(kind: str) -> str | None:
         spec,
         state.path if state is not None else None,
         engine_discovery.command_context(remote_client=_browser_is_remote()),
+        spoken=True,
     )
 
 
@@ -3021,7 +3023,7 @@ def sign_out_engine(kind: str):
         ctx = engine_discovery.command_context(remote_client=_browser_is_remote())
         command = None
         if state is not None and state.installed:
-            command = engine_discovery.sign_out_command(spec, state.path, ctx)
+            command = engine_discovery.sign_out_command(spec, state.path, ctx, spoken=True)
         where = _where_to_run(ctx)
         return _error(
             f"Sign {spec.title} out yourself, {where}: {command}"

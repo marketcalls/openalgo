@@ -589,7 +589,7 @@ describe('EnginesPanel', () => {
     expect(screen.queryByText(/with an API key/)).not.toBeInTheDocument()
   })
 
-  it('names PowerShell where the commands are written for it', async () => {
+  it('names both Windows shells where the commands are written for them', async () => {
     const command = String.raw`& 'C:\Users\a b\npm\claude.cmd' auth login`
     served = listing(
       [
@@ -601,11 +601,54 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const claude = await row('Claude Code')
-    expect(within(claude).getByText(/yourself, in PowerShell on the machine/)).toBeVisible()
+    expect(
+      within(claude).getByText(/yourself, in PowerShell or Command Prompt on the machine/)
+    ).toBeVisible()
     expect(within(claude).getByText(command)).toBeInTheDocument()
     const codex = await row('Codex')
-    expect(within(codex).getByText(/command in PowerShell on that machine/)).toBeVisible()
+    expect(
+      within(codex).getByText(/command in PowerShell or Command Prompt on that machine/)
+    ).toBeVisible()
     expect(screen.queryByText(/in a terminal/)).not.toBeInTheDocument()
+  })
+
+  it('labels each shell when a Windows command has a Command Prompt form', async () => {
+    const powershell = String.raw`& 'C:\Users\trader\AppData\Roaming\npm\opencode.cmd' auth login`
+    const prompt = String.raw`"C:\Users\trader\AppData\Roaming\npm\opencode.cmd" auth login`
+    const logout = String.raw`& 'C:\Users\trader\AppData\Roaming\npm\opencode.cmd' auth logout`
+    const promptLogout = String.raw`"C:\Users\trader\AppData\Roaming\npm\opencode.cmd" auth logout`
+    served = listing(
+      [
+        opencodeSnapshot({
+          signed_in: false,
+          sign_in_method: null,
+          sign_in_command: powershell,
+          sign_out_command: logout,
+          command_prompt_forms: { [powershell]: prompt, [logout]: promptLogout },
+        }),
+      ],
+      { command_shell: 'powershell' }
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getAllByText('In PowerShell:')).toHaveLength(2)
+    expect(within(opencode).getAllByText('In Command Prompt:')).toHaveLength(2)
+    for (const command of [powershell, prompt, logout, promptLogout]) {
+      expect(within(opencode).getByText(command)).toBeInTheDocument()
+    }
+  })
+
+  it('shows a command both Windows shells run by name once, with no shell label', async () => {
+    served = listing([claudeSnapshot({ signed_in: false, sign_in_command: 'claude auth login' })], {
+      command_shell: 'powershell',
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText('claude auth login')).toBeInTheDocument()
+    expect(within(claude).queryByText('In PowerShell:')).not.toBeInTheDocument()
+    expect(within(claude).queryByText('In Command Prompt:')).not.toBeInTheDocument()
   })
 
   it('says why an engine cannot be confined, offers the test again and no Enable', async () => {

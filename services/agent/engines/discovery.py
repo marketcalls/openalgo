@@ -42,6 +42,7 @@ waits on a probe and returns::
           "sign_in_kind": "terminal" | "device",
           "sign_in_command": str | None,  # absolute path, server prefix when needed
           "sign_out_command": str | None,
+          "command_prompt_forms": {str: str},  # Windows: a command above -> its Command Prompt form
           "docs_url": str,
           "models": {                     # None until the program is found and asked
             "source": "cli" | "openalgo" | None,   # None: no list, see "note"
@@ -1171,6 +1172,8 @@ class CommandContext:
     run_as: str | None = None
     home: str | None = None
     container: str | None = None
+    path_env: str | None = None
+    pathext: str | None = None
 
     @property
     def shell(self) -> str:
@@ -1191,7 +1194,9 @@ def command_context(
         return CommandContext("linux", home=home, container=container)
     platform = current_platform()
     if platform == "win32":
-        return CommandContext(platform)
+        return CommandContext(
+            platform, path_env=source.get("PATH") or "", pathext=source.get("PATHEXT")
+        )
     home = source.get("HOME") or str(Path.home())
     user = source.get("USER") or source.get("LOGNAME") or ""
     account_home: str | None = None
@@ -1247,17 +1252,92 @@ def _powershell_word(word: str, *, quote: bool = False) -> str:
     return f"'{word}'"
 
 
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9._/:-]+")
+_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD"
+# Command Prompt expands %name% inside double quotes too, and !name! where
+# delayed expansion is on; a double quote cannot be quoted at all.
+_COMMAND_PROMPT_UNQUOTABLE = re.compile(r'["%!\x00-\x1f]')
+
+
+def _windows_name(ctx: CommandContext, path: str) -> str | None:
+    """The bare name both Windows shells run ``path`` by from the search path, or None.
+
+    Command Prompt takes the first folder on ``PATH`` holding the name with an
+    extension from ``PATHEXT``, in that order. PowerShell looks in the same
+    folders but runs ``<name>.ps1`` first, such as the one npm writes next to
+    its ``.cmd``, and Windows' default script policy refuses to run it.
+    """
+    folder, _, file_name = path.replace("\\", "/").rpartition("/")
+    name, dot, suffix = file_name.rpartition(".")
+    extensions = [ext.lower() for ext in (ctx.pathext or _WINDOWS_PATHEXT).split(";") if ext]
+    if not folder or not dot or f".{suffix.lower()}" not in extensions:
+        return None
+    if not _PLAIN_WORD.fullmatch(name):
+        return None
+    for entry in (ctx.path_env or "").split(";"):
+        entry = entry.strip().strip('"')
+        if not entry:
+            continue
+        found = next(
+            (
+                candidate
+                for candidate in (os.path.join(entry, name + ext) for ext in extensions)
+                if os.path.isfile(candidate)
+            ),
+            None,
+        )
+        script = os.path.isfile(os.path.join(entry, f"{name}.ps1"))
+        if found is None and not script:
+            continue
+        return name if not script and found and _norm(found) == _norm(path) else None
+    return None
+
+
+def _command_prompt_word(word: str, *, quote: bool = False) -> str | None:
+    if not quote and _PLAIN_WORD.fullmatch(word):
+        return word
+    if _COMMAND_PROMPT_UNQUOTABLE.search(word):
+        return None
+    return f'"{word}"'
+
+
 def _program_command(ctx: CommandContext, path: str, args: Iterable[str]) -> str:
     """``path`` and ``args`` as the person types them on that machine.
 
-    Windows gets PowerShell's call operator: PowerShell, the default shell of
-    Windows Terminal, reads a quoted path at the start of a line as a string,
-    not as a command, and refuses the words after it.
+    On Windows a program both shells run by its bare name from ``PATH``
+    (:func:`_windows_name`) is written by that name. Any other gets
+    PowerShell's call operator: PowerShell, the default shell of Windows
+    Terminal, reads a quoted path at the start of a line as a string, not as
+    a command, and refuses the words after it; :func:`_command_prompt_command`
+    is its Command Prompt form.
     """
+    args = list(args)
     if ctx.platform == "win32":
+        name = _windows_name(ctx, path)
+        if name is not None and all(_PLAIN_WORD.fullmatch(arg) for arg in args):
+            return " ".join([name, *args])
         words = [_powershell_word(path, quote=True), *(_powershell_word(arg) for arg in args)]
         return " ".join(["&", *words])
     return shlex.join([*_prefix(ctx), path, *args])
+
+
+def _command_prompt_command(ctx: CommandContext, path: str, args: Iterable[str]) -> str | None:
+    """Command Prompt's form of a Windows command written for PowerShell, or None
+    when :func:`_program_command` wrote one both shells run, or when a word
+    cannot be quoted for Command Prompt."""
+    args = list(args)
+    if ctx.platform != "win32" or not _program_command(ctx, path, args).startswith("& "):
+        return None
+    words = [_command_prompt_word(path, quote=True), *(_command_prompt_word(arg) for arg in args)]
+    return None if None in words else " ".join(word for word in words if word is not None)
+
+
+def _spoken(ctx: CommandContext, path: str, args: Iterable[str]) -> str:
+    """A command for a sentence: both Windows forms, each named, when there are two."""
+    args = list(args)
+    command = _program_command(ctx, path, args)
+    prompt = _command_prompt_command(ctx, path, args)
+    return command if prompt is None else f"{command} (PowerShell) or {prompt} (Command Prompt)"
 
 
 def _install_step(spec: EngineSpec, ctx: CommandContext) -> InstallStep | None:
@@ -1321,27 +1401,55 @@ def update_command(
     return install_command(spec, ctx)[0]
 
 
-def sign_in_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
+def sign_in_command(
+    spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
+) -> str | None:
     """The terminal sign-in, with the absolute path: a per-user install's folder
-    (``~/.local/bin``) is not on sudo's ``secure_path``."""
+    (``~/.local/bin``) is not on sudo's ``secure_path``. ``spoken`` is for a
+    sentence: on Windows it names both shells' forms when there are two."""
     if not path:
         return None
+    if spoken:
+        return _spoken(ctx, path, spec.sign_in.terminal_args)
     return _program_command(ctx, path, spec.sign_in.terminal_args)
 
 
 def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
-    """The CLI's own command with ``args`` as the trader types it on the machine
-    that runs OpenAlgo: the program last found, else its name, with the server
-    or ``docker exec`` prefix."""
+    """The CLI's own command with ``args`` as the trader reads it in a sentence
+    on the machine that runs OpenAlgo: the program last found, else its name,
+    with the server or ``docker exec`` prefix, and both Windows shells' forms
+    when there are two."""
     state = current_state(spec.kind)
     path = state.path if state is not None and state.path else spec.cli_names[0]
-    return _program_command(command_context(remote_client=True), path, args)
+    return _spoken(command_context(remote_client=True), path, args)
 
 
-def sign_out_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
+def sign_out_command(
+    spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
+) -> str | None:
     if not path or not spec.sign_in.logout_args:
         return None
+    if spoken:
+        return _spoken(ctx, path, spec.sign_in.logout_args)
     return _program_command(ctx, path, spec.sign_in.logout_args)
+
+
+def command_prompt_forms(
+    spec: EngineSpec, state: EngineState, ctx: CommandContext
+) -> dict[str, str]:
+    """Each command the row shows for ``state``'s program, as PowerShell's form,
+    mapped to its Command Prompt form, where the two differ."""
+    if ctx.platform != "win32" or state.installed is not True or not state.path:
+        return {}
+    shown = [spec.sign_in.terminal_args, spec.sign_in.logout_args]
+    if state.update_in_place:
+        shown.append(spec.install.update_args)
+    forms = {}
+    for args in shown:
+        prompt = _command_prompt_command(ctx, state.path, args) if args else None
+        if prompt is not None:
+            forms[_program_command(ctx, state.path, args)] = prompt
+    return forms
 
 
 def _iso(stamp: float | None) -> str | None:
@@ -1392,6 +1500,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         "sign_in_kind": spec.sign_in.kind,
         "sign_in_command": None,
         "sign_out_command": None,
+        "command_prompt_forms": {},
         "docs_url": spec.install.docs_url,
         "models": None,
         "checked_at": None,
@@ -1419,6 +1528,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         sandbox_blocked=state.sandbox_blocked,
         sign_in_command=sign_in_command(spec, state.path, ctx) if state.installed else None,
         sign_out_command=sign_out_command(spec, state.path, ctx) if state.installed else None,
+        command_prompt_forms=command_prompt_forms(spec, state, ctx),
         models=_models_row(state.models),
         checked_at=_iso(state.checked_at),
     )

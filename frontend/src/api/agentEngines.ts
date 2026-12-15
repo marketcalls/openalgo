@@ -222,6 +222,12 @@ export interface EngineSnapshot {
   /** The CLI's own sign-out from a terminal, in the same form, or null when it has none. */
   sign_out_command: string | null
   /**
+   * On Windows, each command shown for this engine that is written for
+   * PowerShell, mapped to the same command for Command Prompt. Empty off
+   * Windows and when a command runs in both shells as written.
+   */
+  command_prompt_forms: Record<string, string>
+  /**
    * The CLI keeps one sign-in per provider (OpenCode): its sign-in command adds
    * a provider or replaces a key, so both commands stay useful while it is
    * signed in.
@@ -350,6 +356,15 @@ function readRetest(retest: unknown): EngineRetest | null {
   return { result: readTestResult(result), message, at }
 }
 
+function readPromptForms(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== ''
+    )
+  )
+}
+
 function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
   const confinementReason = engine.confinement_reason
   return {
@@ -367,6 +382,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
       typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
         ? engine.sign_out_command
         : null,
+    command_prompt_forms: readPromptForms(engine.command_prompt_forms),
     sign_in_per_provider: engine.sign_in_per_provider === true,
     sign_ins: Array.isArray(engine.sign_ins) ? engine.sign_ins : [],
     test_model: typeof engine.test_model === 'string' ? engine.test_model : null,
