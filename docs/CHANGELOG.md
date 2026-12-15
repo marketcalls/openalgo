@@ -68,6 +68,15 @@ fix, live in [docs/releases](releases/).
   safety test says "OpenAlgo could not confirm that Antigravity runs
   OpenAlgo's own agent" and no longer blames Antigravity's default model or
   suggests choosing a model from another sign-in.
+- **Pick an Antigravity model.** Agent settings lists the models your
+  Google account offers in Antigravity, by their names, in Model to add and
+  Model to test on, after "Its default model", which stays as it was. A
+  model added from the list answers in the chat and in bots, and the safety
+  test on it says "It ran on" that model. For a model with thinking levels
+  the row takes a reasoning setting, and the chat's reasoning picks the
+  model's level where the model offers it. OpenAlgo learns the list by
+  starting Antigravity as for a reply and asking it for a session, which it
+  closes without sending a prompt.
 - **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
   servers, plugins and rules are not loaded. If the machine has an
   Antigravity administrator policy file (`admin_settings.json`), OpenAlgo

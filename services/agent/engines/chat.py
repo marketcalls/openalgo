@@ -42,6 +42,7 @@ from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CLAUDE_CODE, CODEX
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.codex_stream import MAX_MODEL_CHARS, bounded_text
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec, tool_prefix_of
@@ -75,6 +76,8 @@ PDF_ENGINES = frozenset({"claude_code"})
 
 #: The engines whose CLI takes the composer's reasoning effort.
 TAKES_EFFORT = frozenset({"claude_code", "codex"})
+#: The efforts that name a thinking level.
+EFFORT_LEVELS = frozenset(agent_db.REASONING_EFFORTS) - {"off"}
 
 TRIPWIRE_TOOL_PREFIX = "engine:"
 
@@ -493,6 +496,27 @@ def turn_model(spec: EngineSpec, chosen: str | None) -> str | None:
     return first_added_model(spec.kind) or confinement.account_default_model(spec.kind)
 
 
+def levels_by_model(spec: EngineSpec) -> bool:
+    """Whether ``spec`` takes the effort as its model's thinking level, which only
+    some of its models offer (``AcpLaunch.effort_option``)."""
+    launch = spec.launch
+    return isinstance(launch, AcpLaunch) and launch.effort_option is not None
+
+
+def _thinks(spec: EngineSpec, model: str | None) -> bool:
+    """Whether ``model``, or for None the default the engine listed, offers a level
+    an effort names."""
+    if not levels_by_model(spec):
+        return False
+    state = discovery.current_state(spec.kind)
+    models = state.models if state is not None else None
+    if models is None:
+        return False
+    wanted = model if model is not None else models.default
+    listed = next((option for option in models.options if option.id == wanted), None)
+    return listed is not None and not EFFORT_LEVELS.isdisjoint(listed.levels)
+
+
 def _model_options(kind: str) -> dict[str, str]:
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
@@ -554,7 +578,7 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
             "display_name": display_name,
             "base_url": None,
             "default_reasoning_effort": "off",
-            "supports_reasoning": kind in TAKES_EFFORT,
+            "supports_reasoning": kind in TAKES_EFFORT or _thinks(spec, model),
             "supports_vision": False,
             "tools_unreliable": False,
             "enabled": True,
@@ -1001,8 +1025,12 @@ def engine_commands(context: ToolContext, kind: str) -> EngineCommands | None:
 
 
 def effort_for(turn: EngineTurn, requested: str | None, row: AgProviderModel) -> str | None:
-    """The composer's effort, else the row's default; None for an engine that takes none."""
-    if turn.spec.kind not in TAKES_EFFORT:
+    """The composer's effort, else the row's default; None for an engine that takes
+    none, and for a row whose model offers no level of an engine whose models each
+    offer their own (:func:`levels_by_model`)."""
+    spec = turn.spec
+    by_model = levels_by_model(spec) and bool(row.supports_reasoning)
+    if spec.kind not in TAKES_EFFORT and not by_model:
         return None
     effort = requested or str(row.default_reasoning_effort or "")
     return effort if effort in agent_db.REASONING_EFFORTS and effort != "off" else None

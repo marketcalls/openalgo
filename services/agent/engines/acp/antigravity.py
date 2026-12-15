@@ -77,6 +77,18 @@ session start agy unpacks its built-in plugins under
 ``<home>/.gemini/antigravity-cli/builtin``; :func:`prepare` removes their
 folder, which agy does not restore while its checksum file stands.
 
+Its models are those a session of its own offers (``models.py``): agy started
+as for a turn, its home prepared, a session opened with no MCP server and
+closed without a prompt. agy 1.5.31 offers them in the ``model`` select of a
+session's ``configOptions``, by name, and the current model's thinking levels
+in ``thought_level`` (``none`` to ``max``); the listing switches that session
+to each model in turn to learn its levels, which agy keeps for that session
+alone. A turn on a chosen model switches its session to it with
+``session/set_config_option``, then sets the trader's reasoning as the model's
+``thought_level`` where the model offers that level (``AcpLaunch.effort_option``).
+agy 1.5.31 sends its command list again after each switch, and each list must
+pass the same check as the first.
+
 ``agy acp`` 1.5.30 takes neither ``--disable-slash-commands`` nor
 ``--disable-memory`` (it exits with its usage). It offers its own commands in
 every session (``/swarm``, ``/browser``, its skills); the ACP core never sends
@@ -118,6 +130,7 @@ from services.agent.engines.spec import (
     EngineSpec,
     Install,
     InstallStep,
+    ModelList,
     PastedCode,
     SafetyTestWording,
     SignIn,
@@ -743,9 +756,11 @@ SPEC = EngineSpec(
             "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
         }
     },
+    models=ModelList(live_args=LAUNCH_ARGS),
     launch=AcpLaunch(
         args=LAUNCH_ARGS,
         model_option="model",
+        effort_option="thought_level",
         own_calls_end_first=True,
         error_sentence=error_sentence,
         prepare=prepare,

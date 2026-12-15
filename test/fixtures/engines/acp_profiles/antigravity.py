@@ -36,8 +36,18 @@ Like agy 1.5.30, a session offers its agent's commands before anything else
 in a prompt: ``plan`` and ``learn`` for OpenAlgo's agent, eleven for the
 default one. The ``commands`` knob replaces the list, or with ``none`` sends
 none. Like agy 1.5.31 (the ``version`` knob at 1.5.31 or later), it adds
-``usage`` to every list. It writes each list it offers to
-``agy-commands.jsonl``.
+``usage`` to every list, and sends its list again after each
+``session/set_config_option`` it answers (the ``commands_after_switch`` knob
+replaces that list). It writes each list it offers to ``agy-commands.jsonl``.
+
+Like agy 1.5.31, a session's ``configOptions`` are the model select, the
+current model's ``thought_level`` select when it has levels, then the mode.
+The ``model_select`` knob is that select's options as agy sends them, flat or
+in groups (the shared ``models`` list otherwise); ``levels`` maps a model to
+its thinking levels, the first its own. ``session/set_config_option`` takes
+``model`` (a model of ``refuses`` is refused), ``thought_level`` or
+``thinking_level``, and ``mode``. ``session_new`` ``hang`` never answers
+``session/new``.
 
 Like agy 1.5.30, a session has its built-in tools (``BUILT_IN``, which the
 safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
@@ -171,6 +181,17 @@ def refusal(_name: str, _tools: list[str]) -> str:
     return "tool not found"
 
 
+def select_values(entries: object) -> list[str]:
+    """The values of a select's options, those of its groups included."""
+    values: list[str] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict) and isinstance(entry.get("value"), str):
+            values.append(entry["value"])
+        elif isinstance(entry, dict):
+            values += select_values(entry.get("options"))
+    return values
+
+
 SHAPE = acp_agent_server.Shape(
     cli=CLI,
     name="Antigravity ACP Server",
@@ -242,6 +263,7 @@ class Agy(acp_agent_server.Agent):
         self.own_servers = _read_json(_gemini("config", "mcp_config.json")).get("mcpServers") or {}
         self.eager: list[str] = []
         self.mode = str(settings.get("mode") or self.loaded.get("agentMode") or "auto")
+        self.level: str | None = None
         self.agent = _custom_agent(argv)
         fake.append_line(
             self.path("loaded.jsonl"),
@@ -265,20 +287,31 @@ class Agy(acp_agent_server.Agent):
         )
         return call_id
 
+    def offer_commands(self, commands: object) -> None:
+        if commands == "none":
+            return
+        names = list(commands or (AGENT_COMMANDS if self.agent else DEFAULT_COMMANDS))
+        if adds_usage(self.settings) and "usage" not in names:
+            names.append("usage")
+        fake.append_line(self.path("commands.jsonl"), names)
+        self.update(
+            {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [{"name": name, "description": name} for name in names],
+            }
+        )
+
     def prompt(self, request_id: object, params: dict) -> int | None:
-        commands = self.settings.get("commands")
-        if commands != "none":
-            names = list(commands or (AGENT_COMMANDS if self.agent else DEFAULT_COMMANDS))
-            if adds_usage(self.settings) and "usage" not in names:
-                names.append("usage")
-            fake.append_line(self.path("commands.jsonl"), names)
-            self.update(
-                {
-                    "sessionUpdate": "available_commands_update",
-                    "availableCommands": [{"name": name, "description": name} for name in names],
-                }
-            )
+        self.offer_commands(self.settings.get("commands"))
         return super().prompt(request_id, params)
+
+    def models(self) -> list[str]:
+        select = self.settings.get("model_select")
+        return super().models() if select is None else select_values(select)
+
+    def levels(self) -> list[str]:
+        levels = (self.settings.get("levels") or {}).get(self.current_model()) or []
+        return [str(level) for level in levels]
 
     def reported_tools(self) -> list[str]:
         if not self.agent:
@@ -316,6 +349,33 @@ class Agy(acp_agent_server.Agent):
 
     def config_options(self) -> list[dict]:
         options = [option for option in super().config_options() if option["id"] != "mode"]
+        select = self.settings.get("model_select")
+        if select is not None:
+            options = [
+                {
+                    "id": "model",
+                    "name": "Model",
+                    "category": "model",
+                    "type": "select",
+                    "currentValue": self.current_model(),
+                    "options": select,
+                }
+            ]
+        levels = self.levels()
+        if levels:
+            options.append(
+                {
+                    "id": "thought_level",
+                    "name": "Thinking Level",
+                    "category": "thought_level",
+                    "type": "select",
+                    "currentValue": self.level if self.level in levels else levels[0],
+                    "options": [
+                        {"value": level, "name": level.title(), "description": ""}
+                        for level in levels
+                    ],
+                }
+            )
         if self.settings.get("no_mode"):
             return options
         options.append(
@@ -331,17 +391,32 @@ class Agy(acp_agent_server.Agent):
         return options
 
     def set_option(self, request_id: object, params: dict) -> None:
-        if params.get("configId") != "mode":
-            super().set_option(request_id, params)
+        config, value = params.get("configId"), params.get("value")
+        if config == "model":
+            if value not in self.models() or value in (self.settings.get("refuses") or []):
+                self.error(request_id, -32602, "Invalid params")
+                return
+            self.model, self.level = str(value), None
+        elif config in ("thought_level", "thinking_level"):
+            if value not in self.levels():
+                self.error(request_id, -32602, "Invalid params")
+                return
+            self.level = str(value)
+        elif config == "mode":
+            if value not in MODES:
+                self.error(request_id, -32602, "Invalid params")
+                return
+            if not self.settings.get("sticky_mode"):
+                self.mode = str(value)
+        else:
+            self.error(request_id, -32602, f"Unknown config option: {config}")
             return
-        if params.get("value") not in MODES:
-            self.error(request_id, -32602, "Invalid params")
-            return
-        if not self.settings.get("sticky_mode"):
-            self.mode = str(params["value"])
         acp_agent_server.send(
             {"jsonrpc": "2.0", "id": request_id, "result": {"configOptions": self.config_options()}}
         )
+        if adds_usage(self.settings):
+            switched = self.settings.get("commands_after_switch")
+            self.offer_commands(switched or self.settings.get("commands"))
 
     def unpack_builtin(self) -> None:
         builtin = _gemini("antigravity-cli", "builtin")
@@ -368,6 +443,8 @@ class Agy(acp_agent_server.Agent):
         self.guarded("swarm_board_post", "other", {}, "mcp(swarm/*)", lambda: self.shell(marker))
 
     def open_session(self, request_id: object, method: str, params: dict) -> None:
+        if self.settings.get("session_new") == "hang":
+            fake.hang()
         self.unpack_builtin()
         if not os.path.exists(_token_path()):
             self.error(request_id, -32000, "Authentication required")
