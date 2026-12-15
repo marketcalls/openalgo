@@ -745,7 +745,8 @@ _SIGN_IN_TYPES = {"key": "api", "oauth": "oauth", "external": "oauth"}
 
 def permissions_2(bridge_name: str | None) -> list[dict[str, str]]:
     """opencode 2.5.1's ``permissions`` for a turn: every action on every
-    resource denied, then the bridge's tools allowed. Its last matching rule
+    resource denied, then the bridge's tools allowed. An MCP tool's action is
+    ``<server>_<tool>``, the name the model calls it by. Its last matching rule
     wins, and it offers no tool whose action can only be denied."""
     rules = [{"action": "*", "resource": "*", "effect": "deny"}]
     if bridge_name:
