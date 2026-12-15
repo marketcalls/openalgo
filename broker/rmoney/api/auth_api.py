@@ -106,10 +106,18 @@ def authenticate_broker(request_token=None):
         user_id = session.get("userID")
         logger.info("RMoney auth token received")
 
-        feed_token, _feed_user_id, feed_error = get_feed_token()
+        feed_token, feed_user_id, feed_error = get_feed_token()
         if feed_error:
             logger.warning(f"RMoney feed token error: {feed_error}")
             feed_token = None
+        elif user_id and feed_user_id and str(user_id).strip().upper() != str(feed_user_id).strip().upper():
+            return (
+                None,
+                None,
+                None,
+                "The Market Data keys belong to a different RMoney account than the "
+                "Interactive keys. Check the keys under Broker Configuration.",
+            )
 
         return auth_token, feed_token, user_id, None
 

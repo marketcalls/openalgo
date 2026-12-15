@@ -64,3 +64,16 @@ def test_missing_credentials(monkeypatch):
     monkeypatch.delenv("BROKER_API_KEY", raising=False)
     monkeypatch.delenv("BROKER_API_SECRET", raising=False)
     assert auth_api.authenticate_broker()[3]
+
+
+def test_market_data_keys_of_another_account_are_refused(monkeypatch):
+    monkeypatch.setenv("BROKER_API_KEY", "k")
+    monkeypatch.setenv("BROKER_API_SECRET", "s")
+    client = MagicMock()
+    client.post.return_value = _resp(200, {"type": "success", "result": {"token": "t", "userID": "A"}})
+    with patch.object(auth_api, "get_httpx_client", return_value=client), patch.object(
+        auth_api, "get_feed_token", return_value=("feed", "B", None)
+    ):
+        token, feed, user, err = auth_api.authenticate_broker()
+    assert (token, feed, user) == (None, None, None)
+    assert "different RMoney account" in err
