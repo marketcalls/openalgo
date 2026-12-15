@@ -811,7 +811,7 @@ function MainPage({
         <Thinking
           effort={effort}
           onEffortChange={onEffortChange}
-          canReason={selection.selected?.supports_reasoning ?? false}
+          canReason={selection.selected.supports_reasoning ?? false}
           modelName={label}
         />
       ) : null}

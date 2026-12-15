@@ -429,6 +429,16 @@ describe('ModelPicker thinking', () => {
     )
   })
 
+  it('offers no thinking level until a model is chosen', async () => {
+    models = [modelRow({ id: 1, supports_reasoning: true })]
+    renderPicker({ onEffortChange: vi.fn() })
+    await openMenu()
+
+    expect(screen.getByRole('menuitem', { name: /^Model: Select a model/ })).toBeInTheDocument()
+    expect(screen.queryByText('Thinking')).toBeNull()
+    expect(screen.queryByText(/^Not offered by/)).toBeNull()
+  })
+
   it('stays open on the thinking levels after picking a model that thinks', async () => {
     models = [api]
     catalog = [openaiCatalog(['gpt-6.1-sol', 'think-7'], { 'gpt-6.1-sol': 1 })]

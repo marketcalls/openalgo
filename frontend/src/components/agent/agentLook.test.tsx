@@ -115,6 +115,25 @@ describe('the agent pages keep their measured sizes', () => {
     }
   })
 
+  it('keeps Show suggested only in view at the foot of a long model list', async () => {
+    models = ['one', 'two', 'three', 'four', 'five', 'six'].map((name, index) =>
+      modelRow({ id: index + 1, model_name: name, display_name: name, is_default: index === 0 })
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelPicker value={null} onChange={vi.fn()} />
+      </QueryClientProvider>
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /^Model / }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /^Model: / }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Show all 6 models' }))
+
+    const fold = screen.getByRole('menuitem', { name: 'Show suggested only' })
+    expect(fold).toHaveAttribute('aria-expanded', 'true')
+    expectClasses(fold.parentElement, 'sticky', '-bottom-1.5', 'to-popover')
+  })
+
   it('lays a panel row at least 46px tall and shows the bot at 64px', () => {
     render(
       <>
