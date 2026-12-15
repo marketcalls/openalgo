@@ -22,7 +22,7 @@ import sys
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 if TYPE_CHECKING:
     from services.agent.engines.procs import ProbeOutput
@@ -173,6 +173,154 @@ class LinkRule:
         return url
 
 
+MAX_PASTED_LINK_CHARS = 16384
+MAX_PASTED_CODE_CHARS = 2048
+MAX_SIGN_IN_STATE_CHARS = 512
+_PASTED_CODE = re.compile(r"[A-Za-z0-9_./~+=%-]+")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_SPACE_OR_BACKSLASH = re.compile(r"[\s\\]")
+
+PASTE_NOTHING = "Paste the code {account} shows, or the full address of the page you end on."
+PASTE_ONE_LINE = (
+    "Paste only the code {account} shows, or the full address of the page you end on, on one line."
+)
+PASTE_NOT_A_CODE = (
+    "That does not look like a sign-in code. Paste the code {account} shows, or the full "
+    "address of the page you end on."
+)
+PASTE_TOO_LONG = "The pasted address is too long. Paste the code {account} shows instead."
+PASTE_WRONG_PAGE = (
+    "That address is not the page {account} ends on after sign-in. Paste the code {account} "
+    "shows, or that page's full address."
+)
+PASTE_NOT_APPROVED = (
+    "That page says the {account} sign-in was not approved. Approve it on {account}'s page, "
+    "or cancel and start sign-in again."
+)
+PASTE_NO_CODE = (
+    "That address has no sign-in code. Paste the page's full address once {account} has finished."
+)
+PASTE_OTHER_SIGN_IN = (
+    "That address belongs to another sign-in. Open this sign-in's link, then paste again."
+)
+
+
+class PasteRefused(ValueError):
+    """What the trader pasted is neither a code nor the sign-in's page. ``sentence`` is
+    one of the fixed ``PASTE_*`` lines and never quotes what was pasted."""
+
+    def __init__(self, sentence: str) -> None:
+        super().__init__(sentence)
+        self.sentence = sentence
+
+
+@dataclass(frozen=True)
+class PastedCode:
+    """A sign-in whose CLI prints an OAuth authorization link, then reads one line: the
+    code the vendor's page shows, or the full address of the page the vendor ends on,
+    ``redirect``.
+
+    The link is shown only when it is https on ``authorize_host`` exactly, with no
+    login, port, fragment, backslash or white space, a path under
+    ``authorize_path``, exactly one ``redirect_uri`` equal to ``redirect``, exactly
+    one ``response_type`` of ``code`` and at most one ``state`` of at most
+    :data:`MAX_SIGN_IN_STATE_CHARS` characters with no white space. ``env`` is set
+    for the login alone.
+
+    Security invariant: what the trader pastes reaches the CLI only as the one line
+    :meth:`line_for` returns: a code of URL-safe characters, or an https address on
+    ``redirect``'s host and path carrying exactly one code, no error and, when both
+    name one, this sign-in's state.
+    """
+
+    authorize_host: str
+    authorize_path: str
+    redirect: str
+    env: Mapping[str, str] = field(default_factory=dict)
+
+    def accept_link(self, url: object) -> str | None:
+        """``url`` when it is this sign-in's authorization link, else None."""
+        if not isinstance(url, str) or len(url) > MAX_PASTED_LINK_CHARS:
+            return None
+        if (
+            not url.startswith("https://")
+            or _SPACE_OR_BACKSLASH.search(url)
+            or _CONTROL.search(url)
+        ):
+            return None
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            return None
+        if parts.username or parts.password or port is not None or parts.fragment:
+            return None
+        if parts.netloc.lower() != self.authorize_host:
+            return None
+        if not parts.path.startswith(self.authorize_path):
+            return None
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if query.get("redirect_uri") != [self.redirect] or query.get("response_type") != ["code"]:
+            return None
+        states = query.get("state", [])
+        if len(states) > 1 or any(
+            len(state) > MAX_SIGN_IN_STATE_CHARS or re.search(r"\s", state) for state in states
+        ):
+            return None
+        return url
+
+    @staticmethod
+    def state_of(link: str) -> str | None:
+        """The ``state`` an accepted link carries, or None."""
+        states = parse_qs(urlsplit(link).query, keep_blank_values=True).get("state")
+        return states[0] if states else None
+
+    def line_for(self, pasted: object, state: str | None, account: str) -> str:
+        """The one line to give the CLI for ``pasted``.
+
+        Raises:
+            PasteRefused: with a sentence naming ``account``, when ``pasted`` is
+                neither a code nor ``redirect`` carrying one for this sign-in.
+        """
+        text = pasted.strip() if isinstance(pasted, str) else ""
+        if not text:
+            raise PasteRefused(PASTE_NOTHING.format(account=account))
+        if _CONTROL.search(text):
+            raise PasteRefused(PASTE_ONE_LINE.format(account=account))
+        if not re.match(r"https?://", text, re.I):
+            if len(text) > MAX_PASTED_CODE_CHARS or not _PASTED_CODE.fullmatch(text):
+                raise PasteRefused(PASTE_NOT_A_CODE.format(account=account))
+            return text
+        if len(text) > MAX_PASTED_LINK_CHARS:
+            raise PasteRefused(PASTE_TOO_LONG.format(account=account))
+        page = urlsplit(self.redirect)
+        try:
+            parts = urlsplit(text)
+            port = parts.port
+        except ValueError:
+            raise PasteRefused(PASTE_WRONG_PAGE.format(account=account)) from None
+        if (
+            parts.scheme != "https"
+            or _SPACE_OR_BACKSLASH.search(text)
+            or parts.username
+            or parts.password
+            or port is not None
+            or parts.netloc.lower() != page.netloc
+            or parts.path != page.path
+        ):
+            raise PasteRefused(PASTE_WRONG_PAGE.format(account=account))
+        query = parse_qs(parts.query, keep_blank_values=True)
+        if "error" in query:
+            raise PasteRefused(PASTE_NOT_APPROVED.format(account=account))
+        codes = query.get("code", [])
+        if len(codes) != 1 or not codes[0]:
+            raise PasteRefused(PASTE_NO_CODE.format(account=account))
+        states = query.get("state", [])
+        if len(states) > 1 or (states and state is not None and states[0] != state):
+            raise PasteRefused(PASTE_OTHER_SIGN_IN.format(account=account))
+        return text
+
+
 @dataclass(frozen=True)
 class SignIn:
     """How a person signs this CLI in, and what OpenAlgo may start for it.
@@ -185,7 +333,9 @@ class SignIn:
     ``login_args`` starts the CLI's ACP server, and OpenAlgo sends it
     ``authenticate`` with ``acp_method``; the CLI opens the sign-in page in
     the browser of its own machine and takes the answer itself, so OpenAlgo
-    sees neither a link nor a code. ``logout_args`` is the CLI's own
+    sees neither a link nor a code. For ``pasted_code``, ``login_args`` prints
+    an authorization link that must pass ``pasted`` before it is shown, then
+    reads one line, which only :meth:`PastedCode.line_for` writes. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
     ``terminal_in_own_home`` makes the shown terminal commands run as
@@ -207,6 +357,7 @@ class SignIn:
     link: LinkRule | None = None
     code_pattern: re.Pattern[str] | None = None
     acp_method: str | None = None
+    pasted: PastedCode | None = None
     terminal_in_own_home: bool = False
 
     @property
@@ -215,6 +366,8 @@ class SignIn:
             return False
         if self.kind == "acp_browser":
             return self.acp_method is not None
+        if self.kind == "pasted_code":
+            return self.pasted is not None
         return self.kind == "device"
 
     def accept_link(self, url: str, code: str | None = None) -> str | None:

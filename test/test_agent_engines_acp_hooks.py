@@ -14,8 +14,9 @@ import threading
 import pytest
 
 from services.agent.engines import procs
+from services.agent.engines import spec as engine_spec
 from services.agent.engines.acp.launch import AcpLaunch
-from services.agent.engines.spec import SignIn, get_spec
+from services.agent.engines.spec import PastedCode, PasteRefused, SignIn, get_spec
 from services.agent.frames import Error
 
 
@@ -41,6 +42,227 @@ def test_an_acp_browser_sign_in_missing_its_command_or_method_is_not_started(fie
     sign_in = SignIn(kind="acp_browser", terminal_args=("login",), account_label="G", **fields)
 
     assert sign_in.started_by_openalgo is False
+
+
+GOOGLE = PastedCode(
+    authorize_host="accounts.google.com",
+    authorize_path="/o/oauth2/",
+    redirect="https://antigravity.google/oauth-callback",
+)
+AUTHORIZE = (
+    "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
+    "&client_id=fake.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256"
+    "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback"
+    "&response_type=code&scope=openid%20email&state=fake-state"
+)
+CALLBACK = "https://antigravity.google/oauth-callback?code=4%2F0AbCd&scope=email&state=fake-state"
+
+
+def test_a_pasted_code_sign_in_is_started_by_openalgo_with_its_rule():
+    sign_in = SignIn(
+        kind="pasted_code",
+        terminal_args=("login",),
+        account_label="Google",
+        login_args=("acp", "--login"),
+        pasted=GOOGLE,
+    )
+
+    assert sign_in.started_by_openalgo is True
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"login_args": None, "pasted": GOOGLE}, {"login_args": ("acp", "--login")}],
+    ids=["no command", "no rule"],
+)
+def test_a_pasted_code_sign_in_missing_its_command_or_rule_is_not_started(fields):
+    sign_in = SignIn(kind="pasted_code", terminal_args=("login",), account_label="G", **fields)
+
+    assert sign_in.started_by_openalgo is False
+
+
+class TestPastedCodeLink:
+    """Only Google's own authorization page, for this sign-in's redirect, is shown."""
+
+    def test_googles_link_passes_as_it_is_with_its_state(self):
+        assert GOOGLE.accept_link(AUTHORIZE) == AUTHORIZE
+        assert GOOGLE.state_of(AUTHORIZE) == "fake-state"
+
+    def test_a_link_with_no_state_passes(self):
+        bare = AUTHORIZE.replace("&state=fake-state", "")
+
+        assert GOOGLE.accept_link(bare) == bare and GOOGLE.state_of(bare) is None
+
+    @pytest.mark.parametrize(
+        "link",
+        [
+            AUTHORIZE.replace("https://", "http://"),
+            AUTHORIZE.replace("accounts.google.com", "accounts.google.com.evil.example"),
+            AUTHORIZE.replace("accounts.google.com", "evil.example"),
+            AUTHORIZE.replace("accounts.google.com", "ACCOUNTS.google.com.evil.example"),
+            AUTHORIZE.replace("https://", "https://trader@"),
+            AUTHORIZE.replace("accounts.google.com", "accounts.google.com:443"),
+            AUTHORIZE + "#top",
+            AUTHORIZE.replace("/o/oauth2/v2/auth", "/signin/v2/auth"),
+            AUTHORIZE.replace("accounts.google.com/", "accounts.google.com\\@evil.example/"),
+            AUTHORIZE.replace("&scope=", " &scope="),
+            AUTHORIZE.replace(
+                "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback", ""
+            ),
+            AUTHORIZE.replace(
+                "antigravity.google%2Foauth-callback", "evil.example%2Foauth-callback"
+            ),
+            AUTHORIZE + "&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback",
+            AUTHORIZE.replace("response_type=code", "response_type=token"),
+            AUTHORIZE + "&response_type=code",
+            AUTHORIZE.replace("&response_type=code", ""),
+            AUTHORIZE.replace("state=fake-state", "state=" + "s" * 513),
+            AUTHORIZE.replace("state=fake-state", "state=fake%20state"),
+            AUTHORIZE + "&state=other",
+            AUTHORIZE + "&pad=" + "x" * 16384,
+            None,
+            42,
+        ],
+        ids=[
+            "http",
+            "lookalike host",
+            "other host",
+            "lookalike host in capitals",
+            "a login",
+            "a port",
+            "a fragment",
+            "another path",
+            "a backslash",
+            "white space",
+            "no redirect",
+            "another redirect",
+            "two redirects",
+            "a token response",
+            "two response types",
+            "no response type",
+            "a long state",
+            "a state with a space",
+            "two states",
+            "too long",
+            "none",
+            "a number",
+        ],
+    )
+    def test_any_other_link_is_refused(self, link):
+        assert GOOGLE.accept_link(link) is None
+
+
+def refused(pasted: object, state: str | None = "fake-state") -> str:
+    with pytest.raises(PasteRefused) as caught:
+        GOOGLE.line_for(pasted, state, "Google")
+    return caught.value.sentence
+
+
+def sentence(name: str) -> str:
+    return getattr(engine_spec, name).format(account="Google")
+
+
+class TestPastedCodeLine:
+    """What the trader pastes reaches the CLI as one checked line, or not at all."""
+
+    @pytest.mark.parametrize(
+        ("pasted", "line"),
+        [
+            ("4/0AbCd-ef_gh.ij~kl+mn=op%2F", "4/0AbCd-ef_gh.ij~kl+mn=op%2F"),
+            ("  4/0AbCd  ", "4/0AbCd"),
+            (CALLBACK, CALLBACK),
+            (f" {CALLBACK}\n", CALLBACK),
+            (CALLBACK.replace("&state=fake-state", ""), CALLBACK.replace("&state=fake-state", "")),
+        ],
+        ids=[
+            "a code",
+            "a code with spaces round it",
+            "the page",
+            "the page on its line",
+            "no state",
+        ],
+    )
+    def test_a_code_or_the_callback_page_is_the_line(self, pasted, line):
+        assert GOOGLE.line_for(pasted, "fake-state", "Google") == line
+
+    def test_a_link_with_no_state_takes_any_page_state(self):
+        assert GOOGLE.line_for(CALLBACK, None, "Google") == CALLBACK
+
+    @pytest.mark.parametrize(
+        ("pasted", "name"),
+        [
+            ("", "PASTE_NOTHING"),
+            ("   ", "PASTE_NOTHING"),
+            (None, "PASTE_NOTHING"),
+            (["4/0AbCd"], "PASTE_NOTHING"),
+            ("4/0Ab\nCd", "PASTE_ONE_LINE"),
+            ("4/0Ab\rCd", "PASTE_ONE_LINE"),
+            ("4/0Ab\x00Cd", "PASTE_ONE_LINE"),
+            ("4/0Ab\tCd", "PASTE_ONE_LINE"),
+            ("4/0Ab Cd", "PASTE_NOT_A_CODE"),
+            ("4/0Ab<Cd>", "PASTE_NOT_A_CODE"),
+            ("4/0Ab\u00e9", "PASTE_NOT_A_CODE"),
+            ("a" * 2049, "PASTE_NOT_A_CODE"),
+            (CALLBACK + "&pad=" + "x" * 16384, "PASTE_TOO_LONG"),
+            (CALLBACK.replace("https://", "http://"), "PASTE_WRONG_PAGE"),
+            (CALLBACK.replace("antigravity.google", "evil.example"), "PASTE_WRONG_PAGE"),
+            (
+                CALLBACK.replace("antigravity.google", "antigravity.google.evil.example"),
+                "PASTE_WRONG_PAGE",
+            ),
+            (CALLBACK.replace("antigravity.google", "antigravity.google:8443"), "PASTE_WRONG_PAGE"),
+            (CALLBACK.replace("https://", "https://trader@"), "PASTE_WRONG_PAGE"),
+            (CALLBACK.replace("/oauth-callback", "/other"), "PASTE_WRONG_PAGE"),
+            (CALLBACK.replace("/oauth-callback", "/oauth-callback\\x"), "PASTE_WRONG_PAGE"),
+            ("https://[::1", "PASTE_WRONG_PAGE"),
+            (CALLBACK + "&error=access_denied", "PASTE_NOT_APPROVED"),
+            (CALLBACK.replace("code=4%2F0AbCd&", ""), "PASTE_NO_CODE"),
+            (CALLBACK.replace("code=4%2F0AbCd", "code="), "PASTE_NO_CODE"),
+            (CALLBACK + "&code=4%2Fother", "PASTE_NO_CODE"),
+            (CALLBACK.replace("state=fake-state", "state=another"), "PASTE_OTHER_SIGN_IN"),
+            (CALLBACK + "&state=fake-state", "PASTE_OTHER_SIGN_IN"),
+        ],
+        ids=[
+            "empty",
+            "blank",
+            "none",
+            "a list",
+            "a line feed",
+            "a carriage return",
+            "a NUL",
+            "a tab",
+            "a space inside",
+            "markup",
+            "a letter outside ASCII",
+            "a long code",
+            "a long page",
+            "http",
+            "another host",
+            "a lookalike host",
+            "a port",
+            "a login",
+            "another path",
+            "a backslash",
+            "not an address",
+            "an error",
+            "no code",
+            "an empty code",
+            "two codes",
+            "another state",
+            "two states",
+        ],
+    )
+    def test_anything_else_is_refused_with_one_fixed_sentence(self, pasted, name):
+        said = refused(pasted)
+
+        assert said == sentence(name)
+        assert "4/0Ab" not in said and "access_denied" not in said
+
+    def test_the_refusal_never_carries_what_was_pasted(self):
+        with pytest.raises(PasteRefused) as caught:
+            GOOGLE.line_for("4/0Ab<secret>", "fake-state", "Google")
+
+        assert "secret" not in str(caught.value) and "secret" not in repr(caught.value)
 
 
 def test_a_terminal_sign_in_runs_in_the_operators_home_unless_the_spec_says():
