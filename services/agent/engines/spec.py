@@ -18,7 +18,7 @@ from __future__ import annotations
 import importlib
 import re
 import sys
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlsplit
@@ -234,6 +234,11 @@ class StatusCheck:
     what would loosen the CLI's tools, found by existence checks alone; it is
     asked before the command at every status check and at every turn start,
     and its sentence is the answer.
+
+    ``background_only``: the command starts a server of the CLI's own, which
+    takes seconds, so only the background check runs it, with up to
+    ``timeout_s``. A turn of a ``gates_turns`` spec reads that check's answer
+    instead of asking again.
     """
 
     args: tuple[str, ...]
@@ -241,6 +246,8 @@ class StatusCheck:
     confirm_signed_out: int = 1
     gates_turns: bool = False
     refuse: Callable[[], str | None] | None = None
+    background_only: bool = False
+    timeout_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -348,6 +355,12 @@ class EngineModel:
 #: Reads the models a CLI printed: its models in order, and the default it names, if any.
 ModelParser = Callable[["ProbeOutput"], tuple[tuple[EngineModel, ...], str | None]]
 
+#: Reads the model option of a session an ACP agent opened: its ``(value,
+#: name)`` options in order and its current value, to its models and default.
+AcpModelReader = Callable[
+    [Sequence[tuple[str, str]], str | None], tuple[tuple[EngineModel, ...], str | None]
+]
+
 
 @dataclass(frozen=True)
 class ModelList:
@@ -355,27 +368,39 @@ class ModelList:
 
     With ``live_args`` the CLI itself is asked: those arguments start it to
     answer the model listing of its protocol (Codex's app-server answers
-    ``model/list``), or, with ``parse``, to print its models, which ``parse``
-    reads with the default it names, if any. Without them, ``listed`` is
-    OpenAlgo's own list, kept for a CLI that has no way to list its models;
-    the account's plan still decides which of them it can use.
+    ``model/list``; an ACP agent opens a session, whose model option
+    ``acp_models`` reads, and deletes it), or, with ``parse``, to print its
+    models, which ``parse`` reads with the default it names, if any. Without
+    them, ``listed`` is OpenAlgo's own list, kept for a CLI that has no way to
+    list its models; the account's plan still decides which of them it can use.
+
+    ``signs_in``: the program's own list is its sign-in. It lists the models
+    of every provider it can run, and its free ones need none, so a list with
+    models is signed in and an empty one signed out; its ``StatusCheck`` only
+    names the sign-ins and refuses one that would loosen its tools.
     """
 
     listed: tuple[EngineModel, ...] = ()
     live_args: tuple[str, ...] = ()
     parse: ModelParser | None = None
+    acp_models: AcpModelReader | None = None
     #: A turn on the engine's default names the default ``parse`` read, which
     #: the program run with OpenAlgo's own homes would not choose itself.
     default_named: bool = False
     #: With ``default_named``: that default read against the last list the
     #: program gave, for when its list could not be read now.
     default_unlisted: Callable[[Collection[str]], str | None] | None = None
+    signs_in: bool = False
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
             raise ValueError("A ModelList takes listed or live_args, not both.")
-        if self.parse is not None and not self.live_args:
-            raise ValueError("A ModelList's parse reads what its live_args print.")
+        if (self.parse is not None or self.acp_models is not None) and not self.live_args:
+            raise ValueError("A ModelList reads what its live_args answer.")
+        if self.parse is not None and self.acp_models is not None:
+            raise ValueError("A ModelList reads printed models or an ACP session, not both.")
+        if self.signs_in and not self.live_args:
+            raise ValueError("Only a list the program gives can be its sign-in.")
 
 
 @dataclass(frozen=True)
@@ -411,6 +436,10 @@ class EngineSpec:
     scratch root in ``/tmp``, so it outlives a reboot and, in Docker, where
     ``HOME`` is on the ``openalgo_home`` volume, a recreated container
     (``procs.private_home_path``). Only a ``private_home`` spec has it.
+
+    ``by_version`` picks the spec for the program's version, for a CLI whose
+    releases OpenAlgo must start, ask and confine differently (OpenCode 1 and
+    2); every spec it gives has this one's kind. See :meth:`at_version`.
     """
 
     kind: str
@@ -446,6 +475,17 @@ class EngineSpec:
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None
+    by_version: Callable[[str | None], EngineSpec] | None = None
+
+    def at_version(self, version: str | None) -> EngineSpec:
+        """The spec for this engine's program at ``version``: :attr:`by_version`'s
+        pick, else this spec."""
+        if self.by_version is None:
+            return self
+        picked = self.by_version(version)
+        if picked.kind != self.kind:
+            raise ValueError(f"{self.kind}'s spec for {version} is {picked.kind}'s")
+        return picked
 
     def __post_init__(self) -> None:
         if self.protocol not in PROTOCOLS:
