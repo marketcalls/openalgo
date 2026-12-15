@@ -747,6 +747,99 @@ class TestAgentCommands:
 
         assert not step.finished and step.violation is None
 
+    def test_the_sentence_says_openalgo_could_not_confirm_the_agent(self):
+        from services.agent.engines.acp.core import other_agent
+
+        sentence = other_agent("Antigravity")
+
+        assert sentence.startswith(
+            "OpenAlgo could not confirm that Antigravity runs OpenAlgo's own agent, "
+        ), sentence
+        assert "model" not in sentence and "sign-in" not in sentence
+
+
+#: A command the engine adds to the list of every agent it runs.
+ENGINE_COMMANDS = frozenset({"usage"})
+
+
+class TestCommandsTheEngineAdds:
+    """An engine that adds commands of its own, which carry no tools, to its agent's."""
+
+    def stream(self, **launch_fields):
+        fields = {
+            "agent_commands": AGENT_COMMANDS,
+            "engine_commands": ENGINE_COMMANDS,
+            "default_agent_commands": frozenset(DEFAULT_AGENT_COMMANDS),
+            **launch_fields,
+        }
+        stream = turn(spec_with(**fields), bridge=FakeBridge())
+        _new, prompt = open_turn(stream)
+        return stream, prompt
+
+    def refused(self, step) -> None:
+        from services.agent.engines.acp.core import other_agent
+
+        assert step.finished and step.kill
+        assert step.frames[0].message == other_agent("OpenCode")
+
+    @pytest.mark.parametrize(
+        "names",
+        [["plan", "learn", "usage"], ["usage", "learn", "plan"], ["plan", "learn"]],
+        ids=["added", "added-first", "not-added"],
+    )
+    def test_its_agents_commands_go_on_with_or_without_the_engines(self, names):
+        stream, prompt = self.stream()
+
+        step = push(stream, offered(names))
+
+        assert not step.finished and step.frames == []
+        assert not push(stream, offered(["plan", "learn", "usage"])).finished
+        assert push(stream, own_call("pending")).violation is None
+        assert end_prompt(stream, prompt).violation is not None
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            [*DEFAULT_AGENT_COMMANDS, "usage"],
+            DEFAULT_AGENT_COMMANDS,
+            ["plan", "learn", "usage", "deploy"],
+            ["plan", "learn", "deploy"],
+            ["plan", "learn", "usage", "swarm"],
+            ["plan", "usage"],
+            ["usage"],
+            ["plan", "learn", "usage", "usage"],
+            ["plan", "learn", None],
+            ["plan", "learn", ["usage"]],
+        ],
+        ids=[
+            "default-agent-with-usage",
+            "default-agent",
+            "unknown-extra",
+            "unknown-instead",
+            "one-of-the-default-agents",
+            "one-less",
+            "only-the-engines",
+            "usage-twice",
+            "unnamed",
+            "name-not-text",
+        ],
+    )
+    def test_any_other_list_refuses_the_turn(self, names):
+        stream, _prompt = self.stream()
+
+        self.refused(push(stream, offered(names)))
+
+    def test_a_later_list_is_held_to_the_same_rule(self):
+        stream, _prompt = self.stream()
+        assert not push(stream, offered(["plan", "learn", "usage"])).finished
+
+        self.refused(push(stream, offered([*DEFAULT_AGENT_COMMANDS, "usage"])))
+
+    def test_a_default_agent_command_is_refused_even_if_the_engine_would_add_it(self):
+        stream, _prompt = self.stream(engine_commands=frozenset({"usage", "compact"}))
+
+        self.refused(push(stream, offered(["plan", "learn", "compact"])))
+
 
 class TestPrepare:
     def test_prepare_gets_the_turn_environment_before_the_turn_variables(

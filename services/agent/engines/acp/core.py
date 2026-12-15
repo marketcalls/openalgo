@@ -233,9 +233,15 @@ def no_pictures(title: str) -> str:
 
 def other_agent(title: str) -> str:
     return (
-        f"{title} did not start with OpenAlgo's own agent, so OpenAlgo stopped the reply "
-        f"before {title} could use tools of its own. Try again."
+        f"OpenAlgo could not confirm that {title} runs OpenAlgo's own agent, so OpenAlgo "
+        f"stopped the reply before {title} could use tools of its own. Try again; if it "
+        "happens again, update OpenAlgo."
     )
+
+
+def _command_name(item: object) -> str | None:
+    name = item.get("name") if isinstance(item, dict) else None
+    return name if isinstance(name, str) else None
 
 
 @dataclass
@@ -970,16 +976,15 @@ class AcpStream:
         return self._refuse(other_agent(title), ErrorKind.INTERNAL)
 
     def _offered_commands(self, offered: object) -> Step:
-        wanted = self._launch.agent_commands
-        if wanted is None:
+        if self._launch.agent_commands is None:
             return Step()
         items = offered if isinstance(offered, list) else []
-        names = [item.get("name") if isinstance(item, dict) else None for item in items]
-        if len(names) != len(wanted) or set(names) != wanted:
+        names = [_command_name(item) for item in items]
+        if not self._launch.offered_by_its_agent(names):
             shown = ", ".join(bounded_text(str(name), MAX_NAME_CHARS) for name in names[:16])
             logger.warning(
-                f"{self._spec.title} offered {len(names)} commands ({shown}) where OpenAlgo's "
-                f"agent offers {len(wanted)}; reply stopped"
+                f"{self._spec.title} offered {len(names)} commands ({shown}), which are not "
+                "those of OpenAlgo's agent; reply stopped"
             )
             return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
         self._commands = tuple(str(name) for name in names)
