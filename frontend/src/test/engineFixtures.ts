@@ -18,6 +18,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     cli_path: null,
     version: '0.150.0',
     needs_update: false,
+    too_new: false,
     signed_in: true,
     account: null,
     sign_in_method: 'subscription',

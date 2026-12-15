@@ -29,6 +29,7 @@ waits on a probe and returns::
           "cli_path": str | None,         # the saved override, echoed back
           "version": str | None,
           "outdated": bool,               # older than the spec's floor
+          "too_new": bool,                # at or above the spec's supported_below
           "signed_in": bool | None,       # None: unknown or not reported
           "sign_in_reported": bool,
           "account": {"email"?, "organization"?, "method"?} | None,
@@ -102,6 +103,7 @@ from services.agent.engines.spec import (
     at_least,
     current_platform,
     get_spec,
+    newer_than_supported,
 )
 from services.agent.engines.status import SignInStatus, check_sign_in
 from utils import real_threading
@@ -654,6 +656,7 @@ class EngineState:
     candidates: tuple[str, ...] = ()
     version: str | None = None
     outdated: bool = False
+    too_new: bool = False
     sign_in: SignInStatus | None = None
     reason: str | None = None
     cli_path: str | None = None
@@ -715,6 +718,7 @@ class _Answered:
     argv: list[str]
     version: str | None
     outdated: bool
+    too_new: bool
 
 
 def _choose_copy(
@@ -726,8 +730,8 @@ def _choose_copy(
     env: Mapping[str, str],
     cwd: Path,
 ) -> _Answered | EngineState:
-    """The first copy at or above the spec's floor, else the first older copy
-    that answered, else the first failure.
+    """The first copy at or above the spec's floor and below its bound, else the
+    first older or newer copy that answered, else the first failure.
 
     A copy that times out ends the search: the next one is not asked.
     """
@@ -744,8 +748,9 @@ def _choose_copy(
         check = probe_version(spec, argv, env=env, cwd=cwd, path=str(candidate))
         if check.outcome == "ok":
             outdated = at_least(check.version, spec.min_version) is False
-            answered = _Answered(candidate, argv, check.version, outdated)
-            if not outdated:
+            too_new = newer_than_supported(check.version, spec)
+            answered = _Answered(candidate, argv, check.version, outdated, too_new)
+            if not outdated and not too_new:
                 return answered
             older = older or answered
             continue
@@ -759,6 +764,16 @@ def _choose_copy(
         return older
     assert failure is not None
     return failure
+
+
+def too_new_sentence(spec: EngineSpec, version: str | None) -> str:
+    """Why a program at or above ``spec.supported_below`` is not run."""
+    since = f"{spec.min_version} and later versions" if spec.min_version else "versions"
+    return (
+        f"{spec.title} {version} is newer than OpenAlgo supports yet. OpenAlgo runs "
+        f"{spec.title} {since} below {spec.supported_below}: install one of those, or wait "
+        "for an OpenAlgo update that supports it."
+    )
 
 
 def _outdated_reason(spec: EngineSpec, answered: _Answered, *, in_place: bool, saved: bool) -> str:
@@ -837,6 +852,18 @@ def probe_engine(
         return replace(chosen, candidates=found, cli_path=cli_path)
 
     in_place = can_update_in_place(chosen.path)
+    if chosen.too_new:
+        return EngineState(
+            spec.kind,
+            installed=True,
+            path=str(chosen.path),
+            candidates=found,
+            version=chosen.version,
+            too_new=True,
+            reason=too_new_sentence(spec, chosen.version),
+            cli_path=cli_path,
+            update_in_place=in_place,
+        )
     reason = None
     if chosen.outdated:
         reason = _outdated_reason(spec, chosen, in_place=in_place, saved=bool(cli_path))
@@ -1352,6 +1379,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         "cli_path": None,
         "version": None,
         "outdated": False,
+        "too_new": False,
         "signed_in": None,
         "sign_in_reported": spec.status is not None,
         "account": None,
@@ -1378,6 +1406,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         cli_path=state.cli_path,
         version=state.version,
         outdated=state.outdated,
+        too_new=state.too_new,
         signed_in=sign_in.signed_in if sign_in else None,
         sign_in_reported=sign_in.reported if sign_in else spec.status is not None,
         account=dict(sign_in.account) if sign_in and sign_in.account else None,

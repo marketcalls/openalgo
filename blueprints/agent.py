@@ -2473,6 +2473,7 @@ def _engine_snapshot(
         "cli_path": saved.get("cli_path"),
         "version": row["version"],
         "needs_update": outdated,
+        "too_new": bool(row["too_new"]),
         "signed_in": row["signed_in"],
         "account": _account_label(row["account"]),
         "sign_in_method": _sign_in_method(row),

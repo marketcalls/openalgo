@@ -295,6 +295,8 @@ def _ready_argv(spec: EngineSpec, *, signing_in: bool) -> tuple[str, ...]:
         raise SignInRefused(
             "unavailable", state.reason or f"{title} is not available on this server."
         )
+    if state.too_new:
+        raise SignInRefused("too_new", discovery.too_new_sentence(spec, state.version))
     if state.installed is not True or not state.argv:
         if state.installed is False:
             sentence = (

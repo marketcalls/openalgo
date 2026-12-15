@@ -314,6 +314,8 @@ def _program(spec: EngineSpec) -> tuple[str, ...]:
         )
     if not state.available:
         raise EngineUnavailable(state.reason or f"{title} is not available on this server.")
+    if state.too_new:
+        raise EngineUnavailable(discovery.too_new_sentence(spec, state.version))
     if state.installed is not True or not state.argv:
         raise EngineUnavailable(
             f"{title} is not installed on the machine running OpenAlgo. Install it, choose "
@@ -330,7 +332,8 @@ def _program(spec: EngineSpec) -> tuple[str, ...]:
 def unavailable_sentence(spec: EngineSpec) -> str | None:
     """Why ``spec`` could not start a turn now, in :func:`claim_turn`'s words, or None.
 
-    Not checked yet, not available, not installed, outdated, or no runner.
+    Not checked yet, not available, newer than OpenAlgo supports, not installed,
+    outdated, or no runner.
     Sign-in is not part of it: the turn itself reports a signed-out CLI.
     """
     if protocol_for(spec) is None:
@@ -365,8 +368,8 @@ def claim_turn(
     Raises:
         UnknownEngine: ``request.engine_kind`` names no engine.
         EngineUnavailable: The engine has no runner, has not been checked, is
-            not installed, is outdated, or broke confinement in this process
-            (409).
+            newer than OpenAlgo supports, is not installed, is outdated, or broke
+            confinement in this process (409).
         ConversationBusy: A turn of this conversation is still running, being
             reaped or being stored (409).
         EngineSlotsFull: Every slot of the turn's kind is taken (429): the

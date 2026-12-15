@@ -161,6 +161,11 @@ export interface EngineSnapshot {
   version: string | null
   /** True when the installed version is below the engine's floor. */
   needs_update: boolean
+  /**
+   * True when the installed version is at or above the newest OpenAlgo runs:
+   * it is never started, and `reason` says why.
+   */
+  too_new: boolean
   /** The CLI's own answer; null when it could not be asked or does not report. */
   signed_in: boolean | null
   /** The account the CLI reported, for display only. */
@@ -352,6 +357,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
     sandbox_blocked: engine.sandbox_blocked === true,
+    too_new: engine.too_new === true,
     sign_out_command:
       typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
         ? engine.sign_out_command

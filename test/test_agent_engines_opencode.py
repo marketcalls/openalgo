@@ -37,7 +37,7 @@ from agent_engines_harness import (
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
-from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import bridge_host, confinement, discovery, procs, retest
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
@@ -47,7 +47,12 @@ from services.agent.engines.acp.core import model_not_offered
 from services.agent.engines.confinement import foreign_reported, report_name
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
-from services.agent.engines.spec import ModelList, get_spec, tool_prefix_of
+from services.agent.engines.spec import (
+    ModelList,
+    get_spec,
+    newer_than_supported,
+    tool_prefix_of,
+)
 from services.agent.engines.turn import MAX_MODEL_ID_CHARS, TurnRequest
 from services.agent.frames import ErrorKind
 from services.agent.tools import TOOLKITS, agno_available
@@ -1744,6 +1749,82 @@ def turn_frames(client, model_id: int) -> list[dict]:
         for line in response.get_data(as_text=True).splitlines()
         if line.startswith("data: ")
     ]
+
+
+@pytest.mark.parametrize(
+    ("version", "refused"),
+    [("2.0.0", True), ("2.5.1", True), ("1.19.6", False), ("1.99.0", False), ("1.99.99", False)],
+)
+def test_only_versions_below_2_run(version, refused):
+    assert SPEC.min_version == "1.19.0" and SPEC.supported_below == "2.0.0"
+    assert newer_than_supported(version, SPEC) is refused
+
+
+def too_new(version: str) -> str:
+    return (
+        f"OpenCode {version} is newer than OpenAlgo supports yet. OpenAlgo runs OpenCode 1.19.0 "
+        "and later versions below 2.0.0: install one of those, or wait for an OpenAlgo update "
+        "that supports it."
+    )
+
+
+def opencode_row(client) -> dict[str, Any]:
+    _status, body = ask(client, "get", ENGINES)
+    (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
+    return row
+
+
+def run_after_update(home: Path, version: str) -> None:
+    set_knobs(home, "opencode", version=version)
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+@pytest.fixture
+def retest_owner(monkeypatch):
+    monkeypatch.setattr(retest, "find_user_by_username", lambda: SimpleNamespace(username=USER))
+    monkeypatch.setattr(retest, "get_api_key_for_tradingview", lambda _user: "oa-test-key")
+    yield
+    assert wait_until(lambda: not retest.running("opencode"), 60)
+    retest.reset_state()
+
+
+@requires_agno
+@pytest.mark.parametrize("version", ["2.0.0", "2.5.1"])
+def test_a_version_newer_than_supported_is_only_ever_asked_its_version(
+    client, engines, retest_owner, version
+):
+    model_id = ready_model(client)
+    before = len(calls(engines.home, "opencode"))
+    run_after_update(engines.home, version)
+
+    row = opencode_row(client)
+    assert row["too_new"] is True and row["reason"] == too_new(version)
+    assert row["signed_in"] is None and row["models"] is None and row["needs_update"] is False
+    assert retest.check() is None
+    status, body = ask(
+        client, "post", STREAM, {"message": "What is INFY at?", "model_id": model_id}
+    )
+    assert status == 400 and body["kind"] == "config" and body["message"] == too_new(version)
+    status, body = ask(client, "post", f"{ENGINES}/opencode/test", {"model": None})
+    assert status == 400 and body["message"] == too_new(version)
+    assert {tuple(call["argv"]) for call in calls(engines.home, "opencode")[before:]} == {
+        ("--version",)
+    }
+
+
+@requires_agno
+def test_a_supported_1x_update_is_listed_and_tested_again_by_itself(client, engines, retest_owner):
+    ready_model(client)
+    before = len(calls(engines.home, "opencode"))
+    run_after_update(engines.home, "1.99.0")
+
+    row = opencode_row(client)
+    assert row["too_new"] is False and row["signed_in"] is True
+    assert ("auth", "list") in {
+        tuple(call["argv"]) for call in calls(engines.home, "opencode")[before:]
+    }
+    assert retest.check() == "opencode"
 
 
 def listings(home) -> int:
