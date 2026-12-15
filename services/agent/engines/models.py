@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from services.agent.engines import procs
 from services.agent.engines.jsonrpc import Channel, ChannelClosed, RpcError
