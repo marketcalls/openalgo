@@ -22,6 +22,7 @@ from agent_engines_harness import (
     SYSTEM_SID,
     access_entries,
     let_in,
+    lists_out_of_reach,
     my_sid,
     sample_env_names,
     take_from_parent,
@@ -523,16 +524,54 @@ class TestWindowsScratchRootIsThisAccountsAlone:
         ],
         ids=["still-shared", "owned-by-another", "unreadable"],
     )
-    def test_one_that_cannot_be_made_so_keeps_engines_off(self, monkeypatch, tmp_path, after):
+    def test_one_that_cannot_be_made_so_is_used_as_on_the_last_release(
+        self, monkeypatch, tmp_path, caplog, after
+    ):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
-        windows_lists(monkeypatch, SHARED, after)
+        protected = windows_lists(monkeypatch, SHARED, after, SHARED, after)
 
-        with pytest.raises(ScratchRootError) as refused:
-            procs.scratch_root(check_markers=False)
+        first = procs.scratch_root(check_markers=False)
+        again = procs.scratch_root(check_markers=False)
 
-        root = tmp_path / "base" / "engines"
-        assert refused.value.sentence == procs.ROOT_SHARED.format(root=root)
-        assert str(root) in refused.value.sentence
+        assert first == again == tmp_path / "base" / "engines"
+        assert protected == [first, first]
+        assert caplog.text.count("could not be made this account's alone") == 1
+
+    @pytest.mark.parametrize(
+        "after",
+        [SHARED, OSError(5, "Access is denied")],
+        ids=["still-shared", "unreadable"],
+    )
+    def test_app_start_goes_on_when_it_cannot_be_made_so(self, monkeypatch, tmp_path, after):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        (tmp_path / "base" / "engines").mkdir(parents=True)
+        protected = windows_lists(monkeypatch, SHARED, after)
+
+        procs.protect_existing_root()
+
+        assert protected == [tmp_path / "base" / "engines"]
+
+    @pytest.mark.parametrize(
+        ("lists", "left_shared"),
+        [((ITS_OWN,), False), ((SHARED, ITS_OWN), False), ((SHARED, SHARED), True)],
+        ids=["its-own", "made-so", "still-shared"],
+    )
+    def test_an_engine_that_needs_it_is_told_when_it_is_still_shared(
+        self, monkeypatch, tmp_path, lists, left_shared
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        windows_lists(monkeypatch, *lists)
+
+        shared = procs.root_left_shared()
+
+        assert shared == (tmp_path / "base" / "engines" if left_shared else None)
+        assert (tmp_path / "base" / "engines").is_dir()
+
+    def test_on_posix_no_root_is_left_shared(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "IS_WINDOWS", False)
+        monkeypatch.setattr(win_access, "read", lambda path: pytest.fail("read on POSIX"))
+
+        assert procs.root_left_shared() is None
 
     def test_at_app_start_an_existing_one_is_made_so(self, monkeypatch, tmp_path):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
@@ -622,6 +661,78 @@ class TestWindowsScratchRootIsThisAccountsAlone:
         assert access_entries(root, tmp_path) == (True, mine)
         for path in (held, held / "kept.txt", procs.probe_dirs()[1]):
             assert access_entries(path, tmp_path) == (False, mine), path
+
+    @WINDOWS_ONLY
+    def test_it_lets_in_the_account_the_app_runs_as(self):
+        assert win_access.this_account() == my_sid()
+
+    @WINDOWS_ONLY
+    def test_a_real_one_the_last_release_made_stays_the_apps_own_to_read_and_write(
+        self, monkeypatch, tmp_path
+    ):
+        base = tmp_path / "base"
+        base.mkdir()
+        let_in(base, passed_down=True)
+        root = base / "engines"
+        kept = {
+            "home-antigravity/home/.gemini/antigravity-cli/antigravity-oauth-token": "token",
+            "home-opencode/home/.config/opencode/opencode.json": "{}",
+            "home-opencode/home/.local/share/opencode/opencode.db": "db",
+            "home-opencode/home/.local/share/opencode/log/run.log": "log",
+            "canary-abab/note.txt": "note",
+            "r-run1/mcp.json": "{}",
+            "c-0123456789abcdef/notes.md": "notes",
+            "login-codex/tmp/left.txt": "left",
+        }
+        for name, text in kept.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        assert STRANGER_SID in access_entries(root, tmp_path)[1]
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+
+        procs.protect_existing_root()
+
+        mine = {SYSTEM_SID, my_sid()}
+        assert access_entries(root, tmp_path) == (True, mine)
+        for name, text in kept.items():
+            path = root / name
+            assert access_entries(path, tmp_path) == (False, mine), name
+            with path.open("r+", encoding="utf-8") as handle:
+                assert handle.read() == text
+                handle.write("+")
+            new = path.parent / "new.txt"
+            new.write_text("new", encoding="utf-8")
+            new.unlink()
+        assert procs.scratch_root(check_markers=False) == root
+        _cwd, tmp = procs.login_dirs("codex")
+        (tmp / "new.txt").write_text("new", encoding="utf-8")
+        old = time.time() - 3600
+        for folder in ("r-run1", "canary-abab"):
+            os.utime(root / folder, (old, old))
+        procs.remove_left_behind(root, older_than_s=1800)
+        assert not (root / "r-run1").exists() and not (root / "canary-abab").exists()
+
+    @WINDOWS_ONLY
+    def test_a_real_one_whose_list_windows_will_not_let_it_change_is_used_as_it_is(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        base = tmp_path / "base"
+        root = base / "engines"
+        root.mkdir(parents=True)
+        lists_out_of_reach(root)
+        (root / "home-opencode").mkdir()
+        (root / "home-opencode" / "kept.txt").write_text("kept", encoding="utf-8")
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+
+        procs.protect_existing_root()
+        assert procs.scratch_root(check_markers=False) == root
+        _cwd, tmp = procs.login_dirs("codex")
+        (tmp / "new.txt").write_text("new", encoding="utf-8")
+
+        assert (root / "home-opencode" / "kept.txt").read_text(encoding="utf-8") == "kept"
+        assert procs.root_left_shared() == root
+        assert STRANGER_SID in access_entries(root, tmp_path)[1]
+        assert caplog.text.count("could not be made this account's alone") == 1
 
     @WINDOWS_ONLY
     def test_a_real_one_made_to_take_its_parents_entries_again_is_fixed_at_next_use(

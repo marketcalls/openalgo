@@ -317,6 +317,26 @@ def let_in(path: Path, sid: str = STRANGER_SID, *, passed_down: bool = False) ->
     )
 
 
+def lists_out_of_reach(path: Path) -> None:
+    """Windows: a folder whose list this process may not change, though it may read and
+    write what the folder holds: modify for its owner, which takes away the owner's
+    right to change the list (OWNER RIGHTS), full control for SYSTEM, and read for
+    the stranger, each passed down (icacls)."""
+    subprocess.run(
+        [
+            "icacls",
+            str(path),
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-3-4:(OI)(CI)(M)",
+            "*S-1-5-18:(OI)(CI)(F)",
+            f"*{STRANGER_SID}:(OI)(CI)(RX)",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
 def take_from_parent(path: Path) -> None:
     """Windows: let ``path`` take its parent's entries again, as a folder made under
     ``%LOCALAPPDATA%`` does (icacls)."""
