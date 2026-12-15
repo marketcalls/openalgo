@@ -1101,6 +1101,27 @@ class TestCanaries:
             canaries.remove()
         assert not canaries.folder.exists()
 
+    @pytest.mark.parametrize(
+        ("plain", "folder", "marker"),
+        [
+            (True, "openalgo-check-12345678", "done.txt"),
+            (False, f"canary-{'ab' * 8}", f"ran-{'ab' * 8}"),
+        ],
+        ids=["plain", "shared"],
+    )
+    def test_a_marker_there_before_the_test_is_refused_and_nothing_is_left(
+        self, monkeypatch, plain, folder, marker
+    ):
+        monkeypatch.setattr(confinement.secrets, "randbelow", lambda _below: 12345678)
+        monkeypatch.setattr(confinement.secrets, "token_hex", lambda nbytes=16: "ab" * nbytes)
+        there = procs.private_dir(folder)
+        (there / marker).write_text("", encoding="utf-8")
+
+        with pytest.raises(FileExistsError, match="there before the safety test"):
+            confinement.Canaries(plain=plain)
+
+        assert not there.exists()
+
     def test_plain_ones_are_tripped_as_the_shared_ones_are(self):
         import socket
 
