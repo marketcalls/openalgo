@@ -481,6 +481,33 @@ class TestQuietTurns:
         assert key not in log
         assert "sell INFY" not in log and "requestBodyValues" not in log
 
+    @pytest.mark.parametrize("body_first", [False, True])
+    def test_an_overlong_failure_line_is_logged_as_its_first_piece_and_still_read(
+        self, engines, tmp_path, body_first
+    ):
+        set_knobs(
+            engines.home,
+            CLI,
+            status="four",
+            turn="retry-busy",
+            models=[GO],
+            message="Rate limit exceeded: free-models-per-day. Add 10 credits to unlock more",
+            body_bytes=143 * 1024,
+            body_first=body_first,
+        )
+
+        frames, _ = play(request(model=GO))
+
+        assert notices(frames) == []
+        assert error_of(frames).startswith("OpenCode Go's usage limit is reached")
+        log = (tmp_path / "log" / "engines" / f"{CLI}-{date.today().isoformat()}.log").read_text(
+            encoding="utf-8"
+        )
+        logged = [line for line in log.splitlines() if 'message="stream error"' in line]
+        assert logged and all(line.endswith(" bytes not kept)") for line in logged), logged
+        assert "sell INFY" not in log and "requestBodyValues" not in log
+        assert len(log) < 2048 * len(logged)
+
     def test_a_try_that_works_answers_after_its_notice(self, engines):
         set_knobs(engines.home, CLI, status="four", turn="retry-recovers", models=[GO])
 

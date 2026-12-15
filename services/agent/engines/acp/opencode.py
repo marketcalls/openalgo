@@ -401,20 +401,35 @@ def _spoken(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
 
 
-def _free_limit_sentence(model: str | None) -> str:
+def _reached(model: str | None, limit: str) -> tuple[str, str]:
+    """That ``limit`` of the sign-in ``model`` answers through is reached, and
+    where else the trader can turn: the other sign-ins, as a phrase."""
     provider = signins.provider_of(model)
     others = signins.others(provider)
     here = f" ({_spoken(others)} here)" if others else ""
     named = signins.name_of(provider) if provider else TITLE
-    limit = (
-        f"{named}'s free usage limit"
+    owner = (
+        f"{named}'s {limit}"
         if named != provider
-        else f'The free usage limit of the "{bounded_text(provider, 64)}" sign-in'
+        else f'The {limit} of the "{bounded_text(provider, 64)}" sign-in'
     )
     subject = f" for {bounded_text(signins.short(model), 64)}" if model else ""
+    return f"{owner} is reached{subject}.", here
+
+
+def _free_limit_sentence(model: str | None) -> str:
+    reached, here = _reached(model, "free usage limit")
     return (
-        f"{limit} is reached{subject}. Choose a model from another sign-in for {TITLE} "
-        f"in Agent settings{here}, or try again after the limit resets."
+        f"{reached} Choose a model from another sign-in for {TITLE} in Agent settings{here}, "
+        "or try again after the limit resets."
+    )
+
+
+def _limit_sentence(model: str | None) -> str:
+    reached, here = _reached(model, "usage limit")
+    return (
+        f"{reached} Wait for it to reset, or choose a model from another sign-in for {TITLE} "
+        f"in Agent settings{here}."
     )
 
 
@@ -449,11 +464,7 @@ def _sentence(failure: str | None, model: str | None, text: str) -> tuple[str, s
             f"or choose one of {TITLE}'s free models.",
         )
     if failure == "limit":
-        return (
-            ErrorKind.LIMIT,
-            f"{TITLE} says this account's usage limit has been reached. Wait for it to reset, "
-            f"or choose another {TITLE} model.",
-        )
+        return ErrorKind.LIMIT, _limit_sentence(model)
     if failure == "key_expired":
         return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "has expired")
     if failure == "key_refused":
@@ -489,9 +500,10 @@ def _sentence(failure: str | None, model: str | None, text: str) -> tuple[str, s
 # timestamp=... level=ERROR ... message="stream error" ... error.error="AI_APICallError: ..."
 _STREAM_ERROR = re.compile(r'\bmessage="stream error"')
 #: The attributes that hold a failed call's message, the first found kept:
-#: opencode 1.19.6 writes it as ``error.error``.
+#: opencode 1.19.6 writes it as ``error.error``. A value never spans lines,
+#: since logfmt writes a line end in one as ``\n``.
 _LOGGED_ERRORS = tuple(
-    re.compile(rf'(?:^|\s){re.escape(name)}="((?:[^"\\]|\\.)*)"')
+    re.compile(rf'(?:^|\s){re.escape(name)}="((?:[^"\\\n]|\\.)*)"')
     for name in ("error.error", "error.message")
 )
 _LOGGED_MODEL = re.compile(r"\bproviderID=(\S+) modelID=(\S+)")
@@ -520,17 +532,33 @@ LOGGED_FIELDS = frozenset(
         "error.isRetryable",
     }
 )
-_LOGFMT_FIELD = re.compile(r'(?:^|\s)([A-Za-z_][\w.]*)=("(?:[^"\\]|\\.)*"|\S*)')
+_LOGFMT_TOKEN = re.compile(r'\s*(?:([A-Za-z_][\w.]*)=)?("(?:[^"\\]|\\.)*"|[^\s"]*)(?=\s|$)')
+
+
+def _logfmt_fields(line: str) -> tuple[list[tuple[str, str]], int]:
+    """The fields of a logfmt line, read in order from its start, and how many
+    other tokens it holds. A quoted value the line was cut inside ends the
+    reading, so no text in it is ever read as a field."""
+    fields: list[tuple[str, str]] = []
+    others = 0
+    at = 0
+    while (found := _LOGFMT_TOKEN.match(line, at)) and found.end() > at:
+        if found.group(1):
+            fields.append((found.group(1), found.group(2)))
+        else:
+            others += 1
+        at = found.end()
+    return fields, others + bool(line[at:].strip())
 
 
 def logged_stderr(line: str) -> str:
     """What the engines log keeps of one line opencode wrote to stderr: of one of
     its log lines, only the :data:`LOGGED_FIELDS`; any other line whole."""
-    fields = _LOGFMT_FIELD.findall(line)
+    fields, others = _logfmt_fields(line)
     if not any(name == "level" for name, _ in fields):
         return line
     kept = [f"{name}={value}" for name, value in fields if name in LOGGED_FIELDS]
-    dropped = len(fields) - len(kept)
+    dropped = len(fields) - len(kept) + others
     return " ".join(kept) + (f" ({dropped} other fields not kept)" if dropped else "")
 
 

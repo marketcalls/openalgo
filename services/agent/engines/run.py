@@ -519,15 +519,18 @@ def holds(conversation_id: int | str) -> bool:
 _log_lock = real_threading.Lock()
 
 
-#: The longest stderr line kept whole; a longer one is passed on in pieces.
+#: The longest stderr line kept whole. Of a longer one only its first piece is
+#: logged, and the protocol reads that piece and the line's last
+#: :data:`STDERR_TAIL_BYTES`.
 MAX_STDERR_LINE_BYTES = 64 * 1024
-#: The characters a key can be written in: a piece never ends inside a run of
-#: them, so masking sees every key whole.
+STDERR_TAIL_BYTES = 16 * 1024
+#: The characters a key can be written in: the first piece never ends inside a
+#: run of them, so masking sees every key it logs whole.
 _KEY_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.+/=-")
 
 
 def _piece_end(held: bytes) -> int:
-    """Where the next piece of an over-long line ends: before the run of key
+    """Where the first piece of an over-long line ends: before the run of key
     characters that reaches the bound, unless the whole piece is one run."""
     cut = MAX_STDERR_LINE_BYTES
     while cut > 0 and held[cut - 1] in _KEY_BYTES:
@@ -535,23 +538,69 @@ def _piece_end(held: bytes) -> int:
     return cut or MAX_STDERR_LINE_BYTES
 
 
+@dataclass(frozen=True)
+class StderrLine:
+    """One line of a child's stderr, without its line end.
+
+    Of a line longer than :data:`MAX_STDERR_LINE_BYTES`, ``head`` is its first
+    piece, ``tail`` its last :data:`STDERR_TAIL_BYTES` at most, and ``dropped``
+    counts the bytes between them, which are never kept.
+    """
+
+    head: bytes
+    tail: bytes = b""
+    dropped: int = 0
+
+    @property
+    def not_kept(self) -> int:
+        """The bytes past ``head``, which the engines log never holds."""
+        return self.dropped + len(self.tail)
+
+    def read(self) -> bytes:
+        """What the protocol reads of the line: of an over-long one, its first
+        piece and its end on two lines, so no field read spans the cut."""
+        return self.head + b"\n" + self.tail if self.not_kept else self.head
+
+
 class _StderrLines:
-    """A child's stderr chunks as whole lines, without their line ends."""
+    """A child's stderr chunks as lines, an over-long one cut to its first piece
+    and its end as it arrives, so it is never held whole."""
 
     def __init__(self) -> None:
         self._held = b""
+        self._head: bytes | None = None
+        self._dropped = 0
 
-    def feed(self, chunk: bytes) -> list[bytes]:
-        *lines, self._held = (self._held + chunk).split(b"\n")
-        while len(self._held) > MAX_STDERR_LINE_BYTES:
-            cut = _piece_end(self._held)
-            lines.append(self._held[:cut])
-            self._held = self._held[cut:]
-        return [line.rstrip(b"\r") for line in lines]
+    def feed(self, chunk: bytes) -> list[StderrLine]:
+        lines: list[StderrLine] = []
+        parts = chunk.split(b"\n")
+        for index, part in enumerate(parts):
+            self._add(part)
+            if index < len(parts) - 1:
+                lines.append(self._end())
+        return lines
 
-    def rest(self) -> list[bytes]:
-        held, self._held = self._held, b""
-        return [held] if held else []
+    def rest(self) -> list[StderrLine]:
+        if not self._held and self._head is None:
+            return []
+        return [self._end()]
+
+    def _add(self, part: bytes) -> None:
+        held, head = self._held + part, self._head
+        if head is None and len(held) > MAX_STDERR_LINE_BYTES:
+            cut = _piece_end(held)
+            head, held = held[:cut], held[cut:]
+        over = max(0, len(held) - STDERR_TAIL_BYTES) if head is not None else 0
+        self._held, self._head, self._dropped = held[over:], head, self._dropped + over
+
+    def _end(self) -> StderrLine:
+        held = self._held.rstrip(b"\r")
+        if self._head is None:
+            line = StderrLine(held)
+        else:
+            line = StderrLine(self._head, held, self._dropped)
+        self._held, self._head, self._dropped = b"", None, 0
+        return line
 
 
 class _StderrLog:
@@ -1075,15 +1124,18 @@ class EngineRun:
             if not busy:
                 real_threading.sleep(READ_POLL_S)
 
-    def _take_stderr(self, lines: list[bytes]) -> bool:
+    def _take_stderr(self, lines: list[StderrLine]) -> bool:
         """Log each stderr line, masked and cut to what the spec's ``stderr_logged``
-        hook keeps of it, and give it to the protocol. True when the watch is over."""
+        hook keeps of its first piece, and give it to the protocol. True when the
+        watch is over."""
         keep = self.spec.hooks.get("stderr_logged")
         for line in lines:
-            text = line.decode("utf-8", "replace")
+            text = line.head.decode("utf-8", "replace")
             logged = str(keep(text)) if keep is not None else text
+            if line.not_kept:
+                logged += f" ({line.not_kept} bytes not kept)"
             self._log.write(masked(logged, MAX_STDERR_LINE_BYTES).encode("utf-8") + b"\n")
-            if self._take_step(self._protocol.on_stderr(line)):
+            if self._take_step(self._protocol.on_stderr(line.read())):
                 return True
         return False
 

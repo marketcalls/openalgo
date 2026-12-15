@@ -501,13 +501,28 @@ class Agent:
         self.wait_cancel(deaf=deaf)
 
     def stream_error(self, words: str) -> None:
+        """Knobs: ``extra`` follows the line's fields, and ``body_bytes`` writes a
+        request body that long after them, or before ``error.error`` when
+        ``body_first``, the whole line in 4 KB writes."""
         provider, _, model = self.current_model().partition("/")
         line = STREAM_ERROR.format(
             provider=provider, model=model, session=self.session, words=words
         )
         extra = self.settings.get("extra")
-        sys.stderr.write(line + (f" {extra}" if extra else "") + "\n")
-        sys.stderr.flush()
+        line += f" {extra}" if extra else ""
+        size = int(self.settings.get("body_bytes") or 0)
+        if size:
+            said = '{\\"role\\":\\"user\\",\\"content\\":\\"sell INFY at 1500\\"},'
+            body = f'error.requestBodyValues="[{said * (size // len(said))}]"'
+            if self.settings.get("body_first"):
+                head, _, error = line.partition(" error.error=")
+                line = f"{head} {body} error.error={error}"
+            else:
+                line = f"{line} {body}"
+        data = (line + "\n").encode("utf-8")
+        for start in range(0, len(data), 4096):
+            sys.stderr.buffer.write(data[start : start + 4096])
+            sys.stderr.buffer.flush()
 
     def retry_free(self) -> None:
         self.stream_error(FREE_LIMIT)

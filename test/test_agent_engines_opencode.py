@@ -393,6 +393,17 @@ class TestStderrFailure:
         assert 'error.error="AI_APICallError: Free usage limit reached.' in logged
         assert logged.endswith("(3 other fields not kept)")
 
+    def test_no_text_of_a_value_the_line_was_cut_inside_is_read_as_a_field(self):
+        cut = (
+            FREE_LINE + ' error.requestBodyValues="{\\"content\\":\\"note level=1 message=sell INFY'
+        )
+
+        logged = opencode.logged_stderr(cut)
+
+        assert "sell" not in logged and "level=1" not in logged and "note" not in logged
+        assert logged.startswith("timestamp=2026-12-14T20:06:37.388Z level=ERROR")
+        assert logged.endswith("(1 other fields not kept)")
+
     def test_a_line_that_is_no_log_line_is_kept_whole(self):
         assert (
             opencode.logged_stderr("opencode acp: server exited") == "opencode acp: server exited"
@@ -773,7 +784,7 @@ class TestErrors:
             (
                 {"code": -32603, "message": "x", "data": {"message": "You exceeded your quota"}},
                 ErrorKind.LIMIT,
-                "OpenCode says this account's usage limit",
+                'The usage limit of the "openai" sign-in is reached for gpt-6.',
             ),
             (
                 {"code": -32603, "message": "Your subscription has lapsed"},
@@ -861,6 +872,23 @@ class TestErrors:
         logout = discovery.own_command(SPEC, ("auth", "logout"))
         assert (f"{logout} and choose {logout_choice}" in sentence) is (logout_choice is not None)
         assert "free model" not in sentence
+        assert "choose a model from another sign-in for OpenCode in Agent settings" in sentence
+
+    @pytest.mark.parametrize(
+        ("model", "start"),
+        [
+            ("opencode-go/kimi-k2", "OpenCode Go's usage limit is reached for kimi-k2."),
+            ("groq/llama-5", 'The usage limit of the "groq" sign-in is reached for llama-5.'),
+            (None, "OpenCode's usage limit is reached."),
+        ],
+    )
+    def test_a_usage_limit_names_the_sign_in_it_belongs_to(self, model, start):
+        error = {"code": -32603, "message": "You exceeded your current quota"}
+
+        kind, sentence = opencode.error_sentence(error, model) or ("", "")
+
+        assert kind == ErrorKind.LIMIT
+        assert sentence.startswith(start), sentence
         assert "choose a model from another sign-in for OpenCode in Agent settings" in sentence
 
     @pytest.mark.parametrize(
@@ -2399,7 +2427,7 @@ def test_a_free_limit_opencode_2_reports_over_acp_ends_the_turn_with_its_sentenc
 @pytest.mark.parametrize(
     ("error_type", "message", "words"),
     [
-        ("provider.go-limit", "Go usage limit reached.", "usage limit has been reached"),
+        ("provider.go-limit", "Go usage limit reached.", "OpenCode Zen's usage limit is reached"),
         ("provider.auth", "", "no working sign-in"),
     ],
 )
