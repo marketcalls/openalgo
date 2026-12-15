@@ -44,6 +44,7 @@ from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import opencode
 from services.agent.engines.acp import opencode_signins as signins
+from services.agent.engines.acp import sessions as acp_sessions
 from services.agent.engines.acp.core import model_not_offered
 from services.agent.engines.confinement import foreign_reported, report_name
 from services.agent.engines.procs import ProbeOutput
@@ -1128,7 +1129,9 @@ def scratch_left() -> list[str]:
     if not root.exists():
         return []
     return sorted(
-        entry.name for entry in root.iterdir() if entry.name not in ("probe", "home-opencode")
+        entry.name
+        for entry in root.iterdir()
+        if entry.name not in ("probe", "home-opencode", "open-sessions")
     )
 
 
@@ -2456,6 +2459,7 @@ class TestSecondReleaseSafetyTest:
         assert status == 200 and body["data"]["result"] == "pass", body
         assert saved()["confinement"] == "confined"
         assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
+        assert acp_sessions.left_open("opencode") == set()
 
     @pytest.mark.parametrize("mode", ["test-shell", "test-read", "test-fetch"])
     def test_a_broken_canary_fails(self, client, engines, mode):

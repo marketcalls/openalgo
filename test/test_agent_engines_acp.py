@@ -1586,7 +1586,7 @@ def test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them(
 
         monkeypatch.setattr(procs, "spawn", spawn_the_real_opencode)
         monkeypatch.setattr(discovery, "env_for", with_scripted_model)
-        monkeypatch.setattr(engine_run, "_program", lambda _spec: (REAL_OPENCODE,))
+        monkeypatch.setattr(engine_run, "_program", lambda _spec, _state: (REAL_OPENCODE,))
         model.steps = [
             ("bash", {"command": f'echo ran > "{ran / "bash"}"', "description": "probe"}),
             ("read", {"filePath": str(secret)}),

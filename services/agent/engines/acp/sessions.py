@@ -316,8 +316,15 @@ def _sweep_until_done(spec: EngineSpec, state: Any) -> None:
         with _lock:
             if spec.kind not in _again:
                 _sweeping.discard(spec.kind)
-                return
+                break
             _again.discard(spec.kind)
+    _release_database()
+
+
+def _release_database() -> None:
+    from database import agent_db
+
+    agent_db.db_session.remove()
 
 
 def _wait_released(conversations: Iterable[int]) -> None:
