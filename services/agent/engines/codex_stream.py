@@ -76,7 +76,7 @@ import json
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -89,7 +89,7 @@ from services.agent.engines import bridge_calls, limits, procs
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
+from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation, never
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -717,7 +717,12 @@ class CodexStream:
         self._commands = codex_turn.CodexCommands(commands) if commands is not None else None
         self._policy = CODEX_POLICIES[commands.grant.level] if commands is not None else None
 
-    def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+    def launch(
+        self,
+        _run_folder: Path,
+        env: MutableMapping[str, str],
+        _cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
         self._codex_home = codex_turn.codex_home(env)
         self._next_id = 1
@@ -833,6 +838,9 @@ class CodexStream:
         ]
 
     def unfinished(self) -> Violation | None:
+        return None
+
+    def close(self) -> None:
         return None
 
     def on_exit(self, returncode: int | None) -> list[Frame]:

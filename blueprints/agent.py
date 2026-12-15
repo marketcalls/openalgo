@@ -2486,17 +2486,20 @@ def _engine_snapshot(
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
         "loads_personal_instructions": spec.confinement.loads_personal_instructions,
+        "tripped_by": list(spec.confinement.tripped_by),
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
         "reason": row["reason"],
         "install_command": install,
         "sign_in_kind": sign_in.kind,
+        "sign_in_account": sign_in.account_label,
         "sign_in_command": row["sign_in_command"],
         "sign_out_command": row["sign_out_command"],
         "command_prompt_forms": row["command_prompt_forms"],
         "sign_in_per_provider": sign_in.per_provider,
         "sign_ins": spec.sign_ins() if spec.sign_ins is not None else [],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
+        "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
         "models": _engine_models(row["models"]),
@@ -2586,14 +2589,19 @@ def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
 
     raw_code = fields.get("user_code")
     raw_url = fields.get("verification_url")
-    code = (
-        raw_code
-        if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
-        else None
-    )
-    url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
-    if url is None:
+    pasted = spec.sign_in.pasted
+    if pasted is not None:
         code = None
+        url = pasted.accept_link(raw_url) if state == "pending" else None
+    else:
+        code = (
+            raw_code
+            if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
+            else None
+        )
+        url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
+        if url is None:
+            code = None
 
     expires = fields.get("expires_at")
     if (
@@ -2910,8 +2918,9 @@ def add_engine_model(kind: str):
 def start_engine_sign_in(kind: str):
     """Start the vendor CLI's own device login and return its link and code.
 
-    Only for an engine whose CLI has one (Codex, Grok Build); Claude Code is
-    signed in only in a terminal. A login already in flight is returned as it
+    Only for an engine whose CLI has one (Codex, Grok Build, and Antigravity,
+    whose link takes a pasted code); Claude Code is signed in only in a
+    terminal. A login already in flight is returned as it
     stands unless ``{"force": true}`` asks to start over, which is also what
     replaces a working sign-in.
 
@@ -2975,6 +2984,41 @@ def engine_sign_in_status(kind: str):
     except Exception:
         logger.exception("Could not read the %s sign-in", spec.title)
         return _error(f"OpenAlgo could not read {spec.title}'s sign-in. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
+@agent_bp.route("/api/engines/<kind>/sign-in/code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def send_engine_sign_in_code(kind: str):
+    """Give a pasted-code sign-in what the trader pasted: the code the vendor's page
+    showed, or the full address of the page it ended on.
+
+    The body is ``{flow_id, code}``. Security invariant: the pasted value is
+    checked by the spec's rule, written once to the CLI by the sign-in's own
+    thread, and never logged, kept or sent back.
+
+    Returns:
+        ``{data: EngineSignInFlow}`` (``verifying``); 400 with the trader's
+        sentence for anything but a code or the page's address; 409 when the
+        sign-in is not waiting for a code.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body, refusal = _json_body()
+    if refusal:
+        return refusal
+    if set(body) != {"flow_id", "code"} or not isinstance(body["flow_id"], str):
+        return _error("Send the sign-in's flow_id and the code you pasted.", 400)
+    try:
+        flow = _device_login().send_code(spec.kind, body["flow_id"], body["code"])
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.error("Could not hand over the %s sign-in code: %s", spec.title, type(exc).__name__)
+        return _error(f"{spec.title}'s sign-in code could not be sent. Try again.", 500)
     return _ok({"data": _sign_in_flow(spec, flow)})
 
 

@@ -27,15 +27,18 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     last_retest: null,
     confinement_reason: null,
     loads_personal_instructions: false,
+    tripped_by: [],
     sandbox_blocked: false,
     reason: null,
     install_command: 'npm install -g @openai/codex',
     sign_in_kind: 'device',
+    sign_in_account: 'ChatGPT',
     sign_in_command: null,
     sign_out_command: null,
     sign_in_per_provider: false,
     can_sign_out: true,
     sign_ins: [],
+    signs_in_own_home: false,
     link_hosts: ['auth.openai.com'],
     docs_url: 'https://developers.openai.com/codex/cli',
     command_prompt_forms: {},
@@ -58,6 +61,7 @@ export function claudeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineS
     version: '2.1.40',
     install_command: 'npm install -g @anthropic-ai/claude-code',
     sign_in_kind: 'terminal',
+    sign_in_account: 'Claude',
     sign_in_command: '/home/trader/.local/bin/claude auth login',
     can_sign_out: false,
     link_hosts: [],
@@ -77,6 +81,7 @@ export function opencodeSnapshot(overrides: Partial<EngineSnapshot> = {}): Engin
     loads_personal_instructions: true,
     install_command: 'npm install -g opencode-ai',
     sign_in_kind: 'terminal',
+    sign_in_account: 'OpenCode',
     sign_in_command: "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth login",
     sign_out_command: "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout",
     sign_in_per_provider: true,
@@ -87,10 +92,35 @@ export function opencodeSnapshot(overrides: Partial<EngineSnapshot> = {}): Engin
   })
 }
 
+export function antigravitySnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'antigravity',
+    title: 'Antigravity',
+    path: 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe',
+    candidates: ['C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe'],
+    version: '1.5.30',
+    signed_in: false,
+    account: null,
+    sign_in_method: null,
+    install_command: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    sign_in_kind: 'pasted_code',
+    sign_in_account: 'Google',
+    signs_in_own_home: true,
+    sign_in_command:
+      "& { $before0 = $env:USERPROFILE; $before1 = $env:AGY_CLI_DISABLE_AUTO_UPDATE; $before2 = $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE; try { $env:USERPROFILE = 'C:\\Users\\trader\\AppData\\Local\\OpenAlgo\\engines\\home-antigravity\\home'; $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; & 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe' login } finally { $env:USERPROFILE = $before0; $env:AGY_CLI_DISABLE_AUTO_UPDATE = $before1; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = $before2 } }",
+    can_sign_out: true,
+    link_hosts: ['accounts.google.com'],
+    docs_url: 'https://antigravity.google/docs/getting-started?tab=cli',
+    tripped_by: ['list_resources', 'read_resource', 'manage_task'],
+    ...overrides,
+  })
+}
+
 export function grokSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
   return codexSnapshot({
     kind: 'grok',
     title: 'Grok Build',
+    sign_in_account: 'Grok',
     path: '/home/trader/.grok/bin/grok',
     candidates: ['/home/trader/.grok/bin/grok'],
     version: '1.4.0',

@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -49,6 +49,12 @@ class BridgeMount(Protocol):
     @property
     def mcp_server(self) -> dict[str, Any]:
         """The stdio server entry mounted under :attr:`name`."""
+        ...
+
+    @property
+    def mcp_http(self) -> dict[str, Any]:
+        """The HTTP endpoint mounted under :attr:`name` for an ``acp_http`` engine:
+        ``url`` and ``headers``, its bearer among them."""
         ...
 
     def bare_name(self, qualified: str) -> str | None:
@@ -240,14 +246,27 @@ class Step:
     engine_said: str | None = None
 
 
+def never() -> bool:
+    """A Stop that never comes, for a launch outside a runner."""
+    return False
+
+
 class TurnProtocol(Protocol):
     """One engine's wire protocol for one turn. Called only on the turn's ``-out`` thread."""
 
-    def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+    def launch(
+        self,
+        run_folder: Path,
+        env: MutableMapping[str, str],
+        cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
         """Write the run files into ``run_folder`` and return the arguments after the program.
 
         Called again for a relaunch. ``env`` is the child's environment, to
-        which a protocol may add the values its arguments name.
+        which a protocol may add the values its arguments name. ``cancelled``
+        says whether the turn was stopped; a protocol that waits before it can
+        launch stops waiting once it is true, and the runner then ends the turn
+        without starting the program.
         """
         ...
 
@@ -289,6 +308,11 @@ class TurnProtocol(Protocol):
         """The breach of a tool of the CLI's own still running when the turn ended
         (Stop, a limit, an exit), or None. A protocol that judges each such call when
         it starts has none."""
+        ...
+
+    def close(self) -> None:
+        """Called once the turn is over, however it ended, even when the program never
+        started: frees what :meth:`launch` took for the turn."""
         ...
 
 

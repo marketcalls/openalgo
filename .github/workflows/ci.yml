@@ -163,7 +163,10 @@ jobs:
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
             test/test_agent_engines_acp.py \
+            test/test_agent_engines_acp_hooks.py \
+            test/test_agent_engines_bridge_http.py \
             test/test_agent_engines_opencode.py \
+            test/test_agent_engines_antigravity.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
@@ -558,7 +561,10 @@ jobs:
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
           test/test_agent_engines_acp.py
+          test/test_agent_engines_acp_hooks.py
+          test/test_agent_engines_bridge_http.py
           test/test_agent_engines_opencode.py
+          test/test_agent_engines_antigravity.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py
@@ -1040,6 +1046,7 @@ jobs:
             test/test_agent_commands_run.py \
             test/test_agent_commands_engines.py \
             test/test_agent_commands_docker.py \
+            test/test_agent_engines_antigravity.py \
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
@@ -1121,6 +1128,31 @@ jobs:
             | tee /tmp/opencode.log \
             || { echo "::error::OpenCode in the image offered or ran something beyond the bridge'"'"'s tools"; exit 1; }
           grep -q "1 passed" /tmp/opencode.log || { echo "::error::the real OpenCode check did not run"; exit 1; }
+          '
+
+      # The real Antigravity CLI, signed out, inside the image, installed as a
+      # trader installs it: Google's installer, as appuser, into
+      # ~/.local/bin on the openalgo_home volume. OpenAlgo starts it as a turn
+      # does, with its settings in the kept home on that volume, and sends
+      # only an ACP initialize: no session, no prompt, no sign-in. The job
+      # fails if agy cannot be installed, cannot start or does not answer.
+      - name: Antigravity inside the image (real program, initialize only)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        run: |
+          docker run --rm --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          { curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh \
+            && timeout 300 bash /tmp/agy-install.sh < /dev/null; } > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the Antigravity installer failed"; exit 1; }
+          AGY="$HOME/.local/bin/agy"
+          timeout 60 "$AGY" --version
+          OA_REAL_AGY="$AGY" /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_antigravity.py::test_the_real_agy_starts_in_its_kept_home_and_answers_initialize \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-agy --timeout 300 -rfEs \
+            | tee /tmp/agy-test.log \
+            || { echo "::error::OpenAlgo could not start the real Antigravity CLI in the image"; exit 1; }
+          grep -q "1 passed" /tmp/agy-test.log \
+            || { echo "::error::the real Antigravity check did not run"; exit 1; }
           '
 
       # The real Grok Build, signed out, inside the image, installed as a

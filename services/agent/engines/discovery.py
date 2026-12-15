@@ -21,7 +21,7 @@ waits on a probe and returns::
       "checked_at": str | None,   # ISO 8601 UTC of the snapshot shown
       "engines": [                # every spec, in engines.md order
         {
-          "kind": "claude_code" | "codex" | "grok" | "opencode",
+          "kind": "claude_code" | "codex" | "grok" | "opencode" | "antigravity",
           "title": "Claude Code",
           "installed": bool | None,       # None: could not tell (timeout, permission, ...)
           "path": str | None,             # the copy in use, absolute
@@ -38,7 +38,7 @@ waits on a probe and returns::
           "install_note": str | None,     # e.g. "OpenAlgo does not support Grok Build on Windows yet. ..."
           "update_command": str | None,   # set when outdated
           "sandbox_blocked": bool,        # the CLI's own sandbox refused to start (Linux)
-          "sign_in_kind": "terminal" | "device",
+          "sign_in_kind": "terminal" | "device" | "pasted_code",
           "sign_in_command": str | None,  # absolute path, server prefix when needed
           "sign_out_command": str | None,
           "command_prompt_forms": {str: str},  # Windows: a command above -> its Command Prompt form
@@ -1454,13 +1454,48 @@ def sign_in_command(
     spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
 ) -> str | None:
     """The terminal sign-in, with the absolute path: a per-user install's folder
-    (``~/.local/bin``) is not on sudo's ``secure_path``. ``spoken`` is for a
-    sentence: on Windows it names both shells' forms when there are two."""
+    (``~/.local/bin``) is not on sudo's ``secure_path``. With
+    ``sign_in.terminal_in_own_home`` it runs in the engine's own home, where its
+    turns look for the sign-in, with the switches OpenAlgo's own sign-in sets.
+    ``spoken`` is for a sentence: on Windows it names both shells' forms when
+    there are two."""
     if not path:
         return None
+    if spec.sign_in.terminal_in_own_home:
+        return _own_home_command(spec, "login", ctx, path, spec.sign_in.terminal_args)
     if spoken:
         return _spoken(ctx, path, spec.sign_in.terminal_args)
     return _program_command(ctx, path, spec.sign_in.terminal_args)
+
+
+def _own_home_command(
+    spec: EngineSpec, purpose: str, ctx: CommandContext, path: str, args: Iterable[str]
+) -> str:
+    """``path`` and ``args`` run with the engine's own home and its switches for
+    ``purpose``, for that command alone.
+
+    PowerShell has no per-command environment, so each variable is set inside
+    a script block and put back in ``finally``, which also runs on Ctrl+C.
+    """
+    home = str(procs.private_home_path(spec) / "home")
+    switches = sorted(spec.env_switches_for(purpose).items())
+    if ctx.platform == "win32":
+        program = _program_command(ctx, path, args)
+        names = [("USERPROFILE", home), *switches]
+        kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
+        given = "; ".join(
+            f"$env:{name} = {_powershell_word(value, quote=True)}" for name, value in names
+        )
+        back = "; ".join(f"$env:{name} = $before{i}" for i, (name, _) in enumerate(names))
+        return f"& {{ {kept}; try {{ {given}; {program} }} finally {{ {back} }} }}"
+    if ctx.container is not None:
+        prefix = ["docker", "exec", "-it", ctx.container]
+    elif ctx.run_as is not None:
+        prefix = ["sudo", "-u", ctx.run_as]
+    else:
+        prefix = []
+    variables = [f"{name}={value}" for name, value in switches]
+    return shlex.join([*prefix, "env", f"HOME={home}", *variables, path, *args])
 
 
 def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
@@ -1476,8 +1511,12 @@ def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
 def sign_out_command(
     spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
 ) -> str | None:
+    """The terminal sign-out, in the engine's own home where its sign-in is, with the
+    switches OpenAlgo's own sign-out sets."""
     if not path or not spec.sign_in.logout_args:
         return None
+    if spec.sign_in.terminal_in_own_home:
+        return _own_home_command(spec, "logout", ctx, path, spec.sign_in.logout_args)
     if spoken:
         return _spoken(ctx, path, spec.sign_in.logout_args)
     return _program_command(ctx, path, spec.sign_in.logout_args)
@@ -1487,10 +1526,13 @@ def command_prompt_forms(
     spec: EngineSpec, state: EngineState, ctx: CommandContext
 ) -> dict[str, str]:
     """Each command the row shows for ``state``'s program, as PowerShell's form,
-    mapped to its Command Prompt form, where the two differ."""
+    mapped to its Command Prompt form, where the two differ. A sign-in in the
+    engine's own home has none: it sets its home for that command alone, which
+    only the PowerShell form does."""
     if ctx.platform != "win32" or state.installed is not True or not state.path:
         return {}
-    shown = [spec.sign_in.terminal_args, spec.sign_in.logout_args]
+    own_home = spec.sign_in.terminal_in_own_home
+    shown = [] if own_home else [spec.sign_in.terminal_args, spec.sign_in.logout_args]
     if state.update_in_place:
         shown.append(spec.install.update_args)
     forms = {}

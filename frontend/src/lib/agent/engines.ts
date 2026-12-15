@@ -109,6 +109,7 @@ export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>([
   'claude_code',
   'codex',
   'opencode',
+  'antigravity',
 ])
 
 /**
