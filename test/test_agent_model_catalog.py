@@ -115,6 +115,12 @@ def add_row(kind: str, name: str, *, enabled=True, base_url=None, key_scope=None
     return int(created["id"])
 
 
+def stored(row_id: int) -> agent_db.AgProviderModel:
+    row = agent_db.get_model(row_id)
+    assert row is not None
+    return row
+
+
 def turn_engine_on(monkeypatch, kind: str, models: EngineModels) -> None:
     real = agent_engines_db.engine_switch
 
@@ -289,23 +295,22 @@ class TestPick:
 
         picked = model_catalog.pick("api:openai", "gpt-5.4")
 
-        added = agent_db.get_model(picked)
-        assert (added.provider_kind, added.model_name, added.display_name) == (
-            "openai",
-            "gpt-5.4",
-            "gpt-5.4",
-        )
+        added = stored(picked)
+        assert added.provider_kind == "openai"
+        assert added.model_name == "gpt-5.4"
+        assert added.display_name == "gpt-5.4"
         assert added.enabled and added.supports_reasoning and added.supports_vision
         assert not added.is_default
-        assert agent_db.get_model(existing).model_name == "gpt-5.4-mini"
+        assert stored(existing).model_name == "gpt-5.4-mini"
 
     def test_a_shared_litellm_key_adds_the_qualified_name(self, connected):
         store_key("provider:litellm")
         add_row("litellm", "groq/llama-4-scout")
 
-        added = agent_db.get_model(model_catalog.pick("litellm:groq", "groq/qwen-4-32b"))
+        added = stored(model_catalog.pick("litellm:groq", "groq/qwen-4-32b"))
 
-        assert (added.provider_kind, added.model_name) == ("litellm", "groq/qwen-4-32b")
+        assert added.provider_kind == "litellm"
+        assert added.model_name == "groq/qwen-4-32b"
 
     @pytest.mark.parametrize(
         ("ai", "model", "words"),
@@ -353,10 +358,7 @@ class TestPick:
         )
 
         assert added == [("opencode", "opencode/opencode-go/deepseek-v4.1-flash")]
-        assert (
-            agent_db.get_model(picked).model_name
-            == "opencode/opencode/opencode-go/deepseek-v4.1-flash"
-        )
+        assert stored(picked).model_name == "opencode/opencode/opencode-go/deepseek-v4.1-flash"
 
     def test_an_engine_refusal_reaches_the_trader_as_its_sentence(self, connected, monkeypatch):
         turn_engine_on(monkeypatch, "opencode", OPENCODE_MODELS)
