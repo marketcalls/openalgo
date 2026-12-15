@@ -599,8 +599,12 @@ sign-outs, and turns.
     sandbox gives its `CodexSandboxUsers` group read access to `AppData`. The
     list is checked at every use of the root and set again when it is not
     that (Windows then replaces what every file and folder in it took from
-    it), and an existing root gets it at app start. A root that cannot be
-    made so keeps engines off with a sentence naming it.
+    it), and an existing root gets it at app start. The account is the one
+    the app's process runs as (its token's user), so a service or another
+    account keeps reading and writing its own homes, canaries and run
+    folders. A root that cannot be made so is used as before, with one
+    warning in the log; only an engine whose sign-in lives in it (Antigravity)
+    stays off, with a sentence naming the root (`procs.root_left_shared`).
   - **Folders:** each conversation gets `<root>/c-<sha256(conversation_id)[:16]>`
     (0700) as its working folder. Each run gets `<root>/r-<run_id>` (0700) for
     `mcp.json`, `system.md`, launch files and `tmp/`, deleted in the run's
@@ -1415,15 +1419,26 @@ bridge's bearer token included, so it goes to the null device.
   controls, fetched from Google, only narrow (tools, MCP allowlists, plugins,
   auto mode); an MCP allowlist without the bridge refuses the turn (bridge
   never listed).
-- Sign-in: kind `acp_browser`. For a browser on the machine running OpenAlgo
-  (loopback, not in a container), the Engines panel starts `agy acp` in
-  OpenAlgo's home and sends `authenticate {methodId: "oauth-personal"}`; agy
-  opens Google in the system browser and takes the redirect on its own
-  loopback listener. OpenAlgo shows no link or code and reads only the
-  answer; one sign-in at a time, 300 s, the tree killed after. Anywhere else,
-  the row is `terminal`: `agy login` with OpenAlgo's home and agy's switches
-  (`docker exec -it <container> env HOME=<home> AGY_CLI_DISABLE_AUTO_UPDATE=true
-  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login` in Docker). agy 1.5.30 keeps
+- Sign-in: kind `pasted_code`, the same wherever OpenAlgo runs (a desktop,
+  a remote server, Docker). The Engines panel starts `agy acp --login` in
+  OpenAlgo's home with agy's switches, its output piped and
+  `SSH_CONNECTION` set for that child alone, so agy opens no browser and
+  starts no listener: it prints Google's authorization link and reads one
+  line, the code Google shows or the full address of
+  `https://antigravity.google/oauth-callback` the trader ends on. OpenAlgo
+  shows the link only when it is `https://accounts.google.com/o/oauth2/...`
+  with that redirect and a response type of `code`, as a button that opens it
+  in the trader's own browser; it writes one line to agy only when it is a
+  plain code or that page's address with a `code` and the link's own `state`.
+  Nothing agy prints after the link is read, and the pasted line is never
+  logged, stored or sent back. One sign-in at a time; the link must appear
+  within 90 s, an unused one expires after 10 minutes, and agy gets 60 s to
+  finish after the code; Cancel and every ending kill the tree. Signed in
+  is `agy login --status` in that home. The terminal command (`agy login`
+  with OpenAlgo's home and agy's switches; `docker exec -it <container> env
+  HOME=<home> AGY_CLI_DISABLE_AUTO_UPDATE=true
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login` in Docker) stays as the
+  fallback. agy 1.5.30 keeps
   its sign-in in the OS keyring under one entry per machine whatever its home
   (Windows Credential Manager's `gemini:antigravity`), so every agy child and
   every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the
@@ -1438,8 +1453,8 @@ bridge's bearer token included, so it goes to the null device.
   in no account but this one, SYSTEM and Administrators, or agy stays off
   with a sentence naming the file and the accounts. Status is `agy login --status`'s exit code
   in that home, and every turn's `session/new` answers `-32000` when signed
-  out; sign-out is `agy logout` there. Decision 13 holds: OpenAlgo never
-  relays a Google code.
+  out; sign-out is `agy logout` there. Decision 13: the pasted code goes to
+  agy's own sign-in and nowhere else.
 - Approvals: agy's wait on an MCP call is unknown, so it is offered no tool
   that needs the trader's approval.
 - Memory: capped at 4 GB.
@@ -2436,8 +2451,7 @@ documents.
 | --- | --- | --- |
 | `terminal` | shows the exact command, server-correct (see **Discovery**) | Claude Code always (compliance 2); OpenCode, Factory Droid, Hermes, Cline, Qwen Code, OMP; and every candidate below until its batch proves a code or link |
 | `device` | starts the vendor's own login and shows only its code and link | Codex `codex login --device-auth`, Grok `grok login --device-auth`, Kimi `kimi login`, Cursor `cursor-agent login` with `NO_OPEN_BROWSER=1`; candidates proven per batch: Copilot `copilot login`, Kiro `kiro-cli login`, Devin `devin auth login`, Command Code `cmd login` |
-| `acp_browser` | sends ACP `authenticate` with the spec's method; the CLI opens the browser on its own machine, so only for a direct loopback request outside a container; otherwise the row is `terminal` | Antigravity (`oauth-personal`), Mistral Vibe (`browser-auth`) |
-| `pasted_code` | would show a link and forward a pasted code; OpenAlgo never forwards one (decision 13) | none |
+| `pasted_code` | starts the vendor's own login, shows its authorization link once it is the vendor's, and writes the code or sign-in page address the trader pastes as one line to the login, checked first and never kept (decision 13) | Antigravity `agy acp --login` |
 | `none` | shows how the CLI is set up; status by the ACP probe | DeepSeek Harness (key configured in dsh itself), Custom ACP |
 
 **Device and link logins** (`device_login.py`):
@@ -3711,7 +3725,7 @@ The engines with the most unusual runtime, and the generic one last.
 
 - **Build:** the four specs, hooks and profiles; DeepSeek's `session/resume`,
   permission merge and Node floor; Antigravity's discovery of a user-installed
-  `agy`, its `session/resume`, and its sign-in (`acp_browser` on loopback, else the terminal command; decision 13); Custom ACP's command field and refusal of key-like arguments.
+  `agy`, its `session/resume`, and its sign-in (`pasted_code` everywhere, the terminal command as the fallback; decision 13); Custom ACP's command field and refusal of key-like arguments.
 - **Acceptance:** the per-engine list for all four, plus: DeepSeek's
   permission request without details is merged before the rule is applied;
   Antigravity never receives a client `fs` capability, and its `fs/*` requests
@@ -3806,10 +3820,15 @@ The user asked for the recommended, compliant choice on each question (3 Dec
     never logs it.
 12. **DeepSeek Harness key.** Set in dsh by the user. OpenAlgo holds no key for
     a vendor CLI.
-13. **Antigravity's pasted code.** OpenAlgo never relays a Google
-    authorization code. Antigravity signs in through its own browser sign-in
-    on the machine running OpenAlgo, which takes Google's answer itself, and
-    elsewhere with a terminal command.
+13. **Antigravity's pasted code** (revised 15 Dec 2026). Antigravity signs
+    in from Agent settings the same way on a desktop, a remote server and
+    Docker: `agy acp --login` prints Google's link, the trader signs in in
+    their own browser and pastes the code, or the address of the page they
+    end on, back into the panel. OpenAlgo checks the link and the pasted line
+    before either is used, writes the line to agy's own login and nowhere
+    else, and never logs, stores or echoes it. agy's own loopback listener
+    (ACP `authenticate`) is not used: it needs a browser on the machine
+    running OpenAlgo.
 14. **NSE's terms.** Each NSE row shows NSE's line about informational and
     educational use. Both NSE servers stay on by default, as the user asked,
     with the tight limits and the breaker from M1.

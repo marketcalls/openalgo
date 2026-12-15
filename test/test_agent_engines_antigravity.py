@@ -799,7 +799,10 @@ class TestSignIn:
         ("pasted", "said"),
         [
             ("https://evil.example/oauth-callback?code=x", "is not the page Google ends on"),
-            (CALLBACK.replace("state=fake-state", "state=stolen-state"), "belongs to another sign-in"),
+            (
+                CALLBACK.replace("state=fake-state", "state=stolen-state"),
+                "belongs to another sign-in",
+            ),
             (CALLBACK + "&error=access_denied", "was not approved"),
             ("4/fake secret", "does not look like a sign-in code"),
             ("", "Paste the code Google shows"),
@@ -1097,7 +1100,7 @@ class TestItsSignInOnWindows:
         lists: dict[Path, win_access.AccessList] = {}
         roots: list[str] = []
         monkeypatch.setattr(procs, "IS_WINDOWS", True)
-        monkeypatch.setattr(procs, "protect_existing_root", lambda: roots.append("root"))
+        monkeypatch.setattr(procs, "root_left_shared", lambda: roots.append("root"))
         monkeypatch.setattr(win_access, "this_account", lambda: ME)
         monkeypatch.setattr(win_access, "read", lambda path: lists.get(path, MINE))
         monkeypatch.setattr(
@@ -1166,13 +1169,26 @@ class TestItsSignInOnWindows:
         monkeypatch.setattr(antigravity, "home_repository", lambda *_folders: None)
         return antigravity.refusal()
 
-    def test_a_scratch_root_that_cannot_be_made_so_keeps_antigravity_off(
+    def test_a_scratch_root_others_can_still_open_keeps_antigravity_alone_off(
         self, monkeypatch, windows
     ):
-        def shared():
+        root = Path(r"C:\Users\trader\AppData\Local\OpenAlgo\engines")
+        monkeypatch.setattr(procs, "root_left_shared", lambda: root)
+
+        assert self.through_refusal(monkeypatch) == (
+            f"OpenAlgo keeps Antigravity's sign-in under {root}, which other accounts of this "
+            "machine can open, and Windows did not let it make that folder this account's "
+            "alone, so it does not run Antigravity. The other engines are not affected. "
+            "Choose Check again in Agent settings."
+        )
+
+    def test_a_scratch_root_that_cannot_be_created_keeps_antigravity_off(
+        self, monkeypatch, windows
+    ):
+        def blocked():
             raise procs.ScratchRootError("x", sentence="the root's own sentence")
 
-        monkeypatch.setattr(procs, "protect_existing_root", shared)
+        monkeypatch.setattr(procs, "root_left_shared", blocked)
 
         assert self.through_refusal(monkeypatch) == "the root's own sentence"
 

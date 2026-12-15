@@ -447,13 +447,13 @@ def _not_its_own(path: Path, kind: str) -> str:
 def private_sign_in(home: Path) -> str | None:
     """Keep agy's sign-in in OpenAlgo's ``home`` for it this account's alone without
     opening it, or say why it is not: on POSIX each sign-in file is made 0600; on
-    Windows the scratch root is made this account's alone first
-    (:func:`procs.protect_existing_root`), and then the home and each sign-in file
-    must let in no account but this one, SYSTEM and Administrators.
+    Windows the scratch root must be this account's alone
+    (:func:`procs.root_left_shared`), and then the home and each sign-in file must
+    let in no account but this one, SYSTEM and Administrators.
 
     Raises:
         OSError: The home or a sign-in file could not be looked at.
-        procs.ScratchRootError: The scratch root could not be made this account's alone.
+        procs.ScratchRootError: The scratch root could not be created.
     """
     if procs.IS_WINDOWS:
         return _windows_sign_in(home)
@@ -476,7 +476,14 @@ def _posix_sign_in(home: Path) -> str | None:
 
 
 def _windows_sign_in(home: Path) -> str | None:
-    procs.protect_existing_root()
+    shared = procs.root_left_shared()
+    if shared is not None:
+        return (
+            f"OpenAlgo keeps {TITLE}'s sign-in under {shared}, which other accounts of this "
+            "machine can open, and Windows did not let it make that folder this account's "
+            f"alone, so it does not run {TITLE}. The other engines are not affected. Choose "
+            "Check again in Agent settings."
+        )
     user = win_access.this_account()
     for path, kind in ((home, "folder"), *((found, "file") for found in _sign_in_files(home))):
         try:

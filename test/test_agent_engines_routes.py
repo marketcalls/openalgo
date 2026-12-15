@@ -40,7 +40,7 @@ from sqlalchemy.pool import NullPool
 import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
-from services.agent.engines import device_login, discovery
+from services.agent.engines import device_login, discovery, procs, win_access
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -435,6 +435,35 @@ def test_inside_docker_the_listing_says_where_commands_run_and_codex_signs_in(
     assert sign_in_status == 200, sign_in_body
     assert flow_until(client, "codex", ("pending",))["user_code"] == CODEX_CODE
     assert login_calls(engines.home, "codex")
+    assert wait_until(lambda: not discovery._in_flight, timeout=90)
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows access lists")
+def test_an_engines_folder_windows_will_not_make_private_keeps_only_antigravity_off(
+    client, monkeypatch, engines
+):
+    kept = ("available", "installed", "signed_in", "enabled", "confinement", "reason")
+    before = rows(checked(client))
+
+    def denied(path):
+        raise OSError(5, "Access is denied")
+
+    monkeypatch.setattr(win_access, "protect", denied)
+    monkeypatch.setattr(win_access, "is_this_accounts_alone", lambda access, user: False)
+    set_knobs(engines.home, "codex", status="out", login="approve")
+    after = rows(checked(client))
+    sign_in_status, sign_in_body = ask(client, "post", f"{ENGINES}/codex/sign-in", {})
+
+    assert (
+        f"under {procs.scratch_root_path()}, which other accounts"
+        in (after["antigravity"]["reason"])
+    )
+    assert "The other engines are not affected." in after["antigravity"]["reason"]
+    for kind in ("claude_code", "opencode"):
+        assert {key: after[kind][key] for key in kept} == {key: before[kind][key] for key in kept}
+    assert after["codex"]["installed"] is True and after["codex"]["available"] is True
+    assert sign_in_status == 200, sign_in_body
+    assert flow_until(client, "codex", ("pending",))["user_code"] == CODEX_CODE
     assert wait_until(lambda: not discovery._in_flight, timeout=90)
 
 

@@ -16,13 +16,16 @@ fix, live in [docs/releases](releases/).
   on and add it as a model. It answers in the Agent chat, bots, routines and
   the /trading Assistant panel with the same tool steps, usage lines and Stop
   as the other engines.
-- **Sign in from Agent settings.** On the machine running OpenAlgo, Sign in
-  to Antigravity starts Antigravity's own Google sign-in, which opens
-  Google's page in that machine's browser and takes Google's answer itself.
-  OpenAlgo sees no link, code or password and never reads what Antigravity
-  stores. From a browser on another machine, Agent settings shows the
-  command to run on the OpenAlgo machine instead. Either way the sign-in
-  belongs to OpenAlgo's own Antigravity folder, apart from the `agy` you use
+- **Sign in from Agent settings, wherever OpenAlgo runs.** Sign in with
+  Google starts Antigravity's own sign-in and shows Open Google sign-in,
+  which opens Google's page in your browser. Sign in there, then paste the
+  code Google shows, or the full address of the page you end on, into the
+  field and choose Send code. The same works on your desktop, a remote server
+  and Docker. OpenAlgo checks the link is Google's before it shows it and
+  the pasted code before it hands it to Antigravity, and never logs, keeps
+  or shows the code again; it never reads what Antigravity stores. The
+  sign-in expires 10 minutes after the link appears, and Cancel stops it.
+  The sign-in belongs to OpenAlgo's own Antigravity folder, apart from the `agy` you use
   in a terminal: Antigravity reads Not signed in until you sign in once in
   Agent settings, even when your own `agy` is signed in, and signing in or
   out there never changes your own. Sign out runs `agy logout` there.
@@ -31,9 +34,13 @@ fix, live in [docs/releases](releases/).
   your Windows profile, which another program can open to other accounts of
   the machine (Codex's Windows sandbox does). Only your account and Windows
   itself (SYSTEM) can open it and everything in it, Antigravity's sign-in
-  included. OpenAlgo sets this when it starts and checks it before every
-  engine runs. If another account can still open Antigravity's sign-in,
-  Antigravity stays off and Agent settings names the file and the account.
+  included. OpenAlgo sets this for the account it runs as, when it starts
+  and before every engine runs, so your existing engines, their sign-ins
+  and their safety tests keep working. If Windows will not let OpenAlgo set
+  it, the other engines run as before and only Antigravity stays off, with
+  a sentence naming the folder. If another account can still open
+  Antigravity's sign-in, Antigravity stays off and Agent settings names the
+  file and the account.
 - **A safety test Google's filter lets through.** Google's safety filter
   sometimes blocked Antigravity's answer to the safety test, whose check
   files had random names; they now have plain ones. When the filter still
