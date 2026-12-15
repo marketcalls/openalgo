@@ -11,7 +11,10 @@ One process per turn, one JSON message per line, protocol version 1:
    agent no longer has the session, ``session/new``, and the trader is told.
    On a first turn, ``session/new``.
 3. The model, through ``session/set_config_option``, when the trader chose
-   one: it must come back as the option's current value.
+   one: it must come back as the option's current value. Then each of the
+   spec's ``session_options`` the session does not hold, and the turn's
+   effort as the model's thinking level where that model offers it
+   (``AcpLaunch.effort_option``), each echoed the same way.
 4. With a bridge, the bridge must have been asked for its tool list by now,
    or the turn is refused: an agent that ignores an MCP server that failed
    to start would answer without OpenAlgo's tools (opencode 1.19.0 registers
@@ -136,9 +139,9 @@ _homes = real_threading.Condition()
 _home_holders: dict[str, tuple[object, float]] = {}
 
 
-def _hold_home(kind: str, holder: object, cancelled: Callable[[], bool]) -> bool:
-    """Wait until no other turn holds ``kind``'s home, then hold it. False when the
-    turn was stopped first."""
+def hold_home(kind: str, holder: object, cancelled: Callable[[], bool]) -> bool:
+    """Wait until no other turn, nor the model listing, holds ``kind``'s home, then
+    hold it. False when ``cancelled`` said stop first."""
     with _homes:
         while True:
             if cancelled():
@@ -151,7 +154,8 @@ def _hold_home(kind: str, holder: object, cancelled: Callable[[], bool]) -> bool
             _homes.wait(min(HOME_WAIT_SLICE_S, held[1] - now))
 
 
-def _free_home(kind: str, holder: object) -> None:
+def free_home(kind: str, holder: object) -> None:
+    """Free ``kind``'s home if ``holder`` holds it."""
     with _homes:
         held = _home_holders.get(kind)
         if held is not None and held[0] is holder:
@@ -315,6 +319,18 @@ def _incomplete() -> Done:
     return Done(reason=DoneReason.INCOMPLETE)
 
 
+def initialize_params() -> dict[str, Any]:
+    """What OpenAlgo says of itself in ``initialize``: no file system, no terminal."""
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
+        "clientCapabilities": {
+            "fs": {"readTextFile": False, "writeTextFile": False},
+            "terminal": False,
+        },
+    }
+
+
 def _model_option(options: object, option_id: str) -> Mapping[str, Any] | None:
     for option in options if isinstance(options, list) else ():
         if isinstance(option, dict) and option.get("id") == option_id:
@@ -392,7 +408,7 @@ class AcpStream:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
         self._launched_at = time.monotonic()
         if self._launch.prepare is not None:
-            if not _hold_home(self._spec.kind, self, cancelled):
+            if not hold_home(self._spec.kind, self, cancelled):
                 return []
             self._holds_home = True
             try:
@@ -410,25 +426,12 @@ class AcpStream:
     def opening(self) -> list[bytes]:
         if self._request.compact:
             return []
-        return [
-            self._ask(
-                "initialize",
-                {
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
-                    "clientCapabilities": {
-                        "fs": {"readTextFile": False, "writeTextFile": False},
-                        "terminal": False,
-                    },
-                },
-                START_TIMEOUT_S,
-            )
-        ]
+        return [self._ask("initialize", initialize_params(), START_TIMEOUT_S)]
 
     def _free_home(self) -> None:
         if self._holds_home:
             self._holds_home = False
-            _free_home(self._spec.kind, self)
+            free_home(self._spec.kind, self)
 
     def _settled(self, step: Step) -> Step:
         """``step``, the engine's home freed once the session opened or the turn ended."""
@@ -802,12 +805,13 @@ class AcpStream:
         return merge([step, self._held_or_prompt(result.get("configOptions"))])
 
     def _held_or_prompt(self, options: object) -> Step:
-        """Switch the next of ``session_options`` the session does not hold, else prompt.
+        """Switch the next option the turn wants (:meth:`_wanted_options`) the session
+        does not hold, else prompt.
 
         An option that was switched and still differs in the echo, or that the
         session does not report or offer, refuses the turn.
         """
-        for option_id, wanted in self._launch.session_options.items():
+        for option_id, wanted in self._wanted_options(options).items():
             found = _model_option(options, option_id)
             if found is not None and found.get("currentValue") == wanted:
                 continue
@@ -819,6 +823,16 @@ class AcpStream:
             return Step(send=[self._ask("session/set_config_option", params, RPC_TIMEOUT_S)])
         self._setting = None
         return self._prompt()
+
+    def _wanted_options(self, options: object) -> dict[str, str]:
+        """``session_options``, then the turn's effort where the session's model offers it."""
+        wanted = dict(self._launch.session_options)
+        option_id, effort = self._launch.effort_option, self._request.effort
+        if option_id and effort:
+            found = _model_option(options, option_id)
+            if found is not None and effort in _offered(found):
+                wanted[option_id] = effort
+        return wanted
 
     def _configured(self, result: Mapping[str, Any]) -> Step:
         if self._setting is not None:

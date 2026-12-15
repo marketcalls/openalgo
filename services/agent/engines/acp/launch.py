@@ -116,6 +116,11 @@ class AcpLaunch:
             gets that configuration, every turn.
         model_option: The ``configOptions`` id ``session/set_config_option``
             takes for the model, or None when the engine takes none.
+        effort_option: The ``configOptions`` id ``session/set_config_option``
+            takes for the model's thinking level, or None. A turn's effort is
+            set there, after ``session_options``, when the session's model
+            offers that very value, and must then be echoed; a model that
+            does not offer it keeps its own level.
         own_calls_end_first: The engine reports every tool call its model
             makes as ``in_progress`` before it knows whether it has that tool
             or whether its own rules let it run, so the tripwire judges a call
@@ -176,6 +181,7 @@ class AcpLaunch:
     args: tuple[str, ...]
     turn_env: TurnEnv | None = None
     model_option: str | None = None
+    effort_option: str | None = None
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None

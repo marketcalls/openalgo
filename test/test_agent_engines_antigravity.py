@@ -2465,7 +2465,7 @@ class TestHomeHeldByTheRunner:
 
     def test_a_turn_waiting_for_it_stops_on_stop_and_gives_its_slot_back(self, engines):
         sign_in_offline()
-        assert acp_core._hold_home(KIND, object(), lambda: False)
+        assert acp_core.hold_home(KIND, object(), lambda: False)
         run = claimed()
         ended = threading.Event()
 

@@ -375,7 +375,7 @@ def spec_with(**launch_fields):
     )
 
 
-def turn(spec, *, bridge=None, model=None, session_id=None):
+def turn(spec, *, bridge=None, model=None, session_id=None, effort=None):
     from services.agent.engines.acp.core import AcpStream
     from services.agent.engines.turn import TurnRequest
 
@@ -388,6 +388,7 @@ def turn(spec, *, bridge=None, model=None, session_id=None):
         bridge=bridge,
         model=model,
         session_id=session_id,
+        effort=effort,
     )
     return AcpStream(spec, request)
 
@@ -405,6 +406,28 @@ def mode_option(current: str, offered=("default", "accept-edits", "auto")) -> di
         "type": "select",
         "currentValue": current,
         "options": [{"value": value, "name": value} for value in offered],
+    }
+
+
+def level_option(current: str, offered=("low", "medium", "high")) -> dict:
+    return {
+        "id": "thought_level",
+        "name": "Thinking Level",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": current,
+        "options": [{"value": value, "name": value.title()} for value in offered],
+    }
+
+
+def model_select(current: str, offered=("gemini-3-flash", "gemini-3-pro")) -> dict:
+    return {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": current,
+        "options": [{"value": value, "name": value.title()} for value in offered],
     }
 
 
@@ -969,6 +992,21 @@ class TestHomeHeld:
         third_stopped.set()
         assert third.wait(2) and prepared == [0]
 
+    def test_another_holder_such_as_the_model_listing_holds_it_as_a_turn_does(self, walk_bound):
+        from services.agent.engines.acp import core as acp_core
+
+        prepared: list = []
+        listing = object()
+        assert acp_core.hold_home(OPENCODE.kind, listing, lambda: False)
+        done = launched_in_thread(
+            turn(spec_with(prepare=lambda _env: prepared.append(1))), walk_bound
+        )
+        assert not done.wait(0.3) and prepared == []
+
+        acp_core.free_home(OPENCODE.kind, listing)
+
+        assert done.wait(10) and prepared == [1]
+
     def test_a_prepare_that_fails_frees_it(self, walk_bound):
         def fail(_env):
             raise OSError("disk full")
@@ -1099,6 +1137,130 @@ class TestSessionOptions:
         )
 
         assert step.finished and "model" not in step.frames[0].message.lower()
+
+
+class TestThinkingLevel:
+    """``AcpLaunch.effort_option``: the turn's effort, where the session's model offers it."""
+
+    @staticmethod
+    def spec():
+        return spec_with(session_options={"mode": "default"}, effort_option="thought_level")
+
+    def answer(self, stream, request: dict, options: list[dict]) -> list[dict]:
+        reply = {"jsonrpc": "2.0", "id": request["id"], "result": {"configOptions": options}}
+        return sent(stream.on_line(line(reply)))
+
+    def test_an_offered_level_is_set_and_checked_in_the_echo(self):
+        stream = turn(self.spec(), effort="high")
+
+        _new, switch = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        assert switch["method"] == "session/set_config_option"
+        assert switch["params"] == {
+            "sessionId": "ses_1",
+            "configId": "thought_level",
+            "value": "high",
+        }
+        (prompt,) = self.answer(stream, switch, [mode_option("default"), level_option("high")])
+        assert prompt["method"] == "session/prompt"
+
+    def test_the_mode_is_held_first_then_the_level(self):
+        stream = turn(self.spec(), effort="medium")
+
+        _new, mode = open_turn(
+            stream, {"configOptions": [mode_option("auto"), level_option("low")]}
+        )
+        (level,) = self.answer(stream, mode, [mode_option("default"), level_option("low")])
+        (prompt,) = self.answer(stream, level, [mode_option("default"), level_option("medium")])
+
+        assert mode["params"]["configId"] == "mode"
+        assert level["params"] == {
+            "sessionId": "ses_1",
+            "configId": "thought_level",
+            "value": "medium",
+        }
+        assert prompt["method"] == "session/prompt"
+
+    def test_a_session_already_at_the_level_is_prompted(self):
+        stream = turn(self.spec(), effort="high")
+
+        _new, prompt = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("high")]}
+        )
+
+        assert prompt["method"] == "session/prompt"
+
+    @pytest.mark.parametrize(
+        "options",
+        [[mode_option("default")], [mode_option("default"), level_option("high", ("low", "high"))]],
+        ids=["no levels", "not this level"],
+    )
+    def test_a_level_the_model_does_not_offer_leaves_the_models_own(self, options):
+        stream = turn(self.spec(), effort="medium")
+
+        _new, prompt = open_turn(stream, {"configOptions": options})
+
+        assert prompt["method"] == "session/prompt"
+
+    def test_without_an_effort_the_level_is_left_alone(self):
+        stream = turn(self.spec())
+
+        _new, prompt = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        assert prompt["method"] == "session/prompt"
+
+    def test_an_engine_that_names_no_level_option_never_sets_one(self):
+        stream = turn(spec_with(session_options={"mode": "default"}), effort="high")
+
+        _new, prompt = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        assert prompt["method"] == "session/prompt"
+
+    def test_a_level_the_echo_does_not_show_stops_the_turn(self):
+        stream = turn(self.spec(), effort="high")
+        _new, switch = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        reply = {
+            "jsonrpc": "2.0",
+            "id": switch["id"],
+            "result": {"configOptions": [mode_option("default"), level_option("low")]},
+        }
+        step = stream.on_line(line(reply))
+
+        assert step.finished and step.kill and step.send == []
+
+    def test_after_a_model_switch_the_level_is_read_from_the_models_echo(self):
+        spec = spec_with(
+            model_option="model", session_options={"mode": "default"}, effort_option="thought_level"
+        )
+        stream = turn(spec, model="gemini-3-pro", effort="high")
+        opened = [model_select("gemini-3-flash"), mode_option("default")]
+
+        _new, model = open_turn(stream, {"configOptions": opened})
+        echo = [
+            model_select("gemini-3-pro"),
+            level_option("low", ("low", "high")),
+            mode_option("default"),
+        ]
+        (level,) = self.answer(stream, model, echo)
+        held = [
+            model_select("gemini-3-pro"),
+            level_option("high", ("low", "high")),
+            mode_option("default"),
+        ]
+        (prompt,) = self.answer(stream, level, held)
+
+        assert model["params"]["configId"] == "model" and model["params"]["value"] == "gemini-3-pro"
+        assert level["params"]["configId"] == "thought_level" and level["params"]["value"] == "high"
+        assert prompt["method"] == "session/prompt"
 
 
 class TestHttpMount:
