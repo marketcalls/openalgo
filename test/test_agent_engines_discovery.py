@@ -56,7 +56,6 @@ ROW_KEYS = {
     "cli_path",
     "version",
     "outdated",
-    "too_new",
     "signed_in",
     "sign_in_reported",
     "account",
@@ -372,44 +371,6 @@ def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
     assert state.version == "1.0.62" and state.outdated
     assert "older than 2.1.299" in state.reason
     assert len(state.candidates) == 2
-
-
-def opencode_at(folder: Path, version: str) -> Path:
-    """An OpenCode fake in ``folder`` that answers as ``version``, whatever another copy says."""
-    write_launcher(
-        folder,
-        "opencode",
-        "fake_acp_agent.py",
-        ("--oa-profile=opencode", f"--oa-version={version}"),
-    )
-    return launcher(folder, "opencode")
-
-
-def test_a_supported_copy_later_on_the_path_wins_over_a_newer_earlier_one(monkeypatch, tmp_path):
-    newer = opencode_at(tmp_path / "global", "2.5.1")
-    supported = opencode_at(tmp_path / "per-user", "1.19.6")
-    iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(newer.parent, supported.parent))
-
-    state = probe("opencode")
-
-    assert norm(state.path) == norm(supported)
-    assert state.version == "1.19.6" and not state.too_new and state.reason is None
-    assert state.sign_in.signed_in is True
-    assert [call["argv"] for call in calls(iso.home, "opencode")].count(["--version"]) == 2
-
-
-def test_when_every_copy_is_newer_than_supported_only_versions_are_asked(monkeypatch, tmp_path):
-    first = opencode_at(tmp_path / "first", "2.5.1")
-    second = opencode_at(tmp_path / "second", "2.0.0")
-    iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(first.parent, second.parent))
-
-    state = probe("opencode")
-
-    assert norm(state.path) == norm(first)
-    assert state.installed is True and state.too_new and state.argv == ()
-    assert state.sign_in is None and state.models is None
-    assert state.reason.startswith("OpenCode 2.5.1 is newer than OpenAlgo supports yet.")
-    assert {tuple(call["argv"]) for call in calls(iso.home, "opencode")} == {("--version",)}
 
 
 def test_an_outdated_copy_before_a_slow_one_is_still_used(monkeypatch, tmp_path):

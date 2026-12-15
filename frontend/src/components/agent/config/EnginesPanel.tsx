@@ -291,9 +291,7 @@ function NeedsAttention({
 }: { engine: EngineSnapshot } & RescanButtonProps) {
   const fallback = engine.needs_update
     ? `Update ${engine.title} on the machine running OpenAlgo.`
-    : engine.too_new
-      ? `${engine.title} ${engine.version} is newer than OpenAlgo supports yet.`
-      : `${engine.title} was found but did not answer when asked for its version.`
+    : `${engine.title} was found but did not answer when asked for its version.`
   return (
     <div className="space-y-2">
       <p className="text-sm text-destructive">{engine.reason?.trim() || fallback}</p>

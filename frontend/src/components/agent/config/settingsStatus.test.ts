@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentModel } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
-import {
-  claudeSnapshot,
-  codexSnapshot,
-  grokSnapshot,
-  opencodeSnapshot,
-} from '@/test/engineFixtures'
+import { claudeSnapshot, codexSnapshot, grokSnapshot } from '@/test/engineFixtures'
 import { engineStatus, modelsStatus, type RowStatus, tradingStatus } from './settingsStatus'
 
 function model(overrides: Partial<AgentModel>): AgentModel {
@@ -38,13 +33,6 @@ describe('engineStatus', () => {
       'below the floor',
       codexSnapshot({ needs_update: true }),
       { tone: 'attention', text: 'Needs an update' },
-      'Set up',
-      true,
-    ],
-    [
-      'newer than OpenAlgo supports',
-      opencodeSnapshot({ version: '2.5.1', too_new: true, signed_in: null }),
-      { tone: 'attention', text: 'Newer than supported' },
       'Set up',
       true,
     ],

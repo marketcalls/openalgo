@@ -212,8 +212,8 @@ def _signed_out(spec: EngineSpec) -> str | None:
 
 
 def program_refusal(spec: EngineSpec) -> str | None:
-    """Why ``spec``'s program cannot answer now: not checked, unavailable, newer
-    than OpenAlgo supports, not installed, outdated, or signed out. None when it can."""
+    """Why ``spec``'s program cannot answer now: not checked, unavailable, not
+    installed, outdated, or signed out. None when it can."""
     return engine_run.unavailable_sentence(spec) or _signed_out(spec)
 
 

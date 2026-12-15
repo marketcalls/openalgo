@@ -382,10 +382,6 @@ class ModelList:
 class EngineSpec:
     """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``.
 
-    ``supported_below`` is the first version OpenAlgo does not run yet, None for
-    no bound. Security invariant: a program at or above it is never started
-    beyond ``--version``: not for its sign-in, its models, a Test or a turn.
-
     ``memory_cap_mb`` is the most memory a turn's process tree may hold
     (committed memory on Windows, resident memory elsewhere) before the turn is
     stopped, for a CLI known to grow without bound; None leaves it unchecked.
@@ -427,7 +423,6 @@ class EngineSpec:
     install: Install
     sign_in: SignIn
     status: StatusCheck | None
-    supported_below: str | None = None
     home_env: str | None = None
     keep_out_env: tuple[str, ...] = ()
     project_markers: tuple[str, ...] = ()
@@ -525,14 +520,6 @@ def version_triple(value: str | None) -> tuple[int, int, int] | None:
     if not match:
         return None
     return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
-
-
-def newer_than_supported(version: str | None, spec: EngineSpec) -> bool:
-    """Whether ``version`` is at or above ``spec.supported_below``; False when
-    there is no bound or either cannot be read."""
-    if spec.supported_below is None:
-        return False
-    return at_least(version, spec.supported_below) is True
 
 
 def at_least(version: str | None, floor: str | None) -> bool | None:

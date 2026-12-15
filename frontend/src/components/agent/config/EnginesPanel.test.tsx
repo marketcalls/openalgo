@@ -118,8 +118,6 @@ describe('engineRowState', () => {
     ['found, but no version answer', { version: null }, 'error'],
     ['a timeout is never read as not installed', { installed: true, version: null }, 'error'],
     ['older than the floor', { needs_update: true }, 'error'],
-    ['newer than OpenAlgo supports', { too_new: true }, 'error'],
-    ['too new wins over signed in', { too_new: true, signed_in: true }, 'error'],
     ['signed out', { signed_in: false }, 'signed_out'],
     [
       'signed out comes before cannot be confined',
@@ -243,29 +241,6 @@ describe('EnginesPanel', () => {
     expect(within(codex).getByText(/older than 0.146.0/)).toBeInTheDocument()
     expect(within(codex).getByText('Update Codex to see its models.')).toBeInTheDocument()
     expect(within(codex).getByText('npm install -g @openai/codex')).toBeInTheDocument()
-  })
-
-  it('says why a version newer than supported is not run, with no sign-in or test', async () => {
-    served = listing([
-      opencodeSnapshot({
-        version: '2.5.1',
-        too_new: true,
-        signed_in: null,
-        sign_in_method: null,
-        models: null,
-        reason:
-          'OpenCode 2.5.1 is newer than OpenAlgo supports yet. OpenAlgo runs OpenCode 1.19.0 and later versions below 2.0.0: install one of those, or wait for an OpenAlgo update that supports it.',
-      }),
-    ])
-    renderPanel()
-
-    const opencode = await row('OpenCode')
-    expect(within(opencode).getByText('Newer than supported')).toBeInTheDocument()
-    expect(within(opencode).getByText(/newer than OpenAlgo supports yet/)).toHaveTextContent(
-      'OpenCode 2.5.1 is newer than OpenAlgo supports yet. OpenAlgo runs OpenCode 1.19.0 and later versions below 2.0.0: install one of those, or wait for an OpenAlgo update that supports it.'
-    )
-    expect(within(opencode).queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
-    expect(within(opencode).getByRole('button', { name: 'Check again' })).toBeInTheDocument()
   })
 
   it('gives Claude Code the exact server command and no sign-in button', async () => {

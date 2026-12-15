@@ -159,11 +159,6 @@ function programRefusal(engine: EngineSnapshot): string | null {
   if (!engine.available) {
     return engine.unavailable_reason?.trim() || `${title} is not available on this server.`
   }
-  if (engine.too_new) {
-    return (
-      engine.reason?.trim() || `${title} ${engine.version} is newer than OpenAlgo supports yet.`
-    )
-  }
   if (!engine.installed || engine.version === null) {
     return `${title} is not installed on the machine running OpenAlgo. Install it, choose Check again in Agent settings, then try once more.`
   }

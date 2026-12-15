@@ -4,9 +4,6 @@
 The launcher passes ``--oa-profile=<engine>`` first; the profile in
 ``acp_profiles/<engine>.py`` answers the CLI's own subcommands through
 ``handle(argv, settings) -> int | None`` (None: not a command it knows).
-A launcher may pass knobs next, as ``--oa-<knob>=<value>``
-(``--oa-version=2.5.1``). They win over the knob file, so two copies on one
-search path can answer differently.
 """
 
 from __future__ import annotations
@@ -18,7 +15,6 @@ import sys
 import _fake_common as fake
 
 PROFILE_FLAG = "--oa-profile="
-LAUNCHER_KNOB = "--oa-"
 
 
 def load_profile(name: str):
@@ -33,24 +29,14 @@ def load_profile(name: str):
     return module
 
 
-def launcher_knobs(argv: list[str]) -> tuple[dict, list[str]]:
-    """The knobs a launcher passed after the profile, and the CLI's own arguments after them."""
-    pinned = {}
-    while argv and argv[0].startswith(LAUNCHER_KNOB):
-        name, _, value = argv[0][len(LAUNCHER_KNOB) :].partition("=")
-        pinned[name] = value
-        argv = argv[1:]
-    return pinned, argv
-
-
 def main(argv: list[str]) -> int:
     if not argv or not argv[0].startswith(PROFILE_FLAG):
         fake.err("The ACP fake needs --oa-profile=<engine> first.\n")
         return 2
     profile = load_profile(argv[0][len(PROFILE_FLAG) :])
-    pinned, args = launcher_knobs(argv[1:])
+    args = argv[1:]
     fake.record(profile.CLI, args)
-    settings = {**fake.knobs(profile.CLI), **pinned}
+    settings = fake.knobs(profile.CLI)
     if args == ["--version"]:
         return fake.answer_version(settings, profile.version_line(settings))
     answered = profile.handle(args, settings)

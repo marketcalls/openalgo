@@ -674,9 +674,6 @@ SPEC = EngineSpec(
     ),
     # The release whose confinement was checked against the real program.
     min_version="1.19.0",
-    # opencode 2.x starts "acp" on a background service the operator's own
-    # clients share, unless it is given --standalone.
-    supported_below="2.0.0",
     install=Install(
         steps={"posix": npm("opencode-ai"), "win32": npm("opencode-ai")},
         docs_url="https://opencode.ai/docs/",

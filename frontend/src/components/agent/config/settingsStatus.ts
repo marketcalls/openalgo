@@ -44,11 +44,7 @@ export function engineStatus(engine: EngineSnapshot): {
     case 'error':
       return setUp({
         tone: 'attention',
-        text: engine.needs_update
-          ? 'Needs an update'
-          : engine.too_new
-            ? 'Newer than supported'
-            : 'Needs attention',
+        text: engine.needs_update ? 'Needs an update' : 'Needs attention',
       })
     case 'signed_out':
       return setUp({ tone: 'attention', text: 'Not signed in' })

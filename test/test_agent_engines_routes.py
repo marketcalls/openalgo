@@ -71,7 +71,6 @@ SNAPSHOT_KEYS = {
     "cli_path",
     "version",
     "needs_update",
-    "too_new",
     "signed_in",
     "account",
     "sign_in_method",
