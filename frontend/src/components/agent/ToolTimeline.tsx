@@ -388,16 +388,7 @@ const ToolRun = memo(function ToolRun({ tools, connector }: RunProps) {
  */
 function AppItem({ tool, app, used }: { tool: ToolCall; app: AgentMcpApp; used: ToolCall[] }) {
   const { conversationId } = useViewHost()
-  if (conversationId === null) {
-    return (
-      <>
-        {used.map((step) => (
-          <ToolStep key={step.id} tool={step} live={false} />
-        ))}
-        <ToolStep tool={tool} live={false} />
-      </>
-    )
-  }
+  if (conversationId === null) return <ToolRun tools={[...used, tool]} />
   return (
     <>
       {used.length > 0 && <ToolRun tools={used} connector={app.server_title} />}
@@ -407,19 +398,21 @@ function AppItem({ tool, app, used }: { tool: ToolCall; app: AgentMcpApp; used: 
 }
 
 /**
- * The turn's connector views alone, for a chat whose tool steps are hidden.
+ * The turn's connector views alone, each under its line of the calls before
+ * it, for a chat whose tool steps are hidden.
  *
  * @param tools - The turn's calls, in dispatch order.
  */
 export function McpAppCards({ tools }: { tools: readonly ToolCall[] }) {
   const { conversationId } = useViewHost()
-  if (conversationId === null) return null
+  const views = useMemo(() => groupToolSteps(tools).filter((item) => item.kind === 'app'), [tools])
+  if (conversationId === null || views.length === 0) return null
   return (
-    <>
-      {tools.map((tool) =>
-        tool.ok === true && tool.app ? <McpAppCard key={tool.id} app={tool.app} /> : null
-      )}
-    </>
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      {views.map((item) => (
+        <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
+      ))}
+    </div>
   )
 }
 

@@ -1,0 +1,104 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentMcpApp } from '@/api/agent'
+import type { ViewPage } from '@/api/agentApps'
+import { ViewHostContext } from '@/lib/agent/viewScope'
+import { customConnector } from '@/test/mcpFixtures'
+import { McpAppCard } from './McpAppCard'
+
+const api = vi.hoisted(() => ({ getViewPage: vi.fn(), getMcpConnectors: vi.fn() }))
+
+vi.mock('@/api/agentApps', async (actual) => ({
+  ...(await actual<typeof import('@/api/agentApps')>()),
+  getViewPage: api.getViewPage,
+}))
+
+vi.mock('@/api/agentMcp', async (actual) => ({
+  ...(await actual<typeof import('@/api/agentMcp')>()),
+  getMcpConnectors: api.getMcpConnectors,
+}))
+
+const app: AgentMcpApp = {
+  server: 'excalidraw',
+  server_title: 'Excalidraw',
+  tool: 'create_view',
+  tool_title: 'Draw Diagram',
+  page: 'b'.repeat(64),
+  input: {},
+  result: { content: [{ type: 'text', text: 'Diagram displayed' }] },
+}
+
+const viewPage: ViewPage = {
+  server: 'excalidraw',
+  uri: 'ui://excalidraw/mcp-app.html',
+  html: '<!doctype html><p>view</p>',
+  connect_domains: [],
+  resource_domains: ['https://esm.sh'],
+  border: true,
+  loopback: false,
+}
+
+function card() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <ViewHostContext.Provider value={{ conversationId: 7 }}>
+        <McpAppCard app={app} />
+      </ViewHostContext.Provider>
+    </QueryClientProvider>
+  )
+}
+
+describe('a connector view card', () => {
+  beforeEach(() => {
+    api.getViewPage.mockReset()
+    api.getMcpConnectors.mockReset()
+    api.getMcpConnectors.mockResolvedValue({
+      servers: [customConnector({ key: 'excalidraw', title: 'Excalidraw' })],
+    })
+  })
+
+  it("heads the view with the connector's name, a full screen and a report button", async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    card()
+    const view = await screen.findByRole('region', { name: 'Excalidraw: Draw Diagram' })
+    expect(view).toHaveTextContent('Excalidraw')
+    expect(await screen.findByRole('button', { name: 'Full screen' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Report this view' })).toBeInTheDocument()
+    expect(api.getViewPage).toHaveBeenCalledWith(7, app.page, expect.anything())
+  })
+
+  it('loads the view in a frame with an opaque origin, never the page as a document', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const { container } = card()
+    await screen.findByRole('button', { name: 'Full screen' })
+    const frame = container.querySelector('iframe') as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
+    expect(frame.getAttribute('src')).toBe('/agent/api/apps/frame')
+    expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer')
+    expect(frame.getAttribute('srcdoc')).toBeNull()
+  })
+
+  it('goes full screen and back with its button or Escape', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const { container } = card()
+    const section = () => container.querySelector('[data-mcp-app]') as HTMLElement
+    fireEvent.click(await screen.findByRole('button', { name: 'Full screen' }))
+    expect(section()).toHaveAttribute('data-mcp-app-mode', 'fullscreen')
+    fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
+    expect(section()).toHaveAttribute('data-mcp-app-mode', 'inline')
+    fireEvent.click(screen.getByRole('button', { name: 'Full screen' }))
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(section()).toHaveAttribute('data-mcp-app-mode', 'inline')
+  })
+
+  it('says so when the kept page is gone, and offers nothing to reopen', async () => {
+    const { ViewPageError } = await import('@/api/agentApps')
+    api.getViewPage.mockRejectedValue(new ViewPageError('This view is no longer kept.', true))
+    card()
+    expect(await screen.findByText('This view is no longer kept.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open again' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Full screen' })).toBeDisabled()
+  })
+})

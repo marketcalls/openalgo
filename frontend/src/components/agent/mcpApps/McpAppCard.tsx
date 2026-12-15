@@ -190,6 +190,15 @@ function ViewFrame(props: FrameProps) {
   )
 }
 
+/** The mark of a connector that sent no logo of its own. */
+function ConnectorMark() {
+  return (
+    <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+      <Blocks className="h-4 w-4" aria-hidden />
+    </span>
+  )
+}
+
 type Problem = { kind: 'refused'; text: string } | { kind: 'left' } | null
 
 /** Why the view is not showing, or what it was refused, with Open again where that can help. */
@@ -294,15 +303,15 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
         data-mcp-app={app.server}
         data-mcp-app-mode={mode}
         className={cn(
-          'flex w-full min-w-0 flex-col overflow-hidden border border-border bg-card',
-          expanded ? 'fixed inset-2 z-50 rounded-xl shadow-lg md:inset-6' : 'rounded-lg'
+          'flex min-w-0 flex-col overflow-hidden border border-border bg-card',
+          expanded ? 'fixed inset-2 z-50 rounded-xl shadow-lg md:inset-6' : 'w-full rounded-lg'
         )}
       >
         <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
           {connector ? (
-            <ConnectorLogo connector={connector} />
+            <ConnectorLogo connector={connector} fallback={<ConnectorMark />} />
           ) : (
-            <Blocks className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            <ConnectorMark />
           )}
           <span className="min-w-0 flex-1 truncate text-sm font-medium" title={title}>
             {title}
