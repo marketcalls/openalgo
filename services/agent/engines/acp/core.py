@@ -222,10 +222,9 @@ def forget_given() -> None:
         _given.clear()
 
 
-def signed_out(title: str) -> str:
-    return (
-        f"{title} is not signed in on the machine running OpenAlgo. Sign in to {title} in "
-        "Agent settings, then send your message again."
+def signed_out(spec: EngineSpec) -> str:
+    return spec.sign_in.signed_out(
+        spec.title, f"Sign in to {spec.title} in Agent settings, then send your message again."
     )
 
 
@@ -372,6 +371,7 @@ class AcpStream:
         self._reported = request.session_id
         self._fork: str | None = None
         self._prompted: str | None = None
+        self._marked: list[str] = []
         self._prompt_finished = False
         self._original_gone = False
         self._occupied: Path | None = None
@@ -411,7 +411,7 @@ class AcpStream:
     ) -> list[str]:
         folder = procs.conversation_dir(self._request.conversation_id)
         self._cwd = str(folder)
-        if self._launch.shared_sessions and self._occupied is None:
+        if self._launch.settles_sessions and self._occupied is None:
             sessions.occupy(folder)
             self._occupied = folder
         self._launched_at = time.monotonic()
@@ -635,22 +635,22 @@ class AcpStream:
         ]
 
     def settle(self, launched: Launched, breached: bool) -> str | None:
-        """Leave no session of a ``shared_sessions`` engine unfinished: fork the
+        """Leave no session of a ``settles_sessions`` engine unfinished: fork the
         prompted one, then delete it, from a cleanup child; after a breach,
         delete it and any fork without one."""
         session = self._prompted
-        if not self._launch.shared_sessions or session is None:
+        if not self._launch.settles_sessions or session is None:
             return None
-        kind, title = self._spec.kind, self._spec.title
+        title = self._spec.title
         if self._original_gone or (self._prompt_finished and not breached):
-            sessions.mark_settled(kind, session)
+            sessions.mark_settled(self._spec, session)
             return None
         saved = self._fork
         doomed = [session, saved] if breached and saved is not None else [session]
         copy = None if breached or saved is not None else session
         settled = sessions.settle(title, launched, doomed, fork=copy)
         if session in settled.deleted:
-            sessions.mark_settled(kind, session)
+            sessions.mark_settled(self._spec, session)
         else:
             logger.warning(f"{title} kept session {session}; the next sweep removes it")
         if breached:
@@ -666,6 +666,9 @@ class AcpStream:
         if self._occupied is not None:
             sessions.vacate(self._occupied)
             self._occupied = None
+        for session in self._marked:
+            sessions.hand_over(self._spec, session)
+        self._marked.clear()
         self._free_home()
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
@@ -784,7 +787,7 @@ class AcpStream:
         offered = capabilities if isinstance(capabilities, dict) else {}
         session = self._prompted
         if (
-            not self._launch.shared_sessions
+            not self._launch.settles_sessions
             or session is None
             or not isinstance(offered.get("fork"), dict)
             or not isinstance(offered.get("delete"), dict)
@@ -973,8 +976,9 @@ class AcpStream:
         ]
         self._prompt_sent = True
         self._prompted = self._session_id
-        if self._launch.shared_sessions and self._session_id is not None:
-            sessions.mark_open(self._spec.kind, self._session_id)
+        if self._launch.settles_sessions and self._session_id is not None:
+            sessions.mark_open(self._spec, self._session_id)
+            self._marked.append(self._session_id)
         self._heard_at = time.monotonic()
         params = {"sessionId": self._session_id, "prompt": blocks}
         return Step(send=[self._ask("session/prompt", params, float("inf"))])
@@ -1025,7 +1029,7 @@ class AcpStream:
             kind, sentence = said
             return Error(message=sentence, kind=kind)
         if error.get("code") == -32000:
-            return Error(message=signed_out(title), kind=ErrorKind.SIGNED_OUT)
+            return Error(message=signed_out(self._spec), kind=ErrorKind.SIGNED_OUT)
         text = error.get("message")
         detail = text if isinstance(text, str) else ""
         if not detail.strip():

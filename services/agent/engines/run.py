@@ -638,8 +638,8 @@ def hidden_values(spec: EngineSpec, bridge: BridgeMount | None) -> tuple[bytes, 
 class _Hider:
     """A child's raw stderr with each of ``hide`` replaced by :data:`HIDDEN`,
     before anything reads or masks it. A read that ends in the first bytes of
-    one keeps them back until the next read or :meth:`rest`, so a value split
-    across reads is hidden too."""
+    one keeps them back until the next read, so a value split across reads is
+    hidden too; bytes still held when the stream ends read :data:`HIDDEN`."""
 
     def __init__(self, hide: tuple[bytes, ...]) -> None:
         self._hide = tuple(value for value in hide if value)
@@ -657,7 +657,7 @@ class _Hider:
 
     def rest(self) -> bytes:
         held, self._held = self._held, b""
-        return held
+        return HIDDEN if held else b""
 
     def _started(self, chunk: bytes) -> int:
         """How many of the last bytes of ``chunk`` could begin a hidden value."""

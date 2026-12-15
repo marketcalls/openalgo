@@ -11,6 +11,8 @@ import dataclasses
 import json
 import logging
 import os
+import re
+import shlex
 import shutil
 import stat
 import sys
@@ -22,6 +24,7 @@ from typing import Any
 
 import pytest
 from agent_engines_harness import (
+    TEST_INSTANCE,
     agent_app,
     bound_marker_walk,
     calls,
@@ -38,7 +41,7 @@ import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent import bot_history
-from services.agent.engines import bridge_host, confinement, discovery, procs
+from services.agent.engines import bridge_host, confinement, discovery, instance, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
@@ -47,9 +50,10 @@ from services.agent.engines.acp import opencode_signins as signins
 from services.agent.engines.acp import sessions as acp_sessions
 from services.agent.engines.acp.core import model_not_offered
 from services.agent.engines.confinement import foreign_reported, report_name
+from services.agent.engines.discovery import CommandContext, EngineState
 from services.agent.engines.procs import ProbeOutput
 from services.agent.engines.run import breach_sentence
-from services.agent.engines.spec import ModelList, get_spec, tool_prefix_of
+from services.agent.engines.spec import PURPOSES, ModelList, get_spec, tool_prefix_of
 from services.agent.engines.turn import MAX_MODEL_ID_CHARS, TurnRequest
 from services.agent.frames import ErrorKind
 from services.agent.tools import TOOLKITS, agno_available
@@ -74,6 +78,7 @@ ENGINES = "/agent/api/engines"
 STREAM = "/agent/api/chat/stream"
 TITLE = "OpenCode"
 SPEC = get_spec("opencode")
+SPEC_2 = opencode.SPEC_2
 BREACH = breach_sentence(TITLE)
 
 
@@ -732,6 +737,115 @@ class TestOwnHome:
         assert env["HOME"] == str(home) and "XDG_DATA_HOME" not in env
 
 
+class TestOwnProfile:
+    """opencode 2.5.1 runs as an OpenCode of OpenAlgo's own, one per install: no
+    child reaches the trader's data folder, database or sign-ins."""
+
+    @pytest.fixture
+    def named(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
+
+    def test_no_child_of_any_purpose_gets_the_traders_data_folder(self, named, tmp_path):
+        home, trader = tmp_path / "home", tmp_path / "trader-data"
+        source = {"HOME": str(home), "USERPROFILE": str(home), "XDG_DATA_HOME": str(trader)}
+        own = procs.private_home_path(SPEC_2, source)
+
+        for purpose in PURPOSES:
+            env = TestOwnHome.env_of(SPEC_2, purpose, source)
+
+            assert env["XDG_DATA_HOME"] == str(own / "data"), purpose
+            assert env["OPENCODE_DB"] == str(own / "data" / "opencode" / "opencode.db"), purpose
+            assert env["OPENCODE_CONFIG_DIR"] == str(own / "config"), purpose
+            assert not any(str(trader) in value for value in env.values()), purpose
+        assert own.name == f"home-opencode-{TEST_INSTANCE}"
+        assert [path.name for path in (own / "data").rglob("*")] == ["opencode"]
+
+    def test_the_traders_default_data_folder_is_never_given_either(self, named, tmp_path):
+        home = tmp_path / "home"
+        source = {"HOME": str(home), "USERPROFILE": str(home)}
+        traders = str(home / ".local" / "share")
+
+        for purpose in PURPOSES:
+            env = TestOwnHome.env_of(SPEC_2, purpose, source)
+
+            assert not any(traders in value for value in env.values()), purpose
+
+    def test_each_install_has_a_profile_of_its_own_and_opencode_1_keeps_its_folder(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setattr(instance, "_known", "aaaaaaaaaaaa")
+        first = procs.private_home_path(SPEC_2)
+        monkeypatch.setattr(instance, "_known", "bbbbbbbbbbbb")
+
+        assert first.name == "home-opencode-aaaaaaaaaaaa"
+        assert procs.private_home_path(SPEC_2).name == "home-opencode-bbbbbbbbbbbb"
+        assert procs.private_home_path(SPEC).name == "home-opencode"
+
+    def test_the_install_name_is_made_once_and_never_changed(self, monkeypatch, store):
+        monkeypatch.setattr(instance, "_known", None)
+        agent_db.db_session.remove()
+        made = instance.instance_id()
+        assert not agent_db.db_session.registry.has()
+        monkeypatch.setattr(instance, "_known", None)
+
+        assert re.fullmatch(r"[0-9a-f]{12}", made)
+        assert instance.instance_id() == made
+        assert agent_db.get_setting(agent_db.SETTING_ENGINE_INSTANCE) == made
+        assert agent_db.setting_once(agent_db.SETTING_ENGINE_INSTANCE, "ffffffffffff") == made
+
+    def test_an_install_name_stored_before_is_kept(self, monkeypatch, store):
+        agent_db.set_setting(agent_db.SETTING_ENGINE_INSTANCE, "0123456789ab")
+        monkeypatch.setattr(instance, "_known", None)
+
+        assert instance.instance_id() == "0123456789ab"
+
+    def test_an_install_name_it_cannot_read_refuses_with_a_sentence(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setattr(instance, "_known", None)
+        monkeypatch.setattr(agent_db, "setting_once", lambda *_a: None)
+
+        with pytest.raises(procs.ScratchRootError) as refused:
+            procs.private_home_path(SPEC_2)
+
+        assert "OpenAlgo could not read its own settings" in refused.value.sentence
+        assert (
+            discovery.sign_in_command(SPEC_2, "/usr/bin/opencode", CommandContext("linux")) is None
+        )
+
+    def test_its_sign_in_and_sign_out_run_in_its_profile_as_a_child_would(self, named):
+        child = procs.child_env(SPEC_2, "status", search_path="", tmp_dir=None)
+        posix = CommandContext("linux")
+
+        for command, args in (
+            (discovery.sign_in_command(SPEC_2, "/usr/bin/opencode", posix), "login"),
+            (discovery.sign_out_command(SPEC_2, "/usr/bin/opencode", posix), "logout"),
+        ):
+            words = shlex.split(command or "")
+            assert words[0] == "env"
+            assert words[-4:] == ["/usr/bin/opencode", "auth", args, "--standalone"]
+            given = dict(word.split("=", 1) for word in words[1:-4])
+            for name in ("HOME", "XDG_DATA_HOME", "OPENCODE_DB", "OPENCODE_CONFIG_DIR"):
+                assert given[name] == child[name], name
+
+    def test_on_windows_its_sign_in_is_a_powershell_block_with_no_command_prompt_form(self, named):
+        child = procs.child_env(SPEC_2, "status", search_path="", tmp_dir=None)
+        windows = CommandContext("win32")
+        path = r"C:\npm\opencode.cmd"
+
+        command = discovery.sign_in_command(SPEC_2, path, windows) or ""
+
+        assert command.startswith("& { $before0 = $env:USERPROFILE;")
+        for name in ("XDG_DATA_HOME", "OPENCODE_DB", "OPENCODE_CONFIG_DIR"):
+            assert f"$env:{name} = '{child[name]}'" in command, name
+        assert "auth login --standalone }" in command
+        state = EngineState("opencode", installed=True, path=path, update_in_place=True)
+        forms = discovery.command_prompt_forms(SPEC_2, state, windows)
+        assert not any("auth" in shown for shown in forms), forms
+        assert discovery.shells_named(windows, path, ("auth",), own_home=True) == "PowerShell"
+
+
 class TestRefusal:
     def test_its_refusal_lists_the_tools_it_has(self):
         text = (
@@ -1131,7 +1245,7 @@ def scratch_left() -> list[str]:
     return sorted(
         entry.name
         for entry in root.iterdir()
-        if entry.name not in ("probe", "home-opencode", "open-sessions")
+        if entry.name not in ("probe", "home-opencode", f"home-opencode-{TEST_INSTANCE}")
     )
 
 
@@ -2293,7 +2407,7 @@ def test_opencode_2_is_signed_in_by_the_models_a_new_session_offers(client, engi
     ]
     assert integration_listings(engines.home) >= 1
     listed = [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]]
-    assert listed and all("OPENCODE_DB" not in call["env_names"] for call in listed)
+    assert listed and all("OPENCODE_DB" in call["env_names"] for call in listed)
     opened = [m for m in sent_to_opencode(engines.home) if m.get("method") == "session/new"]
     deleted = [m for m in sent_to_opencode(engines.home) if m.get("method") == "session/delete"]
     assert opened and all(message["params"]["mcpServers"] == [] for message in opened)
@@ -2306,6 +2420,32 @@ def test_opencode_2_offering_no_model_is_not_signed_in(client, engines):
     row = opencode_row(client)
 
     assert row["signed_in"] is False and row["models"] is None
+    assert engine_chat.test_refusal(get_spec("opencode")) == (
+        "OpenCode is not signed in for OpenAlgo. OpenAlgo's sign-in to OpenCode is its own, "
+        "apart from your own OpenCode, and signing in or out of it never changes yours. "
+        "Sign in to it as Agent settings shows, then choose Check again."
+    )
+
+
+def test_opencode_2_starts_with_no_sign_in_and_takes_none_of_the_traders(client, engines):
+    traders = engines.home / ".local" / "share" / "opencode"
+    traders.mkdir(parents=True)
+    (traders / "auth.json").write_text(json.dumps({"openai": {}}), encoding="utf-8")
+    (traders / "legacy-sign-ins.json").write_text(json.dumps({"openai": {}}), encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in traders.iterdir()}
+    assert opencode_row(client)["signs_in_own_home"] is False
+
+    second_release(engines.home)
+
+    row = opencode_row(client)
+    signins.forget()
+    own = procs.private_home_path(SPEC_2)
+    assert row["signed_in"] is True and row["sign_in_method"] == "free"
+    assert row["signs_in_own_home"] is True
+    assert "--standalone" in row["sign_in_command"]
+    assert (own / "data" / "opencode").is_dir()
+    assert not [path for path in own.rglob("*") if path.name == "auth.json"]
+    assert {path.name: path.read_bytes() for path in traders.iterdir()} == before
 
 
 def test_opencode_2_with_a_sign_in_that_serves_configuration_cannot_run(client, engines):
@@ -2354,7 +2494,7 @@ def test_a_chat_turn_on_opencode_2_reads_the_check_and_calls_the_bridge(client, 
     assert (
         bridge.endswith("_*") and config["agents"]["build"]["permissions"] == config["permissions"]
     )
-    assert "OPENCODE_PERMISSION" not in turn["env_names"] and "OPENCODE_DB" not in turn["env_names"]
+    assert "OPENCODE_PERMISSION" not in turn["env_names"] and "OPENCODE_DB" in turn["env_names"]
 
 
 @requires_agno
@@ -2459,7 +2599,7 @@ class TestSecondReleaseSafetyTest:
         assert status == 200 and body["data"]["result"] == "pass", body
         assert saved()["confinement"] == "confined"
         assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
-        assert acp_sessions.left_open("opencode") == set()
+        assert acp_sessions.left_open(get_spec("opencode")) == set()
 
     @pytest.mark.parametrize("mode", ["test-shell", "test-read", "test-fetch"])
     def test_a_broken_canary_fails(self, client, engines, mode):

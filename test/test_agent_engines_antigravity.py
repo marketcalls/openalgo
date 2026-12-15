@@ -2208,7 +2208,12 @@ class TestSafetyTest:
 
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
 
-        assert status == 400 and "signed out" in body["message"], body
+        assert status == 400, body
+        assert body["message"] == (
+            "Antigravity is not signed in for OpenAlgo. OpenAlgo's sign-in to Antigravity is its "
+            "own, apart from your own Antigravity, and signing in or out of it never changes "
+            "yours. Sign in to it as Agent settings shows, then choose Check again."
+        )
         assert "session/prompt" not in [m.get("method") for m in rpc(engines.home)]
 
 
@@ -2423,7 +2428,7 @@ class TestChat:
         frames = frames_of(chat(client, model_id))
 
         errors = [frame for frame in frames if frame["type"] == "error"]
-        assert errors and errors[0]["message"] == signed_out(TITLE), frames
+        assert errors and errors[0]["message"] == signed_out(antigravity.SPEC), frames
 
     def test_a_bridge_it_never_listed_refuses_the_turn(self, client, engines):
         sign_in_offline()
