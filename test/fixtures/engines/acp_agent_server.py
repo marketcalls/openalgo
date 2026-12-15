@@ -137,9 +137,12 @@ class Agent:
         models = self.settings.get("models") or ["fake/default", "fake/other"]
         return [str(model) for model in models]
 
+    def current_model(self) -> str:
+        return self.model or self.models()[0]
+
     def config_options(self) -> list[dict]:
         models = self.models()
-        current = self.model or models[0]
+        current = self.current_model()
         return [
             {
                 "id": "model",
@@ -487,7 +490,7 @@ class Agent:
         self.wait_cancel(deaf=deaf)
 
     def stream_error(self, words: str) -> None:
-        provider, _, model = (self.model or "opencode/default").partition("/")
+        provider, _, model = self.current_model().partition("/")
         line = STREAM_ERROR.format(
             provider=provider, model=model, session=self.session, words=words
         )

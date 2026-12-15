@@ -380,18 +380,18 @@ def _spoken(names: list[str]) -> str:
 
 
 def _free_limit_sentence(model: str | None) -> str:
-    provider = signins.provider_of(model) or "opencode"
-    subject = signins.short(model) if model else f"{TITLE}'s own default model"
+    provider = signins.provider_of(model)
     others = signins.others(provider)
     here = f" ({_spoken(others)} here)" if others else ""
-    named = signins.name_of(provider)
+    named = signins.name_of(provider) if provider else TITLE
     limit = (
         f"{named}'s free usage limit"
         if named != provider
         else f'The free usage limit of the "{bounded_text(provider, 64)}" sign-in'
     )
+    subject = f" for {bounded_text(signins.short(model), 64)}" if model else ""
     return (
-        f"{limit} is reached for {subject}. Choose a model from another sign-in for {TITLE} "
+        f"{limit} is reached{subject}. Choose a model from another sign-in for {TITLE} "
         f"in Agent settings{here}, or try again after the limit resets."
     )
 
@@ -481,11 +481,11 @@ def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
     failure = _failure(words, None, model)
     said = _sentence(failure, model, words)
     provider = signins.provider_of(model)
-    where = signins.name_of(provider) if provider else f"{TITLE}'s own default model"
+    where = signins.name_of(provider) if provider else TITLE
     if failure in _TRIED_AGAIN:
         retrying = {
             "busy": f"{where} is busy, retrying",
-            "unreached": f"{TITLE} could not reach {where}, retrying",
+            "unreached": f"{TITLE} could not reach {where if provider else 'its model'}, retrying",
         }.get(failure or "", f"{where} answered with an error, retrying")
         gave_up = said or (
             ErrorKind.PROVIDER,

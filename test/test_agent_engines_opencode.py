@@ -278,6 +278,29 @@ class TestStderrFailure:
         assert failure is not None and failure.final is not None
         assert "Agent settings, or try again" in failure.final[1]
 
+    def test_with_no_model_known_it_names_no_sign_in_and_no_model(self):
+        unnamed = FREE_LINE.replace("providerID=opencode modelID=muse-ember-1.1-free ", "")
+
+        failure = opencode.stderr_failure(unnamed, None)
+
+        assert failure is not None and failure.model is None and failure.final is not None
+        assert failure.final[1] == (
+            "OpenCode's free usage limit is reached. Choose a model from another sign-in for "
+            "OpenCode in Agent settings (OpenCode Zen, OpenCode Go, OpenAI or Baseten here), or "
+            "try again after the limit resets."
+        )
+
+    def test_a_busy_service_behind_no_known_model_is_opencode_busy(self):
+        unnamed = FREE_LINE.replace("providerID=opencode modelID=muse-ember-1.1-free ", "")
+        busy = unnamed.replace(
+            unnamed[unnamed.index("AI_APICallError") : -1],
+            "AI_APICallError: The inference service is overloaded",
+        )
+
+        failure = opencode.stderr_failure(busy, None)
+
+        assert failure is not None and failure.retrying == "OpenCode is busy, retrying"
+
 
 class TestStatus:
     def test_no_stored_sign_in_is_the_free_models(self):
