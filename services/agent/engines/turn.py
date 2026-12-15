@@ -333,8 +333,8 @@ class TurnProtocol(Protocol):
         released, with how the program was started.
 
         Security invariant: an engine that keeps its sessions where another
-        program may take up one left unfinished (OpenCode 2.x, whose sessions
-        live in the trader's database) must leave none such behind. After a
+        program may take up one left unfinished (OpenCode 2.x, whose background
+        service takes up a busy session) must leave none such behind. After a
         breach the session goes without a copy.
 
         Returns:

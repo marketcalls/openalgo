@@ -576,6 +576,10 @@ def resolve_command(
     return resolved
 
 
+#: The ``VersionCheck`` outcomes that say nothing of which program is there.
+_VERSION_UNANSWERED = frozenset({"timeout", "failed"})
+
+
 @dataclass(frozen=True)
 class VersionCheck:
     """``outcome`` is ``ok``, ``not_found``, ``permission``, ``timeout``,
@@ -1158,7 +1162,9 @@ def _checked_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) ->
 
     An answer older than :data:`TURN_STATUS_FRESH_S` holds only while the
     program still reports the version the check found; a program changed in
-    place refuses the turn and starts a check."""
+    place, gone or replaced refuses the turn and starts a check. A program that
+    does not answer twice does too, as one OpenAlgo could not ask, never as
+    one that changed."""
     state = current_state(spec.kind)
     if state is None or state.argv != tuple(argv) or state.sign_in is None:
         return (
@@ -1176,7 +1182,16 @@ def _checked_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) ->
         return None
     cwd, _ = probe_dirs()
     env = env_for(spec, "version", tmp_dir=tmp_dir)
-    found = probe_version(spec, list(argv), env=env, cwd=cwd, path=state.path or argv[0])
+    path = state.path or argv[0]
+    found = probe_version(spec, list(argv), env=env, cwd=cwd, path=path)
+    if found.outcome in _VERSION_UNANSWERED:
+        found = probe_version(spec, list(argv), env=env, cwd=cwd, path=path)
+    if found.outcome in _VERSION_UNANSWERED:
+        request_refresh()
+        return (
+            f"OpenAlgo could not ask {spec.title} its version just now. OpenAlgo is checking "
+            "it again; try again in a moment."
+        )
     if found.outcome != "ok" or found.version != state.version:
         request_refresh()
         return (
@@ -1538,15 +1553,21 @@ def sign_in_command(
 
 def _own_home_command(
     spec: EngineSpec, purpose: str, ctx: CommandContext, path: str, args: Iterable[str]
-) -> str:
-    """``path`` and ``args`` run with the engine's own home and its switches for
-    ``purpose``, for that command alone.
+) -> str | None:
+    """``path`` and ``args`` run with the engine's own home, its ``private_paths``
+    and its switches for ``purpose``, for that command alone, as a child of that
+    purpose gets them; None when the engine's folder cannot be named.
 
     PowerShell has no per-command environment, so each variable is set inside
     a script block and put back in ``finally``, which also runs on Ctrl+C.
     """
-    home = str(procs.private_home_path(spec) / "home")
-    switches = sorted(spec.env_switches_for(purpose).items())
+    try:
+        own = procs.private_home_path(spec)
+    except procs.ScratchRootError:
+        return None
+    home = str(own / "home")
+    placed = sorted((name, str(own / rel)) for name, rel in spec.private_paths.items())
+    switches = [*placed, *sorted(spec.env_switches_for(purpose).items())]
     if ctx.platform == "win32":
         program = _program_command(ctx, path, args)
         names = [("USERPROFILE", home), *switches]

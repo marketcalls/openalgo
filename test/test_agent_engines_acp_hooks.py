@@ -1037,8 +1037,20 @@ class TestStderrLog:
 
         assert hider.feed(b"failed model call\n") == b"failed model call\n"
         assert hider.feed(b"partial to") == b"partial "
-        assert hider.rest() == b"to"
+        assert hider.rest() == b"[hidden]"
+        assert hider.rest() == b""
         assert engine_run._Hider(()).feed(b"partial line") == b"partial line"
+
+    def test_a_stream_that_ends_inside_a_hidden_value_writes_none_of_it(self):
+        from services.agent.engines import run as engine_run
+
+        secret = b"tok_" + b"y" * 40
+        hider = engine_run._Hider((secret,))
+
+        given = hider.feed(b"Bearer " + secret[:-1]) + hider.rest()
+
+        assert given == b"Bearer [hidden]"
+        assert secret[:8] not in given
 
     def test_the_log_writes_every_byte_at_once(self, monkeypatch, tmp_path):
         from services.agent.engines import run as engine_run

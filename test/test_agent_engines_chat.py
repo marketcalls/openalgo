@@ -1357,6 +1357,10 @@ def test_a_breach_that_cannot_be_saved_keeps_the_engine_off_until_it_is(
 # ---------------------------------------------------------------------------
 
 
+def test_a_message_right_after_stop_waits_out_the_stopped_turns_cleanup_child():
+    assert engine_chat.CLAIM_WAIT_S > engine_sessions.SETTLE_TIMEOUT_S
+
+
 def test_a_message_sent_right_after_stop_is_stored_after_the_stopped_answer(
     app, client, engines, ready, monkeypatch
 ):

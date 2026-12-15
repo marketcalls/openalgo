@@ -1023,13 +1023,24 @@ SPEC = EngineSpec(
     by_version=_for_version,
 )
 
-# opencode 2.5.1 keeps its sign-ins in its own database, so a child uses the
-# trader's (in the operator's data folder) and the rest stays OpenAlgo's own:
-# its home, global configuration folder and OPENCODE_CONFIG_DIR. Its sign-in
-# listing starts OpenCode's server, so only the background check runs it.
+# opencode 2.5.1 keeps its sign-ins, sessions and automations in one database,
+# and every server it starts, an acp child's own included, runs the automation
+# scheduler on that database. So each OpenAlgo install runs it as an OpenCode of
+# its own: home, data folder (XDG_DATA_HOME), database (OPENCODE_DB) and global
+# configuration folder (OPENCODE_CONFIG_DIR) all in that install's folder, never
+# the trader's. A new database imports the sign-ins file of its data folder,
+# and this data folder has none. The trader signs it in once with
+# `auth login --standalone` in that folder; its sign-in listing starts a server,
+# so only the background check runs it.
 SPEC_2 = replace(
     SPEC,
     min_version=MIN_VERSION_2,
+    sign_in=replace(
+        SPEC.sign_in,
+        terminal_args=("auth", "login", "--standalone"),
+        logout_args=("auth", "logout", "--standalone"),
+        terminal_in_own_home=True,
+    ),
     status=StatusCheck(
         args=("auth", "list", "--standalone", "--format", "json"),
         parse=parse_integrations,
@@ -1054,11 +1065,11 @@ SPEC_2 = replace(
         turn_env=turn_env_2,
         stderr_failure=None,
         info_failure=retry_failure,
-        # opencode 2.5.1's sessions live in the trader's database, where the
-        # trader's own background service takes up, when it starts, every
-        # session a process claimed and never released (time_suspended) and
-        # any with work waiting (wake_on_restart), with the trader's tools.
-        shared_sessions=True,
+        # opencode 2.5.1 marks a session busy (time_suspended) while a prompt
+        # runs in it, and a background service started on that database takes
+        # up every busy session, and any with work waiting (wake_on_restart),
+        # with that service's own tools.
+        settles_sessions=True,
     ),
     confinement=replace(
         SPEC.confinement,
@@ -1075,5 +1086,10 @@ SPEC_2 = replace(
         default_named=True,
         default_unlisted=recent_model,
     ),
-    private_paths={"OPENCODE_CONFIG_DIR": "config"},
+    private_paths={
+        "OPENCODE_CONFIG_DIR": "config",
+        "XDG_DATA_HOME": "data",
+        "OPENCODE_DB": "data/opencode/opencode.db",
+    },
+    private_home_per_instance=True,
 )

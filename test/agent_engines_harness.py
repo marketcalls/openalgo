@@ -129,6 +129,10 @@ PROVIDER_KEYS = (
 )
 
 
+#: This install's engine name in a test (``services.agent.engines.instance``).
+TEST_INSTANCE = "0a1b2c3d4e5f"
+
+
 @dataclass
 class Isolated:
     root: Path
@@ -186,7 +190,15 @@ def isolate(
     """Point every home and search variable into ``tmp_path``, reset discovery and
     what the safety Test and its automatic run after an update remember, and lift
     the version, status and model-list deadlines out of the way of a slow start."""
-    from services.agent.engines import confinement, discovery, models, procs, retest, status
+    from services.agent.engines import (
+        confinement,
+        discovery,
+        instance,
+        models,
+        procs,
+        retest,
+        status,
+    )
     from services.agent.engines.acp import sessions
 
     home = tmp_path / "home"
@@ -213,8 +225,10 @@ def isolate(
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), *(str(p) for p in extra_path)]))
     monkeypatch.setattr(discovery, "SYSTEM_FOLDERS", ())
     monkeypatch.setattr(sessions, "after_check", lambda _states: None)
+    monkeypatch.setattr(sessions, "_live", set())
     monkeypatch.setattr(sessions, "SETTLE_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(procs, "SCRATCH_BASE", scratch)
+    monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
     monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(status, "STATUS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(models, "MODELS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)

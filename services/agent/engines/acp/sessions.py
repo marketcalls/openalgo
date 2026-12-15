@@ -1,32 +1,41 @@
 """Engine sessions OpenAlgo must leave nowhere another program takes them up.
 
-OpenCode 2.x keeps its sessions in the trader's own database. The trader's
-background service, when it starts, takes up every session a process claimed
-and never released, and any with work waiting, with the trader's own tools.
-A turn of such an engine (``AcpLaunch.shared_sessions``) records its session
-here while its prompt runs, and is settled from a short cleanup child, started
-as the turn's program was, when it ends any way but a finished prompt: the
-session is forked, the fork kept for the next turn, and the original deleted;
-after a breach it is deleted without a fork.
+OpenCode 2.x marks a session busy while a prompt runs in it, and a background
+service started on that database takes up every busy session, and any with
+work waiting, with the service's own tools. OpenAlgo runs it with a database of
+its own per install (``EngineSpec.private_home_per_instance``), and still leaves
+no session busy there. A turn of such an engine (``AcpLaunch.settles_sessions``)
+marks its session in the engine's own folder while its prompt runs, and is
+settled from a short cleanup child, started as the turn's program was, when it
+ends any way but a finished prompt: the session is forked, the fork kept for
+the next turn, and the original deleted; after a breach it is deleted without
+a fork.
 
-A check that finds such an engine starts one sweep per program and process,
-and a deleted or cut conversation one more once its turn is over. A sweep
-settles the sessions left marked (a crash, a power cut, a cleanup child that
-failed) and deletes OpenAlgo's sessions nothing refers to (model listings,
-safety tests, deleted conversations). Security invariant: a session is
-OpenAlgo's only when its folder is one of OpenAlgo's own working folders, and
-no other session is ever touched; nor is one in a folder a turn is running in.
+A sweep settles the sessions an earlier process left marked (a crash, a power
+cut, a cleanup child that failed) and deletes OpenAlgo's sessions nothing
+refers to (model listings, safety tests, deleted conversations). A check
+starts one per program and process while the engine is on for chats, and
+another while an earlier process's mark is left; a deleted or cut conversation
+starts one once its turn is over. One process of an install sweeps at a time.
+Security invariant: a sweep reads only the engine's own database, a session is
+OpenAlgo's only when its folder is a conversation, probe or safety Test folder
+of OpenAlgo's, and no other session is ever touched; nor is one in a folder a
+turn of this process is running in.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import sys
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import IO, Any, TypeGuard
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from services.agent.engines import procs
 from services.agent.engines.acp.launch import AcpLaunch
@@ -48,14 +57,20 @@ LIST_PAGES = 20
 OUTPUT_CAP = 8 * 1024 * 1024
 #: The longest a sweep after a conversation was deleted waits for its turn to end.
 RELEASE_WAIT_S = 120.0
+MARKS_FOLDER = "open-sessions"
+SWEEP_LOCK = "sweep.lock"
 
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
-_KIND = re.compile(r"[a-z][a-z0-9_]{1,31}")
 _CONVERSATION_FOLDER = re.compile(r"c-[0-9a-f]{16}")
+#: A conversation's folder (``procs.conversation_dir``), the probe folder
+#: (``procs.probe_dirs``) and the safety Test's (``confinement``).
+_OUR_FOLDER = re.compile(r"c-[0-9a-f]{16}|probe|canary-[0-9a-f]{16}|openalgo-check-[0-9]{8}")
 
 _lock = real_threading.Lock()
 #: How many turns of this process run in each folder; no sweep touches their sessions.
 _occupied: dict[Path, int] = {}
+#: The sessions this process marked and has not settled yet, by engine kind.
+_live: set[tuple[str, str]] = set()
 #: The programs swept after a check in this process.
 _swept: set[tuple[str, ...]] = set()
 #: Engine kinds a sweep runs for, and those to sweep again once it ends.
@@ -71,6 +86,14 @@ class Settled:
 
     fork: str | None
     deleted: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Listing:
+    """The sessions an agent listed, as ``(id, folder)``, and whether it listed them all."""
+
+    sessions: tuple[tuple[str, str], ...]
+    complete: bool
 
 
 def usable(session: object) -> TypeGuard[str]:
@@ -94,46 +117,63 @@ def vacate(folder: Path) -> None:
             _occupied.pop(key, None)
 
 
-def _marks_dir() -> Path:
-    return procs.open_sessions_dir()
-
-
-def _mark_path(kind: str, session: str) -> Path | None:
-    if not _KIND.fullmatch(kind) or not usable(session):
+def _mark_path(spec: EngineSpec, session: str) -> Path | None:
+    if not usable(session):
         return None
-    return _marks_dir() / f"{kind}-{session}"
+    return procs.private_home_folder(spec, MARKS_FOLDER) / session
 
 
-def mark_open(kind: str, session: str) -> None:
+def mark_open(spec: EngineSpec, session: str) -> None:
     """Record that ``session`` may be left unfinished, until :func:`mark_settled`."""
+    with _lock:
+        _live.add((spec.kind, session))
     try:
-        path = _mark_path(kind, session)
+        path = _mark_path(spec, session)
         if path is not None:
             procs.write_private(path, "")
     except FileExistsError:
         pass
     except (OSError, procs.ScratchRootError):
-        logger.warning(f"Could not record the open {kind} session {session}")
+        logger.warning(f"Could not record the open {spec.kind} session {session}")
 
 
-def mark_settled(kind: str, session: str) -> None:
+def mark_settled(spec: EngineSpec, session: str) -> None:
+    with _lock:
+        _live.discard((spec.kind, session))
     try:
-        path = _mark_path(kind, session)
+        path = _mark_path(spec, session)
         if path is not None:
             path.unlink(missing_ok=True)
     except (OSError, procs.ScratchRootError):
-        logger.warning(f"Could not clear the mark of the {kind} session {session}")
+        logger.warning(f"Could not clear the mark of the {spec.kind} session {session}")
 
 
-def left_open(kind: str) -> set[str]:
-    """The sessions marked open and not settled yet."""
-    prefix = f"{kind}-"
+def hand_over(spec: EngineSpec, session: str) -> None:
+    """The turn that marked ``session`` is over: a mark it did not settle is the next sweep's."""
+    with _lock:
+        _live.discard((spec.kind, session))
+
+
+def left_open(spec: EngineSpec) -> set[str]:
+    """The sessions marked open and not settled yet, by any process of this install."""
     try:
-        names = [entry.name for entry in _marks_dir().iterdir() if entry.is_file()]
+        if not (procs.private_home_path(spec) / MARKS_FOLDER).is_dir():
+            return set()
+        names = [
+            entry.name
+            for entry in procs.private_home_folder(spec, MARKS_FOLDER).iterdir()
+            if entry.is_file()
+        ]
     except (OSError, procs.ScratchRootError):
         return set()
-    found = {name[len(prefix) :] for name in names if name.startswith(prefix)}
-    return {session for session in found if usable(session)}
+    return {name for name in names if usable(name)}
+
+
+def left_behind(spec: EngineSpec) -> set[str]:
+    """The sessions marked open and no turn of this process holds."""
+    with _lock:
+        live = {session for kind, session in _live if kind == spec.kind}
+    return left_open(spec) - live
 
 
 def settle(
@@ -165,39 +205,106 @@ def sweep(
     OpenAlgo's sessions nothing refers to. Returns how many sessions went.
 
     Args:
-        kept: The sessions conversations go on with.
+        kept: The sessions conversations go on with, read again before each delete.
         replaced: Called with each settled session and the fork that takes its place.
     """
     root = _root()
     if root is None:
         return 0
     gone = 0
-    with _Child(spec.title, launched, SWEEP_TIMEOUT_S) as child:
-        if not child.started() or not child.offers("list"):
+    with _sweep_lock(spec) as held:
+        if not held:
             return 0
-        listed = child.list_sessions()
-        if listed is None:
-            return 0
-        unsettled = left_open(spec.kind)
-        keep = kept()
-        for session, folder in listed:
-            if not _ours(folder, root) or _in_occupied(folder):
-                continue
-            if session in unsettled:
-                gone += _settle_left(child, spec.kind, session, folder, keep, replaced)
-            elif session not in keep and child.delete(session):
-                gone += 1
-        listed_ids = {session for session, _ in listed}
-        for session in unsettled - listed_ids:
-            mark_settled(spec.kind, session)
+        with _Child(spec.title, launched, SWEEP_TIMEOUT_S) as child:
+            if not child.started() or not child.offers("list"):
+                return 0
+            listing = child.list_sessions()
+            if listing is None:
+                return 0
+            unsettled = left_behind(spec)
+            keep = kept()
+            for session, folder in listing.sessions:
+                if not _ours(folder, root) or _in_occupied(folder):
+                    continue
+                if session in unsettled:
+                    gone += _settle_left(child, spec, session, folder, kept(), replaced)
+                elif session not in keep and _unused(session, folder, kept):
+                    gone += child.delete(session)
+            if listing.complete:
+                listed = {session for session, _ in listing.sessions}
+                for session in unsettled - listed:
+                    mark_settled(spec, session)
     if gone:
         logger.info(f"Removed {gone} {spec.title} sessions OpenAlgo had left behind")
     return gone
 
 
+def _unused(session: str, folder: str, kept: Callable[[], set[str]]) -> bool:
+    """Read again just before a delete: a turn that ended since the listing may
+    have saved ``session`` for its conversation."""
+    return not _in_occupied(folder) and session not in kept()
+
+
+@contextmanager
+def _sweep_lock(spec: EngineSpec) -> Iterator[bool]:
+    """Whether this process holds the install's sweep lock for ``spec``, until the block ends.
+
+    Raises:
+        OSError: The lock file could not be opened.
+    """
+    try:
+        folder = procs.private_home_folder(spec)
+    except (OSError, procs.ScratchRootError):
+        logger.warning(f"Could not open {spec.title}'s sweep lock")
+        yield False
+        return
+    with open(folder / SWEEP_LOCK, "a+b") as handle:
+        held = _try_lock(handle)
+        try:
+            yield held
+        finally:
+            if held:
+                _unlock(handle)
+
+
+if sys.platform == "win32":
+    import msvcrt
+
+    def _try_lock(handle: IO[bytes]) -> bool:
+        try:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+
+    def _unlock(handle: IO[bytes]) -> None:
+        try:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+
+else:
+    import fcntl
+
+    def _try_lock(handle: IO[bytes]) -> bool:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def _unlock(handle: IO[bytes]) -> None:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+
+
 def _settle_left(
     child: _Child,
-    kind: str,
+    spec: EngineSpec,
     session: str,
     folder: str,
     keep: set[str],
@@ -210,25 +317,45 @@ def _settle_left(
         made = child.fork(session, cwd=folder)
     if not child.delete(session):
         return 0
-    mark_settled(kind, session)
+    mark_settled(spec, session)
     if made is not None:
         replaced(session, made)
     return 1
 
 
 def after_check(states: Iterable[Any]) -> None:
-    """Sweep each checked program of an engine with shared sessions: once per
-    program in this process, and again while a session is left marked."""
+    """Consider a sweep of each checked program of an engine that settles its
+    sessions (:func:`_due`), off the checking thread, which holds no database
+    session."""
     for state in states:
         spec = base_spec(state.kind).at_version(state.version)
-        program = _cleanup_program(spec, state)
-        if program is None:
-            continue
-        with _lock:
-            swept = program in _swept
-            _swept.add(program)
-        if not swept or left_open(spec.kind):
+        if _cleanup_program(spec, state) is not None:
             sweep_soon(spec, state)
+
+
+def _due(spec: EngineSpec, state: Any) -> bool:
+    """Whether a check's sweep runs: once per program and process while the
+    engine is on for chats, and again while an earlier process's mark is left."""
+    program = _cleanup_program(spec, state)
+    if program is None:
+        return False
+    with _lock:
+        first = program not in _swept
+    if not left_behind(spec) and not (first and _switched_on(spec.kind)):
+        return False
+    with _lock:
+        _swept.add(program)
+    return True
+
+
+def _switched_on(kind: str) -> bool:
+    from database import agent_engines_db
+
+    try:
+        return bool(agent_engines_db.engine_switch(kind).enabled)
+    except SQLAlchemyError:
+        logger.warning(f"Could not read whether {kind} is on for chats")
+        return False
 
 
 def tidy(kind: str | None, conversation_id: int) -> bool:
@@ -251,9 +378,9 @@ def tidy(kind: str | None, conversation_id: int) -> bool:
 
 def _cleanup_program(spec: EngineSpec, state: Any) -> tuple[str, ...] | None:
     """The argv of ``spec``'s ACP server as the check found it, for an engine
-    with shared sessions and a usable program; else None."""
+    that settles its sessions and a usable program; else None."""
     launch = spec.launch
-    if not isinstance(launch, AcpLaunch) or not launch.shared_sessions:
+    if not isinstance(launch, AcpLaunch) or not launch.settles_sessions:
         return None
     if state.installed is not True or not state.argv or state.outdated:
         return None
@@ -308,7 +435,7 @@ def _sweep_until_done(spec: EngineSpec, state: Any) -> None:
             awaited = _awaited.pop(spec.kind, set())
         try:
             _wait_released(awaited)
-            launched = cleanup_launch(spec, state)
+            launched = cleanup_launch(spec, state) if awaited or _due(spec, state) else None
             if launched is not None:
                 sweep(spec, launched, kept=_kept, replaced=_replaced)
         except Exception:
@@ -367,14 +494,17 @@ def _root() -> Path | None:
 
 
 def _normal(path: Path) -> Path:
-    return Path(os.path.normcase(os.path.abspath(path)))
+    """``path`` with links resolved, as macOS's /tmp is /private/tmp, on both sides of a match."""
+    return Path(os.path.normcase(os.path.realpath(path)))
 
 
 def _ours(folder: str, root: Path) -> bool:
-    """True for a session whose folder is one of OpenAlgo's own working folders."""
+    """True for a session whose folder is a conversation, probe or safety Test
+    folder directly in the scratch root."""
     if not folder:
         return False
-    return _normal(Path(folder)).parent == root
+    found = _normal(Path(folder))
+    return found.parent == root and _OUR_FOLDER.fullmatch(found.name) is not None
 
 
 class _Child:
@@ -441,8 +571,9 @@ class _Child:
     def delete(self, session: str) -> bool:
         return self._ask("session/delete", {"sessionId": session}) is not None
 
-    def list_sessions(self) -> list[tuple[str, str]] | None:
-        """Every session the agent lists, as ``(id, folder)``; None when it did not answer."""
+    def list_sessions(self) -> Listing | None:
+        """The sessions the agent lists in at most :data:`LIST_PAGES` pages; None
+        when it did not answer."""
         found: list[tuple[str, str]] = []
         cursor: str | None = None
         for _ in range(LIST_PAGES):
@@ -458,8 +589,8 @@ class _Child:
                     found.append((session, folder))
             cursor = page.get("nextCursor") if isinstance(page.get("nextCursor"), str) else None
             if cursor is None:
-                return found
-        return found
+                return Listing(tuple(found), complete=True)
+        return Listing(tuple(found), complete=False)
 
     def _ask(self, method: str, params: Mapping[str, Any]) -> object | None:
         channel = self._channel

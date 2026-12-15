@@ -27,6 +27,7 @@ from typing import Any, cast
 
 import pytest
 from agent_engines_harness import (
+    TEST_INSTANCE,
     bound_marker_walk,
     calls,
     isolate,
@@ -35,7 +36,7 @@ from agent_engines_harness import (
 )
 
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_host, discovery, procs
+from services.agent.engines import bridge_host, discovery, instance, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
 from services.agent.engines.acp import opencode_signins
@@ -695,7 +696,7 @@ class TestStop:
 
 def forking_stream(shared: bool = True, offered: tuple[str, ...] = ("fork", "delete")):
     spec = get_spec(CLI)
-    launch = dataclasses.replace(spec.launch, shared_sessions=shared)
+    launch = dataclasses.replace(spec.launch, settles_sessions=shared)
     stream = AcpStream(dataclasses.replace(spec, launch=launch), request())
     stream._capabilities = {"sessionCapabilities": {name: {} for name in offered}}
     stream._session_id = stream._prompted = "ses_1"
@@ -774,6 +775,8 @@ LAUNCHED = Launched(("opencode", "acp"), {}, Path("."))
 def settles(monkeypatch, tmp_path):
     """What the turn asks its cleanup child to do, which forks into ``ses_child``."""
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+    monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
+    monkeypatch.setattr(acp_sessions, "_live", set())
     bound_marker_walk(monkeypatch, tmp_path)
     asked: list[tuple[list[str], str | None]] = []
     done: dict[str, Any] = {"fork": "ses_child", "deleted": None}
@@ -861,10 +864,16 @@ class TestSettle:
         _, done = settles
         done["fork"], done["deleted"] = None, []
         stream = forking_stream()
-        acp_sessions.mark_open(CLI, "ses_1")
+        acp_sessions.mark_open(stream._spec, "ses_1")
+        stream._marked.append("ses_1")
 
         assert stream.settle(LAUNCHED, False) is None
-        assert acp_sessions.left_open(CLI) == {"ses_1"}
+        assert acp_sessions.left_open(stream._spec) == {"ses_1"}
+        assert acp_sessions.left_behind(stream._spec) == set()
+
+        stream.close()
+
+        assert acp_sessions.left_behind(stream._spec) == {"ses_1"}
 
 
 def asked_of(step: Step) -> list[tuple[int, str, dict]]:
@@ -909,7 +918,7 @@ class TestEveryEnding:
         assert frames[-1]["type"] == "done"
         opened = prompted(engines.home)
         assert opened not in kept_sessions(engines.home)
-        assert acp_sessions.left_open(CLI) == set()
+        assert acp_sessions.left_open(get_spec(CLI)) == set()
         return opened, hooks.sessions[-1].session_id
 
     def test_a_finished_reply_starts_no_cleanup(self, engines):
@@ -921,7 +930,7 @@ class TestEveryEnding:
         assert methods(engines.home).count("initialize") == 1
         assert sent(engines.home, "session/delete") == []
         assert prompted(engines.home) in kept_sessions(engines.home)
-        assert acp_sessions.left_open(CLI) == set()
+        assert acp_sessions.left_open(get_spec(CLI)) == set()
 
     def test_a_stop_the_engine_answers_keeps_the_session_by_a_fork_in_the_turn(self, engines):
         on_2x(engines.home)
@@ -1006,7 +1015,7 @@ class TestEveryEnding:
         hooks = Recorder()
         stop_when_working(engine_run.claim_turn(request(), hooks.hooks()))
         opened, fork = prompted(engines.home), hooks.sessions[-1].session_id
-        assert acp_sessions.left_open(CLI) == {opened}
+        assert acp_sessions.left_open(get_spec(CLI)) == {opened}
         assert {opened, fork} <= set(kept_sessions(engines.home))
 
         set_knobs(engines.home, CLI, version="2.5.1")
@@ -1020,7 +1029,7 @@ class TestEveryEnding:
 
         assert gone == 1 and replaced == []
         assert set(kept_sessions(engines.home)) == {fork}
-        assert acp_sessions.left_open(CLI) == set()
+        assert acp_sessions.left_open(get_spec(CLI)) == set()
 
     def test_opencode_1_starts_no_cleanup(self, engines):
         set_knobs(engines.home, CLI, turn="hang-deaf")
@@ -1029,7 +1038,7 @@ class TestEveryEnding:
         assert frames[-1] == {"type": "done", "reason": "cancelled"}
         assert methods(engines.home).count("initialize") == 1
         assert sent(engines.home, "session/fork") == []
-        assert acp_sessions.left_open(CLI) == set()
+        assert acp_sessions.left_open(get_spec(CLI)) == set()
 
 
 class TestSweep:
@@ -1038,15 +1047,33 @@ class TestSweep:
         path = engines.home / ".oa-fake" / f"{CLI}-sessions.json"
         path.write_text(json.dumps(stored), encoding="utf-8")
 
+    @staticmethod
+    def left_by_an_earlier_process(*sessions: str) -> None:
+        spec = get_spec(CLI)
+        for session in sessions:
+            acp_sessions.mark_open(spec, session)
+            acp_sessions.hand_over(spec, session)
+
+    @staticmethod
+    def swept(kept=lambda: set(), replaced=None) -> int:
+        spec, state = get_spec(CLI), discovery.current_state(CLI)
+        launched = acp_sessions.cleanup_launch(spec, state)
+        assert launched is not None
+        return acp_sessions.sweep(
+            spec, launched, kept=kept, replaced=replaced or (lambda *_pair: None)
+        )
+
     def test_only_openalgos_sessions_nothing_refers_to_go(self, engines, tmp_path):
         on_2x(engines.home, list_page=2)
         trader = tmp_path / "trader-project"
         talk, gone_talk, busy = (procs.conversation_dir(n) for n in (5, 6, 7))
         probe, _ = procs.probe_dirs()
+        login, _ = procs.login_dirs(CLI)
         self.sessions(
             engines,
             {
                 "ses_trader": trader,
+                "ses_login": login,
                 "ses_probe": probe,
                 "ses_kept": talk,
                 "ses_orphan": gone_talk,
@@ -1055,21 +1082,12 @@ class TestSweep:
                 "ses_busy": busy,
             },
         )
-        for session in ("ses_left", "ses_left_orphan", "ses_never_listed"):
-            acp_sessions.mark_open(CLI, session)
+        self.left_by_an_earlier_process("ses_left", "ses_left_orphan", "ses_never_listed")
         acp_sessions.occupy(busy)
         replaced: list[tuple[str, str]] = []
-        spec, state = get_spec(CLI), discovery.current_state(CLI)
-        launched = acp_sessions.cleanup_launch(spec, state)
-        assert launched is not None
 
         try:
-            gone = acp_sessions.sweep(
-                spec,
-                launched,
-                kept=lambda: {"ses_kept", "ses_left"},
-                replaced=lambda *pair: replaced.append(pair),
-            )
+            gone = self.swept(lambda: {"ses_kept", "ses_left"}, lambda *pair: replaced.append(pair))
         finally:
             acp_sessions.vacate(busy)
 
@@ -1077,31 +1095,112 @@ class TestSweep:
         ((original, fork),) = replaced
         assert original == "ses_left" and kept[fork]["cwd"] == str(talk)
         assert gone == 4
-        assert set(kept) == {"ses_trader", "ses_kept", "ses_busy", fork}
+        assert set(kept) == {"ses_trader", "ses_login", "ses_kept", "ses_busy", fork}
         assert len(sent(engines.home, "session/list")) == 4
         assert [m["sessionId"] for m in sent(engines.home, "session/fork")] == ["ses_left"]
-        assert acp_sessions.left_open(CLI) == set()
+        assert acp_sessions.left_open(get_spec(CLI)) == set()
 
-    def test_a_check_sweeps_each_program_of_an_engine_with_shared_sessions_once(
-        self, engines, monkeypatch
-    ):
+    def test_a_listing_cut_short_keeps_the_marks_it_never_reached(self, engines, monkeypatch):
+        on_2x(engines.home, list_page=2)
+        monkeypatch.setattr(acp_sessions, "LIST_PAGES", 1)
+        talk, gone_talk = procs.conversation_dir(5), procs.conversation_dir(6)
+        self.sessions(
+            engines, {"ses_kept": talk, "ses_left_orphan": gone_talk, "ses_later": gone_talk}
+        )
+        self.left_by_an_earlier_process("ses_left_orphan", "ses_never_listed")
+
+        gone = self.swept(lambda: {"ses_kept"})
+
+        assert gone == 1
+        assert set(kept_sessions(engines.home)) == {"ses_kept", "ses_later"}
+        assert len(sent(engines.home, "session/list")) == 1
+        assert acp_sessions.left_open(get_spec(CLI)) == {"ses_never_listed"}
+
+    def test_a_session_saved_while_the_sweep_runs_is_not_deleted(self, engines):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_saved": procs.conversation_dir(5)})
+        reads = iter([set(), {"ses_saved"}])
+
+        gone = self.swept(lambda: next(reads, {"ses_saved"}))
+
+        assert gone == 0 and set(kept_sessions(engines.home)) == {"ses_saved"}
+        assert sent(engines.home, "session/delete") == []
+
+    def test_one_process_of_an_install_sweeps_at_a_time(self, engines):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_orphan": procs.conversation_dir(6)})
+        spec = get_spec(CLI)
+
+        with acp_sessions._sweep_lock(spec) as held:
+            assert held
+            assert self.swept() == 0
+        assert "session/list" not in methods(engines.home)
+        assert set(kept_sessions(engines.home)) == {"ses_orphan"}
+
+        assert self.swept() == 1
+        assert (procs.private_home_path(spec) / acp_sessions.SWEEP_LOCK).is_file()
+
+    @pytest.fixture
+    def sweeps(self, monkeypatch) -> list[tuple[str, ...]]:
         swept: list[tuple[str, ...]] = []
         monkeypatch.setattr(
-            acp_sessions, "sweep_soon", lambda _spec, state: swept.append(state.argv)
+            acp_sessions, "sweep", lambda _spec, launched, **_k: swept.append(launched.argv)
         )
         monkeypatch.setattr(acp_sessions, "_swept", set())
-        first = discovery.current_state(CLI)
-        AFTER_CHECK([first])
-        assert swept == []
+        return swept
+
+    @staticmethod
+    def checked(state) -> None:
+        AFTER_CHECK([state])
+        assert wait_until(lambda: not acp_sessions._sweeping, 30)
+
+    def test_a_check_sweeps_each_program_of_an_engine_switched_on_once(
+        self, engines, monkeypatch, sweeps
+    ):
+        monkeypatch.setattr(acp_sessions, "_switched_on", lambda kind: kind == CLI)
+        self.checked(discovery.current_state(CLI))
+        assert sweeps == []
 
         on_2x(engines.home)
         second = discovery.current_state(CLI)
-        AFTER_CHECK([second])
-        AFTER_CHECK([second])
-        acp_sessions.mark_open(CLI, "ses_left")
-        AFTER_CHECK([second])
+        program = (*second.argv, "acp")
+        self.checked(second)
+        self.checked(second)
+        acp_sessions.mark_open(get_spec(CLI), "ses_live")
+        self.checked(second)
+        assert sweeps == [program]
 
-        assert swept == [second.argv, second.argv]
+        acp_sessions.hand_over(get_spec(CLI), "ses_live")
+        self.checked(second)
+
+        assert sweeps == [program, program]
+
+    def test_a_check_sweeps_an_engine_switched_off_only_for_a_mark_left_behind(
+        self, engines, monkeypatch, sweeps
+    ):
+        monkeypatch.setattr(acp_sessions, "_switched_on", lambda _kind: False)
+        on_2x(engines.home)
+        second = discovery.current_state(CLI)
+        self.checked(second)
+        assert sweeps == []
+
+        self.left_by_an_earlier_process("ses_left")
+        self.checked(second)
+
+        assert sweeps == [(*second.argv, "acp")]
+
+    def test_whether_a_check_sweeps_is_read_off_the_checking_thread(self, engines, monkeypatch):
+        on_2x(engines.home)
+        threads: list[str] = []
+        monkeypatch.setattr(
+            acp_sessions,
+            "_switched_on",
+            lambda _kind: threads.append(threading.current_thread().name) or False,
+        )
+
+        self.checked(discovery.current_state(CLI))
+
+        assert threads == [f"engine-{CLI}-sweep"]
 
     def test_a_deleted_conversation_is_swept_once_its_turn_is_over(self, engines, monkeypatch):
         on_2x(engines.home)
@@ -1141,6 +1240,40 @@ class TestAStaleCheck:
 
         assert error_of(frames).startswith("OpenCode changed since OpenAlgo last checked it.")
         assert checks == [True]
+        assert "session/prompt" not in methods(engines.home)
+
+    def test_a_version_that_does_not_answer_once_is_asked_again(self, engines, monkeypatch):
+        on_2x(engines.home, turn="happy")
+        monkeypatch.setattr(discovery, "TURN_STATUS_FRESH_S", 0.0)
+        real = discovery.probe_version
+        answers = iter([discovery.VersionCheck("timeout")])
+        monkeypatch.setattr(
+            discovery, "probe_version", lambda *a, **k: next(answers, None) or real(*a, **k)
+        )
+
+        frames, _ = play(request())
+
+        assert text(frames) == ANSWER
+
+    def test_a_version_that_never_answers_is_not_read_as_changed(self, engines, monkeypatch):
+        on_2x(engines.home, turn="happy")
+        monkeypatch.setattr(discovery, "TURN_STATUS_FRESH_S", 0.0)
+        asked: list[bool] = []
+
+        def unanswered(*_a, **_k):
+            asked.append(True)
+            return discovery.VersionCheck("timeout")
+
+        monkeypatch.setattr(discovery, "probe_version", unanswered)
+        monkeypatch.setattr(discovery, "request_refresh", lambda *_a, **_k: None)
+
+        frames, _ = play(request())
+
+        assert error_of(frames) == (
+            "OpenAlgo could not ask OpenCode its version just now. OpenAlgo is checking it "
+            "again; try again in a moment."
+        )
+        assert len(asked) == 2
         assert "session/prompt" not in methods(engines.home)
 
 

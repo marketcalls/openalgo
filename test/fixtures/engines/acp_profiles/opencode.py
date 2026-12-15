@@ -1,8 +1,10 @@
 """OpenCode's profile for the ACP fake: ``--version``, ``providers list``,
 ``models`` and ``acp``, and with a ``version`` knob of 2 or later opencode
 2.5.1's ``auth list --standalone --format json`` (the same ``status`` knob, as
-providers by id with their connections) and its ``acp``: its refusal words, and
-a session it can delete and fork.
+providers by id with their connections, with the providers of
+``legacy-sign-ins.json`` in its data folder added: it stands in for the sign-ins
+file opencode 2.5.1 imports from its data folder into a new database) and
+its ``acp``: its refusal words, and a session it can delete and fork.
 
 ``status`` knob, for ``opencode providers list`` (opencode 1.19.0 prints it to
 stdout with box drawing and colours, and exits 0 either way):
@@ -120,6 +122,7 @@ def integrations(settings: dict) -> int:
         "wellknown": ["opencode", "https://ai.example.com"],
         "four": ["opencode", "opencode-go", "openai", "baseten"],
     }.get(mode, [])
+    ids += [provider for provider in _imported() if provider not in ids]
     rows = [
         {
             "id": provider,
@@ -137,6 +140,21 @@ def integrations(settings: dict) -> int:
     ]
     fake.out(json.dumps(rows) + "\n")
     return 0
+
+
+def _imported() -> list[str]:
+    """The providers of ``<data folder>/opencode/legacy-sign-ins.json``: its keys
+    alone, in order."""
+    data = os.environ.get("XDG_DATA_HOME") or os.path.join(_os_home(), ".local", "share")
+    try:
+        with open(os.path.join(data, "opencode", LEGACY_SIGN_INS), encoding="utf-8") as handle:
+            stored = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    return [name for name in stored if name in _INTEGRATIONS] if isinstance(stored, dict) else []
+
+
+LEGACY_SIGN_INS = "legacy-sign-ins.json"
 
 
 def second(settings: dict) -> bool:

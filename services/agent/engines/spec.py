@@ -357,6 +357,17 @@ class SignIn:
     pasted: PastedCode | None = None
     terminal_in_own_home: bool = False
 
+    def signed_out(self, title: str, then: str) -> str:
+        """The sentence for a CLI OpenAlgo finds signed out, ending with ``then``. An
+        own-home sign-in is OpenAlgo's alone, and the sentence says so."""
+        if not self.terminal_in_own_home:
+            return f"{title} is not signed in on the machine running OpenAlgo. {then}"
+        return (
+            f"{title} is not signed in for OpenAlgo. OpenAlgo's sign-in to {title} is its own, "
+            f"apart from your own {title}, and signing in or out of it never changes yours. "
+            f"{then}"
+        )
+
     @property
     def started_by_openalgo(self) -> bool:
         if self.login_args is None:
@@ -675,6 +686,11 @@ class EngineSpec:
     ``HOME`` is on the ``openalgo_home`` volume, a recreated container
     (``procs.private_home_path``). Only a ``private_home`` spec has it.
 
+    ``private_home_per_instance`` gives each OpenAlgo install its own such folder,
+    ``home-<kind>-<install>`` (:mod:`services.agent.engines.instance`), for a CLI
+    whose data there (its sign-in, its sessions) must never be read or deleted
+    by another install under the same account. Only a ``private_home`` spec has it.
+
     ``by_version`` picks the spec for the program's version, for a CLI whose
     releases OpenAlgo must start, ask and confine differently (OpenCode 1 and
     2); every spec it gives has this one's kind. See :meth:`at_version`.
@@ -710,6 +726,7 @@ class EngineSpec:
     private_home: bool = False
     private_paths: Mapping[str, str] = field(default_factory=dict)
     private_home_kept: bool = False
+    private_home_per_instance: bool = False
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None
@@ -740,6 +757,8 @@ class EngineSpec:
             raise ValueError(f"{self.kind} has private paths but no private home")
         if self.private_home_kept and not self.private_home:
             raise ValueError(f"{self.kind} has a kept private home but no private home")
+        if self.private_home_per_instance and not self.private_home:
+            raise ValueError(f"{self.kind} has a private home per install but no private home")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""

@@ -42,6 +42,7 @@ from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CLAUDE_CODE, CODEX
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.codex_stream import MAX_MODEL_CHARS, bounded_text
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec, tool_prefix_of
@@ -64,8 +65,9 @@ ERROR_KIND_BUSY = "busy"
 #: The engines whose own shell the bot's command level governs.
 COMMAND_ENGINES = frozenset({CLAUDE_CODE, CODEX})
 
-#: Seconds a turn sent right after Stop waits for the previous turn's reap.
-CLAIM_WAIT_S = 10.0
+#: Seconds a turn sent right after Stop waits for the previous turn's reap, which
+#: may include a cleanup child that runs up to its own limit.
+CLAIM_WAIT_S = engine_sessions.SETTLE_TIMEOUT_S + 10.0
 
 #: The engines that may be switched on for chats in this release.
 CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode", "antigravity"})
@@ -205,10 +207,10 @@ def _signed_out(spec: EngineSpec) -> str | None:
     sign_in = state.sign_in if state is not None else None
     if sign_in is None or sign_in.signed_in is not False:
         return None
-    return (
-        f"{spec.title} is signed out on the machine running OpenAlgo. Sign in to it as "
-        "Agent settings shows, then choose Check again."
-    )
+    then = "Sign in to it as Agent settings shows, then choose Check again."
+    if spec.sign_in.terminal_in_own_home:
+        return spec.sign_in.signed_out(spec.title, then)
+    return f"{spec.title} is signed out on the machine running OpenAlgo. {then}"
 
 
 def program_refusal(spec: EngineSpec) -> str | None:
