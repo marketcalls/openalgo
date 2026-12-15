@@ -8,6 +8,7 @@ import {
   engineModelRow,
   listing,
   modelRow,
+  opencodeSnapshot,
 } from '@/test/engineFixtures'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ModelPicker } from './ModelPicker'
@@ -233,6 +234,75 @@ describe('ModelPicker pages', () => {
     })
     expect(claudeRow).toHaveAttribute('aria-disabled', 'true')
     expect(claudeRow).toHaveAttribute('title', signedOut)
+  })
+
+  it("marks a model whose sign-in OpenAlgo's OpenCode lacks, links the Engines page, and still picks it", async () => {
+    const goSignIn = 'Sign in to OpenCode Go for OpenAlgo on the Engines page.'
+    getEngines.mockImplementation(async () =>
+      listing([opencodeSnapshot({ enabled: true, confinement: 'confined' })])
+    )
+    models = [
+      api,
+      engineModelRow('opencode', 'OpenCode', {
+        id: 9,
+        model_name: 'opencode/opencode-go/deepseek-v4.1-flash',
+        display_name: 'OpenCode Go: deepseek-v4.1-flash',
+        sign_in_needed: goSignIn,
+      }),
+      engineModelRow('opencode', 'OpenCode', {
+        id: 10,
+        model_name: 'opencode/opencode/big-pickle',
+        display_name: 'OpenCode Zen: big-pickle',
+        sign_in_needed: null,
+      }),
+    ]
+    const onChange = vi.fn()
+    renderPicker({ onChange })
+    await openMenu()
+    await browse(/^OpenCode/)
+
+    const marked = await screen.findByRole('menuitemradio', {
+      name: 'OpenCode Go: deepseek-v4.1-flash',
+    })
+    expect(marked).toHaveAttribute('title', goSignIn)
+    expect(marked).toHaveTextContent('Sign in')
+    expect(marked).not.toHaveAttribute('aria-disabled', 'true')
+    const unmarked = option(/OpenCode Zen: big-pickle/)
+    expect(unmarked).not.toHaveAttribute('title')
+    expect(unmarked).not.toHaveTextContent('Sign in')
+    expect(screen.getByRole('menuitem', { name: goSignIn })).toHaveAttribute(
+      'href',
+      '/agent/config/engines'
+    )
+
+    await userEvent.click(marked)
+    expect(onChange).toHaveBeenCalledWith(9)
+  })
+
+  it("says on the trigger and the first page why a marked model's turn would be refused", async () => {
+    const goSignIn = 'Sign in to OpenCode Go for OpenAlgo on the Engines page.'
+    getEngines.mockImplementation(async () =>
+      listing([opencodeSnapshot({ enabled: true, confinement: 'confined' })])
+    )
+    models = [
+      api,
+      engineModelRow('opencode', 'OpenCode', {
+        id: 9,
+        model_name: 'opencode/opencode-go/deepseek-v4.1-flash',
+        display_name: 'OpenCode Go: deepseek-v4.1-flash',
+        sign_in_needed: goSignIn,
+      }),
+    ]
+    renderPicker({ value: 9 })
+
+    const trigger = await screen.findByRole('button', { name: /^Model OpenCode Go/ })
+    await waitFor(() => expect(trigger).toHaveAttribute('title', goSignIn))
+    await userEvent.click(trigger)
+    expect(
+      await screen.findByRole('menuitem', {
+        name: `Model: OpenCode Go: deepseek-v4.1-flash, ${goSignIn}`,
+      })
+    ).toHaveTextContent('Not ready')
   })
 
   it('says on the trigger why the picked model cannot run in this conversation', async () => {

@@ -1040,6 +1040,7 @@ SPEC_2 = replace(
         terminal_args=("auth", "login", "--standalone"),
         logout_args=("auth", "logout", "--standalone"),
         terminal_in_own_home=True,
+        missing=signins.missing,
     ),
     status=StatusCheck(
         args=("auth", "list", "--standalone", "--format", "json"),

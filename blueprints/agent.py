@@ -7486,7 +7486,9 @@ def _with_resolved_capabilities(payload: Any) -> Any:
     Returns:
         The same shape, with ``supports_reasoning`` resolved, and
         ``supports_pdf`` and ``context_window`` (the catalogue's input window,
-        or None), which have no column, added.
+        or None), which have no column, added. An engine row instead gets
+        ``sign_in_needed``: the sentence a turn on it is refused with while
+        OpenAlgo's own sign-ins lack its model's provider, else None.
     """
     if isinstance(payload, list):
         return [_with_resolved_capabilities(item) for item in payload]
@@ -7495,7 +7497,9 @@ def _with_resolved_capabilities(payload: Any) -> Any:
 
     kind = str(payload.get("provider_kind") or "")
     name = str(payload.get("model_name") or "")
-    if not kind or not name or kind == ENGINE_PROVIDER_KIND:
+    if kind == ENGINE_PROVIDER_KIND:
+        return {**payload, "sign_in_needed": engine_chat.row_sign_in(name)}
+    if not kind or not name:
         return payload
 
     try:

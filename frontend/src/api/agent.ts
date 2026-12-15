@@ -194,6 +194,11 @@ export interface AgentModel {
   supports_pdf?: boolean
   /** The model's input window from the catalogue; absent on an engine row, null when unknown. */
   context_window?: number | null
+  /**
+   * On an engine row only: the sentence a turn on it is refused with while
+   * OpenAlgo's own sign-ins to its engine lack the model's provider, else null.
+   */
+  sign_in_needed?: string | null
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null

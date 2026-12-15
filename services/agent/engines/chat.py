@@ -219,6 +219,32 @@ def program_refusal(spec: EngineSpec) -> str | None:
     return engine_run.unavailable_sentence(spec) or _signed_out(spec)
 
 
+def model_sign_in(spec: EngineSpec, model: str | None) -> str | None:
+    """Why ``model`` cannot answer until OpenAlgo's own sign-ins include its
+    provider (``SignIn.missing``), or None. Read from the engine's last check,
+    and only once that check found the engine signed in and listed its models."""
+    missing = spec.sign_in.missing
+    state = discovery.current_state(spec.kind)
+    if missing is None or model is None or state is None or state.models is None:
+        return None
+    if state.sign_in is None or state.sign_in.signed_in is not True or not state.models.answered:
+        return None
+    provider = missing(model, {option.id for option in state.models.options})
+    return None if provider is None else spec.sign_in.missing_sentence(provider)
+
+
+def row_sign_in(model_name: str) -> str | None:
+    """:func:`model_sign_in` for an engine row's ``model_name``."""
+    target = parse_model_name(model_name)
+    if target is None:
+        return None
+    try:
+        spec = get_spec(target.engine_kind)
+    except UnknownEngine:
+        return None
+    return model_sign_in(spec, target.model)
+
+
 def save_breach(kind: str, sentence: str) -> bool:
     """Switch ``kind`` off as unconfined; once saved, the in-process trip is cleared.
 
@@ -591,11 +617,11 @@ def check_engine_model(row: AgProviderModel) -> tuple[bool, str]:
         ``(ok, message)``.
     """
     try:
-        spec, _target = _spec_of(row)
+        spec, target = _spec_of(row)
     except EngineRefusal as exc:
         ok, message = False, exc.sentence
     else:
-        refusal = turn_refusal(spec)
+        refusal = turn_refusal(spec) or model_sign_in(spec, target.model)
         ok = refusal is None
         message = refusal or f"{spec.title} is ready to answer in the Agent chat."
     agent_db.record_model_test(int(row.id), ok, None if ok else message)
@@ -765,8 +791,10 @@ def check_turn(
 
     Raises:
         EngineRefusal: 400 ``input`` for the voice surface or an attachment;
-            400 ``config`` for an engine that is off, missing, outdated or
-            signed out; 409 for a conversation that runs on something else.
+            400 ``config`` for an engine that is off, missing or outdated;
+            400 ``signed_out`` for one signed out, or for a model whose
+            provider OpenAlgo's own sign-ins lack; 409 for a conversation that
+            runs on something else.
         SQLAlchemyError: A saved switch or pin could not be read.
     """
     if surface not in CHAT_SURFACES:
@@ -777,6 +805,9 @@ def check_turn(
     if refusal is not None:
         signed_out = refusal == _signed_out(spec)
         raise EngineRefusal(refusal, kind=ErrorKind.SIGNED_OUT if signed_out else ErrorKind.CONFIG)
+    missing = model_sign_in(spec, target.model)
+    if missing is not None:
+        raise EngineRefusal(missing, kind=ErrorKind.SIGNED_OUT)
     unreadable = file_refusal(spec, files)
     if unreadable is not None:
         raise EngineRefusal(unreadable, kind=ErrorKind.INPUT)

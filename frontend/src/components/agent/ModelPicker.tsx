@@ -44,6 +44,7 @@ import {
   SquareTerminal,
 } from 'lucide-react'
 import { Fragment, type KeyboardEvent, useId, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import {
   type AgentModel,
   agentErrorMessage,
@@ -53,6 +54,7 @@ import {
   pickCatalogModel,
   type ReasoningEffort,
 } from '@/api/agent'
+import { sectionPath } from '@/components/agent/config/sections'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -556,11 +558,17 @@ function ModelRowItem({
     <DropdownMenuPrimitive.RadioItem
       value={model.key}
       disabled={model.refusal !== null}
-      title={model.refusal ?? undefined}
+      title={model.refusal ?? model.signIn ?? undefined}
+      aria-description={model.signIn ?? undefined}
       onSelect={(event) => event.preventDefault()}
       className={cn(MENU_ROW, 'data-[state=checked]:bg-foreground/[0.06]')}
     >
       <span className="min-w-0 truncate">{model.label}</span>
+      {model.signIn ? (
+        <span className={cn(META, 'text-warning')} aria-hidden>
+          Sign in
+        </span>
+      ) : null}
       {model.row?.is_default ? (
         <span className="shrink-0 rounded-[4px] bg-foreground/[0.08] px-1.5 text-[11px] leading-[18px] text-muted-foreground">
           Default
@@ -581,6 +589,19 @@ function ModelRowItem({
         </DropdownMenuPrimitive.ItemIndicator>
       )}
     </DropdownMenuPrimitive.RadioItem>
+  )
+}
+
+function SignInLink({ sentence }: { sentence: string }) {
+  return (
+    <DropdownMenuPrimitive.Item asChild>
+      <Link
+        to={sectionPath('engines')}
+        className="rounded-md px-2 py-1 text-[12px] leading-4 text-warning underline-offset-2 outline-none select-none data-[highlighted]:bg-foreground/[0.06] data-[highlighted]:underline"
+      >
+        {sentence}
+      </Link>
+    </DropdownMenuPrimitive.Item>
   )
 }
 
@@ -607,6 +628,11 @@ function ModelPage({ ai, currentKey, botRowId, pending, failure, onPick, onBack 
         {ai.refusal ? (
           <p className="px-2 pb-1 text-[12px] leading-4 text-muted-foreground">{ai.refusal}</p>
         ) : null}
+        {[...new Set(ai.models.flatMap((model) => (model.signIn ? [model.signIn] : [])))].map(
+          (sentence) => (
+            <SignInLink key={sentence} sentence={sentence} />
+          )
+        )}
         {failure ? (
           <p role="alert" className="px-2 pb-1 text-[12px] leading-4 text-destructive">
             {failure}
@@ -963,7 +989,11 @@ export function ModelPicker({
   const { selected } = selection
   const label = modelLabel(selected) || 'Select a model'
   const onPlan = isSubscriptionModel(selected?.model_name)
-  const refusal = pinRefusal(selected, pin, titles) ?? turnRefusal(selected, readiness)
+  const refusal =
+    pinRefusal(selected, pin, titles) ??
+    turnRefusal(selected, readiness) ??
+    selected?.sign_in_needed ??
+    null
   const canReason = selected?.supports_reasoning ?? false
 
   return (

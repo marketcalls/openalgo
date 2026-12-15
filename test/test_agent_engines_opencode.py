@@ -1147,6 +1147,14 @@ class TestSpec:
         with pytest.raises(ValueError, match="live_args"):
             ModelList(parse=opencode.parse_models)
 
+    def test_only_sign_ins_of_openalgos_own_can_name_one_a_model_misses(self):
+        assert SPEC.sign_in.missing is None
+        assert SPEC_2.sign_in.missing is signins.missing
+        with pytest.raises(ValueError, match="not OpenAlgo's own"):
+            dataclasses.replace(
+                SPEC, sign_in=dataclasses.replace(SPEC.sign_in, missing=signins.missing)
+            )
+
 
 @pytest.fixture
 def store(monkeypatch, tmp_path):
@@ -2301,6 +2309,24 @@ class TestSecondRelease:
 
         assert status.signed_in is True and status.account == {"method": "free"}
 
+    def test_a_model_misses_the_sign_in_of_its_provider_unless_it_is_listed_anyway(self):
+        opencode.parse_integrations(integrations(("openai", "OpenAI", "oauth")))
+        listed = {ZEN_FREE, "openai/gpt-6.1"}
+
+        missed = {
+            model: signins.missing(model, listed)
+            for model in (GO, "opencode/gpt-6.2-astra", ZEN_FREE, "openai/gpt-6.2", "bare")
+        }
+        signins.forget()
+
+        assert missed == {
+            GO: "OpenCode Go",
+            "opencode/gpt-6.2-astra": "OpenCode Zen",
+            ZEN_FREE: None,
+            "openai/gpt-6.2": None,
+            "bare": None,
+        }
+
     @pytest.mark.parametrize(
         ("stdout", "code"), [("<<<unexpected>>>", 0), ("{}", 0), ("[]", 1), ('[{"id": 1}]', 0)]
     )
@@ -2521,6 +2547,91 @@ def test_a_program_change_from_opencode_1_to_2_asks_for_the_test_again(client, e
     second_release(engines.home)
 
     assert opencode_row(client)["confinement"] != "confined"
+
+
+def first_release(home: Path, **knobs: Any) -> None:
+    """The fake OpenCode as opencode 1.19, checked again."""
+    set_knobs(home, "opencode", **knobs)
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def go_row_from_opencode_1(client, engines) -> tuple[int, int]:
+    """The default row and an OpenCode Go row, added while opencode 1.19 had the
+    trader's own OpenCode Go sign-in."""
+    first_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+    default_id = ready_model(client)
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": GO})
+    assert status == 201, body
+    return default_id, body["data"]["id"]
+
+
+def sign_ins_needed(client) -> dict[str, str | None]:
+    status, body = ask(client, "get", "/agent/api/models")
+    assert status == 200, body
+    return {
+        row["model_name"]: row["sign_in_needed"]
+        for row in body["data"]
+        if row["provider_kind"] == "engine"
+    }
+
+
+GO_SIGN_IN = "Sign in to OpenCode Go for OpenAlgo on the Engines page."
+
+
+def test_a_row_whose_provider_openalgos_opencode_lacks_is_marked_and_refused_alike(client, engines):
+    _default_id, go_id = go_row_from_opencode_1(client, engines)
+    second_release(engines.home, models=[ZEN_FREE])
+    confine("opencode")
+
+    marks = sign_ins_needed(client)
+    with pytest.raises(engine_chat.EngineRefusal) as refused:
+        engine_chat.check_turn(agent_db.get_model(go_id), surface="chat", conversation_id=None)
+    checked = engine_chat.check_engine_model(agent_db.get_model(go_id))
+    signins.forget()
+
+    assert marks == {"opencode/default": None, f"opencode/{GO}": GO_SIGN_IN}
+    assert refused.value.sentence == GO_SIGN_IN
+    assert refused.value.kind == ErrorKind.SIGNED_OUT
+    assert checked == (False, GO_SIGN_IN)
+
+
+def test_a_row_is_not_marked_once_openalgos_opencode_has_its_sign_in(client, engines):
+    _default_id, go_id = go_row_from_opencode_1(client, engines)
+    second_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+    confine("opencode")
+
+    marks = sign_ins_needed(client)
+    turn = engine_chat.check_turn(agent_db.get_model(go_id), surface="chat", conversation_id=None)
+    signins.forget()
+
+    assert marks == {"opencode/default": None, f"opencode/{GO}": None}
+    assert turn.target.model == GO
+
+
+def test_on_opencode_1_a_row_is_never_marked_for_a_sign_in(client, engines):
+    go_row_from_opencode_1(client, engines)
+    first_release(engines.home, models=[ZEN_FREE])
+
+    marks = sign_ins_needed(client)
+    signins.forget()
+
+    assert marks == {"opencode/default": None, f"opencode/{GO}": None}
+
+
+@requires_agno
+def test_a_chat_on_a_marked_row_is_refused_with_the_marks_sentence(client, engines):
+    _default_id, go_id = go_row_from_opencode_1(client, engines)
+    second_release(engines.home, models=[ZEN_FREE])
+    confine("opencode")
+
+    response = client.post(STREAM, json={"message": "What is INFY at?", "model_id": go_id})
+    signins.forget()
+
+    body = response.get_json()
+    assert response.status_code == 400
+    assert (body["kind"], body["message"]) == ("signed_out", GO_SIGN_IN)
+    assert "session/prompt" not in [m.get("method") for m in sent_to_opencode(engines.home)]
 
 
 def test_a_turn_on_opencode_2_starts_only_on_the_last_checks_answer_for_its_program(

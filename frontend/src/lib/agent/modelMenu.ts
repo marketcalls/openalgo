@@ -27,6 +27,8 @@ export interface MenuModel {
   row: AgentModel | null
   /** Why it cannot answer in this conversation now; null when it can. */
   refusal: string | null
+  /** The sign-in its engine lacks for it, as a turn on it would be refused; it stays pickable. */
+  signIn: string | null
 }
 
 /** One connected provider or engine, with every model it offers. */
@@ -47,7 +49,7 @@ export interface MenuContext {
   hideEngines: boolean
 }
 
-type Draft = Omit<MenuModel, 'refusal'>
+type Draft = Omit<MenuModel, 'refusal' | 'signIn'>
 
 function rowLabel(row: AgentModel): string {
   return row.display_name || row.model_name
@@ -130,6 +132,7 @@ export function menuAis(
       const models = ai.models.map((model) => ({
         ...model,
         refusal: refusalOf(model, ctx),
+        signIn: model.row?.sign_in_needed ?? null,
       }))
       const refused = models.length > 0 && models.every((model) => model.refusal !== null)
       return { ...ai, models, refusal: refused ? models[0].refusal : null }
