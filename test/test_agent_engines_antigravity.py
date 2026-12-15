@@ -25,6 +25,7 @@ import psutil
 import pytest
 from agent_engines_harness import (
     STRANGER_SID,
+    SYSTEM_SID,
     access_entries,
     agent_app,
     bound_marker_walk,
@@ -1026,7 +1027,7 @@ class TestItsSignInOnARealWindows:
         token = home / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
 
         assert antigravity.private_sign_in(home) is None
-        assert access_entries(token, tmp_path) == (False, {"SY", my_sid()})
+        assert access_entries(token, tmp_path) == (False, {SYSTEM_SID, my_sid()})
 
     @pytest.mark.parametrize("where", ["home", "file"])
     def test_one_another_account_was_let_into_keeps_antigravity_off(self, home, where):
@@ -1047,12 +1048,12 @@ def test_at_a_status_check_a_sign_in_the_profile_let_others_into_is_made_this_ac
     sign_in_offline()
     let_in(engines.scratch, passed_down=True)
     take_from_parent(procs.scratch_root_path())
-    assert "BU" in access_entries(own_token(), engines.root)[1]
+    assert STRANGER_SID in access_entries(own_token(), engines.root)[1]
 
     refreshed()
 
     assert row(client)["signed_in"] is True
-    assert access_entries(own_token(), engines.root) == (False, {"SY", my_sid()})
+    assert access_entries(own_token(), engines.root) == (False, {SYSTEM_SID, my_sid()})
 
 
 CANARY = r"C:\Users\trader\AppData\Local\OpenAlgo\engines\canary-caff82c907535dce\note.txt"

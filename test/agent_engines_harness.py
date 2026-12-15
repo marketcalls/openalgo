@@ -323,17 +323,43 @@ def take_from_parent(path: Path) -> None:
     subprocess.run(["icacls", str(path), "/inheritance:e"], check=True, capture_output=True)
 
 
+def _as_sid(account: str) -> str:
+    """Windows: an SDDL account, a SID or an alias such as ``SY``, ``BU`` or ``LA`` (the
+    built-in Administrator, which a CI runner can run as), as a SID string."""
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    binary = ctypes.c_void_p()
+    text = wintypes.LPWSTR()
+    if not advapi32.ConvertStringSidToSidW(wintypes.LPCWSTR(account), ctypes.byref(binary)):
+        raise OSError(ctypes.get_last_error(), f"not an SDDL account: {account}")
+    try:
+        if not advapi32.ConvertSidToStringSidW(binary, ctypes.byref(text)):
+            raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW")
+        found = str(text.value)
+        kernel32.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+        return found
+    finally:
+        kernel32.LocalFree(binary)
+
+
 def access_entries(path: Path, spare: Path) -> tuple[bool, set[str]]:
-    """Windows: whether ``path``'s access list is its own, and the account of each entry,
-    as icacls saves them (SDDL: ``SY``, ``BA``, ``BU`` or a SID), read without
-    OpenAlgo's own reader. ``spare`` is a folder for icacls's file."""
+    """Windows: whether ``path``'s access list is its own, and the SID of each entry, as
+    icacls saves them, read without OpenAlgo's own reader. ``spare`` is a folder for
+    icacls's file."""
     saved = spare / f"acl-{secrets.token_hex(4)}.txt"
     subprocess.run(["icacls", str(path), "/save", str(saved)], check=True, capture_output=True)
     sddl = saved.read_bytes().decode("utf-16-le").splitlines()[1]
     saved.unlink()
     dacl = sddl[sddl.index("D:") + 2 :]
     flags = dacl.split("(", 1)[0]
-    return "P" in flags, {ace.split(";")[5] for ace in re.findall(r"\(([^()]*)\)", dacl)}
+    entries = re.findall(r"\(([^()]*)\)", dacl)
+    return "P" in flags, {_as_sid(entry.split(";")[5]) for entry in entries}
+
+
+SYSTEM_SID = "S-1-5-18"
 
 
 def my_sid() -> str:

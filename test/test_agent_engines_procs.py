@@ -19,6 +19,7 @@ import pytest
 from agent_engines_harness import (
     PROVIDER_KEYS,
     STRANGER_SID,
+    SYSTEM_SID,
     access_entries,
     let_in,
     my_sid,
@@ -612,12 +613,12 @@ class TestWindowsScratchRootIsThisAccountsAlone:
         held = base / "engines" / "home-antigravity" / "home"
         held.mkdir(parents=True)
         (held / "kept.txt").write_text("kept", encoding="utf-8")
-        assert "BU" in access_entries(held / "kept.txt", tmp_path)[1]
+        assert STRANGER_SID in access_entries(held / "kept.txt", tmp_path)[1]
         monkeypatch.setattr(procs, "SCRATCH_BASE", base)
 
         root = procs.scratch_root(check_markers=False)
 
-        mine = {"SY", my_sid()}
+        mine = {SYSTEM_SID, my_sid()}
         assert access_entries(root, tmp_path) == (True, mine)
         for path in (held, held / "kept.txt", procs.probe_dirs()[1]):
             assert access_entries(path, tmp_path) == (False, mine), path
@@ -632,11 +633,11 @@ class TestWindowsScratchRootIsThisAccountsAlone:
         root = procs.scratch_root(check_markers=False)
         let_in(base, passed_down=True)
         take_from_parent(root)
-        assert "BU" in access_entries(root, tmp_path)[1]
+        assert STRANGER_SID in access_entries(root, tmp_path)[1]
 
         procs.scratch_root(check_markers=False)
 
-        assert access_entries(root, tmp_path) == (True, {"SY", my_sid()})
+        assert access_entries(root, tmp_path) == (True, {SYSTEM_SID, my_sid()})
 
 
 def test_run_and_login_folder_names_are_checked(monkeypatch, tmp_path):
