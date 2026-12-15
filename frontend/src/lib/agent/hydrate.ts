@@ -60,6 +60,7 @@ import type {
 import type { AgentAttachmentMeta } from './attachments'
 import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
 import { failureOf } from './failedActions'
+import { readMcpApp } from './mcpApps/app'
 import { readMedia } from './media'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
@@ -196,6 +197,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
   for (const entry of stored) {
     if (!entry) continue
     const media = readMedia(entry.media)
+    const app = readMcpApp(entry.app)
     tools.push({
       id: toText(entry.id),
       name: toText(entry.name),
@@ -209,6 +211,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ...(entry.writes === true ? { writes: true } : {}),
       ...failureOf(entry),
       ...(media.length > 0 ? { media } : {}),
+      ...(app ? { app } : {}),
       ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }

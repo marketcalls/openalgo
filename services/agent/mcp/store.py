@@ -98,6 +98,7 @@ __all__ = [
     "secret_name",
     "seed_connector_rows",
     "set_enabled",
+    "set_show_views",
     "save_custom",
     "set_module_header",
     "set_permissions",
@@ -188,6 +189,7 @@ class ConnectorRow:
     last_test_message: str | None
     last_test_tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False)
     server_info: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    show_views: bool = True
 
     @property
     def signs_in(self) -> bool:
@@ -290,6 +292,7 @@ def _snapshot(model: agent_db.AgMcpServer) -> ConnectorRow:
         last_test_message=model.last_test_message,
         last_test_tools=_tools(model.last_test_tools),
         server_info=dict(model.server_info) if isinstance(model.server_info, Mapping) else {},
+        show_views=model.show_views is not False,
     )
 
 
@@ -1109,6 +1112,20 @@ def set_enabled(key: str, enabled: bool) -> ConnectorRow:
     return _snapshot(_require(connector_key))
 
 
+def set_show_views(key: str, on: bool) -> ConnectorRow:
+    """Switch the chat's showing of a connector's views (MCP Apps) on or off.
+
+    Raises:
+        StoreError: The row is missing (404).
+    """
+    model = _require(str(key))
+    connector_key = model.key
+    model.show_views = None if on else False
+    _commit("switch the views of", connector_key)
+    _changed()
+    return _snapshot(_require(connector_key))
+
+
 def set_permissions(
     key: str,
     tools: Mapping[str, str | None],
@@ -1204,7 +1221,8 @@ def record_test(
         ok: Whether the server initialised and listed its tools.
         message: The sentence for the trader, already free of any header value.
         tools: ``[{name, title, description, read_only_hint, destructive_hint}]``
-            from a passing test.
+            from a passing test, with ``view`` for a tool that ships a view and
+            ``app_only`` for one only its view may call.
         server_info: What the server said about itself, already cleaned
             (:mod:`.server_info`). Kept only from a passing test.
 
@@ -1226,6 +1244,8 @@ def record_test(
                 "description": str(tool.get("description") or "")[:MAX_TESTED_DESCRIPTION_CHARS],
                 "read_only_hint": _hint(tool.get("read_only_hint")),
                 "destructive_hint": _hint(tool.get("destructive_hint")),
+                **({"view": True} if tool.get("view") is True else {}),
+                **({"app_only": True} if tool.get("app_only") is True else {}),
                 **({"withheld": True} if tool.get("withheld") is True else {}),
             }
             for tool in list(tools)[:MAX_TESTED_TOOLS]

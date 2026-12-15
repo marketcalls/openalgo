@@ -100,6 +100,7 @@ from services.agent import (
     live_frames,
     live_status,
     live_turns,
+    mcp_app_store,
     media_store,
     memory,
     memory_notice,
@@ -145,6 +146,7 @@ from services.agent.frames import (
     BackupModel,
     Compaction,
     ErrorKind,
+    McpApp,
     Media,
     Notice,
     NoticeLevel,
@@ -159,7 +161,7 @@ from services.agent.skills import offer as skills_offer
 from services.agent.skills import switches as skill_switches
 from services.agent.skills import uploads as skill_uploads
 from services.agent.switches import Switch
-from services.agent.tools import ToolContext, snapshot_cards
+from services.agent.tools import ToolContext, mcp_views, snapshot_cards
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
@@ -315,6 +317,10 @@ MAX_STORED_SNAPSHOTS = 8
 #: Set in the body of a turn a chat app started: its data tools draw no card,
 #: because the app cannot show one.
 CHAT_APP_FIELD = "chat_app"
+
+#: How many connector views one stored turn keeps. Each holds its call's input
+#: and result, cut to fit, and the digest of a page kept in the chat's folder.
+MAX_STORED_APPS = 8
 
 #: How many media items one stored turn keeps across its calls. Each is a short
 #: description and a path on this server; the bytes are in the chat's folder.
@@ -5890,6 +5896,7 @@ def delete_conversation(conversation_id: int):
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
     media_store.forget_conversation(conversation_id)
+    mcp_app_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
@@ -5939,7 +5946,8 @@ class _TurnRecorder:
         text: The assistant's prose, concatenated from ``token`` deltas.
         tools: One entry per tool call, keyed by call id while it is open. A
             call whose answer carried media keeps its items under ``media``,
-            from the ``media`` frame addressed to it, and ``at`` is how much
+            from the ``media`` frame addressed to it, a call whose tool showed
+            its own view keeps it under ``app``, and ``at`` is how much
             of the prose came before it, where a reloaded answer splits.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
@@ -6035,6 +6043,8 @@ class _TurnRecorder:
                     entry["reason"] = payload["reason"]
         elif kind == Media.FRAME_TYPE:
             self._keep_media(payload)
+        elif kind == McpApp.FRAME_TYPE:
+            self._keep_app(payload)
         elif kind == "viz":
             # Kept so a reloaded conversation still shows its charts. Capped
             # because a chart spec is a data series rather than a sentence, and
@@ -6077,6 +6087,18 @@ class _TurnRecorder:
         new = [item for item in items if isinstance(item, dict)][:room]
         if new:
             entry.setdefault("media", []).extend(new)
+
+    def _keep_app(self, payload: dict[str, Any]) -> None:
+        """Put an ``mcp_app`` frame's view on the call it names, up to the turn's cap."""
+        entry = self._calls.get(str(payload.get("tool_id")))
+        if entry is None or "app" in entry:
+            return
+        if sum(1 for call in self._calls.values() if "app" in call) >= MAX_STORED_APPS:
+            return
+        entry["app"] = {
+            name: payload.get(name)
+            for name in ("server", "server_title", "tool", "tool_title", "page", "input", "result")
+        }
 
     def content(self) -> str:
         """The assistant's prose for this turn."""
@@ -6638,6 +6660,9 @@ def _start_server_turn(
         "web_search": options.get("web_search", True) is not False,
         "trading_enabled": bool(options.get("trading_enabled", False)),
         CHAT_APP_FIELD: options.get(CHAT_APP_FIELD) is True,
+        report_delivery.SENT_AS_TEXT: (
+            also is not None or options.get(report_delivery.SENT_AS_TEXT) is True
+        ),
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -7068,7 +7093,8 @@ def _build_context(
 
     A turn whose body sets :data:`CHAT_APP_FIELD` gets no data tool cards: its
     answer goes to a chat app, which cannot show one, so the data tools neither
-    draw a card nor tell the model one is on screen.
+    draw a card nor tell the model one is on screen. Neither that turn nor one
+    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view.
 
     ``operator_message`` is the turn's own message from the person, and it is
     the surface's job to supply it. The web search taint boundary builds every
@@ -7103,6 +7129,8 @@ def _build_context(
     extras[data_results.KEY] = data_results.TurnResults()
     if body.get(CHAT_APP_FIELD) is not True:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
+        if body.get(report_delivery.SENT_AS_TEXT) is not True:
+            extras[mcp_views.KEY] = True
     return ToolContext(
         api_key=api_key,
         conversation_id=conversation_id,

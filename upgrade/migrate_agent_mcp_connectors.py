@@ -18,6 +18,10 @@ allowed and the other tools its last test listed ask first; with nothing
 ticked every tool takes the default, allow. A converted row is never converted
 again, so a second run changes nothing.
 
+A column the table gained in a later release is added to a table made before
+it, without a default and without touching a row: ``show_views``, the switch
+"Show its views in chat", is empty in every existing row, which reads as on.
+
 A row is only ever added, never reset: a trader who switched NSE off keeps it
 off. A row whose module (or server) has been removed from the release is
 deleted together with its saved key. A module that is still present but fails

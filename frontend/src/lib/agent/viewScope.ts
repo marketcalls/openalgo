@@ -9,6 +9,8 @@ import { SourceBook, ViewVisibility } from './viewData'
 export interface ViewHost {
   /** Null until the chat is saved. */
   conversationId: number | null
+  /** Sends the trader's message in this chat, as a connector's view asks (`ui/message`). */
+  sendMessage?: (text: string) => void
 }
 
 export const ViewHostContext = createContext<ViewHost>({ conversationId: null })

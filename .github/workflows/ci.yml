@@ -196,6 +196,7 @@ jobs:
             test/test_agent_mcp_oauth_connectors.py \
             test/test_agent_mcp_oauth_sign_in_methods.py \
             test/test_agent_inline_media.py \
+            test/test_agent_mcp_apps.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
             test/test_migrate_agent_mcp_connectors.py \
@@ -585,6 +586,7 @@ jobs:
           test/test_migrate_chatgpt_plan_sign_in.py
           test/test_agent_mcp_connectors.py
           test/test_agent_inline_media.py
+          test/test_agent_mcp_apps.py
           test/test_agent_mcp_query.py
           test/test_agent_mcp_tool_names.py
           test/test_agent_connector_modules.py
