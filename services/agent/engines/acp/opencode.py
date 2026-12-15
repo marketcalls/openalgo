@@ -1020,18 +1020,21 @@ SPEC = EngineSpec(
         "OPENCODE_DB": "opencode.db",
         "OPENCODE_TEST_MANAGED_CONFIG_DIR": "managed",
     },
+    # opencode 2.5.1 makes <XDG_CACHE_HOME>/opencode/bin even for --version.
+    version_keeps_out=("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_DB"),
     by_version=_for_version,
 )
 
 # opencode 2.5.1 keeps its sign-ins, sessions and automations in one database,
 # and every server it starts, an acp child's own included, runs the automation
 # scheduler on that database. So each OpenAlgo install runs it as an OpenCode of
-# its own: home, data folder (XDG_DATA_HOME), database (OPENCODE_DB) and global
-# configuration folder (OPENCODE_CONFIG_DIR) all in that install's folder, never
-# the trader's. A new database imports the sign-ins file of its data folder,
-# and this data folder has none. The trader signs it in once with
-# `auth login --standalone` in that folder; its sign-in listing starts a server,
-# so only the background check runs it.
+# its own: home, data folder (XDG_DATA_HOME), database (OPENCODE_DB), global
+# configuration folder (OPENCODE_CONFIG_DIR), and the cache (XDG_CACHE_HOME,
+# where 2.5.1 keeps provider and plugin packages) and state folders, all in
+# that install's folder, never the trader's. A new database imports the
+# sign-ins file of its data folder, and this data folder has none. The trader
+# signs it in once with `auth login --standalone` in that folder; its sign-in
+# listing starts a server, so only the background check runs it.
 SPEC_2 = replace(
     SPEC,
     min_version=MIN_VERSION_2,
@@ -1051,14 +1054,14 @@ SPEC_2 = replace(
         timeout_s=STATUS_TIMEOUT_2_S,
     ),
     env_switches={
-        "*": {"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-        "turn": {
+        "*": {
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
             "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
             "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1",
-            "OPENCODE_CONFIG_CONTENT": launch_config_2(None),
         },
+        "turn": {"OPENCODE_CONFIG_CONTENT": launch_config_2(None)},
     },
     launch=replace(
         SPEC.launch,
@@ -1090,7 +1093,10 @@ SPEC_2 = replace(
     private_paths={
         "OPENCODE_CONFIG_DIR": "config",
         "XDG_DATA_HOME": "data",
+        "XDG_CACHE_HOME": "cache",
+        "XDG_STATE_HOME": "state",
         "OPENCODE_DB": "data/opencode/opencode.db",
     },
+    version_keeps_out=("XDG_DATA_HOME", "OPENCODE_DB"),
     private_home_per_instance=True,
 )

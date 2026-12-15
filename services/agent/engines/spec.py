@@ -690,6 +690,11 @@ class EngineSpec:
     CLI would otherwise take from the operator's data folder or from the
     machine. Only a ``private_home`` spec has them.
 
+    ``version_keeps_out`` names the variables a ``--version`` child goes
+    without, inherited or set: the first one runs before the program's version
+    picks its spec (:meth:`at_version`), so it must reach no folder of the
+    operator's and no database, whichever release the program is.
+
     ``private_home_kept`` is for a CLI that keeps in that folder what a later
     run needs, such as its sign-in when the machine has no keyring or the
     sessions a later turn resumes: on POSIX the engine's folder is then
@@ -739,6 +744,7 @@ class EngineSpec:
     private_paths: Mapping[str, str] = field(default_factory=dict)
     private_home_kept: bool = False
     private_home_per_instance: bool = False
+    version_keeps_out: tuple[str, ...] = ()
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None

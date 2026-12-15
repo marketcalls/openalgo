@@ -15,12 +15,15 @@ A sweep settles the sessions an earlier process left marked (a crash, a power
 cut, a cleanup child that failed) and deletes OpenAlgo's sessions nothing
 refers to (model listings, safety tests, deleted conversations). A check
 starts one per program and process while the engine is on for chats, and
-another while an earlier process's mark is left; a deleted or cut conversation
-starts one once its turn is over. One process of an install sweeps at a time.
+another while an earlier process's mark is left, for at most
+:data:`SETTLE_TRIES` sweeps that fail to settle it; a deleted or cut
+conversation starts one once its turn is over. One process of an install
+sweeps at a time. A turn holds its mark locked while it runs.
 Security invariant: a sweep reads only the engine's own database, a session is
 OpenAlgo's only when its folder is a conversation, probe or safety Test folder
 of OpenAlgo's, and no other session is ever touched; nor is one in a folder a
-turn of this process is running in.
+turn of this process is running in, nor one whose mark a turn of any process
+holds.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, TypeGuard
+from typing import Any, TypeGuard
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -59,6 +62,8 @@ OUTPUT_CAP = 8 * 1024 * 1024
 RELEASE_WAIT_S = 120.0
 MARKS_FOLDER = "open-sessions"
 SWEEP_LOCK = "sweep.lock"
+#: How many sweeps of a process try a left mark before it leaves the mark be.
+SETTLE_TRIES = 3
 
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _CONVERSATION_FOLDER = re.compile(r"c-[0-9a-f]{16}")
@@ -71,6 +76,10 @@ _lock = real_threading.Lock()
 _occupied: dict[Path, int] = {}
 #: The sessions this process marked and has not settled yet, by engine kind.
 _live: set[tuple[str, str]] = set()
+#: The mark files this process holds locked: a live turn's, or one a sweep settles.
+_held: dict[tuple[str, str], int] = {}
+#: How many sweeps of this process found each left mark still unsettled.
+_tries: dict[tuple[str, str], int] = {}
 #: The programs swept after a check in this process.
 _swept: set[tuple[str, ...]] = set()
 #: Engine kinds a sweep runs for, and those to sweep again once it ends.
@@ -124,15 +133,19 @@ def _mark_path(spec: EngineSpec, session: str) -> Path | None:
 
 
 def mark_open(spec: EngineSpec, session: str) -> None:
-    """Record that ``session`` may be left unfinished, until :func:`mark_settled`."""
+    """Record that ``session`` may be left unfinished, until :func:`mark_settled`,
+    and hold its mark locked while the turn runs, so no process sweeps it."""
     with _lock:
         _live.add((spec.kind, session))
     try:
         path = _mark_path(spec, session)
-        if path is not None:
+        if path is None:
+            return
+        try:
             procs.write_private(path, "")
-    except FileExistsError:
-        pass
+        except FileExistsError:
+            pass
+        _hold(spec.kind, session, path)
     except (OSError, procs.ScratchRootError):
         logger.warning(f"Could not record the open {spec.kind} session {session}")
 
@@ -140,6 +153,8 @@ def mark_open(spec: EngineSpec, session: str) -> None:
 def mark_settled(spec: EngineSpec, session: str) -> None:
     with _lock:
         _live.discard((spec.kind, session))
+        _tries.pop((spec.kind, session), None)
+    _release(spec.kind, session)
     try:
         path = _mark_path(spec, session)
         if path is not None:
@@ -152,6 +167,44 @@ def hand_over(spec: EngineSpec, session: str) -> None:
     """The turn that marked ``session`` is over: a mark it did not settle is the next sweep's."""
     with _lock:
         _live.discard((spec.kind, session))
+    _release(spec.kind, session)
+
+
+def _hold(kind: str, session: str, path: Path) -> bool:
+    """Lock ``session``'s mark for this process; False while another holds it."""
+    fd = os.open(path, os.O_RDWR)
+    if not _try_lock(fd):
+        os.close(fd)
+        return False
+    with _lock:
+        before = _held.pop((kind, session), None)
+        _held[(kind, session)] = fd
+    if before is not None:
+        _unlock(before)
+        os.close(before)
+    return True
+
+
+def _release(kind: str, session: str) -> None:
+    with _lock:
+        fd = _held.pop((kind, session), None)
+    if fd is not None:
+        _unlock(fd)
+        os.close(fd)
+
+
+def _held_by_sweep(spec: EngineSpec, sessions: Iterable[str]) -> set[str]:
+    """The marks of ``sessions`` this sweep could lock: one a turn of any process
+    still holds is that turn's."""
+    held: set[str] = set()
+    for session in sessions:
+        try:
+            path = _mark_path(spec, session)
+            if path is not None and _hold(spec.kind, session, path):
+                held.add(session)
+        except (OSError, procs.ScratchRootError):
+            continue
+    return held
 
 
 def left_open(spec: EngineSpec) -> set[str]:
@@ -170,10 +223,16 @@ def left_open(spec: EngineSpec) -> set[str]:
 
 
 def left_behind(spec: EngineSpec) -> set[str]:
-    """The sessions marked open and no turn of this process holds."""
+    """The sessions marked open that no turn of this process holds, and that
+    fewer than :data:`SETTLE_TRIES` sweeps of this process failed to settle."""
     with _lock:
         live = {session for kind, session in _live if kind == spec.kind}
-    return left_open(spec) - live
+        tried = {
+            session
+            for (kind, session), tries in _tries.items()
+            if kind == spec.kind and tries >= SETTLE_TRIES
+        }
+    return left_open(spec) - live - tried
 
 
 def settle(
@@ -221,27 +280,71 @@ def sweep(
             listing = child.list_sessions()
             if listing is None:
                 return 0
-            unsettled = left_behind(spec)
-            keep = kept()
-            for session, folder in listing.sessions:
-                if not _ours(folder, root) or _in_occupied(folder):
-                    continue
-                if session in unsettled:
-                    gone += _settle_left(child, spec, session, folder, kept(), replaced)
-                elif session not in keep and _unused(session, folder, kept):
-                    gone += child.delete(session)
-            if listing.complete:
-                listed = {session for session, _ in listing.sessions}
-                for session in unsettled - listed:
-                    mark_settled(spec, session)
+            gone = _sweep_listed(child, spec, listing, root, kept, replaced)
     if gone:
         logger.info(f"Removed {gone} {spec.title} sessions OpenAlgo had left behind")
     return gone
 
 
+def _sweep_listed(
+    child: _Child,
+    spec: EngineSpec,
+    listing: Listing,
+    root: Path,
+    kept: Callable[[], set[str]],
+    replaced: Callable[[str, str], None],
+) -> int:
+    """Settle the left marks this sweep can lock, and delete the unused sessions
+    of ``listing``. Returns how many sessions went."""
+    unsettled = _held_by_sweep(spec, left_behind(spec))
+    waiting: set[str] = set()
+    gone = 0
+    try:
+        keep = kept()
+        for session, folder in listing.sessions:
+            if not _ours(folder, root):
+                continue
+            if session in unsettled:
+                settled = _settle_left(child, spec, session, folder, kept, replaced)
+                if not settled and _in_occupied(folder):
+                    waiting.add(session)
+                gone += settled
+            elif session not in keep and _unused(session, folder, kept):
+                gone += child.delete(session)
+        if listing.complete:
+            listed = {session for session, _ in listing.sessions}
+            for session in unsettled - listed:
+                mark_settled(spec, session)
+    finally:
+        _tried(spec, unsettled, waiting)
+    return gone
+
+
+def _tried(spec: EngineSpec, sessions: set[str], waiting: set[str]) -> None:
+    """Count one more sweep for each of ``sessions`` still marked and not
+    ``waiting``, and let go of its mark, unless a turn of this process marked it
+    meanwhile: that turn holds it."""
+    still = left_open(spec)
+    given_up: list[str] = []
+    with _lock:
+        for session in (sessions & still) - waiting:
+            tries = _tries.get((spec.kind, session), 0) + 1
+            _tries[(spec.kind, session)] = tries
+            if tries == SETTLE_TRIES:
+                given_up.append(session)
+        live = {session for kind, session in _live if kind == spec.kind}
+    for session in sessions - live:
+        _release(spec.kind, session)
+    for session in given_up:
+        logger.warning(
+            f"OpenAlgo could not settle the {spec.title} session {session} in "
+            f"{SETTLE_TRIES} sweeps and leaves it until it restarts"
+        )
+
+
 def _unused(session: str, folder: str, kept: Callable[[], set[str]]) -> bool:
-    """Read again just before a delete: a turn that ended since the listing may
-    have saved ``session`` for its conversation."""
+    """Read again just before a delete: a turn may run in ``folder`` now, or one
+    that ended since the listing may have saved ``session`` for its conversation."""
     return not _in_occupied(folder) and session not in kept()
 
 
@@ -259,45 +362,45 @@ def _sweep_lock(spec: EngineSpec) -> Iterator[bool]:
         yield False
         return
     with open(folder / SWEEP_LOCK, "a+b") as handle:
-        held = _try_lock(handle)
+        held = _try_lock(handle.fileno())
         try:
             yield held
         finally:
             if held:
-                _unlock(handle)
+                _unlock(handle.fileno())
 
 
 if sys.platform == "win32":
     import msvcrt
 
-    def _try_lock(handle: IO[bytes]) -> bool:
+    def _try_lock(fd: int) -> bool:
         try:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
             return True
         except OSError:
             return False
 
-    def _unlock(handle: IO[bytes]) -> None:
+    def _unlock(fd: int) -> None:
         try:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         except OSError:
             pass
 
 else:
     import fcntl
 
-    def _try_lock(handle: IO[bytes]) -> bool:
+    def _try_lock(fd: int) -> bool:
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
         except OSError:
             return False
 
-    def _unlock(handle: IO[bytes]) -> None:
+    def _unlock(fd: int) -> None:
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(fd, fcntl.LOCK_UN)
         except OSError:
             pass
 
@@ -307,15 +410,17 @@ def _settle_left(
     spec: EngineSpec,
     session: str,
     folder: str,
-    keep: set[str],
+    kept: Callable[[], set[str]],
     replaced: Callable[[str, str], None],
 ) -> int:
     """Delete a session left marked, first forking it into its folder when a
-    conversation still goes on with it."""
-    made = None
-    if session in keep and _CONVERSATION_FOLDER.fullmatch(Path(folder).name):
-        made = child.fork(session, cwd=folder)
-    if not child.delete(session):
+    conversation still goes on with it. Whether a turn runs in its folder is
+    read again right before the fork and right before the delete."""
+    goes_on = session in kept() and _CONVERSATION_FOLDER.fullmatch(Path(folder).name)
+    if _in_occupied(folder):
+        return 0
+    made = child.fork(session, cwd=folder) if goes_on else None
+    if _in_occupied(folder) or not child.delete(session):
         return 0
     mark_settled(spec, session)
     if made is not None:
