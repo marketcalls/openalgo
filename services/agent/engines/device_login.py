@@ -962,13 +962,11 @@ def _watch_pasted(op: _Op, proc: Any, rule: PastedCode) -> str:
     exited_at: float | None = None
     while True:
         chunk = output.read()
-        if chunk:
-            if op.link is None:
-                head += chunk
-                ended = _find_link(op, proc, rule, head)
-                if ended is not None:
-                    return ended
-            continue
+        if chunk and op.link is None:
+            head += chunk
+            ended = _find_link(op, proc, rule, head)
+            if ended is not None:
+                return ended
         now = time.monotonic()
         if op.cancel.is_set():
             return _stop(proc, "cancelled")
@@ -986,7 +984,8 @@ def _watch_pasted(op: _Op, proc: Any, rule: PastedCode) -> str:
             return _stop(proc, "deadline")
         if sent_by is not None and now >= sent_by:
             return "late"
-        real_threading.sleep(READ_POLL_S)
+        if not chunk:
+            real_threading.sleep(READ_POLL_S)
 
 
 def _find_link(op: _Op, proc: Any, rule: PastedCode, head: bytearray) -> str | None:

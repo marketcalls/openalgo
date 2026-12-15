@@ -926,8 +926,9 @@ class TestSignIn:
         assert wait_until(lambda: not psutil.pid_exists(pid), 30)
         assert send(client, waiting["flow_id"], SECRET)[0] == 409
 
-    def test_cancel_stops_the_tree(self, client, engines):
-        set_knobs(engines.home, CLI, login="hang")
+    @pytest.mark.parametrize("mode", ["hang", "chatty"])
+    def test_cancel_stops_the_tree(self, client, engines, mode):
+        set_knobs(engines.home, CLI, login=mode)
         waiting = waiting_for_code(client)
 
         status, body = ask(client, "delete", f"{ENGINES}/{KIND}/sign-in")

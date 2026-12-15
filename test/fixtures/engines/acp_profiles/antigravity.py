@@ -19,9 +19,9 @@ signs in and exits 0 when the line is :data:`SECRET_CODE` or Google's page
 carrying it (``ok``, the default), exits 1 (``reject``), prints no link and
 exits (``no-link``), prints nothing and waits (``silent``), prints a link on
 another host (``bad-link``), prints its link in two parts a second apart
-(``split``), never reads the line (``hang``), or reads it and stays up signed
-in (``stay``) or signed out (``stuck``). Its sign-in goes where every other
-command's does.
+(``split``), never reads the line (``hang``), prints without end instead
+(``chatty``), or reads it and stays up signed in (``stay``) or signed out
+(``stuck``). Its sign-in goes where every other command's does.
 
 Like agy 1.5.30, it announces each call as ``in_progress`` before its
 permission check, with the tool's ``name``, its ``args`` and a ``title`` of
@@ -600,6 +600,10 @@ def login(settings: dict) -> int:
     out.flush()
     if mode == "hang":
         fake.hang()
+    if mode == "chatty":
+        while True:
+            out.write("." * 4096 + "\n")
+            out.flush()
     line = sys.stdin.readline()
     digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
     fake.append_line(record, {"line_sha256": digest, "ends_line": line.endswith("\n")})
