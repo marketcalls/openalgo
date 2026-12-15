@@ -552,6 +552,7 @@ class TestTheFramePage:
         )
         assert "frame-ancestors 'self'" in directives
         assert "form-action 'none'" in directives and "base-uri 'none'" in directives
+        assert "[" not in policy, "a browser drops an IPv6 host source as invalid"
         assert answer.headers["X-Content-Type-Options"] == "nosniff"
 
     def test_it_holds_no_view_and_takes_one_only_from_the_chat_that_holds_it(self):

@@ -68,7 +68,9 @@ INVALID_PARAMS = -32602
 METHOD_NOT_FOUND = -32601
 REFUSED = -32000
 
-_LOOPBACK = "http://localhost:* http://127.0.0.1:* http://[::1]:*"
+#: A CSP host source takes no IPv6 literal (CSP Level 3 host-source grammar;
+#: Chrome logs ``http://[::1]:*`` as invalid), so ::1 has no source here.
+_LOOPBACK = "http://localhost:* http://127.0.0.1:*"
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 #: The widest a view's page may ever reach: each page narrows it to the hosts it
