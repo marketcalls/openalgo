@@ -1279,6 +1279,18 @@ def test_a_command_shown_in_an_engines_own_home_carries_its_switches_for_that_co
     )
 
 
+def test_a_sign_in_in_an_engines_own_home_gets_no_command_prompt_form(tmp_path):
+    spec = in_own_home("codex")
+    cmd = program(tmp_path / "npm", "codex.cmd", "codex.ps1", "codex")
+    ctx = CommandContext("win32", path_env=str(cmd.parent))
+    state = EngineState("codex", installed=True, path=str(cmd), update_in_place=True)
+
+    forms = command_prompt_forms(spec, state, ctx)
+
+    assert not any(" login" in shown or " logout" in shown for shown in forms), forms
+    assert sign_in_command(spec, str(cmd), ctx).startswith("& { $before0")
+
+
 def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone():
     spec = in_own_home("codex")
     own = str(procs.private_home_path(spec) / "home").replace("'", "''")
