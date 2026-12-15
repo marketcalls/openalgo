@@ -406,11 +406,45 @@ def protect_existing_root(source: Mapping[str, str] | None = None) -> None:
         _this_accounts_alone(root)
 
 
+_protecting = real_threading.Event()
+
+
+def protect_existing_root_in_background(source: Mapping[str, str] | None = None) -> None:
+    """At app start on Windows: :func:`protect_existing_root` on a thread of its own,
+    since Windows passes the new list down to every file the root holds. Until it
+    ends, :func:`root_being_protected` names the root, and :func:`scratch_root` uses
+    the root as it is rather than wait for it."""
+    if not IS_WINDOWS:
+        return
+    _protecting.set()
+    real_threading.Thread(
+        target=_protect_then_end, args=(source,), name="engines-root-access", daemon=True
+    ).start()
+
+
+def _protect_then_end(source: Mapping[str, str] | None) -> None:
+    try:
+        protect_existing_root(source)
+    except Exception:
+        logger.exception("Could not make the engines' folder this account's alone")
+    finally:
+        _protecting.clear()
+
+
+def root_being_protected(source: Mapping[str, str] | None = None) -> Path | None:
+    """The scratch root while app start's :func:`protect_existing_root_in_background`
+    still runs, else None."""
+    if not _protecting.is_set():
+        return None
+    return _default_scratch_root(os.environ if source is None else source)
+
+
 def root_left_shared(source: Mapping[str, str] | None = None) -> Path | None:
     """For an engine whose sign-in lives under the scratch root: on Windows, make the
     root, created when missing, this account's alone as at every use, and return it
-    when other accounts can still open it. None when it is this account's alone and
-    on POSIX, where :func:`scratch_root` refuses a root that is not.
+    when other accounts can still open it, or while app start is still making it so
+    (:func:`root_being_protected`). None when it is this account's alone and on
+    POSIX, where :func:`scratch_root` refuses a root that is not.
 
     Raises:
         ScratchRootError: The root could not be created.
@@ -419,6 +453,8 @@ def root_left_shared(source: Mapping[str, str] | None = None) -> Path | None:
         return None
     root = _default_scratch_root(os.environ if source is None else source)
     _ensure_private_dir(root, parents=True)
+    if _protecting.is_set():
+        return root
     return None if _this_accounts_alone(root) else root
 
 
@@ -437,7 +473,8 @@ def scratch_root(
     passed down to every file and folder in it (:mod:`win_access`): the
     profile's list, which it would otherwise take, can let other accounts of
     the machine in. A root that cannot be given one is used as it is
-    (:func:`root_left_shared`).
+    (:func:`root_left_shared`), as is one app start is still giving one
+    (:func:`protect_existing_root_in_background`).
 
     With ``check_markers`` (every working folder), no folder from the root up
     may hold a spec's project marker; probes and logins, which do not run in
@@ -449,7 +486,7 @@ def scratch_root(
     source = os.environ if source is None else source
     root = _default_scratch_root(source)
     _ensure_private_dir(root, parents=True)
-    if IS_WINDOWS:
+    if IS_WINDOWS and not _protecting.is_set():
         _this_accounts_alone(root)
     if check_markers:
         from services.agent.engines.spec import all_specs
