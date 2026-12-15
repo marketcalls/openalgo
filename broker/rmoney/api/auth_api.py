@@ -66,21 +66,50 @@ def session_account(auth_token):
     return None
 
 
-def authenticate_broker(request_token):
-    """Authenticate with RMoney XTS using token from OAuth callback.
+def authenticate_broker(request_token=None):
+    """Sign in to RMoney XTS with the Interactive API key and secret.
 
-    For RMoney, the XTS OAuth third-party login already returns the full session
-    with auth token. This function is kept for compatibility with the plugin system
-    and for non-OAuth authentication flows.
+    RMoney no longer uses the third-party (OAuth) sign-in: the user saves the
+    Interactive app key and secret and OpenAlgo posts them to
+    ``/interactive/user/session`` itself. ``request_token`` is unused and kept
+    so the plugin system can still call this with one argument.
+
+    Returns:
+        tuple: (auth_token, feed_token, user_id, error_message). ``user_id`` is
+        the account RMoney names in the session. The feed token is None when the
+        Market Data keys are missing or refused (they are optional).
     """
     try:
-        # The request_token from OAuth IS the final auth token
-        auth_token = request_token
+        api_key = os.getenv("BROKER_API_KEY")
+        api_secret = os.getenv("BROKER_API_SECRET")
+        if not api_key or not api_secret:
+            return None, None, None, "RMoney Interactive app key and secret are not configured"
 
-        # Get feed token for market data
-        feed_token, user_id, feed_error = get_feed_token()
+        payload = {"appKey": api_key, "secretKey": api_secret, "source": "WebAPI"}
+        response = get_httpx_client().post(
+            f"{INTERACTIVE_URL}/user/session",
+            json=payload,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            result = response.json()
+        except ValueError:
+            result = {}
+        if response.status_code != 200 or not isinstance(result, dict) or result.get("type") != "success":
+            description = result.get("description") if isinstance(result, dict) else None
+            return None, None, None, f"API error: {description or 'RMoney login failed'}"
+
+        session = result.get("result") or {}
+        auth_token = session.get("token")
+        if not auth_token:
+            return None, None, None, "RMoney login succeeded but returned no token"
+        user_id = session.get("userID")
+        logger.info("RMoney auth token received")
+
+        feed_token, _feed_user_id, feed_error = get_feed_token()
         if feed_error:
-            return auth_token, None, None, f"Feed token error: {feed_error}"
+            logger.warning(f"RMoney feed token error: {feed_error}")
+            feed_token = None
 
         return auth_token, feed_token, user_id, None
 
