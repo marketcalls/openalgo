@@ -42,6 +42,7 @@ waits on a probe and returns::
           "sign_in_command": str | None,  # absolute path, server prefix when needed;
                                           # None while the spec's refuse holds
           "sign_out_command": str | None,
+          "command_prompt_forms": {str: str},  # Windows: a command above -> its Command Prompt form
           "docs_url": str,
           "models": {                     # None until the program is found and asked
             "source": "cli" | "openalgo" | None,   # None: no list, see "note"
@@ -96,6 +97,7 @@ from services.agent.engines.procs import (
     user_home,
 )
 from services.agent.engines.spec import (
+    EngineModel,
     EngineSpec,
     InstallStep,
     all_specs,
@@ -971,6 +973,7 @@ def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tupl
                     reason=f"OpenAlgo could not check {spec.title}. Check again.",
                 )
             )
+    _learn_windows_names(states)
     return tuple(states)
 
 
@@ -1071,6 +1074,7 @@ def reset_state() -> None:
     and rescans."""
     global _path_cache, _generation, _in_flight, _follow_up, _invalidated
     forget_models()
+    _forget_windows_names()
     with _path_lock:
         _path_cache = None
     with _state_lock:
@@ -1144,6 +1148,8 @@ class CommandContext:
     run_as: str | None = None
     home: str | None = None
     container: str | None = None
+    path_env: str | None = None
+    pathext: str | None = None
 
     @property
     def shell(self) -> str:
@@ -1164,7 +1170,9 @@ def command_context(
         return CommandContext("linux", home=home, container=container)
     platform = current_platform()
     if platform == "win32":
-        return CommandContext(platform)
+        return CommandContext(
+            platform, path_env=source.get("PATH") or "", pathext=source.get("PATHEXT")
+        )
     home = source.get("HOME") or str(Path.home())
     user = source.get("USER") or source.get("LOGNAME") or ""
     account_home: str | None = None
@@ -1220,17 +1228,166 @@ def _powershell_word(word: str, *, quote: bool = False) -> str:
     return f"'{word}'"
 
 
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9._/:-]+")
+_WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD"
+# Command Prompt expands %name% inside double quotes too, and !name! where
+# delayed expansion is on; a double quote cannot be quoted at all.
+_COMMAND_PROMPT_UNQUOTABLE = re.compile(r'["%!\x00-\x1f]')
+
+
+_names_lock = real_threading.Lock()
+#: ``(PATH, PATHEXT, program)`` to the bare name both Windows shells run the
+#: program by, or None: each resolved once per check (:func:`_windows_name`).
+_windows_names: dict[tuple[str, str, str], str | None] = {}
+_DRIVE_REMOTE = 4
+
+
+def _remote_folder(folder: str) -> bool:
+    """Whether ``folder`` is on a network share, where a look can hang for as long
+    as the share takes to time out."""
+    if folder.startswith(("\\\\", "//")):
+        return True
+    drive = os.path.splitdrive(folder)[0]
+    if sys.platform != "win32" or len(drive) != 2:
+        return False
+    import ctypes
+
+    return ctypes.windll.kernel32.GetDriveTypeW(f"{drive}\\") == _DRIVE_REMOTE
+
+
+def _name_key(ctx: CommandContext, path: str) -> tuple[str, str, str]:
+    return (ctx.path_env or "", ctx.pathext or "", _norm(path))
+
+
+def _learn_windows_names(states: Iterable[EngineState]) -> None:
+    """Resolve each found program's bare name for the next check's commands, in
+    one swap, so a command shown while a check runs looks at no folder."""
+    if current_platform() != "win32":
+        return
+    ctx = command_context(remote_client=False)
+    learned = {
+        _name_key(ctx, state.path): _resolve_windows_name(ctx, state.path)
+        for state in states
+        if state.path
+    }
+    with _names_lock:
+        _windows_names.clear()
+        _windows_names.update(learned)
+
+
+def _windows_name(ctx: CommandContext, path: str) -> str | None:
+    """:func:`_resolve_windows_name`, kept for each program and search path until
+    the next check."""
+    key = _name_key(ctx, path)
+    with _names_lock:
+        if key in _windows_names:
+            return _windows_names[key]
+    name = _resolve_windows_name(ctx, path)
+    with _names_lock:
+        _windows_names[key] = name
+    return name
+
+
+def _forget_windows_names() -> None:
+    with _names_lock:
+        _windows_names.clear()
+
+
+def _resolve_windows_name(ctx: CommandContext, path: str) -> str | None:
+    """The bare name both Windows shells run ``path`` by from the search path, or None.
+
+    Command Prompt takes the first folder on ``PATH`` holding the name with an
+    extension from ``PATHEXT``, in that order. PowerShell looks in the same
+    folders but runs ``<name>.ps1`` first, such as the one npm writes next to
+    its ``.cmd``, and Windows' default script policy refuses to run it. A
+    network folder before the program's own is never looked in, so the
+    program is not shown by name: what that folder holds is unknown.
+    """
+    folder, _, file_name = path.replace("\\", "/").rpartition("/")
+    name, dot, suffix = file_name.rpartition(".")
+    extensions = [ext.lower() for ext in (ctx.pathext or _WINDOWS_PATHEXT).split(";") if ext]
+    if not folder or not dot or f".{suffix.lower()}" not in extensions:
+        return None
+    if not _PLAIN_WORD.fullmatch(name):
+        return None
+    for entry in (ctx.path_env or "").split(";"):
+        entry = entry.strip().strip('"')
+        if not entry:
+            continue
+        if _remote_folder(entry):
+            return None
+        found = next(
+            (
+                candidate
+                for candidate in (os.path.join(entry, name + ext) for ext in extensions)
+                if os.path.isfile(candidate)
+            ),
+            None,
+        )
+        script = os.path.isfile(os.path.join(entry, f"{name}.ps1"))
+        if found is None and not script:
+            continue
+        return name if not script and found and _norm(found) == _norm(path) else None
+    return None
+
+
+def _command_prompt_word(word: str, *, quote: bool = False) -> str | None:
+    if not quote and _PLAIN_WORD.fullmatch(word):
+        return word
+    if _COMMAND_PROMPT_UNQUOTABLE.search(word):
+        return None
+    return f'"{word}"'
+
+
 def _program_command(ctx: CommandContext, path: str, args: Iterable[str]) -> str:
     """``path`` and ``args`` as the person types them on that machine.
 
-    Windows gets PowerShell's call operator: PowerShell, the default shell of
-    Windows Terminal, reads a quoted path at the start of a line as a string,
-    not as a command, and refuses the words after it.
+    On Windows a program both shells run by its bare name from ``PATH``
+    (:func:`_windows_name`) is written by that name. Any other gets
+    PowerShell's call operator: PowerShell, the default shell of Windows
+    Terminal, reads a quoted path at the start of a line as a string, not as
+    a command, and refuses the words after it; :func:`_command_prompt_command`
+    is its Command Prompt form.
     """
+    args = list(args)
     if ctx.platform == "win32":
+        name = _windows_name(ctx, path)
+        if name is not None and all(_PLAIN_WORD.fullmatch(arg) for arg in args):
+            return " ".join([name, *args])
         words = [_powershell_word(path, quote=True), *(_powershell_word(arg) for arg in args)]
         return " ".join(["&", *words])
     return shlex.join([*_prefix(ctx), path, *args])
+
+
+def _command_prompt_command(ctx: CommandContext, path: str, args: Iterable[str]) -> str | None:
+    """Command Prompt's form of a Windows command written for PowerShell, or None
+    when :func:`_program_command` wrote one both shells run, or when a word
+    cannot be quoted for Command Prompt."""
+    args = list(args)
+    if ctx.platform != "win32" or not _program_command(ctx, path, args).startswith("& "):
+        return None
+    words = [_command_prompt_word(path, quote=True), *(_command_prompt_word(arg) for arg in args)]
+    return None if None in words else " ".join(word for word in words if word is not None)
+
+
+def shells_named(ctx: CommandContext, path: str | None, args: Iterable[str]) -> str:
+    """The shells a shown command runs in, as a sentence names them: PowerShell
+    alone for a Windows command written only for it."""
+    if ctx.shell != "powershell":
+        return "a terminal"
+    args = list(args)
+    if path and _program_command(ctx, path, args).startswith("& "):
+        if _command_prompt_command(ctx, path, args) is None:
+            return "PowerShell"
+    return "PowerShell or Command Prompt"
+
+
+def _spoken(ctx: CommandContext, path: str, args: Iterable[str]) -> str:
+    """A command for a sentence: both Windows forms, each named, when there are two."""
+    args = list(args)
+    command = _program_command(ctx, path, args)
+    prompt = _command_prompt_command(ctx, path, args)
+    return command if prompt is None else f"{command} (PowerShell) or {prompt} (Command Prompt)"
 
 
 def _install_step(spec: EngineSpec, ctx: CommandContext) -> InstallStep | None:
@@ -1294,15 +1451,21 @@ def update_command(
     return install_command(spec, ctx)[0]
 
 
-def sign_in_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
+def sign_in_command(
+    spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
+) -> str | None:
     """The terminal sign-in, with the absolute path: a per-user install's folder
     (``~/.local/bin``) is not on sudo's ``secure_path``. With
     ``sign_in.terminal_in_own_home`` it runs in the engine's own home, where its
-    turns look for the sign-in, with the switches OpenAlgo's own sign-in sets."""
+    turns look for the sign-in, with the switches OpenAlgo's own sign-in sets.
+    ``spoken`` is for a sentence: on Windows it names both shells' forms when
+    there are two."""
     if not path:
         return None
     if spec.sign_in.terminal_in_own_home:
         return _own_home_command(spec, "login", ctx, path, spec.sign_in.terminal_args)
+    if spoken:
+        return _spoken(ctx, path, spec.sign_in.terminal_args)
     return _program_command(ctx, path, spec.sign_in.terminal_args)
 
 
@@ -1337,22 +1500,48 @@ def _own_home_command(
 
 
 def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
-    """The CLI's own command with ``args`` as the trader types it on the machine
-    that runs OpenAlgo: the program last found, else its name, with the server
-    or ``docker exec`` prefix."""
+    """The CLI's own command with ``args`` as the trader reads it in a sentence
+    on the machine that runs OpenAlgo: the program last found, else its name,
+    with the server or ``docker exec`` prefix, and both Windows shells' forms
+    when there are two."""
     state = current_state(spec.kind)
     path = state.path if state is not None and state.path else spec.cli_names[0]
-    return _program_command(command_context(remote_client=True), path, args)
+    return _spoken(command_context(remote_client=True), path, args)
 
 
-def sign_out_command(spec: EngineSpec, path: str | None, ctx: CommandContext) -> str | None:
+def sign_out_command(
+    spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
+) -> str | None:
     """The terminal sign-out, in the engine's own home where its sign-in is, with the
     switches OpenAlgo's own sign-out sets."""
     if not path or not spec.sign_in.logout_args:
         return None
     if spec.sign_in.terminal_in_own_home:
         return _own_home_command(spec, "logout", ctx, path, spec.sign_in.logout_args)
+    if spoken:
+        return _spoken(ctx, path, spec.sign_in.logout_args)
     return _program_command(ctx, path, spec.sign_in.logout_args)
+
+
+def command_prompt_forms(
+    spec: EngineSpec, state: EngineState, ctx: CommandContext
+) -> dict[str, str]:
+    """Each command the row shows for ``state``'s program, as PowerShell's form,
+    mapped to its Command Prompt form, where the two differ. A sign-in in the
+    engine's own home has none: it sets its home for that command alone, which
+    only the PowerShell form does."""
+    if ctx.platform != "win32" or state.installed is not True or not state.path:
+        return {}
+    own_home = spec.sign_in.terminal_in_own_home
+    shown = [] if own_home else [spec.sign_in.terminal_args, spec.sign_in.logout_args]
+    if state.update_in_place:
+        shown.append(spec.install.update_args)
+    forms = {}
+    for args in shown:
+        prompt = _command_prompt_command(ctx, state.path, args) if args else None
+        if prompt is not None:
+            forms[_program_command(ctx, state.path, args)] = prompt
+    return forms
 
 
 def _iso(stamp: float | None) -> str | None:
@@ -1361,13 +1550,20 @@ def _iso(stamp: float | None) -> str | None:
     return datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _model_option(model: EngineModel) -> dict[str, str]:
+    option = {"id": model.id, "label": model.label}
+    if model.group:
+        option["group"] = model.group
+    return option
+
+
 def _models_row(models: EngineModels | None) -> dict[str, Any] | None:
     if models is None:
         return None
     return {
         "source": models.source,
         "default": models.default,
-        "options": [{"id": model.id, "label": model.label} for model in models.options],
+        "options": [_model_option(model) for model in models.options],
         "note": models.note,
     }
 
@@ -1395,6 +1591,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
         "sign_in_kind": spec.sign_in.kind,
         "sign_in_command": None,
         "sign_out_command": None,
+        "command_prompt_forms": {},
         "docs_url": spec.install.docs_url,
         "models": None,
         "checked_at": None,
@@ -1425,6 +1622,7 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
             else None
         ),
         sign_out_command=sign_out_command(spec, state.path, ctx) if state.installed else None,
+        command_prompt_forms=command_prompt_forms(spec, state, ctx),
         models=_models_row(state.models),
         checked_at=_iso(state.checked_at),
     )

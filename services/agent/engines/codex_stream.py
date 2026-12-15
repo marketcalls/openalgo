@@ -772,6 +772,9 @@ class CodexStream:
             return self._event(method, params)
         return self._reply(message)
 
+    def on_stderr(self, _line: bytes) -> Step:
+        return Step()
+
     def on_tick(self, now: float) -> Step:
         if self._ended:
             return Step()

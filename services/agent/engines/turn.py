@@ -282,6 +282,10 @@ class TurnProtocol(Protocol):
         """Called on every pass of the read loop, with ``time.monotonic()``."""
         ...
 
+    def on_stderr(self, line: bytes) -> Step:
+        """One stderr line, without its newline. The line is logged either way."""
+        ...
+
     def interrupt(self) -> list[bytes]:
         """The stdin lines that ask the CLI to stop its turn, sent on Stop before the
         kill; empty when it has no such request."""

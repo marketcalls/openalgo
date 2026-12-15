@@ -89,7 +89,9 @@ SNAPSHOT_KEYS = {
     "sign_in_account",
     "sign_in_command",
     "sign_out_command",
+    "command_prompt_forms",
     "sign_in_per_provider",
+    "sign_ins",
     "can_sign_out",
     "signs_in_own_home",
     "link_hosts",
@@ -701,9 +703,11 @@ def test_claude_code_is_never_signed_in_or_out_from_here(client, engines):
         assert body["data"]["flow_id"] is None
     assert sign_out[0] == 400
     assert sign_out[1]["message"].startswith("Sign Claude Code out yourself")
-    shell = "PowerShell" if IS_WINDOWS else "a terminal"
+    shell = "PowerShell or Command Prompt" if IS_WINDOWS else "a terminal"
     assert f"in {shell} on the machine running OpenAlgo" in sign_out[1]["message"]
-    assert sign_out[1]["message"].endswith(" auth logout")
+    assert sign_out[1]["message"].endswith(
+        " auth logout (Command Prompt)" if IS_WINDOWS else " auth logout"
+    )
     claude_argv = [call["argv"] for call in calls(engines.home, "claude")]
     assert ["auth", "login"] not in claude_argv and ["auth", "logout"] not in claude_argv
 

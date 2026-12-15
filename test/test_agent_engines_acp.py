@@ -19,9 +19,11 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from agent_engines_harness import (
@@ -36,9 +38,11 @@ from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
+from services.agent.engines.acp import opencode_signins
 from services.agent.engines.acp.core import (
     INSTRUCTIONS_REPLACED,
     TRADER_MESSAGE,
+    AcpStream,
     cannot_compact,
     model_not_offered,
     no_pictures,
@@ -230,7 +234,7 @@ class TestTurns:
         assert prompt_text(prompt) == f"{SYSTEM}\n\n{MESSAGE}"
         (report,) = hooks.sessions
         assert report.engine_kind == CLI and report.session_id.startswith("ses_fake")
-        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
+        (call,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
         assert call["cwd"] == str(procs.conversation_dir(1))
         assert process_gone(run.pid)
 
@@ -346,7 +350,7 @@ class TestTurns:
 
         play(request())
 
-        (start,) = [call for call in calls(engines.home, CLI) if call["argv"] == ["acp"]]
+        (start,) = [call for call in calls(engines.home, CLI) if call["argv"][:1] == ["acp"]]
         assert json.loads(start["config_content"]) == {
             **scripted,
             "agent": {"title": {"disable": True}},
@@ -378,7 +382,7 @@ class TestTurns:
         ("mode", "kind", "words"),
         [
             ("error-auth", "signed_out", "OpenCode has no working sign-in"),
-            ("usage-limit", "limit", "OpenCode's free models reached their usage limit"),
+            ("usage-limit", "limit", "OpenCode Zen's free usage limit is reached"),
         ],
     )
     def test_an_error_the_prompt_answers_is_one_sentence(self, engines, mode, kind, words):
@@ -397,6 +401,183 @@ class TestTurns:
 
         assert "stopped before it finished the reply" in error_of(frames)
         assert frames[-1]["reason"] == "incomplete"
+
+
+GO = "opencode-go/deepseek-v4.1-flash"
+ZEN_FREE = "opencode/muse-ember-1.1-free"
+
+
+def notices(frames: list[dict]) -> list[str]:
+    return [frame["message"] for frame in frames if frame["type"] == "notice"]
+
+
+class TestQuietTurns:
+    """opencode 1.19.6 tries a failed model call again without a word over ACP,
+    logging each failure on stderr, and may wait out a retry-after of hours."""
+
+    @pytest.fixture(autouse=True)
+    def _sign_ins(self):
+        opencode_signins.remember(
+            [("OpenCode", "api"), ("OpenCode Go", "api"), ("OpenAI", "oauth"), ("Baseten", "api")]
+        )
+        yield
+        opencode_signins.forget()
+
+    def test_a_free_usage_limit_ends_the_reply_at_once_with_its_sentence(self, engines):
+        set_knobs(engines.home, CLI, status="four", turn="retry-free", models=[ZEN_FREE, GO])
+        started = time.monotonic()
+
+        frames, _ = play(request(model=ZEN_FREE))
+
+        assert time.monotonic() - started < 20
+        assert error_of(frames) == (
+            "OpenCode Zen's free usage limit is reached for muse-ember-1.1-free. Choose a model "
+            "from another sign-in for OpenCode in Agent settings (OpenCode Go, OpenAI or Baseten "
+            "here), or try again after the limit resets."
+        )
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+        assert "session/cancel" in methods(engines.home)
+        (zen,) = [row for row in opencode_signins.snapshot() if row["provider"] == "opencode"]
+        assert zen["failure"]["words"] == "free usage limit reached"
+
+    def test_a_busy_service_is_told_at_each_try_and_the_reply_ends_after_the_bound(
+        self, engines, monkeypatch
+    ):
+        monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 4.0)
+        set_knobs(engines.home, CLI, status="four", turn="retry-busy", models=[GO])
+
+        frames, _ = play(request(model=GO))
+
+        assert notices(frames) == [
+            "OpenCode Go is busy, retrying (attempt 1).",
+            "OpenCode Go is busy, retrying (attempt 2).",
+        ]
+        assert error_of(frames).startswith("OpenCode Go's service is busy right now.")
+        assert "session/cancel" in methods(engines.home)
+        assert all(row["failure"] is None for row in opencode_signins.snapshot())
+
+    def test_the_engines_log_keeps_no_key_and_no_request_body(self, engines, tmp_path, monkeypatch):
+        monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 2.0)
+        key = "sk-or-v1-" + "0f" * 32
+        body = (
+            'error.requestBodyValues="{\\"messages\\":[{\\"content\\":\\"sell INFY at 1500\\"}]}"'
+        )
+        set_knobs(
+            engines.home,
+            CLI,
+            status="four",
+            turn="retry-busy",
+            models=[GO],
+            message=f"The inference service is overloaded for key {key}",
+            extra=body,
+        )
+
+        play(request(model=GO))
+
+        log = (tmp_path / "log" / "engines" / f"{CLI}-{date.today().isoformat()}.log").read_text(
+            encoding="utf-8"
+        )
+        assert 'message="stream error"' in log and "providerID=opencode-go" in log
+        assert key not in log
+        assert "sell INFY" not in log and "requestBodyValues" not in log
+
+    def test_a_try_that_works_answers_after_its_notice(self, engines):
+        set_knobs(engines.home, CLI, status="four", turn="retry-recovers", models=[GO])
+
+        frames, _ = play(request(model=GO))
+
+        assert notices(frames) == ["OpenCode Go is busy, retrying (attempt 1)."]
+        assert frames[-1] == {"type": "done", "reason": "stop"}
+        assert text(frames)
+
+    def test_an_engine_that_sends_nothing_is_stopped_with_what_it_last_said(
+        self, engines, monkeypatch
+    ):
+        monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 2.0)
+        set_knobs(engines.home, CLI, status="four", turn="silent", models=[GO])
+
+        frames, _ = play(request(model=GO))
+
+        assert error_of(frames) == (
+            "OpenCode sent nothing for 2 seconds, so OpenAlgo stopped the reply. It had said "
+            "nothing since the message was sent. Try again, or choose another model."
+        )
+        assert "session/cancel" in methods(engines.home)
+
+    def test_a_model_that_answered_counts_its_next_failure_from_one(self):
+        busy = (
+            b'timestamp=x level=ERROR message="stream error" providerID=opencode-go '
+            b"modelID=deepseek-v4.1-flash session.id=ses_1 small=false "
+            b'error.error="AI_APICallError: The inference service is overloaded"'
+        )
+        answer = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": "ses_1",
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "Reading INFY"},
+                    },
+                },
+            }
+        ).encode()
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent = "ses_1", True
+
+        told = []
+        for _ in range(2):
+            stream.on_stderr(busy)
+            told += stream.on_tick(time.monotonic() + 5).frames
+            stream.on_line(answer)
+
+        assert [frame.message for frame in told] == [
+            "OpenCode Go is busy, retrying (attempt 1).",
+            "OpenCode Go is busy, retrying (attempt 1).",
+        ]
+
+    def test_a_model_thinking_for_minutes_without_a_word_is_not_stopped(self):
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent, stream._heard_at = "ses_1", True, 0.0
+
+        assert stream.on_tick(10 * 60.0).frames == []
+        assert "sent nothing" in stream.on_tick(acp_core.NO_PROGRESS_S).frames[0].message
+
+    def test_a_silent_turn_names_its_failure_in_openalgos_words_never_the_providers(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 1.0)
+        monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 1000.0)
+        key = "a1B2" * 8
+        busy = (
+            b'timestamp=x level=ERROR message="stream error" providerID=opencode-go '
+            b"modelID=deepseek-v4.1-flash session.id=ses_1 small=false "
+            b'error.error="AI_APICallError: overloaded, account ' + key.encode() + b'"'
+        )
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent = "ses_1", True
+
+        stream.on_stderr(busy)
+        stream._heard_at = 0.0
+        said = [stream.on_tick(time.monotonic() + 5).frames for _ in range(2)]
+
+        message = said[1][0].message
+        assert (
+            "The last thing it reported was a failed model call (OpenCode Go was busy)" in message
+        )
+        assert key not in message and "overloaded" not in message
+
+    def test_a_tool_call_still_open_is_not_silence(self, monkeypatch):
+        monkeypatch.setattr(acp_core, "NO_PROGRESS_S", 1.0)
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent, stream._heard_at = "ses_1", True, 0.0
+        stream._calls["call_1"] = cast(Any, object())
+
+        assert stream.on_tick(10.0).frames == []
+
+        stream._calls.clear()
+        assert "sent nothing" in stream.on_tick(10.0).frames[0].message
 
 
 class TestStop:
@@ -548,7 +729,7 @@ class TestBridge:
         assert server["name"] == mounted.name and server["command"] == mounted.mcp_server["command"]
         assert {item["name"] for item in server["env"]} == {"OA_BRIDGE_ADDR", "OA_BRIDGE_TOKEN"}
         token = mounted.mcp_server["env"]["OA_BRIDGE_TOKEN"]
-        (call,) = [c for c in calls(engines.home, CLI) if c["argv"] == ["acp"]]
+        (call,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
         assert token not in json.dumps(call)
 
     def test_the_turn_allows_only_its_bridges_tools_in_opencodes_permission(self, engines, mounted):

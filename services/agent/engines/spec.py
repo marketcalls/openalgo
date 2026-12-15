@@ -580,10 +580,13 @@ class Confinement:
 
 @dataclass(frozen=True)
 class EngineModel:
-    """One model an engine can run: ``id`` is what its CLI takes, ``label`` its plain-text name."""
+    """One model an engine can run: ``id`` is what its CLI takes, ``label`` its
+    plain-text name, ``group`` the sign-in it answers through, if the engine
+    has several."""
 
     id: str
     label: str
+    group: str | None = None
 
 
 #: Reads the models a CLI printed: its models in order, and the default it names, if any.
@@ -674,6 +677,11 @@ class EngineSpec:
     bridge_mount: str | None = None
     confinement: Confinement = field(default_factory=Confinement)
     models: ModelList = field(default_factory=ModelList)
+    #: The name an added model row gets, by model id or None for the default.
+    row_name: Callable[[str | None], str] | None = None
+    #: The engine's sign-ins by name and type only, each with the last failure
+    #: real turns met on it.
+    sign_ins: Callable[[], list[dict[str, object]]] | None = None
     mcp_call_timeout: float | None = None
     memory_cap_mb: int | None = None
     private_home: bool = False

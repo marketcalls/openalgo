@@ -1092,7 +1092,7 @@ def test_model(model_id: int):
         # decrypted provider key and exc_info would write it to errors.jsonl.
         logger.error(
             "Agent model %s failed its credential test: %s",
-            row.display_name,
+            agent_db.shown_name(row),
             message,
         )
         agent_db.record_model_test(model_id, False, message)
@@ -1116,7 +1116,9 @@ def test_model(model_id: int):
     agent_db.record_model_test(model_id, True, None)
     if secret_name:
         agent_db.mark_secret_used(secret_name)
-    logger.info("Agent model %s passed its credential test in %sms", row.display_name, latency_ms)
+    logger.info(
+        "Agent model %s passed its credential test in %sms", agent_db.shown_name(row), latency_ms
+    )
 
     return _ok(
         {
@@ -2419,10 +2421,10 @@ def _sign_in_method(row: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _where_to_run(ctx: Any) -> str:
-    """Where a shown command is typed, in the words of a trader's sentence."""
-    shell = "PowerShell" if ctx.shell == "powershell" else "a terminal"
-    return f"in {shell} on the machine running OpenAlgo"
+def _where_to_run(shells: str) -> str:
+    """Where a shown command is typed, in the words of a trader's sentence, for the
+    shells ``discovery.shells_named`` names."""
+    return f"in {shells} on the machine running OpenAlgo"
 
 
 def _engine_models(models: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -2493,7 +2495,9 @@ def _engine_snapshot(
         "sign_in_account": sign_in.account_label,
         "sign_in_command": row["sign_in_command"],
         "sign_out_command": row["sign_out_command"],
+        "command_prompt_forms": row["command_prompt_forms"],
         "sign_in_per_provider": sign_in.per_provider,
+        "sign_ins": spec.sign_ins() if spec.sign_ins is not None else [],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
         "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
@@ -2808,9 +2812,11 @@ def test_engine(kind: str):
     with the reason; an inconclusive Test changes nothing.
 
     Returns:
-        ``{data: {result, message, model, snapshot}, message}`` with ``result``
-        one of ``pass``, ``inconclusive`` or ``fail`` and ``model`` the model
-        it ran on, null for the one the program picks itself; 400 for an
+        ``{data: {result, message, model, reached, snapshot}, message}`` with
+        ``result`` one of ``pass``, ``inconclusive`` or ``fail``, ``model`` the
+        model the Test asked for, null for the one the program picks itself,
+        and ``reached`` false when the Test stopped before the engine started
+        its session, so it ran on no model; 400 for an
         engine that cannot be tested now or a model it does not list, 409 while a Test of it runs or with no OpenAlgo
         API key, 429 when every engine slot is taken.
     """
@@ -2853,6 +2859,7 @@ def test_engine(kind: str):
         "result": result.result,
         "message": result.message,
         "model": result.model,
+        "reached": result.reached,
         "snapshot": snapshot,
     }
     return _ok({"data": data, "message": result.message})
@@ -2869,6 +2876,7 @@ def _engine_sign_in_command(kind: str) -> str | None:
         spec,
         state.path if state is not None else None,
         engine_discovery.command_context(remote_client=_browser_is_remote()),
+        spoken=True,
     )
 
 
@@ -3058,10 +3066,13 @@ def sign_out_engine(kind: str):
     if not _device_login().can_sign_out(kind):
         state = engine_discovery.current_state(kind)
         ctx = engine_discovery.command_context(remote_client=_browser_is_remote())
-        command = None
+        command = path = None
         if state is not None and state.installed:
-            command = engine_discovery.sign_out_command(spec, state.path, ctx)
-        where = _where_to_run(ctx)
+            path = state.path
+            command = engine_discovery.sign_out_command(spec, path, ctx, spoken=True)
+        where = _where_to_run(
+            engine_discovery.shells_named(ctx, path, spec.sign_in.logout_args or ())
+        )
         return _error(
             f"Sign {spec.title} out yourself, {where}: {command}"
             if command

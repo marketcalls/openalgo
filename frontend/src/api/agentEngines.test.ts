@@ -166,6 +166,7 @@ describe('engine routes', () => {
     const {
       sign_out_command: _signOut,
       sign_in_per_provider: _perProvider,
+      sign_ins: _signIns,
       ...older
     } = opencodeSnapshot()
     client.get.mockResolvedValue({
@@ -183,11 +184,39 @@ describe('engine routes', () => {
 
     const read = await getEngines()
     expect(read.engines.map((engine) => engine.sign_out_command)).toEqual([
-      '& "C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd" auth logout',
+      "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout",
       null,
       null,
     ])
     expect(read.engines.map((engine) => engine.sign_in_per_provider)).toEqual([true, false, false])
+    expect(read.engines.map((engine) => engine.sign_ins)).toEqual([[], [], []])
+  })
+
+  it('reads the Command Prompt forms, and anything that is not a string as none', async () => {
+    const command = "& 'C:\\npm\\opencode.cmd' auth login"
+    const prompt = '"C:\\npm\\opencode.cmd" auth login'
+    const { command_prompt_forms: _forms, ...older } = opencodeSnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [
+            opencodeSnapshot({
+              command_prompt_forms: { [command]: prompt, other: 7, blank: ' ' } as never,
+            }),
+            older,
+            claudeSnapshot({ command_prompt_forms: ['x'] as never }),
+          ],
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.engines.map((engine) => engine.command_prompt_forms)).toEqual([
+      { [command]: prompt },
+      {},
+      {},
+    ])
   })
 
   it('reads an automatic re-test while it runs, and how the last one ended', async () => {
@@ -246,6 +275,7 @@ describe('engine routes', () => {
       result: 'fail',
       message: '',
       model: null,
+      reached: false,
       snapshot: null,
     })
 

@@ -946,8 +946,9 @@ DATA_CARDS_SECTION = PromptSection(
     toolkits=frozenset({"market", "account"}),
     body="""
 get_quote, get_quotes, get_funds, get_positions, get_holdings, get_orderbook and
-the depth tool draw a card of what they read above your answer, get_history a
-chart of its candles, and their answer then ends by saying so. A card already
+the depth tool draw a card of what they read, shown with your answer, get_history
+a chart of its candles, and their answer then ends by saying so. Never say where
+a card or chart sits on the screen ("above", "below"). A card already
 shows its figures: never retype a card's numbers as a markdown table. Summarise
 or interpret them instead. Pass display false when you read the figures only to
 reason with, such as a price before an order, and no card is drawn.

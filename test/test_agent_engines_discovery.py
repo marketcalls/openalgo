@@ -36,6 +36,8 @@ from services.agent.engines import discovery, jsonrpc, procs
 from services.agent.engines.discovery import (
     CommandContext,
     CommandRefused,
+    EngineState,
+    command_prompt_forms,
     install_command,
     resolve_command,
     sign_in_command,
@@ -67,6 +69,7 @@ ROW_KEYS = {
     "sign_in_kind",
     "sign_in_command",
     "sign_out_command",
+    "command_prompt_forms",
     "docs_url",
     "models",
     "checked_at",
@@ -1061,6 +1064,190 @@ def test_windows_commands_are_written_for_powershell_and_grok_has_none():
     assert update_command(grok, None, windows) is None
 
 
+def program(folder: Path, *names: str) -> Path:
+    """Empty files named ``names`` in ``folder``; the first, as the program."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / name).write_text("", encoding="utf-8")
+    return folder / names[0]
+
+
+def login_forms(spec, path: str, ctx: CommandContext) -> dict[str, str]:
+    state = EngineState(spec.kind, installed=True, path=path)
+    forms = command_prompt_forms(spec, state, ctx)
+    return {shown: prompt for shown, prompt in forms.items() if shown.endswith(" login")}
+
+
+def test_a_windows_program_both_shells_run_by_name_from_path_is_shown_by_name(tmp_path):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=f"{tmp_path / 'empty'};{exe.parent}")
+    state = EngineState("claude_code", installed=True, path=str(exe), update_in_place=True)
+
+    assert sign_in_command(claude, str(exe), ctx) == "claude auth login"
+    assert sign_in_command(claude, str(exe), ctx, spoken=True) == "claude auth login"
+    assert sign_out_command(claude, str(exe), ctx) == "claude auth logout"
+    assert update_command(claude, str(exe), ctx) == "claude update"
+    assert command_prompt_forms(claude, state, ctx) == {}
+
+
+def test_an_npm_program_on_windows_is_shown_for_each_shell(tmp_path):
+    """npm writes a .ps1 next to the .cmd, and PowerShell runs that one by the bare name."""
+    opencode = get_spec("opencode")
+    cmd = program(tmp_path / "npm", "opencode.cmd", "opencode.ps1", "opencode")
+    ctx = CommandContext("win32", path_env=str(cmd.parent))
+    state = EngineState("opencode", installed=True, path=str(cmd), update_in_place=True)
+    powershell, prompt = f"& '{cmd}' auth login", f'"{cmd}" auth login'
+
+    assert sign_in_command(opencode, str(cmd), ctx) == powershell
+    assert sign_in_command(opencode, str(cmd), ctx, spoken=True) == (
+        f"{powershell} (PowerShell) or {prompt} (Command Prompt)"
+    )
+    assert command_prompt_forms(opencode, state, ctx) == {
+        powershell: prompt,
+        f"& '{cmd}' auth logout": f'"{cmd}" auth logout',
+        f"& '{cmd}' upgrade": f'"{cmd}" upgrade',
+    }
+
+
+def test_a_sentence_names_powershell_alone_for_a_command_only_it_runs(tmp_path):
+    claude = get_spec("claude_code")
+    named = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(named.parent))
+    login = claude.sign_in.terminal_args
+
+    assert discovery.shells_named(ctx, str(named), login) == "PowerShell or Command Prompt"
+    assert discovery.shells_named(ctx, str(tmp_path / "x y" / "claude.exe"), login) == (
+        "PowerShell or Command Prompt"
+    )
+    assert discovery.shells_named(ctx, r"C:\100%\claude.exe", login) == "PowerShell"
+    assert discovery.shells_named(ctx, None, login) == "PowerShell or Command Prompt"
+    assert discovery.shells_named(CommandContext("linux"), "/x/claude", login) == "a terminal"
+
+
+def test_the_search_path_is_looked_in_once_per_check(tmp_path, monkeypatch):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(exe.parent))
+    looked: list[str] = []
+    real_isfile = discovery.os.path.isfile
+    monkeypatch.setattr(
+        discovery.os.path, "isfile", lambda path: looked.append(path) or real_isfile(path)
+    )
+    discovery.reset_state()
+
+    first = sign_in_command(claude, str(exe), ctx)
+    after_first = len(looked)
+    again = sign_in_command(claude, str(exe), ctx), sign_out_command(claude, str(exe), ctx)
+
+    assert first == "claude auth login" and again == ("claude auth login", "claude auth logout")
+    assert after_first > 0 and len(looked) == after_first
+    discovery.reset_state()
+    sign_in_command(claude, str(exe), ctx)
+    assert len(looked) > after_first
+
+
+def test_a_check_learns_each_program_s_name_so_a_shown_command_looks_at_no_folder(
+    tmp_path, monkeypatch
+):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(exe.parent))
+    monkeypatch.setattr(discovery, "current_platform", lambda: "win32")
+    monkeypatch.setattr(discovery, "command_context", lambda **_: ctx)
+    discovery.reset_state()
+    discovery._learn_windows_names([EngineState("claude_code", installed=True, path=str(exe))])
+    looked: list[str] = []
+    monkeypatch.setattr(discovery.os.path, "isfile", lambda path: looked.append(path) or False)
+
+    assert sign_in_command(claude, str(exe), ctx) == "claude auth login"
+    assert looked == []
+
+
+def test_a_network_folder_on_the_search_path_is_never_looked_in(tmp_path, monkeypatch):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    share = r"\\fileserver\tools"
+    ctx = CommandContext("win32", path_env=f"{share};{exe.parent}")
+    looked: list[str] = []
+    real_isfile = discovery.os.path.isfile
+    monkeypatch.setattr(
+        discovery.os.path, "isfile", lambda path: looked.append(path) or real_isfile(path)
+    )
+    discovery.reset_state()
+
+    assert sign_in_command(claude, str(exe), ctx) == f"& '{exe}' auth login"
+    assert not any(path.startswith(share) for path in looked)
+
+
+@pytest.mark.parametrize("first", [("claude.exe",), ("claude.ps1",), ()])
+def test_a_windows_program_path_does_not_run_by_name_is_shown_for_each_shell(tmp_path, first):
+    claude = get_spec("claude_code")
+    if first:
+        program(tmp_path / "first", *first)
+    ours = program(tmp_path / "ours", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(tmp_path / "first"))
+
+    assert sign_in_command(claude, str(ours), ctx) == f"& '{ours}' auth login"
+    assert login_forms(claude, str(ours), ctx) == {f"& '{ours}' auth login": f'"{ours}" auth login'}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"C:\Users\a b\npm\claude.cmd",
+        r"C:\Users\O'Brien\npm\claude.cmd",
+        "C:\\Users\\O\u2019Brien\\npm\\claude.cmd",
+        r"C:\tools\a`b;c&d(e)@f^g\claude.cmd",
+    ],
+)
+def test_a_command_prompt_form_double_quotes_the_path(path):
+    claude = get_spec("claude_code")
+    windows = CommandContext("win32")
+
+    assert login_forms(claude, path, windows) == {
+        sign_in_command(claude, path, windows): f'"{path}" auth login'
+    }
+
+
+@pytest.mark.parametrize("path", [r"C:\Users\%USERNAME%\npm\claude.cmd", r"C:\a!b\claude.cmd"])
+def test_a_path_command_prompt_would_expand_gets_no_command_prompt_form(path):
+    """Command Prompt expands %name%, and !name! with delayed expansion on, even
+    inside double quotes."""
+    claude = get_spec("claude_code")
+
+    assert login_forms(claude, path, CommandContext("win32")) == {}
+    assert sign_in_command(claude, path, CommandContext("win32"), spoken=True).startswith("& '")
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Command Prompt's own parser")
+def test_command_prompt_runs_each_form_as_the_program_and_its_arguments(tmp_path):
+    """A .cmd of the test's own in each awkward folder writes the arguments it
+    was given; no engine runs."""
+    claude = get_spec("claude_code")
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    cmd_exe = Path(root) / "System32" / "cmd.exe"
+    env = {"SYSTEMROOT": root, "WINDIR": root, "PATH": str(Path(root) / "System32")}
+    for name in ("a b", "O'Brien", "O\u2019Brien", "a`b;c&d(e)@f^g", "x & echo injected"):
+        folder = tmp_path / name
+        folder.mkdir()
+        script = folder / "claude.cmd"
+        script.write_text('@echo %*> "%~dp0args.txt"\r\n', encoding="ascii")
+        (prompt,) = login_forms(claude, str(script), CommandContext("win32")).values()
+
+        out = subprocess.run(
+            f'"{cmd_exe}" /d /s /c "{prompt}"',
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+        assert out.returncode == 0, (name, out.stdout, out.stderr)
+        assert "injected" not in out.stdout, name
+        assert (folder / "args.txt").read_text(encoding="ascii").strip() == "auth login", name
+
+
 def in_own_home(kind: str):
     """``kind``'s spec, its terminal sign-in run in its own home, with switches of its
     own for every child, for its sign-in alone and for its turns alone."""
@@ -1090,6 +1277,18 @@ def test_a_command_shown_in_an_engines_own_home_carries_its_switches_for_that_co
     assert sign_out_command(spec, "/x/codex", DOCKER) == shlex.join(
         [*IN_DOCKER.split(), "env", f"HOME={own}", "EVERY_CHILD=1", "/x/codex", "logout"]
     )
+
+
+def test_a_sign_in_in_an_engines_own_home_gets_no_command_prompt_form(tmp_path):
+    spec = in_own_home("codex")
+    cmd = program(tmp_path / "npm", "codex.cmd", "codex.ps1", "codex")
+    ctx = CommandContext("win32", path_env=str(cmd.parent))
+    state = EngineState("codex", installed=True, path=str(cmd), update_in_place=True)
+
+    forms = command_prompt_forms(spec, state, ctx)
+
+    assert not any(" login" in shown or " logout" in shown for shown in forms), forms
+    assert sign_in_command(spec, str(cmd), ctx).startswith("& { $before0")
 
 
 def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone():

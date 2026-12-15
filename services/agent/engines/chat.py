@@ -56,7 +56,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 ENGINE_PROVIDER_KIND = agent_db.ENGINE_PROVIDER_KIND
-DEFAULT_MODEL = "default"
+DEFAULT_MODEL = agent_db.DEFAULT_MODEL
 API_MODELS = "API models"
 ENGINE_MODEL_REFUSED = "Add an engine from Agent settings."
 CHAT_ONLY = builder.ENGINE_CHAT_ONLY
@@ -460,9 +460,9 @@ def run_engine_test(
     with _test_choice_lock:
         if picked:
             _test_models[kind] = chosen
-        if chosen is None and result.engine_error is not None:
+        if chosen is None and result.reached and result.engine_error is not None:
             _default_refused[kind] = _DefaultRefused(result.engine_error, result.model)
-        elif chosen is None:
+        elif chosen is None and result.reached:
             _default_refused.pop(kind, None)
     if not after_update:
         retest.forget_outcome(kind)
@@ -478,7 +478,7 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
         return get_spec(target.engine_kind), target
     except UnknownEngine:
         raise EngineRefusal(
-            f"{row.display_name} does not name an engine OpenAlgo knows. Remove it from the "
+            f"{agent_db.shown_name(row)} does not name an engine OpenAlgo knows. Remove it from the "
             "model list and add the engine again from Agent settings."
         ) from None
 
@@ -496,7 +496,10 @@ def turn_model(spec: EngineSpec, chosen: str | None) -> str | None:
 def _model_options(kind: str) -> dict[str, str]:
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
-    return {option.id: option.label for option in (models.options if models else ())}
+    return {
+        option.id: f"{option.group}: {option.label}" if option.group else option.label
+        for option in (models.options if models else ())
+    }
 
 
 def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
@@ -534,12 +537,14 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     if switch.confinement != "confined":
         raise EngineRefusal(confinement.test_first_sentence(spec.title))
 
-    if model is None:
+    label = None if model is None else _model_options(kind).get(model)
+    if model is not None and label is None:
+        raise not_listed
+    if spec.row_name is not None:
+        display_name = spec.row_name(model)
+    elif model is None:
         display_name = f"{spec.title}: its default model"
     else:
-        label = _model_options(kind).get(model)
-        if label is None:
-            raise not_listed
         display_name = f"{spec.title}: {label}"
 
     created, failure = agent_db.create_model(
