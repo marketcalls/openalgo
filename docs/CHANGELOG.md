@@ -23,9 +23,10 @@ fix, live in [docs/releases](releases/).
   search. It shows only once the chat used something.
 - **Show its views in chat.** A switch on each connector's Configuration tab,
   shown for a connector whose tools have views, on by default. Off, the tool
-  still runs and the bot answers in words. Telegram, WhatsApp, Slack and
-  Discord replies and routine results sent as text never show a view either,
-  and the bot is told so, so it never says a diagram appeared.
+  still runs and the bot answers in words. Telegram and WhatsApp replies, and
+  routine results sent as text to Telegram, WhatsApp, Slack or Discord, never
+  show a view either, and the bot is told so, so it never says a diagram
+  appeared.
 - **A view is locked in.** It runs in a sandboxed frame with no origin of its
   own: it never sees OpenAlgo's cookies, pages or API, loads only from the
   hosts its connector declared, and cannot open a page or a popup unless you

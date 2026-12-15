@@ -58,7 +58,9 @@ function ViewFrame(props: FrameProps) {
   const box = useRef<HTMLDivElement | null>(null)
   const host = useRef<AppFrameHost | null>(null)
   const latest = useRef(props)
-  latest.current = props
+  useLayoutEffect(() => {
+    latest.current = props
+  })
   const { app, page, conversationId } = props
 
   useLayoutEffect(() => {
@@ -189,6 +191,23 @@ function ViewFrame(props: FrameProps) {
 }
 
 type Problem = { kind: 'refused'; text: string } | { kind: 'left' } | null
+
+/** Why the view is not showing, or what it was refused, with Open again where that can help. */
+function ViewStrip({ text, onReopen }: { text: string | null; onReopen: (() => void) | null }) {
+  if (!text) return null
+  return (
+    <output className="flex items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
+      <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
+      <span className="min-w-0 flex-1 break-words">{text}</span>
+      {onReopen && (
+        <Button type="button" variant="ghost" size="sm" onClick={onReopen}>
+          <RotateCw className="h-4 w-4" aria-hidden />
+          Open again
+        </Button>
+      )}
+    </output>
+  )
+}
 
 function sameApp(a: { app: AgentMcpApp }, b: { app: AgentMcpApp }): boolean {
   return a.app === b.app || JSON.stringify(a.app) === JSON.stringify(b.app)
@@ -325,24 +344,16 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
         ) : page.isPending ? (
           <div className="w-full animate-pulse bg-muted" style={{ height }} aria-hidden />
         ) : null}
-        {(failure || problem) && (
-          <output className="flex items-center gap-2 border-t border-border px-3 py-2 text-xs text-muted-foreground">
-            <CircleAlert className="h-4 w-4 shrink-0 text-destructive" aria-hidden />
-            <span className="min-w-0 flex-1 break-words">
-              {left
-                ? `${title}'s view opened another page, so OpenAlgo closed it.`
-                : problem?.kind === 'refused'
-                  ? problem.text
-                  : failure}
-            </span>
-            {(left || (failure && !(page.error as ViewPageError).missing)) && (
-              <Button type="button" variant="ghost" size="sm" onClick={reopen}>
-                <RotateCw className="h-4 w-4" aria-hidden />
-                Open again
-              </Button>
-            )}
-          </output>
-        )}
+        <ViewStrip
+          text={
+            left
+              ? `${title}'s view opened another page, so OpenAlgo closed it.`
+              : problem?.kind === 'refused'
+                ? problem.text
+                : failure
+          }
+          onReopen={left || (failure && !(page.error as ViewPageError).missing) ? reopen : null}
+        />
       </section>
       <AskToolDialog pending={pendingAsk} onDone={() => setPendingAsk(null)} />
       <OpenLinkDialog pending={pendingLink} onDone={() => setPendingLink(null)} />

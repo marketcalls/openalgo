@@ -177,7 +177,7 @@ describe('the handshake', () => {
   it('offers no model context updates and answers them as not found', async () => {
     const h = harness()
     const answer = await h.request('ui/initialize', { protocolVersion: '2026-01-26' })
-    expect(answer?.result.hostCapabilities).not.toHaveProperty('updateModelContext')
+    expect(answer?.result?.hostCapabilities).not.toHaveProperty('updateModelContext')
     h.notify('ui/notifications/initialized')
     const update = await h.request('ui/update-model-context', { content: [] })
     expect(update?.error?.code).toBe(RPC_METHOD_NOT_FOUND)

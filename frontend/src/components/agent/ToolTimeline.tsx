@@ -336,10 +336,13 @@ const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
 
 interface RunProps {
   tools: readonly ToolCall[]
+  /** The connector whose view these calls led to: the line reads `Used <connector>: ...`. */
+  connector?: string
 }
 
 function sameRun(a: RunProps, b: RunProps): boolean {
   return (
+    a.connector === b.connector &&
     a.tools.length === b.tools.length &&
     a.tools.every((tool, index) =>
       sameStep({ tool, live: false }, { tool: b.tools[index], live: false })
@@ -347,9 +350,12 @@ function sameRun(a: RunProps, b: RunProps): boolean {
   )
 }
 
-const ToolRun = memo(function ToolRun({ tools }: RunProps) {
+const ToolRun = memo(function ToolRun({ tools, connector }: RunProps) {
   const [open, setOpen] = useState(false)
-  const summary = useMemo(() => describeRun(tools), [tools])
+  const summary = useMemo(
+    () => (connector === undefined ? describeRun(tools) : describeUsed(connector, tools)),
+    [connector, tools]
+  )
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
       <button
@@ -375,28 +381,6 @@ const ToolRun = memo(function ToolRun({ tools }: RunProps) {
   )
 }, sameRun)
 
-const UsedLine = memo(function UsedLine({ tools, connector }: RunProps & { connector: string }) {
-  const [open, setOpen] = useState(false)
-  const summary = useMemo(() => describeUsed(connector, tools), [connector, tools])
-  return (
-    <div className="flex min-w-0 flex-col items-start gap-1">
-      <button
-        type="button"
-        onClick={() => setOpen((was) => !was)}
-        aria-expanded={open}
-        className="flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 py-0.5 text-[13px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        <span className="min-w-0 truncate leading-5">{summary}</span>
-        <ChevronRight
-          className={cn('h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-90')}
-          aria-hidden
-        />
-      </button>
-      {open && tools.map((tool) => <ToolStep key={tool.id} tool={tool} live={false} />)}
-    </div>
-  )
-})
-
 /**
  * A call's connector view, in place of its step, with the calls to the same
  * connector before it on one line. Where there is no chat to keep the view in,
@@ -416,7 +400,7 @@ function AppItem({ tool, app, used }: { tool: ToolCall; app: AgentMcpApp; used: 
   }
   return (
     <>
-      {used.length > 0 && <UsedLine tools={used} connector={app.server_title} />}
+      {used.length > 0 && <ToolRun tools={used} connector={app.server_title} />}
       <McpAppCard app={app} />
     </>
   )

@@ -97,17 +97,17 @@ export function filterAppDomains(
   list: unknown,
   filter: AppDomainFilter
 ): { kept: string[]; refused: string[] } {
-  const kept: string[] = []
+  const kept = new Set<string>()
   const refused: string[] = []
-  if (!Array.isArray(list)) return { kept, refused }
+  if (!Array.isArray(list)) return { kept: [], refused }
   for (const entry of list) {
     if (typeof entry !== 'string') continue
     const normal = normalizeAppDomain(entry, filter)
-    if (normal && kept.includes(normal)) continue
-    if (normal && kept.length < APP_DOMAIN_LIMIT) kept.push(normal)
+    if (normal && kept.has(normal)) continue
+    if (normal && kept.size < APP_DOMAIN_LIMIT) kept.add(normal)
     else refused.push(shown(entry))
   }
-  return { kept, refused }
+  return { kept: [...kept], refused }
 }
 
 /** The hosts a page may load from and reach, after the filter. */
