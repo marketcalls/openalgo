@@ -259,6 +259,36 @@ def test_a_terminal_sign_in_runs_in_the_operators_home_unless_the_spec_says():
     assert plain.terminal_in_own_home is False and own.terminal_in_own_home is True
 
 
+class TestPastedCodeRefused:
+    """A CLI that refuses the pasted code and asks for another says so in a line of its own."""
+
+    REFUSING = dataclasses.replace(GOOGLE, rejected=("Invalid authorization code.",))
+
+    @pytest.mark.parametrize(
+        "printed",
+        [
+            "Invalid authorization code. Please copy the code again and retry.\n",
+            "\nInvalid authorization code. Please copy the code again and retry.\n"
+            "Enter the authorization code: ",
+        ],
+        ids=["alone", "before the next prompt"],
+    )
+    def test_its_refusal_line_is_found_in_what_it_prints(self, printed):
+        assert self.REFUSING.rejected_in(printed) is True
+
+    @pytest.mark.parametrize(
+        "printed",
+        ["", "Enter the authorization code: ", "OAuth: authenticated successfully\n"],
+        ids=["nothing", "the prompt", "signed in"],
+    )
+    def test_anything_else_is_not_a_refusal(self, printed):
+        assert self.REFUSING.rejected_in(printed) is False
+
+    def test_a_rule_that_names_no_refusal_finds_none(self):
+        assert GOOGLE.rejected == ()
+        assert GOOGLE.rejected_in("Invalid authorization code.") is False
+
+
 def test_a_spec_may_mount_the_bridge_over_http():
     spec = dataclasses.replace(get_spec("opencode"), bridge_mount="acp_http")
 
