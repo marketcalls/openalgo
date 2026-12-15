@@ -72,7 +72,7 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
         tone: RESULT_TONE[answer.result],
         text: [
           answer.message.trim() || resultSentence(answer.result, title),
-          ranOnSentence(engine, answer.model, listsModels),
+          answer.reached ? ranOnSentence(engine, answer.model, listsModels) : '',
         ]
           .filter(Boolean)
           .join(' '),

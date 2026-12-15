@@ -216,6 +216,7 @@ describe('engine routes', () => {
       result: 'fail',
       message: '',
       model: null,
+      reached: false,
       snapshot: null,
     })
 

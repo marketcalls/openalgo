@@ -993,6 +993,31 @@ describe('EnginesPanel safety test', () => {
     )
   })
 
+  it('names no model when the test stopped before the engine started its session', async () => {
+    const stopped =
+      'The safety test of OpenCode did not finish. OpenCode took longer than 8 seconds to report its sign-in. The machine may be busy; check again.'
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'baseten/deepseek-v4.1-flash' }),
+    ])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        result: 'inconclusive',
+        message: stopped,
+        model: 'baseten/deepseek-v4.1-flash',
+        reached: false,
+        snapshot: opencodeSnapshot({ models: TEST_MODELS }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    const alert = await within(opencode).findByRole('alert')
+    expect(alert).toHaveTextContent(stopped)
+    expect(alert).not.toHaveTextContent('It ran on')
+  })
+
   it('leaves the engine untested with the sentence when the test is inconclusive', async () => {
     api.testEngine.mockResolvedValue(
       testOutcome({ result: 'inconclusive', message: '', snapshot: claudeSnapshot() })

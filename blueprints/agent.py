@@ -2802,9 +2802,11 @@ def test_engine(kind: str):
     with the reason; an inconclusive Test changes nothing.
 
     Returns:
-        ``{data: {result, message, model, snapshot}, message}`` with ``result``
-        one of ``pass``, ``inconclusive`` or ``fail`` and ``model`` the model
-        it ran on, null for the one the program picks itself; 400 for an
+        ``{data: {result, message, model, reached, snapshot}, message}`` with
+        ``result`` one of ``pass``, ``inconclusive`` or ``fail``, ``model`` the
+        model the Test asked for, null for the one the program picks itself,
+        and ``reached`` false when the Test stopped before the engine started
+        its session, so it ran on no model; 400 for an
         engine that cannot be tested now or a model it does not list, 409 while a Test of it runs or with no OpenAlgo
         API key, 429 when every engine slot is taken.
     """
@@ -2847,6 +2849,7 @@ def test_engine(kind: str):
         "result": result.result,
         "message": result.message,
         "model": result.model,
+        "reached": result.reached,
         "snapshot": snapshot,
     }
     return _ok({"data": data, "message": result.message})

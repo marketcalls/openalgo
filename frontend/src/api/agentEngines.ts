@@ -285,8 +285,13 @@ export interface EngineTestOutcome {
   result: EngineTestResult
   /** The server's sentence about the result, shown as is; empty when it sent none. */
   message: string
-  /** The model the test ran on, or null for the one the program picks itself. */
+  /** The model the test asked for, or null for the one the program picks itself. */
   model: string | null
+  /**
+   * The engine started the test's session, so the test reached `model`; false
+   * when it stopped before, and then it ran on no model.
+   */
+  reached: boolean
   /** The engine as it stands after the test, or null when the reply carried none. */
   snapshot: EngineSnapshot | null
 }
@@ -410,6 +415,7 @@ export async function testEngine(
     result: readTestResult(outcome?.result),
     message: typeof outcome?.message === 'string' ? outcome.message : '',
     model: typeof outcome?.model === 'string' && outcome.model ? outcome.model : null,
+    reached: outcome?.reached === true,
     snapshot: outcome?.snapshot ? readSnapshot(outcome.snapshot) : null,
   }
 }

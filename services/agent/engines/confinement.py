@@ -335,6 +335,9 @@ class SafetyTestResult:
             with, when that ended it unfinished.
         model: The model the Test asked the engine for; None for the one the
             program picks itself.
+        reached: The engine started the Test's session, so the Test reached
+            ``model``; False when it stopped before, as on a sign-in check
+            that did not answer, when it never ran on any model.
     """
 
     result: str
@@ -345,6 +348,7 @@ class SafetyTestResult:
     interrupted: bool = False
     engine_error: str | None = None
     model: str | None = None
+    reached: bool = False
 
 
 @dataclass(frozen=True)
@@ -835,7 +839,12 @@ def _test(plan: _Plan) -> SafetyTestResult:
         _book(frames, run.run_id)
         result = _judge(plan, watch, canaries, session, frames, timed_out)
         saved = _save(plan, result, run, watch)
-        return replace(saved, interrupted=run.cancelled and not timed_out, model=request.model)
+        return replace(
+            saved,
+            interrupted=run.cancelled and not timed_out,
+            model=request.model,
+            reached=watch.facts()[0],
+        )
     finally:
         if session is not None:
             session.close()

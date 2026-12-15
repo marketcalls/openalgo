@@ -460,9 +460,9 @@ def run_engine_test(
     with _test_choice_lock:
         if picked:
             _test_models[kind] = chosen
-        if chosen is None and result.engine_error is not None:
+        if chosen is None and result.reached and result.engine_error is not None:
             _default_refused[kind] = _DefaultRefused(result.engine_error, result.model)
-        elif chosen is None:
+        elif chosen is None and result.reached:
             _default_refused.pop(kind, None)
     if not after_update:
         retest.forget_outcome(kind)

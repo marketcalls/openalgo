@@ -180,6 +180,7 @@ export function testOutcome(overrides: Partial<EngineTestOutcome> = {}): EngineT
     result: 'pass',
     message: 'Claude Code passed the safety test. You can turn it on for chats.',
     model: null,
+    reached: true,
     snapshot: claudeSnapshot({ confinement: 'confined' }),
     ...overrides,
   }

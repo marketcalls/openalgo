@@ -1384,6 +1384,7 @@ class TestSafetyTest:
         status, body = ask(client, "post", f"{ENGINES}/opencode/test")
 
         assert status == 200 and body["data"]["result"] == "pass", body
+        assert body["data"]["reached"] is True
         assert saved()["confinement"] == "confined"
         assert wait_until(lambda: scratch_left() == [], 15), scratch_left()
         assert bridge_host.open_sessions() == []
@@ -1774,8 +1775,8 @@ def opencode_row(client) -> dict[str, Any]:
     return row
 
 
-def run_after_update(home: Path, version: str) -> None:
-    set_knobs(home, "opencode", version=version)
+def run_after_update(home: Path, version: str, **knobs: str) -> None:
+    set_knobs(home, "opencode", version=version, **knobs)
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
 
@@ -1796,7 +1797,7 @@ def test_a_version_newer_than_supported_is_only_ever_asked_its_version(
 ):
     model_id = ready_model(client)
     before = len(calls(engines.home, "opencode"))
-    run_after_update(engines.home, version)
+    run_after_update(engines.home, version, status="hang")
 
     row = opencode_row(client)
     assert row["too_new"] is True and row["reason"] == too_new(version)
@@ -1825,6 +1826,20 @@ def test_a_supported_1x_update_is_listed_and_tested_again_by_itself(client, engi
         tuple(call["argv"]) for call in calls(engines.home, "opencode")[before:]
     }
     assert retest.check() == "opencode"
+
+
+@requires_agno
+def test_a_test_that_stops_before_the_session_names_no_model_and_notes_nothing(client, engines):
+    ready_model(client)
+    set_knobs(engines.home, "opencode", status="miscounted")
+
+    status, body = ask(client, "post", f"{ENGINES}/opencode/test", {})
+
+    assert status == 200 and body["data"]["result"] == "inconclusive", body
+    assert "could not read" in body["data"]["message"]
+    assert body["data"]["reached"] is False
+    assert opencode_row(client)["test_note"] is None
+    assert [call for call in calls(engines.home, "opencode") if call["argv"][:1] == ["acp"]] == []
 
 
 def listings(home) -> int:
