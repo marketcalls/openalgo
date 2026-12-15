@@ -20,28 +20,13 @@ from services.agent.engines.spec import PastedCode, PasteRefused, SignIn, get_sp
 from services.agent.frames import Error
 
 
-def test_an_acp_browser_sign_in_is_started_by_openalgo_with_its_method():
+def test_no_sign_in_is_an_acp_authenticate_that_opens_a_browser_on_the_server():
     sign_in = SignIn(
-        kind="acp_browser",
-        terminal_args=("login",),
-        account_label="Google",
-        login_args=("acp",),
-        acp_method="oauth-personal",
+        kind="acp_browser", terminal_args=("login",), account_label="G", login_args=("acp",)
     )
 
-    assert sign_in.started_by_openalgo is True
-    assert sign_in.acp_method == "oauth-personal"
-
-
-@pytest.mark.parametrize(
-    "fields",
-    [{"login_args": None, "acp_method": "oauth-personal"}, {"login_args": ("acp",)}],
-    ids=["no command", "no method"],
-)
-def test_an_acp_browser_sign_in_missing_its_command_or_method_is_not_started(fields):
-    sign_in = SignIn(kind="acp_browser", terminal_args=("login",), account_label="G", **fields)
-
     assert sign_in.started_by_openalgo is False
+    assert "acp_method" not in {field.name for field in dataclasses.fields(SignIn)}
 
 
 GOOGLE = PastedCode(

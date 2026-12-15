@@ -1,4 +1,5 @@
-# Partly ported from OpenMausBot (shared/device-sign-in.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (shared/device-sign-in.ts, server/drivers/antigravity-native-login.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Parts adapted from pingdotgg/t3code (apps/server/src/provider/antigravityAuthSupport.ts and apps/server/src/provider/antigravityCallback.ts: the sign-in link's and the sign-in page's checks), MIT License, Copyright (c) 2026 T3 Tools Inc. (full text in third_party/t3-code/LICENSE).
 """The EngineSpec contract: everything OpenAlgo knows about one coding-agent CLI.
 
 An engine is one :class:`EngineSpec` plus hooks. A quirk is a hook on the spec,
@@ -329,13 +330,10 @@ class SignIn:
     the panel shows (after the resolved CLI path). For ``device``,
     ``login_args`` is the vendor's own device login that OpenAlgo may start;
     the link it prints must pass ``link`` and the code must match
-    ``code_pattern`` before either is shown. For ``acp_browser``,
-    ``login_args`` starts the CLI's ACP server, and OpenAlgo sends it
-    ``authenticate`` with ``acp_method``; the CLI opens the sign-in page in
-    the browser of its own machine and takes the answer itself, so OpenAlgo
-    sees neither a link nor a code. For ``pasted_code``, ``login_args`` prints
-    an authorization link that must pass ``pasted`` before it is shown, then
-    reads one line, which only :meth:`PastedCode.line_for` writes. ``logout_args`` is the CLI's own
+    ``code_pattern`` before either is shown. For ``pasted_code``,
+    ``login_args`` prints an authorization link that must pass ``pasted``
+    before it is shown, then reads one line, which only
+    :meth:`PastedCode.line_for` writes. ``logout_args`` is the CLI's own
     sign-out, or None when the panel only shows a command. ``account_label``
     names the account in sentences ("ChatGPT", "Claude", "Grok").
     ``terminal_in_own_home`` makes the shown terminal commands run as
@@ -356,7 +354,6 @@ class SignIn:
     per_provider: bool = False
     link: LinkRule | None = None
     code_pattern: re.Pattern[str] | None = None
-    acp_method: str | None = None
     pasted: PastedCode | None = None
     terminal_in_own_home: bool = False
 
@@ -364,8 +361,6 @@ class SignIn:
     def started_by_openalgo(self) -> bool:
         if self.login_args is None:
             return False
-        if self.kind == "acp_browser":
-            return self.acp_method is not None
         if self.kind == "pasted_code":
             return self.pasted is not None
         return self.kind == "device"
