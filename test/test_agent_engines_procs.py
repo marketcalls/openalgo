@@ -16,9 +16,17 @@ from pathlib import Path
 from typing import IO
 
 import pytest
-from agent_engines_harness import PROVIDER_KEYS, sample_env_names
+from agent_engines_harness import (
+    PROVIDER_KEYS,
+    STRANGER_SID,
+    access_entries,
+    let_in,
+    my_sid,
+    sample_env_names,
+    take_from_parent,
+)
 
-from services.agent.engines import procs
+from services.agent.engines import procs, win_access
 from services.agent.engines.procs import (
     BASE_ENV_NAMES,
     PENDING_KEYRING_ENV_NAMES,
@@ -456,6 +464,179 @@ def test_a_file_where_the_root_should_be_is_refused(monkeypatch, tmp_path):
 
     with pytest.raises(ScratchRootError):
         procs.scratch_root(check_markers=False)
+
+
+ME = "S-1-5-21-1-2-3-1001"
+SHARED = win_access.AccessList(
+    protected=False, owner=ME, allowed=(STRANGER_SID, win_access.SYSTEM, ME)
+)
+ITS_OWN = win_access.AccessList(protected=True, owner=ME, allowed=(win_access.SYSTEM, ME))
+
+
+def windows_lists(monkeypatch, *lists: win_access.AccessList | OSError) -> list[Path]:
+    """Windows as the access-list calls see it: ``read`` answers ``lists`` in turn (an
+    OSError is raised). Returns the folders ``protect`` was asked for."""
+    answers = iter(lists)
+    protected: list[Path] = []
+
+    def read(path):
+        answer = next(answers)
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(procs, "IS_WINDOWS", True)
+    monkeypatch.setattr(win_access, "this_account", lambda: ME)
+    monkeypatch.setattr(win_access, "read", read)
+    monkeypatch.setattr(win_access, "protect", protected.append)
+    return protected
+
+
+class TestWindowsScratchRootIsThisAccountsAlone:
+    """On Windows the scratch root takes no entries from ``%LOCALAPPDATA%``, which can
+    let other accounts of the machine in, and lets in only this account and SYSTEM."""
+
+    def test_one_that_lets_others_in_is_given_a_list_of_its_own(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        protected = windows_lists(monkeypatch, SHARED, ITS_OWN)
+
+        root = procs.scratch_root(check_markers=False)
+
+        assert protected == [root]
+
+    def test_one_already_its_own_is_left_as_it_is(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        protected = windows_lists(monkeypatch, ITS_OWN, ITS_OWN)
+
+        procs.scratch_root(check_markers=False)
+        procs.probe_dirs()
+
+        assert protected == []
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            SHARED,
+            win_access.AccessList(protected=True, owner=STRANGER_SID, allowed=(ME,)),
+            OSError(5, "Access is denied"),
+        ],
+        ids=["still-shared", "owned-by-another", "unreadable"],
+    )
+    def test_one_that_cannot_be_made_so_keeps_engines_off(self, monkeypatch, tmp_path, after):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        windows_lists(monkeypatch, SHARED, after)
+
+        with pytest.raises(ScratchRootError) as refused:
+            procs.scratch_root(check_markers=False)
+
+        root = tmp_path / "base" / "engines"
+        assert refused.value.sentence == procs.ROOT_SHARED.format(root=root)
+        assert str(root) in refused.value.sentence
+
+    def test_at_app_start_an_existing_one_is_made_so(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        (tmp_path / "base" / "engines").mkdir(parents=True)
+        protected = windows_lists(monkeypatch, SHARED, ITS_OWN)
+
+        procs.protect_existing_root()
+
+        assert protected == [tmp_path / "base" / "engines"]
+
+    def test_at_app_start_none_is_made(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        protected = windows_lists(monkeypatch)
+
+        procs.protect_existing_root()
+
+        assert protected == [] and not (tmp_path / "base").exists()
+
+    def test_on_posix_app_start_has_nothing_to_do(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "IS_WINDOWS", False)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        monkeypatch.setattr(win_access, "read", lambda path: pytest.fail("read on POSIX"))
+
+        procs.protect_existing_root()
+
+    @pytest.mark.parametrize(
+        ("access", "strangers", "alone"),
+        [
+            (ITS_OWN, (), True),
+            (SHARED, (STRANGER_SID,), False),
+            (
+                win_access.AccessList(False, ME, (win_access.SYSTEM, ME)),
+                (),
+                False,
+            ),
+            (
+                win_access.AccessList(True, ME, (win_access.ADMINISTRATORS, ME)),
+                (),
+                False,
+            ),
+            (
+                win_access.AccessList(True, STRANGER_SID, (ME,)),
+                (STRANGER_SID,),
+                False,
+            ),
+            (
+                win_access.AccessList(True, ME, (win_access.EVERYONE,)),
+                (win_access.EVERYONE,),
+                False,
+            ),
+            (
+                win_access.AccessList(True, ME, (win_access.UNREAD_ENTRY, STRANGER_SID)),
+                (win_access.UNREAD_ENTRY, STRANGER_SID),
+                False,
+            ),
+        ],
+        ids=[
+            "its-own",
+            "shared",
+            "taken-from-its-parent",
+            "administrators-let-in",
+            "owned-by-another",
+            "no-list",
+            "an-entry-not-read",
+        ],
+    )
+    def test_whom_a_list_lets_in(self, access, strangers, alone):
+        assert win_access.strangers(access, ME) == strangers
+        assert win_access.is_this_accounts_alone(access, ME) is alone
+
+    @WINDOWS_ONLY
+    def test_a_real_one_under_a_shared_folder_and_what_it_holds_let_in_no_one_else(
+        self, monkeypatch, tmp_path
+    ):
+        base = tmp_path / "base"
+        base.mkdir()
+        let_in(base, passed_down=True)
+        held = base / "engines" / "home-antigravity" / "home"
+        held.mkdir(parents=True)
+        (held / "kept.txt").write_text("kept", encoding="utf-8")
+        assert "BU" in access_entries(held / "kept.txt", tmp_path)[1]
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+
+        root = procs.scratch_root(check_markers=False)
+
+        mine = {"SY", my_sid()}
+        assert access_entries(root, tmp_path) == (True, mine)
+        for path in (held, held / "kept.txt", procs.probe_dirs()[1]):
+            assert access_entries(path, tmp_path) == (False, mine), path
+
+    @WINDOWS_ONLY
+    def test_a_real_one_made_to_take_its_parents_entries_again_is_fixed_at_next_use(
+        self, monkeypatch, tmp_path
+    ):
+        base = tmp_path / "base"
+        base.mkdir()
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+        root = procs.scratch_root(check_markers=False)
+        let_in(base, passed_down=True)
+        take_from_parent(root)
+        assert "BU" in access_entries(root, tmp_path)[1]
+
+        procs.scratch_root(check_markers=False)
+
+        assert access_entries(root, tmp_path) == (True, {"SY", my_sid()})
 
 
 def test_run_and_login_folder_names_are_checked(monkeypatch, tmp_path):

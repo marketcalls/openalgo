@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 import psutil
 
+from services.agent.engines import win_access
 from services.agent.engines.spec import PURPOSES
 from utils import real_threading, runtime
 from utils.logging import get_logger
@@ -131,6 +132,11 @@ _PURPOSES = (*PURPOSES, "kill")
 #: their own; production leaves it None.
 SCRATCH_BASE: Path | None = None
 SCRATCH_REFUSED = "OpenAlgo cannot prepare a private folder for engines."
+ROOT_SHARED = (
+    "OpenAlgo keeps the engines' files in {root}, which must be a folder only this account "
+    "can open, and could not make it one, so it does not run engines. Choose Check again in "
+    "Agent settings."
+)
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -365,6 +371,44 @@ def marker_above(root: Path, specs: Iterable[EngineSpec], *, home: Path) -> Path
     return None
 
 
+_root_lock = real_threading.Lock()
+
+
+def _this_accounts_alone(root: Path) -> None:
+    """Windows: give ``root`` an access list of its own that lets in only this account
+    and SYSTEM, passed down to everything in it, unless it already has one.
+
+    Raises:
+        ScratchRootError: It could not be made so.
+    """
+    with _root_lock:
+        try:
+            user = win_access.this_account()
+            if not win_access.is_this_accounts_alone(win_access.read(root), user):
+                win_access.protect(root)
+                if not win_access.is_this_accounts_alone(win_access.read(root), user):
+                    raise OSError("it still lets other accounts in")
+        except OSError as exc:
+            raise ScratchRootError(
+                f"cannot make {root} this account's alone: {exc}",
+                sentence=ROOT_SHARED.format(root=root),
+            ) from None
+
+
+def protect_existing_root(source: Mapping[str, str] | None = None) -> None:
+    """At app start on Windows: make the scratch root, if there is one, this account's
+    alone, as :func:`scratch_root` does at every use. Nothing is created.
+
+    Raises:
+        ScratchRootError: It could not be made so.
+    """
+    if not IS_WINDOWS:
+        return
+    root = _default_scratch_root(os.environ if source is None else source)
+    if root.is_dir() and not root.is_symlink() and not root.is_junction():
+        _this_accounts_alone(root)
+
+
 def scratch_root(
     *,
     check_markers: bool = True,
@@ -375,8 +419,10 @@ def scratch_root(
     """Create or check the scratch root and return it.
 
     POSIX: ``/tmp/openalgo-engines-<uid>``, 0700, a real folder owned by this
-    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines``, whose profile ACL
-    already admits only this user and administrators.
+    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines`` with an access list of its
+    own that lets in only this account and SYSTEM and is passed down to every
+    file and folder in it (:mod:`win_access`): the profile's list, which it
+    would otherwise take, can let other accounts of the machine in.
 
     With ``check_markers`` (every working folder), no folder from the root up
     may hold a spec's project marker; probes and logins, which do not run in
@@ -388,6 +434,8 @@ def scratch_root(
     source = os.environ if source is None else source
     root = _default_scratch_root(source)
     _ensure_private_dir(root, parents=True)
+    if IS_WINDOWS:
+        _this_accounts_alone(root)
     if check_markers:
         from services.agent.engines.spec import all_specs
 

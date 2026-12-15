@@ -15,8 +15,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shlex
 import stat
+import subprocess
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -299,6 +301,47 @@ def bound_marker_walk(monkeypatch, stop: Path) -> None:
                 return
 
     monkeypatch.setattr(procs, "_ancestor_dirs", walk)
+
+
+#: BUILTIN\Users: every account that signs in to the machine is in it, as Codex's
+#: Windows sandbox accounts are in the group it lets into AppData.
+STRANGER_SID = "S-1-5-32-545"
+
+
+def let_in(path: Path, sid: str = STRANGER_SID, *, passed_down: bool = False) -> None:
+    """Windows: let ``sid`` read ``path`` (icacls), and with ``passed_down`` what is made
+    in it later too."""
+    rights = "(OI)(CI)(RX)" if passed_down else "(RX)"
+    subprocess.run(
+        ["icacls", str(path), "/grant", f"*{sid}:{rights}"], check=True, capture_output=True
+    )
+
+
+def take_from_parent(path: Path) -> None:
+    """Windows: let ``path`` take its parent's entries again, as a folder made under
+    ``%LOCALAPPDATA%`` does (icacls)."""
+    subprocess.run(["icacls", str(path), "/inheritance:e"], check=True, capture_output=True)
+
+
+def access_entries(path: Path, spare: Path) -> tuple[bool, set[str]]:
+    """Windows: whether ``path``'s access list is its own, and the account of each entry,
+    as icacls saves them (SDDL: ``SY``, ``BA``, ``BU`` or a SID), read without
+    OpenAlgo's own reader. ``spare`` is a folder for icacls's file."""
+    saved = spare / f"acl-{secrets.token_hex(4)}.txt"
+    subprocess.run(["icacls", str(path), "/save", str(saved)], check=True, capture_output=True)
+    sddl = saved.read_bytes().decode("utf-16-le").splitlines()[1]
+    saved.unlink()
+    dacl = sddl[sddl.index("D:") + 2 :]
+    flags = dacl.split("(", 1)[0]
+    return "P" in flags, {ace.split(";")[5] for ace in re.findall(r"\(([^()]*)\)", dacl)}
+
+
+def my_sid() -> str:
+    """Windows: this account's SID, as ``whoami`` says it."""
+    found = subprocess.run(
+        ["whoami", "/user", "/fo", "csv", "/nh"], check=True, capture_output=True, text=True
+    )
+    return found.stdout.strip().rsplit(",", 1)[-1].strip('"')
 
 
 def confine(kind: str = "claude_code") -> str:
