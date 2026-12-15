@@ -306,6 +306,7 @@ jobs:
         run: |
           uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
             test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
+            test/test_nubra_margin.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
