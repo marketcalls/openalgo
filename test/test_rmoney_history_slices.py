@@ -90,3 +90,36 @@ def test_an_empty_window_is_an_empty_series_not_an_error():
     ):
         df = b.get_history("X", "NFO", "1m", "2026-12-01", "2026-12-02")
     assert df.empty and list(df.columns) == ["timestamp", "open", "high", "low", "close", "volume"]
+
+
+def test_bars_after_the_close_fold_into_the_last_session_bar():
+    import pandas as pd
+
+    day = pd.Timestamp("2026-12-07", tz="Asia/Kolkata")
+    ts = lambda h, m: int((day + pd.Timedelta(hours=h, minutes=m)).timestamp())  # noqa: E731
+    close = ts(15, 30)
+    df = pd.DataFrame(
+        {
+            "timestamp": [ts(15, 28), ts(15, 29), ts(15, 38)],
+            "open": [10.0, 10.0, 11.0],
+            "high": [10.5, 10.6, 12.0],
+            "low": [9.5, 9.9, 10.9],
+            "close": [10.0, 10.2, 11.5],
+            "volume": [5, 6, 7],
+        }
+    )
+    with patch.object(rdata, "_session_window", return_value=(ts(9, 15), close)):
+        out = rdata._fit_to_session(df, "NSE")
+    assert list(out["timestamp"]) == [ts(15, 28), ts(15, 29)]
+    last = out.iloc[-1]
+    assert (last["high"], last["low"], last["close"], last["volume"]) == (12.0, 9.9, 11.5, 13)
+
+
+def test_a_day_the_calendar_does_not_cover_keeps_every_bar():
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {"timestamp": [1700000000], "open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0], "volume": [1]}
+    )
+    with patch.object(rdata, "_session_window", return_value=None):
+        assert len(rdata._fit_to_session(df, "NSE")) == 1

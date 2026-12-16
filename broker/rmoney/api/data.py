@@ -11,6 +11,7 @@ from broker.rmoney.api.auth_api import get_feed_token as refresh_feed_token
 from broker.rmoney.baseurl import MARKET_DATA_URL
 from broker.rmoney.database.master_contract_db import SymToken, db_session
 from database.auth_db import get_feed_token
+from database.market_calendar_db import get_market_timings_for_date
 from database.token_db import get_br_symbol, get_brexchange, get_oa_symbol
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
@@ -77,6 +78,76 @@ def get_api_response(endpoint, auth, method="GET", payload="", feed_token=None, 
     except Exception as e:
         logger.error(f"API request failed: {str(e)}")
         raise
+
+
+#: Index history follows its exchange's session in the market calendar.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
+
+
+def _session_window(day, exchange, cache):
+    """The exchange's session on `day` as epoch seconds, from OpenAlgo's market calendar.
+
+    None when the calendar has no session that day or cannot be read: no
+    session time is assumed here.
+    """
+    key = (day, exchange)
+    if key not in cache:
+        window = None
+        calendar_exchange = _CALENDAR_EXCHANGE.get(exchange, exchange)
+        try:
+            for row in get_market_timings_for_date(day) or []:
+                if (
+                    row.get("exchange") == calendar_exchange
+                    and row.get("start_time")
+                    and row.get("end_time")
+                ):
+                    window = (int(row["start_time"]) // 1000, int(row["end_time"]) // 1000)
+                    break
+        except Exception:
+            logger.exception(f"Market timings for {day} could not be read")
+        cache[key] = window
+    return cache[key]
+
+
+def _fit_to_session(df, exchange):
+    """Fold bars at or after the session close into the day's last session bar.
+
+    /trading builds 2m, 45m, 3h and 4h from the broker's own bars by session
+    and refuses the whole history over one bar outside it ("Unknown source
+    candle boundaries"). RMoney sends bars after the close: NSE and BSE cash
+    1m bars at 15:38 and 15:39, and index bars from 15:30. Their trades are
+    kept, in the last bar of the session (high, low, close, volume). A day
+    the calendar does not cover keeps every bar as sent.
+    """
+    if df.empty:
+        return df
+    days = (
+        pd.to_datetime(df["timestamp"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.date
+    )
+    windows = {}
+    rows = []
+    last_index = {}
+    outside = 0
+    for row, day in zip(df.to_dict("records"), days, strict=True):
+        window = _session_window(day, exchange, windows)
+        stamp = int(row["timestamp"])
+        if window is None or stamp < window[1]:
+            rows.append(row)
+            last_index[day] = len(rows) - 1
+            continue
+        outside += 1
+        i = last_index.get(day)
+        if i is None:
+            continue
+        last = rows[i]
+        last["high"] = max(last["high"], row["high"])
+        last["low"] = min(last["low"], row["low"])
+        last["close"] = row["close"]
+        last["volume"] = last["volume"] + row["volume"]
+    if not outside:
+        return df
+    logger.info(f"HISTORY API - Folded {outside} bar(s) after the {exchange} close into the session")
+    return pd.DataFrame(rows, columns=df.columns)
 
 
 class BrokerData:
@@ -879,6 +950,9 @@ class BrokerData:
                     f"{exchange}:{symbol}; dropped"
                 )
                 final_df = final_df[~invalid].reset_index(drop=True)
+
+            if compression_value != "D":
+                final_df = _fit_to_session(final_df, exchange)
 
             # Log sample timestamps for verification
             sample_time = pd.to_datetime(final_df["timestamp"].iloc[0], unit="s")
