@@ -193,7 +193,6 @@ class VizSink(list[VizEntry]):
             self.views += 1
             return True
 
-
     def claim_app(self) -> bool:
         """Count one more connector view for the turn, or refuse it once the
         turn showed :data:`MAX_TURN_APPS`."""
