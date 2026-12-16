@@ -235,6 +235,13 @@ def session_gone(title: str) -> str:
     )
 
 
+def session_in_use(title: str) -> str:
+    return (
+        f"OpenAlgo is still settling this conversation's {title} session from an earlier "
+        "reply, so this one was stopped. Send it again in a minute."
+    )
+
+
 def model_not_offered(title: str, model: str) -> str:
     return (
         f"{title} does not offer {bounded_text(model, MAX_MODEL_CHARS)} on this machine. "
@@ -974,11 +981,12 @@ class AcpStream:
             {"type": "image", "mimeType": image.mime, "data": image.data}
             for image in self._request.images
         ]
+        if self._launch.settles_sessions and self._session_id is not None:
+            if not sessions.mark_open(self._spec, self._session_id):
+                return self._refuse(session_in_use(self._spec.title), ErrorKind.INTERNAL)
+            self._marked.append(self._session_id)
         self._prompt_sent = True
         self._prompted = self._session_id
-        if self._launch.settles_sessions and self._session_id is not None:
-            sessions.mark_open(self._spec, self._session_id)
-            self._marked.append(self._session_id)
         self._heard_at = time.monotonic()
         params = {"sessionId": self._session_id, "prompt": blocks}
         return Step(send=[self._ask("session/prompt", params, float("inf"))])

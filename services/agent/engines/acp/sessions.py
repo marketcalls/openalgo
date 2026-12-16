@@ -16,9 +16,10 @@ cut, a cleanup child that failed) and deletes OpenAlgo's sessions nothing
 refers to (model listings, safety tests, deleted conversations). A check
 starts one per program and process while the engine is on for chats, and
 another while an earlier process's mark is left, for at most
-:data:`SETTLE_TRIES` sweeps that fail to settle it; a deleted or cut
+:data:`SETTLE_TRIES` sweeps whose child refuses to settle it; a deleted or cut
 conversation starts one once its turn is over. One process of an install
-sweeps at a time. A turn holds its mark locked while it runs.
+sweeps at a time. A turn holds its mark locked while it runs, and does not
+prompt a session whose mark another process holds.
 Security invariant: a sweep reads only the engine's own database, a session is
 OpenAlgo's only when its folder is a conversation, probe or safety Test folder
 of OpenAlgo's, and no other session is ever touched; nor is one in a folder a
@@ -35,6 +36,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -62,8 +64,11 @@ OUTPUT_CAP = 8 * 1024 * 1024
 RELEASE_WAIT_S = 120.0
 MARKS_FOLDER = "open-sessions"
 SWEEP_LOCK = "sweep.lock"
-#: How many sweeps of a process try a left mark before it leaves the mark be.
+#: How many sweeps of a process may be refused a left session before it leaves the mark be.
 SETTLE_TRIES = 3
+#: How long a turn waits for its mark while another process holds it.
+MARK_WAIT_S = 2.0
+MARK_POLL_S = 0.05
 
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _CONVERSATION_FOLDER = re.compile(r"c-[0-9a-f]{16}")
@@ -95,6 +100,17 @@ class Settled:
 
     fork: str | None
     deleted: tuple[str, ...]
+
+
+class _Outcome(Enum):
+    """What came of a sweep's try to settle a left session."""
+
+    SETTLED = "settled"
+    #: The child answered the delete with an error.
+    REFUSED = "refused"
+    #: Nothing reached a child that answers: a turn runs in the session's
+    #: folder, or the child stopped answering.
+    NOT_ASKED = "not asked"
 
 
 @dataclass(frozen=True)
@@ -132,22 +148,33 @@ def _mark_path(spec: EngineSpec, session: str) -> Path | None:
     return procs.private_home_folder(spec, MARKS_FOLDER) / session
 
 
-def mark_open(spec: EngineSpec, session: str) -> None:
+def mark_open(spec: EngineSpec, session: str) -> bool:
     """Record that ``session`` may be left unfinished, until :func:`mark_settled`,
-    and hold its mark locked while the turn runs, so no process sweeps it."""
+    and hold its mark locked while the turn runs, so no process sweeps it.
+
+    Returns:
+        False when another process held the mark for :data:`MARK_WAIT_S`, or
+        settled the session meanwhile: the turn must leave the session alone.
+    """
     with _lock:
         _live.add((spec.kind, session))
     try:
         path = _mark_path(spec, session)
         if path is None:
-            return
+            return True
         try:
             procs.write_private(path, "")
         except FileExistsError:
             pass
-        _hold(spec.kind, session, path)
     except (OSError, procs.ScratchRootError):
         logger.warning(f"Could not record the open {spec.kind} session {session}")
+        return True
+    if _held_for_turn(spec.kind, session, path):
+        return True
+    with _lock:
+        _live.discard((spec.kind, session))
+    logger.warning(f"Another OpenAlgo process holds the {spec.title} session {session}")
+    return False
 
 
 def mark_settled(spec: EngineSpec, session: str) -> None:
@@ -170,6 +197,28 @@ def hand_over(spec: EngineSpec, session: str) -> None:
     _release(spec.kind, session)
 
 
+def _held_for_turn(kind: str, session: str, path: Path) -> bool:
+    """Whether this process holds ``session``'s mark for a turn within
+    :data:`MARK_WAIT_S`. A sweep of this process that holds it leaves it to the
+    turn. False when another process holds it that long, or removed it."""
+    deadline = time.monotonic() + MARK_WAIT_S
+    while True:
+        with _lock:
+            if (kind, session) in _held:
+                return True
+        try:
+            if _hold(kind, session, path):
+                return True
+        except FileNotFoundError:
+            return False
+        except OSError:
+            logger.warning(f"Could not lock the mark of the {kind} session {session}")
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        real_threading.sleep(MARK_POLL_S)
+
+
 def _hold(kind: str, session: str, path: Path) -> bool:
     """Lock ``session``'s mark for this process; False while another holds it."""
     fd = os.open(path, os.O_RDWR)
@@ -177,11 +226,7 @@ def _hold(kind: str, session: str, path: Path) -> bool:
         os.close(fd)
         return False
     with _lock:
-        before = _held.pop((kind, session), None)
         _held[(kind, session)] = fd
-    if before is not None:
-        _unlock(before)
-        os.close(before)
     return True
 
 
@@ -297,18 +342,25 @@ def _sweep_listed(
     """Settle the left marks this sweep can lock, and delete the unused sessions
     of ``listing``. Returns how many sessions went."""
     unsettled = _held_by_sweep(spec, left_behind(spec))
-    waiting: set[str] = set()
+    refused: set[str] = set()
     gone = 0
     try:
         keep = kept()
         for session, folder in listing.sessions:
             if not _ours(folder, root):
+                if session in unsettled:
+                    logger.info(
+                        f"{spec.title} lists the marked session {session} outside "
+                        "OpenAlgo's folders; its mark goes"
+                    )
+                    mark_settled(spec, session)
                 continue
             if session in unsettled:
-                settled = _settle_left(child, spec, session, folder, kept, replaced)
-                if not settled and _in_occupied(folder):
-                    waiting.add(session)
-                gone += settled
+                outcome = _settle_left(child, spec, session, folder, kept, replaced)
+                if outcome is _Outcome.SETTLED:
+                    gone += 1
+                elif outcome is _Outcome.REFUSED:
+                    refused.add(session)
             elif session not in keep and _unused(session, folder, kept):
                 gone += child.delete(session)
         if listing.complete:
@@ -316,25 +368,27 @@ def _sweep_listed(
             for session in unsettled - listed:
                 mark_settled(spec, session)
     finally:
-        _tried(spec, unsettled, waiting)
+        _tried(spec, unsettled, refused)
     return gone
 
 
-def _tried(spec: EngineSpec, sessions: set[str], waiting: set[str]) -> None:
-    """Count one more sweep for each of ``sessions`` still marked and not
-    ``waiting``, and let go of its mark, unless a turn of this process marked it
-    meanwhile: that turn holds it."""
+def _tried(spec: EngineSpec, sessions: set[str], refused: set[str]) -> None:
+    """Count one more try for each of ``refused`` still marked, and let go of the
+    marks of ``sessions``, but one a turn of this process marked meanwhile: that
+    turn holds it."""
     still = left_open(spec)
     given_up: list[str] = []
     with _lock:
-        for session in (sessions & still) - waiting:
+        for session in refused & still:
             tries = _tries.get((spec.kind, session), 0) + 1
             _tries[(spec.kind, session)] = tries
             if tries == SETTLE_TRIES:
                 given_up.append(session)
-        live = {session for kind, session in _live if kind == spec.kind}
-    for session in sessions - live:
-        _release(spec.kind, session)
+        mine = [(spec.kind, session) for session in sessions]
+        freed = [_held.pop(key) for key in mine if key in _held and key not in _live]
+    for fd in freed:
+        _unlock(fd)
+        os.close(fd)
     for session in given_up:
         logger.warning(
             f"OpenAlgo could not settle the {spec.title} session {session} in "
@@ -412,20 +466,22 @@ def _settle_left(
     folder: str,
     kept: Callable[[], set[str]],
     replaced: Callable[[str, str], None],
-) -> int:
+) -> _Outcome:
     """Delete a session left marked, first forking it into its folder when a
     conversation still goes on with it. Whether a turn runs in its folder is
     read again right before the fork and right before the delete."""
     goes_on = session in kept() and _CONVERSATION_FOLDER.fullmatch(Path(folder).name)
     if _in_occupied(folder):
-        return 0
+        return _Outcome.NOT_ASKED
     made = child.fork(session, cwd=folder) if goes_on else None
-    if _in_occupied(folder) or not child.delete(session):
-        return 0
+    if _in_occupied(folder):
+        return _Outcome.NOT_ASKED
+    if not child.delete(session):
+        return _Outcome.REFUSED if child.answering() else _Outcome.NOT_ASKED
     mark_settled(spec, session)
     if made is not None:
         replaced(session, made)
-    return 1
+    return _Outcome.SETTLED
 
 
 def after_check(states: Iterable[Any]) -> None:
@@ -622,6 +678,7 @@ class _Child:
         self._proc: Any = None
         self._channel: Channel | None = None
         self._capabilities: Mapping[str, Any] = {}
+        self._lost = False
 
     def __enter__(self) -> _Child:
         try:
@@ -676,6 +733,11 @@ class _Child:
     def delete(self, session: str) -> bool:
         return self._ask("session/delete", {"sessionId": session}) is not None
 
+    def answering(self) -> bool:
+        """Whether the child started and answered every request so far, if only
+        with an error."""
+        return self._channel is not None and not self._lost
+
     def list_sessions(self) -> Listing | None:
         """The sessions the agent lists in at most :data:`LIST_PAGES` pages; None
         when it did not answer."""
@@ -703,7 +765,11 @@ class _Child:
             return None
         try:
             answer = channel.request(method, dict(params), deadline=self._deadline)
-        except (TimeoutError, ChannelClosed, RpcError) as exc:
+        except RpcError as exc:
+            logger.warning(f"{self._title} refused {method} while settling: {exc}")
+            return None
+        except (TimeoutError, ChannelClosed) as exc:
+            self._lost = True
             logger.warning(f"{self._title} did not answer {method} while settling: {exc}")
             return None
         return answer if answer is not None else {}
