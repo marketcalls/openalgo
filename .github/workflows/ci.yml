@@ -205,6 +205,7 @@ jobs:
             test/test_attribution_names.py \
             test/test_agent_vault.py \
             test/test_agent_compaction.py \
+            test/test_agent_chat_deleted_mid_turn.py \
             test/test_agent_turn_route.py \
             test/test_agent_bots.py \
             test/test_agent_paper.py \
@@ -596,6 +597,7 @@ jobs:
           test/test_migrate_agent_mcp_connectors.py
           test/test_agent_vault.py
           test/test_agent_compaction.py
+          test/test_agent_chat_deleted_mid_turn.py
           test/test_agent_turn_route.py
           test/test_agent_tool_directory.py
           test/test_agent_bots.py

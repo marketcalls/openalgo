@@ -1835,6 +1835,31 @@ def test_deleting_a_chat_stops_its_running_reply(app, client, engines, ready):
     assert wait_until(lambda: open_streams() == 0, 15)
 
 
+def test_the_stopped_reply_of_a_deleted_chat_is_stored_in_no_later_chat(
+    app, client, engines, ready
+):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"])
+    until_hanging(chunks)
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{start['conversation_id']}")
+    response.close()
+    assert status == 200
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert wait_until(lambda: open_streams() == 0, 15)
+
+    set_knobs(engines.home, "claude")
+    status, _response, text = send(client, ready["id"])
+    assert status == 200, text
+    later = parse(text)[0]["conversation_id"]
+    rows = agent_db.db_session.query(agent_db.AgMessage).order_by(agent_db.AgMessage.id).all()
+    assert [(row.conversation_id, row.role, row.content) for row in rows] == [
+        (later, "user", "What moved NIFTY today?"),
+        (later, "assistant", ANSWER),
+    ]
+    assert wait_until(lambda: engine_run.running() == [], 15)
+
+
 # ---------------------------------------------------------------------------
 # Questions waiting for a reply to end
 # ---------------------------------------------------------------------------
