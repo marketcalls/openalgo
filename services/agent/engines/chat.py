@@ -346,18 +346,24 @@ def test_refusal(spec: EngineSpec) -> str | None:
     return program_refusal(spec)
 
 
-def record_engine_rows(spec: EngineSpec) -> None:
+def record_engine_rows(spec: EngineSpec, *, by_trader: bool = False) -> None:
     """Record the engine's state now as the last test of each of its model rows.
 
     Called after its safety Test and after it is switched on or off, so the
-    setup gate follows the switch. A ready engine with no model row gets its
-    default model's row, so an install with only that engine can open the chat.
+    setup gate follows the switch.
+
+    Args:
+        spec: The engine.
+        by_trader: The trader switched it on or ran its Test. A ready engine
+            with no model row then gets its default model's row, so an install
+            with only that engine can open the chat; what OpenAlgo does by
+            itself, such as the Test after an update, adds none.
 
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
     refusal = turn_refusal(spec)
-    if refusal is None:
+    if refusal is None and by_trader:
         _keep_a_row(spec)
     _record_rows(spec, refusal)
 
@@ -517,7 +523,7 @@ def run_engine_test(
             _default_refused.pop(kind, None)
     if not after_update:
         retest.forget_outcome(kind)
-    record_engine_rows(spec)
+    record_engine_rows(spec, by_trader=not after_update)
     return result
 
 

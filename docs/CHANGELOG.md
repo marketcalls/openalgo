@@ -12,10 +12,10 @@ fix, live in [docs/releases](releases/).
 
 - **Google Antigravity answers chats.** Install Google's Antigravity CLI
   (`agy`, 1.5.30 or newer) on the machine running OpenAlgo, find it in Agent
-  settings under Engines, sign in with Google, run its safety test, turn it
-  on and add it as a model. It answers in the Agent chat, bots, routines and
-  the /trading Assistant panel with the same tool steps, usage lines and Stop
-  as the other engines.
+  settings under Engines, sign in with Google, run its safety test and turn
+  it on for chats, then pick it in a chat's model menu. It answers in the
+  Agent chat, bots, routines and the /trading Assistant panel with the same
+  tool steps, usage lines and Stop as the other engines.
 - **Sign in from Agent settings, wherever OpenAlgo runs.** Sign in with
   Google starts Antigravity's own sign-in and shows Open Google sign-in,
   which opens Google's page in your browser. Sign in there, then paste the
@@ -73,10 +73,10 @@ fix, live in [docs/releases](releases/).
 
 - **OpenCode answers chats.** Install OpenCode (`npm install -g opencode-ai`)
   on the machine running OpenAlgo, find it in Agent settings under Engines,
-  run its safety test, turn it on and add it as a model. It answers in the
-  Agent chat, bots, routines and the /trading Assistant panel as Claude Code
-  and Codex do: the same tool steps, order approvals as cards in the chat and
-  the Inbox, usage lines and Stop.
+  run its safety test and turn it on for chats, then pick it in a chat's
+  model menu. It answers in the Agent chat, bots, routines and the /trading
+  Assistant panel as Claude Code and Codex do: the same tool steps, order
+  approvals as cards in the chat and the Inbox, usage lines and Stop.
 - **Its free models need no sign-in.** With no sign-in stored, OpenCode runs
   its free models, and Agent settings says so. To use a provider you have an
   account with, run `opencode auth login` on that machine. OpenAlgo never sees
@@ -182,6 +182,30 @@ fix, live in [docs/releases](releases/).
 - OpenCode runs on Windows, macOS and Linux, and in the Docker install. On
   macOS and Linux its record of each chat is kept in your home folder, so a
   chat goes on after a restart.
+
+### Agent: one model menu for every AI
+
+- **AI, then Model, then Thinking.** The chat's model menu lists every AI
+  you have connected: each engine that is on for chats and passed its safety
+  test, the ChatGPT plan once you sign in, OpenAI and Anthropic with a stored
+  key, the provider a LiteLLM key serves, and your local servers. Pick an
+  AI, then one of its models, then how hard it thinks (Auto, Low, Medium or
+  High). A model you have not added yet is added when you pick it, so you no
+  longer leave the chat to add one in Agent settings. The same menu is in
+  the chat header, a bot's default model and the /trading Assistant panel.
+- **An engine opens the chat by itself.** When an engine that passed its
+  safety test is switched on for chats, or passes the test while it is on,
+  and it has no model yet, OpenAlgo adds its default model, which the menu
+  lists first as Its default model. An install with only an engine then
+  reaches the Agent chat. An engine that already has a model, on or switched
+  off, gets no other, and the test OpenAlgo runs by itself after an update
+  adds none.
+- **The Engines page installs, signs in, tests and switches.** Its Model to
+  add list and Add as model button are gone: an engine's models are in the
+  chat's model menu. Your saved models keep their ids, so bots, routines and
+  conversations stay on the model they had.
+- **A model you switched off stays out of the menu.** If it was your only
+  one, the chat says to switch it back on in Agent settings > Models.
 
 ### Agent: describe a strategy and the agent backtests it on your data
 

@@ -24,8 +24,9 @@ from agent_engines_harness import (
     signed_in,
     wait_until,
 )
-from test_agent_engines_antigravity import sign_in_offline
+from test_agent_engines_antigravity import refreshed, sign_in_offline
 
+import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
 from services.agent.engines import discovery
@@ -44,6 +45,9 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Any]:
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
     isolate(monkeypatch, tmp_path, fakes=("codex", "agy"))
     monkeypatch.setattr(limiter, "enabled", False)
+    # POSIX: a plain mkdir leaves a folder open to others (umask 022), which the
+    # engines folder check refuses, so discovery makes them 0700 before the sign-in.
+    refreshed()
     sign_in_offline()
     yield signed_in(agent_app(), USER)
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
@@ -132,6 +136,21 @@ def test_switched_off_it_closes_the_chat_again(client):
 
     assert configured(client) is False
     assert [row["model_name"] for row in engine_rows("codex")] == ["codex/default"]
+
+
+def test_an_install_whose_only_model_is_off_is_told_where_to_switch_it_on(client, monkeypatch):
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    confine("codex")
+    switch(client, "codex", True)
+    (row,) = engine_rows("codex")
+    assert ask(client, "patch", f"{API}/models/{row['id']}", {"enabled": False})[0] == 200
+    assert configured(client) is False
+
+    status, body = ask(client, "post", f"{API}/chat/stream", {"message": "What is INFY at?"})
+
+    assert status == 409, body
+    assert body["configured"] is False
+    assert "back on in Agent settings > Models" in body["message"]
 
 
 @pytest.mark.parametrize("enabled", [True, False])

@@ -203,6 +203,21 @@ def test_a_pass_saves_the_tested_fingerprint_and_chats_answer_again(client, engi
     assert not [frame for frame in frames(text) if frame["type"] == "error"]
 
 
+def test_a_pass_after_an_update_adds_no_model_row_the_trader_removed(engines, ready):
+    assert agent_db.delete_model(ready["id"])[0] is True
+    update(engines.home)
+
+    assert retest.check() == KIND
+    finished()
+
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+    assert [
+        row
+        for row in agent_db.list_models()
+        if row["provider_kind"] == agent_db.ENGINE_PROVIDER_KIND
+    ] == []
+
+
 def test_the_automatic_test_has_the_tools_of_the_test_button(client, engines, ready):
     update(engines.home)
     assert retest.check() == KIND

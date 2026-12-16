@@ -2733,8 +2733,10 @@ Changes to existing data:
 - **`PROVIDER_KINDS` gains `"engine"`** (`database/agent_db.py:105`), with no
   migration.
   - `POST /models` refuses `provider_kind: "engine"`
-    (`blueprints/agent.py:605`); only "Add as model" on a confined engine
-    creates one, with `model_name = "<kind>/<model or default>"`.
+    (`blueprints/agent.py:605`); only `engine_chat.add_engine_model` on a
+    confined engine creates one, with `model_name = "<kind>/<model or
+    default>"`: a pick in the chat's model menu, and the default row the
+    trader's switch-on or Test adds to an engine with no row.
   - `resolve_model` re-checks `ag_engine.enabled` and the fingerprint at turn
     time; the chat route re-checks the switch, the Test, `cannot_confine`,
     the program and the fingerprint (`engine_chat.turn_refusal`).
@@ -2763,8 +2765,8 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | start the single-flight refresh; 202 |
-| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint |
-| `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 400 for an engine that is off or not `confined` |
+| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint; switching on an engine with no model row adds its `<kind>/default` row, once, and so does the Test button while it is on (never the Test after an update) |
+| `POST /engines/<kind>/models` | `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 409 for a model that already has a row, so `{model: null}` is a 409 once the switch-on added the default row; 400 for an engine that is off or not `confined`. The chat's model menu adds through `POST /model-catalog/pick`, which calls the same function and answers with the existing row on that 409 |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
 | `GET /engines/<kind>/sign-in` | flow status; read again on each `agent_sign_in` event for the engine |
@@ -2844,7 +2846,7 @@ either.
     | `signed_out` | the server-correct command, or "Sign in" with `DeviceCodeCard` for a started login |
     | `untested` | Test; the result sentence |
     | `cannot_confine` | "OpenAlgo cannot yet keep <title>'s own file and shell tools switched off, so it cannot be turned on for chats." and the reason; no Enable |
-    | `ready` | version, path, Test again, Enable, and "Add as model" |
+    | `ready` | version, path, Test again and Enable; its models are picked in the chat's model menu |
 
   - The copy says "on the machine running OpenAlgo" wherever a command is
     shown, and that the engine keeps its own history in its CLI.
@@ -3224,7 +3226,9 @@ filled in, with its confinement verdict beside it; and these cases:
     answers with the kept-off sentence.
   - **`PUT /engines/<kind>` takes `{enabled}` or `{cli_path}`, one at a
     time;** both together is a 400.
-  - **"Add as model" is `POST /engines/<kind>/models {model}`**, with `null`
+  - **"Add as model" is `POST /engines/<kind>/models {model}`** (the Engines
+    page no longer shows it: the chat's model menu adds an engine's model,
+    and switching on an engine with no row adds its default), with `null`
     for the engine's own default (`<kind>/default`, shown as "<title>: its
     default model"). The preview must be on (a 400 before any row is written
     otherwise, even for an engine still saved as on), the engine on and the

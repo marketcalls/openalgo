@@ -2819,7 +2819,7 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
         return _error(f"OpenAlgo could not switch {spec.title}. Try again.", 500)
     logger.info("Engine %s %s for chats", spec.kind, "on" if enabled else "off")
     try:
-        engine_chat.record_engine_rows(spec)
+        engine_chat.record_engine_rows(spec, by_trader=True)
     except Exception:
         logger.exception("Could not record engine %s on its model rows", spec.kind)
 
@@ -6921,8 +6921,9 @@ def _engine_chat_ready() -> bool:
 
 def _not_configured():
     return _error(
-        "No model is configured for the agent. Add a model, test its "
-        "credentials and set it as the default before chatting.",
+        "No model is configured for the agent. Add a model, test its credentials and set it "
+        "as the default before chatting, or switch your model back on in Agent settings > "
+        "Models.",
         409,
         {"kind": "config", "configured": False},
     )
