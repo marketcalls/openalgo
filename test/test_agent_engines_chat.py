@@ -1992,8 +1992,22 @@ def test_a_question_claude_never_reads_is_reported_and_the_reply_ends(
     assert frames[-1] == {"type": "done", "reason": "stop"}
 
 
+def _repro_state():
+    state = discovery.current_state("claude_code")
+    return {
+        "runs": [(run.run_id, run.request.conversation_id) for run in engine_run.running()],
+        "state": None
+        if state is None
+        else (state.installed, state.available, state.outdated, state.version, state.argv),
+        "refreshing": discovery.snapshot().refreshing,
+        "busy": agent_routes.live_turns.running_ids(USER),
+        "threads": sorted(thread.name for thread in threading.enumerate()),
+    }
+
+
 def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(client, ready):
-    _status, _response, text = send(client, ready["id"])
+    status, _response, text = send(client, ready["id"])
+    assert status == 200 and parse(text), (status, text, _repro_state())
     conversation_id = parse(text)[0]["conversation_id"]
     agent_db.queue_message(conversation_id, USER, "Later")
     queued_id = agent_db.list_queued(conversation_id)[0]["id"]
@@ -2006,3 +2020,12 @@ def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(clien
     assert body["started"] is True and body["data"] == []
     assert wait_until(lambda: stored(conversation_id)[-1][0] == "assistant", 30)
     assert [content for role, content in stored(conversation_id) if role == "user"][-1] == "Later"
+
+
+for _round in range(40):
+    globals()[f"test_zz_repro_{_round:02d}_a"] = (
+        test_a_question_claude_never_reads_is_reported_and_the_reply_ends
+    )
+    globals()[f"test_zz_repro_{_round:02d}_b"] = (
+        test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn
+    )
