@@ -1,10 +1,11 @@
 """Docker keeps the engines a trader installs in the container, and their sign-ins.
 
 ``docker-compose.yaml`` and the compose file ``install/install-docker.sh``
-writes keep appuser's home on a named volume, so Claude Code and Codex,
-installed there with their own installers, outlive an image update. The
-installer asks before installing them, runs only the vendors' installers, and
-leaves every sign-in to the trader; its backup never copies that home.
+writes keep appuser's home on a named volume, so Claude Code, Codex, Grok Build
+and Antigravity, installed there with their own installers, outlive an image
+update. The installer asks before installing them, runs only the vendors'
+installers, and leaves every sign-in to the trader; its backup never copies
+that home.
 """
 
 from __future__ import annotations
@@ -12,9 +13,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
-from services.agent.engines import discovery
+from services.agent.engines import discovery, procs
 from services.agent.engines.discovery import CommandContext, install_command, sign_in_command
 from services.agent.engines.spec import get_spec
 
@@ -22,15 +24,28 @@ ROOT = Path(__file__).resolve().parents[1]
 HOME = "/home/appuser"
 DOCKER = CommandContext("linux", home=HOME, container=discovery.DOCKER_CONTAINER)
 QUESTION = (
-    "Install Claude Code, Codex and Grok Build in the container for the Agent's engines? "
-    "You sign in to each yourself. [y/N]: "
+    "Install Claude Code, Codex, Grok Build and Antigravity in the container for the Agent's "
+    "engines? You sign in to each yourself. [y/N]: "
 )
-ENGINES = ("claude_code", "codex", "grok")
+ENGINES = ("claude_code", "codex", "grok", "antigravity")
 PROGRAMS = {
     "claude_code": f"{HOME}/.local/bin/claude",
     "codex": f"{HOME}/.local/bin/codex",
     "grok": f"{HOME}/.grok/bin/grok",
+    "antigravity": f"{HOME}/.local/bin/agy",
 }
+#: A sign-in run in the engine's own home names that home, which a Windows server
+#: does not name as the container's server does.
+SHOWN = tuple(
+    kind for kind in ENGINES if not (procs.IS_WINDOWS and get_spec(kind).private_home_kept)
+)
+
+
+@pytest.fixture
+def as_appuser(monkeypatch):
+    """The environment the server has in the image, where agy's home is named from."""
+    monkeypatch.setenv("HOME", HOME)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
 
 
 def _installer() -> str:
@@ -94,17 +109,19 @@ def test_the_installer_asks_first_and_installs_as_agent_settings_says() -> None:
         assert f"sudo {command.replace(' -it ', ' ')}" in installs.group(0)
 
 
+@pytest.mark.usefixtures("as_appuser")
 def test_the_installer_runs_no_sign_in_and_shows_the_one_agent_settings_does() -> None:
     script = _installer()
     run = [line for line in script.splitlines() if "docker exec" in line and "log " not in line]
 
     assert run, "the installer runs the engines' installers"
     assert not [line for line in run if re.search(r"\b(login|logout|auth)\b", line)]
-    for kind in ENGINES:
+    for kind in SHOWN:
         shown = sign_in_command(get_spec(kind), PROGRAMS[kind], DOCKER)
         assert shown is not None and f"sudo {shown}" in script, kind
 
 
+@pytest.mark.usefixtures("as_appuser")
 def test_the_readme_shows_each_engine_s_commands_as_agent_settings_does() -> None:
     readme = (ROOT / "install" / "Docker-install-readme.md").read_text(encoding="utf-8")
 
@@ -112,8 +129,11 @@ def test_the_readme_shows_each_engine_s_commands_as_agent_settings_does() -> Non
         spec = get_spec(kind)
         command, _note = install_command(spec, DOCKER)
         assert command is not None and command in readme, kind
-    grok = sign_in_command(get_spec("grok"), PROGRAMS["grok"], DOCKER)
-    assert grok is not None and grok in readme
+    for kind in ("grok", "antigravity"):
+        if kind not in SHOWN:
+            continue
+        shown = sign_in_command(get_spec(kind), PROGRAMS[kind], DOCKER)
+        assert shown is not None and shown in readme, kind
 
 
 def test_the_backup_never_copies_appusers_home() -> None:

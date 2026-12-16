@@ -1436,9 +1436,10 @@ bridge's bearer token included, so it goes to the null device.
   finish after the code; Cancel and every ending kill the tree. Signed in
   is `agy login --status` in that home. The terminal command (`agy login`
   with OpenAlgo's home and agy's switches; `docker exec -it <container> env
-  HOME=<home> AGY_CLI_DISABLE_AUTO_UPDATE=true
-  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login` in Docker) stays as the
-  fallback. agy 1.5.30 keeps
+  AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+  HOME=<home> USERPROFILE=<home> XDG_CONFIG_HOME=<config>
+  XDG_DATA_HOME=<data> agy login` in Docker, every variable a turn's agy is
+  set) stays as the fallback. agy 1.5.30 keeps
   its sign-in in the OS keyring under one entry per machine whatever its home
   (Windows Credential Manager's `gemini:antigravity`), so every agy child and
   every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the
@@ -1459,9 +1460,33 @@ bridge's bearer token included, so it goes to the null device.
   that needs the trader's approval.
 - Memory: capped at 4 GB.
 - Platforms: Windows, macOS and Linux (x64 and arm64, glibc and musl), through
-  Google's installer, and in the Docker image: CI installs the real agy in the
-  image as appuser and checks that it starts in its kept home and answers an
-  ACP `initialize` (no session, no prompt, no sign-in).
+  Google's installer. In the Docker image, Google's installer (`docker exec -it
+  openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh |
+  bash'`, which `install-docker.sh` offers with the other engines) puts the
+  program in `~/.local/bin` on the `openalgo_home` volume. The sign-in is
+  Agent settings' Sign in with Google, or the terminal command above, which
+  Agent settings, `install-docker.sh` and `install/Docker-install-readme.md`
+  show alike (`discovery.sign_in_command`). It stays as a file in OpenAlgo's
+  kept home for agy (`EngineSpec.private_home_kept`), which in Docker is on
+  the volume too, so a recreated container keeps it.
+- CI's docker-build job, signed out and with no prompt, on agy 1.5.31 pinned
+  (`AGY_VERSION`): Google's installer runs as appuser on a home volume, and
+  when it installs another release, the pinned release's binary, checked
+  against Google's SHA-512, is put at the same path (the installer has no
+  version switch). Then the real agy must: be found in `~/.local/bin` and read
+  signed out through file-token storage in the kept home, both folders 0700,
+  with no sign-in file and nothing written in appuser's own `~/.gemini`
+  (`test_the_real_agy_is_found_where_its_installer_puts_it_and_reads_signed_out`);
+  answer `initialize` started as a turn starts it; run a turn on OpenAlgo's
+  settings, MCP configuration and agent and refuse its session with `-32000`,
+  which the turn shows as signed out
+  (`test_a_turn_on_the_real_agy_runs_on_openalgos_settings_and_ends_signed_out`);
+  be found with that home as it was by a second container on the same volume;
+  and stay off at its status check and at a turn's start when root leaves
+  `/etc/antigravity/admin_settings.json` or a sign-in file of root's in the
+  kept home (`test_what_root_left_in_the_container_keeps_the_real_agy_off`).
+  Without a sign-in agy goes no further than `session/new`, so no model, tool
+  or plugin of agy's runs in CI; a signed-in turn is the trader's own check.
 
 ### Confinement
 

@@ -64,8 +64,10 @@ fix, live in [docs/releases](releases/).
   stopped, with a sentence saying why.
 - **Windows, macOS, Linux and Docker.** In OpenAlgo's Docker install,
   install Antigravity inside the container and sign in with the command
-  Agent settings shows; the program and the sign-in stay on the
-  `openalgo_home` volume, so an image update keeps them. On Linux and macOS
+  Agent settings shows; `install-docker.sh` offers to install it with Claude
+  Code, Codex and Grok Build. The program and the sign-in stay on the
+  `openalgo_home` volume, so an image update or a recreated container keeps
+  them. On Linux and macOS
   Antigravity's own home is under `~/.local/state/openalgo/engines`, so the
   sign-in also survives a restart.
 

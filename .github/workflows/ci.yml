@@ -1131,29 +1131,104 @@ jobs:
           grep -q "1 passed" /tmp/opencode.log || { echo "::error::the real OpenCode check did not run"; exit 1; }
           '
 
-      # The real Antigravity CLI, signed out, inside the image, installed as a
-      # trader installs it: Google's installer, as appuser, into
-      # ~/.local/bin on the openalgo_home volume. OpenAlgo starts it as a turn
-      # does, with its settings in the kept home on that volume, and sends
-      # only an ACP initialize: no session, no prompt, no sign-in. The job
-      # fails if agy cannot be installed, cannot start or does not answer.
-      - name: Antigravity inside the image (real program, initialize only)
+      # The real Antigravity CLI, signed out, inside the image, with appuser's
+      # home on a volume as the openalgo_home volume keeps it. Google's
+      # installer, run as appuser as a trader runs it, puts agy in
+      # ~/.local/bin. It has no version switch and installs the release its
+      # manifest names, so when that is not AGY_VERSION, CI puts the pinned
+      # release's own binary at the same path, checked against Google's
+      # SHA-512 for it. Then, with no sign-in and no prompt:
+      # - OpenAlgo finds agy there and reads it signed out, its sign-in kept as
+      #   a file in OpenAlgo's private home for it on the volume, and writes
+      #   nothing in appuser's own ~/.gemini;
+      # - started as a turn starts it, agy answers initialize;
+      # - the Docker install shows the sign-in command the image computes;
+      # - a turn writes OpenAlgo's settings, MCP configuration and agent into
+      #   that home, and agy refuses its session for want of a sign-in;
+      # - a second container on the same volume finds agy and that home as the
+      #   first left them;
+      # - as root, an administrator policy file, then a sign-in file of root's
+      #   in that home, each keep Antigravity off at its status check and at a
+      #   turn's start.
+      # A run that skips a check fails the step.
+      - name: Antigravity inside the image (real program, signed out)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          AGY_VERSION: "1.5.31"
+          AGY_RELEASE: "1.5.31-6688508300099584"
+          AGY_SHA512_X64: "b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b"
+          AGY_SHA512_ARM64: "1d9356f01104f43ad851009ad0afd28edf909fe8e3d217469714841a44e38f788617468fa46990b95a53d3e56b7fe3602b76dc8781364215ddd6d498cd1527b9"
         run: |
-          docker run --rm --entrypoint bash "$IMAGE" -c '
+          VOLUME="agy-home-${{ matrix.suffix }}-${{ github.run_id }}"
+          docker volume create "$VOLUME" > /dev/null
+          trap 'docker volume rm -f "$VOLUME" > /dev/null' EXIT
+          export AGY_TESTS=test/test_agent_engines_antigravity.py
+          docker run --rm -v "$VOLUME:/home/appuser" -e AGY_VERSION -e AGY_RELEASE \
+            -e AGY_SHA512_X64 -e AGY_SHA512_ARM64 -e AGY_TESTS --entrypoint bash "$IMAGE" -c '
           set -u -o pipefail
+          export AGY_CLI_DISABLE_AUTO_UPDATE=true
           { curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh \
             && timeout 300 bash /tmp/agy-install.sh < /dev/null; } > /tmp/install.log 2>&1 \
             || { cat /tmp/install.log; echo "::error::the Antigravity installer failed"; exit 1; }
           AGY="$HOME/.local/bin/agy"
-          timeout 60 "$AGY" --version
-          OA_REAL_AGY="$AGY" /app/.venv/bin/python -m pytest \
-            test/test_agent_engines_antigravity.py::test_the_real_agy_starts_in_its_kept_home_and_answers_initialize \
+          installed=$(timeout 60 "$AGY" --version | grep -Eom1 "[0-9]+[.][0-9]+[.][0-9]+")
+          echo "The installer put agy $installed in $AGY"
+          if [ "$installed" != "$AGY_VERSION" ]; then
+            case "$(uname -m)" in
+              x86_64) where=linux-x64/cli_linux_x64.tar.gz; sum=$AGY_SHA512_X64 ;;
+              aarch64) where=linux-arm/cli_linux_arm64.tar.gz; sum=$AGY_SHA512_ARM64 ;;
+              *) echo "::error::no pinned agy for $(uname -m)"; exit 1 ;;
+            esac
+            { curl -fsSL -o /tmp/agy.tar.gz \
+                "https://storage.googleapis.com/antigravity-public/antigravity-cli/$AGY_RELEASE/$where" \
+              && echo "$sum  /tmp/agy.tar.gz" | sha512sum -c --quiet - \
+              && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
+              && install -m 755 /tmp/antigravity "$AGY"; } \
+              || { echo "::error::agy $AGY_VERSION could not be put in place of $installed"; exit 1; }
+            [ "$(timeout 60 "$AGY" --version | grep -Eom1 "[0-9]+[.][0-9]+[.][0-9]+")" = "$AGY_VERSION" ] \
+              || { echo "::error::agy in $AGY is not $AGY_VERSION"; exit 1; }
+          fi
+          OA_REAL_AGY="$AGY" OA_REAL_AGY_VERSION="$AGY_VERSION" /app/.venv/bin/python -m pytest \
+            "$AGY_TESTS::test_the_real_agy_starts_in_its_kept_home_and_answers_initialize" \
+            "$AGY_TESTS::test_the_real_agy_is_found_where_its_installer_puts_it_and_reads_signed_out" \
+            "$AGY_TESTS::test_the_docker_install_shows_the_sign_in_the_image_runs" \
+            "$AGY_TESTS::test_a_turn_on_the_real_agy_runs_on_openalgos_settings_and_ends_signed_out" \
             -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-agy --timeout 300 -rfEs \
             | tee /tmp/agy-test.log \
-            || { echo "::error::OpenAlgo could not start the real Antigravity CLI in the image"; exit 1; }
-          grep -q "1 passed" /tmp/agy-test.log \
-            || { echo "::error::the real Antigravity check did not run"; exit 1; }
+            || { echo "::error::the real Antigravity CLI did not start, read or refuse as OpenAlgo expects in the image"; exit 1; }
+          grep -Eq "^4 passed(, [0-9]+ warnings?)? in " /tmp/agy-test.log \
+            || { echo "::error::the real Antigravity checks did not all run"; exit 1; }
+          '
+          docker run --rm -v "$VOLUME:/home/appuser" -e AGY_VERSION -e AGY_TESTS --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          OA_REAL_AGY="$HOME/.local/bin/agy" OA_REAL_AGY_VERSION="$AGY_VERSION" OA_REAL_AGY_AGAIN=1 \
+            /app/.venv/bin/python -m pytest \
+            "$AGY_TESTS::test_the_real_agy_and_its_kept_home_outlive_the_container" \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-agy --timeout 300 -rfEs \
+            | tee /tmp/agy-test.log \
+            || { echo "::error::a new container did not find agy and its home as the last one left them"; exit 1; }
+          grep -Eq "^1 passed(, [0-9]+ warnings?)? in " /tmp/agy-test.log \
+            || { echo "::error::the kept home check did not run"; exit 1; }
+          '
+          docker run --rm --user root -v "$VOLUME:/home/appuser" -e AGY_VERSION -e AGY_TESTS \
+            --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          cd /app
+          kept_off() {
+            runuser -u appuser -- env HOME=/home/appuser OA_REAL_AGY=/home/appuser/.local/bin/agy \
+              OA_REAL_AGY_VERSION="$AGY_VERSION" OA_REAL_AGY_REFUSED="$1" \
+              /app/.venv/bin/python -m pytest \
+              "$AGY_TESTS::test_what_root_left_in_the_container_keeps_the_real_agy_off" \
+              -q -s -o addopts= -p no:cacheprovider --basetemp="/tmp/pytest-agy-$1" --timeout 300 -rfEs \
+              | tee "/tmp/agy-$1.log"
+            grep -Eq "^1 passed(, [0-9]+ warnings?)? in " "/tmp/agy-$1.log"
+          }
+          mkdir -p /etc/antigravity && echo "{}" > /etc/antigravity/admin_settings.json
+          kept_off policy || { echo "::error::an administrator policy file did not keep Antigravity off"; exit 1; }
+          rm /etc/antigravity/admin_settings.json
+          install -o root -g root -m 600 /dev/null \
+            /home/appuser/.local/state/openalgo/engines/home-antigravity/home/.gemini/antigravity-cli/antigravity-oauth-token
+          kept_off other-owner || { echo "::error::a sign-in file of another owner did not keep Antigravity off"; exit 1; }
           '
 
       # The real Grok Build, signed out, inside the image, installed as a

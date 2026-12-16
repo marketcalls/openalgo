@@ -187,10 +187,10 @@ Then open Agent settings, Engines, and choose Check again: OpenAlgo finds `agy` 
 If you would rather sign in from a terminal, run this in the same home:
 
 ```bash
-docker exec -it openalgo-web env HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 /home/appuser/.local/bin/agy login
+docker exec -it openalgo-web env AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home USERPROFILE=/home/appuser/.local/state/openalgo/engines/home-antigravity/home XDG_CONFIG_HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/config XDG_DATA_HOME=/home/appuser/.local/share /home/appuser/.local/bin/agy login
 ```
 
-- **The `HOME=` part matters.** OpenAlgo runs Antigravity in a home of its own, so your own Antigravity settings, MCP servers, plugins and rules never load in a chat. The sign-in has to be made in that home, which is on the volume, so an image update keeps it. Agent settings shows the command with the right home for your container.
+- **The `HOME=` and `XDG_CONFIG_HOME=` parts matter.** OpenAlgo runs Antigravity in a home of its own, so your own Antigravity settings, MCP servers, plugins and rules never load in a chat. The sign-in has to be made in that home, which is on the volume, so an image update keeps it. Agent settings shows the command with the right home for your container.
 - **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites Antigravity's settings in that home: its shell, file and web actions are denied and every action of its own must ask, and OpenAlgo refuses each request. Orders are not offered to Antigravity.
 - **An Antigravity administrator policy file** (`/etc/antigravity/admin_settings.json`) in the container keeps Antigravity off, with a sentence naming the file. The image has none.
 
@@ -264,7 +264,7 @@ The script will ask you for:
 - Whether to enable Remote MCP (optional)
 - Whether AI clients connected through Remote MCP may place, modify and cancel live orders (asked only when you enable it; defaults to No)
 - Whether to set up fail2ban (optional, default No)
-- Whether to install Claude Code, Codex and Grok Build in the container for the Agent (optional, default No). It installs them only; you run each sign-in yourself, and the script prints the commands at the end
+- Whether to install Claude Code, Codex, Grok Build and Antigravity in the container for the Agent (optional, default No). It installs them only; you run each sign-in yourself, and the script prints the commands at the end
 - Confirmation to proceed
 
 It does not ask for your broker. After installation, sign in, open **Broker Configuration**, choose your broker and add its keys. Register `https://<your-domain>/<broker>/callback` in your broker's developer console; Broker Configuration shows it when you choose the broker. Reinstalling over an existing `/opt/openalgo` keeps its `.env` and keys.
