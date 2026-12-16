@@ -17,6 +17,7 @@ want.
 - ``ag_skill``           one row per skill a bot learned: how to do one kind of task
 - ``ag_skill_change``    one row per write to a bot's skills, before and after, for Undo
 - ``ag_conversation``    what the UI lists
+- ``ag_conversation_id_floor``  the highest id a conversation was given, so none is reused
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a message sent while its chat answered: steered in, or sent next
 - ``ag_check_back``      a time a bot set to come back to a chat, and what to check
@@ -87,12 +88,15 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     cast,
+    event,
     false,
     func,
     not_,
     or_,
+    select,
     true,
 )
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import Mapped, Query, Session, mapped_column, scoped_session, sessionmaker
@@ -696,6 +700,72 @@ class AgConversation(Base):
     )
 
     __table_args__ = (Index("ix_ag_conversation_user_updated", "user_id", "updated_at"),)
+
+
+class AgConversationIdFloor(Base):
+    """The highest id a conversation was given; a new one is numbered above it.
+
+    SQLite numbers a new row one above the highest id still in its table, so
+    deleting the newest conversation would give its id to the next one, with
+    whatever is still written under that id: the answer a stopped turn stores,
+    an engine session, audit and usage rows. ``AUTOINCREMENT`` keeps such a
+    floor too, but SQLite adds it only by rebuilding the table.
+    """
+
+    __tablename__ = "ag_conversation_id_floor"
+
+    id = Column(Integer, primary_key=True)
+    highest = Column(Integer, nullable=False)
+
+
+_FLOOR_ROW = 1
+
+
+def _newest_id() -> Any:
+    return func.coalesce(select(func.max(AgConversation.id)).scalar_subquery(), 0)
+
+
+def _highest_given() -> Any:
+    floor = (
+        select(AgConversationIdFloor.highest)
+        .where(AgConversationIdFloor.id == _FLOOR_ROW)
+        .scalar_subquery()
+    )
+    return func.max(func.coalesce(floor, 0), _newest_id())
+
+
+def _raise_floor(connection: Any, given: Any) -> None:
+    raised = sqlite_insert(AgConversationIdFloor).values(id=_FLOOR_ROW, highest=given)
+    connection.execute(
+        raised.on_conflict_do_update(
+            index_elements=[AgConversationIdFloor.id],
+            set_={"highest": raised.excluded.highest},
+            where=raised.excluded.highest > AgConversationIdFloor.highest,
+        )
+    )
+
+
+@event.listens_for(AgConversation, "before_insert")
+def _number_above_the_floor(_mapper: Any, connection: Any, target: AgConversation) -> None:
+    if target.id is None and connection.dialect.name == "sqlite":
+        target.id = select(_highest_given() + 1).scalar_subquery()
+
+
+@event.listens_for(AgConversation, "after_insert")
+def _keep_the_floor(_mapper: Any, connection: Any, target: AgConversation) -> None:
+    if connection.dialect.name == "sqlite":
+        _raise_floor(connection, target.id)
+
+
+def settle_conversation_id_floor() -> None:
+    """Raise the floor to the highest conversation id, for a store from before it.
+
+    Raises:
+        SQLAlchemyError: The floor could not be written; it is rolled back.
+    """
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as connection:
+            _raise_floor(connection, select(_newest_id()).scalar_subquery())
 
 
 class AgMessage(Base):
@@ -1427,6 +1497,10 @@ def init_db() -> None:
         db_session.rollback()
         db_session.remove()
         return
+    try:
+        settle_conversation_id_floor()
+    except SQLAlchemyError:
+        logger.exception("Agent DB: could not keep the highest conversation id")
     try:
         from services.agent.mcp.store import seed_connector_rows
 
@@ -4130,6 +4204,23 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
 # Messages
 # ---------------------------------------------------------------------------
 
+#: The error of a write into a chat deleted before it landed.
+CONVERSATION_GONE = "This chat was deleted"
+
+
+def _chat_is_there(conversation_id: int) -> bool:
+    """Whether a write's chat still exists, read once the write is flushed.
+
+    The flush holds SQLite's write lock until the commit, so a delete either
+    committed first and the chat reads as gone, or commits after and takes the
+    write's rows with the chat.
+    """
+    db_session.flush()
+    return (
+        db_session.query(AgConversation.id).filter(AgConversation.id == conversation_id).first()
+        is not None
+    )
+
 
 def add_message(
     conversation_id: int,
@@ -4144,7 +4235,8 @@ def add_message(
     """Append one turn, and move its conversation to the top of the list.
 
     Both writes share one transaction, so a listed conversation can never sort
-    above a message it does not have or below one it does.
+    above a message it does not have or below one it does, and a chat deleted
+    while its answer ran never gets that answer.
 
     Args:
         conversation_id: The conversation this turn belongs to.
@@ -4156,7 +4248,8 @@ def add_message(
         sent_mid_turn: Whether the running answer took this ``user`` row in.
 
     Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
+        ``(payload, error)``. Exactly one of the two is not None; the error is
+        :data:`CONVERSATION_GONE` when the chat was deleted.
     """
     if role not in MESSAGE_ROLES:
         return None, f"Unknown message role '{role}'"
@@ -4173,9 +4266,15 @@ def add_message(
             sent_mid_turn=sent_mid_turn,
         )
         db_session.add(row)
-        db_session.query(AgConversation).filter(AgConversation.id == conversation_id).update(
-            {"updated_at": utcnow()}, synchronize_session=False
+        moved = (
+            db_session.query(AgConversation)
+            .filter(AgConversation.id == conversation_id)
+            .update({"updated_at": utcnow()}, synchronize_session=False)
         )
+        if not moved:
+            db_session.rollback()
+            logger.info("Conversation %s was deleted; its message is not stored", conversation_id)
+            return None, CONVERSATION_GONE
         db_session.commit()
         return message_to_dict(row), None
     except Exception:
@@ -4774,7 +4873,8 @@ def add_check_back(
     """Store a check-back unless its chat or its bot already waits on as many as they may.
 
     Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
+        ``(payload, error)``. Exactly one of the two is not None; the error is
+        :data:`CONVERSATION_GONE` when the chat was deleted.
     """
     try:
         waiting = db_session.query(AgCheckBack).filter(
@@ -4796,6 +4896,9 @@ def add_check_back(
             options=dict(options) if options else None,
         )
         db_session.add(row)
+        if not _chat_is_there(conversation_id):
+            db_session.rollback()
+            return None, CONVERSATION_GONE
         db_session.commit()
         return check_back_to_dict(row), None
     except Exception:
@@ -5164,7 +5267,8 @@ def add_watch(
     """Store a watch unless its chat, its bot or its trader already has as many as they may.
 
     Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
+        ``(payload, error)``. Exactly one of the two is not None; the error is
+        :data:`CONVERSATION_GONE` when the chat was deleted.
     """
     if watch.condition not in WATCH_CONDITIONS:
         raise ValueError(f"Unknown watch condition {watch.condition!r}")
@@ -5199,6 +5303,9 @@ def add_watch(
             options=dict(watch.options) or None,
         )
         db_session.add(row)
+        if not _chat_is_there(conversation_id):
+            db_session.rollback()
+            return None, CONVERSATION_GONE
         db_session.commit()
         return watch_to_dict(row), None
     except Exception:
@@ -5603,7 +5710,7 @@ def open_inbox_item(
     settled: str | None = None,
 ) -> int | None:
     """Store an open item, or with ``settled`` one already settled with that outcome; its id,
-    or None when it could not be stored.
+    or None when it could not be stored or its chat was deleted.
 
     An item of a run's own chat carries the run's routine, so deleting the
     routine settles it.
@@ -5612,7 +5719,12 @@ def open_inbox_item(
     try:
         row = _inbox_row(user_id, bot_id, conversation_id, item, settled)
         db_session.add(row)
-        db_session.flush()
+        if conversation_id is not None and not _chat_is_there(conversation_id):
+            db_session.rollback()
+            logger.info(
+                "Conversation %s was deleted; its inbox item is not opened", conversation_id
+            )
+            return None
         _prune_settled(user_id)
         db_session.commit()
         return int(row.id)
