@@ -793,6 +793,17 @@ def permissions_2(bridge_name: str | None) -> list[dict[str, str]]:
     return rules
 
 
+def policies_2(bridge_name: str | None) -> list[dict[str, str]]:
+    """opencode 2.5.1's ``policies`` for a child: no MCP server is used but the
+    bridge, whatever document names it, and no skill. Its last matching rule
+    in a document wins."""
+    rules = [{"action": "mcp.use", "resource": "*", "effect": "deny"}]
+    if bridge_name:
+        rules.append({"action": "mcp.use", "resource": bridge_name, "effect": "allow"})
+    rules.append({"action": "skill.use", "resource": "*", "effect": "deny"})
+    return rules
+
+
 def launch_config_2(bridge_name: str | None) -> str:
     """``OPENCODE_CONFIG_CONTENT`` for an opencode 2.5.1 child.
 
@@ -800,7 +811,10 @@ def launch_config_2(bridge_name: str | None) -> str:
     project, integration and remote ones and adds each document's agent rules
     after every global rule, so the ``build`` agent's rules here come last and
     win. Automations, which run sessions of their own, and the hidden
-    ``title`` agent's model call are off.
+    ``title`` agent's model call are off. Its policies keep every MCP server
+    but the bridge from starting, a Console workspace's remote ones included,
+    unless an earlier document's policy allows one by name (opencode 2.5.1
+    takes the earliest document's matching policy).
     """
     rules = permissions_2(bridge_name)
     return json.dumps(
@@ -809,6 +823,7 @@ def launch_config_2(bridge_name: str | None) -> str:
             "default_agent": "build",
             "permissions": rules,
             "agents": {"build": {"permissions": rules}, "title": {"disabled": True}},
+            "policies": policies_2(bridge_name),
         }
     )
 
@@ -1110,9 +1125,15 @@ SPEC = EngineSpec(
 # in its data folder. Every child runs on the trader's own data folder and
 # database, so it offers each plan and provider the trader's own `opencode auth
 # login` signed in to, with a home and a configuration, cache and state folder
-# of OpenAlgo's own, so none of the trader's configuration, plugins or MCP
-# servers load. Its sign-in listing keeps `--standalone`: without it, opencode
-# 2.5.1 starts the trader's background service.
+# of OpenAlgo's own, so the trader's own configuration files, plugins and
+# agents never load. Its sign-in listing keeps `--standalone`: without it,
+# opencode 2.5.1 starts the trader's background service.
+#
+# Known open risk: an OpenCode Console sign-in brings that workspace's
+# configuration document, which loads before this one and no setting of a
+# child's turns off. Its instructions reach every turn's prompt; its remote MCP
+# servers start only where the workspace's own policy allows them by name, and
+# their tools are never offered (``permissions_2``).
 #
 # Known open risk: every server opencode 2.5.1 starts, an acp child's own
 # included, runs the automation scheduler on that database while no other live
