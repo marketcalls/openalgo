@@ -790,6 +790,17 @@ class TestLiveStatus:
 
 
 class TestBridge:
+    def test_a_bare_bridge_token_codex_prints_is_logged_hidden(self, engines, mounted, tmp_path):
+        token = mounted.mcp_server["env"][bridge_host.TOKEN_ENV]
+        set_knobs(engines.home, "codex", stderr_first=[f"mcp server oa env {token}\n"])
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert text(frames) == ANSWER
+        logged = b"".join(path.read_bytes() for path in (tmp_path / "log" / "engines").iterdir())
+        assert b"mcp server oa env [hidden]" in logged
+        assert token.encode() not in logged
+
     def test_a_bridge_call_is_tool_start_then_tool_end(self, engines, mounted):
         set_knobs(
             engines.home, "codex", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}

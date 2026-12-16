@@ -20,7 +20,7 @@ import importlib
 import re
 import string
 import sys
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qs, parse_qsl, urlsplit
@@ -363,6 +363,17 @@ class SignIn:
     pasted: PastedCode | None = None
     terminal_in_own_home: bool = False
 
+    def signed_out(self, title: str, then: str) -> str:
+        """The sentence for a CLI OpenAlgo finds signed out, ending with ``then``. An
+        own-home sign-in is OpenAlgo's alone, and the sentence says so."""
+        if not self.terminal_in_own_home:
+            return f"{title} is not signed in on the machine running OpenAlgo. {then}"
+        return (
+            f"{title} is not signed in for OpenAlgo. OpenAlgo's sign-in to {title} is its own, "
+            f"apart from your own {title}, and signing in or out of it never changes yours. "
+            f"{then}"
+        )
+
     @property
     def started_by_openalgo(self) -> bool:
         if self.login_args is None:
@@ -406,6 +417,11 @@ class StatusCheck:
     what would loosen the CLI's tools, found by existence checks alone; it is
     asked before the command at every status check and at every turn start,
     and its sentence is the answer.
+
+    ``background_only``: the command starts a server of the CLI's own, which
+    takes seconds, so only the background check runs it, with up to
+    ``timeout_s``. A turn of a ``gates_turns`` spec reads that check's answer
+    instead of asking again.
     """
 
     args: tuple[str, ...]
@@ -413,6 +429,8 @@ class StatusCheck:
     confirm_signed_out: int = 1
     gates_turns: bool = False
     refuse: Callable[[], str | None] | None = None
+    background_only: bool = False
+    timeout_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -594,6 +612,12 @@ class EngineModel:
 #: Reads the models a CLI printed: its models in order, and the default it names, if any.
 ModelParser = Callable[["ProbeOutput"], tuple[tuple[EngineModel, ...], str | None]]
 
+#: Reads the model option of a session an ACP agent opened: its ``(value,
+#: name)`` options in order and its current value, to its models and default.
+AcpModelReader = Callable[
+    [Sequence[tuple[str, str]], str | None], tuple[tuple[EngineModel, ...], str | None]
+]
+
 
 @dataclass(frozen=True)
 class ModelList:
@@ -601,27 +625,39 @@ class ModelList:
 
     With ``live_args`` the CLI itself is asked: those arguments start it to
     answer the model listing of its protocol (Codex's app-server answers
-    ``model/list``), or, with ``parse``, to print its models, which ``parse``
-    reads with the default it names, if any. Without them, ``listed`` is
-    OpenAlgo's own list, kept for a CLI that has no way to list its models;
-    the account's plan still decides which of them it can use.
+    ``model/list``; an ACP agent opens a session, whose model option
+    ``acp_models`` reads, and deletes it), or, with ``parse``, to print its
+    models, which ``parse`` reads with the default it names, if any. Without
+    them, ``listed`` is OpenAlgo's own list, kept for a CLI that has no way to
+    list its models; the account's plan still decides which of them it can use.
+
+    ``signs_in``: the program's own list is its sign-in. It lists the models
+    of every provider it can run, and its free ones need none, so a list with
+    models is signed in and an empty one signed out; its ``StatusCheck`` only
+    names the sign-ins and refuses one that would loosen its tools.
     """
 
     listed: tuple[EngineModel, ...] = ()
     live_args: tuple[str, ...] = ()
     parse: ModelParser | None = None
+    acp_models: AcpModelReader | None = None
     #: A turn on the engine's default names the default ``parse`` read, which
     #: the program run with OpenAlgo's own homes would not choose itself.
     default_named: bool = False
     #: With ``default_named``: that default read against the last list the
     #: program gave, for when its list could not be read now.
     default_unlisted: Callable[[Collection[str]], str | None] | None = None
+    signs_in: bool = False
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
             raise ValueError("A ModelList takes listed or live_args, not both.")
-        if self.parse is not None and not self.live_args:
-            raise ValueError("A ModelList's parse reads what its live_args print.")
+        if (self.parse is not None or self.acp_models is not None) and not self.live_args:
+            raise ValueError("A ModelList reads what its live_args answer.")
+        if self.parse is not None and self.acp_models is not None:
+            raise ValueError("A ModelList reads printed models or an ACP session, not both.")
+        if self.signs_in and not self.live_args:
+            raise ValueError("Only a list the program gives can be its sign-in.")
 
 
 @dataclass(frozen=True)
@@ -650,6 +686,11 @@ class EngineSpec:
     CLI would otherwise take from the operator's data folder or from the
     machine. Only a ``private_home`` spec has them.
 
+    ``version_keeps_out`` names the variables a ``--version`` child goes
+    without, inherited or set: the first one runs before the program's version
+    picks its spec (:meth:`at_version`), so it must reach no folder of the
+    operator's and no database, whichever release the program is.
+
     ``private_home_kept`` is for a CLI that keeps in that folder what a later
     run needs, such as its sign-in when the machine has no keyring or the
     sessions a later turn resumes: on POSIX the engine's folder is then
@@ -657,6 +698,15 @@ class EngineSpec:
     scratch root in ``/tmp``, so it outlives a reboot and, in Docker, where
     ``HOME`` is on the ``openalgo_home`` volume, a recreated container
     (``procs.private_home_path``). Only a ``private_home`` spec has it.
+
+    ``private_home_per_instance`` gives each OpenAlgo install its own such folder,
+    ``home-<kind>-<install>`` (:mod:`services.agent.engines.instance`), for a CLI
+    whose data there (its sign-in, its sessions) must never be read or deleted
+    by another install under the same account. Only a ``private_home`` spec has it.
+
+    ``by_version`` picks the spec for the program's version, for a CLI whose
+    releases OpenAlgo must start, ask and confine differently (OpenCode 1 and
+    2); every spec it gives has this one's kind. See :meth:`at_version`.
     """
 
     kind: str
@@ -689,9 +739,22 @@ class EngineSpec:
     private_home: bool = False
     private_paths: Mapping[str, str] = field(default_factory=dict)
     private_home_kept: bool = False
+    private_home_per_instance: bool = False
+    version_keeps_out: tuple[str, ...] = ()
     hooks: Mapping[str, Callable[..., object]] = field(default_factory=dict)
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None
+    by_version: Callable[[str | None], EngineSpec] | None = None
+
+    def at_version(self, version: str | None) -> EngineSpec:
+        """The spec for this engine's program at ``version``: :attr:`by_version`'s
+        pick, else this spec."""
+        if self.by_version is None:
+            return self
+        picked = self.by_version(version)
+        if picked.kind != self.kind:
+            raise ValueError(f"{self.kind}'s spec for {version} is {picked.kind}'s")
+        return picked
 
     def __post_init__(self) -> None:
         if self.protocol not in PROTOCOLS:
@@ -708,6 +771,8 @@ class EngineSpec:
             raise ValueError(f"{self.kind} has private paths but no private home")
         if self.private_home_kept and not self.private_home:
             raise ValueError(f"{self.kind} has a kept private home but no private home")
+        if self.private_home_per_instance and not self.private_home:
+            raise ValueError(f"{self.kind} has a private home per install but no private home")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""
@@ -747,12 +812,30 @@ class UnknownEngine(KeyError):
     """Raised by :func:`get_spec` for a kind this release does not define."""
 
 
-def get_spec(kind: str) -> EngineSpec:
-    """The spec for ``kind``. Raises :class:`UnknownEngine` for anything else."""
+#: The version of each kind's program as the last engine check found it.
+_found_versions: dict[str, str | None] = {}
+
+
+def follow_versions(found: Mapping[str, str | None]) -> None:
+    """Make :func:`get_spec` give the spec for these programs' versions, by kind:
+    the engine check's answer, every kind it checked."""
+    global _found_versions
+    _found_versions = dict(found)
+
+
+def base_spec(kind: str) -> EngineSpec:
+    """``kind``'s spec as its module defines it, whatever program was found.
+    Raises :class:`UnknownEngine` for anything else."""
     module = _SPEC_MODULES.get(kind)
     if module is None:
         raise UnknownEngine(kind)
     return importlib.import_module(module).SPEC
+
+
+def get_spec(kind: str) -> EngineSpec:
+    """The spec for ``kind``'s program as the last engine check found it
+    (:meth:`EngineSpec.at_version`). Raises :class:`UnknownEngine` for anything else."""
+    return base_spec(kind).at_version(_found_versions.get(kind))
 
 
 def all_specs() -> tuple[EngineSpec, ...]:

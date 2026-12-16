@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -246,9 +246,22 @@ class Step:
     engine_said: str | None = None
 
 
+#: How long a stopped turn usually gets to end itself before its tree is killed.
+INTERRUPT_GRACE_S = 0.75
+
+
 def never() -> bool:
     """A Stop that never comes, for a launch outside a runner."""
     return False
+
+
+@dataclass(frozen=True)
+class Launched:
+    """How a turn's program was started: its argv, environment and folder."""
+
+    argv: tuple[str, ...]
+    env: Mapping[str, str]
+    cwd: Path
 
 
 class TurnProtocol(Protocol):
@@ -291,6 +304,11 @@ class TurnProtocol(Protocol):
         kill; empty when it has no such request."""
         ...
 
+    #: How long a stopped turn may take to end itself after :meth:`interrupt`
+    #: before its tree is killed. Read at every check, so it may grow while the
+    #: protocol ends the turn.
+    interrupt_grace_s: float
+
     #: Whether :meth:`steer` passes pictures on; one that does not is never given any.
     steers_images: bool
 
@@ -308,6 +326,21 @@ class TurnProtocol(Protocol):
         """The breach of a tool of the CLI's own still running when the turn ended
         (Stop, a limit, an exit), or None. A protocol that judges each such call when
         it starts has none."""
+        ...
+
+    def settle(self, launched: Launched, breached: bool) -> str | None:
+        """Called once the turn's tree is gone and before its conversation is
+        released, with how the program was started.
+
+        Security invariant: an engine that keeps its sessions where another
+        program may take up one left unfinished (OpenCode 2.x, whose background
+        service takes up a busy session) must leave none such behind. After a
+        breach the session goes without a copy.
+
+        Returns:
+            The session the conversation goes on with, "" for none, or None
+            when nothing changed.
+        """
         ...
 
     def close(self) -> None:

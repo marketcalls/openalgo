@@ -59,12 +59,21 @@ from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
+from services.agent.engines.acp import sessions
 from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec, tool_prefix_of
-from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation, never
+from services.agent.engines.turn import (
+    INTERRUPT_GRACE_S,
+    Launched,
+    Step,
+    TurnImage,
+    TurnRequest,
+    Violation,
+    never,
+)
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -104,6 +113,11 @@ RETRY_LIMIT_S = 90.0
 #: open, before the reply ends: long enough for a reasoning model that thinks
 #: at high effort without streaming its thoughts.
 NO_PROGRESS_S = 20 * 60.0
+#: How long each request that keeps a stopped turn's session by a fork may take.
+FORK_TIMEOUT_S = 5.0
+#: How long a stopped turn may take to end once its session is being forked: the
+#: fork and the delete.
+FORK_GRACE_S = 2 * FORK_TIMEOUT_S + 2.0
 #: The most of the reply's last words a silent turn's sentence repeats.
 LAST_WORDS_CHARS = 160
 MAX_NAME_CHARS = 64
@@ -219,6 +233,12 @@ def _given_digest(session_id: str) -> str | None:
         return _given.get(session_id)
 
 
+def _copy_given(original: str, copy: str) -> None:
+    digest = _given_digest(original)
+    if digest is not None:
+        _remember_given(copy, digest)
+
+
 def _remember_given(session_id: str, digest: str) -> None:
     with _given_lock:
         _given[session_id] = digest
@@ -250,10 +270,9 @@ def forget_given() -> None:
         _given.clear()
 
 
-def signed_out(title: str) -> str:
-    return (
-        f"{title} is not signed in on the machine running OpenAlgo. Sign in to {title} in "
-        "Agent settings, then send your message again."
+def signed_out(spec: EngineSpec) -> str:
+    return spec.sign_in.signed_out(
+        spec.title, f"Sign in to {spec.title} in Agent settings, then send your message again."
     )
 
 
@@ -261,6 +280,13 @@ def session_gone(title: str) -> str:
     return (
         f"{title} no longer had this conversation, so it starts afresh and does not see the "
         "earlier messages."
+    )
+
+
+def session_in_use(title: str) -> str:
+    return (
+        f"OpenAlgo is still settling this conversation's {title} session from an earlier "
+        "reply, so this one was stopped. Send it again in a minute."
     )
 
 
@@ -440,6 +466,7 @@ class AcpStream:
     """One ACP turn. See the module docstring."""
 
     steers_images = False
+    interrupt_grace_s = INTERRUPT_GRACE_S
 
     def __init__(self, spec: EngineSpec, request: TurnRequest) -> None:
         if not isinstance(spec.launch, AcpLaunch):
@@ -462,6 +489,12 @@ class AcpStream:
         self._switched: set[str] = set()
         self._session_id: str | None = None
         self._reported = request.session_id
+        self._fork: str | None = None
+        self._prompted: str | None = None
+        self._marked: list[str] = []
+        self._prompt_finished = False
+        self._original_gone = False
+        self._occupied: Path | None = None
         self._loading = False
         self._fresh = True
         self._prompt_sent = False
@@ -496,7 +529,11 @@ class AcpStream:
         env: MutableMapping[str, str],
         cancelled: Callable[[], bool] = never,
     ) -> list[str]:
-        self._cwd = str(procs.conversation_dir(self._request.conversation_id))
+        folder = procs.conversation_dir(self._request.conversation_id)
+        self._cwd = str(folder)
+        if self._launch.settles_sessions and self._occupied is None:
+            sessions.occupy(folder)
+            self._occupied = folder
         self._launched_at = time.monotonic()
         if self._launch.prepare is not None:
             if not hold_home(self._spec.kind, self, cancelled):
@@ -557,9 +594,16 @@ class AcpStream:
 
     def on_stderr(self, line: bytes) -> Step:
         hook = self._launch.stderr_failure
-        if hook is None or self._ended or self._stopping or not self._prompt_sent:
+        if hook is None or not self._reading_failures():
             return Step()
-        failure = hook(line.decode("utf-8", "replace"), self._model or self._request.model)
+        return self._model_failed(
+            hook(line.decode("utf-8", "replace"), self._model or self._request.model)
+        )
+
+    def _reading_failures(self) -> bool:
+        return not self._ended and not self._stopping and self._prompt_sent
+
+    def _model_failed(self, failure: ModelFailure | None) -> Step:
         if failure is None:
             return Step()
         words = masked(failure.words)
@@ -598,6 +642,9 @@ class AcpStream:
         )
         if late is None:
             return Step()
+        if late in ("session/fork", "session/delete"):
+            self._waiting.clear()
+            return self._fork_failed(late, "no answer in time")
         logger.warning(f"{self._spec.title} did not answer {late} in time; the reply was stopped")
         return self._refuse(
             f"{self._spec.title} did not answer in time, so OpenAlgo stopped the reply. Try again.",
@@ -694,7 +741,41 @@ class AcpStream:
             and call_id not in self._rejected
         ]
 
+    def settle(self, launched: Launched, breached: bool) -> str | None:
+        """Leave no session of a ``settles_sessions`` engine unfinished: fork the
+        prompted one, then delete it, from a cleanup child; after a breach,
+        delete it and any fork without one."""
+        session = self._prompted
+        if not self._launch.settles_sessions or session is None:
+            return None
+        title = self._spec.title
+        if self._original_gone or (self._prompt_finished and not breached):
+            sessions.mark_settled(self._spec, session)
+            return None
+        saved = self._fork
+        doomed = [session, saved] if breached and saved is not None else [session]
+        copy = None if breached or saved is not None else session
+        settled = sessions.settle(title, launched, doomed, fork=copy)
+        if session in settled.deleted:
+            sessions.mark_settled(self._spec, session)
+        else:
+            logger.warning(f"{title} kept session {session}; the next sweep removes it")
+        if breached:
+            return ""
+        if saved is not None:
+            return None
+        if settled.fork is not None:
+            _copy_given(session, settled.fork)
+            return settled.fork
+        return "" if session in settled.deleted else None
+
     def close(self) -> None:
+        if self._occupied is not None:
+            sessions.vacate(self._occupied)
+            self._occupied = None
+        for session in self._marked:
+            sessions.hand_over(self._spec, session)
+        self._marked.clear()
         self._free_home()
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
@@ -800,7 +881,57 @@ class AcpStream:
             return self._configured(result)
         if method == "session/prompt":
             return self._completed(result)
+        if method == "session/fork":
+            return self._forked(result.get("sessionId"))
+        if method == "session/delete":
+            return self._deleted()
         return Step()
+
+    def _stopped(self) -> Step:
+        """End a stopped turn, first forking its session and deleting the original
+        where the launch keeps a stopped session that way."""
+        capabilities = self._capabilities.get("sessionCapabilities")
+        offered = capabilities if isinstance(capabilities, dict) else {}
+        session = self._prompted
+        if (
+            not self._launch.settles_sessions
+            or session is None
+            or not isinstance(offered.get("fork"), dict)
+            or not isinstance(offered.get("delete"), dict)
+        ):
+            return self._cancelled()
+        self.interrupt_grace_s = FORK_GRACE_S
+        params = {"sessionId": session, "cwd": self._cwd, "mcpServers": []}
+        return Step(send=[self._ask("session/fork", params, FORK_TIMEOUT_S)])
+
+    def _cancelled(self) -> Step:
+        self._ended = True
+        return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
+
+    def _forked(self, fork: object) -> Step:
+        """Save the fork for the next turn first, then delete the stopped session."""
+        original = self._prompted
+        if not isinstance(fork, str) or not _SESSION_ID.fullmatch(fork) or original is None:
+            logger.warning(f"{self._spec.title} forked a stopped session without a usable id")
+            return self._cancelled()
+        self._fork = fork
+        _copy_given(original, fork)
+        self._session_id = self._reported = fork
+        params = {"sessionId": original}
+        return Step(send=[self._ask("session/delete", params, FORK_TIMEOUT_S)], session_id=fork)
+
+    def _deleted(self) -> Step:
+        self._original_gone = True
+        return self._cancelled()
+
+    def _fork_failed(self, method: str, text: object) -> Step:
+        """A stopped session that could not be forked or deleted is settled once
+        the tree is gone; a fork already saved is kept."""
+        title = self._spec.title
+        logger.warning(
+            f"{title} did not answer {method} for a stopped session: {masked(str(text), 300)}"
+        )
+        return self._cancelled()
 
     def _prompt_answered(self) -> None:
         if self._session_id is not None:
@@ -1014,7 +1145,12 @@ class AcpStream:
             {"type": "image", "mimeType": image.mime, "data": image.data}
             for image in self._request.images
         ]
+        if self._launch.settles_sessions and self._session_id is not None:
+            if not sessions.mark_open(self._spec, self._session_id):
+                return self._refuse(session_in_use(self._spec.title), ErrorKind.INTERNAL)
+            self._marked.append(self._session_id)
         self._prompt_sent = True
+        self._prompted = self._session_id
         self._heard_at = time.monotonic()
         params = {"sessionId": self._session_id, "prompt": blocks}
         return Step(send=[self._ask("session/prompt", params, float("inf"))])
@@ -1042,8 +1178,9 @@ class AcpStream:
             unfinished = self.unfinished()
             if unfinished is not None:
                 return Step(violation=unfinished)
-            self._ended = True
-            return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
+            return self._stopped()
+        if method in ("session/fork", "session/delete"):
+            return self._fork_failed(method, text)
         self._ended = self._explained = True
         if method == "session/prompt" and self._launch.failure_of is not None:
             reason = self._launch.failure_of(error, self._model or self._request.model)
@@ -1064,7 +1201,7 @@ class AcpStream:
             kind, sentence = said
             return Error(message=sentence, kind=kind)
         if error.get("code") == -32000:
-            return Error(message=signed_out(title), kind=ErrorKind.SIGNED_OUT)
+            return Error(message=signed_out(self._spec), kind=ErrorKind.SIGNED_OUT)
         text = error.get("message")
         detail = text if isinstance(text, str) else ""
         if not detail.strip():
@@ -1098,6 +1235,11 @@ class AcpStream:
             return self._tool(update) if self._agent_named() else self._call_before_commands(update)
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             return self._chunk(kind, update.get("content"))
+        if kind == "session_info_update":
+            hook = self._launch.info_failure
+            if hook is None or not self._reading_failures():
+                return Step()
+            return self._model_failed(hook(update, self._model or self._request.model))
         if kind == "usage_update":
             used, size = _count(update.get("used")), _count(update.get("size"))
             if used or size:
@@ -1298,10 +1440,11 @@ class AcpStream:
         unfinished = self.unfinished()
         if unfinished is not None:
             return Step(violation=unfinished)
-        self._ended = True
         stop = result.get("stopReason")
         if stop == "cancelled" or self._stopping:
-            return Step([Done(reason=DoneReason.CANCELLED)], finished=True)
+            return self._stopped()
+        self._prompt_finished = True
+        self._ended = True
         frames: list[Frame] = []
         if stop == "refusal":
             self._explained = True

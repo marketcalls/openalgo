@@ -126,6 +126,29 @@ def test_a_kept_list_is_reused_until_a_fresh_one_is_asked_for(engines):
     assert len(app_server_calls(engines.home)) == 2
 
 
+def test_a_kept_list_is_not_given_for_another_profile_of_the_same_program(monkeypatch, tmp_path):
+    first = get_spec("opencode").at_version("1.19.6")
+    second = get_spec("opencode").at_version("2.5.1")
+    asked: list[str] = []
+
+    def read(spec, argv, *, env, cwd):
+        asked.append(spec.min_version)
+        listed = (EngineModel(f"opencode/{spec.min_version}", "A model"),)
+        return models.EngineModels("cli", listed, answered=True)
+
+    monkeypatch.setattr(models, "_read_live", read)
+    models.forget()
+    try:
+        for spec in (first, first, second):
+            models.engine_models(spec, ["opencode"], signed_in=True, env={}, cwd=tmp_path)
+        known = [model.id for model in models.known_models(second)]
+    finally:
+        models.forget()
+
+    assert asked == [first.min_version, second.min_version]
+    assert known == [f"opencode/{second.min_version}"]
+
+
 @pytest.mark.parametrize(
     ("mode", "note"),
     [

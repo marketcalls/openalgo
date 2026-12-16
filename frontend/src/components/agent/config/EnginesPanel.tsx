@@ -275,8 +275,18 @@ function TerminalSignIn({
 }
 
 function OwnSignInNote({ engine }: { engine: EngineSnapshot }) {
-  if (!engine.signs_in_own_home || engine.signed_in === true) return null
+  if (!engine.signs_in_own_home) return null
   const { title } = engine
+  if (engine.sign_in_per_provider) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        OpenAlgo's sign-ins to {title} are its own, apart from your own {title}: it has none until
+        you add one with the command below, even where {title} is signed in on the machine running
+        OpenAlgo. Signing in or out with these commands never changes your own.
+      </p>
+    )
+  }
+  if (engine.signed_in === true) return null
   return (
     <p className="text-sm text-muted-foreground">
       OpenAlgo's sign-in to {title} is its own, apart from your own {title}: it reads Not signed in

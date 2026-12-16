@@ -84,6 +84,7 @@ from typing import Any
 
 from services.agent import events
 from services.agent.engines import procs
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.models import EngineModels, engine_models, outdated_models
 from services.agent.engines.models import forget as forget_models
 from services.agent.engines.procs import (
@@ -103,6 +104,7 @@ from services.agent.engines.spec import (
     all_specs,
     at_least,
     current_platform,
+    follow_versions,
     get_spec,
 )
 from services.agent.engines.status import SignInStatus, check_sign_in
@@ -575,6 +577,10 @@ def resolve_command(
     return resolved
 
 
+#: The ``VersionCheck`` outcomes that say nothing of which program is there.
+_VERSION_UNANSWERED = frozenset({"timeout", "failed"})
+
+
 @dataclass(frozen=True)
 class VersionCheck:
     """``outcome`` is ``ok``, ``not_found``, ``permission``, ``timeout``,
@@ -728,8 +734,8 @@ def _choose_copy(
     env: Mapping[str, str],
     cwd: Path,
 ) -> _Answered | EngineState:
-    """The first copy at or above the spec's floor, else the first older copy
-    that answered, else the first failure.
+    """The first copy at or above the floor of its own version's spec, else the
+    first older copy that answered, else the first failure.
 
     A copy that times out ends the search: the next one is not asked.
     """
@@ -745,7 +751,8 @@ def _choose_copy(
             continue
         check = probe_version(spec, argv, env=env, cwd=cwd, path=str(candidate))
         if check.outcome == "ok":
-            outdated = at_least(check.version, spec.min_version) is False
+            floor = spec.at_version(check.version).min_version
+            outdated = at_least(check.version, floor) is False
             answered = _Answered(candidate, argv, check.version, outdated)
             if not outdated:
                 return answered
@@ -828,7 +835,6 @@ def probe_engine(
     try:
         cwd, tmp = probe_dirs()
         version_env = child_env(spec, "version", search_path=search, tmp_dir=tmp, source=source)
-        status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
     except ScratchRootError as exc:
         logger.exception(f"Could not prepare the engines folder to check {spec.title}")
         return EngineState(
@@ -837,6 +843,8 @@ def probe_engine(
     chosen = _choose_copy(spec, to_try, dirs=dirs, source=source, env=version_env, cwd=cwd)
     if isinstance(chosen, EngineState):
         return replace(chosen, candidates=found, cli_path=cli_path)
+    spec = spec.at_version(chosen.version)
+    status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
 
     in_place = can_update_in_place(chosen.path)
     reason = None
@@ -858,6 +866,8 @@ def probe_engine(
             fresh=fresh_models,
             version=chosen.version,
         )
+        if spec.models.signs_in and sign_in.signed_in is True:
+            sign_in = signed_in_by_models(spec, sign_in, models)
     return EngineState(
         spec.kind,
         installed=True,
@@ -873,6 +883,20 @@ def probe_engine(
         sandbox_blocked=sandbox_blocked,
         models=models,
     )
+
+
+def signed_in_by_models(
+    spec: EngineSpec, status: SignInStatus, models: EngineModels
+) -> SignInStatus:
+    """``status`` as a ``ModelList.signs_in`` spec's model listing settles it:
+    signed in when the program offered a model, not when it answered with
+    none, unknown when it did not answer."""
+    if not models.answered:
+        detail = models.note or f"OpenAlgo could not ask {spec.title} for its models."
+        return replace(status, signed_in=None, detail=detail)
+    if not models.options:
+        return replace(status, signed_in=False)
+    return status
 
 
 #: The container ``docker-compose.yaml`` and ``install-docker.sh`` run OpenAlgo
@@ -985,6 +1009,8 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
         generation = _Generation(states, key, time.time(), time.monotonic())
         with _state_lock:
             _generation = generation
+            follow_versions({state.kind: state.version for state in states})
+        engine_sessions.after_check(states)
     except Exception:
         logger.exception("The engine check did not finish")
     finally:
@@ -1080,6 +1106,7 @@ def reset_state() -> None:
         _path_cache = None
     with _state_lock:
         _generation = None
+        follow_versions({})
         _in_flight = False
         _idle.set()
         _follow_up = None
@@ -1102,7 +1129,9 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     ``StatusCheck.refuse`` is asked every time. For a spec whose
     ``StatusCheck.gates_turns``, the CLI at ``argv`` is asked again unless a
     known answer let a turn start less than :data:`TURN_STATUS_FRESH_S`
-    before, and an unknown answer refuses the turn with its sentence.
+    before, and an unknown answer refuses the turn with its sentence. A
+    ``background_only`` check is never run here: the last engine check's
+    answer for the same program decides.
 
     Raises:
         ScratchRootError: The probe folder could not be made.
@@ -1113,6 +1142,8 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     refused = check.refuse() if check.refuse is not None else None
     if refused is not None or not check.gates_turns:
         return refused
+    if check.background_only:
+        return _checked_refusal(spec, argv, tmp_dir=tmp_dir)
     key = (spec.kind, *argv)
     with _state_lock:
         passed = _turn_passed.get(key)
@@ -1122,6 +1153,52 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     answer = check_sign_in(spec, list(argv), env=env_for(spec, "status", tmp_dir=tmp_dir), cwd=cwd)
     if answer.signed_in is None:
         return answer.detail or f"OpenAlgo could not ask {spec.title} about its sign-in."
+    with _state_lock:
+        _turn_passed[key] = time.monotonic()
+    return None
+
+
+def _checked_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str | None:
+    """Why the last engine check's answer does not let a turn of ``spec`` start, or None.
+
+    An answer older than :data:`TURN_STATUS_FRESH_S` holds only while the
+    program still reports the version the check found; a program changed in
+    place, gone or replaced refuses the turn and starts a check. A program that
+    does not answer twice does too, as one OpenAlgo could not ask, never as
+    one that changed."""
+    state = current_state(spec.kind)
+    if state is None or state.argv != tuple(argv) or state.sign_in is None:
+        return (
+            f"OpenAlgo has not checked this copy of {spec.title} yet. Choose Check again "
+            "in Agent settings, then try again."
+        )
+    if state.sign_in.signed_in is None:
+        return state.sign_in.detail or f"OpenAlgo could not ask {spec.title} about its sign-in."
+    key = (spec.kind, *argv)
+    with _state_lock:
+        passed = _turn_passed.get(key)
+    if time.time() - state.checked_at < TURN_STATUS_FRESH_S or (
+        passed is not None and time.monotonic() - passed < TURN_STATUS_FRESH_S
+    ):
+        return None
+    cwd, _ = probe_dirs()
+    env = env_for(spec, "version", tmp_dir=tmp_dir)
+    path = state.path or argv[0]
+    found = probe_version(spec, list(argv), env=env, cwd=cwd, path=path)
+    if found.outcome in _VERSION_UNANSWERED:
+        found = probe_version(spec, list(argv), env=env, cwd=cwd, path=path)
+    if found.outcome in _VERSION_UNANSWERED:
+        request_refresh()
+        return (
+            f"OpenAlgo could not ask {spec.title} its version just now. OpenAlgo is checking "
+            "it again; try again in a moment."
+        )
+    if found.outcome != "ok" or found.version != state.version:
+        request_refresh()
+        return (
+            f"{spec.title} changed since OpenAlgo last checked it. OpenAlgo is checking it "
+            "again; try again in a moment."
+        )
     with _state_lock:
         _turn_passed[key] = time.monotonic()
     return None
@@ -1371,11 +1448,16 @@ def _command_prompt_command(ctx: CommandContext, path: str, args: Iterable[str])
     return None if None in words else " ".join(word for word in words if word is not None)
 
 
-def shells_named(ctx: CommandContext, path: str | None, args: Iterable[str]) -> str:
+def shells_named(
+    ctx: CommandContext, path: str | None, args: Iterable[str], *, own_home: bool = False
+) -> str:
     """The shells a shown command runs in, as a sentence names them: PowerShell
-    alone for a Windows command written only for it."""
+    alone for a Windows command written only for it, as one run in the
+    engine's own home (``sign_in.terminal_in_own_home``) is."""
     if ctx.shell != "powershell":
         return "a terminal"
+    if own_home:
+        return "PowerShell"
     args = list(args)
     if path and _program_command(ctx, path, args).startswith("& "):
         if _command_prompt_command(ctx, path, args) is None:
@@ -1458,7 +1540,7 @@ def sign_in_command(
     """The terminal sign-in, with the absolute path: a per-user install's folder
     (``~/.local/bin``) is not on sudo's ``secure_path``. With
     ``sign_in.terminal_in_own_home`` it runs in the engine's own home, where its
-    turns look for the sign-in, with the switches OpenAlgo's own sign-in sets.
+    turns look for the sign-in, with every variable a sign-in child is set.
     ``spoken`` is for a sentence: on Windows it names both shells' forms when
     there are two."""
     if not path:
@@ -1472,18 +1554,20 @@ def sign_in_command(
 
 def _own_home_command(
     spec: EngineSpec, purpose: str, ctx: CommandContext, path: str, args: Iterable[str]
-) -> str:
-    """``path`` and ``args`` run with the engine's own home and its switches for
-    ``purpose``, for that command alone.
+) -> str | None:
+    """``path`` and ``args`` run with every variable a child of ``purpose`` is set
+    (:func:`procs.set_for_child`), for that command alone; None when the
+    engine's folder cannot be named.
 
     PowerShell has no per-command environment, so each variable is set inside
     a script block and put back in ``finally``, which also runs on Ctrl+C.
     """
-    home = str(procs.private_home_path(spec) / "home")
-    switches = sorted(spec.env_switches_for(purpose).items())
+    try:
+        names = sorted(procs.set_for_child(spec, purpose).items())
+    except procs.ScratchRootError:
+        return None
     if ctx.platform == "win32":
         program = _program_command(ctx, path, args)
-        names = [("USERPROFILE", home), *switches]
         kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
         given = "; ".join(
             f"$env:{name} = {_powershell_word(value, quote=True)}" for name, value in names
@@ -1496,18 +1580,22 @@ def _own_home_command(
         prefix = ["sudo", "-u", ctx.run_as]
     else:
         prefix = []
-    variables = [f"{name}={value}" for name, value in switches]
-    return shlex.join([*prefix, "env", f"HOME={home}", *variables, path, *args])
+    variables = [f"{name}={value}" for name, value in names]
+    return shlex.join([*prefix, "env", *variables, path, *args])
 
 
-def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
-    """The CLI's own command with ``args`` as the trader reads it in a sentence
-    on the machine that runs OpenAlgo: the program last found, else its name,
-    with the server or ``docker exec`` prefix, and both Windows shells' forms
-    when there are two."""
+def own_sign_in(spec: EngineSpec, *, out: bool = False) -> str:
+    """``spec``'s terminal sign-in, or its sign-out, as the trader reads it in a
+    sentence on the machine that runs OpenAlgo: the program last found, else its
+    name, with the server or ``docker exec`` prefix, in the engine's own home
+    where its sign-in is (:func:`sign_in_command`)."""
     state = current_state(spec.kind)
     path = state.path if state is not None and state.path else spec.cli_names[0]
-    return _spoken(command_context(remote_client=True), path, args)
+    build = sign_out_command if out else sign_in_command
+    command = build(spec, path, command_context(remote_client=True), spoken=True)
+    if command is not None:
+        return command
+    return f"the sign-{'out' if out else 'in'} command Agent settings shows for {spec.title}"
 
 
 def sign_out_command(
@@ -1539,7 +1627,9 @@ def command_prompt_forms(
         shown.append(spec.install.update_args)
     forms = {}
     for args in shown:
-        prompt = _command_prompt_command(ctx, state.path, args) if args else None
+        if not args:
+            continue
+        prompt = _command_prompt_command(ctx, state.path, args)
         if prompt is not None:
             forms[_program_command(ctx, state.path, args)] = prompt
     return forms

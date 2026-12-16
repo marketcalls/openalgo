@@ -68,11 +68,18 @@ KNOBS = (
 
 
 def home() -> str:
-    """The test's home. OpenAlgo starts OpenCode with a home of its own and the
-    operator's data folder, ``<home>/.local/share``, as ``XDG_DATA_HOME``; the
-    tests set no ``XDG_DATA_HOME`` of their own."""
-    data = os.environ.get("XDG_DATA_HOME")
-    if data:
+    """The test's home, where ``.oa-fake`` is. OpenAlgo starts OpenCode 1.x with a
+    home of its own and the operator's data folder, ``<home>/.local/share``, as
+    ``XDG_DATA_HOME``, and OpenCode 2.x with a data folder of its own too; the
+    tests set no ``XDG_DATA_HOME`` of their own, and ``APPDATA`` to
+    ``<home>/AppData/Roaming``."""
+    data, roaming = os.environ.get("XDG_DATA_HOME"), os.environ.get("APPDATA")
+    for value in (data, roaming):
+        if value:
+            found = os.path.dirname(os.path.dirname(value))
+            if os.path.isdir(os.path.join(found, ".oa-fake")):
+                return found
+    if data and os.path.normcase(data).endswith(os.path.normcase(os.path.join(".local", "share"))):
         return os.path.dirname(os.path.dirname(data))
     return os.environ.get("HOME") or os.environ.get("USERPROFILE") or ""
 

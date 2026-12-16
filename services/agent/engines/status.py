@@ -176,7 +176,7 @@ def check_sign_in(
     refused = spec.status.refuse() if spec.status.refuse is not None else None
     if refused is not None:
         return SignInStatus(None, detail=refused, refused=True)
-    limit = STATUS_TIMEOUT_S if timeout is None else timeout
+    limit = timeout if timeout is not None else spec.status.timeout_s or STATUS_TIMEOUT_S
     answer = SignInStatus(None)
     for _ in range(max(1, spec.status.confirm_signed_out)):
         out = run_probe(

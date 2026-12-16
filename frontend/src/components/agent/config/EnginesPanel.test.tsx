@@ -828,6 +828,21 @@ describe('EnginesPanel', () => {
     expect(within(await row('Codex')).queryByText(/is its own, apart from/)).toBeNull()
   })
 
+  it("says an own-home engine's sign-ins per provider are OpenAlgo's own, whatever it has", async () => {
+    served = listing([
+      opencodeSnapshot({ signs_in_own_home: true }),
+      codexSnapshot({ signed_in: false }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('OpenCode')).getByText(
+        "OpenAlgo's sign-ins to OpenCode are its own, apart from your own OpenCode: it has none until you add one with the command below, even where OpenCode is signed in on the machine running OpenAlgo. Signing in or out with these commands never changes your own."
+      )
+    ).toBeInTheDocument()
+    expect(within(await row('Codex')).queryByText(/are its own, apart from/)).toBeNull()
+  })
+
   it('says nothing of a separate sign-in once an own-home engine is signed in', async () => {
     served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
     renderPanel()

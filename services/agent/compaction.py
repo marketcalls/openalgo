@@ -36,7 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, TypeGuard
 
 from database import agent_db
@@ -655,6 +655,22 @@ _fresh_lock = real_threading.Lock()
 #: The newest fresh start of each chat, kept for its undo until another
 #: replaces it, it is undone, or OpenAlgo stops.
 _fresh_starts: dict[int, _FreshStart] = {}
+
+
+def undoable_engine_sessions() -> set[str]:
+    """The engine sessions a fresh start in this process may still give back."""
+    with _fresh_lock:
+        held = [fresh.had.engine_session_id for fresh in _fresh_starts.values()]
+    return {session for session in held if session}
+
+
+def replace_undoable_engine_session(original: str, fork: str) -> None:
+    """Have the undo of a fresh start give back ``fork`` in place of ``original``."""
+    with _fresh_lock:
+        for chat_id, fresh in list(_fresh_starts.items()):
+            if fresh.had.engine_session_id == original:
+                had = replace(fresh.had, engine_session_id=fork)
+                _fresh_starts[chat_id] = replace(fresh, had=had)
 
 
 def refusal_by_hand(conversation_id: int) -> str | None:
