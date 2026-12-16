@@ -8,6 +8,7 @@ then its safety Test and a chat turn through the real routes, runner and bridge.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -51,6 +52,7 @@ from services.agent.engines import (
     standalone,
 )
 from services.agent.engines import chat as engine_chat
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import opencode
@@ -2973,3 +2975,124 @@ def test_a_tool_of_its_own_on_a_turns_session_ends_the_turn_as_a_breach_and_drop
         message.get("method") == "session/fork" and message["params"]["sessionId"] == prompted
         for message in sent_to_opencode(engines.home)
     )
+
+
+OC_KEY = "oc-test-key-0123456789abcdef"
+KEYS_PATH = f"{ENGINES}/opencode/keys"
+OC_KEY_SENTENCE = (
+    "Paste the whole OpenCode Zen and Go key: one line of 8 to 1024 characters, with no spaces."
+)
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def key_state(body_or_row: dict[str, Any], env: str = "OPENCODE_API_KEY") -> dict[str, Any]:
+    keys = body_or_row["data"]["keys"] if "data" in body_or_row else body_or_row["keys"]
+    (state,) = [key for key in keys if key["env"] == env]
+    return state
+
+
+def files_holding(folder: Path, text: str) -> list[Path]:
+    return [
+        path for path in folder.rglob("*") if path.is_file() and text.encode() in path.read_bytes()
+    ]
+
+
+class TestSavedKeys:
+    def test_a_saved_key_reaches_every_child_but_the_version_probe_and_no_file(
+        self, client, engines, tmp_path, caplog
+    ):
+        caplog.set_level(logging.DEBUG)
+        second_release(engines.home)
+        before = len(calls(engines.home, "opencode"))
+
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})
+        assert status == 200, body
+        assert body["message"] == (
+            "The OpenCode Zen and Go key is saved for OpenCode. OpenAlgo is checking OpenCode again."
+        )
+        assert discovery.wait_for_refresh(60)
+
+        state = key_state(body)
+        assert state["saved"] is True and state["readable"] is True
+        assert state["provider"] == "OpenCode Zen and Go" and "cdef" in state["fingerprint"]
+        later = calls(engines.home, "opencode")[before:]
+        versions = [call for call in later if call["argv"] == ["--version"]]
+        others = [call for call in later if call["argv"] != ["--version"]]
+        assert versions and all("OPENCODE_API_KEY" not in call["env_names"] for call in versions)
+        assert others and all(
+            call["key_digests"].get("OPENCODE_API_KEY") == digest(OC_KEY) for call in others
+        )
+        assert files_holding(tmp_path, OC_KEY) == []
+        assert OC_KEY not in caplog.text
+        row = opencode_row(client)
+        assert OC_KEY not in json.dumps(row) and OC_KEY not in (row["sign_in_command"] or "")
+
+    def test_a_removed_key_reaches_no_child(self, client, engines):
+        second_release(engines.home)
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        before = len(calls(engines.home, "opencode"))
+
+        status, body = ask(client, "delete", f"{KEYS_PATH}/OPENCODE_API_KEY")
+        assert status == 200, body
+        assert body["message"] == "The OpenCode Zen and Go key is removed from OpenCode."
+        assert discovery.wait_for_refresh(60)
+
+        assert key_state(body) == {
+            "env": "OPENCODE_API_KEY",
+            "provider": "OpenCode Zen and Go",
+            "saved": False,
+            "readable": None,
+            "fingerprint": None,
+        }
+        later = calls(engines.home, "opencode")[before:]
+        assert later and all("OPENCODE_API_KEY" not in call["env_names"] for call in later)
+
+    def test_a_key_the_engine_does_not_take_is_refused(self, client):
+        status, body = ask(client, "put", f"{KEYS_PATH}/AWS_SECRET_ACCESS_KEY", {"key": OC_KEY})
+        assert status == 404
+        assert body["message"] == "OpenCode takes no key named AWS_SECRET_ACCESS_KEY in OpenAlgo."
+        codex = get_spec("codex").title
+        status, body = ask(client, "put", f"{ENGINES}/codex/keys/OPENAI_API_KEY", {"key": OC_KEY})
+        assert status == 404
+        assert body["message"] == f"{codex} takes no key named OPENAI_API_KEY in OpenAlgo."
+
+    @pytest.mark.parametrize(
+        "value", ["", "short", "two words-0123456789", "line\nbreak-0123456789", 42, None]
+    )
+    def test_a_value_that_is_not_one_key_is_refused_and_nothing_is_saved(self, client, value):
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": value})
+
+        assert status == 400 and body["message"] == OC_KEY_SENTENCE
+        assert key_state(opencode_row(client))["saved"] is False
+
+    def test_a_vault_that_does_not_answer_saves_nothing(self, client, monkeypatch):
+        monkeypatch.setattr(
+            agent_db, "set_secret", lambda _name, _value: (False, agent_db.VAULT_DOWN)
+        )
+
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})
+
+        assert status == 500 and body["message"] == agent_db.VAULT_DOWN
+
+    def test_a_saved_key_that_does_not_open_refuses_turns(self, client, engines, store):
+        ready_model(client)
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        assert engine_chat.turn_refusal(SPEC) is None
+        name = agent_db.engine_secret_name("opencode", "OPENCODE_API_KEY")
+        store.query(agent_db.AgSecret).filter_by(name=name).update({"ciphertext": "not sealed"})
+        store.commit()
+        engine_keys.forget()
+
+        sentence = (
+            "The OpenCode Zen and Go key saved for OpenCode does not open on this install. "
+            "Save it again in Agent settings, or remove it."
+        )
+        assert engine_chat.turn_refusal(SPEC) == sentence
+        state = key_state(opencode_row(client))
+        assert state["saved"] is True and state["readable"] is False
+        assert state["fingerprint"] is None
