@@ -647,10 +647,15 @@ class BrokerData:
             # multiplied calls: 30 years of D took ~1,500 requests and 85s, and
             # the /trading Y chart gave up. Daily goes in one request; intraday
             # in 90-day slices, well inside what was tried.
-            slice_days = (to_date - from_date).days + 1 if compression_value == "D" else 90
+            slice_days = 90
 
             while current_start <= to_date:
-                current_end = min(current_start + timedelta(days=slice_days - 1), to_date)
+                if compression_value == "D":
+                    # The whole window, ending at 23:59:59: RMoney refuses a
+                    # window whose end equals its start (a single day).
+                    current_end = to_date
+                else:
+                    current_end = min(current_start + timedelta(days=slice_days - 1), to_date)
 
                 # RMoney expects MMM DD YYYY HHMMSS in IST
                 from_str = current_start.strftime("%b %d %Y %H%M%S")
@@ -818,6 +823,11 @@ class BrokerData:
                         )
                     else:
                         raise Exception("No Touchline data in quote")
+            if not dfs:
+                # Nothing traded in the window: an empty series, not an error.
+                return pd.DataFrame(
+                    columns=["timestamp", "open", "high", "low", "close", "volume"]
+                )
             final_df = pd.concat(dfs, ignore_index=True)
 
             # Sort by timestamp and remove duplicates
@@ -850,6 +860,25 @@ class BrokerData:
             # Ensure numeric columns are properly typed
             numeric_columns = ["open", "high", "low", "close", "volume"]
             final_df[numeric_columns] = final_df[numeric_columns].apply(pd.to_numeric)
+
+            # Drop candles that cannot be drawn: a price at or below zero, or a
+            # wick that excludes the open or close. RMoney sends the previous
+            # day's close as the close of some index daily bars (NIFTY 2025-08-18:
+            # close 24631.30 against a 1m last close of 24884.05), and one such
+            # bar makes /trading refuse the whole series.
+            prices = final_df[["open", "high", "low", "close"]]
+            invalid = (
+                (prices <= 0).any(axis=1)
+                | prices.isna().any(axis=1)
+                | (final_df["high"] < final_df[["open", "close"]].max(axis=1))
+                | (final_df["low"] > final_df[["open", "close"]].min(axis=1))
+            )
+            if invalid.any():
+                logger.warning(
+                    f"RMoney sent {int(invalid.sum())} undrawable {timeframe} candles for "
+                    f"{exchange}:{symbol}; dropped"
+                )
+                final_df = final_df[~invalid].reset_index(drop=True)
 
             # Log sample timestamps for verification
             sample_time = pd.to_datetime(final_df["timestamp"].iloc[0], unit="s")

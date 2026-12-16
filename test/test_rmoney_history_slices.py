@@ -35,3 +35,58 @@ def test_thirty_years_of_daily_is_one_request():
 def test_intraday_goes_in_ninety_day_slices():
     # 120 days: two slices, not eighteen
     assert _calls("15m", "2026-08-18", "2026-12-16") == 2
+
+
+def test_a_single_day_of_daily_ends_after_it_starts():
+    b = _broker()
+    session = MagicMock()
+    session.__enter__.return_value.query.return_value.filter.return_value.first.return_value = (
+        MagicMock(token="2885")
+    )
+    resp = {"type": "success", "result": {"dataReponse": "1700000000|10|11|9|10|100"}}
+    with patch.object(rdata, "get_br_symbol", return_value="NIFTY"), patch.object(
+        rdata, "db_session", return_value=session
+    ), patch.object(rdata, "get_api_response", return_value=resp) as api:
+        b.get_history("NIFTY", "NSE_INDEX", "D", "2025-12-24", "2025-12-24")
+    params = api.call_args.kwargs["params"]
+    assert params["startTime"] == "Dec 24 2025 000000"
+    assert params["endTime"] == "Dec 24 2025 235959"
+
+
+def _history(rows):
+    b = _broker()
+    session = MagicMock()
+    session.__enter__.return_value.query.return_value.filter.return_value.first.return_value = (
+        MagicMock(token="26000")
+    )
+    resp = {"type": "success", "result": {"dataReponse": ",".join(rows)}}
+    with patch.object(rdata, "get_br_symbol", return_value="NIFTY 50"), patch.object(
+        rdata, "db_session", return_value=session
+    ), patch.object(rdata, "get_api_response", return_value=resp):
+        return b.get_history("NIFTY", "NSE_INDEX", "D", "2025-08-01", "2025-08-20")
+
+
+def test_a_candle_whose_close_is_outside_its_range_is_dropped():
+    df = _history(
+        [
+            "1755475200|24938.2|25022.0|24852.85|24884.05|0",  # fine
+            "1755561600|24938.2|25022.0|24852.85|24631.30|0",  # close below the low
+            "1755648000|0|0|0|155.2|0",  # zero prices
+        ]
+    )
+    assert list(df["close"]) == [24884.05]
+
+
+def test_an_empty_window_is_an_empty_series_not_an_error():
+    b = _broker()
+    session = MagicMock()
+    session.__enter__.return_value.query.return_value.filter.return_value.first.return_value = (
+        MagicMock(token="1")
+    )
+    with patch.object(rdata, "get_br_symbol", return_value="X"), patch.object(
+        rdata, "db_session", return_value=session
+    ), patch.object(
+        rdata, "get_api_response", return_value={"type": "success", "result": {"dataReponse": ""}}
+    ):
+        df = b.get_history("X", "NFO", "1m", "2026-12-01", "2026-12-02")
+    assert df.empty and list(df.columns) == ["timestamp", "open", "high", "low", "close", "volume"]
