@@ -1,7 +1,8 @@
 """Engine model rows, and the chat turns that run on them: the Agent chat's and the
 trading panel's.
 
-An engine becomes a model through "Add as model" in the Engines section: an
+An engine's model becomes a row when the trader first picks it in the model
+menu (``services.agent.model_catalog``): an
 ``ag_provider_model`` row whose ``provider_kind`` is ``engine`` and whose
 ``model_name`` is ``<engine kind>/<model id>`` or ``<engine kind>/default``. It
 has no base URL and no key. A turn on it runs the trader's own signed-in CLI
@@ -530,6 +531,12 @@ def _model_options(kind: str) -> dict[str, str]:
     }
 
 
+def takes_effort(spec: EngineSpec, model: str | None) -> bool:
+    """Whether a row of ``spec`` on ``model``, or None for the engine's default,
+    takes a thinking effort: the model menu and :func:`add_engine_model` both ask."""
+    return spec.kind in TAKES_EFFORT
+
+
 def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     """Add ``kind`` as a model, with ``model`` or with the engine's own default.
 
@@ -561,7 +568,7 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
         raise EngineRefusal(never)
     switch = agent_engines_db.engine_switch(kind)
     if not switch.enabled:
-        raise EngineRefusal(f"Turn {spec.title} on for chats first, then add it as a model.")
+        raise EngineRefusal(f"Turn {spec.title} on for chats on the Engines page first.")
     if switch.confinement != "confined":
         raise EngineRefusal(confinement.test_first_sentence(spec.title))
 
@@ -582,7 +589,7 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
             "display_name": display_name,
             "base_url": None,
             "default_reasoning_effort": "off",
-            "supports_reasoning": kind in TAKES_EFFORT,
+            "supports_reasoning": takes_effort(spec, model),
             "supports_vision": False,
             "tools_unreliable": False,
             "enabled": True,

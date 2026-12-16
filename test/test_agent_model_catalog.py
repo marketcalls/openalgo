@@ -19,7 +19,7 @@ from services.agent import catalog, chatgpt_models, chatgpt_oauth, model_catalog
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import discovery
 from services.agent.engines.models import EngineModels
-from services.agent.engines.spec import EngineModel
+from services.agent.engines.spec import EngineModel, get_spec
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -252,6 +252,46 @@ class TestPlanAndEngines:
         ]
         assert opencode.default == "opencode/opencode/opencode/big-pickle"
         assert not opencode.models[0].reasoning
+
+    @pytest.mark.parametrize("kind", sorted(engine_chat.CHAT_ENGINES))
+    def test_every_chat_engine_lists_the_models_it_listed_the_same_way(
+        self, connected, monkeypatch, kind
+    ):
+        listed = EngineModels(
+            source="cli",
+            options=(EngineModel("model-a", "Model A"), EngineModel("model-b", "Model B", "Plan")),
+            default="model-b",
+            answered=True,
+        )
+        turn_engine_on(monkeypatch, kind, listed)
+
+        ai = ais()[f"engine:{kind}"]
+
+        assert ai.title == get_spec(kind).title and ai.adder is not None
+        assert [(model.name, model.label, model.source_id) for model in ai.models] == [
+            (f"{kind}/model-a", "Model A", "model-a"),
+            (f"{kind}/model-b", "Plan: Model B", "model-b"),
+        ]
+        assert ai.default == f"{kind}/model-b"
+        thinks = kind in engine_chat.TAKES_EFFORT
+        assert [model.reasoning for model in ai.models] == [thinks, thinks]
+
+    def test_engine_rows_added_on_the_engines_page_stay_the_traders_with_their_ids(
+        self, connected, monkeypatch
+    ):
+        turn_engine_on(monkeypatch, "opencode", OPENCODE_MODELS)
+        listed_row = add_row("engine", "opencode/opencode/opencode/big-pickle")
+        default_row = add_row("engine", "opencode/default")
+
+        opencode = ais()["engine:opencode"]
+
+        assert [(model.name, model.row_id) for model in opencode.models] == [
+            ("opencode/opencode/opencode-go/deepseek-v4.1-flash", None),
+            ("opencode/opencode/opencode/big-pickle", listed_row),
+            ("opencode/default", default_row),
+        ]
+        assert model_catalog.pick("engine:opencode", "opencode/default") == default_row
+        assert len(agent_db.list_models()) == 2
 
     def test_an_engine_that_is_off_or_untested_lists_only_its_rows(self, connected, monkeypatch):
         monkeypatch.setattr(

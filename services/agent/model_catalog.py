@@ -249,7 +249,7 @@ class EngineModels:
                             label=f"{option.group}: {option.label}"
                             if option.group
                             else option.label,
-                            reasoning=spec.kind in engine_chat.TAKES_EFFORT,
+                            reasoning=engine_chat.takes_effort(spec, option.id),
                             source_id=option.id,
                         )
                         for option in options

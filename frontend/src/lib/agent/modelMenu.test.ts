@@ -60,6 +60,36 @@ describe('menuAis', () => {
     expect(ai.models.map((model) => model.label)).toEqual(['gpt-6.1-sol', 'Desk tune'])
   })
 
+  it("keeps the trader's engine rows, its default one too, under the engine with their ids", () => {
+    const rows = [
+      engineModelRow('codex', 'Codex', { id: 2 }),
+      engineModelRow('codex', 'Codex', {
+        id: 3,
+        model_name: 'codex/gpt-6',
+        display_name: 'Codex: GPT-6',
+      }),
+    ]
+    const engine: CatalogAi = {
+      key: 'engine:codex',
+      title: 'Codex',
+      section: 'cloud',
+      addable: true,
+      default: 'codex/gpt-6',
+      models: [
+        { name: 'codex/gpt-6', label: 'GPT-6', reasoning: true, row_id: 3 },
+        { name: 'codex/gpt-6-mini', label: 'GPT-6 mini', reasoning: true, row_id: null },
+      ],
+    }
+
+    const [codex] = menuAis(rows, [engine], ctx)
+
+    expect(codex.models.map((model) => [model.name, model.row?.id ?? null])).toEqual([
+      ['codex/gpt-6', 3],
+      ['codex/gpt-6-mini', null],
+      ['codex/default', 2],
+    ])
+  })
+
   it('leaves engines out where engines do not answer', () => {
     const engine: CatalogAi = { ...openai([['codex/gpt-6', null]]), key: 'engine:codex' }
 

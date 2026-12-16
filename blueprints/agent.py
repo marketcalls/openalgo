@@ -2831,11 +2831,7 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     except Exception:
         logger.exception("Could not read engine %s after switching it", spec.kind)
         return _error(ENGINE_SETTINGS_UNREADABLE, 500)
-    message = (
-        f"{spec.title} is on for chats. Add it as a model to pick it in the Agent chat."
-        if enabled
-        else f"{spec.title} is off for chats."
-    )
+    message = f"{spec.title} is on for chats." if enabled else f"{spec.title} is off for chats."
     return _ok({"data": snapshot, "message": message})
 
 

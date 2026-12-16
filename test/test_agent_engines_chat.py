@@ -983,7 +983,7 @@ def test_switching_claude_code_on_and_off(client):
     body = switch_on(client)
 
     assert body["data"]["kind"] == "claude_code" and body["data"]["enabled"] is True
-    assert body["message"].startswith("Claude Code is on for chats.")
+    assert body["message"] == "Claude Code is on for chats."
     assert saved_engine()["enabled"] is True
 
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
@@ -1104,7 +1104,7 @@ def test_adding_needs_the_engine_on(client):
     status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
 
     assert status == 400
-    assert body["message"] == "Turn Claude Code on for chats first, then add it as a model."
+    assert body["message"] == "Turn Claude Code on for chats on the Engines page first."
     assert agent_db.list_models() == []
 
 
