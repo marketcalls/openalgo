@@ -262,3 +262,110 @@ class TestPin:
             assert Path(asset.program).name == (
                 "opencode.exe" if key.startswith("win32") else "opencode"
             )
+
+
+TEAM = "5NZ4Q7NXJ4"
+
+
+class Codesign:
+    """``/usr/bin/codesign`` as the test says: each call's arguments, and its exit status."""
+
+    def __init__(self, code: int | None = 0):
+        self.code = code
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: list[str]) -> int | None:
+        self.calls.append(list(args))
+        return self.code
+
+
+@pytest.fixture
+def on_a_mac(monkeypatch):
+    monkeypatch.setattr(standalone, "release_platform", lambda *_args, **_kw: "darwin-arm64")
+    standalone.forget_signers()
+    codesign = Codesign()
+    monkeypatch.setattr(standalone, "run_codesign", codesign)
+    yield codesign
+    standalone.forget_signers()
+
+
+def signed_release(archive: bytes) -> EngineSpec:
+    spec, _name = pinned(archive)
+    release = dataclasses.replace(release_of(spec), mac_team_id=TEAM)
+    return dataclasses.replace(spec, release=release)
+
+
+class TestMacSigner:
+    def test_a_copy_signed_by_the_pinned_team_is_installed_and_used(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert standalone.verified_program(spec, place) == program
+        (asked, *_rest) = on_a_mac.calls
+        assert asked[:3] == ["--verify", "--strict", "-R"]
+        assert f'certificate leaf[subject.OU] = "{TEAM}"' in asked[3]
+        assert "anchor apple generic" in asked[3]
+        assert asked[-1].endswith("opencode")
+
+    @pytest.mark.parametrize("code", [1, None], ids=["not signed by it", "codesign did not run"])
+    def test_an_unsigned_download_is_refused_and_nothing_stays(self, place, on_a_mac, code):
+        on_a_mac.code = code
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+
+        with pytest.raises(standalone.InstallRefused) as refused:
+            standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert refused.value.sentence == (
+            "The downloaded OpenCode is not signed by its maker, so nothing was installed."
+        )
+        assert files_under(standalone.programs_root(place)) == []
+        assert standalone.verified_program(spec, place) is None
+
+    def test_a_copy_no_longer_signed_is_never_used(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        standalone.install(spec, client=Server(archive).client(), source=place)
+        standalone.forget_signers()
+        on_a_mac.code = 1
+
+        assert standalone.verified_program(spec, place) is None
+        assert standalone.verified_folders([spec], place) == []
+
+    def test_the_signer_is_asked_once_a_start_for_an_unchanged_copy(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+        asked = len(on_a_mac.calls)
+
+        standalone.verified_program(spec, place)
+        standalone.verified_program(spec, place)
+        same = len(on_a_mac.calls)
+        standalone.forget_signers()
+        standalone.verified_program(spec, place)
+
+        assert same == asked
+        assert len(on_a_mac.calls) == asked + 1
+        assert on_a_mac.calls[-1][-1] == str(program)
+
+    def test_no_signer_is_asked_off_a_mac_or_without_a_team(self, place, monkeypatch):
+        codesign = Codesign(code=1)
+        monkeypatch.setattr(standalone, "run_codesign", codesign)
+        archive = zipped(
+            {
+                "opencode.exe"
+                if standalone.release_platform().startswith("win32")
+                else "opencode": PROGRAM
+            }
+        )
+        spec = signed_release(archive)
+
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert standalone.verified_program(spec, place) == program
+        assert codesign.calls == []
+
+    def test_opencode_names_its_makers_team(self):
+        assert release_of(opencode.SPEC_2).mac_team_id == TEAM
