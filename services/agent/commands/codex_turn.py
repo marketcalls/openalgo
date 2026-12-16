@@ -12,7 +12,9 @@ sandbox; its own approval request stays declined.
 from __future__ import annotations
 
 import ast
+import ctypes
 import os
+import sys
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -56,6 +58,12 @@ ON_WINDOWS = os.name == "nt"
 #: SECURITY: the ``reason`` codex-cli 0.174.0 gives when it asks to run a command
 #: again outside its sandbox after the sandbox blocked it.
 RETRY_UNSANDBOXED = "command failed; retry without sandbox?"
+LEFT_SANDBOX = (
+    "OpenAlgo declined this command: Codex asked to run it outside its sandbox, or with "
+    "more than its sandbox allows. Below Full access a command stays in the sandbox."
+)
+OUTSIDE_FOLDER = "OpenAlgo declined this command: Codex asked to run it outside the bot's folder."
+_LONGEST_PATH = 32_768
 SHOWN_FILES = "apply_patch"
 #: ``config/read`` ``layers[].name.type`` of a ``.codex`` folder in or above the
 #: work folder; codex-cli 0.174.0 gives it a ``disabledReason`` unless the
@@ -170,7 +178,7 @@ def sandbox_escaped(title: str) -> str:
     return (
         f"{title}'s sandbox did not hold on this computer: OpenAlgo's check command wrote "
         f"outside its folder, so {LEVELS_BELOW_FULL}. OpenAlgo checks again after each "
-        f"{title} update; until then {CHOOSE_INSTEAD}."
+        f"{title} update or change of its Windows sandbox; until then {CHOOSE_INSTEAD}."
     )
 
 
@@ -269,8 +277,26 @@ def rules_allow(title: str, path: Path) -> str:
     )
 
 
+def long_path(folder: str) -> str:
+    """``folder`` with each 8.3 short name in it spelled out; links are kept.
+
+    codex-cli 0.174.0's Windows sandbox refuses every command whose folder is
+    spelled with a short name, such as the ``RUNNER~1`` in the temporary
+    folder of an account whose name is longer than 8 characters: it compares
+    the folders it is given with its own long spelling of them and stops with
+    "cannot enforce split writable root sets directly".
+    """
+    if sys.platform != "win32":
+        return folder
+    buffer = ctypes.create_unicode_buffer(_LONGEST_PATH)
+    length = ctypes.windll.kernel32.GetLongPathNameW(folder, buffer, len(buffer))
+    return buffer.value if 0 < length < len(buffer) else folder
+
+
 def turn_settings(policy: CodexPolicy, folder: str) -> dict[str, Any]:
-    """The ``turn/start`` fields of a turn with commands: the level's policy, in the work folder."""
+    """The ``turn/start`` fields of a turn with commands: the level's policy, in the work
+    folder spelled as Codex's sandbox spells it (:func:`long_path`)."""
+    folder = long_path(folder)
     return {
         "approvalPolicy": policy.approval_policy,
         "approvalsReviewer": policy.reviewer,
@@ -325,8 +351,14 @@ class CodexCommands:
         item_id, command = params.get("itemId"), params.get("command")
         if not isinstance(item_id, str) or not isinstance(command, str) or not command.strip():
             return "decline"
-        if not _inside(self.commands.grant.folder, params.get("cwd")) or leaves_sandbox(params):
+        declined = None
+        if not _inside(self.commands.grant.folder, params.get("cwd")):
+            declined = OUTSIDE_FOLDER
+        elif leaves_sandbox(params):
+            declined = LEFT_SANDBOX
+        if declined is not None:
             self.commands.refused(command, item_id)
+            self._refusals[item_id] = declined
             return "decline"
         folder = params.get("cwd")
         refusal = self.commands.unfit(item_id, command, folder if isinstance(folder, str) else None)

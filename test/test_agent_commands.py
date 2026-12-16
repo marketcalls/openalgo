@@ -582,6 +582,10 @@ class TestTheWarning:
         ):
             assert words in settings.FLOOR
 
+    def test_each_level_below_full_access_names_codex_s_way_out_of_its_sandbox(self) -> None:
+        assert "again outside its sandbox without asking you" in settings.LEVEL_HINTS["ask"]
+        assert "outside Codex's sandbox, Codex's own reviewer" in settings.LEVEL_HINTS["auto"]
+
     def test_in_a_container_full_access_says_in_one_sentence_what_a_command_can_do(
         self,
     ) -> None:

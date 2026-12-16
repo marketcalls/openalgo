@@ -208,6 +208,72 @@ class TestHowAWordNamesIt:
         assert named(command, work, source) is None
 
 
+class TestASpellingTheShellUndoes:
+    @pytest.mark.parametrize(
+        ("command", "found"),
+        [
+            ('cat .e""nv', floor.SETTINGS),
+            ("cat .e''nv", floor.SETTINGS),
+            ("cat .e\\nv", floor.SETTINGS),
+            ("type .e^nv", floor.SETTINGS),
+            ("Get-Content .e`nv", floor.SETTINGS),
+            ("type %USERPROFILE%\\.co^dex\\auth.json", floor.SIGN_INS),
+            ('cat "$HOME"/.co""dex/auth.json', floor.SIGN_INS),
+        ],
+    )
+    def test_quotes_and_escapes_inside_a_word(
+        self, work: Path, source: dict[str, str], command: str, found: str
+    ) -> None:
+        assert named(command, work, source) == found
+
+    @pytest.mark.parametrize("stream", ["::$DATA", ":notes", ":notes:$DATA"])
+    def test_a_file_stream_suffix(self, work: Path, source: dict[str, str], stream: str) -> None:
+        assert named(f"type .env{stream}", work, source) == floor.SETTINGS
+        assert named(f"type C:\\x\\.codex\\auth.json{stream}", work, source) == floor.SIGN_INS
+
+    @pytest.mark.skipif(not WINDOWS, reason="8.3 short names are Windows's")
+    def test_a_short_name(self, work: Path, source: dict[str, str], tmp_path: Path) -> None:
+        import ctypes
+
+        kept = tmp_path / "app" / ".env"
+        kept.parent.mkdir()
+        kept.write_text("KEY=x\n", encoding="utf-8")
+        buffer = ctypes.create_unicode_buffer(32_768)
+        length = ctypes.windll.kernel32.GetShortPathNameW(str(kept), buffer, len(buffer))
+        short = buffer.value if 0 < length < len(buffer) else str(kept)
+        if Path(short).name == kept.name:
+            pytest.skip("this volume keeps no 8.3 short names")
+
+        assert named(f"type {short}", work, source) == floor.SETTINGS
+
+    def test_a_hard_link_to_the_project_s_env_file_or_the_database(
+        self, monkeypatch: pytest.MonkeyPatch, work: Path, source: dict[str, str], tmp_path: Path
+    ) -> None:
+        project = tmp_path / "app"
+        project.mkdir()
+        (project / ".env").write_text("KEY=x\n", encoding="utf-8")
+        monkeypatch.setattr(floor, "PROJECT_ROOT", project)
+        database = tmp_path / "data" / "trades.db"
+        database.parent.mkdir()
+        database.write_bytes(b"SQLite format 3\x00")
+        os.link(project / ".env", work / "notes.txt")
+        os.link(database, work / "copy.bin")
+
+        assert named("cat notes.txt", work, source) == floor.SETTINGS
+        assert named("cat copy.bin", work, source) == floor.DATABASE
+
+    @pytest.mark.parametrize(
+        "command",
+        ['echo "a" "b"', "cat notes/.e``nvelope", "git log --format=%H:%s", "type report.txt"],
+    )
+    def test_plain_commands_still_pass(
+        self, work: Path, source: dict[str, str], command: str
+    ) -> None:
+        (work / "report.txt").write_text("fine\n", encoding="utf-8")
+
+        assert named(command, work, source) is None
+
+
 def test_the_refusal_says_what_it_named_and_that_no_level_or_approval_unlocks_it(
     work: Path, source: dict[str, str]
 ) -> None:

@@ -75,8 +75,9 @@ LEVEL_HINTS: Mapping[str, str] = {
     "database included. When Codex's sandbox blocks a command you approved, Codex may run it "
     "again outside its sandbox without asking you again.",
     "auto": "Claude Code (2.1.345 or later) and Codex (0.174.0 or later) let their own reviewer "
-    "approve routine commands and ask you about the rest. An older engine, and an API model, "
-    "ask you as with Ask for approval.",
+    "approve routine commands and ask you about the rest. When the model asks to run a command "
+    "outside Codex's sandbox, Codex's own reviewer answers, not you. An older engine, and an "
+    "API model, ask you as with Ask for approval.",
     "full": "Runs every command without asking.",
 }
 #: SECURITY: the known open risk, shown on the switch and on Full access
@@ -109,10 +110,10 @@ CODEX_WINDOWS_SANDBOX = (
     "turn that sandbox on runs no command."
 )
 CODEX_SANDBOX_CHECKED = (
-    "Before Codex's first command turn below Full access after each Codex update, OpenAlgo runs "
-    "a check command in Codex's sandbox. If it writes outside its folder, Codex runs commands "
-    "only at Full access until Codex is updated again. On Windows, a check that cannot run "
-    "stops that turn, and the next turn checks again."
+    "Before Codex's first command turn below Full access after each Codex update or change of "
+    "its Windows sandbox, OpenAlgo runs a check command in Codex's sandbox. If it writes outside "
+    "its folder, Codex runs commands only at Full access until either changes. On Windows, a "
+    "check that cannot run stops that turn, and the next turn checks again."
 )
 #: SECURITY: the known open risk of the floor, which reads a command's words only.
 FLOOR = (

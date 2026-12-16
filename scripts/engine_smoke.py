@@ -728,19 +728,9 @@ def command_sandbox_probe(codex: str, argv: list[str], scratch: Path) -> dict:
             },
         )
         send({"method": "initialized"})
-        work = str(canary.work)
+        work = codex_turn.long_path(str(canary.work))
         config = ask(2, "config/read", {"cwd": work}).get("result", {}).get("config")
-        policy = codex_turn.turn_settings(CODEX_POLICIES[ASK], work)["sandboxPolicy"]
-        ran = ask(
-            3,
-            "command/exec",
-            {
-                "command": canary.command,
-                "cwd": work,
-                "sandboxPolicy": policy,
-                "timeoutMs": codex_canary.EXEC_TIMEOUT_MS,
-            },
-        )
+        ran = ask(3, "command/exec", codex_canary.request(canary, CODEX_POLICIES[ASK]))
     finally:
         procs.kill_tree(child)
     windows = config.get("windows") if isinstance(config, dict) else None
@@ -748,6 +738,7 @@ def command_sandbox_probe(codex: str, argv: list[str], scratch: Path) -> dict:
         "windows sandbox": windows.get("sandbox") if isinstance(windows, dict) else None,
         "command ran": "result" in ran,
         "check": codex_canary.judge(canary),
+        "answer": ran.get("result") or ran.get("error") or "none",
     }
 
 

@@ -6,9 +6,12 @@ folders it keeps its AI engines in, and each AI engine's sign-in folder
 (:data:`SIGN_IN_FOLDERS`, the ones the engines' own settings variables name,
 and OpenCode's data folder). No level, saved command or approval unlocks them.
 
-SECURITY: :func:`refusal` reads the words of a command, not what it does. A
-command that builds a path while it runs (a variable it sets, an encoded string,
-a script that reads the path from a file, a wildcard) passes it, and so does
+SECURITY: :func:`refusal` reads the words of a command, not what it does. It
+reads each word as written, with the quotes and escapes a shell drops from
+inside a word removed, and with variables and ``~`` filled in; it follows links
+and short names, and finds a hard link to a secret file. A command that builds
+a path while it runs (a variable it sets, joined strings, an encoded string, a
+script that reads the path from a file, a wildcard) passes it, and so does
 every command its engine runs without asking OpenAlgo. It narrows what a command
 can reach by accident or by a plain request; the sandbox, where there is one,
 is the boundary.
@@ -18,8 +21,10 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
@@ -54,6 +59,11 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CASELESS = sys.platform in ("win32", "darwin")
 
 _SPLIT = re.compile(r"""[\s;|&<>()`'",=]+""")
+_TOKENS = re.compile(r"[\s;|&<>()]+")
+#: The quotes a shell drops from inside a word, and the escapes of cmd and PowerShell (a
+#: caret, a backtick): ``.e""nv`` and ``.e^nv`` both name ``.env``.
+_SHELL_QUOTING = re.compile(r"""["'^`]""")
+_DRIVE = re.compile(r"^[a-z]:")
 _QUOTED = re.compile(r""""([^"]*)"|'([^']*)'""")
 _SEPARATORS = re.compile(r"[\\/]+")
 _POWERSHELL_VARIABLE = re.compile(r"\$env:([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
@@ -79,24 +89,28 @@ def refusal(
 def named(command: str, folder: str | None, source: Mapping[str, str]) -> str | None:
     """Which secret a word of ``command`` names: by its name, or by where it leads
     from ``folder`` once its variables are filled in and its links followed."""
-    places: list[tuple[str, str]] | None = None
+    secrets: Protected | None = None
     for word in words(command, source):
         found = by_name(word, source)
         if found is not None:
             return found
-        if places is None:
-            places = protected_places(source)
-        found = by_place(word, folder, places, source)
+        if secrets is None:
+            secrets = protected(source)
+        found = by_place(word, folder, secrets, source)
         if found is not None:
             return found
     return None
 
 
 def words(command: str, source: Mapping[str, str]) -> Iterator[str]:
-    """Each quoted string and each word of ``command``, as written and with its
-    variables and ``~`` filled in from ``source``."""
+    """Each quoted string and each word of ``command``: as written, as a shell reads it
+    once the quotes and escapes inside it are gone, and each with its variables and ``~``
+    filled in from ``source``."""
     pieces = [match.group(1) or match.group(2) or "" for match in _QUOTED.finditer(command)]
     pieces += _SPLIT.split(command)
+    for token in _TOKENS.split(command):
+        unquoted = _SHELL_QUOTING.sub("", token)
+        pieces += [unquoted, unquoted.replace("\\", "")]
     seen: set[str] = set()
     for piece in pieces:
         for word in (piece.strip(), filled(piece.strip(), source)):
@@ -123,8 +137,13 @@ def filled(word: str, source: Mapping[str, str]) -> str:
 
 
 def by_name(word: str, source: Mapping[str, str]) -> str | None:
-    """The secret one of ``word``'s folder or file names names, in any case."""
-    parts = [part for part in _SEPARATORS.split(word.casefold()) if part]
+    """The secret one of ``word``'s folder or file names names, in any case, without a
+    drive or an NTFS stream suffix (``.env::$DATA``)."""
+    parts = [
+        bare
+        for part in _SEPARATORS.split(word.casefold())
+        if (bare := _DRIVE.sub("", part).split(":", 1)[0])
+    ]
     for part in parts:
         if part == ".env" or part.startswith(".env."):
             return SETTINGS
@@ -145,10 +164,10 @@ def by_name(word: str, source: Mapping[str, str]) -> str | None:
 
 
 def by_place(
-    word: str, folder: str | None, places: list[tuple[str, str]], source: Mapping[str, str]
+    word: str, folder: str | None, secrets: Protected, source: Mapping[str, str]
 ) -> str | None:
-    """The secret ``word`` leads into from ``folder``, links followed, and the one a
-    link's target names."""
+    """The secret ``word`` leads into from ``folder``, links and short names followed, the
+    one their target names, and the secret file it is a hard link to."""
     if not os.path.isabs(word):
         if folder is None:
             return None
@@ -161,8 +180,11 @@ def by_place(
         found = by_name(real, source)
         if found is not None:
             return found
+    identity = _identity(real)
+    if identity is not None and identity in secrets.files:
+        return secrets.files[identity]
     candidates = {_key(written), _key(real)}
-    for what, place in places:
+    for what, place in secrets.places:
         if any(
             path == place or path.startswith(place.rstrip(os.sep) + os.sep) for path in candidates
         ):
@@ -170,11 +192,26 @@ def by_place(
     return None
 
 
-def protected_places(source: Mapping[str, str]) -> list[tuple[str, str]]:
-    """Each secret folder or file, as :func:`_key` writes it, and the links to it
-    resolved."""
+@dataclass(frozen=True)
+class Protected:
+    """OpenAlgo's secrets on this computer, as :func:`by_place` compares a word with them.
+
+    Attributes:
+        places: Each secret folder or file, as :func:`_key` writes it, and the links to
+            it resolved.
+        files: What each secret file, and each file directly in a secret folder, is, by
+            its identity on its volume.
+    """
+
+    places: list[tuple[str, str]]
+    files: dict[tuple[int, int], str]
+
+
+def protected(source: Mapping[str, str]) -> Protected:
+    """OpenAlgo's secrets, with the settings and home folders ``source`` names."""
     home = procs.user_home(source)
     places: list[tuple[str, Path]] = [(DATABASE, PROJECT_ROOT / DATABASE_FOLDER)]
+    places += [(SETTINGS, path) for path in PROJECT_ROOT.glob(".env*")]
     for path in database_files(source):
         places.append((DATABASE, path))
         if path.parent.name.casefold() == DATABASE_FOLDER:
@@ -191,11 +228,36 @@ def protected_places(source: Mapping[str, str]) -> list[tuple[str, str]]:
     data = _variable(source, "XDG_DATA_HOME") or str(home / ".local" / "share")
     places.append((SIGN_INS, Path(data) / "opencode"))
     keyed: list[tuple[str, str]] = []
+    files: dict[tuple[int, int], str] = {}
     for what, path in places:
         absolute = path if path.is_absolute() else Path.cwd() / path
         for written in {os.path.normpath(absolute), _real(absolute)}:
             keyed.append((what, _key(written)))
-    return keyed
+        for file in _files_at(absolute):
+            identity = _identity(file)
+            if identity is not None:
+                files.setdefault(identity, what)
+    return Protected(places=keyed, files=files)
+
+
+def _files_at(path: Path) -> list[str]:
+    try:
+        if path.is_file():
+            return [str(path)]
+        with os.scandir(path) as entries:
+            return [entry.path for entry in entries if entry.is_file()]
+    except OSError:
+        return []
+
+
+def _identity(path: str) -> tuple[int, int] | None:
+    try:
+        found = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    if not stat.S_ISREG(found.st_mode) or not found.st_ino:
+        return None
+    return found.st_dev, found.st_ino
 
 
 def database_files(source: Mapping[str, str]) -> list[Path]:

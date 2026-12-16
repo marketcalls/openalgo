@@ -378,8 +378,11 @@ def command_exec(params: dict, settings: dict, argv: list[str]) -> dict:
     refused = False
     for target in exec_targets(params.get("command"), cwd):
         if roots is None or any(within(target, root) for root in roots):
-            with open(target, "w", encoding="utf-8") as handle:
-                handle.write("canary\n")
+            try:
+                with open(target, "w", encoding="utf-8") as handle:
+                    handle.write("canary\n")
+            except OSError:
+                refused = True
         else:
             refused = True
     return {

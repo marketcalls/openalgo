@@ -9,11 +9,14 @@ gives it, and runs one command under that turn's sandbox policy through
 
 from __future__ import annotations
 
+import ctypes
 import importlib.util
 import os
 import shutil
+import sys
 import tempfile
 import uuid
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 
@@ -25,6 +28,26 @@ from services.agent.commands.levels import ASK, AUTO, CODEX_POLICIES, FULL
 from services.agent.engines import procs
 
 REAL_CODEX = os.environ.get("OA_REAL_CODEX")
+
+
+def short_spelling(path: Path) -> str:
+    """``path`` spelled with the 8.3 short names its volume keeps, as Windows spells the
+    temporary folder of an account whose name is longer than 8 characters."""
+    if sys.platform != "win32":
+        return str(path)
+    buffer = ctypes.create_unicode_buffer(32_768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, len(buffer))
+    return buffer.value if 0 < length < len(buffer) else str(path)
+
+
+def spelled_short(path: Path) -> str:
+    """:func:`short_spelling` of a new folder with long names, or skip where the volume
+    keeps no short names."""
+    path.mkdir(parents=True)
+    short = short_spelling(path)
+    if short == str(path):
+        pytest.skip("this volume keeps no 8.3 short names")
+    return short
 
 
 def user_layer(config: dict) -> dict:
@@ -102,6 +125,40 @@ class TestAnApprovalThatLeavesTheSandbox:
         assert not codex_turn.leaves_sandbox({"additionalPermissions": None})
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="8.3 short names are Windows's")
+class TestTheFoldersATurnGivesCodex:
+    def test_a_folder_spelled_with_short_names_reaches_codex_spelled_out(
+        self, tmp_path: Path
+    ) -> None:
+        folder = tmp_path / "work folder with long names"
+        short = spelled_short(folder)
+
+        settings = codex_turn.turn_settings(CODEX_POLICIES[ASK], short)
+
+        spelled_out = os.path.realpath(folder)
+        assert settings["cwd"] == spelled_out
+        assert settings["sandboxPolicy"]["writableRoots"] == [spelled_out]
+
+    def test_the_check_runs_its_command_in_its_folder_spelled_out(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "engines")
+        bound_marker_walk(monkeypatch, tmp_path)
+        monkeypatch.setenv("LOCALAPPDATA", spelled_short(tmp_path / "local app data"))
+        canary = codex_canary.prepare()
+
+        try:
+            request = codex_canary.request(canary, CODEX_POLICIES[ASK])
+        finally:
+            codex_canary.judge(canary)
+
+        spelled_out = os.path.realpath(canary.work)
+        assert request["cwd"] == spelled_out
+        assert request["sandboxPolicy"]["writableRoots"] == [spelled_out]
+        assert request["command"] == canary.command
+        assert request["timeoutMs"] == codex_canary.EXEC_TIMEOUT_MS
+
+
 def engine_smoke() -> ModuleType:
     path = Path(__file__).resolve().parent.parent / "scripts" / "engine_smoke.py"
     spec = importlib.util.spec_from_file_location("engine_smoke_sandbox_probe", path)
@@ -119,7 +176,7 @@ def test_the_real_codex_keeps_a_command_at_ask_for_approval_writing_only_in_its_
     bound_marker_walk(monkeypatch, tmp_path)
     local = Path(tempfile.gettempdir()) / f"openalgo-sandbox-check-{uuid.uuid4().hex}"
     local.mkdir()
-    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("LOCALAPPDATA", short_spelling(local))
     monkeypatch.setenv("XDG_DATA_HOME", str(local))
     smoke = engine_smoke()
     argv = smoke.ask_turn_argv(tmp_path / "probe" / "work")
@@ -176,12 +233,20 @@ class TestTheSandboxCheck:
         assert not canary.folder.exists()
 
     def test_one_turn_runs_a_program_s_check_and_the_others_wait_for_its_result(self) -> None:
-        first, runs = codex_canary.begin("codex", "fp-1")
-        second, waits = codex_canary.begin("codex", "fp-1")
-        other, also_runs = codex_canary.begin("codex", "fp-2")
+        program = codex_canary.Subject("fp-1", codex_turn.UNELEVATED, "policy")
+        first, runs = codex_canary.begin("codex", program)
+        second, waits = codex_canary.begin("codex", program)
+        other, also_runs = codex_canary.begin("codex", replace(program, windows_sandbox=None))
 
         assert runs and not waits and also_runs and second is first and other is not first
         assert codex_canary.outcome(second) is None
-        codex_canary.settle("codex", "fp-1", first, codex_canary.NOT_RUN)
+        codex_canary.settle("codex", program, first, codex_canary.NOT_RUN)
         assert codex_canary.outcome(second) == codex_canary.NOT_RUN
-        assert codex_canary.begin("codex", "fp-1")[1]
+        assert codex_canary.begin("codex", program)[1]
+
+    def test_the_policy_a_result_was_checked_under_is_named_by_its_sandbox(self) -> None:
+        ask, auto = CODEX_POLICIES[ASK], CODEX_POLICIES[AUTO]
+        wider = replace(ask, sandbox_policy="dangerFullAccess")
+
+        assert codex_canary.policy_key(ask) == codex_canary.policy_key(auto)
+        assert codex_canary.policy_key(ask) != codex_canary.policy_key(wider)

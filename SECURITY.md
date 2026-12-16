@@ -68,8 +68,15 @@ can read and change what your user can.
 | An API model (OpenAlgo's runner) | Any | None on this computer | None on this computer | bubblewrap, when installed and its check passes: OpenAlgo's folder, `.env`, the database and `/tmp` hidden; none otherwise | Full access only, with none |
 | Claude Code | Ask for approval, Approve for me | None on this computer | Claude Code's own sandbox, if you turned it on | Claude Code's own sandbox, if you turned it on | No command runs |
 | Claude Code | Full access | None on this computer | Claude Code's own sandbox, if you turned it on, which a command can leave without asking | Claude Code's own sandbox, if you turned it on, which a command can leave without asking | None on this computer |
-| Codex | Ask for approval, Approve for me | Codex's Windows sandbox, checked: writes kept in the work folder, reads not limited | Codex's sandbox (Seatbelt), checked: writes kept in the work folder, reads not limited | Codex's sandbox (bubblewrap), checked: writes kept in the work folder, reads not limited | No command runs |
+| Codex | Ask for approval, Approve for me | Codex's Windows sandbox, checked: writes kept in the work folder, reads not limited[^codex-out] | Codex's sandbox (Seatbelt), checked: writes kept in the work folder, reads not limited[^codex-out] | Codex's sandbox (bubblewrap), checked: writes kept in the work folder, reads not limited[^codex-out] | No command runs |
 | Codex | Full access | None on this computer | None on this computer | None on this computer | None on this computer |
+
+[^codex-out]: Two ways out of Codex's sandbox remain below Full access. At
+    Ask for approval, when a command you approved fails in a way Codex reads
+    as its sandbox blocking it, Codex 0.174.0 runs it again outside the
+    sandbox without asking you again. At Approve for me, Codex's own
+    reviewer, not you, answers when the model asks to run a command outside
+    the sandbox. Both are described below.
 
 What each layer adds, where it applies:
 
@@ -237,12 +244,17 @@ In detail:
   its key vault, the folders it keeps its AI engines in, or an AI engine's
   sign-in folder (`~/.codex`, `~/.claude`, `~/.grok`, `~/.gemini`, the
   folders `CODEX_HOME`, `CLAUDE_CONFIG_DIR` and `GROK_HOME` name, and
-  OpenCode's data folder). It fills in variables and `~`, ignores case, and
-  follows links. It applies to an API model's commands at every level, Full
+  OpenCode's data folder). It reads each word as written and as a shell
+  reads it once the quotes and escapes inside it are gone (`.e""nv`,
+  `.e^nv`), fills in variables and `~`, ignores case, leaves out an NTFS
+  stream suffix (`.env::$DATA`), follows links and short names, and finds a
+  hard link to a secret file. It applies to an API model's commands at every level, Full
   access included, and to every command Claude Code or Codex asks OpenAlgo
   about. It reads the command's words only, so it is not a boundary: a
-  command that builds such a path while it runs (a variable it sets, an
-  encoded string, a script, a wildcard) still reaches it, and it never sees
+  command that builds such a path while it runs (a variable it sets, joined
+  strings such as PowerShell's `'.e' + 'nv'`, an encoded string, a script, a
+  wildcard) still reaches it, and so does a hard link to a file in a
+  subfolder of one of those folders, and it never sees
   the commands an engine runs without asking OpenAlgo: Codex's read-only
   commands at Ask for approval, the commands Claude Code's and Codex's own
   reviewers approve at Approve for me, and every Claude Code and Codex

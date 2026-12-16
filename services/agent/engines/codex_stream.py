@@ -694,8 +694,9 @@ class CodexStream:
         self._trader_sandbox: str | None = None
         #: ``windows.sandbox`` the running Codex was started with.
         self._launched_sandbox: str | None = None
-        #: The check of Codex's sandbox this turn runs or waits for.
+        #: The check of Codex's sandbox this turn runs or waits for, and what it proves.
         self._flight: codex_canary.Flight | None = None
+        self._subject: codex_canary.Subject | None = None
         self._canary: codex_canary.Canary | None = None
         self._check_until: float | None = None
         self._cwd = ""
@@ -751,7 +752,7 @@ class CodexStream:
         env: MutableMapping[str, str],
         _cancelled: Callable[[], bool] = never,
     ) -> list[str]:
-        self._cwd = str(procs.conversation_dir(self._request.conversation_id))
+        self._cwd = codex_turn.long_path(str(procs.conversation_dir(self._request.conversation_id)))
         self._codex_home = codex_turn.codex_home(env)
         self._next_id = 1
         self._waiting.clear()
@@ -822,11 +823,20 @@ class CodexStream:
                 return self._sandbox_result(codex_canary.NOT_RUN)
             return Step()
         late = next(
-            (method for method, deadline in self._waiting.values() if now >= deadline), None
+            (
+                (request_id, method)
+                for request_id, (method, deadline) in self._waiting.items()
+                if now >= deadline
+            ),
+            None,
         )
+        if late is not None and late[1] == "command/exec":
+            del self._waiting[late[0]]
+            logger.warning(f"{self._spec.title} did not answer OpenAlgo's check of its sandbox")
+            return self._check_unanswered()
         if late is not None:
             logger.warning(
-                f"{self._spec.title} did not answer {late} in time; the reply was stopped"
+                f"{self._spec.title} did not answer {late[1]} in time; the reply was stopped"
             )
             return self._refuse(
                 f"{self._spec.title} did not answer in time, so OpenAlgo stopped the reply. "
@@ -886,7 +896,7 @@ class CodexStream:
 
     def close(self) -> None:
         if self._canary is not None:
-            self._settle(codex_canary.judge(self._canary))
+            self._settle(codex_canary.judge_unanswered(self._canary))
             self._canary = None
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
@@ -1026,7 +1036,8 @@ class CodexStream:
         """The folders a turn with commands runs Codex in: the work folder, then the chat's."""
         if self._commands is None:
             return []
-        return list(dict.fromkeys([self._commands.commands.grant.folder, self._cwd]))
+        folder = codex_turn.long_path(self._commands.commands.grant.folder)
+        return list(dict.fromkeys([folder, self._cwd]))
 
     def _config_query(self) -> dict[str, Any]:
         """``config/read`` for the folder the turn works in; a turn with commands asks for the
@@ -1097,25 +1108,30 @@ class CodexStream:
                 "the reply was stopped"
             )
             return self._refuse(codex_turn.sandbox_off(title))
-        if self._sandbox_unproved():
-            return self._check_sandbox()
-        return self._open_thread()
+        subject = self._sandbox_subject(sandbox)
+        if subject is None or self._flight is not None:
+            return self._open_thread()
+        found = codex_canary.proof_for(self._spec.kind, subject)
+        if found is not None:
+            return self._sandbox_result(found)
+        return self._check_sandbox(subject)
 
-    def _sandbox_unproved(self) -> bool:
-        return (
-            self._commands is not None
-            and self._commands.commands.sandbox_fingerprint is not None
-            and self._flight is None
-        )
-
-    def _check_sandbox(self) -> Step:
-        """Run OpenAlgo's check of Codex's sandbox (:mod:`codex_canary`), or wait for the
-        one another turn runs on the same program."""
+    def _sandbox_subject(self, sandbox: str | None) -> codex_canary.Subject | None:
+        """What this turn's check of Codex's sandbox proves; None for a turn that runs none."""
         commands, policy = self._commands, self._policy
         fingerprint = commands.commands.sandbox_fingerprint if commands is not None else None
         if policy is None or fingerprint is None:
+            return None
+        return codex_canary.Subject(fingerprint, sandbox, codex_canary.policy_key(policy))
+
+    def _check_sandbox(self, subject: codex_canary.Subject) -> Step:
+        """Run OpenAlgo's check of Codex's sandbox (:mod:`codex_canary`), or wait for the
+        one another turn runs on the same subject."""
+        policy = self._policy
+        if policy is None:
             return self._open_thread()
-        self._flight, runs = codex_canary.begin(self._spec.kind, fingerprint)
+        self._subject = subject
+        self._flight, runs = codex_canary.begin(self._spec.kind, subject)
         if not runs:
             self._check_until = time.monotonic() + codex_canary.WAIT_S
             return Step()
@@ -1124,13 +1140,7 @@ class CodexStream:
         except OSError:
             logger.exception(f"Could not prepare the check of {self._spec.title}'s sandbox")
             return self._checked()
-        folder = str(self._canary.work)
-        params = {
-            "command": self._canary.command,
-            "cwd": folder,
-            "sandboxPolicy": codex_turn.turn_settings(policy, folder)["sandboxPolicy"],
-            "timeoutMs": codex_canary.EXEC_TIMEOUT_MS,
-        }
+        params = codex_canary.request(self._canary, policy)
         return Step(send=[self._ask("command/exec", params, codex_canary.EXEC_WAIT_S)])
 
     def _checked(self) -> Step:
@@ -1142,11 +1152,18 @@ class CodexStream:
         self._settle(result)
         return self._sandbox_result(result)
 
+    def _check_unanswered(self) -> Step:
+        result = codex_canary.NOT_RUN
+        if self._canary is not None:
+            result = codex_canary.judge_unanswered(self._canary)
+            self._canary = None
+        self._settle(result)
+        return self._sandbox_result(result)
+
     def _settle(self, result: str) -> None:
-        commands, flight = self._commands, self._flight
-        fingerprint = commands.commands.sandbox_fingerprint if commands is not None else None
-        if flight is not None and fingerprint is not None:
-            codex_canary.settle(self._spec.kind, fingerprint, flight, result)
+        flight, subject = self._flight, self._subject
+        if flight is not None and subject is not None:
+            codex_canary.settle(self._spec.kind, subject, flight, result)
 
     def _sandbox_result(self, result: str) -> Step:
         title = self._spec.title

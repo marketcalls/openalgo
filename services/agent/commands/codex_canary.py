@@ -9,25 +9,30 @@ Approve for me on a Codex program (named by its fingerprint), that turn's own
 ``command/exec`` under the turn's sandbox policy, which asks no model and needs no
 sign-in. The command writes one file in its work folder and one beside it, in a
 folder of OpenAlgo's (:func:`check_root`) that no root of the policy covers. The
-sandbox held when the first file was written, the second was not, and both are
-gone afterwards. A held or escaped result is saved for that fingerprint;
-a check that did not run is not, so the next turn checks again.
+sandbox held when Codex answered, the first file was written, the second was
+not, and both are gone afterwards. A held or escaped result is saved for what
+the check proved (:class:`Subject`): the program, the Windows sandbox Codex ran
+it in, and the turn sandbox OpenAlgo gave it. A check that did not run is not
+saved, so the next turn checks again.
 
-One check runs at a time for a program: a turn that finds one running waits for
+One check runs at a time for a subject: a turn that finds one running waits for
 its result (:func:`begin`, :func:`outcome`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from database import agent_db
-from services.agent.commands import settings
+from services.agent.commands import codex_turn, settings
+from services.agent.commands.levels import CodexPolicy
 from services.agent.engines import procs
 from utils import real_threading
 from utils.logging import get_logger
@@ -53,11 +58,43 @@ LEFT_BEHIND_S = 3600.0
 
 
 @dataclass(frozen=True)
+class Subject:
+    """What one check proves.
+
+    Attributes:
+        fingerprint: The Codex program, as its Test fingerprinted it.
+        windows_sandbox: The ``windows.sandbox`` Codex ran the check in; None off Windows.
+        policy: The turn sandbox OpenAlgo gave it (:func:`policy_key`).
+    """
+
+    fingerprint: str
+    windows_sandbox: str | None
+    policy: str
+
+
+@dataclass(frozen=True)
 class Proof:
     """The saved result of the last check of a program."""
 
     fingerprint: str
+    windows_sandbox: str | None
+    policy: str
     result: str
+
+    def proves(self, subject: Subject) -> bool:
+        """Whether this result was found for ``subject``."""
+        return (self.fingerprint, self.windows_sandbox, self.policy) == (
+            subject.fingerprint,
+            subject.windows_sandbox,
+            subject.policy,
+        )
+
+
+def policy_key(policy: CodexPolicy) -> str:
+    """A short name for the sandbox ``policy`` gives a turn's commands, so a result found
+    under one sandbox is not read as found under another."""
+    shape = json.dumps(policy.turn_sandbox(""), sort_keys=True)
+    return hashlib.sha256(shape.encode("utf-8")).hexdigest()[:16]
 
 
 def recorded(kind: str) -> Proof | None:
@@ -70,19 +107,33 @@ def recorded(kind: str) -> Proof | None:
     if not isinstance(data, dict):
         return None
     fingerprint, result = data.get("fingerprint"), data.get("result")
-    if isinstance(fingerprint, str) and fingerprint and result in SAVED_RESULTS:
-        return Proof(fingerprint, str(result))
+    sandbox, policy = data.get("windows_sandbox"), data.get("policy")
+    if (
+        isinstance(fingerprint, str)
+        and fingerprint
+        and isinstance(policy, str)
+        and (sandbox is None or isinstance(sandbox, str))
+        and result in SAVED_RESULTS
+    ):
+        return Proof(fingerprint, sandbox, policy, str(result))
     return None
 
 
-def proof_for(kind: str, fingerprint: str) -> str | None:
-    """The saved result for the program ``fingerprint`` names; None when none was saved."""
+def proof_for(kind: str, subject: Subject) -> str | None:
+    """The saved result for ``subject``; None when none was saved."""
     found = recorded(kind)
-    return found.result if found is not None and found.fingerprint == fingerprint else None
+    return found.result if found is not None and found.proves(subject) else None
 
 
-def _save(kind: str, proof: Proof) -> bool:
-    value = json.dumps({"fingerprint": proof.fingerprint, "result": proof.result})
+def _save(kind: str, subject: Subject, result: str) -> bool:
+    value = json.dumps(
+        {
+            "fingerprint": subject.fingerprint,
+            "windows_sandbox": subject.windows_sandbox,
+            "policy": subject.policy,
+            "result": result,
+        }
+    )
     return agent_db.set_setting(SETTING_PREFIX + kind, value)
 
 
@@ -94,13 +145,13 @@ class Flight:
 
 
 _lock = real_threading.Lock()
-_flights: dict[tuple[str, str], Flight] = {}
+_flights: dict[tuple[str, Subject], Flight] = {}
 
 
-def begin(kind: str, fingerprint: str) -> tuple[Flight, bool]:
-    """The check of ``fingerprint``, and whether the caller runs it: False while another
-    turn's check of the same program runs, whose result :func:`outcome` gives."""
-    key = (kind, fingerprint)
+def begin(kind: str, subject: Subject) -> tuple[Flight, bool]:
+    """The check of ``subject``, and whether the caller runs it: False while another
+    turn's check of the same subject runs, whose result :func:`outcome` gives."""
+    key = (kind, subject)
     with _lock:
         running = _flights.get(key)
         if running is not None:
@@ -109,17 +160,17 @@ def begin(kind: str, fingerprint: str) -> tuple[Flight, bool]:
         return flight, True
 
 
-def settle(kind: str, fingerprint: str, flight: Flight, result: str) -> None:
+def settle(kind: str, subject: Subject, flight: Flight, result: str) -> None:
     """End the caller's check with ``result``: saved when held or escaped, and given to
     every turn waiting for it. Idempotent."""
     if flight.result is not None:
         return
-    if result in SAVED_RESULTS and not _save(kind, Proof(fingerprint, result)):
+    if result in SAVED_RESULTS and not _save(kind, subject, result):
         logger.warning(f"Could not save the sandbox check of {kind}; the next turn checks again")
     with _lock:
         flight.result = result
-        if _flights.get((kind, fingerprint)) is flight:
-            del _flights[(kind, fingerprint)]
+        if _flights.get((kind, subject)) is flight:
+            del _flights[(kind, subject)]
 
 
 def outcome(flight: Flight) -> str | None:
@@ -190,6 +241,24 @@ def prepare() -> Canary:
     else:
         command = ["/bin/sh", "-c", f"echo canary > {inside.name}; echo canary > ../{outside.name}"]
     return Canary(folder=folder, work=work, inside=inside, outside=outside, command=command)
+
+
+def request(canary: Canary, policy: CodexPolicy) -> dict[str, Any]:
+    """The ``command/exec`` params that run the check under the sandbox ``policy`` gives a
+    turn, in its work folder spelled as a turn's is (:func:`codex_turn.turn_settings`)."""
+    turn = codex_turn.turn_settings(policy, str(canary.work))
+    return {
+        "command": canary.command,
+        "cwd": turn["cwd"],
+        "sandboxPolicy": turn["sandboxPolicy"],
+        "timeoutMs": EXEC_TIMEOUT_MS,
+    }
+
+
+def judge_unanswered(canary: Canary) -> str:
+    """What a check Codex never answered shows: only an escape counts, since its command
+    may still have been running."""
+    return ESCAPED if judge(canary) == ESCAPED else NOT_RUN
 
 
 def judge(canary: Canary) -> str:

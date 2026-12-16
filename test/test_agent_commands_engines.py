@@ -39,6 +39,7 @@ from services.agent.commands import asking, codex_canary, rules, sandbox, settin
 from services.agent.commands import claude_turn as claude_commands
 from services.agent.commands import codex_turn as codex_commands
 from services.agent.commands import engine as command_engine
+from services.agent.commands.levels import CODEX_POLICIES
 from services.agent.engines import approvals, bridge_host, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -1027,8 +1028,7 @@ class TestCodexWindowsSandbox:
         commands_at("auto", work)
         noted = tmp_path / "ran.txt"
         knobs(engines, "codex", noted, turn="run-command", windows=True)
-        held = {"fingerprint": confined_fingerprint(), "result": codex_canary.HELD}
-        agent_db.set_setting(codex_canary.SETTING_PREFIX + "codex", json.dumps(held))
+        saved_check(confined_fingerprint(), "auto", codex_canary.HELD)
 
         frames = stream(app, model, {"decision": "allow"})
 
@@ -1050,12 +1050,35 @@ class TestCodexWindowsSandbox:
 
         assert cards(frames) == [] and ran(noted) == []
         assert frames[-1]["type"] == "done"
+        ended = [f for f in frames if f["type"] == "tool_end" and f["name"] == "run_command"]
+        assert ended and not ended[-1]["ok"]
+        assert ended[-1]["result"] == codex_commands.LEFT_SANDBOX
 
 
 def confined_fingerprint() -> str:
     fingerprint = agent_engines_db.engine_switch("codex").confined_fingerprint
     assert fingerprint is not None
     return fingerprint
+
+
+def saved_check(fingerprint: str, level: str, result: str) -> None:
+    """A saved check of the Codex program ``fingerprint`` at ``level``, off Windows."""
+    policy = codex_canary.policy_key(CODEX_POLICIES[level])
+    record = {
+        "fingerprint": fingerprint,
+        "windows_sandbox": None,
+        "policy": policy,
+        "result": result,
+    }
+    agent_db.set_setting(codex_canary.SETTING_PREFIX + "codex", json.dumps(record))
+
+
+def proved() -> str | None:
+    """The saved result of the check of the Codex program installed now."""
+    saved = codex_canary.recorded("codex")
+    return (
+        saved.result if saved is not None and saved.fingerprint == confined_fingerprint() else None
+    )
 
 
 def checks(iso: Any) -> list[dict]:
@@ -1100,7 +1123,7 @@ class TestCodexSandboxCheck:
         assert policy["excludeTmpdirEnvVar"] is True and policy["excludeSlashTmp"] is True
         assert Path(check["cwd"]).parent.name.startswith(codex_canary.FOLDER_PREFIX)
         assert check_folders() == []
-        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.HELD
+        assert proved() == codex_canary.HELD
         assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
         shown = engine_row(app, "codex")["command_sandbox"]
         assert shown["held"] is True
@@ -1126,16 +1149,13 @@ class TestCodexSandboxCheck:
         model = ready(app, "codex")
         commands_at("ask", work)
         knobs(engines, "codex", tmp_path / "ran.txt", turn="run-command")
-        agent_db.set_setting(
-            codex_canary.SETTING_PREFIX + "codex",
-            json.dumps({"fingerprint": "an-older-codex", "result": codex_canary.HELD}),
-        )
+        saved_check("an-older-codex", "ask", codex_canary.HELD)
         assert engine_row(app, "codex")["command_sandbox"] is None
 
         stream(app, model, {"decision": "allow"})
 
         assert len(checks(engines)) == 1
-        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.HELD
+        assert proved() == codex_canary.HELD
 
     @pytest.mark.parametrize("level", ["full", None])
     def test_full_access_and_a_bot_without_commands_run_no_check(
@@ -1169,13 +1189,13 @@ class TestCodexSandboxCheck:
         refusal = codex_commands.sandbox_escaped("Codex")
 
         frames = stream(app, model, {"decision": "allow"})
-        again = signed_in(app, USER).post(STREAM, json={"message": "Run it", "model_id": model})
+        again = stream(app, model, {"decision": "allow"})
 
-        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
-        assert errors == [refusal] and cards(frames) == [] and ran(noted) == []
-        assert check_folders() == []
-        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.ESCAPED
-        assert again.status_code == 400 and again.get_json()["message"] == refusal
+        for turn in (frames, again):
+            errors = [frame["message"] for frame in turn if frame["type"] == "error"]
+            assert errors == [refusal] and cards(turn) == []
+        assert ran(noted) == [] and check_folders() == []
+        assert proved() == codex_canary.ESCAPED
         assert len(checks(engines)) == 1
         assert engine_row(app, "codex")["command_sandbox"] == {"held": False, "message": refusal}
 
@@ -1189,7 +1209,7 @@ class TestCodexSandboxCheck:
 
         frames = stream(app, model, {"decision": "allow"})
 
-        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.HELD
+        assert proved() == codex_canary.HELD
         assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
 
     @pytest.mark.parametrize("exec_sandbox", ["read-only", "missing"])
@@ -1228,6 +1248,86 @@ class TestCodexSandboxCheck:
         errors = [frame["message"] for frame in frames if frame["type"] == "error"]
         assert errors == [codex_commands.sandbox_unproved("Codex")]
         assert codex_canary.recorded("codex") is None and ran(noted) == []
+
+    @pytest.mark.parametrize("windows", [False, True])
+    def test_a_check_codex_answers_too_late_counts_as_not_run(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        windows: bool,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", windows, raising=False)
+        monkeypatch.setattr(codex_canary, "EXEC_WAIT_S", 0.5)
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", windows=windows, exec_delay=2)
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert codex_canary.recorded("codex") is None and check_folders() == []
+        if windows:
+            assert errors == [codex_commands.sandbox_unproved("Codex")] and ran(noted) == []
+        else:
+            assert errors == [] and ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
+
+    def test_a_result_counts_only_for_the_windows_sandbox_and_the_policy_it_was_checked_in(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", True, raising=False)
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", windows=True)
+        stream(app, model, {"decision": "allow"})
+        first = codex_canary.recorded("codex")
+        assert first is not None and first.windows_sandbox == codex_commands.UNELEVATED
+
+        chosen = codex_commands.ELEVATED
+        knobs(engines, "codex", noted, turn="run-command", windows=True, windows_sandbox=chosen)
+        stream(app, model, {"decision": "allow"})
+        second = codex_canary.recorded("codex")
+        assert len(checks(engines)) == 2
+        assert second is not None and second.windows_sandbox == chosen
+        shown = engine_row(app, "codex")["command_sandbox"]
+        assert shown["message"].startswith("Codex's elevated sandbox held on this computer")
+
+        older = {
+            "fingerprint": confined_fingerprint(),
+            "windows_sandbox": chosen,
+            "policy": "a-policy-an-older-openalgo-gave",
+            "result": codex_canary.HELD,
+        }
+        agent_db.set_setting(codex_canary.SETTING_PREFIX + "codex", json.dumps(older))
+        assert engine_row(app, "codex")["command_sandbox"] is None
+        stream(app, model, {"decision": "allow"})
+        assert len(checks(engines)) == 3 and proved() == codex_canary.HELD
+
+    def test_on_windows_a_turn_on_a_program_never_tested_runs_no_command(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        untested = SimpleNamespace(confined_fingerprint=None)
+        monkeypatch.setattr(engine_chat.agent_engines_db, "engine_switch", lambda _kind: untested)
+        context = SimpleNamespace(
+            user_id=USER,
+            commands=settings.CommandGrant(level="ask", folder="x", bot_id=None, bot_name="Bot"),
+        )
+        codex = engine_chat.get_spec("codex")
+
+        assert engine_chat.sandbox_to_prove(context, codex) is None
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", True, raising=False)
+        with pytest.raises(engine_chat.EngineRefusal) as refused:
+            engine_chat.sandbox_to_prove(context, codex)
+        assert refused.value.sentence == codex_commands.sandbox_unproved("Codex")
 
     def test_two_turns_at_once_run_one_check(
         self, app: Any, engines: Any, work: Path, tmp_path: Path

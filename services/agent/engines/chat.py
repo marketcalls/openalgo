@@ -1102,12 +1102,12 @@ def engine_commands(
 
 
 def sandbox_to_prove(context: ToolContext, spec: EngineSpec) -> str | None:
-    """The Codex program whose own sandbox this turn proves before its thread starts
-    (:mod:`~services.agent.commands.codex_canary`): one with commands below Full access
-    whose program has no saved check; None otherwise.
+    """The Codex program whose own sandbox this turn proves, or finds proved, before its
+    thread starts (:mod:`~services.agent.commands.codex_canary`): one with commands below
+    Full access; None otherwise, and for a program never tested off Windows.
 
     Raises:
-        EngineRefusal: The saved check of this program saw a command escape the sandbox.
+        EngineRefusal: On Windows, the program was never tested, so nothing can be proved.
         SQLAlchemyError: The engine's saved switch could not be read.
     """
     grant = context.commands
@@ -1116,12 +1116,9 @@ def sandbox_to_prove(context: ToolContext, spec: EngineSpec) -> str | None:
     if not CODEX_POLICIES[grant.level].sandboxed:
         return None
     fingerprint = agent_engines_db.engine_switch(spec.kind).confined_fingerprint
-    if fingerprint is None:
-        return None
-    found = codex_canary.proof_for(spec.kind, fingerprint)
-    if found == codex_canary.ESCAPED:
-        raise EngineRefusal(codex_turn.sandbox_escaped(spec.title), kind=ErrorKind.CONFIG)
-    return None if found == codex_canary.HELD else fingerprint
+    if fingerprint is None and codex_turn.ON_WINDOWS:
+        raise EngineRefusal(codex_turn.sandbox_unproved(spec.title), kind=ErrorKind.CONFIG)
+    return fingerprint
 
 
 def command_sandbox_view(
@@ -1133,17 +1130,19 @@ def command_sandbox_view(
     """
     if spec.kind != CODEX or not fingerprint or confinement.program_changed(spec.kind, fingerprint):
         return None
-    found = codex_canary.proof_for(spec.kind, fingerprint)
-    if found == codex_canary.ESCAPED:
-        return {"held": False, "message": codex_turn.sandbox_escaped(spec.title)}
-    if found != codex_canary.HELD:
+    found = codex_canary.recorded(spec.kind)
+    policies = {codex_canary.policy_key(p) for p in CODEX_POLICIES.values() if p.sandboxed}
+    if found is None or found.fingerprint != fingerprint or found.policy not in policies:
         return None
+    if found.result == codex_canary.ESCAPED:
+        return {"held": False, "message": codex_turn.sandbox_escaped(spec.title)}
     installed = (
         f"version {bounded_text(version, MAX_MODEL_CHARS)}" if version else "the version installed"
     )
+    sandbox = f"{found.windows_sandbox} sandbox" if found.windows_sandbox else "sandbox"
     return {
         "held": True,
-        "message": f"{spec.title}'s sandbox held on this computer for {installed}: OpenAlgo's "
+        "message": f"{spec.title}'s {sandbox} held on this computer for {installed}: OpenAlgo's "
         "check command could not write outside its folder.",
     }
 
