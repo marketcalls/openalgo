@@ -361,6 +361,36 @@ def test_a_current_copy_later_on_the_path_wins_over_an_outdated_earlier_one(monk
     assert asked.count(["auth", "status", "--json"]) == 1
 
 
+def test_a_copy_is_held_to_the_floor_of_its_own_version(monkeypatch, tmp_path):
+    """OpenCode 2.x needs a later 2.x than 1.x needs of 1.x: an older 2.x first on
+    the path gives way to a current 2.x after it."""
+    older = launcher(install_fakes(tmp_path / "older", ["opencode"]), "opencode")
+    current = launcher(install_fakes(tmp_path / "current", ["opencode"]), "opencode")
+    iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(older.parent, current.parent))
+    set_knobs(iso.home, "opencode", version="2.5.1")
+    versions = {norm(older): "2.4.0", norm(current): "2.5.1"}
+
+    def answer(spec, argv, *, env, cwd, path):
+        return discovery.VersionCheck("ok", version=versions[norm(path)])
+
+    monkeypatch.setattr(discovery, "probe_version", answer)
+
+    state = probe("opencode")
+
+    assert norm(state.path) == norm(current)
+    assert state.version == "2.5.1" and not state.outdated and state.reason is None
+
+
+def test_a_copy_checked_after_a_later_major_reads_its_own_floor(monkeypatch, tmp_path):
+    iso = isolate(monkeypatch, tmp_path, fakes=("opencode",))
+    set_knobs(iso.home, "opencode", version="1.19.6")
+    after_2x = get_spec("opencode").at_version("2.5.1")
+
+    state = discovery.probe_engine(after_2x, dirs=discovery.build_search_path(login_shell=False))
+
+    assert state.version == "1.19.6" and not state.outdated and state.reason is None
+
+
 def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
     first = claude_at(tmp_path / "first", "1.0.62")
     second = claude_at(tmp_path / "second", "2.1.100")

@@ -297,31 +297,35 @@ def _read_live(
 
 @dataclass(frozen=True)
 class _Kept:
+    spec: EngineSpec
     argv: tuple[str, ...]
     models: EngineModels
     kept_at: float
 
 
 _kept_lock = real_threading.Lock()
-#: One answer per engine kind, for the program that gave it.
+#: One answer per engine kind, for the spec and program that gave it: one
+#: program can run as specs that keep their sign-ins apart.
 _kept: dict[str, _Kept] = {}
-#: The models of the last answer per engine kind that listed some.
-_listed_last: dict[str, tuple[EngineModel, ...]] = {}
+#: The models of the last answer per engine kind that listed some, with its spec.
+_listed_last: dict[str, tuple[EngineSpec, tuple[EngineModel, ...]]] = {}
 
 
-def _kept_answer(kind: str, argv: tuple[str, ...]) -> EngineModels | None:
+def _kept_answer(spec: EngineSpec, argv: tuple[str, ...]) -> EngineModels | None:
     with _kept_lock:
-        kept = _kept.get(kind)
-    if kept is None or kept.argv != argv or time.monotonic() - kept.kept_at > MODELS_TTL_S:
+        kept = _kept.get(spec.kind)
+    if kept is None or kept.spec != spec or kept.argv != argv:
+        return None
+    if time.monotonic() - kept.kept_at > MODELS_TTL_S:
         return None
     return kept.models
 
 
-def _keep(kind: str, argv: tuple[str, ...], models: EngineModels) -> None:
+def _keep(spec: EngineSpec, argv: tuple[str, ...], models: EngineModels) -> None:
     with _kept_lock:
-        _kept[kind] = _Kept(argv, models, time.monotonic())
+        _kept[spec.kind] = _Kept(spec, argv, models, time.monotonic())
         if models.source == "cli":
-            _listed_last[kind] = models.options
+            _listed_last[spec.kind] = (spec, models.options)
 
 
 def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
@@ -333,7 +337,8 @@ def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
     if not spec.models.live_args:
         return spec.models.listed
     with _kept_lock:
-        return _listed_last.get(spec.kind, ())
+        listed = _listed_last.get(spec.kind)
+    return listed[1] if listed is not None and listed[0] == spec else ()
 
 
 def forget() -> None:
@@ -387,9 +392,9 @@ def engine_models(
         )
     program = tuple(argv)
     if not fresh:
-        kept = _kept_answer(spec.kind, program)
+        kept = _kept_answer(spec, program)
         if kept is not None:
             return kept
     found = _read_live(spec, argv, env=env, cwd=cwd)
-    _keep(spec.kind, program, found)
+    _keep(spec, program, found)
     return found
