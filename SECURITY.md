@@ -168,8 +168,10 @@ your OpenCode configuration files, plugins or agents loaded.
 An API key you save for OpenCode in Agent settings (OpenCode Zen and Go, or a
 provider's) is sealed in OpenAlgo's vault like your other agent keys. It is
 handed only to the OpenCode OpenAlgo starts, in its environment, while it
-runs a chat, a model listing or a Test, never to its version check. It is
-never written to a file, OpenCode's own included, and never logged. A saved
+runs a chat, a model listing, a Test, its sign-in status check or a sign-in or
+sign-out you start from OpenAlgo, never to its version check. It is never put
+in the terminal sign-in command OpenAlgo shows you, never written to a file,
+OpenCode's own included, and never logged. A saved
 key that no longer opens on this install stops OpenCode's chats until you
 save it again or remove it.
 

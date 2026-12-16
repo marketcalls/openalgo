@@ -348,6 +348,39 @@ class TestMacSigner:
         assert len(on_a_mac.calls) == asked + 1
         assert on_a_mac.calls[-1][-1] == str(program)
 
+    def test_a_signer_that_could_not_run_is_asked_again_and_fails_closed_meanwhile(
+        self, place, on_a_mac
+    ):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+        standalone.forget_signers()
+        asked = len(on_a_mac.calls)
+        on_a_mac.code = None
+
+        unanswered = standalone.verified_program(spec, place)
+        again = standalone.verified_program(spec, place)
+        on_a_mac.code = 0
+        answered = standalone.verified_program(spec, place)
+
+        assert unanswered is None and again is None
+        assert answered == program
+        assert len(on_a_mac.calls) == asked + 3
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows reports no change time in st_ctime")
+    def test_a_copy_whose_file_changed_is_asked_again(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+        standalone.verified_program(spec, place)
+        asked = len(on_a_mac.calls)
+        os.chmod(program, 0o700)
+        os.chmod(program, 0o755)
+
+        standalone.verified_program(spec, place)
+
+        assert len(on_a_mac.calls) == asked + 1
+
     def test_no_signer_is_asked_off_a_mac_or_without_a_team(self, place, monkeypatch):
         codesign = Codesign(code=1)
         monkeypatch.setattr(standalone, "run_codesign", codesign)

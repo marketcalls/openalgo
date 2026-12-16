@@ -1162,8 +1162,9 @@ opencode reads one from (Anthropic, OpenAI, Google Gemini, Google, DeepSeek,
 Groq, Kimi, Moonshot AI, MiniMax, Cline). Each is a vault secret
 `engine:opencode:<variable>`, sealed and failing closed like the other agent
 keys, and is added to a child's environment for every purpose but `version`,
-`path_probe` and `kill` (`discovery.engine_env`), never in the variables a
-sign-in command or a file gets. One that no longer opens refuses the
+`path_probe` and `kill` (`discovery.engine_env`), so status, sign-in and
+sign-out children get it too; it is never in the variables of the terminal
+sign-in command OpenAlgo shows (`procs.set_for_child`) nor in a file. One that no longer opens refuses the
 engine's turns with a sentence that says to save it again. These keys are the
 engine's own: an API model's provider key is not handed to OpenCode.
 
@@ -1193,7 +1194,9 @@ declared and the turn is refused as a model it does not offer.
 macOS: the copy OpenAlgo installs is used only while `codesign --verify
 --strict` finds Anomaly's Developer ID, team 5NZ4Q7NXJ4 (`Release.mac_team_id`),
 on it: before it is switched in, and at its first use after each start for
-the same unchanged file.
+the same unchanged file (device, file id, size, mtime and change time). A
+`codesign` that could not run refuses the copy that time and is asked again
+at the next use, so it never stands as an answer.
 
 Known open risk: every server opencode 2.5.1 starts, an `acp` child's
 included, runs the automation scheduler on the database it opens whenever no
