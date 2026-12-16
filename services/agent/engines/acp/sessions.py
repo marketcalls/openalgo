@@ -310,7 +310,9 @@ def sweep(
 
     Args:
         kept: The sessions conversations go on with, read again before each delete.
-        replaced: Called with each settled session and the fork that takes its place.
+        replaced: Called with each left session a conversation goes on with and
+            the fork that takes its place, before the session is deleted; the
+            session stays when it raises.
     """
     root = _root()
     if root is None:
@@ -361,7 +363,7 @@ def _sweep_listed(
                     gone += 1
                 elif outcome is _Outcome.REFUSED:
                     refused.add(session)
-            elif session not in keep and _unused(session, folder, kept):
+            elif session not in keep and _unused(spec, session, folder, kept):
                 gone += child.delete(session)
         if listing.complete:
             listed = {session for session, _ in listing.sessions}
@@ -396,10 +398,20 @@ def _tried(spec: EngineSpec, sessions: set[str], refused: set[str]) -> None:
         )
 
 
-def _unused(session: str, folder: str, kept: Callable[[], set[str]]) -> bool:
-    """Read again just before a delete: a turn may run in ``folder`` now, or one
-    that ended since the listing may have saved ``session`` for its conversation."""
-    return not _in_occupied(folder) and session not in kept()
+def _unused(spec: EngineSpec, session: str, folder: str, kept: Callable[[], set[str]]) -> bool:
+    """Read again just before a delete: a turn may run in ``folder`` now, a turn of
+    any process may hold ``session`` marked, or one that ended since the listing
+    may have saved ``session`` for its conversation."""
+    return not _in_occupied(folder) and not _marked(spec, session) and session not in kept()
+
+
+def _marked(spec: EngineSpec, session: str) -> bool:
+    """Whether ``session`` is marked open; True when the mark cannot be read."""
+    try:
+        path = _mark_path(spec, session)
+        return path is not None and path.exists()
+    except (OSError, procs.ScratchRootError):
+        return True
 
 
 @contextmanager
@@ -467,20 +479,21 @@ def _settle_left(
     kept: Callable[[], set[str]],
     replaced: Callable[[str, str], None],
 ) -> _Outcome:
-    """Delete a session left marked, first forking it into its folder when a
-    conversation still goes on with it. Whether a turn runs in its folder is
-    read again right before the fork and right before the delete."""
+    """Delete a session left marked; when a conversation still goes on with it,
+    first fork it into its folder and have the conversation go on with the fork.
+    Whether a turn runs in its folder is read again right before the fork and
+    right before the delete."""
     goes_on = session in kept() and _CONVERSATION_FOLDER.fullmatch(Path(folder).name)
     if _in_occupied(folder):
         return _Outcome.NOT_ASKED
     made = child.fork(session, cwd=folder) if goes_on else None
     if _in_occupied(folder):
         return _Outcome.NOT_ASKED
+    if made is not None:
+        replaced(session, made)
     if not child.delete(session):
         return _Outcome.REFUSED if child.answering() else _Outcome.NOT_ASKED
     mark_settled(spec, session)
-    if made is not None:
-        replaced(session, made)
     return _Outcome.SETTLED
 
 
@@ -637,8 +650,12 @@ def _kept() -> set[str]:
 
 def _replaced(original: str, fork: str) -> None:
     from database import agent_engines_db
+    from services.agent import compaction
+    from services.agent.engines import chat
 
     agent_engines_db.replace_session_id(original, fork)
+    chat.replace_unsaved_session(original, fork)
+    compaction.replace_undoable_engine_session(original, fork)
 
 
 def _in_occupied(folder: str) -> bool:

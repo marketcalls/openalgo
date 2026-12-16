@@ -35,8 +35,11 @@ from agent_engines_harness import (
     wait_until,
 )
 
+from database import agent_db, agent_engines_db
+from services.agent import compaction
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_host, discovery, instance, procs
+from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
 from services.agent.engines.acp import opencode_signins
@@ -1024,6 +1027,23 @@ class TestEveryEnding:
 
         assert going_on in kept_sessions(engines.home) and going_on != opened
 
+    @pytest.mark.parametrize(
+        "knobs",
+        [
+            {"error_type": "provider.free-limit", "message": "Free usage limit reached."},
+            {},
+        ],
+        ids=["a model call that cannot succeed", "tries that run out"],
+    )
+    def test_a_reply_its_model_calls_failed_is_settled(self, engines, monkeypatch, knobs):
+        on_2x(engines.home)
+        monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 1.0)
+        hooks = Recorder()
+
+        opened, going_on = self.ended(engines, hooks, lambda: None, turn="retry-info", **knobs)
+
+        assert going_on in kept_sessions(engines.home) and going_on != opened
+
     def test_a_fork_that_fails_leaves_the_session_deleted(self, engines):
         on_2x(engines.home)
         hooks = Recorder()
@@ -1189,6 +1209,52 @@ class TestSweep:
 
         assert self.swept(lambda: {"ses_running"}) == 1
         assert acp_sessions.left_open(get_spec(CLI)) == set()
+
+    def test_a_session_another_process_holds_marked_is_never_deleted_as_unused(self, engines):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_running": procs.conversation_dir(5)})
+        self.left_by_an_earlier_process("ses_running")
+
+        with self.held_by_another_turn("ses_running"):
+            assert self.swept() == 0
+
+        assert sent(engines.home, "session/delete") == []
+        assert set(kept_sessions(engines.home)) == {"ses_running"}
+        assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_running"}
+
+    def test_a_left_session_stays_until_its_fork_is_saved(self, engines):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_left": procs.conversation_dir(5)})
+        self.left_by_an_earlier_process("ses_left")
+
+        def unsaved(_original: str, _fork: str) -> None:
+            raise RuntimeError("the database is locked")
+
+        with pytest.raises(RuntimeError):
+            self.swept(lambda: {"ses_left"}, unsaved)
+
+        assert "ses_left" in kept_sessions(engines.home)
+        assert sent(engines.home, "session/delete") == []
+        assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_left"}
+
+    def test_sessions_kept_in_memory_go_on_as_their_forks(self, engines, monkeypatch):
+        on_2x(engines.home)
+        talk = procs.conversation_dir(5)
+        self.sessions(engines, {"ses_unsaved": talk, "ses_undo": talk})
+        self.left_by_an_earlier_process("ses_unsaved", "ses_undo")
+        monkeypatch.setattr(agent_engines_db, "session_ids", set)
+        monkeypatch.setattr(agent_engines_db, "replace_session_id", lambda *_pair: 0)
+        monkeypatch.setattr(engine_chat, "_unsaved", {5: (3, "ses_unsaved")})
+        had = agent_db.ChatSessions(agno_session_id=None, engine_session_id="ses_undo")
+        monkeypatch.setattr(compaction, "_fresh_starts", {5: compaction._FreshStart(11, had)})
+
+        gone = self.swept(acp_sessions._kept, acp_sessions._replaced)
+
+        forks = set(kept_sessions(engines.home))
+        assert gone == 2 and len(forks) == 2
+        assert engine_chat._unsaved[5][0] == 3
+        assert {engine_chat._unsaved[5][1]} | compaction.undoable_engine_sessions() == forks
+        assert compaction._fresh_starts[5].divider_id == 11
 
     def test_a_mark_whose_delete_the_engine_refuses_is_left_after_a_few_sweeps(self, engines):
         on_2x(engines.home, delete="fail")

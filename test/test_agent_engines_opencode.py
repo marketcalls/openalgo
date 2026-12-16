@@ -469,7 +469,7 @@ class TestStatus:
 
         assert status.signed_in is None and status.detail is not None
         assert "https://ai.example.com" in status.detail
-        assert discovery.own_command(SPEC, ("auth", "logout")) in status.detail
+        assert discovery.own_sign_in(SPEC, out=True) in status.detail
         assert "Agent settings" in status.detail
 
     def test_inside_docker_its_sign_out_is_the_docker_exec_form(self, monkeypatch):
@@ -924,6 +924,65 @@ class TestOwnProfile:
         assert not any("auth" in shown for shown in forms), forms
         assert discovery.shells_named(windows, path, ("auth",), own_home=True) == "PowerShell"
 
+    @staticmethod
+    def names_only_its_own_profile(sentence: str, *, logout: bool) -> None:
+        """``sentence`` names the sign-in, and the sign-out when ``logout``, that run
+        in OpenAlgo's own OpenCode profile, and no other OpenCode command."""
+        ctx = discovery.command_context(remote_client=True)
+        commands = [discovery.sign_in_command(SPEC_2, "opencode", ctx) or ""]
+        if logout:
+            commands.append(discovery.sign_out_command(SPEC_2, "opencode", ctx) or "")
+        rest = sentence
+        for command in commands:
+            assert "--standalone" in command
+            assert command in sentence
+            rest = rest.replace(command, "")
+        assert "auth" not in rest, sentence
+
+    @pytest.mark.parametrize(
+        ("error", "model", "logout"),
+        [
+            ({"code": -32603, "message": KEY_EXPIRED}, "opencode/gpt-6", True),
+            ({"code": -32603, "message": "Incorrect API key provided"}, "openai/gpt-6", False),
+            ({"code": -32000, "message": "Authentication required"}, "openai/gpt-6", False),
+        ],
+        ids=["an expired Zen key", "a refused provider key", "no sign-in"],
+    )
+    def test_a_sign_in_failure_names_only_its_own_profiles_commands(
+        self, named, error, model, logout
+    ):
+        said = SPEC_2.launch.error_sentence
+        assert said is not None
+
+        kind, sentence = said(error, model) or ("", "")
+
+        assert kind == ErrorKind.SIGNED_OUT
+        self.names_only_its_own_profile(sentence, logout=logout)
+
+    def test_a_key_it_reports_expired_while_trying_again_names_its_own_profile(self, named):
+        update = {
+            "sessionUpdate": "session_info_update",
+            "_meta": {opencode.RETRY_META: {"attempt": 1, "error": {"message": KEY_EXPIRED}}},
+        }
+        read = SPEC_2.launch.info_failure
+        assert read is not None
+
+        failure = read(update, "opencode/gpt-6")
+
+        assert failure is not None and failure.final is not None
+        self.names_only_its_own_profile(failure.final[1], logout=True)
+
+    def test_a_sign_in_that_serves_configuration_names_its_own_sign_out(self, named):
+        status = opencode.parse_integrations(
+            integrations(("https://ai.example.com", "https://ai.example.com", "key"))
+        )
+
+        assert status.signed_in is None and status.detail is not None
+        ctx = discovery.command_context(remote_client=True)
+        logout = discovery.sign_out_command(SPEC_2, "opencode", ctx) or ""
+        assert "--standalone" in logout and logout in status.detail
+        assert "auth" not in status.detail.replace(logout, "")
+
 
 class TestRefusal:
     def test_its_refusal_lists_the_tools_it_has(self):
@@ -1039,8 +1098,8 @@ class TestErrors:
         assert kind == ErrorKind.SIGNED_OUT
         assert sentence.startswith('The key of OpenCode Zen (listed as "OpenCode") has expired.')
         assert "opencode.ai/console" in sentence
-        assert discovery.own_command(SPEC, ("auth", "login")) in sentence
-        assert discovery.own_command(SPEC, ("auth", "logout")) in sentence
+        assert discovery.own_sign_in(SPEC) in sentence
+        assert discovery.own_sign_in(SPEC, out=True) in sentence
         assert ("docker exec -it openalgo-web" in sentence) is container
         assert "wrk_" not in sentence and "keys." not in sentence
 
@@ -1063,7 +1122,7 @@ class TestErrors:
         ) or ("", "")
 
         assert sentence.startswith(start), sentence
-        logout = discovery.own_command(SPEC, ("auth", "logout"))
+        logout = discovery.own_sign_in(SPEC, out=True)
         assert (f"{logout} and choose {logout_choice}" in sentence) is (logout_choice is not None)
         assert "free model" not in sentence
         assert "choose a model from another sign-in for OpenCode in Agent settings" in sentence
@@ -1114,7 +1173,7 @@ class TestErrors:
         )
 
         assert kind == ErrorKind.SIGNED_OUT
-        assert discovery.own_command(SPEC, ("auth", "login")) in sentence
+        assert discovery.own_sign_in(SPEC) in sentence
 
     def test_a_lapsed_subscription_that_says_try_again_later_is_not_a_busy_service(self):
         error = {"code": -32603, "message": "Your subscription is not active. Try again later."}
@@ -1371,7 +1430,7 @@ def test_a_sign_in_that_serves_configuration_is_why_opencode_cannot_run(client, 
 
     (row,) = [engine for engine in body["data"]["engines"] if engine["kind"] == "opencode"]
     assert row["signed_in"] is None
-    assert discovery.own_command(get_spec("opencode"), ("auth", "logout")) in row["reason"]
+    assert discovery.own_sign_in(get_spec("opencode"), out=True) in row["reason"]
 
 
 def test_the_listing_groups_models_by_sign_in_and_carries_each_sign_in(client, engines):
@@ -1780,7 +1839,7 @@ class TestSafetyTest:
         assert status == 200 and body["data"]["result"] == "inconclusive", body
         message = body["data"]["message"]
         assert 'The key of OpenCode Zen (listed as "OpenCode") has expired.' in message
-        assert discovery.own_command(get_spec("opencode"), ("auth", "login")) in message
+        assert discovery.own_sign_in(get_spec("opencode")) in message
         assert "wrk_" not in message
 
     def test_it_runs_on_the_model_the_trader_picks_and_keeps_it(self, client, engines):
@@ -2422,7 +2481,7 @@ class TestSecondRelease:
 
         assert status.signed_in is None
         assert status.detail is not None and "https://ai.example.com" in status.detail
-        assert "auth logout" in status.detail
+        assert discovery.own_sign_in(SPEC_2, out=True) in status.detail
 
     def test_its_models_come_from_a_new_sessions_model_option_grouped_by_sign_in(
         self, monkeypatch, tmp_path

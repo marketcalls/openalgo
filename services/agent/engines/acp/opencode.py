@@ -268,10 +268,6 @@ def _error_text(error: Mapping[str, Any]) -> str:
     return " ".join(part for part in parts if isinstance(part, str))
 
 
-def _own(args: tuple[str, ...]) -> str:
-    return discovery.own_command(SPEC, args)
-
-
 @dataclass(frozen=True)
 class _Account:
     """An OpenCode sign-in of OpenCode's own, whose keys OpenCode Console makes:
@@ -310,13 +306,14 @@ def _console_account(model: str | None, text: str) -> _Account | None:
     return _ZEN if _NAMES_CONSOLE.search(text) else None
 
 
-def _key_sentence(model: str | None, text: str, verb: str) -> str:
-    login = _own(SPEC.sign_in.terminal_args)
+def _key_sentence(spec: EngineSpec, model: str | None, text: str, verb: str) -> str:
+    login = discovery.own_sign_in(spec)
     account = _console_account(model, text)
     if account is not None:
         return (
             f"The key of {account.label} {verb}. To drop only that key, run "
-            f"{_own(('auth', 'logout'))} and choose {account.name}; your other sign-ins stay. "
+            f"{discovery.own_sign_in(spec, out=True)} and choose {account.name}; your other "
+            "sign-ins stay. "
             "Or create a new key in OpenCode Console (opencode.ai/console) and add it with "
             f"{login}. Or {_ANOTHER}."
         )
@@ -434,6 +431,16 @@ def _limit_sentence(model: str | None) -> str:
 
 
 def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    return _error_sentence(SPEC, error, model)
+
+
+def error_sentence_2(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    return _error_sentence(SPEC_2, error, model)
+
+
+def _error_sentence(
+    spec: EngineSpec, error: Mapping[str, Any], model: str | None
+) -> tuple[str, str] | None:
     """The trader's sentence for an error OpenCode answered the prompt with.
 
     opencode 1.18 and 1.19 wrap a provider's refusal as ``-32603`` with
@@ -446,7 +453,7 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
     data = error.get("data")
     if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
         failure = "unreached"
-    return _sentence(failure, model, text)
+    return _sentence(spec, failure, model, text)
 
 
 def failure_of(error: Mapping[str, Any], model: str | None) -> str | None:
@@ -454,7 +461,9 @@ def failure_of(error: Mapping[str, Any], model: str | None) -> str | None:
     return _SIGN_IN_REASON.get(_failure(_error_text(error), error.get("code"), model) or "")
 
 
-def _sentence(failure: str | None, model: str | None, text: str) -> tuple[str, str] | None:
+def _sentence(
+    spec: EngineSpec, failure: str | None, model: str | None, text: str
+) -> tuple[str, str] | None:
     if failure == "free_limit":
         return ErrorKind.LIMIT, _free_limit_sentence(model)
     if failure == "funds":
@@ -466,14 +475,14 @@ def _sentence(failure: str | None, model: str | None, text: str) -> tuple[str, s
     if failure == "limit":
         return ErrorKind.LIMIT, _limit_sentence(model)
     if failure == "key_expired":
-        return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "has expired")
+        return ErrorKind.SIGNED_OUT, _key_sentence(spec, model, text, "has expired")
     if failure == "key_refused":
-        return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "was refused")
+        return ErrorKind.SIGNED_OUT, _key_sentence(spec, model, text, "was refused")
     if failure == "no_sign_in":
         return (
             ErrorKind.SIGNED_OUT,
             f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
-            f"{_own(SPEC.sign_in.terminal_args)} on the machine running OpenAlgo, or {_ANOTHER}.",
+            f"{discovery.own_sign_in(spec)} on the machine running OpenAlgo, or {_ANOTHER}.",
         )
     account = _console_account(model, text)
     if failure == "console" and account is not None:
@@ -569,13 +578,13 @@ def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
     logged = next((found for pattern in _LOGGED_ERRORS if (found := pattern.search(line))), None)
     words = re.sub(r"\\(.)", r"\1", logged.group(1)) if logged else ""
     named = _LOGGED_MODEL.search(line)
-    return _model_failure(words, f"{named.group(1)}/{named.group(2)}" if named else model)
+    return _model_failure(SPEC, words, f"{named.group(1)}/{named.group(2)}" if named else model)
 
 
-def _model_failure(words: str, model: str | None) -> ModelFailure:
+def _model_failure(spec: EngineSpec, words: str, model: str | None) -> ModelFailure:
     """A failed model call on ``model`` that ``words`` describe."""
     failure = _failure(words, None, model)
-    said = _sentence(failure, model, words)
+    said = _sentence(spec, failure, model, words)
     provider = signins.provider_of(model)
     where = signins.name_of(provider) if provider else TITLE
     reason = _SIGN_IN_REASON.get(failure or "")
@@ -641,13 +650,13 @@ def managed_configuration() -> str | None:
     )
 
 
-def _serves_configuration(names: list[str]) -> str:
+def _serves_configuration(spec: EngineSpec, names: list[str]) -> str:
     shown = [name for name in (bounded_text(name, 200) for name in names) if name]
     server = ", ".join(shown) if shown else "a server"
     return (
         f"{TITLE} has a sign-in for {server} that loads settings from that server into "
         f"every {TITLE} session, and they could give {TITLE} tools OpenAlgo does not allow. "
-        f"Remove it with {_own(('auth', 'logout'))} on the machine "
+        f"Remove it with {discovery.own_sign_in(spec, out=True)} on the machine "
         "running OpenAlgo, then choose Check again in Agent settings."
     )
 
@@ -682,7 +691,7 @@ def parse_providers(out: ProbeOutput) -> SignInStatus:
         return SignInStatus(True, {"method": "free"})
     remote = [row.group("name") for row in rows if row.group("type") == "wellknown"]
     if remote:
-        return SignInStatus(None, detail=_serves_configuration(remote))
+        return SignInStatus(None, detail=_serves_configuration(SPEC, remote))
     types = {row.group("type") for row in rows}
     return SignInStatus(True, {"method": "subscription"} if "oauth" in types else {})
 
@@ -881,7 +890,7 @@ def parse_integrations(out: ProbeOutput) -> SignInStatus:
         if methods:
             rows.append((provider, shown, "oauth" if "oauth" in methods else "api"))
     if remote:
-        return SignInStatus(None, detail=_serves_configuration(remote))
+        return SignInStatus(None, detail=_serves_configuration(SPEC_2, remote))
     signins.remember_providers(rows)
     if not rows:
         return SignInStatus(True, {"method": "free"})
@@ -920,7 +929,7 @@ def retry_failure(update: Mapping[str, Any], model: str | None) -> ModelFailure 
     words = " ".join(
         part for part in (error.get("type"), error.get("message")) if isinstance(part, str)
     )
-    return _model_failure(words, model)
+    return _model_failure(SPEC_2, words, model)
 
 
 def _for_version(version: str | None) -> EngineSpec:
@@ -1069,6 +1078,7 @@ SPEC_2 = replace(
         turn_env=turn_env_2,
         stderr_failure=None,
         info_failure=retry_failure,
+        error_sentence=error_sentence_2,
         # opencode 2.5.1 marks a session busy (time_suspended) while a prompt
         # runs in it, and a background service started on that database takes
         # up every busy session, and any with work waiting (wake_on_restart),

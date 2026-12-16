@@ -733,8 +733,8 @@ def _choose_copy(
     env: Mapping[str, str],
     cwd: Path,
 ) -> _Answered | EngineState:
-    """The first copy at or above the spec's floor, else the first older copy
-    that answered, else the first failure.
+    """The first copy at or above the floor of its own version's spec, else the
+    first older copy that answered, else the first failure.
 
     A copy that times out ends the search: the next one is not asked.
     """
@@ -750,7 +750,8 @@ def _choose_copy(
             continue
         check = probe_version(spec, argv, env=env, cwd=cwd, path=str(candidate))
         if check.outcome == "ok":
-            outdated = at_least(check.version, spec.min_version) is False
+            floor = spec.at_version(check.version).min_version
+            outdated = at_least(check.version, floor) is False
             answered = _Answered(candidate, argv, check.version, outdated)
             if not outdated:
                 return answered
@@ -842,8 +843,6 @@ def probe_engine(
     if isinstance(chosen, EngineState):
         return replace(chosen, candidates=found, cli_path=cli_path)
     spec = spec.at_version(chosen.version)
-    if at_least(chosen.version, spec.min_version) is False:
-        chosen = replace(chosen, outdated=True)
     status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
 
     in_place = can_update_in_place(chosen.path)
@@ -1583,14 +1582,18 @@ def _own_home_command(
     return shlex.join([*prefix, "env", *variables, path, *args])
 
 
-def own_command(spec: EngineSpec, args: Iterable[str]) -> str:
-    """The CLI's own command with ``args`` as the trader reads it in a sentence
-    on the machine that runs OpenAlgo: the program last found, else its name,
-    with the server or ``docker exec`` prefix, and both Windows shells' forms
-    when there are two."""
+def own_sign_in(spec: EngineSpec, *, out: bool = False) -> str:
+    """``spec``'s terminal sign-in, or its sign-out, as the trader reads it in a
+    sentence on the machine that runs OpenAlgo: the program last found, else its
+    name, with the server or ``docker exec`` prefix, in the engine's own home
+    where its sign-in is (:func:`sign_in_command`)."""
     state = current_state(spec.kind)
     path = state.path if state is not None and state.path else spec.cli_names[0]
-    return _spoken(command_context(remote_client=True), path, args)
+    build = sign_out_command if out else sign_in_command
+    command = build(spec, path, command_context(remote_client=True), spoken=True)
+    if command is not None:
+        return command
+    return f"the sign-{'out' if out else 'in'} command Agent settings shows for {spec.title}"
 
 
 def sign_out_command(

@@ -865,6 +865,14 @@ def unsaved_sessions() -> set[str]:
         return {session for _generation, session in _unsaved.values() if session}
 
 
+def replace_unsaved_session(original: str, fork: str) -> None:
+    """Have a conversation whose session is kept in memory go on with ``fork``."""
+    with _unsaved_lock:
+        for conversation_id, (generation, session) in list(_unsaved.items()):
+            if session == original:
+                _unsaved[conversation_id] = (generation, fork)
+
+
 def pinned_kind(conversation_id: int) -> str | None:
     """The engine ``conversation_id`` runs on, or None; None too when it cannot be read."""
     try:
