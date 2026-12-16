@@ -53,6 +53,7 @@ BRIDGE_MOUNTS = (
 
 #: Why OpenAlgo starts a child. Each gets its environment from ``procs.child_env``.
 PURPOSES = ("version", "status", "acp_probe", "models", "login", "logout", "path_probe", "turn")
+_KEY_ENV = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 
 Platform = Literal["win32", "darwin", "linux"]
 
@@ -666,6 +667,15 @@ class ModelList:
 
 
 @dataclass(frozen=True)
+class EngineKey:
+    """An API key the trader may save in OpenAlgo for an engine: the variable the
+    engine reads it from, and the provider it signs in to, by name."""
+
+    env: str
+    provider: str
+
+
+@dataclass(frozen=True)
 class ReleaseAsset:
     """One platform's archive of a :class:`Release`: its https link, its size and
     sha256, the path of the program inside it and that program's sha256."""
@@ -748,6 +758,11 @@ class EngineSpec:
     ``release`` is a pinned release OpenAlgo may install for itself, used only
     where no copy of the trader's own is found
     (:mod:`services.agent.engines.standalone`).
+
+    ``keys`` are the API keys the trader may save for the engine in OpenAlgo's
+    vault (:mod:`services.agent.engines.keys`). Security invariant: a saved key
+    reaches only the environment of the engine's own children, never a version
+    probe nor a command shown to the trader, and is never written to a file.
     """
 
     kind: str
@@ -787,6 +802,7 @@ class EngineSpec:
     linux_sandbox_probe_since: str | None = None
     by_version: Callable[[str | None], EngineSpec] | None = None
     release: Release | None = None
+    keys: tuple[EngineKey, ...] = ()
 
     def at_version(self, version: str | None) -> EngineSpec:
         """The spec for this engine's program at ``version``: :attr:`by_version`'s
@@ -815,6 +831,9 @@ class EngineSpec:
             raise ValueError(f"{self.kind} has a kept private home but no private home")
         if self.private_home_per_instance and not self.private_home:
             raise ValueError(f"{self.kind} has a private home per install but no private home")
+        names = [key.env for key in self.keys]
+        if len(set(names)) != len(names) or not all(_KEY_ENV.fullmatch(name) for name in names):
+            raise ValueError(f"{self.kind}'s keys need distinct variable names")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""
