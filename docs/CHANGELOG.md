@@ -89,6 +89,12 @@ fix, live in [docs/releases](releases/).
   servers, plugins and rules are not loaded. If the machine has an
   Antigravity administrator policy file (`admin_settings.json`), OpenAlgo
   does not run Antigravity and Agent settings names the file.
+- **Cards and charts with every answer.** A quote card, a chart or a view
+  that a tool draws during an Antigravity reply shows with the answer and
+  stays when the chat is reloaded. Antigravity adds a summary of its own to
+  each tool call it reports, and OpenAlgo now matches a call to its card by
+  the arguments the tool takes alone, the same way for every engine. A card
+  that no reported call takes is written to the log with the tool's name.
 - **Orders are not offered.** Antigravity's wait for a tool call is unknown,
   so it gets no tools that need your approval: no orders, and no connector
   tools set to Ask first.

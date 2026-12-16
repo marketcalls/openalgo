@@ -1976,6 +1976,16 @@ any other `permission_denied` is still one.
 
 - **Tool names.** The bridge prefix is stripped, so `ToolTimeline` shows
   `get_quote` whichever engine ran it.
+- **A call's cards.** The bridge never sees an engine's call id, so the
+  `viz`, `ui` and `media` frames of a call, and whether its request was
+  declined, are found by the tool and its arguments as the tool takes them
+  (`BridgeSession.call_key`): names the tool's input schema does not declare
+  are left out on both sides, for every engine. agy 1.5.30 and 1.5.31 add
+  `toolSummary` to the `args` and `rawInput` of every call they report and
+  call the tool without it; the tool step still shows it. Two calls that read
+  the same are taken oldest first. Frames no reported call took are dropped
+  when the turn's bridge closes, with a warning that names their tools and
+  never their arguments.
 - **Usage frames.** `billing` is `"engine"` and `cost_usd` is null. Claude
   reports `total_cost_usd` even on a subscription, and a dollar figure there
   would mislead.

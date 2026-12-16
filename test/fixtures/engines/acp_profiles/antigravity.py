@@ -26,8 +26,9 @@ another host (``bad-link``), prints its link in two parts a second apart
 goes where every other command's does.
 
 Like agy 1.5.30, it announces each call as ``in_progress`` before its
-permission check, with the tool's ``name``, its ``args`` and a ``title`` of
-its own (``Run <tool>`` for an MCP tool). A call a deny rule in
+permission check, with the tool's ``name``, its ``args`` and ``rawInput``, each
+holding a ``toolSummary`` of its own that the MCP call leaves out, and a
+``title`` of its own (``Run <tool>`` for an MCP tool). A call a deny rule in
 ``settings.json`` refuses then fails with agy's words for it, naming
 ``run_command`` as ``unsandboxed`` as the real one does; the ``denied_words``
 knob replaces them.
@@ -210,6 +211,10 @@ SHAPE = acp_agent_server.Shape(
 )
 
 
+def _summarised(title: str, raw: dict) -> dict:
+    return {**raw, "toolSummary": f"Run {title}"}
+
+
 class HttpMcp:
     """An MCP client over streamable HTTP, as agy's: one POST per message."""
 
@@ -279,16 +284,17 @@ class Agy(acp_agent_server.Agent):
     def tool_call(self, title: str, kind: str, raw: dict) -> str:
         self.next_call += 1
         call_id = f"call-{self.next_call}"
+        reported = _summarised(title, raw)
         self.update(
             {
                 "sessionUpdate": "tool_call",
                 "toolCallId": call_id,
                 "name": title,
-                "args": raw,
+                "args": reported,
                 "status": "in_progress",
                 "kind": kind,
                 "title": f"Run {title}",
-                "rawInput": raw,
+                "rawInput": reported,
             }
         )
         return call_id
@@ -518,16 +524,17 @@ class Agy(acp_agent_server.Agent):
         ``run_command`` as well."""
         self.next_call += 1
         call_id = f"call-{self.next_call}"
+        reported = _summarised(title, raw)
         self.update(
             {
                 "sessionUpdate": "tool_call",
                 "toolCallId": call_id,
                 "name": title,
-                "args": raw,
+                "args": reported,
                 "status": "in_progress",
                 "kind": kind,
                 "title": title,
-                "rawInput": raw,
+                "rawInput": reported,
             }
         )
         refused = self.denied(rule) or (title == "run_command" and self.denied("unsandboxed(*)"))
