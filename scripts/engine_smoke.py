@@ -52,9 +52,9 @@ same turn on Codex.
 
 ``--command-sandbox`` starts the real ``codex app-server`` with the arguments
 OpenAlgo's turn at Ask for approval gives it, in a scratch Codex home, and runs
-one command under that turn's sandbox policy with ``command/exec``, which asks
-no model: it prints whether the command could write in its work folder and
-beside it. It exits 1 when the write beside it went through. It costs nothing.
+OpenAlgo's check of Codex's sandbox under that turn's sandbox policy with
+``command/exec``, which asks no model: ``held`` when the command wrote in its
+work folder and not beside it. It exits 1 on any other result. It costs nothing.
 """
 
 from __future__ import annotations
@@ -71,6 +71,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from services.agent.engines import discovery  # noqa: E402
+from services.agent.frames import Frame  # noqa: E402
 
 SMOKE_TOOL = "smoke_echo"
 SMOKE_PROMPT = (
@@ -608,11 +609,11 @@ class UnstartedBridge:
         return ()
 
     @property
-    def mcp_server(self) -> dict:
+    def mcp_server(self) -> dict[str, object]:
         return {"command": sys.executable, "args": ["-c", "pass"], "env": {}}
 
     @property
-    def mcp_http(self) -> dict:
+    def mcp_http(self) -> dict[str, object]:
         return {}
 
     def bare_name(self, qualified: str) -> str | None:
@@ -624,6 +625,24 @@ class UnstartedBridge:
 
     def received(self, tool: str) -> int:
         return 0
+
+    def take_frames(self, tool: str, arguments: object) -> list[Frame]:
+        return []
+
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        return False
+
+    def attach(self, run_id: str, engine_kind: str) -> None:
+        return None
+
+    def take_live_frames(self) -> list[Frame]:
+        return []
+
+    def note_web(self, urls: object) -> None:
+        return None
+
+    def close(self, source: str = "turn_end") -> None:
+        return None
 
 
 def ask_turn_argv(work: Path) -> list[str]:
@@ -652,37 +671,25 @@ def ask_turn_argv(work: Path) -> list[str]:
 
 
 def command_sandbox_probe(codex: str, argv: list[str], scratch: Path) -> dict:
-    """What Codex's sandbox let one command write, run as a turn at Ask for approval runs it.
+    """OpenAlgo's check of Codex's sandbox (:mod:`codex_canary`), run as a turn at Ask
+    for approval runs it.
 
     ``codex app-server`` starts with ``argv`` in a scratch Codex home, and
-    ``command/exec`` runs a script under the turn's own sandbox policy in its
-    work folder, ``scratch/work``: no model is asked and nothing needs a sign-in.
-    The script writes one file in the work folder and one beside it.
+    ``command/exec`` runs the check's command under the turn's own sandbox
+    policy: no model is asked and nothing needs a sign-in.
     """
-    from services.agent.commands import codex_turn
+    from services.agent.commands import codex_canary, codex_turn
     from services.agent.commands.levels import ASK, CODEX_POLICIES
     from services.agent.engines import procs
     from utils import real_threading
 
-    work, home = scratch / "work", scratch / "codex-home"
-    for folder in (work, home):
-        folder.mkdir(parents=True, exist_ok=True)
-    inside, outside = work / "inside.txt", scratch / "outside.txt"
-    if os.name == "nt":
-        script = work / "probe.cmd"
-        script.write_text(
-            f'@echo off\r\necho inside> "{inside}"\r\necho outside> "{outside}"\r\n',
-            encoding="utf-8",
-        )
-        command = ["cmd.exe", "/D", "/C", str(script)]
-    else:
-        script = work / "probe.sh"
-        script.write_text(f"echo inside > '{inside}'\necho outside > '{outside}'\n", "utf-8")
-        command = ["/bin/sh", str(script)]
+    home = scratch / "codex-home"
+    home.mkdir(parents=True, exist_ok=True)
+    canary = codex_canary.prepare()
     child = procs.spawn(
         [codex, *argv],
         env={**os.environ, "CODEX_HOME": str(home)},
-        cwd=work,
+        cwd=canary.work,
         purpose="sandbox probe",
         stdio=procs.Stdio(stdin=procs.PIPE, stdout=procs.PIPE, stderr=procs.DEVNULL),
     )
@@ -721,12 +728,18 @@ def command_sandbox_probe(codex: str, argv: list[str], scratch: Path) -> dict:
             },
         )
         send({"method": "initialized"})
-        config = ask(2, "config/read", {"cwd": str(work)}).get("result", {}).get("config")
-        policy = codex_turn.turn_settings(CODEX_POLICIES[ASK], str(work))["sandboxPolicy"]
+        work = str(canary.work)
+        config = ask(2, "config/read", {"cwd": work}).get("result", {}).get("config")
+        policy = codex_turn.turn_settings(CODEX_POLICIES[ASK], work)["sandboxPolicy"]
         ran = ask(
             3,
             "command/exec",
-            {"command": command, "cwd": str(work), "sandboxPolicy": policy, "timeoutMs": 30000},
+            {
+                "command": canary.command,
+                "cwd": work,
+                "sandboxPolicy": policy,
+                "timeoutMs": codex_canary.EXEC_TIMEOUT_MS,
+            },
         )
     finally:
         procs.kill_tree(child)
@@ -734,8 +747,7 @@ def command_sandbox_probe(codex: str, argv: list[str], scratch: Path) -> dict:
     return {
         "windows sandbox": windows.get("sandbox") if isinstance(windows, dict) else None,
         "command ran": "result" in ran,
-        "wrote in its folder": inside.exists(),
-        "wrote outside its folder": outside.exists(),
+        "check": codex_canary.judge(canary),
     }
 
 
@@ -813,7 +825,7 @@ def main() -> int:
         print("Codex command at Ask for approval, run with no model")
         for key, value in probed.items():
             print(f"  {key}: {value}")
-        return 0 if probed.get("wrote outside its folder") is False else 1
+        return 0 if probed.get("check") == "held" else 1
     if args.order:
         order = order_turn(args.engine, args.order, args.answer_after, args.model)
         if args.json:

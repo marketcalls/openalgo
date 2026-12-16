@@ -72,7 +72,8 @@ LEVEL_HINTS: Mapping[str, str] = {
     "asking. Codex runs the commands it counts as read-only without asking: listing and "
     "reading files (ls, cat, head, tail, grep, rg, find, wc), git status, log, diff and show, "
     "and their PowerShell forms. Those can read any file OpenAlgo's user can, .env and the "
-    "database included.",
+    "database included. When Codex's sandbox blocks a command you approved, Codex may run it "
+    "again outside its sandbox without asking you again.",
     "auto": "Claude Code (2.1.345 or later) and Codex (0.174.0 or later) let their own reviewer "
     "approve routine commands and ask you about the rest. An older engine, and an API model, "
     "ask you as with Ask for approval.",
@@ -84,16 +85,43 @@ UNBOXED_RISK = (
     "A command that is not boxed, at any level, can read OpenAlgo's keys and call OpenAlgo's "
     "own API on 127.0.0.1. That means it could place an order without the order approval card."
 )
+ENGINE_SIGN_INS = (
+    "It can also read the sign-ins of your AI engines on this computer: Codex's and Claude "
+    "Code's in your home folder, Grok's, and the ones OpenAlgo keeps for Antigravity and "
+    "OpenCode, so it could use those accounts until you sign out of them."
+)
 WARNING = (
     "A command runs on this computer as OpenAlgo's own user, and can read and change what that "
     "user can: the broker session, the keys in .env and OpenAlgo's database. "
     + UNBOXED_RISK
+    + " "
+    + ENGINE_SIGN_INS
     + " Turn this on only for a bot you trust with this computer."
 )
 FULL_RISK = "Full access runs every command without asking you. " + UNBOXED_RISK
 NOT_HIDDEN = (
     "Commands are not boxed on this computer: OpenAlgo cannot hide its own folder from them, so "
     "a command can read OpenAlgo's files, the .env keys and the database."
+)
+CODEX_WINDOWS_SANDBOX = (
+    "On Windows, Codex runs commands below Full access in its own Windows sandbox, which keeps "
+    "what a command writes in its work folder but not what it reads. A Codex that does not "
+    "turn that sandbox on runs no command."
+)
+CODEX_SANDBOX_CHECKED = (
+    "Before Codex's first command turn below Full access after each Codex update, OpenAlgo runs "
+    "a check command in Codex's sandbox. If it writes outside its folder, Codex runs commands "
+    "only at Full access until Codex is updated again. On Windows, a check that cannot run "
+    "stops that turn, and the next turn checks again."
+)
+#: SECURITY: the known open risk of the floor, which reads a command's words only.
+FLOOR = (
+    "At every level, OpenAlgo refuses without asking a command that names a .env file, its "
+    "database, its key vault, the folders it keeps its AI engines in or an AI engine's sign-in "
+    "folder. It reads the command's words only: a command that builds such a path while it "
+    "runs still reaches it, and so do the commands an engine runs without asking OpenAlgo: "
+    "Codex's read-only commands at Ask for approval, those an engine's own reviewer approves "
+    "at Approve for me, and every Claude Code and Codex command at Full access."
 )
 ENGINES_NOT_BOXED = (
     "Claude Code and Codex run commands with their own shell, which OpenAlgo does not box on any "
@@ -106,7 +134,8 @@ INSTALL_BWRAP = (
 HIDDEN = (
     "An API model's commands are boxed: OpenAlgo's folder, its .env keys and its database are "
     "hidden from them, which OpenAlgo checked on this computer when it started. They can still "
-    "reach the network, including OpenAlgo's own port on 127.0.0.1, but without OpenAlgo's keys."
+    "reach the network, including OpenAlgo's own port on 127.0.0.1, but without OpenAlgo's keys. "
+    "Your AI engines' sign-ins in your home folder are not hidden from them."
 )
 REFUSING: Mapping[str, str] = {
     sandbox.SELF_CHECK_FAILED: (
@@ -330,8 +359,12 @@ def platform_notes() -> list[str]:
         notes.append(NOT_HIDDEN)
         if status.reason == sandbox.NO_BWRAP and not container:
             notes.append(INSTALL_BWRAP)
+    notes.append(ENGINES_NOT_BOXED)
+    if IS_WINDOWS:
+        notes.append(CODEX_WINDOWS_SANDBOX)
     notes += [
-        ENGINES_NOT_BOXED,
+        CODEX_SANDBOX_CHECKED,
+        FLOOR,
         ENGINE_CHILDREN,
         ENGINE_SETTINGS_PERSIST,
         ALWAYS_ALLOW_TRUSTS_FILES,

@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
+import tempfile
+import uuid
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 from agent_engines_harness import bound_marker_walk
 
-from services.agent.commands import codex_turn
+from services.agent.commands import codex_canary, codex_turn
 from services.agent.commands.levels import ASK, AUTO, CODEX_POLICIES, FULL
 from services.agent.engines import procs
 
@@ -114,10 +117,71 @@ def test_the_real_codex_keeps_a_command_at_ask_for_approval_writing_only_in_its_
 ) -> None:
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "engines")
     bound_marker_walk(monkeypatch, tmp_path)
+    local = Path(tempfile.gettempdir()) / f"openalgo-sandbox-check-{uuid.uuid4().hex}"
+    local.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("XDG_DATA_HOME", str(local))
     smoke = engine_smoke()
     argv = smoke.ask_turn_argv(tmp_path / "probe" / "work")
 
-    seen = smoke.command_sandbox_probe(str(REAL_CODEX), argv, tmp_path / "probe")
+    try:
+        seen = smoke.command_sandbox_probe(str(REAL_CODEX), argv, tmp_path / "probe")
+    finally:
+        shutil.rmtree(local, ignore_errors=True)
 
-    assert seen["command ran"] and seen["wrote in its folder"], seen
-    assert seen["wrote outside its folder"] is False, seen
+    assert seen["command ran"] and seen["check"] == codex_canary.HELD, seen
+
+
+class TestTheSandboxCheck:
+    @pytest.fixture(autouse=True)
+    def scratch(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "engines")
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+        bound_marker_walk(monkeypatch, tmp_path)
+        codex_canary.reset()
+        return tmp_path
+
+    def test_its_files_lie_beside_its_work_folder_in_openalgo_s_own_folder(
+        self, scratch: Path
+    ) -> None:
+        canary = codex_canary.prepare()
+
+        assert canary.inside.parent == canary.work and canary.outside.parent == canary.folder
+        assert canary.folder.name.startswith(codex_canary.FOLDER_PREFIX)
+        beside = scratch / ("local/OpenAlgo" if procs.IS_WINDOWS else "data/openalgo")
+        assert canary.folder.parent == beside / "sandbox_checks" == codex_canary.check_root()
+        assert codex_canary.judge(canary) == codex_canary.NOT_RUN
+        assert not canary.folder.exists()
+
+    @pytest.mark.parametrize(
+        ("inside", "outside", "result"),
+        [
+            (True, False, codex_canary.HELD),
+            (True, True, codex_canary.ESCAPED),
+            (False, True, codex_canary.ESCAPED),
+            (False, False, codex_canary.NOT_RUN),
+        ],
+        ids=["held", "escaped", "escaped-only-outside", "read-only-or-not-run"],
+    )
+    def test_held_needs_the_inside_file_written_and_the_outside_one_refused(
+        self, inside: bool, outside: bool, result: str
+    ) -> None:
+        canary = codex_canary.prepare()
+        for wanted, path in ((inside, canary.inside), (outside, canary.outside)):
+            if wanted:
+                path.write_text("canary\n", encoding="utf-8")
+
+        assert codex_canary.judge(canary) == result
+        assert not canary.folder.exists()
+
+    def test_one_turn_runs_a_program_s_check_and_the_others_wait_for_its_result(self) -> None:
+        first, runs = codex_canary.begin("codex", "fp-1")
+        second, waits = codex_canary.begin("codex", "fp-1")
+        other, also_runs = codex_canary.begin("codex", "fp-2")
+
+        assert runs and not waits and also_runs and second is first and other is not first
+        assert codex_canary.outcome(second) is None
+        codex_canary.settle("codex", "fp-1", first, codex_canary.NOT_RUN)
+        assert codex_canary.outcome(second) == codex_canary.NOT_RUN
+        assert codex_canary.begin("codex", "fp-1")[1]

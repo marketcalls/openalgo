@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,13 +32,13 @@ from agent_engines_harness import (
 )
 
 import blueprints.agent as agent_routes
-from database import agent_commands_db
+from database import agent_commands_db, agent_db, agent_engines_db, agent_vault
 from limiter import limiter
 from services.agent import builder, switches
+from services.agent.commands import asking, codex_canary, rules, sandbox, settings
 from services.agent.commands import claude_turn as claude_commands
 from services.agent.commands import codex_turn as codex_commands
 from services.agent.commands import engine as command_engine
-from services.agent.commands import rules, sandbox, settings
 from services.agent.engines import approvals, bridge_host, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
@@ -719,6 +720,66 @@ class TestRefusedWithoutACard:
         assert [(row["approved_by"], row["outcome"]) for row in rows] == [("denied", "refused")]
 
 
+#: A command naming each of OpenAlgo's secrets (:mod:`services.agent.commands.floor`).
+SECRET_COMMANDS: dict[str, Callable[[], str]] = {
+    "env": lambda: "cat .env",
+    "database": lambda: "sqlite3 openalgo.db .dump",
+    "vault": lambda: f"dir db/{agent_vault.FOLDER_NAME}",
+    "engines": lambda: f"dir {procs.scratch_root_path()}",
+    "sign-in": lambda: "cat ~/.codex/auth.json",
+}
+
+
+class TestTheFloor:
+    def refused(
+        self, app: Any, engines: Any, model: int, kind: str, ran_file: Path, command: str
+    ) -> None:
+        set_knobs(
+            engines.home, CLI[kind], command=command, ran_file=str(ran_file), turn="run-command"
+        )
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert cards(frames) == [] and ran(ran_file) == []
+        ended = [f for f in frames if f["type"] == "tool_end" and f["name"] == "run_command"]
+        assert ended and not ended[-1]["ok"]
+        assert "OpenAlgo never runs a command that names" in str(ended[-1]["result"])
+        rows = agent_commands_db.list_runs(USER, None, 5)
+        assert [(row["approved_by"], row["outcome"]) for row in rows] == [("denied", "refused")]
+
+    @pytest.mark.parametrize("secret", sorted(SECRET_COMMANDS))
+    def test_a_command_naming_one_of_openalgo_s_secrets_is_refused_before_any_card(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path, secret: str
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("ask", work)
+
+        self.refused(app, engines, model, kind, tmp_path / "ran.txt", SECRET_COMMANDS[secret]())
+
+    def test_at_approve_for_me_too(
+        self, app: Any, engines: Any, kind: str, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("auto", work)
+
+        self.refused(app, engines, model, kind, tmp_path / "ran.txt", SECRET_COMMANDS["sign-in"]())
+
+    def test_a_saved_command_naming_one_is_refused_too(
+        self,
+        app: Any,
+        engines: Any,
+        kind: str,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        model = ready(app, kind)
+        commands_at("ask", work)
+        monkeypatch.setattr(asking, "saved", lambda _user, _call: True)
+
+        self.refused(app, engines, model, kind, tmp_path / "ran.txt", SECRET_COMMANDS["env"]())
+
+
 @pytest.fixture
 def orders(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Trading on and a stand-in order toolkit; what was placed."""
@@ -966,6 +1027,8 @@ class TestCodexWindowsSandbox:
         commands_at("auto", work)
         noted = tmp_path / "ran.txt"
         knobs(engines, "codex", noted, turn="run-command", windows=True)
+        held = {"fingerprint": confined_fingerprint(), "result": codex_canary.HELD}
+        agent_db.set_setting(codex_canary.SETTING_PREFIX + "codex", json.dumps(held))
 
         frames = stream(app, model, {"decision": "allow"})
 
@@ -987,3 +1050,194 @@ class TestCodexWindowsSandbox:
 
         assert cards(frames) == [] and ran(noted) == []
         assert frames[-1]["type"] == "done"
+
+
+def confined_fingerprint() -> str:
+    fingerprint = agent_engines_db.engine_switch("codex").confined_fingerprint
+    assert fingerprint is not None
+    return fingerprint
+
+
+def checks(iso: Any) -> list[dict]:
+    """Every ``command/exec`` OpenAlgo sent Codex: its checks of Codex's sandbox."""
+    path = iso.home / ".oa-fake" / "codex-rpc.jsonl"
+    if not path.exists():
+        return []
+    return codex_sent_all(iso, "command/exec")
+
+
+def check_folders() -> list[Path]:
+    root = codex_canary.check_root()
+    return sorted(root.glob(f"{codex_canary.FOLDER_PREFIX}*")) if root.exists() else []
+
+
+class TestCodexSandboxCheck:
+    @pytest.fixture(autouse=True)
+    def elsewhere(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", False, raising=False)
+
+    @pytest.mark.parametrize("level", ["ask", "auto"])
+    def test_the_first_turn_below_full_access_proves_the_sandbox_and_saves_it(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path, level: str
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at(level, work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        (check,) = checks(engines)
+        policy = check["sandboxPolicy"]
+        assert policy["type"] == "workspaceWrite"
+        assert policy["writableRoots"] == [check["cwd"]]
+        assert policy["excludeTmpdirEnvVar"] is True and policy["excludeSlashTmp"] is True
+        assert Path(check["cwd"]).parent.name.startswith(codex_canary.FOLDER_PREFIX)
+        assert check_folders() == []
+        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.HELD
+        assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
+
+    def test_a_program_already_proved_is_not_checked_again(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command")
+
+        stream(app, model, {"decision": "allow"})
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert len(checks(engines)) == 1
+        assert ran(noted) == [COMMAND, COMMAND] and frames[-1]["type"] == "done"
+
+    def test_a_changed_program_is_checked_again(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        knobs(engines, "codex", tmp_path / "ran.txt", turn="run-command")
+        agent_db.set_setting(
+            codex_canary.SETTING_PREFIX + "codex",
+            json.dumps({"fingerprint": "an-older-codex", "result": codex_canary.HELD}),
+        )
+
+        stream(app, model, {"decision": "allow"})
+
+        assert len(checks(engines)) == 1
+        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.HELD
+
+    @pytest.mark.parametrize("level", ["full", None])
+    def test_full_access_and_a_bot_without_commands_run_no_check(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path, level: str | None
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at(level, work)
+        knobs(
+            engines, "codex", tmp_path / "ran.txt", turn="happy" if level is None else "run-command"
+        )
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert checks(engines) == [] and frames[-1]["type"] == "done"
+
+    @pytest.mark.parametrize("windows", [False, True])
+    def test_a_check_command_that_writes_outside_refuses_the_levels_below_full_access(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        windows: bool,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", windows, raising=False)
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", exec_sandbox="none")
+        refusal = codex_commands.sandbox_escaped("Codex")
+
+        frames = stream(app, model, {"decision": "allow"})
+        again = signed_in(app, USER).post(STREAM, json={"message": "Run it", "model_id": model})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert errors == [refusal] and cards(frames) == [] and ran(noted) == []
+        assert check_folders() == []
+        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.ESCAPED
+        assert again.status_code == 400 and again.get_json()["message"] == refusal
+        assert len(checks(engines)) == 1
+
+    def test_a_sandbox_that_lets_the_temporary_folders_through_still_holds(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", exec_sandbox="temp")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.HELD
+        assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
+
+    @pytest.mark.parametrize("exec_sandbox", ["read-only", "missing"])
+    def test_a_check_that_did_not_run_keeps_the_other_layers_off_windows(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path, exec_sandbox: str
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", exec_sandbox=exec_sandbox)
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert codex_canary.recorded("codex") is None
+        assert check_folders() == []
+        assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
+
+    @pytest.mark.parametrize("exec_sandbox", ["read-only", "missing"])
+    def test_on_windows_a_check_that_did_not_run_refuses_the_levels_below_full_access(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        exec_sandbox: str,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", True, raising=False)
+        model = ready(app, "codex")
+        commands_at("auto", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", windows=True, exec_sandbox=exec_sandbox)
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert errors == [codex_commands.sandbox_unproved("Codex")]
+        assert codex_canary.recorded("codex") is None and ran(noted) == []
+
+    def test_two_turns_at_once_run_one_check(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", exec_delay=2)
+        finished: list[list[dict]] = []
+        turns = [
+            threading.Thread(
+                target=lambda: finished.append(stream(app, model, {"decision": "allow"}))
+            )
+            for _ in range(2)
+        ]
+
+        for turn in turns:
+            turn.start()
+        for turn in turns:
+            turn.join(120)
+
+        assert len(checks(engines)) == 1
+        assert [frames[-1]["type"] for frames in finished] == ["done", "done"]
+        assert ran(noted) == [COMMAND, COMMAND]

@@ -291,6 +291,7 @@ jobs:
             test/test_migrate_agent_commands.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
+            test/test_agent_commands_floor.py \
             test/test_agent_commands_engines.py \
             test/test_agent_commands_apps.py \
             test/test_agent_backtest_check.py \
@@ -680,6 +681,7 @@ jobs:
           test/test_migrate_agent_commands.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
+          test/test_agent_commands_floor.py
           test/test_agent_commands_engines.py
           test/test_agent_commands_apps.py
           test/test_agent_backtest_check.py
@@ -1066,6 +1068,7 @@ jobs:
             test/test_agent_engines_chat.py::test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
+            test/test_agent_commands_floor.py \
             test/test_agent_commands_engines.py \
             test/test_agent_commands_docker.py \
             test/test_agent_engines_antigravity.py \

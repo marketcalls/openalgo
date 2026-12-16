@@ -562,6 +562,26 @@ class TestTheWarning:
 
         assert (settings.CODEX_WINDOWS_SANDBOX in notes) is windows
 
+    @pytest.mark.parametrize("windows", [True, False])
+    def test_every_computer_says_what_the_floor_refuses_and_what_it_cannot_see(
+        self, box: sandbox.Status, windows: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "IS_WINDOWS", windows)
+
+        notes = settings.view(None, USER)["notes"]
+
+        assert settings.FLOOR in notes and settings.CODEX_SANDBOX_CHECKED in notes
+        for words in (
+            "a .env file",
+            "its key vault",
+            "sign-in folder",
+            "words only",
+            "read-only commands at Ask for approval",
+            "own reviewer approves",
+            "every Claude Code and Codex command at Full access",
+        ):
+            assert words in settings.FLOOR
+
     def test_in_a_container_full_access_says_in_one_sentence_what_a_command_can_do(
         self,
     ) -> None:

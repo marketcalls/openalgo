@@ -4414,8 +4414,41 @@ A bot can run commands on the computer OpenAlgo runs on
   turned on stays on. Codex gets its shell feature with the level's approval
   policy and sandbox: `untrusted` and `on-request` with `workspace-write`
   below Full access, which writes only in the work folder, `never` with
-  `danger-full-access` at Full access. At `untrusted`, Codex itself runs the
-  commands it counts as read-only without asking, which the Ask hint names.
+  `danger-full-access` at Full access. On Windows codex-cli 0.174.0 enforces
+  that sandbox only when `windows.sandbox` is set (no setting resolves to no
+  sandbox, whatever `sandboxPolicy` says), so below Full access the launch
+  carries `-c windows.sandbox="unelevated"`, or `"elevated"` when a layer of
+  the trader's own configuration (any `config/read` layer but
+  `sessionFlags`, or the legacy `features.elevated_windows_sandbox`) chooses
+  it, which costs the turn's one relaunch; the turn does not start unless
+  the answer's effective `windows.sandbox` is the one launched with
+  (`codex_turn.sandbox_off`). The unelevated token is write-restricted
+  only, so it reads with the trader's rights, and it refuses a deny-read
+  profile. With no `windows.sandbox`, `thread/start` still reports
+  `readOnly` for these settings while `command/exec` writes anywhere, so no
+  reported policy is trusted alone: before `thread/start` of the first turn
+  below Full access for a program fingerprint with no record
+  (`chat.sandbox_to_prove`), the launch runs `codex_canary`'s check command
+  through `command/exec` (no model) with the turn's `sandboxPolicy`. It
+  writes one file in its work folder and one beside it, in
+  `<data folder>/OpenAlgo/sandbox_checks` (beside the bots' folders, in no
+  root the policy or Codex's defaults make writable, and with the access
+  list a bot's folder has: under a folder whose access list is its own the
+  unelevated sandbox cannot write even its work folder). Held means the
+  first file written, the second not, and both removed; a read-only result
+  is not held. Held and escaped are kept per fingerprint in `ag_setting`
+  (`engine_command_sandbox:<kind>`); escaped refuses the levels below Full
+  access until the fingerprint changes; a check that could not run is not
+  kept, refuses that turn on Windows and is logged elsewhere. One turn runs
+  a fingerprint's check and others wait for its result (`codex_canary.begin`). At `untrusted`, Codex itself runs the commands it counts as
+  read-only without asking, which the Ask hint names, and when its sandbox
+  blocks a command the trader approved (`is_likely_sandbox_denied`), it runs
+  the command again with no sandbox and no second request
+  (`core/src/tools/orchestrator.rs`); OpenAlgo cannot see that retry and the
+  hint says so. An approval request whose `reason` is Codex's "command
+  failed; retry without sandbox?" or that carries `additionalPermissions`
+  asks to leave or widen the sandbox, and is declined without a card, a
+  saved command's included (`codex_turn.leaves_sandbox`).
   Its `config/read` for the work folder, then for the chat's folder that
   `thread/start` runs in, asks for the layers, and a turn does not start while
   a project layer is loaded (a `.codex` folder in a project the trader trusted
@@ -4435,6 +4468,22 @@ A bot can run commands on the computer OpenAlgo runs on
   the file. A Claude Code or Codex command an API model's could not run
   (over 8,000 characters, a NUL, or a character that reorders how text is
   shown) is refused without a card.
+- **The floor.** `floor.refusal` runs before any card and before a saved
+  command is looked up: in the API model's tool at every level, and in
+  `EngineCommands.unfit` for each Claude Code permission request and Codex
+  approval request (whose step then ends with the sentence, since Codex's
+  reply carries only the decision). It refuses a command when a word names
+  a `.env` or `.env.*` file, a name in `floor.SIGN_IN_FOLDERS`, the vault
+  folder's name, an `openalgo-engines-<uid>` or `openalgo/engines` folder,
+  OpenCode's `share/opencode`, or a database file's name (and its SQLite
+  side files); or when it leads, from the command's folder, with `$NAME`,
+  `${NAME}`, `%NAME%`, `$env:NAME` and `~` filled in and links followed, into
+  the project's `db` folder, a configured database file, the vault folder,
+  the engines roots, a sign-in folder in the home, a folder `CODEX_HOME`,
+  `CLAUDE_CONFIG_DIR` or `GROK_HOME` names, or OpenCode's data folder. Names
+  are compared ignoring case everywhere, places on Windows and macOS. It reads
+  words, not what a command does: a path built while the command runs, and
+  every command the engine runs without asking OpenAlgo, pass it.
 - **The card.** A command waiting for the trader is an engine request of kind
   `command`, whatever model asked: one card naming the command whole, its
   folder, the bot and the model kind (numbered lines, a line and character

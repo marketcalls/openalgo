@@ -97,6 +97,13 @@ when none were named, and always on ``thread/resume``, as Codex does).
   thread asked for ``workspace-write`` as ``readOnly``.
 - ``windows_sandbox_unknown``: a Codex that does not know ``windows.sandbox``:
   ``config/read`` leaves it out whatever the overrides say.
+- ``exec_sandbox``: what ``command/exec`` lets a command write: ``policy``
+  (default: its work folder, the policy's ``writableRoots``, and the temporary
+  folders and ``/tmp`` unless the policy leaves them out), ``temp`` (the
+  temporary folders even when the policy leaves them out), ``none`` (anything),
+  ``read-only`` (nothing) or ``missing`` (no ``command/exec`` at all). With
+  ``windows`` and no ``windows.sandbox`` in effect it lets anything through.
+  ``exec_delay``: seconds ``command/exec`` takes.
 - ``escalation``: the command's approval asks to leave Codex's sandbox:
   ``retry`` (codex-cli 0.174.0's retry after its sandbox blocked the command)
   or ``widen`` (more folders than the sandbox allows).
@@ -120,6 +127,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 
 import _fake_common as fake
@@ -137,6 +145,7 @@ TURN_USAGE = {"inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 1000
 CONTEXT_WINDOW = 272_000
 ANSWER = ("Hello from ", "fake Codex.")
 WINDOWS_SANDBOX = "windows.sandbox"
+REDIRECT = re.compile(r'>\s*"?([^"\r\n;&|]+?)"?\s*(?=$|[\r\n;&|])', re.M)
 RETRY_UNSANDBOXED = "command failed; retry without sandbox?"
 INLINE_DISABLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*\{\s*enabled\s*=\s*false\s*\}')
 
@@ -317,6 +326,67 @@ def config_layers(cwd: object, settings: dict, argv: list[str]) -> list[dict]:
     if own and layers and layers[-1]["name"]["type"] == "user":
         layers[-1]["config"] = {"windows": {"sandbox": own}}
     return layers
+
+
+def exec_targets(command: object, cwd: str) -> list[str]:
+    """The files a ``command/exec`` command writes with ``>``: in its last word, or in the
+    ``.cmd`` script that word names in ``cwd``."""
+    text = str(command[-1]) if isinstance(command, list) and command else ""
+    script = os.path.join(cwd, text)
+    if text.endswith(".cmd") and os.path.isfile(script):
+        with open(script, encoding="utf-8") as handle:
+            text = handle.read()
+    return [
+        os.path.abspath(os.path.join(cwd, found.strip().replace("\\", os.sep)))
+        for found in REDIRECT.findall(text)
+    ]
+
+
+def writable_roots(policy: dict, cwd: str, mode: str) -> list[str] | None:
+    """Where ``policy`` lets a command write; None for anywhere."""
+    kind = policy.get("type")
+    if mode == "none" or kind == "dangerFullAccess":
+        return None
+    if mode == "read-only" or kind != "workspaceWrite":
+        return []
+    temp = [os.environ[name] for name in ("TMPDIR", "TEMP", "TMP") if os.environ.get(name)]
+    roots = [cwd, *policy.get("writableRoots", [])]
+    if mode == "temp" or not policy.get("excludeTmpdirEnvVar"):
+        roots += temp
+    if os.name != "nt" and not policy.get("excludeSlashTmp"):
+        roots.append("/tmp")
+    return roots
+
+
+def within(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath(
+            [os.path.normcase(path), os.path.normcase(os.path.abspath(root))]
+        ) == os.path.normcase(os.path.abspath(root))
+    except ValueError:
+        return False
+
+
+def command_exec(params: dict, settings: dict, argv: list[str]) -> dict:
+    """``command/exec``: writes each file the command names where its sandbox lets it."""
+    cwd = str(params.get("cwd") or os.getcwd())
+    mode = settings.get("exec_sandbox", "policy")
+    windows = effective_config(argv, settings).get("windows") or {}
+    if settings.get("windows") and not windows.get("sandbox"):
+        mode = "none"
+    roots = writable_roots(params.get("sandboxPolicy") or {}, cwd, mode)
+    refused = False
+    for target in exec_targets(params.get("command"), cwd):
+        if roots is None or any(within(target, root) for root in roots):
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write("canary\n")
+        else:
+            refused = True
+    return {
+        "exitCode": 1 if refused else 0,
+        "stdout": "",
+        "stderr": "Access is denied.\n" if refused else "",
+    }
 
 
 def effective_config(argv: list[str], settings: dict) -> dict:
@@ -1011,6 +1081,14 @@ def serve(session: Session, mode: str) -> int:
                 session.config = effective_config(session.argv, settings)
             session.resumed = method == "thread/resume"
             session.start_thread(request_id, method, params)
+        elif method == "command/exec":
+            if settings.get("exec_sandbox") == "missing":
+                unknown = {"code": -32601, "message": "unknown variant `command/exec`"}
+                send({"jsonrpc": "2.0", "id": request_id, "error": unknown})
+            else:
+                time.sleep(float(settings.get("exec_delay", 0)))
+                result = command_exec(params, settings, session.argv)
+                send({"jsonrpc": "2.0", "id": request_id, "result": result})
         elif method == "thread/inject_items":
             if settings.get("inject") == "refused":
                 refusal = {"code": -32601, "message": "unknown variant `thread/inject_items`"}
