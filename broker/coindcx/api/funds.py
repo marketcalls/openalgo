@@ -40,7 +40,13 @@ def get_margin_data(auth_token):
         None,
     )
     if wallet is None:
-        raise CoinDCXError(f"No {FUNDS_CURRENCY} futures wallet in the CoinDCX reply")
+        # Currency names only: balances are account data and stay out of logs.
+        found = sorted(str(w.get("currency_short_name")) for w in wallets if isinstance(w, dict))
+        raise CoinDCXError(
+            f"No {FUNDS_CURRENCY} futures wallet in the CoinDCX reply "
+            f"(futures wallets returned: {found or 'none'}). "
+            "Futures trading must be enabled on the CoinDCX account."
+        )
 
     balance = to_number(wallet.get("balance"))
     if balance is None:
