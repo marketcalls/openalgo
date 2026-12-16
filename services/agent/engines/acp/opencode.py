@@ -124,6 +124,15 @@ REFUSAL = re.compile(
 REFUSAL_2 = re.compile(
     r"Tool '[^'\n]{0,128}' not found\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
 )
+#: opencode 2.5.1's tool input repair runs a model's call of these as the tool
+#: named here, so its refusal of the call quotes that name.
+REPAIRED_2 = {"bash": "shell", "Bash": "shell"}
+#: opencode 2.5.1's session runner's words for a call of a tool its permissions
+#: keep out of the request, which name no tools.
+UNOFFERED_2 = re.compile(
+    r'No tool named "(?P<tool>[^"\n]{0,128})" is currently available\. '
+    r"Please use a tool from the available tool list\."
+)
 
 _FUNDS = re.compile(
     r"insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|"
@@ -171,6 +180,14 @@ _NO_SIGN_IN = re.compile(
 _UNREACHED = re.compile(
     r"\bECONNREFUSED\b|\bConnectionRefused\b|\bCannot connect to API: Unable to connect\b|"
     r"\bprovider\.transport\b"
+)
+# opencode 2.5.1 compacts a session mid-turn once its prompt nears the model's
+# window, and answers the prompt with one of these when the summary is empty,
+# off its template, cut at the output limit or blocked, or its call failed.
+_COMPACTION = re.compile(
+    r"\bCompaction (?:produced no summary|summary did not match the required template|"
+    r"summary reached the output token limit|summary was blocked by the provider|"
+    r"generation failed)\b"
 )
 # opencode 1.19.6 answers with the provider's words once its own retries are
 # spent: "The inference service is overloaded. Please try again later." from
@@ -261,6 +278,25 @@ def refusal_tools(text: str) -> tuple[str, ...] | None:
     return tuple(name.strip() for name in listed.split(",") if name.strip()) if listed else ()
 
 
+def unoffered_refused_2(text: str, name: str, _arguments: object) -> bool:
+    """Whether ``text`` is opencode 2.5.1's refusal of this very call, of a tool
+    OpenAlgo does not offer: its permissions keep every other tool out of the
+    request, and its session runner answers a call of one with words that name
+    the tool asked for, or the tool its input repair runs that call as.
+
+    Known open risk: a tool OpenCode did run, its shell or a tool of an
+    operator's MCP server, can fail with these exact words as its whole output,
+    and its call then reads as refused. CI's real-program check configures such
+    a server and requires that OpenCode offers the model only the bridge's tools.
+    """
+    from services.agent.engines.bridge_host import BRIDGE_PREFIX
+
+    match = UNOFFERED_2.fullmatch(text)
+    if match is None or name.startswith(BRIDGE_PREFIX):
+        return False
+    return match["tool"] in (name, REPAIRED_2.get(name))
+
+
 def _error_text(error: Mapping[str, Any]) -> str:
     data = error.get("data")
     data = data if isinstance(data, dict) else {}
@@ -289,6 +325,15 @@ _CONSOLE_ACCOUNTS = {"opencode": _ZEN, "opencode-go": _GO}
 _NAMES_GO = re.compile(r"\bOpenCode Go\b|\bopencode-go\b", re.I)
 _NAMES_CONSOLE = re.compile(r"\bOpenCode (?:Console|Zen)\b|\bopencode\.ai\b", re.I)
 _ANOTHER = "choose a model from another sign-in for OpenCode in Agent settings"
+COMPACTION_FAILED = (
+    f"{TITLE} could not shorten this long chat to go on with it. Choose Start fresh in the "
+    "context ring beside Send, or press Ctrl+Shift+K in the message box, then send your "
+    "message again. Or start a new chat."
+)
+WINDOW_TOO_SMALL = (
+    f"This model's context window is too small for {TITLE} 2 to answer in. Choose a model "
+    "with a larger context window for this chat, then send your message again."
+)
 
 
 def _provider(model: str | None) -> str | None:
@@ -438,6 +483,29 @@ def error_sentence_2(error: Mapping[str, Any], model: str | None) -> tuple[str, 
     return _error_sentence(SPEC_2, error, model)
 
 
+def fresh_session_error_2(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    """A compaction opencode 2.5.1 cannot finish on a session the turn opened.
+
+    It compacts before a step once its estimate of the prompt passes the
+    model's window less the larger of 15 percent and 16000 tokens. On a new
+    session that estimate is its own instructions and tools with the message,
+    so a fresh session would meet the same failure.
+    """
+    failure, text = _cause(error, model)
+    if failure is None and _COMPACTION.search(text):
+        return ErrorKind.PROVIDER, WINDOW_TOO_SMALL
+    return None
+
+
+def _cause(error: Mapping[str, Any], model: str | None) -> tuple[str | None, str]:
+    text = _error_text(error)
+    failure = _failure(text, error.get("code"), model)
+    data = error.get("data")
+    if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
+        failure = "unreached"
+    return failure, text
+
+
 def _error_sentence(
     spec: EngineSpec, error: Mapping[str, Any], model: str | None
 ) -> tuple[str, str] | None:
@@ -448,11 +516,9 @@ def _error_sentence(
     A key or plan sentence names the sign-in the model answers through, and
     never repeats the provider's words, which can carry a key or an account.
     """
-    text = _error_text(error)
-    failure = _failure(text, error.get("code"), model)
-    data = error.get("data")
-    if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
-        failure = "unreached"
+    failure, text = _cause(error, model)
+    if failure is None and _COMPACTION.search(text):
+        return ErrorKind.PROVIDER, COMPACTION_FAILED
     return _sentence(spec, failure, model, text)
 
 
@@ -1079,6 +1145,8 @@ SPEC_2 = replace(
         stderr_failure=None,
         info_failure=retry_failure,
         error_sentence=error_sentence_2,
+        fresh_session_error=fresh_session_error_2,
+        denied=unoffered_refused_2,
         # opencode 2.5.1 marks a session busy (time_suspended) while a prompt
         # runs in it, and a background service started on that database takes
         # up every busy session, and any with work waiting (wake_on_restart),
