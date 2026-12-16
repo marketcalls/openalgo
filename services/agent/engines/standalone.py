@@ -152,7 +152,7 @@ def _signer_requirement(team: str) -> str:
     )
 
 
-_signers: dict[Path, tuple[tuple[int, int, int], bool]] = {}
+_signers: dict[tuple[int, int, int, int], bool] = {}
 _signers_lock = real_threading.Lock()
 
 
@@ -165,7 +165,8 @@ def forget_signers() -> None:
 def _signed_by_maker(release: Release, platform_key: str, program: Path) -> bool:
     """Whether ``program`` may run on this platform: off macOS, or with no team
     pinned, always; on macOS only while ``codesign`` finds the pinned team's
-    Developer ID on it, asked once per start of OpenAlgo for an unchanged file."""
+    Developer ID on it, asked once per start of OpenAlgo for the same unchanged
+    file, wherever it moved."""
     team = release.mac_team_id
     if team is None or not platform_key.startswith("darwin-"):
         return True
@@ -173,16 +174,16 @@ def _signed_by_maker(release: Release, platform_key: str, program: Path) -> bool
         info = os.lstat(program)
     except OSError:
         return False
-    key = (info.st_size, info.st_mtime_ns, info.st_ino)
+    key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
     with _signers_lock:
-        known = _signers.get(program)
-    if known is not None and known[0] == key:
-        return known[1]
+        known = _signers.get(key)
+    if known is not None:
+        return known
     signed = (
         run_codesign(["--verify", "--strict", "-R", _signer_requirement(team), str(program)]) == 0
     )
     with _signers_lock:
-        _signers[program] = (key, signed)
+        _signers[key] = signed
     return signed
 
 

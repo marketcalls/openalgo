@@ -226,6 +226,8 @@ export interface EngineSnapshot {
    * none for this machine.
    */
   own_copy: EngineOwnCopy | null
+  /** The API keys the trader may save for the engine in OpenAlgo; empty for one that takes none. */
+  keys: EngineKeyState[]
   sign_in_kind: EngineSignInKind
   /** The account the CLI signs in to, as sentences name it ("ChatGPT", "Google"); null when the server does not say. */
   sign_in_account: string | null
@@ -301,6 +303,19 @@ export interface EngineOwnCopy {
   done: number
   /** Why the last install failed, for the trader; null otherwise. */
   reason: string | null
+}
+
+/** An API key the trader may save for an engine, described and never shown. */
+export interface EngineKeyState {
+  /** The variable the engine reads it from, such as `OPENCODE_API_KEY`. */
+  env: string
+  /** The provider it signs in to, by name. */
+  provider: string
+  saved: boolean
+  /** Whether the saved key opens on this install; null when none is saved. */
+  readable: boolean | null
+  /** Its last four characters and a short hash; null when none is saved or it does not open. */
+  fingerprint: string | null
 }
 
 export interface EngineRetest {
@@ -408,6 +423,24 @@ function readOwnCopy(value: unknown): EngineOwnCopy | null {
   }
 }
 
+function readKeys(value: unknown): EngineKeyState[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry): EngineKeyState[] => {
+    if (typeof entry !== 'object' || entry === null) return []
+    const key = entry as Record<string, unknown>
+    if (typeof key.env !== 'string' || typeof key.provider !== 'string') return []
+    return [
+      {
+        env: key.env,
+        provider: key.provider,
+        saved: key.saved === true,
+        readable: typeof key.readable === 'boolean' ? key.readable : null,
+        fingerprint: typeof key.fingerprint === 'string' ? key.fingerprint : null,
+      },
+    ]
+  })
+}
+
 function readRetest(retest: unknown): EngineRetest | null {
   if (typeof retest !== 'object' || retest === null) return null
   const { result, message, at } = retest as Partial<Record<keyof EngineRetest, unknown>>
@@ -444,6 +477,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     sandbox_blocked: engine.sandbox_blocked === true,
     signs_in_own_home: engine.signs_in_own_home === true,
     own_copy: readOwnCopy(engine.own_copy),
+    keys: readKeys(engine.keys),
     sign_out_command:
       typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
         ? engine.sign_out_command
@@ -508,6 +542,27 @@ export async function testEngine(
 
 export async function installEngine(kind: EngineKind): Promise<void> {
   await webClient.post(`${ENGINES_BASE}/${kind}/install`, {})
+}
+
+/** Seal an API key for the engine in OpenAlgo's vault; a check of the engine follows. */
+export async function saveEngineKey(
+  kind: EngineKind,
+  env: string,
+  key: string
+): Promise<EngineKeyState[]> {
+  const response = await webClient.put<{ data: { keys: unknown } }>(
+    engineUrl(kind, `/keys/${encodeURIComponent(env)}`),
+    { key }
+  )
+  return readKeys(response.data.data?.keys)
+}
+
+/** Remove an API key saved for the engine. */
+export async function removeEngineKey(kind: EngineKind, env: string): Promise<EngineKeyState[]> {
+  const response = await webClient.delete<{ data: { keys: unknown } }>(
+    engineUrl(kind, `/keys/${encodeURIComponent(env)}`)
+  )
+  return readKeys(response.data.data?.keys)
 }
 
 export async function refreshEngines(): Promise<void> {
