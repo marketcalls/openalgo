@@ -162,10 +162,23 @@ OpenCode 2 runs on your own OpenCode data folder and database, so it offers
 every plan and provider you signed in to with `opencode auth login`. Each
 chat, model listing and safety Test starts its own OpenCode for that one job,
 with OpenAlgo's configuration: every action denied but OpenAlgo's tools,
-automations off, and none of your OpenCode configuration, plugins or MCP
-servers loaded. Two things OpenCode 2.5.1 does on a shared database remain,
-and OpenCode offers no setting that stops them yet (asked upstream in
+automations off, no MCP server started but OpenAlgo's, no skill, and none of
+your OpenCode configuration files, plugins or agents loaded.
+
+Every OpenAlgo chat is a project and a session in your own OpenCode, in its
+history like your own. You can open and resume it there, and it then runs
+with your OpenCode's own tools and configuration, outside OpenAlgo's limits.
+
+Three things OpenCode 2.5.1 does on a shared database remain, and OpenCode
+offers no setting that stops them yet (asked upstream in
 anomalyco/opencode#71484):
+
+- **An OpenCode Console workspace's instructions reach every chat.** When you
+  sign OpenCode in to a Console workspace, OpenCode loads that workspace's
+  configuration before OpenAlgo's. The instructions its admins set are added
+  to every OpenAlgo chat's prompt. Its remote MCP servers start only if the
+  workspace's own policy allows them by name, and their tools are never
+  offered to the model.
 
 - **Your automations can be postponed by an hour while your OpenCode service
   is stopped.** Every OpenCode server, including the one a chat of OpenAlgo's

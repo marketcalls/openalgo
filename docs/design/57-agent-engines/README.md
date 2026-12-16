@@ -1118,10 +1118,26 @@ its `opencode/opencode.db`), where opencode 2.5.1 keeps its sign-ins, so the
 models are those the trader's own `opencode auth login` signed in to; Agent
 settings shows that command and `opencode auth logout` as they are. The home
 and the configuration (`OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`), cache and
-state folders are OpenAlgo's own in `home-opencode`, so none of the trader's
-configuration, plugins or MCP servers load. A turn's `OPENCODE_CONFIG_CONTENT`
-denies every action and allows `<bridge>_*` for the build agent, sets
-`"automations": false` and turns the title agent off. `opencode acp` runs a
+state folders are OpenAlgo's own in `home-opencode`, so the trader's own
+configuration files, plugins and agents never load. A turn's
+`OPENCODE_CONFIG_CONTENT` denies every action and allows `<bridge>_*` for the
+build agent, sets `"automations": false`, turns the title agent off, and has
+policies that start no MCP server but the bridge (`mcp.use`) and use no skill
+(`skill.use`); checked on the real 2.5.1 in a scratch home with no prompt: the
+bridge started and listed its tools, another server passed the same way never
+started. Known open risk: an OpenCode Console sign-in loads that workspace's
+configuration first. Its instructions reach every turn's prompt; its remote
+MCP servers start only where the workspace's own policy allows them by name
+(the earliest document's matching policy wins), and their tools are never
+offered.
+
+Every OpenAlgo conversation folder is a project in the trader's own OpenCode,
+and its kept session is in the trader's history, where the trader can resume
+it with their own OpenCode's tools. Each install under the account records
+the sessions it makes (`made-sessions-<install>`) and keeps its marks and its
+sweep lock under its own name; a sweep deletes only what its own record
+holds, so two installs sharing the trader's data never delete each other's
+chats. `opencode acp` runs a
 server of its own and never attaches to a background service, so that
 configuration applies with the trader's service running on the same
 database. The sign-in listing is `auth list --standalone --format json`, in
@@ -1135,8 +1151,10 @@ checked against the archive's pinned sha256 and size, with only the program
 taken out of it and checked against its own pinned sha256. Its folder,
 `<scratch root>/programs/opencode/2.5.1/bin` on Windows and
 `~/.local/state/openalgo/engines/programs/...` elsewhere, is added to the
-search path after every other folder, and only while its program still
-matches a pin, so a copy the trader installs always comes first.
+search path after every other folder, so a copy the trader installs always
+comes first. Its program is hashed against the pins whenever the search path
+is built, the hash kept per size, change time and file id, and the folder is
+left out when it matches none.
 
 Known open risk: every server opencode 2.5.1 starts, an `acp` child's
 included, runs the automation scheduler on the database it opens whenever no

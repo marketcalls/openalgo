@@ -5,16 +5,16 @@
 Security invariant: a program is downloaded over https from the release's
 hosts alone, each redirect included. Its archive must have the pinned size and
 sha256, and the one program taken from it the pinned sha256, before it is put
-in place. The folder never vouches for itself: discovery puts a program's
-folder on the search path, after every other folder, only while that program
-matches the pin of this release or of an earlier pinned one on this platform,
-so a copy the trader installs always comes first.
+in place. The folder never vouches for itself: whenever discovery builds the
+search path, it puts a program's folder there, after every other folder, only
+when that program matches the pin of this release or of an earlier pinned one
+on this platform, hashed again unless its size, change time and file id are
+those last hashed. A copy the trader installs always comes first.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import platform as host
 import shutil
@@ -22,7 +22,6 @@ import stat
 import sys
 import tarfile
 import tempfile
-import time
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -44,7 +43,6 @@ CHUNK_BYTES = 1 << 20
 CONNECT_TIMEOUT_S = 30.0
 READ_TIMEOUT_S = 60.0
 MAX_REDIRECTS = 5
-RECORD = ".install.json"
 CODESIGN = "/usr/bin/codesign"
 CODESIGN_TIMEOUT_S = 120.0
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -356,16 +354,6 @@ def install(
                 raise InstallRefused(
                     f"The downloaded {spec.title} is not signed by its maker, so nothing was installed."
                 )
-            (staged / RECORD).write_text(
-                json.dumps(
-                    {
-                        "version": release.version,
-                        "sha256": asset.program_sha256,
-                        "at": int(time.time()),
-                    }
-                ),
-                encoding="utf-8",
-            )
             final = target.parent.parent
             if final.exists():
                 shutil.rmtree(final)
