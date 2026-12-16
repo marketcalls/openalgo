@@ -3055,7 +3055,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.catalog(), 'models', provider, chatOnly] as const,
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
-  modelCatalog: () => [...agentQueryKeys.all, 'model-catalog'] as const,
+  modelCatalog: () => [...agentQueryKeys.models(), 'catalog'] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,

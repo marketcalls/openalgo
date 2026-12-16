@@ -415,6 +415,7 @@ function AiPage({
   onBrowse: (key: string) => void
   onBack: () => void
 }) {
+  const describedBy = useId()
   const sections = RAIL_SECTIONS.map((entry) => ({
     ...entry,
     ais: ais.filter((ai) => ai.section === entry.section),
@@ -436,11 +437,14 @@ function AiPage({
             </div>
             {entry.ais.map((ai) => {
               const Mark = aiMark(ai)
+              const count = ai.models.length
+              const description = `${describedBy}-${ai.key}`
               return (
                 <DropdownMenuPrimitive.Item
                   key={ai.key}
                   data-model-ai={ai.key}
                   aria-label={ai.refusal ? `${ai.title}, not ready` : ai.title}
+                  aria-describedby={description}
                   title={ai.refusal ?? undefined}
                   onSelect={(event) => {
                     event.preventDefault()
@@ -451,7 +455,12 @@ function AiPage({
                   <Mark size={16} className="shrink-0 text-muted-foreground" aria-hidden />
                   <span className="min-w-0 flex-1 truncate">{ai.title}</span>
                   {ai.refusal ? <span className={cn(META, 'text-warning')}>Not ready</span> : null}
-                  <span className={META}>{ai.models.length}</span>
+                  <span className={META} aria-hidden>
+                    {count}
+                  </span>
+                  <span id={description} className="sr-only">
+                    {`${count} ${count === 1 ? 'model' : 'models'}${ai.key === currentKey ? ', in use' : ''}`}
+                  </span>
                   {ai.key === currentKey ? (
                     <Check size={14} className="shrink-0 text-primary" aria-hidden />
                   ) : (
@@ -733,7 +742,6 @@ function useCatalogPick() {
         old && !old.some((entry) => entry.id === row.id) ? [...old, row] : old
       )
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.modelCatalog() })
     },
   })
 }
@@ -868,6 +876,8 @@ function useMenuState(
   const [pending, setPending] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const picks = useRef(0)
+  const adding = useRef(false)
   const add = useCatalogPick()
 
   const go = (next: Page, ai: string | null = browsing) => {
@@ -890,22 +900,51 @@ function useMenuState(
     else close()
   }
 
+  const choose = (rowId: number | null, reasons: boolean) => {
+    picks.current += 1
+    picked(rowId, reasons)
+  }
+
   const pick = (model: MenuModel) => {
-    setFailure(null)
     if (model.row) {
-      picked(model.row.id, model.reasoning)
+      setFailure(null)
+      choose(model.row.id, model.reasoning)
       return
     }
+    if (adding.current) return
+    adding.current = true
+    setFailure(null)
+    picks.current += 1
+    const turn = picks.current
     setPending(model.key)
     add.mutate(model, {
-      onSuccess: (row) => picked(row.id, row.supports_reasoning),
-      onError: (cause) =>
-        setFailure(agentErrorMessage(cause, `OpenAlgo could not add ${model.label}. Try again.`)),
-      onSettled: () => setPending(null),
+      onSuccess: (row) => {
+        if (picks.current === turn) picked(row.id, row.supports_reasoning)
+      },
+      onError: (cause) => {
+        if (picks.current !== turn) return
+        setFailure(agentErrorMessage(cause, `OpenAlgo could not add ${model.label}. Try again.`))
+      },
+      onSettled: () => {
+        adding.current = false
+        setPending(null)
+      },
     })
   }
 
-  return { open, setOpen, page, browsing, pending, failure, contentRef, go, close, picked, pick }
+  return {
+    open,
+    setOpen,
+    page,
+    browsing,
+    pending,
+    failure,
+    contentRef,
+    go,
+    close,
+    picked: choose,
+    pick,
+  }
 }
 
 type MenuState = ReturnType<typeof useMenuState>

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import base64
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -60,7 +60,9 @@ logger = get_logger(__name__)
 ENGINE_PROVIDER_KIND = agent_db.ENGINE_PROVIDER_KIND
 DEFAULT_MODEL = agent_db.DEFAULT_MODEL
 API_MODELS = "API models"
-ENGINE_MODEL_REFUSED = "Add an engine from Agent settings."
+ENGINE_MODEL_REFUSED = (
+    "Turn an engine on for chats on the Engines page, then pick it in a chat's model menu."
+)
 CHAT_ONLY = builder.ENGINE_CHAT_ONLY
 ERROR_KIND_BUSY = "busy"
 #: The engines whose own shell the bot's command level governs.
@@ -348,20 +350,40 @@ def record_engine_rows(spec: EngineSpec) -> None:
     """Record the engine's state now as the last test of each of its model rows.
 
     Called after its safety Test and after it is switched on or off, so the
-    setup gate follows the switch.
+    setup gate follows the switch. A ready engine with no model row gets its
+    default model's row, so an install with only that engine can open the chat.
 
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
-    _record_rows(spec, turn_refusal(spec))
+    refusal = turn_refusal(spec)
+    if refusal is None:
+        _keep_a_row(spec)
+    _record_rows(spec, refusal)
+
+
+def _keep_a_row(spec: EngineSpec) -> None:
+    if any(_runs_on(row, spec) for row in agent_db.list_models()):
+        return
+    try:
+        add_engine_model(spec.kind, None)
+    except EngineRefusal as refusal:
+        if refusal.status != 409:
+            logger.warning(
+                "Could not add the default model of %s: %s", spec.title, refusal.sentence
+            )
+
+
+def _runs_on(row: Mapping[str, Any], spec: EngineSpec) -> bool:
+    if row.get("provider_kind") != ENGINE_PROVIDER_KIND:
+        return False
+    target = parse_model_name(str(row.get("model_name") or ""))
+    return target is not None and target.engine_kind == spec.kind
 
 
 def _record_rows(spec: EngineSpec, refusal: str | None) -> None:
     for row in agent_db.list_models():
-        if row.get("provider_kind") != ENGINE_PROVIDER_KIND:
-            continue
-        target = parse_model_name(str(row.get("model_name") or ""))
-        if target is not None and target.engine_kind == spec.kind:
+        if _runs_on(row, spec):
             agent_db.record_model_test(int(row["id"]), refusal is None, refusal)
 
 
@@ -508,7 +530,7 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
     except UnknownEngine:
         raise EngineRefusal(
             f"{agent_db.shown_name(row)} does not name an engine OpenAlgo knows. Remove it from the "
-            "model list and add the engine again from Agent settings."
+            "model list, then pick the engine again in a chat's model menu."
         ) from None
 
 
@@ -1255,7 +1277,7 @@ def _claim(
     except ValueError:
         raise EngineRefusal(
             f"OpenAlgo cannot pass this model or conversation to {title}. Start a new "
-            "conversation, or add the engine again from Agent settings."
+            f"conversation, or pick {title} again in a chat's model menu."
         ) from None
     store = _SessionStore()
     hooks = engine_run.TurnHooks(on_session=store, on_breach=on_breach)

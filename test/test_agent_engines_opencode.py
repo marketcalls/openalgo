@@ -30,6 +30,7 @@ from agent_engines_harness import (
     calls,
     confine,
     isolate,
+    its_default_row,
     launcher,
     scratch_agent_db,
     set_knobs,
@@ -2023,14 +2024,12 @@ def test_a_chat_turn_on_opencode_calls_the_bridge_and_answers(client, engines):
     confine("opencode")
     status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(
         engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
     )
 
     response = client.post(
-        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+        STREAM, json={"message": "What is INFY at?", "model_id": its_default_row("opencode")["id"]}
     )
 
     frames = [
@@ -2079,12 +2078,10 @@ def test_the_operators_own_opencode_configuration_never_reaches_a_turn(client, e
     confine("opencode")
     status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY"})
 
     response = client.post(
-        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+        STREAM, json={"message": "What is INFY at?", "model_id": its_default_row("opencode")["id"]}
     )
 
     frames = [
@@ -2108,8 +2105,6 @@ def test_the_operators_console_account_and_the_machines_managed_folder_never_rea
     confine("opencode")
     status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(
         engines.home,
         "opencode",
@@ -2119,7 +2114,7 @@ def test_the_operators_console_account_and_the_machines_managed_folder_never_rea
     )
 
     response = client.post(
-        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+        STREAM, json={"message": "What is INFY at?", "model_id": its_default_row("opencode")["id"]}
     )
 
     frames = [
@@ -2150,10 +2145,8 @@ def test_managed_configuration_on_the_machine_is_why_opencode_cannot_run(
 def ready_model(client) -> int:
     confine("opencode")
     assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     assert discovery.wait_for_refresh(60)
-    return body["data"]["id"]
+    return its_default_row("opencode")["id"]
 
 
 def turn_frames(client, model_id: int) -> list[dict]:
@@ -2309,15 +2302,17 @@ def test_an_order_on_opencode_waits_for_the_traders_card_and_then_runs(client, e
 
     confine("opencode")
     assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(engines.home, "opencode", turn="bridge-call", tool="place_order", args=ORDER)
     outcome: dict[str, Any] = {}
 
     def run() -> None:
         response = client.post(
             STREAM,
-            json={"message": "Buy 1 SBIN", "model_id": body["data"]["id"], "trading_enabled": True},
+            json={
+                "message": "Buy 1 SBIN",
+                "model_id": its_default_row("opencode")["id"],
+                "trading_enabled": True,
+            },
         )
         outcome["text"] = response.get_data(as_text=True)
 
@@ -2367,15 +2362,17 @@ def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked
     monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 2.0)
     confine("opencode")
     assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(
         engines.home, "opencode", turn="bridge-call", tool="place_order", args=ORDER, progress=False
     )
 
     response = client.post(
         STREAM,
-        json={"message": "Buy 1 SBIN", "model_id": body["data"]["id"], "trading_enabled": True},
+        json={
+            "message": "Buy 1 SBIN",
+            "model_id": its_default_row("opencode")["id"],
+            "trading_enabled": True,
+        },
     )
 
     frames = [

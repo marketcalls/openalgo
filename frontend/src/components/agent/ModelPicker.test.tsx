@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentModel, CatalogAi, ReasoningEffort } from '@/api/agent'
+import { type AgentModel, agentQueryKeys, type CatalogAi, type ReasoningEffort } from '@/api/agent'
 import type { ConversationPin } from '@/lib/agent/engines'
 import {
   claudeSnapshot,
@@ -10,7 +10,7 @@ import {
   modelRow,
   opencodeSnapshot,
 } from '@/test/engineFixtures'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import { ModelPicker } from './ModelPicker'
 
 let models: AgentModel[] = []
@@ -24,11 +24,12 @@ const usable = () =>
 
 const getEngines = vi.fn(async () => usable())
 const pickCatalogModel = vi.fn()
+const readCatalog = vi.fn(async () => catalog)
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
-  listModelCatalog: async () => catalog,
+  listModelCatalog: () => readCatalog(),
   pickCatalogModel: (ai: string, model: string) => pickCatalogModel(ai, model),
 }))
 
@@ -75,11 +76,22 @@ interface PickerProps {
 
 function renderPicker(props: PickerProps = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const rendered = render(
     <QueryClientProvider client={client}>
       <ModelPicker value={null} onChange={props.onChange ?? vi.fn()} {...props} />
     </QueryClientProvider>
   )
+  return { ...rendered, client }
+}
+
+function slowAdd(): (row: AgentModel) => void {
+  let answer: (row: AgentModel) => void = () => {}
+  pickCatalogModel.mockReturnValue(
+    new Promise<AgentModel>((resolve) => {
+      answer = resolve
+    })
+  )
+  return (row) => answer(row)
 }
 
 async function openMenu() {
@@ -110,6 +122,7 @@ beforeEach(() => {
   getEngines.mockReset()
   getEngines.mockImplementation(async () => usable())
   pickCatalogModel.mockReset()
+  readCatalog.mockClear()
 })
 
 describe('ModelPicker pages', () => {
@@ -149,6 +162,17 @@ describe('ModelPicker pages', () => {
     expect(onChange).not.toHaveBeenCalled()
     await userEvent.click(option(/Claude Code: its default model/))
     expect(onChange).toHaveBeenCalledWith(2)
+  })
+
+  it('tells a screen reader how many models each AI offers and which one is in use', async () => {
+    renderPicker()
+    await openMenu()
+    await openAiPage()
+
+    expect(await screen.findByRole('menuitem', { name: 'OpenAI' })).toHaveAccessibleDescription(
+      '1 model, in use'
+    )
+    expect(screen.getByRole('menuitem', { name: /^Codex/ })).toHaveAccessibleDescription('1 model')
   })
 
   it('goes back a page with Escape, and closes from the first page', async () => {
@@ -384,6 +408,56 @@ describe('ModelPicker catalog', () => {
 
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(11))
     expect(pickCatalogModel).toHaveBeenCalledWith('api:openai', 'gpt-6.1-mini')
+  })
+
+  it('keeps a newer pick when a slower add answers after it', async () => {
+    const nano = modelRow({ id: 5, model_name: 'gpt-6.1-nano', display_name: 'gpt-6.1-nano' })
+    models = [api, nano]
+    catalog = [
+      openaiCatalog(['gpt-6.1-mini', 'gpt-6.1-sol', 'gpt-6.1-nano'], {
+        'gpt-6.1-sol': 1,
+        'gpt-6.1-nano': 5,
+      }),
+    ]
+    const answer = slowAdd()
+    const onChange = vi.fn()
+    renderPicker({ onChange })
+    await openMenu()
+    await openModelPage()
+
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'gpt-6.1-mini' }))
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'gpt-6.1-nano' }))
+    await act(async () => {
+      answer(modelRow({ id: 11, model_name: 'gpt-6.1-mini', display_name: 'gpt-6.1-mini' }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    expect(onChange.mock.calls).toEqual([[5]])
+  })
+
+  it('adds a model once however often it is clicked while it is being added', async () => {
+    models = [api]
+    catalog = [openaiCatalog(['gpt-6.1-mini', 'gpt-6.1-sol'], { 'gpt-6.1-sol': 1 })]
+    slowAdd()
+    renderPicker()
+    await openMenu()
+    await openModelPage()
+
+    const mini = await screen.findByRole('menuitemradio', { name: 'gpt-6.1-mini' })
+    await userEvent.dblClick(mini)
+    await userEvent.click(mini)
+
+    expect(pickCatalogModel).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the catalog again whenever the model list changes', async () => {
+    models = [api]
+    const { client } = renderPicker()
+    await waitFor(() => expect(readCatalog).toHaveBeenCalledTimes(1))
+
+    await act(() => client.invalidateQueries({ queryKey: agentQueryKeys.models() }))
+
+    await waitFor(() => expect(readCatalog).toHaveBeenCalledTimes(2))
   })
 
   it('says why a model could not be added, and stays on its page', async () => {

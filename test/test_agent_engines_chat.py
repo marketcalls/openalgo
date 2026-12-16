@@ -26,6 +26,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     launcher,
     sample_env_names,
     scratch_agent_db,
@@ -60,6 +61,9 @@ SECRET_NAMES = frozenset(
     {name for name in ENV_NAMES if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)}
 )
 CHAT_ONLY = "Engines answer in the Agent chat and the trading panel, for now."
+PICK_AN_ENGINE = (
+    "Turn an engine on for chats on the Engines page, then pick it in a chat's model menu."
+)
 
 
 @pytest.fixture
@@ -163,9 +167,9 @@ def add_model(client, model=None) -> dict:
 
 @pytest.fixture
 def ready(client) -> dict:
-    """Claude Code tested, on for chats, and added as a model with its default."""
+    """Claude Code tested and on for chats, which adds its default model's row."""
     switch_on(client)
-    return add_model(client)
+    return its_default_row()
 
 
 def send(client, model_id, message="What moved NIFTY today?", **fields):
@@ -1061,7 +1065,8 @@ def test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere(
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
     refresh()
 
-    model = (switch_on(client), add_model(client))[1]
+    switch_on(client)
+    model = its_default_row()
     status, _response, text = send(client, model["id"])
 
     assert status == 200, text
@@ -1108,10 +1113,10 @@ def test_adding_needs_the_engine_on(client):
     assert agent_db.list_models() == []
 
 
-def test_adding_its_default_and_a_listed_model(client):
+def test_switching_on_adds_its_default_and_a_listed_model_is_added(client):
     switch_on(client)
 
-    default = add_model(client)
+    default = its_default_row()
     status, listed = ask(
         client, "post", f"{ENGINES}/claude_code/models", {"model": "claude-haiku-4-5"}
     )
@@ -1129,7 +1134,7 @@ def test_adding_its_default_and_a_listed_model(client):
 
     _status, models = ask(client, "get", f"{API}/models")
     by_id = {row["id"]: row for row in models["data"]}
-    assert by_id[default["id"]] == default
+    assert {key: by_id[default["id"]][key] for key in default} == default
     assert by_id[listed["data"]["id"]] == listed["data"]
 
 
@@ -1157,6 +1162,26 @@ def test_adding_the_same_model_twice_is_a_conflict(client, ready):
     assert body["message"] == "Claude Code: its default model is already in the model list."
 
 
+def test_a_row_naming_no_engine_says_to_pick_the_engine_again_in_the_model_menu(store):
+    created, failure = agent_db.create_model(
+        {
+            "provider_kind": "engine",
+            "model_name": "retired/default",
+            "display_name": "Retired: its default model",
+            "enabled": True,
+        }
+    )
+    assert created is not None, failure
+    row = agent_db.get_model(created["id"])
+    assert row is not None
+
+    assert engine_chat.check_engine_model(row) == (
+        False,
+        "Retired: its default model does not name an engine OpenAlgo knows. Remove it from "
+        "the model list, then pick the engine again in a chat's model menu.",
+    )
+
+
 def test_the_model_routes_refuse_engine_rows(client, ready):
     status, body = ask(
         client,
@@ -1164,11 +1189,11 @@ def test_the_model_routes_refuse_engine_rows(client, ready):
         f"{API}/models",
         {"provider_kind": "engine", "model_name": "claude_code/default"},
     )
-    assert status == 400 and body["message"] == "Add an engine from Agent settings."
+    assert status == 400 and body["message"] == PICK_AN_ENGINE
 
     api = _api_model()
     status, body = ask(client, "patch", f"{API}/models/{api['id']}", {"provider_kind": "engine"})
-    assert status == 400 and body["message"] == "Add an engine from Agent settings."
+    assert status == 400 and body["message"] == PICK_AN_ENGINE
 
     for change in ({"base_url": "http://127.0.0.1:1"}, {"api_key": "sk-x"}, {"model_name": "x"}):
         status, body = ask(client, "patch", f"{API}/models/{ready['id']}", change)
@@ -1598,7 +1623,8 @@ def test_an_engine_only_install_stays_configured_before_its_program_is_checked(c
 
 def test_an_engine_on_without_a_passed_test_is_not_added_as_a_model(client):
     """As an engine switched on under the M3 preview is: on, with no safety test."""
-    switch_on(client)
+    confine()
+    assert agent_engines_db.set_enabled("claude_code", True) is agent_engines_db.SwitchSaved.SAVED
     assert agent_engines_db.mark_untested("claude_code")
 
     status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})

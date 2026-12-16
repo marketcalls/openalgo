@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -180,6 +181,32 @@ class TestApiKeys:
         assert [model.row_id for model in listed["litellm:gemini"].models] == [own]
         assert listed["litellm:gemini"].adder is None
 
+    @pytest.mark.parametrize("kind", ["openai", "anthropic"])
+    def test_a_shared_key_a_row_sends_to_its_own_base_url_brings_no_vendor_models(
+        self, connected, kind
+    ):
+        store_key(agent_db.provider_secret_name(kind))
+        vendor = LISTED[kind][0].id
+        row = add_row(kind, vendor, base_url="https://gateway.example/v1")
+
+        listed = ais()[f"api:{kind}"]
+
+        assert [(model.name, model.row_id) for model in listed.models] == [(vendor, row)]
+        assert listed.adder is None
+        assert model_catalog.pick(f"api:{kind}", vendor) == row
+        assert len(agent_db.list_models()) == 1
+
+    def test_a_row_with_its_own_key_on_another_base_url_leaves_the_shared_key_the_vendors(
+        self, connected
+    ):
+        store_key("provider:openai")
+        add_row("openai", "gpt-5.4", base_url="https://gateway.example/v1", key_scope="model")
+
+        listed = ais()["api:openai"]
+
+        assert listed.adder is not None
+        assert "gpt-5.4-mini" in names(listed)
+
     def test_a_litellm_key_two_providers_share_adds_for_neither(self, connected):
         store_key("provider:litellm")
         add_row("litellm", "groq/llama-4-scout")
@@ -244,13 +271,14 @@ class TestPlanAndEngines:
         opencode = ais()["engine:opencode"]
 
         assert [(model.name, model.label) for model in opencode.models] == [
+            ("opencode/default", "Its default model"),
             (
                 "opencode/opencode/opencode-go/deepseek-v4.1-flash",
                 "OpenCode Go: deepseek-v4.1-flash",
             ),
             ("opencode/opencode/opencode/big-pickle", "OpenCode Zen: Big Pickle"),
         ]
-        assert opencode.default == "opencode/opencode/opencode/big-pickle"
+        assert opencode.default == "opencode/default"
         assert not opencode.models[0].reasoning
 
     @pytest.mark.parametrize("kind", sorted(engine_chat.CHAT_ENGINES))
@@ -269,12 +297,26 @@ class TestPlanAndEngines:
 
         assert ai.title == get_spec(kind).title and ai.adder is not None
         assert [(model.name, model.label, model.source_id) for model in ai.models] == [
+            (f"{kind}/default", "Its default model", None),
             (f"{kind}/model-a", "Model A", "model-a"),
             (f"{kind}/model-b", "Plan: Model B", "model-b"),
         ]
-        assert ai.default == f"{kind}/model-b"
+        assert ai.default == f"{kind}/default"
         thinks = kind in engine_chat.TAKES_EFFORT
-        assert [model.reasoning for model in ai.models] == [thinks, thinks]
+        assert [model.reasoning for model in ai.models] == [thinks, thinks, thinks]
+
+    @pytest.mark.parametrize("listed", [None, EngineModels(source="cli", answered=True)])
+    def test_an_engine_that_lists_no_models_offers_its_default_model(
+        self, connected, monkeypatch, listed
+    ):
+        turn_engine_on(monkeypatch, "antigravity", listed)
+
+        ai = ais()["engine:antigravity"]
+
+        assert [(model.name, model.label) for model in ai.models] == [
+            ("antigravity/default", "Its default model")
+        ]
+        assert ai.default == "antigravity/default" and ai.adder is not None
 
     def test_engine_rows_added_on_the_engines_page_stay_the_traders_with_their_ids(
         self, connected, monkeypatch
@@ -286,9 +328,9 @@ class TestPlanAndEngines:
         opencode = ais()["engine:opencode"]
 
         assert [(model.name, model.row_id) for model in opencode.models] == [
+            ("opencode/default", default_row),
             ("opencode/opencode/opencode-go/deepseek-v4.1-flash", None),
             ("opencode/opencode/opencode/big-pickle", listed_row),
-            ("opencode/default", default_row),
         ]
         assert model_catalog.pick("engine:opencode", "opencode/default") == default_row
         assert len(agent_db.list_models()) == 2
@@ -399,6 +441,76 @@ class TestPick:
 
         assert added == [("opencode", "opencode/opencode-go/deepseek-v4.1-flash")]
         assert stored(picked).model_name == "opencode/opencode/opencode-go/deepseek-v4.1-flash"
+
+    def test_an_engine_pick_of_its_default_model_adds_its_default_row(self, connected, monkeypatch):
+        turn_engine_on(monkeypatch, "opencode", OPENCODE_MODELS)
+        added: list[tuple[str, str | None]] = []
+
+        def add_engine_model(kind, model):
+            added.append((kind, model))
+            row = add_row("engine", engine_chat.EngineModelName(kind, model).model_name)
+            return {"id": row}, "added"
+
+        monkeypatch.setattr(engine_chat, "add_engine_model", add_engine_model)
+
+        picked = model_catalog.pick("engine:opencode", "opencode/default")
+
+        assert added == [("opencode", None)]
+        assert stored(picked).model_name == "opencode/default"
+
+    def test_two_picks_of_one_model_at_once_add_one_row_and_both_get_it(
+        self, connected, monkeypatch
+    ):
+        store_key("provider:openai")
+        both_checked = threading.Barrier(2, timeout=1)
+        real = agent_db._duplicate_model_exists
+
+        def checked_together(*args, **kwargs):
+            found = real(*args, **kwargs)
+            try:
+                both_checked.wait()
+            except threading.BrokenBarrierError:
+                pass
+            return found
+
+        monkeypatch.setattr(agent_db, "_duplicate_model_exists", checked_together)
+        picked: list[int] = []
+        refused: list[str] = []
+
+        def pick():
+            try:
+                picked.append(model_catalog.pick("api:openai", "gpt-5.4"))
+            except model_catalog.CatalogRefusal as exc:
+                refused.append(exc.sentence)
+            finally:
+                agent_db.db_session.remove()
+
+        threads = [threading.Thread(target=pick) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(15)
+
+        assert refused == []
+        assert len(picked) == 2 and picked[0] == picked[1]
+        assert [row["id"] for row in agent_db.list_models()] == [picked[0]]
+
+    def test_a_pick_lists_only_the_ai_it_names(self, connected, monkeypatch):
+        store_key("provider:openai")
+        asked: list[str] = []
+
+        def listing(name: str):
+            def ais(_self, _rows) -> list[model_catalog.Ai]:
+                asked.append(name)
+                return []
+
+            return ais
+
+        for kind in (model_catalog.EngineModels, model_catalog.PlanModels):
+            monkeypatch.setattr(kind, "ais", listing(kind.__name__))
+
+        assert stored(model_catalog.pick("api:openai", "gpt-5.4")).model_name == "gpt-5.4"
+        assert asked == []
 
     def test_an_engine_refusal_reaches_the_trader_as_its_sentence(self, connected, monkeypatch):
         turn_engine_on(monkeypatch, "opencode", OPENCODE_MODELS)

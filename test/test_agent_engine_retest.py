@@ -24,6 +24,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     scratch_agent_db,
     set_knobs,
     signed_in,
@@ -104,12 +105,10 @@ def client(monkeypatch, engines):
 
 @pytest.fixture
 def ready(client) -> dict[str, Any]:
-    """Claude Code passed its Test, is on for chats and is a model."""
+    """Claude Code passed its Test and is on for chats, which adds its default model's row."""
     confine()
     assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/{KIND}/models", {"model": None})
-    assert status == 201, body
-    return body["data"]
+    return its_default_row(KIND)
 
 
 def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:

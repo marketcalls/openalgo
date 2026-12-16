@@ -104,6 +104,7 @@ function ChatSwitch({ engine, ready, onOutcome }: ChatSwitchProps) {
       storeSnapshot(queryClient, change.data)
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
       const fallback = enabled ? `${title} is on for chats.` : `${title} is off for chats.`
       onOutcome({ tone: 'ok', text: change.message || fallback })
     },

@@ -32,6 +32,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     sample_env_names,
     scratch_agent_db,
     set_knobs,
@@ -1955,9 +1956,7 @@ def ready(client) -> dict:
     confine()
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
-    assert status == 201, body
-    return body["data"]
+    return its_default_row()
 
 
 def send(client, model_id, message="What is INFY at?") -> tuple[int, str]:

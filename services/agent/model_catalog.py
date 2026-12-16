@@ -11,10 +11,11 @@ Security invariants:
 * A pick adds a row only for a model the AI's own listing names, on an AI that
   can run it now. No model name from a request is stored as given.
 * An API key AI offers its other models only when the stored key belongs to it
-  without doubt: ``provider:openai`` for OpenAI, or ``provider:litellm`` when
-  every LiteLLM row that uses it has the same provider prefix. A model added
-  under a key shared by two providers would send one provider's key to the
-  other.
+  without doubt: ``provider:openai`` for OpenAI and ``provider:anthropic`` for
+  Anthropic when no row of that kind sends it to a base URL of its own, or
+  ``provider:litellm`` when every LiteLLM row that uses it has the same provider
+  prefix. A model added under a key shared by two providers, or by a gateway
+  and its vendor, would send the key to the other.
 * Nothing here reads a key or a sign-in; it asks only whether one is stored.
 """
 
@@ -55,6 +56,8 @@ PLAN_KEY = "plan"
 PLAN_TITLE = "ChatGPT plan"
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"})
+
+ITS_DEFAULT_MODEL = "Its default model"
 
 
 class CatalogRefusal(Exception):
@@ -128,7 +131,13 @@ class Ai:
 
 
 class ModelKind(Protocol):
-    """One kind of model: the AIs of that kind the trader has connected, each with its models."""
+    """One kind of model: the AIs of that kind the trader has connected, each with its models.
+
+    Attributes:
+        families: What the keys of its AIs start with, before any ``:``.
+    """
+
+    families: tuple[str, ...]
 
     def ais(self, rows: Sequence[Mapping[str, Any]], /) -> list[Ai]: ...
 
@@ -217,7 +226,13 @@ def _catalog_models(provider: str, *, qualified: bool) -> tuple[CatalogModel, ..
 
 
 class EngineModels:
-    """Engines on this computer that are on for chats and passed their safety Test."""
+    """Engines on this computer that are on for chats and passed their safety Test.
+
+    Each offers its own default model first, as the engine picks it, then every
+    model it lists.
+    """
+
+    families: tuple[str, ...] = ("engine",)
 
     def ais(self, _rows: Sequence[Mapping[str, Any]], /) -> list[Ai]:
         ais: list[Ai] = []
@@ -236,27 +251,32 @@ class EngineModels:
             state = discovery.current_state(spec.kind)
             listed = state.models if state is not None else None
             options = listed.options if listed is not None else ()
-            default = listed.default if listed is not None else None
+            its_default = engine_chat.EngineModelName(spec.kind, None).model_name
             ais.append(
                 Ai(
                     key=f"engine:{spec.kind}",
                     title=spec.title,
                     section="cloud",
                     provider_kind=agent_db.ENGINE_PROVIDER_KIND,
-                    models=tuple(
+                    models=(
                         CatalogModel(
-                            name=engine_chat.EngineModelName(spec.kind, option.id).model_name,
-                            label=f"{option.group}: {option.label}"
-                            if option.group
-                            else option.label,
-                            reasoning=engine_chat.takes_effort(spec, option.id),
-                            source_id=option.id,
-                        )
-                        for option in options
+                            name=its_default,
+                            label=ITS_DEFAULT_MODEL,
+                            reasoning=engine_chat.takes_effort(spec, None),
+                        ),
+                        *(
+                            CatalogModel(
+                                name=engine_chat.EngineModelName(spec.kind, option.id).model_name,
+                                label=f"{option.group}: {option.label}"
+                                if option.group
+                                else option.label,
+                                reasoning=engine_chat.takes_effort(spec, option.id),
+                                source_id=option.id,
+                            )
+                            for option in options
+                        ),
                     ),
-                    default=engine_chat.EngineModelName(spec.kind, default).model_name
-                    if default
-                    else None,
+                    default=its_default,
                     adder=_add_engine_model,
                 )
             )
@@ -265,6 +285,8 @@ class EngineModels:
 
 class PlanModels:
     """The trader's ChatGPT Plus or Pro plan, once signed in."""
+
+    families: tuple[str, ...] = (PLAN_KEY,)
 
     def ais(self, _rows: Sequence[Mapping[str, Any]], /) -> list[Ai]:
         if not chatgpt_oauth.is_authorised():
@@ -318,8 +340,21 @@ def _keyed_prefix(rows: Sequence[Mapping[str, Any]]) -> str | None:
     return prefix
 
 
+def _sent_elsewhere(kind: str, rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a row of ``kind`` sends the shared key to a base URL of its own."""
+    shared = agent_db.provider_secret_name(kind)
+    return any(
+        row["provider_kind"] == kind
+        and row.get("api_key_source") == shared
+        and bool(row.get("base_url"))
+        for row in rows
+    )
+
+
 class ApiKeyModels:
     """Providers the trader stored an API key for, with every model LiteLLM lists for them."""
+
+    families: tuple[str, ...] = ("api", "litellm")
 
     def ais(self, rows: Sequence[Mapping[str, Any]], /) -> list[Ai]:
         ais = [
@@ -333,6 +368,7 @@ class ApiKeyModels:
             )
             for kind in API_KEY_KINDS
             if agent_db.has_secret(agent_db.provider_secret_name(kind))
+            and not _sent_elsewhere(kind, rows)
         ]
         prefix = _keyed_prefix(rows)
         if prefix is not None and agent_db.has_secret(agent_db.provider_secret_name("litellm")):
@@ -420,11 +456,9 @@ def _with_rows(ais: Iterable[Ai], rows: Sequence[Mapping[str, Any]]) -> list[Ai]
     return sorted(by_key.values(), key=lambda ai: SECTION_ORDER.index(ai.section))
 
 
-def connected_ais() -> list[Ai]:
-    """Every AI the trader can pick from, in menu order: sign-ins, API keys, this computer."""
-    rows = agent_db.list_models()
+def _listed(kinds: Iterable[ModelKind], rows: Sequence[Mapping[str, Any]]) -> list[Ai]:
     found: list[Ai] = []
-    for kind in MODEL_KINDS:
+    for kind in kinds:
         try:
             found.extend(kind.ais(rows))
         except Exception:
@@ -432,14 +466,28 @@ def connected_ais() -> list[Ai]:
     return _with_rows(found, rows)
 
 
+def connected_ais() -> list[Ai]:
+    """Every AI the trader can pick from, in menu order: sign-ins, API keys, this computer."""
+    return _listed(MODEL_KINDS, agent_db.list_models())
+
+
+def _connected_ai(ai_key: str) -> Ai | None:
+    """The AI ``ai_key`` names, listing only the kind of model it is."""
+    family = ai_key.partition(":")[0]
+    kinds = [kind for kind in MODEL_KINDS if family in kind.families]
+    return next((ai for ai in _listed(kinds, agent_db.list_models()) if ai.key == ai_key), None)
+
+
 def pick(ai_key: str, model_name: str) -> int:
     """The model row for ``model_name`` on ``ai_key``, added when it has none yet.
+
+    A pick that loses a race to add the same row gets the row the other made.
 
     Raises:
         CatalogRefusal: The AI is not connected, does not list the model, or
             the row could not be written.
     """
-    ai = next((entry for entry in connected_ais() if entry.key == ai_key), None)
+    ai = _connected_ai(ai_key)
     if ai is None:
         raise CatalogRefusal(
             "That AI is not connected. Connect it in Agent settings, then pick again."
@@ -453,4 +501,14 @@ def pick(ai_key: str, model_name: str) -> int:
         raise CatalogRefusal(
             f"{ai.title} adds no other model here. Pick one of its models from the menu."
         )
-    return ai.adder(ai, model)
+    try:
+        return ai.adder(ai, model)
+    except CatalogRefusal as refusal:
+        kept = (
+            agent_db.enabled_model_id(ai.provider_kind, model.name, ai.base_url)
+            if refusal.status == 409
+            else None
+        )
+        if kept is None:
+            raise
+        return kept

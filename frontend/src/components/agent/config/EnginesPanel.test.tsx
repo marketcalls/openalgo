@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { agentQueryKeys } from '@/api/agent'
 import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
 import { AgentEvents } from '@/components/agent/AgentEvents'
 import {
@@ -55,12 +56,13 @@ function idleFlow(kind: EngineSignInFlow['kind'] = 'codex'): EngineSignInFlow {
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const rendered = render(
     <QueryClientProvider client={client}>
       <AgentEvents />
       <EngineRows />
     </QueryClientProvider>
   )
+  return { ...rendered, client }
 }
 
 /** The start route answers `flow`, and the poll answers it from then on. */
@@ -1456,6 +1458,26 @@ describe('EnginesPanel chats', () => {
         "Claude Code's models are in a chat's model menu: choose AI, then Claude Code."
       )
     ).toBeVisible()
+  })
+
+  it('reads the model lists again once an engine is on, since that can add its default model', async () => {
+    served = listing([claudeSnapshot({ confinement: 'confined', models: claudeModels })])
+    api.setEngineEnabled.mockImplementation(async () => {
+      served = listing([
+        claudeSnapshot({ confinement: 'confined', models: claudeModels, enabled: true }),
+      ])
+      return { data: served.engines[0], message: 'Claude Code is on for chats.' }
+    })
+    const { client } = renderPanel()
+    client.setQueryData(agentQueryKeys.models(), [])
+    client.setQueryData(agentQueryKeys.modelCatalog(), [])
+
+    await userEvent.click(chatSwitch(await row('Claude Code')) as HTMLElement)
+
+    await waitFor(() =>
+      expect(client.getQueryState(agentQueryKeys.models())?.isInvalidated).toBe(true)
+    )
+    expect(client.getQueryState(agentQueryKeys.modelCatalog())?.isInvalidated).toBe(true)
   })
 
   it.each([

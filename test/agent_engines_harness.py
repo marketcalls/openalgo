@@ -423,6 +423,20 @@ def confine(kind: str = "claude_code") -> str:
     return fingerprint
 
 
+def its_default_row(kind: str = "claude_code") -> dict:
+    """The model row of ``kind``'s own default, which switching it on for chats adds."""
+    from database import agent_db
+    from services.agent.engines import chat as engine_chat
+
+    name = engine_chat.EngineModelName(kind, None).model_name
+    (row,) = [
+        found
+        for found in agent_db.list_models()
+        if found["provider_kind"] == agent_db.ENGINE_PROVIDER_KIND and found["model_name"] == name
+    ]
+    return row
+
+
 def statuses_of(frames) -> list[tuple[str, str]]:
     """The ``(phrase, step)`` a turn's frames show on its live line, a second apart."""
     from services.agent.live_status import TurnStatus

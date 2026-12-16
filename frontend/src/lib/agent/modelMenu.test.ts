@@ -60,6 +60,47 @@ describe('menuAis', () => {
     expect(ai.models.map((model) => model.label)).toEqual(['gpt-6.1-sol', 'Desk tune'])
   })
 
+  it('keeps two rows of one model on different base URLs apart', () => {
+    const local = (id: number, port: number) =>
+      modelRow({
+        id,
+        provider_kind: 'openai_compatible',
+        model_name: 'qwen3-32b',
+        display_name: `qwen3-32b on ${port}`,
+        base_url: `http://localhost:${port}/v1`,
+      })
+
+    const [ai] = menuAis([local(5, 1234), local(6, 8080)], [], ctx)
+
+    expect(ai.key).toBe('local:openai_compatible')
+    expect(ai.models.map((model) => model.row?.id)).toEqual([5, 6])
+    expect(new Set(ai.models.map((model) => model.key)).size).toBe(2)
+  })
+
+  it('leaves out a listed model whose row the trader switched off, even from a stale catalog', () => {
+    const rows = [
+      modelRow({ id: 1, model_name: 'gpt-6.1-sol' }),
+      modelRow({ id: 4, model_name: 'gpt-6.1-mini', enabled: false }),
+    ]
+
+    const [ai] = menuAis(
+      rows,
+      [
+        openai([
+          ['gpt-6.1-sol', 1],
+          ['gpt-6.1-mini', 4],
+          ['gpt-6.1-nano', null],
+        ]),
+      ],
+      ctx
+    )
+
+    expect(ai.models.map((model) => [model.name, model.row?.id ?? null])).toEqual([
+      ['gpt-6.1-sol', 1],
+      ['gpt-6.1-nano', null],
+    ])
+  })
+
   it("keeps the trader's engine rows, its default one too, under the engine with their ids", () => {
     const rows = [
       engineModelRow('codex', 'Codex', { id: 2 }),

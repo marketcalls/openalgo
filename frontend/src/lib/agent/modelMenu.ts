@@ -17,7 +17,7 @@ export const SEARCH_ABOVE = 8
 
 /** One model the menu offers: a row the trader already has, or one its AI lists. */
 export interface MenuModel {
-  /** Unique across AIs: the AI's key and the model's stored name. */
+  /** Unique across AIs: the AI's key and the row's id, or the model's stored name until it has a row. */
   key: string
   aiKey: string
   name: string
@@ -57,7 +57,7 @@ function rowLabel(row: AgentModel): string {
 
 function fromRow(aiKey: string, row: AgentModel): Draft {
   return {
-    key: `${aiKey}\n${row.model_name}`,
+    key: `${aiKey}\nrow:${row.id}`,
     aiKey,
     name: row.model_name,
     label: rowLabel(row),
@@ -88,6 +88,7 @@ export function menuAis(
 ): MenuAi[] {
   const enabled = rows.filter((row) => row.enabled && !(ctx.hideEngines && isEngineModel(row)))
   const byId = new Map(enabled.map((row) => [row.id, row]))
+  const known = new Set(rows.map((row) => row.id))
   const drafts = new Map<string, Omit<MenuAi, 'models' | 'refusal'> & { models: Draft[] }>()
   for (const provider of modelProviders(enabled, ctx.titles)) {
     drafts.set(provider.key, {
@@ -100,18 +101,21 @@ export function menuAis(
   }
   for (const ai of catalog ?? []) {
     if (ctx.hideEngines && ai.key.startsWith('engine:')) continue
-    const models: Draft[] = ai.models.map((model) => {
-      const row = model.row_id === null ? null : (byId.get(model.row_id) ?? null)
-      return row
-        ? fromRow(ai.key, row)
-        : {
-            key: `${ai.key}\n${model.name}`,
-            aiKey: ai.key,
-            name: model.name,
-            label: model.label,
-            reasoning: model.reasoning,
-            row: null,
-          }
+    const models: Draft[] = ai.models.flatMap((model) => {
+      if (model.row_id !== null && known.has(model.row_id)) {
+        const row = byId.get(model.row_id)
+        return row ? [fromRow(ai.key, row)] : []
+      }
+      return [
+        {
+          key: `${ai.key}\n${model.name}`,
+          aiKey: ai.key,
+          name: model.name,
+          label: model.label,
+          reasoning: model.reasoning,
+          row: null,
+        },
+      ]
     })
     const listed = new Set(models.map((model) => model.row?.id))
     const unlisted = (drafts.get(ai.key)?.models ?? []).filter(
