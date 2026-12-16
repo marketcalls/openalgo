@@ -876,7 +876,7 @@ def test_every_model_is_offered_the_chart_tools_beside_the_chart_only(model: Any
 
 
 #: Every engine that runs a turn through the bridge.
-ENGINE_KINDS = ("claude_code", "codex", "opencode", "antigravity")
+ENGINE_KINDS = ("claude_code", "codex", "opencode", "antigravity", "grok")
 #: The engines a turn lets ask the trader before a call runs.
 ASKING_KINDS = tuple(
     kind for kind in ENGINE_KINDS if bridge_host.can_ask_trader(get_spec(kind).mcp_call_timeout)
