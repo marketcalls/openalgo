@@ -564,6 +564,10 @@ class TestTheFramePage:
 
 @pytest.mark.usefixtures("rollover_half_a_day_away")
 class TestThePageRoute:
+    @pytest.fixture(autouse=True)
+    def drawn(self, monkeypatch):
+        register(monkeypatch, (draw_connector(),))
+
     def test_the_owner_gets_the_page_as_json_never_as_a_page(self, chats):
         digest = _kept(chats.mine)
         answer = signed_in(_apps_app(), ALICE).get(f"/agent/api/apps/{chats.mine}/{digest}")
@@ -573,7 +577,25 @@ class TestThePageRoute:
         assert answer.headers["X-Content-Type-Options"] == "nosniff"
         assert answer.headers["Content-Security-Policy"] == "default-src 'none'; sandbox"
         assert answer.headers["Cross-Origin-Resource-Policy"] == "same-origin"
+        assert answer.headers["Cache-Control"] == "private, no-store"
         assert answer.get_json()["data"]["html"] == PAGE
+
+    def test_a_page_whose_connector_shows_no_views_is_not_sent(self, monkeypatch, chats):
+        register(monkeypatch, (draw_connector(views=False),))
+        digest = _kept(chats.mine)
+
+        answer = signed_in(_apps_app(), ALICE).get(f"/agent/api/apps/{chats.mine}/{digest}")
+
+        assert answer.status_code == 404 and PAGE.encode() not in answer.data
+        assert answer.get_json()["message"] == "Views from Draw are switched off in Settings."
+
+    def test_a_page_of_a_connector_no_longer_set_up_is_not_sent(self, monkeypatch, chats):
+        register(monkeypatch, ())
+        digest = _kept(chats.mine)
+
+        answer = signed_in(_apps_app(), ALICE).get(f"/agent/api/apps/{chats.mine}/{digest}")
+
+        assert answer.status_code == 404 and PAGE.encode() not in answer.data
 
     def test_another_users_chat_is_not_found(self, chats):
         theirs = _kept(chats.theirs)

@@ -186,4 +186,19 @@ describe('a connector view card', () => {
       message: 'Another message from a view is waiting for the running turn to end.',
     })
   })
+
+  it("shows no view, and asks for no page, once its connector's views are switched off", async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    api.getMcpConnectors.mockResolvedValue({
+      servers: [customConnector({ key: 'excalidraw', title: 'Excalidraw', show_views: false })],
+    })
+    const { container } = card()
+    expect(
+      await screen.findByText('Views from Excalidraw are switched off in Settings.')
+    ).toBeInTheDocument()
+    expect(container.querySelector('iframe')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Full screen' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Open again' })).toBeNull()
+    expect(api.getViewPage).not.toHaveBeenCalled()
+  })
 })

@@ -222,6 +222,17 @@ function ViewStrip({ text, onReopen }: { text: string | null; onReopen: (() => v
   )
 }
 
+/** Why the card shows no view, or the view's last refusal; null when all is well. */
+function stripText(
+  title: string,
+  state: { off: boolean; left: boolean; problem: Problem; failure: string | null }
+): string | null {
+  if (state.off) return `Views from ${title} are switched off in Settings.`
+  if (state.left) return `${title}'s view opened another page, so OpenAlgo closed it.`
+  if (state.problem?.kind === 'refused') return state.problem.text
+  return state.failure
+}
+
 function sameApp(a: { app: AgentMcpApp }, b: { app: AgentMcpApp }): boolean {
   return a.app === b.app || JSON.stringify(a.app) === JSON.stringify(b.app)
 }
@@ -244,15 +255,16 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
   const [pendingAsk, setPendingAsk] = useState<PendingAsk | null>(null)
   const [pendingLink, setPendingLink] = useState<PendingLink | null>(null)
 
+  const connectors = useQuery({ queryKey: mcpQueryKeys.list(), queryFn: getMcpConnectors })
+  const connector = connectors.data?.servers.find((item) => item.key === app.server)
+  const off = connector?.show_views === false
   const page = useQuery({
     queryKey: ['agent', 'mcp-app-page', conversationId, app.page],
     queryFn: ({ signal }) => getViewPage(conversationId as number, app.page, signal),
-    enabled: conversationId !== null,
+    enabled: conversationId !== null && !connectors.isPending && !off,
     staleTime: Number.POSITIVE_INFINITY,
     retry: (count, error) => !(error instanceof ViewPageError && error.missing) && count < 2,
   })
-  const connectors = useQuery({ queryKey: mcpQueryKeys.list(), queryFn: getMcpConnectors })
-  const connector = connectors.data?.servers.find((item) => item.key === app.server)
 
   const onHeight = useCallback(
     (next: number) => {
@@ -313,7 +325,7 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
   }, [mode])
 
   if (conversationId === null) return null
-  const expanded = mode === 'fullscreen'
+  const expanded = mode === 'fullscreen' && !off
   const left = problem?.kind === 'left'
   const failure = page.error instanceof ViewPageError ? page.error.message : null
   const title = connector?.title ?? app.server_title
@@ -345,7 +357,7 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
             size="icon-sm"
             className="text-muted-foreground hover:text-foreground"
             onClick={() => setMode(expanded ? 'inline' : 'fullscreen')}
-            disabled={left || !page.data}
+            disabled={left || off || !page.data}
             aria-label={expanded ? 'Exit full screen' : 'Full screen'}
             title={expanded ? 'Exit full screen' : 'Full screen'}
           >
@@ -357,7 +369,7 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
           </Button>
           <McpAppReport app={app} page={page.data ?? null} connector={connector ?? null} />
         </header>
-        {page.data && !left ? (
+        {page.data && !left && !off ? (
           <ViewFrame
             key={generation}
             app={app}
@@ -373,18 +385,14 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
             confirmLink={confirmLink}
             send={sendMessage}
           />
-        ) : page.isPending ? (
+        ) : page.isPending && !off ? (
           <div className="w-full animate-pulse bg-muted" style={{ height }} aria-hidden />
         ) : null}
         <ViewStrip
-          text={
-            left
-              ? `${title}'s view opened another page, so OpenAlgo closed it.`
-              : problem?.kind === 'refused'
-                ? problem.text
-                : failure
+          text={stripText(title, { off, left, problem, failure })}
+          onReopen={
+            !off && (left || (failure && !(page.error as ViewPageError).missing)) ? reopen : null
           }
-          onReopen={left || (failure && !(page.error as ViewPageError).missing) ? reopen : null}
         />
       </section>
       <AskToolDialog pending={pendingAsk} onDone={() => setPendingAsk(null)} />

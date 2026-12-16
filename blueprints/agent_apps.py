@@ -58,12 +58,12 @@ agent_apps_bp = Blueprint("agent_apps_bp", __name__, url_prefix="/agent/api/apps
 
 APP_RPC_RATE_LIMIT = "120 per minute"
 PAGE_RATE_LIMIT = "120 per minute"
-PAGE_CACHE_SECONDS = 86400
 MAX_BODY_BYTES = 96 * 1024
 MAX_ARGUMENT_BYTES = 64 * 1024
 MAX_RESOURCE_BYTES = 8 * 1024 * 1024
 
 NOT_FOUND = "That view is not in this chat."
+CONNECTOR_GONE = "This view's connector is no longer set up."
 INVALID_PARAMS = -32602
 METHOD_NOT_FOUND = -32601
 REFUSED = -32000
@@ -160,12 +160,19 @@ def get_page(conversation_id: int, page: str) -> ResponseReturnValue:
     kept = mcp_app_store.stored(conversation_id, page)
     if kept is None:
         return _error(NOT_FOUND, 404)
+    connector = connector_by_key(kept.server)
+    if connector is None:
+        return _error(CONNECTOR_GONE, 404)
+    if not connector.shows_views:
+        return _error(f"Views from {connector.title} are switched off in Settings.", 404)
     data = {**kept.as_dict(), "loopback": _on_this_computer(kept.server)}
     response = jsonify({"status": "success", "data": data})
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-    response.headers["Cache-Control"] = f"private, max-age={PAGE_CACHE_SECONDS}, immutable"
+    # Kept out of the browser's cache, so a page whose connector's views were
+    # switched off cannot come back without this check.
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
