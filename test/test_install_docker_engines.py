@@ -1,9 +1,9 @@
 """Docker keeps the engines a trader installs in the container, and their sign-ins.
 
 ``docker-compose.yaml`` and the compose file ``install/install-docker.sh``
-writes keep appuser's home on a named volume, so Claude Code, Codex, Grok Build
-and Antigravity, installed there with their own installers, outlive an image
-update. The installer asks before installing them, runs only the vendors'
+writes keep appuser's home on a named volume, so Claude Code, Codex, Grok Build,
+OpenCode and Antigravity, installed there with their own installers, outlive an
+image update. The installer asks before installing them, runs only the vendors'
 installers, and leaves every sign-in to the trader; its backup never copies
 that home.
 """
@@ -24,20 +24,28 @@ ROOT = Path(__file__).resolve().parents[1]
 HOME = "/home/appuser"
 DOCKER = CommandContext("linux", home=HOME, container=discovery.DOCKER_CONTAINER)
 QUESTION = (
-    "Install Claude Code, Codex, Grok Build and Antigravity in the container for the Agent's "
-    "engines? You sign in to each yourself. [y/N]: "
+    "Install Claude Code, Codex, Grok Build, OpenCode and Antigravity in the container for "
+    "the Agent's engines? You sign in to each yourself. [y/N]: "
 )
-ENGINES = ("claude_code", "codex", "grok", "antigravity")
+ENGINES = ("claude_code", "codex", "grok", "opencode", "antigravity")
 PROGRAMS = {
     "claude_code": f"{HOME}/.local/bin/claude",
     "codex": f"{HOME}/.local/bin/codex",
     "grok": f"{HOME}/.grok/bin/grok",
+    "opencode": f"{HOME}/.opencode/bin/opencode",
     "antigravity": f"{HOME}/.local/bin/agy",
 }
+#: Whose sign-in depends on the release installed and on this install, so the
+#: container prints it (``scripts/engine_sign_in_command.py``).
+ASKED_IN_THE_CONTAINER = ("opencode",)
+ASK = "sudo docker exec openalgo-web /app/.venv/bin/python /app/scripts/engine_sign_in_command.py"
 #: A sign-in run in the engine's own home names that home, which a Windows server
 #: does not name as the container's server does.
 SHOWN = tuple(
-    kind for kind in ENGINES if not (procs.IS_WINDOWS and get_spec(kind).private_home_kept)
+    kind
+    for kind in ENGINES
+    if kind not in ASKED_IN_THE_CONTAINER
+    and not (procs.IS_WINDOWS and get_spec(kind).private_home_kept)
 )
 
 
@@ -119,6 +127,18 @@ def test_the_installer_runs_no_sign_in_and_shows_the_one_agent_settings_does() -
     for kind in SHOWN:
         shown = sign_in_command(get_spec(kind), PROGRAMS[kind], DOCKER)
         assert shown is not None and f"sudo {shown}" in script, kind
+
+
+def test_the_installer_prints_the_sign_in_the_container_reads_for_the_release_installed() -> None:
+    script = _installer()
+    steps = script[script.index('log "\\nNext Steps:"') :]
+
+    for kind in ASKED_IN_THE_CONTAINER:
+        asked = re.search(rf"^(\w+)=\$\({re.escape(ASK)} {kind} 2>/dev/null\)", script, re.M)
+        assert asked is not None, kind
+        assert re.search(rf'^\s*log ".*sudo \${asked.group(1)}" ', steps, re.M), kind
+        assert script.index(asked.group(0)) < script.index('log "\\nNext Steps:"')
+    assert (ROOT / "scripts" / "engine_sign_in_command.py").is_file()
 
 
 @pytest.mark.usefixtures("as_appuser")

@@ -1111,7 +1111,8 @@ jobs:
       # AGENTS.md) before the bridge's. Only the bridge's tools may be offered
       # and nothing else may run; a later turn resumes the session with a new
       # bridge, which OpenCode must list before it answers. A run that skips
-      # the check fails the step.
+      # the check fails the step. The sign-in install-docker.sh prints for it,
+      # read in the image, must be 1.x's.
       - name: OpenCode confinement inside the image (real program, offline)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
         env:
@@ -1129,6 +1130,11 @@ jobs:
             | tee /tmp/opencode.log \
             || { echo "::error::OpenCode in the image offered or ran something beyond the bridge'"'"'s tools"; exit 1; }
           grep -q "1 passed" /tmp/opencode.log || { echo "::error::the real OpenCode check did not run"; exit 1; }
+          shown=$(/app/.venv/bin/python /app/scripts/engine_sign_in_command.py opencode 2> /tmp/sign-in.log) \
+            || { cat /tmp/sign-in.log; echo "::error::the sign-in install-docker.sh prints was not read in the image"; exit 1; }
+          echo "install-docker.sh prints: $shown"
+          [ "$shown" = "docker exec -it openalgo-web $OPENCODE auth login" ] \
+            || { echo "::error::install-docker.sh would print another sign-in for OpenCode $OPENCODE_VERSION"; exit 1; }
           '
 
       # The real Antigravity CLI, signed out, inside the image, with appuser's

@@ -1138,10 +1138,17 @@ OpenAlgo does not know adds.
 - Platforms: Windows, macOS and Linux through npm (`opencode-ai`). In the
   Docker image, OpenCode's own installer (`curl -fsSL
   https://opencode.ai/install | bash`, `Install.native`), which puts the
-  program in `~/.opencode/bin` on the `openalgo_home` volume; its sign-in
-  (`opencode auth login`, shown as `docker exec -it openalgo-web
-  /home/appuser/.opencode/bin/opencode auth login`) stays in its data folder
-  there too. Its private folder, whose database holds the sessions later
+  program in `~/.opencode/bin` on the `openalgo_home` volume, and which
+  `install-docker.sh` offers with the other engines; its sign-in stays in its
+  data folder there too. On 1.x that is `opencode auth login` (`docker exec
+  -it openalgo-web /home/appuser/.opencode/bin/opencode auth login`); from
+  2.x it is `auth login --standalone` with every variable of OpenAlgo's own
+  profile for it, whose folder `home-opencode-<instance>` is this install's
+  (`EngineSpec.private_home_per_instance`), so no fixed line can show it.
+  `install-docker.sh` prints it from the container instead
+  (`scripts/engine_sign_in_command.py`, `discovery.installed_sign_in`): it
+  finds the program, runs only `--version`, and prints `sign_in_command` for
+  that release, the command Agent settings shows. Its private folder, whose database holds the sessions later
   turns resume, is kept (`EngineSpec.private_home_kept`): on POSIX it is
   `<HOME>/.local/state/openalgo/engines/home-opencode`, which in Docker is on
   the volume, so a chat goes on after a reboot or a recreated container; on

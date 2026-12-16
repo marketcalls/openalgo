@@ -2607,6 +2607,48 @@ def test_an_older_opencode_2_reads_as_one_to_update(client, engines):
     assert SECOND in row["reason"]
 
 
+def sign_in_script() -> Any:
+    """``scripts/engine_sign_in_command.py``, which ``install-docker.sh`` runs in the container."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "engine_sign_in_command.py"
+    loaded = importlib.util.spec_from_file_location("engine_sign_in_command_under_test", path)
+    assert loaded is not None and loaded.loader is not None
+    module = importlib.util.module_from_spec(loaded)
+    loaded.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("release", [None, SECOND])
+def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows(
+    engines, capsys, release
+):
+    """For the OpenCode installed, the installer prints the sign-in Agent settings
+    shows: on 2.x ``auth login --standalone`` in OpenAlgo's own profile for this
+    install, on 1.x ``auth login``. Only ``--version`` runs."""
+    if release is not None:
+        second_release(engines.home)
+    rows = discovery.engine_rows(remote_client=True)["engines"]
+    shown = next(row for row in rows if row["kind"] == "opencode")["sign_in_command"]
+    asked = len(calls(engines.home, "opencode"))
+
+    assert sign_in_script().main(["opencode"]) == 0
+
+    assert capsys.readouterr().out == f"{shown}\n"
+    assert [call["argv"] for call in calls(engines.home, "opencode")[asked:]] == [["--version"]]
+    assert ("auth login --standalone" in shown) == (release is not None)
+    if release is not None:
+        assert str(procs.private_home_path(SPEC_2)) in shown
+
+
+def test_the_docker_installer_prints_no_sign_in_for_an_engine_not_installed(engines, capsys):
+    script = sign_in_script()
+
+    assert script.main(["claude_code"]) == 1
+    assert script.main(["no_such_engine"]) == 2
+    assert capsys.readouterr().out == ""
+
+
 @requires_agno
 def test_a_chat_turn_on_opencode_2_reads_the_check_and_calls_the_bridge(client, engines):
     model_id = ready_model(client)

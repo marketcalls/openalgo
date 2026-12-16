@@ -65,7 +65,7 @@ fix, live in [docs/releases](releases/).
 - **Windows, macOS, Linux and Docker.** In OpenAlgo's Docker install,
   install Antigravity inside the container and sign in with the command
   Agent settings shows; `install-docker.sh` offers to install it with Claude
-  Code, Codex and Grok Build. The program and the sign-in stay on the
+  Code, Codex, Grok Build and OpenCode. The program and the sign-in stay on the
   `openalgo_home` volume, so an image update or a recreated container keeps
   them. On Linux and macOS
   Antigravity's own home is under `~/.local/state/openalgo/engines`, so the
@@ -123,6 +123,12 @@ fix, live in [docs/releases](releases/).
   (the `docker exec` form in a container), or a model from another sign-in.
   OpenCode Go with no active plan or a bad key says to check the plan and
   the key. The key and your workspace are never shown.
+- **In OpenAlgo's Docker install.** `install-docker.sh` offers to install
+  OpenCode in the container with Claude Code, Codex, Grok Build and
+  Antigravity, and prints its sign-in for the release it installed: from
+  OpenCode 2, `auth login --standalone` in OpenAlgo's own OpenCode for this
+  install; with 1.x, `opencode auth login`. It is the command Agent settings
+  shows.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)
