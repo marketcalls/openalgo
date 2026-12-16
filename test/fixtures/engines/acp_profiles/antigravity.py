@@ -359,8 +359,8 @@ class Agy(acp_agent_server.Agent):
             offered["close"] = {}
         return offered
 
-    def remember(self, session_id: str, reply: str) -> None:
-        super().remember(session_id, reply)
+    def remember(self, session_id: str, reply: str, cwd: object = None) -> None:
+        super().remember(session_id, reply, cwd)
         folder = _gemini("antigravity-cli", "conversations")
         os.makedirs(folder, exist_ok=True)
         for suffix in (".db", ".db-wal"):
