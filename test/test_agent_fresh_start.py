@@ -665,6 +665,28 @@ class TestUndo:
         assert agent_db.agno_session_of(conversation_id) == "agno-1"
         assert agent_db.latest_compaction(conversation_id) is None
 
+    def test_a_session_it_gives_back_stays_kept_while_a_sweep_replaces_it(self, monkeypatch):
+        conversation_id = chat_with(0)[0]
+        pinned = agent_engines_db.pin_conversation(conversation_id, "opencode")
+        assert pinned is not None
+        assert agent_engines_db.store_session_id(conversation_id, pinned.generation, "ses_left")
+        exchange(conversation_id, 0)
+        row = fresh(conversation_id)
+        write = agent_db.undo_fresh_start
+        kept_meanwhile: list[set[str]] = []
+
+        def write_while_a_sweep_replaces_it(*args):
+            compaction.replace_undoable_engine_session("ses_left", "ses_fork")
+            kept_meanwhile.append(compaction.undoable_engine_sessions())
+            return write(*args)
+
+        monkeypatch.setattr(agent_db, "undo_fresh_start", write_while_a_sweep_replaces_it)
+
+        assert compaction.undo_fresh_start(conversation_id, int(row["id"])) == ""
+        assert "ses_left" in kept_meanwhile[0]
+        assert conversation_id not in compaction._fresh_starts
+        assert "ses_left" not in compaction.undoable_engine_sessions()
+
     def test_not_once_a_message_follows_it(self):
         conversation_id = chat_with(1)[0]
         row = fresh(conversation_id)

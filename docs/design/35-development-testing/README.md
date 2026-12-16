@@ -24,6 +24,8 @@ uv run pytest
 
 The default pytest configuration discovers `test/test_*.py` and applies verbose output plus `--timeout=60`. Some tests require a configured/running application or broker-like state; CI therefore runs an explicit credential-free subset rather than the entire tree.
 
+Because each job names its files, a new test file runs nowhere until a job names it. `scripts/check_ci_test_files.py`, a blocking step in `backend-lint`, reads every pytest command in `.github/workflows/`, expands the globs they use, and fails while a `test_*.py` file under `test/` is in no command and not listed in `scripts/ci_test_files_not_run.txt`. Each listed file has one reason: `manual` (in `test/conftest.py`'s `collect_ignore`: a diagnostic that calls a running app, a broker or the operator's key), `script` (no pytest tests) or `unreviewed` (never named by a job; it may pass or fail). A listed file that CI now runs, or that no longer exists, fails the check too, so the list only shrinks.
+
 Focused example:
 
 ```bash
@@ -50,7 +52,7 @@ Playwright starts Vite on port 5173. Its local configuration defines Chromium, F
 `.github/workflows/ci.yml` currently runs:
 
 - Backend Ruff checks (marked continue-on-error for existing broker warnings).
-- An explicit credential-free backend pytest subset.
+- An explicit credential-free backend pytest subset, and a check that every test file is in it or listed as deliberately not run.
 - Real Gunicorn boot/shutdown tests for eventlet and gthread, eventlet fallback tests, gthread source gates, the complete Linux gthread migration suite, and portable concurrency tests on Windows/macOS/Linux ARM64.
 - Frontend Biome lint, TypeScript/Vite build, Vitest, coverage, and Chromium E2E.
 - Production frontend bundle upload and main-branch auto-commit.

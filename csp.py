@@ -5,6 +5,8 @@ from functools import wraps
 
 from flask import current_app, request
 
+STRICTER_REFERRER_POLICIES = frozenset({"no-referrer", "same-origin"})
+
 
 def get_csp_config():
     """
@@ -236,6 +238,11 @@ def apply_csp_middleware(app):
         # Add other security headers
         security_headers = get_security_headers()
         for header_name, header_value in security_headers.items():
+            if (
+                header_name == "Referrer-Policy"
+                and response.headers.get(header_name) in STRICTER_REFERRER_POLICIES
+            ):
+                continue
             response.headers[header_name] = header_value
 
         return response

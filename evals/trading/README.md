@@ -47,3 +47,22 @@ Nothing of the operator's. Each run gets a scratch folder for every database, th
 - `script`: the scripted model's steps, `{"call": tool, "args": {...}}` then `{"say": text}`, with `{fact}` filled from the answer key.
 
 Add a case when a real chat went wrong: the trader's words, what the right answer needs, and why it is there (`why`).
+
+## Views
+
+`views.json` holds 40 questions whose answer is a chart or card: every shape `show_data` draws (ranking, change, parts of a whole, parts over time, range, meter, series, comparison, headline, table), `auto`, the fallback to a table when a result fits no shape or the one asked, and two that are never drawn (a connector's prose and figures from the web). Some read NSE's connector or a custom research server (`connectors: true`); `connectors.py` answers both in process, through the real MCP client and toolkit, with NSE's own recorded tool list.
+
+    python -m evals.trading.run --scripted --cases views.json
+    OPENALGO_EVAL_LIVE=1 python -m evals.trading.run --cases views.json --engine claude_code
+    OPENALGO_EVAL_LIVE=1 python -m evals.trading.run --cases views.json --engine codex
+    OPENALGO_EVAL_LIVE=1 python -m evals.trading.run --cases views.json --api openai/gpt-6.2-sol --key-env OPENAI_API_KEY
+
+Through `python -m evals` they are the `views` and `views-live` suites. A case adds to the checks above:
+
+- `view`: the view one of the turn's `show_data` frames must be (`rank_bars`, `diverging_bars`, `donut`, `stacked_bars`, `dumbbell`, `meter`, `lines`, `compare`, `hero`, `table`).
+- `view_numbers`: answer-key entries the view must carry exactly, to the key's rounding, in its chart and again in its Table side, each checked on its own (a table view has only the Table side). Lines indexed to 100 are checked at their stored figures, and each line must be those figures indexed to 100 at its first point. `conn.*` entries are the connectors' figures.
+- `rebased`: true when the lines must be indexed to 100 and say from when (several instruments), false when they must stay in their own units (one instrument).
+- `reason`: true when the view must be a table that says why (a fallback); false when a table was asked for and needs no reason.
+- `no_view`: nothing may be drawn.
+- `{result.1}` in a script is the label of the first result the turn kept, as the model reads it in the tool result.
+

@@ -256,6 +256,123 @@ def test_a_call_after_the_turn_closed_is_refused(bridge, quotes):
         client.close()
 
 
+class _HeldLink:
+    """A host link that takes requests and answers only when told to."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    def send(self, message: dict) -> None:
+        self.sent.append(message)
+
+
+class _Lines:
+    def __init__(self) -> None:
+        self.lines: list[dict] = []
+        self._lock = threading.Lock()
+
+    def write(self, data: bytes) -> None:
+        with self._lock:
+            self.lines.extend(json.loads(line) for line in data.splitlines() if line)
+
+    def flush(self) -> None:
+        pass
+
+    def of(self, method: str) -> list[dict]:
+        with self._lock:
+            return [line for line in self.lines if line.get("method") == method]
+
+
+def _line(message: dict) -> bytes:
+    return json.dumps({"jsonrpc": "2.0", **message}).encode()
+
+
+def test_a_waiting_call_that_asked_for_progress_gets_it_until_its_answer(monkeypatch):
+    monkeypatch.setattr(bridge_child, "PROGRESS_EVERY_S", 0.05)
+    link, out = _HeldLink(), _Lines()
+    server = bridge_child.Server(link, out)  # type: ignore[arg-type]
+    beats = threading.Thread(target=server.report_progress, daemon=True)
+    beats.start()
+
+    def beats_for(token: int) -> list[int]:
+        return [
+            line["params"]["progress"]
+            for line in out.of("notifications/progress")
+            if line["params"]["progressToken"] == token
+        ]
+
+    try:
+        for request_id, name, token in ((1, "place_order", 7), (3, "modify_order", 9)):
+            call = {"name": name, "arguments": {}, "_meta": {"progressToken": token}}
+            server.handle_line(_line({"id": request_id, "method": "tools/call", "params": call}))
+        plain = {"name": "get_quote", "arguments": {}}
+        server.handle_line(_line({"id": 2, "method": "tools/call", "params": plain}))
+        assert wait_until(lambda: len(beats_for(7)) >= 3, 10)
+
+        first = link.sent[0]
+        server._answer({"type": "result", "id": first["id"], "result": {"content": []}})
+        settled = len(beats_for(7))
+        after = len(beats_for(9))
+        assert wait_until(lambda: len(beats_for(9)) >= after + 3, 10)
+
+        assert len(beats_for(7)) == settled
+        assert {line["params"]["progressToken"] for line in out.of("notifications/progress")} == {
+            7,
+            9,
+        }
+        counts = beats_for(7)
+        assert counts == sorted(set(counts)) and counts[0] == 1
+        answered = [index for index, line in enumerate(out.lines) if line.get("id") == 1]
+        assert answered and all(
+            index < answered[0]
+            for index, line in enumerate(out.lines)
+            if line.get("method") == "notifications/progress"
+            and line["params"]["progressToken"] == 7
+        )
+    finally:
+        server.stop()
+        beats.join(5)
+    assert not beats.is_alive()
+
+
+def test_each_call_tells_the_host_whether_it_asked_for_progress():
+    link = _HeldLink()
+    server = bridge_child.Server(link, _Lines())  # type: ignore[arg-type]
+    asked = {"name": "place_order", "arguments": {}, "_meta": {"progressToken": "t"}}
+    server.handle_line(_line({"id": 1, "method": "tools/call", "params": asked}))
+    server.handle_line(
+        _line({"id": 2, "method": "tools/call", "params": {"name": "get_quote", "arguments": {}}})
+    )
+
+    assert [(sent["name"], sent["progress"]) for sent in link.sent] == [
+        ("place_order", True),
+        ("get_quote", False),
+    ]
+
+
+def test_a_call_the_engine_cancels_is_withdrawn_from_the_host_and_never_answered():
+    link, out = _HeldLink(), _Lines()
+    server = bridge_child.Server(link, out)  # type: ignore[arg-type]
+    call = {"name": "place_order", "arguments": {}, "_meta": {"progressToken": 7}}
+    server.handle_line(_line({"id": "a1", "method": "tools/call", "params": call}))
+    server.handle_line(_line({"id": "a2", "method": "tools/list"}))
+
+    for request_id in ("a1", "a2", "other", None, "a1"):
+        server.handle_line(
+            _line({"method": "notifications/cancelled", "params": {"requestId": request_id}})
+        )
+
+    forwarded, _listed, cancel = link.sent
+    assert cancel == {"type": "cancel", "id": forwarded["id"]}
+    server._answer({"type": "result", "id": forwarded["id"], "result": {"content": []}})
+    assert out.lines == []
+
+
+@pytest.mark.parametrize("token", [True, None, 1.5, {"a": 1}])
+def test_a_progress_token_that_is_not_a_string_or_whole_number_asks_for_none(token):
+    assert bridge_child._progress_token({"_meta": {"progressToken": token}}) is None
+
+
 def test_the_turns_page_record_is_noted_into_even_while_it_is_empty(bridge):
     pages = web_sources.WebPageLog()
     with bridge.open_session(_context(extras={web_sources.KEY: pages})) as session:

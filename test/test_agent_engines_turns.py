@@ -508,6 +508,56 @@ class TestSpawnLine:
         assert log.stat().st_size <= 12
 
 
+class TestStderrLines:
+    def test_a_short_line_is_whole_and_the_end_of_the_stream_ends_the_last_one(self):
+        lines = engine_run._StderrLines()
+
+        first = lines.feed(b"one\r\ntw")
+
+        assert first == [engine_run.StderrLine(b"one")]
+        assert lines.feed(b"o") == []
+        assert lines.rest() == [engine_run.StderrLine(b"two")]
+        assert lines.rest() == []
+
+    def test_the_first_piece_of_an_overlong_line_never_ends_inside_a_key(self):
+        key = b"sk-ant-api03-" + b"k" * 80
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        head = b"x " * ((bound - 20) // 2) + key[:30]
+        lines = engine_run._StderrLines()
+
+        (line,) = lines.feed(head) + lines.feed(key[30:] + b" done\n")
+
+        assert len(line.head) <= bound
+        assert key[:30] not in line.head
+        assert line.read().endswith(key + b" done")
+
+    def test_one_run_longer_than_the_bound_is_cut_at_the_bound(self):
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        lines = engine_run._StderrLines()
+
+        assert lines.feed(b"z" * (bound + 10)) == []
+        assert lines.rest() == [engine_run.StderrLine(b"z" * bound, b"z" * 10)]
+
+    def test_an_overlong_line_read_in_4_kb_chunks_keeps_its_first_piece_and_end_only(self):
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        tail = engine_run.STDERR_TAIL_BYTES
+        line = b"start " + b"word " * (143 * 1024 // 5) + b"finish"
+        data = line + b"\nnext line\n"
+        lines = engine_run._StderrLines()
+        seen: list[engine_run.StderrLine] = []
+
+        for at in range(0, len(data), 4096):
+            seen += lines.feed(data[at : at + 4096])
+            assert len(lines._held) <= max(bound, tail) + 4096
+
+        long, short = seen
+        assert line.startswith(long.head) and bound - 5 <= len(long.head) <= bound
+        assert line.endswith(long.tail) and len(long.tail) == tail
+        assert len(long.head) + long.not_kept == len(line)
+        assert long.read() == long.head + b"\n" + long.tail
+        assert short == engine_run.StderrLine(b"next line")
+
+
 class TestConfinement:
     def test_a_tool_use_block_kills_the_tree_and_switches_the_engine_off(self, engines):
         set_knobs(engines.home, "claude", turn="tool-calls")
@@ -908,6 +958,21 @@ def mounted(engines, monkeypatch):
 
 
 class TestBridgeTurns:
+    def test_a_bare_bridge_token_claude_code_prints_is_logged_hidden(
+        self, engines, mounted, tmp_path
+    ):
+        from services.agent.engines import bridge_host
+
+        token = mounted.mcp_server["env"][bridge_host.TOKEN_ENV]
+        set_knobs(engines.home, "claude", stderr_first=[f"mcp server oa env {token}\n"])
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert text(frames) == ANSWER
+        logged = b"".join(path.read_bytes() for path in (tmp_path / "log" / "engines").iterdir())
+        assert b"mcp server oa env [hidden]" in logged
+        assert token.encode() not in logged
+
     def test_a_bridge_call_is_tool_start_then_tool_end_and_the_bridge_closes(
         self, engines, mounted
     ):

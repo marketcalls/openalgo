@@ -15,12 +15,14 @@
  * Nothing here is trusted as markup. Every value is rendered as text, so a tool
  * result carrying HTML or a prompt-injection payload is displayed rather than
  * interpreted. The media a connector's answer carried shows under its result,
- * loaded from this server (`MediaItems`).
+ * loaded from this server (`MediaItems`). A call that showed its connector's
+ * own view is that view's card (`McpAppCard`), under one line for the calls to
+ * the same connector before it.
  */
 
 import { BookOpen, Check, ChevronRight, Circle, Loader2, Search, X } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
-import type { ToolCall } from '@/api/agent'
+import type { AgentMcpApp, ToolCall } from '@/api/agent'
 import {
   Table,
   TableBody,
@@ -32,6 +34,7 @@ import {
 import {
   DECLINED_STEP_STATUS,
   describeRun,
+  describeUsed,
   groupToolSteps,
   isDeclinedStep,
   isLoadedStep,
@@ -41,8 +44,10 @@ import {
   toolStepLabel,
   toolStepName,
 } from '@/lib/agent/toolStepLabel'
+import { useViewHost } from '@/lib/agent/viewScope'
 import { cn } from '@/lib/utils'
 import { MediaItems } from './MediaItems'
+import { McpAppCard } from './mcpApps/McpAppCard'
 
 /** Rows beyond this are not drawn: a step shows a result, it is not a report. */
 const MAX_TABLE_ROWS = 25
@@ -287,7 +292,8 @@ function sameStep(a: StepProps, b: StepProps): boolean {
     a.tool.duration === b.tool.duration &&
     a.tool.args === b.tool.args &&
     a.tool.result === b.tool.result &&
-    a.tool.media === b.tool.media
+    a.tool.media === b.tool.media &&
+    a.tool.app === b.tool.app
   )
 }
 
@@ -330,10 +336,13 @@ const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
 
 interface RunProps {
   tools: readonly ToolCall[]
+  /** The connector whose view these calls led to: the line reads `Used <connector>: ...`. */
+  connector?: string
 }
 
 function sameRun(a: RunProps, b: RunProps): boolean {
   return (
+    a.connector === b.connector &&
     a.tools.length === b.tools.length &&
     a.tools.every((tool, index) =>
       sameStep({ tool, live: false }, { tool: b.tools[index], live: false })
@@ -341,9 +350,12 @@ function sameRun(a: RunProps, b: RunProps): boolean {
   )
 }
 
-const ToolRun = memo(function ToolRun({ tools }: RunProps) {
+const ToolRun = memo(function ToolRun({ tools, connector }: RunProps) {
   const [open, setOpen] = useState(false)
-  const summary = useMemo(() => describeRun(tools), [tools])
+  const summary = useMemo(
+    () => (connector === undefined ? describeRun(tools) : describeUsed(connector, tools)),
+    [connector, tools]
+  )
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
       <button
@@ -369,6 +381,41 @@ const ToolRun = memo(function ToolRun({ tools }: RunProps) {
   )
 }, sameRun)
 
+/**
+ * A call's connector view, in place of its step, with the calls to the same
+ * connector before it on one line. Where there is no chat to keep the view in,
+ * the calls show as steps.
+ */
+function AppItem({ tool, app, used }: { tool: ToolCall; app: AgentMcpApp; used: ToolCall[] }) {
+  const { conversationId } = useViewHost()
+  if (conversationId === null) return <ToolRun tools={[...used, tool]} />
+  return (
+    <>
+      {used.length > 0 && <ToolRun tools={used} connector={app.server_title} />}
+      <McpAppCard app={app} />
+    </>
+  )
+}
+
+/**
+ * The turn's connector views alone, each under its line of the calls before
+ * it, for a chat whose tool steps are hidden.
+ *
+ * @param tools - The turn's calls, in dispatch order.
+ */
+export function McpAppCards({ tools }: { tools: readonly ToolCall[] }) {
+  const { conversationId } = useViewHost()
+  const views = useMemo(() => groupToolSteps(tools).filter((item) => item.kind === 'app'), [tools])
+  if (conversationId === null || views.length === 0) return null
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      {views.map((item) => (
+        <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
+      ))}
+    </div>
+  )
+}
+
 export interface ToolTimelineProps {
   /** In dispatch order. A call with no `ok` has not finished. */
   tools: readonly ToolCall[]
@@ -388,13 +435,13 @@ export function ToolTimeline({ tools, live = false, className }: ToolTimelinePro
   if (items.length === 0) return null
   return (
     <div className={cn('flex min-w-0 flex-col items-start gap-1', className)}>
-      {items.map((item) =>
-        item.kind === 'run' ? (
-          <ToolRun key={item.id} tools={item.tools} />
-        ) : (
-          <ToolStep key={item.tool.id} tool={item.tool} live={live} />
-        )
-      )}
+      {items.map((item) => {
+        if (item.kind === 'run') return <ToolRun key={item.id} tools={item.tools} />
+        if (item.kind === 'app') {
+          return <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
+        }
+        return <ToolStep key={item.tool.id} tool={item.tool} live={live} />
+      })}
     </div>
   )
 }

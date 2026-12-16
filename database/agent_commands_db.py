@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import or_
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db
@@ -34,6 +35,8 @@ logger = get_logger(__name__)
 START_LEVEL = "ask"
 #: The level a stored value outside COMMAND_LEVELS is read as.
 UNKNOWN_LEVEL = "ask"
+#: The level that runs every command with no approval card.
+FULL_LEVEL = "full"
 MAX_RULES_PER_BOT = 200
 RUNS_KEPT_PER_BOT = 1000
 CHANGE_ACTOR = "person"
@@ -90,6 +93,10 @@ class BotNotFound(LookupError):
     """No such bot for this trader."""
 
 
+class NotAtFull(Exception):
+    """A write that required the bot's commands on at Full access found them otherwise."""
+
+
 def level_of(value: object) -> str:
     """A stored level, with any value outside COMMAND_LEVELS read as ``ask``."""
     return value if isinstance(value, str) and value in COMMAND_LEVELS else UNKNOWN_LEVEL
@@ -127,24 +134,35 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
 
 
 def save_commands(
-    bot_id: int | None, user_id: str, stored: StoredCommands, changes: list[agent_db.BotChange]
+    bot_id: int | None,
+    user_id: str,
+    stored: StoredCommands,
+    changes: list[agent_db.BotChange],
+    *,
+    require_full: bool = False,
 ) -> bool:
-    """Store a bot's command settings, with its history rows.
+    """Store a bot's command settings, with its history rows, in one conditional write.
+
+    Args:
+        require_full: Write only while the bot's commands are on at Full access as
+            the write runs.
 
     Returns:
         True when stored.
 
     Raises:
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
+        NotAtFull: ``require_full`` and the bot's commands are not on at Full access.
     """
     model, where = _row_of(bot_id, user_id)
+    held = (model.commands_on.is_(True), model.command_level == FULL_LEVEL) if require_full else ()
     try:
         if bot_id is None:
             agent_db.builtin_bot()
         now = agent_db.utcnow()
         updated = (
             agent_db.db_session.query(model)
-            .filter(*where)
+            .filter(*where, *held)
             .update(
                 {
                     model.commands_on: stored.on,
@@ -157,6 +175,8 @@ def save_commands(
         )
         if not updated:
             agent_db.db_session.rollback()
+            if held and agent_db.db_session.query(model.id).filter(*where).first() is not None:
+                raise NotAtFull(bot_id)
             raise BotNotFound(bot_id)
         for change in changes:
             agent_db.db_session.add(
@@ -211,18 +231,52 @@ def chat_level(conversation_id: int, user_id: str) -> ChatLevel | None:
     )
 
 
-def set_conversation_level(conversation_id: int, user_id: str, level: str | None) -> bool:
-    """Store a chat's own level, None to follow its bot. False when there is no such chat.
+def set_conversation_level(
+    conversation_id: int,
+    user_id: str,
+    level: str | None,
+    change: agent_db.BotChange | None = None,
+    *,
+    from_full: bool | None = None,
+) -> bool:
+    """Store a chat's own level, None to follow its bot, with ``change`` in its bot's
+    history, in one conditional write.
+
+    Args:
+        from_full: True writes only a chat whose own level is Full access as the
+            write runs, False only one whose own level is not; None any chat.
+
+    Returns:
+        False when no chat matched.
 
     Raises:
         SQLAlchemyError: The write failed.
     """
-    try:
-        updated = (
-            agent_db.db_session.query(AgConversation)
-            .filter_by(id=conversation_id, user_id=user_id)
-            .update({AgConversation.command_level: level}, synchronize_session=False)
+    chat = agent_db.db_session.query(AgConversation).filter_by(id=conversation_id, user_id=user_id)
+    matched = chat
+    if from_full is True:
+        matched = chat.filter(AgConversation.command_level == FULL_LEVEL)
+    elif from_full is False:
+        matched = chat.filter(
+            or_(AgConversation.command_level.is_(None), AgConversation.command_level != FULL_LEVEL)
         )
+    try:
+        updated = matched.update({AgConversation.command_level: level}, synchronize_session=False)
+        if updated and change is not None:
+            bot_id = chat.with_entities(AgConversation.bot_id).scalar()
+            agent_db.db_session.add(
+                AgBotChange(
+                    user_id=user_id,
+                    bot_id=agent_db.bot_key(None if bot_id is None else int(bot_id)),
+                    at=agent_db.utcnow(),
+                    actor=CHANGE_ACTOR,
+                    field=change.field,
+                    summary=change.summary[:300],
+                    before=change.before,
+                    after=change.after,
+                    restorable=False,
+                )
+            )
         agent_db.db_session.commit()
     except SQLAlchemyError:
         agent_db.db_session.rollback()

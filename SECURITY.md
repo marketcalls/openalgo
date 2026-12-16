@@ -66,8 +66,17 @@ orders without asking never runs commands. Read this before you turn it on.
   it could place an order without the order approval card. OpenAlgo removes
   its own settings from a command's environment, but that does not stop a
   command from reading the files.
-- **Docker is not a boundary here.** Commands run inside the container, which
-  holds `.env` and the database.
+- **A container is not a boundary here.** Commands run inside the container,
+  which holds `.env` and the database. OpenAlgo cannot box a command in a
+  container (Docker, Podman or Kubernetes), and Docker's default settings stop
+  Codex's own sandbox too, so in a container commands run only at Full
+  access: at Ask for approval and Approve for me a bot runs no command there.
+  At Full access a command runs without a sandbox and without approval cards
+  as `appuser`, which owns `/app`, so it can read OpenAlgo's own files, `.env`
+  and the broker keys in it, and could place an order without the order
+  approval card. The server refuses Full access in a container until the
+  trader confirms exactly that, and records the confirmation in the bot's
+  history.
 - **Linux with bubblewrap.** An API model's commands run in a box that hides
   the OpenAlgo folder, `.env` and the database. The box checks itself when
   OpenAlgo starts and the setting says the keys are hidden only when that

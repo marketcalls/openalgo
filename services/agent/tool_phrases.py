@@ -249,6 +249,7 @@ PHRASES: Mapping[str, ToolWords] = {
     "show_setting": _tool(READING, "Finding the setting for that"),
     # Views and charts
     "render_ui": _tool(CHARTS, "Drawing a view"),
+    "show_data": _tool(CHARTS, "Drawing the figures"),
     "plot_combined_premium": _sym(
         CHARTS, "Charting the {} premium", "Charting a combined premium", "underlying"
     ),

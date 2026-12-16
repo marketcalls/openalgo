@@ -24,8 +24,9 @@ Knobs, all optional:
   app-server turn; see ``fake_codex_app_server.py``.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
-the environment's variable **names** (never values), cwd, pid, and whether the
-process leads its own session.
+the environment's variable **names** (never values; the one value kept is
+OpenCode's inline configuration, ``config_content``, which OpenAlgo writes and
+which holds no secret), cwd, pid, and whether the process leads its own session.
 
 A login or sign-out the fake plays writes ``in`` or ``out`` to
 ``$HOME/.oa-fake/<cli>-session``; while that file exists it decides what the
@@ -42,6 +43,7 @@ import time
 from collections.abc import Iterator
 
 KNOBS = (
+    "own_sandbox",
     "version",
     "version_mode",
     "status",
@@ -66,6 +68,19 @@ KNOBS = (
 
 
 def home() -> str:
+    """The test's home, where ``.oa-fake`` is. OpenAlgo starts OpenCode 1.x with a
+    home of its own and the operator's data folder, ``<home>/.local/share``, as
+    ``XDG_DATA_HOME``, and OpenCode 2.x with a data folder of its own too; the
+    tests set no ``XDG_DATA_HOME`` of their own, and ``APPDATA`` to
+    ``<home>/AppData/Roaming``."""
+    data, roaming = os.environ.get("XDG_DATA_HOME"), os.environ.get("APPDATA")
+    for value in (data, roaming):
+        if value:
+            found = os.path.dirname(os.path.dirname(value))
+            if os.path.isdir(os.path.join(found, ".oa-fake")):
+                return found
+    if data and os.path.normcase(data).endswith(os.path.normcase(os.path.join(".local", "share"))):
+        return os.path.dirname(os.path.dirname(data))
     return os.environ.get("HOME") or os.environ.get("USERPROFILE") or ""
 
 
@@ -100,6 +115,7 @@ def record(cli: str, argv: list[str]) -> None:
     line = {
         "argv": argv,
         "env_names": sorted(os.environ),
+        "config_content": os.environ.get("OPENCODE_CONFIG_CONTENT"),
         "cwd": os.getcwd(),
         "pid": os.getpid(),
         "session_leader": leader,

@@ -67,6 +67,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -94,7 +95,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Mapped, Query, mapped_column, scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, Query, Session, mapped_column, scoped_session, sessionmaker
 
 from database import agent_vault
 from database.agent_vault import SecretUnreadable, VaultUnavailable
@@ -141,6 +142,8 @@ PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
 ENGINE_PROVIDER_KIND = "engine"
+#: An engine row's ``model_name`` is ``<engine kind>/<model id or this>``.
+DEFAULT_MODEL = "default"
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -232,6 +235,10 @@ SETTING_SKILLS_OFFER = "skills_offer"
 #: "Pause all": no routine of any bot starts a run while it is true; absent is false.
 SETTING_AUTOMATIONS_PAUSED = "automations_paused"
 SETTING_LAST_PICKED_MODEL = "last_picked_model"
+#: This install's name for itself among OpenAlgo installs that share an account's
+#: engine folders: written once (:func:`setting_once`) and never changed, since an
+#: engine's own data for this install is kept under it.
+SETTING_ENGINE_INSTANCE = "engine_instance"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
@@ -1299,7 +1306,8 @@ class AgMcpServer(Base):
     ``server_info`` is what a custom connector's server said about itself in
     its last passing test, already cleaned for display. ``auth_method`` is how
     a custom connector proves who it is (``oauth``, ``header`` or ``none``);
-    null on a row saved before the choice existed.
+    null on a row saved before the choice existed. ``show_views`` is false when
+    the trader switched off the views its tools ship (MCP Apps); null is on.
     """
 
     __tablename__ = "ag_mcp_server"
@@ -1321,6 +1329,7 @@ class AgMcpServer(Base):
     default_permission: Mapped[str | None] = mapped_column(String(8), nullable=True)
     server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     auth_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    show_views: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1557,6 +1566,20 @@ def _secret_index(names: list[str]) -> dict[str, AgSecret]:
 # ---------------------------------------------------------------------------
 
 
+def shown_name(row: AgProviderModel) -> str:
+    """The row's name wherever OpenAlgo shows it: an OpenCode row still named as
+    it was when it was added is named by its sign-in, its stored name and model
+    kept."""
+    kind, _, model = str(row.model_name or "").partition("/")
+    if row.provider_kind != ENGINE_PROVIDER_KIND or kind != "opencode" or not model:
+        return row.display_name
+    from services.agent.engines.acp import opencode_signins
+
+    return opencode_signins.shown_row_name(
+        row.display_name, None if model == DEFAULT_MODEL else model
+    )
+
+
 def provider_model_to_dict(
     row: AgProviderModel, secret_index: dict[str, AgSecret] | None = None
 ) -> dict:
@@ -1585,7 +1608,7 @@ def provider_model_to_dict(
         "id": row.id,
         "provider_kind": row.provider_kind,
         "model_name": row.model_name,
-        "display_name": row.display_name,
+        "display_name": shown_name(row),
         "base_url": row.base_url,
         "enabled": bool(row.enabled),
         "is_default": bool(row.is_default),
@@ -1733,6 +1756,19 @@ def _validate_model_config(
     return None
 
 
+_model_identities = threading.Lock()
+
+
+def _identity_ids(provider_kind: str, model_name: str, base_url: str | None) -> Query:
+    query = db_session.query(AgProviderModel.id).filter(
+        AgProviderModel.provider_kind == provider_kind,
+        AgProviderModel.model_name == model_name,
+    )
+    if base_url is None:
+        return query.filter(AgProviderModel.base_url.is_(None))
+    return query.filter(AgProviderModel.base_url == base_url)
+
+
 def _duplicate_model_exists(
     provider_kind: str, model_name: str, base_url: str | None, exclude_id: int | None = None
 ) -> bool:
@@ -1742,17 +1778,20 @@ def _duplicate_model_exists(
     treats NULLs as distinct, so the constraint does not fire for the common
     case of a provider that needs no base URL.
     """
-    query = db_session.query(AgProviderModel.id).filter(
-        AgProviderModel.provider_kind == provider_kind,
-        AgProviderModel.model_name == model_name,
-    )
-    if base_url is None:
-        query = query.filter(AgProviderModel.base_url.is_(None))
-    else:
-        query = query.filter(AgProviderModel.base_url == base_url)
+    query = _identity_ids(provider_kind, model_name, base_url)
     if exclude_id is not None:
         query = query.filter(AgProviderModel.id != exclude_id)
     return query.first() is not None
+
+
+def enabled_model_id(provider_kind: str, model_name: str, base_url: str | None) -> int | None:
+    """The enabled row that stores (kind, model_name, base_url), or None."""
+    found = (
+        _identity_ids(provider_kind, model_name, _normalize_base_url(base_url))
+        .filter(AgProviderModel.enabled.is_(True))
+        .first()
+    )
+    return int(found[0]) if found is not None else None
 
 
 def _clear_other_defaults(model_id: int | None) -> None:
@@ -1806,6 +1845,9 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
     model that has just been created has not been. ``set_default_model`` or a
     successful ``record_model_test`` promotes it.
 
+    Two calls for one model at once add one row: the other is refused as
+    already registered.
+
     Args:
         config: ``provider_kind``, ``model_name`` and ``display_name`` are
             required. ``base_url``, ``enabled``, ``supports_reasoning``,
@@ -1826,23 +1868,24 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
         if error:
             return None, error
 
-        if _duplicate_model_exists(provider_kind, model_name, base_url):
-            return None, f"{display_name} is already registered for this provider"
+        with _model_identities:
+            if _duplicate_model_exists(provider_kind, model_name, base_url):
+                return None, f"{display_name} is already registered for this provider"
 
-        row = AgProviderModel(
-            provider_kind=provider_kind,
-            model_name=model_name,
-            display_name=display_name,
-            base_url=base_url,
-            enabled=bool(config.get("enabled", True)),
-            is_default=False,
-            supports_reasoning=bool(config.get("supports_reasoning", False)),
-            default_reasoning_effort=effort,
-            supports_vision=bool(config.get("supports_vision", False)),
-            tools_unreliable=bool(config.get("tools_unreliable", False)),
-        )
-        db_session.add(row)
-        db_session.commit()
+            row = AgProviderModel(
+                provider_kind=provider_kind,
+                model_name=model_name,
+                display_name=display_name,
+                base_url=base_url,
+                enabled=bool(config.get("enabled", True)),
+                is_default=False,
+                supports_reasoning=bool(config.get("supports_reasoning", False)),
+                default_reasoning_effort=effort,
+                supports_vision=bool(config.get("supports_vision", False)),
+                tools_unreliable=bool(config.get("tools_unreliable", False)),
+            )
+            db_session.add(row)
+            db_session.commit()
         return provider_model_to_dict(row), None
     except Exception:
         db_session.rollback()
@@ -2043,6 +2086,26 @@ def get_default_model() -> AgProviderModel | None:
     except Exception:
         logger.exception("Could not read the default agent model")
         return None
+
+
+def enabled_model_names(provider_kind: str) -> list[str]:
+    """The ``model_name`` of each switched-on model row of ``provider_kind``,
+    oldest first; empty when the table cannot be read."""
+    try:
+        rows = (
+            db_session.query(AgProviderModel.model_name)
+            .filter(
+                AgProviderModel.provider_kind == provider_kind,
+                AgProviderModel.enabled.is_(True),
+            )
+            .order_by(AgProviderModel.id.asc())
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the agent model names")
+        return []
+    return [str(row.model_name or "") for row in rows]
 
 
 def list_models(enabled_only: bool = False) -> list[dict]:
@@ -2733,6 +2796,33 @@ def set_setting(key: str, value: str | None) -> bool:
         _settings_cache.pop(key, None)
         logger.exception("Could not write agent setting %s", key)
         return False
+
+
+def setting_once(key: str, value: str) -> str | None:
+    """The setting's stored value, first writing ``value`` only when the key has no
+    row. A stored value is never changed: of two processes writing at once, the
+    first write is what both read back. Runs in a session of its own, closed before
+    it returns, so a caller on any thread is left with no transaction open.
+
+    Returns:
+        The stored value, or None when it could not be read or written.
+    """
+    try:
+        with Session(engine) as session:
+            row = session.get(AgSetting, key)
+            if row is None:
+                session.add(AgSetting(key=key, value=value))
+                try:
+                    session.commit()
+                except IntegrityError:
+                    session.rollback()
+                row = session.get(AgSetting, key)
+            stored = row.value if row is not None else None
+    except SQLAlchemyError:
+        logger.exception("Could not keep agent setting %s", key)
+        return None
+    _settings_cache.invalidate(key)
+    return stored or None
 
 
 def forget_cached_settings(keys: Iterable[str]) -> None:

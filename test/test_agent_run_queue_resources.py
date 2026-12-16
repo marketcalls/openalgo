@@ -201,7 +201,7 @@ def test_one_engine_turn_per_engine_runs_and_leaves_no_thread_or_process(
         assert run_queue.status()["running"]["engines"] == {"claude_code": 1}
         assert run_queue.status()["queued"]["ai"] == 1
         assert runs_of(second, user) == []
-        assert len(owned_threads("engine-claude_code-in")) == 1
+        assert wait_until(lambda: len(owned_threads("engine-claude_code-in")) == 1, SLOW_RUNNER_S)
         assert len(owned_threads("agent-turn-")) == 1
         assert child_pids() - before
 

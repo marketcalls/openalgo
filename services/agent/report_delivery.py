@@ -399,6 +399,11 @@ class AlsoSend:
     send_to: tuple[str, ...]
 
 
+#: A server-started turn's option, set when its answer or report also goes out
+#: as text: a connector's view is not shown in it, since the text cannot carry it.
+SENT_AS_TEXT = "sent_as_text"
+
+
 def also_send_of(options: Mapping[str, Any]) -> AlsoSend | None:
     """Where a server-started turn's answer also goes, from the options it was started with."""
     check_back_id = options.get(CHECK_BACK_OPTION)

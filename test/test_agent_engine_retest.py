@@ -24,6 +24,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     scratch_agent_db,
     set_knobs,
     signed_in,
@@ -104,12 +105,10 @@ def client(monkeypatch, engines):
 
 @pytest.fixture
 def ready(client) -> dict[str, Any]:
-    """Claude Code passed its Test, is on for chats and is a model."""
+    """Claude Code passed its Test and is on for chats, which adds its default model's row."""
     confine()
     assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/{KIND}/models", {"model": None})
-    assert status == 201, body
-    return body["data"]
+    return its_default_row(KIND)
 
 
 def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
@@ -202,6 +201,21 @@ def test_a_pass_saves_the_tested_fingerprint_and_chats_answer_again(client, engi
     status, text = send(client, ready["id"])
     assert status == 200, text
     assert not [frame for frame in frames(text) if frame["type"] == "error"]
+
+
+def test_a_pass_after_an_update_adds_no_model_row_the_trader_removed(engines, ready):
+    assert agent_db.delete_model(ready["id"])[0] is True
+    update(engines.home)
+
+    assert retest.check() == KIND
+    finished()
+
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+    assert [
+        row
+        for row in agent_db.list_models()
+        if row["provider_kind"] == agent_db.ENGINE_PROVIDER_KIND
+    ] == []
 
 
 def test_the_automatic_test_has_the_tools_of_the_test_button(client, engines, ready):
@@ -721,7 +735,7 @@ def trader_engine_turns(monkeypatch) -> list[Any]:
     monkeypatch.setattr(
         engine_run,
         "_program",
-        lambda spec: ("engine",) if spec.kind == "codex" else real_program(spec),
+        lambda spec, state: ("engine",) if spec.kind == "codex" else real_program(spec, state),
     )
     return [
         engine_run.claim_turn(

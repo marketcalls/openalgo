@@ -23,6 +23,10 @@ environment is available, and reads nothing. The field holds for one turn
 only: a turn that leaves it out gets the local environment back, even on a
 thread started without one, and ``thread/resume`` reports the local
 environment whatever the turns get (codex-cli 0.174.0).
+``thread/compact/start`` takes only ``threadId``, experimental fields included
+(codex-cli 0.174.0's protocol schema), so a compaction cannot be told to run
+without one; a tool item in a compaction's turn is checked as in any other
+turn, and without commands it trips the breach.
 
 The exchange, one JSON message per line:
 
@@ -72,7 +76,7 @@ import json
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -85,7 +89,15 @@ from services.agent.engines import bridge_calls, limits, procs
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import Step, TurnImage, TurnRequest, Violation
+from services.agent.engines.turn import (
+    INTERRUPT_GRACE_S,
+    Launched,
+    Step,
+    TurnImage,
+    TurnRequest,
+    Violation,
+    never,
+)
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -713,7 +725,12 @@ class CodexStream:
         self._commands = codex_turn.CodexCommands(commands) if commands is not None else None
         self._policy = CODEX_POLICIES[commands.grant.level] if commands is not None else None
 
-    def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+    def launch(
+        self,
+        _run_folder: Path,
+        env: MutableMapping[str, str],
+        _cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
         self._cwd = str(procs.conversation_dir(self._request.conversation_id))
         self._codex_home = codex_turn.codex_home(env)
         self._next_id = 1
@@ -763,6 +780,9 @@ class CodexStream:
             return self._event(method, params)
         return self._reply(message)
 
+    def on_stderr(self, _line: bytes) -> Step:
+        return Step()
+
     def on_tick(self, now: float) -> Step:
         if self._ended:
             return Step()
@@ -802,6 +822,7 @@ class CodexStream:
         ]
 
     steers_images = False
+    interrupt_grace_s = INTERRUPT_GRACE_S
 
     def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         if (
@@ -824,6 +845,15 @@ class CodexStream:
                 {"jsonrpc": "2.0", "id": request_id, "method": "turn/steer", "params": params}
             )
         ]
+
+    def unfinished(self) -> Violation | None:
+        return None
+
+    def settle(self, _launched: Launched, _breached: bool) -> str | None:
+        return None
+
+    def close(self) -> None:
+        return None
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:

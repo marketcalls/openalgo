@@ -23,6 +23,7 @@ from agent_engines_harness import (
     calls,
     confine,
     isolate,
+    its_default_row,
     scratch_agent_db,
     set_knobs,
     signed_in,
@@ -42,7 +43,7 @@ from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.tools import TOOLKITS, ToolContext, agno_available
 from services.agent.tools.base import OpenAlgoToolkit
-from utils import stream_registry
+from utils import install_kind, stream_registry
 
 pytestmark = [
     pytest.mark.usefixtures("rollover_half_a_day_away"),
@@ -77,6 +78,7 @@ def engines(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     bound_marker_walk(monkeypatch, tmp_path)
     monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
     monkeypatch.setattr(sandbox, "status", lambda: sandbox.Status(sandbox.OFF, sandbox.NOT_LINUX))
+    monkeypatch.setattr(install_kind, "in_container", lambda: False)
     engine_run.reset_state()
     engine_chat.reset_state()
     approvals.reset_state()
@@ -109,14 +111,12 @@ def work(tmp_path: Path) -> Path:
 
 
 def ready(app: Any, kind: str) -> int:
-    """``kind`` tested, on for chats, and added as a model; its model id."""
+    """``kind`` tested and on for chats, which adds its default model's row; that row's id."""
     client = signed_in(app, USER)
     confine(kind)
     switched = client.put(f"{ENGINES}/{kind}", json={"enabled": True})
     assert switched.status_code == 200, switched.get_json()
-    added = client.post(f"{ENGINES}/{kind}/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
-    return int(added.get_json()["data"]["id"])
+    return int(its_default_row(kind)["id"])
 
 
 def commands_at(level: str | None, work: Path) -> None:
@@ -824,13 +824,14 @@ def test_a_voice_turn_gets_no_commands_on_any_model_kind(
 def test_the_commands_switch_is_named_only_where_turning_it_on_would_help(
     kind: str, named: bool
 ) -> None:
-    off = frozenset({switches.Switch.BOT_COMMANDS.value, switches.Switch.BOT_TRADING.value})
-    context = ToolContext(api_key="k", user_id=USER, conversation_id=None, switches_off=off)
+    for command_switch in switches.COMMAND_SWITCHES:
+        off = frozenset({command_switch.value, switches.Switch.BOT_TRADING.value})
+        context = ToolContext(api_key="k", user_id=USER, conversation_id=None, switches_off=off)
 
-    kept = engine_chat.switches_named(context, kind).switches_off
+        kept = engine_chat.switches_named(context, kind).switches_off
 
-    assert (switches.Switch.BOT_COMMANDS.value in kept) is named
-    assert switches.Switch.BOT_TRADING.value in kept
+        assert (command_switch.value in kept) is named
+        assert switches.Switch.BOT_TRADING.value in kept
 
 
 def test_an_acp_engine_never_gets_commands(engines: Any, work: Path) -> None:

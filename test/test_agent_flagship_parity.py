@@ -28,6 +28,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta, timezone
@@ -42,6 +43,7 @@ from test_agent_chart_surface import CHART_CONTEXT, history_rows
 from services.agent import (
     approval_views,
     builder,
+    data_results,
     prompts,
     stream,
     tool_directory,
@@ -358,7 +360,10 @@ def _context(
 ) -> ToolContext:
     """A turn of a bot with every skill turned on; ``cards`` False for a turn a chat app
     started."""
-    extras: dict[str, Any] = {web_sources.KEY: web_sources.WebPageLog()}
+    extras: dict[str, Any] = {
+        web_sources.KEY: web_sources.WebPageLog(),
+        data_results.KEY: data_results.TurnResults(),
+    }
     if sink is not None:
         extras[viz_sink.SINK_KEY] = sink
     if cards:
@@ -403,7 +408,8 @@ class ApiChat:
         else:
             function = self.functions[tool_directory.CALL_TOOL]
             called = {"name": tool, "arguments": arguments}
-        outcome = bridge_tools.run_function(bridge_tools.prepare(function), called)
+        prepared = bridge_tools.prepare(function, builder.tool_hooks(self.context))
+        outcome = bridge_tools.run_function(prepared, called)
         shown_tool, _shown = tool_directory.shown(function.name, called)
         frames = list(viz_sink.frame_hook(self.sink)(shown_tool, outcome.text))
         return not outcome.is_error, outcome.text, frames
@@ -850,7 +856,7 @@ def test_every_model_draws_on_the_chart_beside_it_with_one_frame(
 def test_every_model_reads_the_chart_it_was_sent_as_a_tool_result(beside_the_chart: Any) -> None:
     read = beside_the_chart.read("read_chart", {})
 
-    assert read.startswith('<tool_result tool="read_chart"')
+    assert re.match(r'<tool_result (result="r1-[a-z]{3}" )?tool="read_chart"', read), read
     assert '"symbol":"RELIANCE"' in read
 
 

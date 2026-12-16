@@ -50,12 +50,12 @@ __all__ = [
 KEY = "snapshot_cards"
 #: The line a tool's answer ends with when its card is on the trader's screen.
 CARD_SHOWN = (
-    "The trader already sees these figures in a card above your answer. Do not retype them "
+    "The trader already sees these figures in a card shown with your answer. Do not retype them "
     "as a markdown table; summarise or interpret them instead."
 )
 #: The line ``get_history``'s answer ends with when its range is charted on screen.
 CHART_SHOWN = (
-    "The trader already sees these candles as a chart above your answer. Do not list the "
+    "The trader already sees these candles as a chart shown with your answer. Do not list the "
     "bars or retype them as a table; describe what the chart shows instead."
 )
 #: The registry read a range of candles is charted under.
