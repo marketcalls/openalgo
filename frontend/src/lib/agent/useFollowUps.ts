@@ -97,15 +97,32 @@ export function useFollowUps({
   }
 }
 
-/** A message held while a turn runs, sent as the next turn as soon as it ends. */
-function useHeldUntilTurnEnds(running: boolean, send: (text: string) => void) {
-  const held = useRef<string | null>(null)
+interface Held {
+  text: string
+  conversationId: number | null
+}
+
+/**
+ * A message held while a turn runs, sent as the next turn as soon as it ends,
+ * and dropped if the trader opens another chat first.
+ */
+function useHeldUntilTurnEnds(
+  running: boolean,
+  conversationId: number | null,
+  send: (text: string) => void
+) {
+  const held = useRef<Held | null>(null)
   useEffect(() => {
-    const text = held.current
-    if (running || text === null) return
+    const waiting = held.current
+    if (waiting === null) return
+    if (waiting.conversationId !== conversationId) {
+      held.current = null
+      return
+    }
+    if (running) return
     held.current = null
-    send(text)
-  }, [running, send])
+    send(waiting.text)
+  }, [running, conversationId, send])
   return held
 }
 
@@ -118,15 +135,16 @@ function useHeldUntilTurnEnds(running: boolean, send: (text: string) => void) {
  */
 export function useAnswerAfterTurn(
   running: boolean,
+  conversationId: number | null,
   send: (text: string) => void
 ): (text: string) => void {
-  const held = useHeldUntilTurnEnds(running, send)
+  const held = useHeldUntilTurnEnds(running, conversationId, send)
   return useCallback(
     (text: string) => {
-      if (running) held.current = text
+      if (running) held.current = { text, conversationId }
       else send(text)
     },
-    [held, running, send]
+    [held, running, conversationId, send]
   )
 }
 
@@ -137,16 +155,17 @@ export function useAnswerAfterTurn(
  */
 export function useViewMessage(
   running: boolean,
+  conversationId: number | null,
   send: (text: string) => void
 ): (text: string) => boolean {
-  const held = useHeldUntilTurnEnds(running, send)
+  const held = useHeldUntilTurnEnds(running, conversationId, send)
   return useCallback(
     (text: string) => {
       if (held.current !== null) return false
-      if (running) held.current = text
+      if (running) held.current = { text, conversationId }
       else send(text)
       return true
     },
-    [held, running, send]
+    [held, running, conversationId, send]
   )
 }

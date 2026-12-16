@@ -50,7 +50,7 @@ describe('useFollowUps', () => {
 describe('useAnswerAfterTurn', () => {
   it('sends a card answer at once when no turn runs', () => {
     const send = vi.fn()
-    const { result } = renderHook(() => useAnswerAfterTurn(false, send))
+    const { result } = renderHook(() => useAnswerAfterTurn(false, 7, send))
 
     act(() => result.current('A: NIFTY'))
 
@@ -60,7 +60,7 @@ describe('useAnswerAfterTurn', () => {
   it('holds a card answer given while the turn that asked ends, and sends it once it has', () => {
     const send = vi.fn()
     const { result, rerender } = renderHook(
-      ({ running }: { running: boolean }) => useAnswerAfterTurn(running, send),
+      ({ running }: { running: boolean }) => useAnswerAfterTurn(running, 7, send),
       { initialProps: { running: true } }
     )
 
@@ -79,7 +79,7 @@ describe('useAnswerAfterTurn', () => {
 describe('useViewMessage', () => {
   it('sends a view message at once when no turn runs', () => {
     const send = vi.fn()
-    const { result } = renderHook(() => useViewMessage(false, send))
+    const { result } = renderHook(() => useViewMessage(false, 7, send))
 
     let taken = false
     act(() => {
@@ -93,7 +93,7 @@ describe('useViewMessage', () => {
   it('holds one message while a turn runs, refuses another, and sends the held one when it ends', () => {
     const send = vi.fn()
     const { result, rerender } = renderHook(
-      ({ running }: { running: boolean }) => useViewMessage(running, send),
+      ({ running }: { running: boolean }) => useViewMessage(running, 7, send),
       { initialProps: { running: true } }
     )
 
@@ -114,5 +114,28 @@ describe('useViewMessage', () => {
       answers.push(result.current('third'))
     })
     expect(answers[2]).toBe(true)
+  })
+
+  it('drops a held message when the trader opens another chat before the turn ends', () => {
+    const send = vi.fn()
+    const { result, rerender } = renderHook(
+      ({ running, chat }: { running: boolean; chat: number | null }) =>
+        useViewMessage(running, chat, send),
+      { initialProps: { running: true, chat: 7 as number | null } }
+    )
+
+    act(() => {
+      result.current('For chat 7')
+    })
+    rerender({ running: false, chat: 8 })
+    rerender({ running: false, chat: 8 })
+
+    expect(send).not.toHaveBeenCalled()
+    let taken = false
+    act(() => {
+      taken = result.current('For chat 8')
+    })
+    expect(taken).toBe(true)
+    expect(send).toHaveBeenCalledWith('For chat 8')
   })
 })

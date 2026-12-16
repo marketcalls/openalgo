@@ -641,8 +641,8 @@ export default function AgentChat() {
     (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
     [handleSend]
   )
-  const handleAnswer = useAnswerAfterTurn(running, sendAnswer)
-  const sendFromView = useViewMessage(running, sendAnswer)
+  const handleAnswer = useAnswerAfterTurn(running, conversationId ?? null, sendAnswer)
+  const sendFromView = useViewMessage(running, conversationId ?? null, sendAnswer)
   const viewHost = useMemo(
     () => ({ conversationId: conversationId ?? null, sendMessage: sendFromView }),
     [conversationId, sendFromView]

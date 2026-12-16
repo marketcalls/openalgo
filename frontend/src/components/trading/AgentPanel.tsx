@@ -609,7 +609,7 @@ export function AgentPanel({
     (text: string) => void send(text, { webSearch: lastWebSearch.current, attachments: [] }),
     [send]
   )
-  const sendFromView = useViewMessage(running, handleAnswer)
+  const sendFromView = useViewMessage(running, conversationId, handleAnswer)
   const viewHost = useMemo(
     () => ({ conversationId, sendMessage: sendFromView }),
     [conversationId, sendFromView]
