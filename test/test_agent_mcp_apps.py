@@ -315,6 +315,23 @@ class TestShowingTheView:
         assert "note" not in body and connected.reads() == 0
         assert not _views(sink)
 
+    def test_a_turn_shows_no_more_views_than_a_stored_turn_keeps(self, connected, pages):
+        from blueprints.agent import MAX_STORED_APPS
+
+        sink = viz_sink.new_sink()
+        shown = 0
+        for _ in range(viz_sink.MAX_TURN_APPS):
+            _draw(_context(sink))
+            shown += len(_views(sink))
+            viz_sink.drain(sink)
+        reads = connected.reads()
+
+        body = _draw(_context(sink))
+
+        assert shown == viz_sink.MAX_TURN_APPS == MAX_STORED_APPS
+        assert "already shows 8 views" in body["note"] and "never say a card" in body["note"]
+        assert not _views(sink) and connected.reads() == reads
+
     def test_the_same_page_is_kept_once_for_the_chat(self, connected, pages):
         sink = viz_sink.new_sink()
         _draw(_context(sink))

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@/test/test-utils'
 import { createAgentMessage } from './useAgentStream'
-import { useAnswerAfterTurn, useFollowUps, useViewMessage } from './useFollowUps'
+import { useFollowUps, useNextTurns } from './useFollowUps'
 
 vi.mock('@/components/socket/SocketProvider', async () => {
   const { testSocket } = await import('@/test/fakeSocket')
@@ -47,95 +47,96 @@ describe('useFollowUps', () => {
   })
 })
 
-describe('useAnswerAfterTurn', () => {
-  it('sends a card answer at once when no turn runs', () => {
-    const send = vi.fn()
-    const { result } = renderHook(() => useAnswerAfterTurn(false, 7, send))
+function nextTurns(running: boolean, chat: number | null = 7) {
+  const send = vi.fn()
+  const hook = renderHook(
+    (props: { running: boolean; chat: number | null }) =>
+      useNextTurns(props.running, props.chat, send),
+    { initialProps: { running, chat } }
+  )
+  return { send, hook }
+}
 
-    act(() => result.current('A: NIFTY'))
-
-    expect(send).toHaveBeenCalledWith('A: NIFTY')
-  })
-
-  it('holds a card answer given while the turn that asked ends, and sends it once it has', () => {
-    const send = vi.fn()
-    const { result, rerender } = renderHook(
-      ({ running }: { running: boolean }) => useAnswerAfterTurn(running, 7, send),
-      { initialProps: { running: true } }
-    )
-
-    act(() => result.current('A: NIFTY'))
-    expect(send).not.toHaveBeenCalled()
-    rerender({ running: false })
-
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledWith('A: NIFTY')
-    rerender({ running: true })
-    rerender({ running: false })
-    expect(send).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('useViewMessage', () => {
-  it('sends a view message at once when no turn runs', () => {
-    const send = vi.fn()
-    const { result } = renderHook(() => useViewMessage(false, 7, send))
+describe('useNextTurns', () => {
+  it('sends a card answer or a view message at once when no turn runs', () => {
+    const { send, hook } = nextTurns(false)
 
     let taken = false
+    act(() => hook.result.current.answer('A: NIFTY'))
     act(() => {
-      taken = result.current('Explain this diagram')
+      taken = hook.result.current.fromView('Explain this diagram')
     })
 
     expect(taken).toBe(true)
-    expect(send).toHaveBeenCalledWith('Explain this diagram')
+    expect(send.mock.calls).toEqual([['A: NIFTY'], ['Explain this diagram']])
   })
 
-  it('holds one message while a turn runs, refuses another, and sends the held one when it ends', () => {
-    const send = vi.fn()
-    const { result, rerender } = renderHook(
-      ({ running }: { running: boolean }) => useViewMessage(running, 7, send),
-      { initialProps: { running: true } }
-    )
+  it('holds a card answer given while the turn that asked ends, and sends it once it has', () => {
+    const { send, hook } = nextTurns(true)
+
+    act(() => hook.result.current.answer('A: NIFTY'))
+    expect(send).not.toHaveBeenCalled()
+    hook.rerender({ running: false, chat: 7 })
+
+    expect(send.mock.calls).toEqual([['A: NIFTY']])
+    hook.rerender({ running: true, chat: 7 })
+    hook.rerender({ running: false, chat: 7 })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('holds one view message while a turn runs, refuses another, and sends the held one when it ends', () => {
+    const { send, hook } = nextTurns(true)
 
     const answers: boolean[] = []
     act(() => {
-      answers.push(result.current('first'))
-      answers.push(result.current('second'))
+      answers.push(hook.result.current.fromView('first'))
+      answers.push(hook.result.current.fromView('second'))
     })
     expect(answers).toEqual([true, false])
     expect(send).not.toHaveBeenCalled()
 
-    rerender({ running: false })
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledWith('first')
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['first']])
 
-    rerender({ running: true })
+    hook.rerender({ running: true, chat: 7 })
     act(() => {
-      answers.push(result.current('third'))
+      answers.push(hook.result.current.fromView('third'))
     })
     expect(answers[2]).toBe(true)
   })
 
-  it('drops a held message when the trader opens another chat before the turn ends', () => {
-    const send = vi.fn()
-    const { result, rerender } = renderHook(
-      ({ running, chat }: { running: boolean; chat: number | null }) =>
-        useViewMessage(running, chat, send),
-      { initialProps: { running: true, chat: 7 as number | null } }
-    )
+  it('sends a held card answer and a held view message as two turns, oldest first', () => {
+    const { send, hook } = nextTurns(true)
 
     act(() => {
-      result.current('For chat 7')
+      hook.result.current.fromView('From the view')
+      hook.result.current.answer('A: NIFTY')
     })
-    rerender({ running: false, chat: 8 })
-    rerender({ running: false, chat: 8 })
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['From the view']])
+
+    hook.rerender({ running: true, chat: 7 })
+    expect(send).toHaveBeenCalledTimes(1)
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['From the view'], ['A: NIFTY']])
+  })
+
+  it('drops what is held when the trader opens another chat before the turn ends', () => {
+    const { send, hook } = nextTurns(true)
+
+    act(() => {
+      hook.result.current.fromView('For chat 7')
+      hook.result.current.answer('A: chat 7')
+    })
+    hook.rerender({ running: false, chat: 8 })
+    hook.rerender({ running: false, chat: 8 })
 
     expect(send).not.toHaveBeenCalled()
     let taken = false
     act(() => {
-      taken = result.current('For chat 8')
+      taken = hook.result.current.fromView('For chat 8')
     })
     expect(taken).toBe(true)
-    expect(send).toHaveBeenCalledWith('For chat 8')
+    expect(send.mock.calls).toEqual([['For chat 8']])
   })
 })

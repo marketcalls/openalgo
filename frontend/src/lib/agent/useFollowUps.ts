@@ -6,7 +6,7 @@
  * the bot works behaves the same on each.
  */
 
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { ConversationDetail, QueuedMessage, ReasoningEffort } from '@/api/agent'
 import type { ComposerTurn } from '@/components/agent/Composer'
 import { prefillComposer } from './composer'
@@ -97,75 +97,66 @@ export function useFollowUps({
   }
 }
 
+type From = 'card' | 'view'
+
 interface Held {
   text: string
   conversationId: number | null
+  from: From
+}
+
+/** The two ways a chat sends the trader's next turn for them. */
+export interface NextTurns {
+  /** A question card's answer; it replaces a card answer still waiting. */
+  answer: (text: string) => void
+  /** A connector view's message (`ui/message`); false while another waits. */
+  fromView: (text: string) => boolean
 }
 
 /**
- * A message held while a turn runs, sent as the next turn as soon as it ends,
- * and dropped if the trader opens another chat first.
- */
-function useHeldUntilTurnEnds(
-  running: boolean,
-  conversationId: number | null,
-  send: (text: string) => void
-) {
-  const held = useRef<Held | null>(null)
-  useEffect(() => {
-    const waiting = held.current
-    if (waiting === null) return
-    if (waiting.conversationId !== conversationId) {
-      held.current = null
-      return
-    }
-    if (running) return
-    held.current = null
-    send(waiting.text)
-  }, [running, conversationId, send])
-  return held
-}
-
-/**
- * Send the answer to a question card, once the turn that asked has ended.
+ * The trader's next turns from question cards and connector views.
  *
- * A card can be answered while the turn that asked is still ending; sent then,
- * the answer would wait in the queue behind the card it answers. It is held
- * here and sent as the next turn as soon as the turn ends.
+ * A card can be answered, or a view can send a message, while a turn is still
+ * running; sent then, the chat would refuse it. Each is held here and sent as
+ * its own turn as soon as the turn before it ends, oldest first, and dropped
+ * if the trader opens another chat first.
  */
-export function useAnswerAfterTurn(
+export function useNextTurns(
   running: boolean,
   conversationId: number | null,
   send: (text: string) => void
-): (text: string) => void {
-  const held = useHeldUntilTurnEnds(running, conversationId, send)
-  return useCallback(
-    (text: string) => {
-      if (running) held.current = { text, conversationId }
-      else send(text)
-    },
-    [held, running, conversationId, send]
-  )
-}
+): NextTurns {
+  const held = useRef<Held[]>([])
+  useEffect(() => {
+    held.current = held.current.filter((item) => item.conversationId === conversationId)
+    if (running) return
+    const next = held.current.shift()
+    if (next) send(next.text)
+  }, [running, conversationId, send])
 
-/**
- * Send a connector view's message (`ui/message`) as the trader's next turn,
- * held until the running turn ends. One message waits at a time: another is
- * refused (false) until the waiting one has been sent.
- */
-export function useViewMessage(
-  running: boolean,
-  conversationId: number | null,
-  send: (text: string) => void
-): (text: string) => boolean {
-  const held = useHeldUntilTurnEnds(running, conversationId, send)
-  return useCallback(
+  const hold = useCallback(
+    (text: string, from: From) => {
+      const [next, ...rest] = [
+        ...held.current.filter((item) => item.from !== from),
+        { text, conversationId, from },
+      ]
+      if (running) {
+        held.current = [next, ...rest]
+        return
+      }
+      held.current = rest
+      send(next.text)
+    },
+    [running, conversationId, send]
+  )
+  const answer = useCallback((text: string) => hold(text, 'card'), [hold])
+  const fromView = useCallback(
     (text: string) => {
-      if (held.current !== null) return false
-      if (running) held.current = { text, conversationId }
-      else send(text)
+      if (held.current.some((item) => item.from === 'view')) return false
+      hold(text, 'view')
       return true
     },
-    [held, running, conversationId, send]
+    [hold]
   )
+  return useMemo(() => ({ answer, fromView }), [answer, fromView])
 }

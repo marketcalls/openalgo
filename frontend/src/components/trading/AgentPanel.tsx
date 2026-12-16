@@ -96,7 +96,7 @@ import type { AgentChartCommand } from '@/lib/agent/stream'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
-import { useFollowUps, useViewMessage } from '@/lib/agent/useFollowUps'
+import { useFollowUps, useNextTurns } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -609,7 +609,7 @@ export function AgentPanel({
     (text: string) => void send(text, { webSearch: lastWebSearch.current, attachments: [] }),
     [send]
   )
-  const sendFromView = useViewMessage(running, conversationId, handleAnswer)
+  const { fromView: sendFromView } = useNextTurns(running, conversationId, handleAnswer)
   const viewHost = useMemo(
     () => ({ conversationId, sendMessage: sendFromView }),
     [conversationId, sendFromView]

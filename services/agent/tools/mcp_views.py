@@ -13,6 +13,7 @@ trader a card or diagram appeared:
   carries no :data:`KEY`;
 * a run with no chat or no sink;
 * a connector whose views the trader switched off;
+* a turn that already shows :data:`~services.agent.viz_sink.MAX_TURN_APPS` views;
 * a page the server did not send, one too large, or one that could not be kept.
 """
 
@@ -52,6 +53,9 @@ SWITCHED_OFF = (
 )
 NO_PAGE = "{title} did not send this view's page, so it is not shown. " + _NOT_SEEN
 TOO_LARGE = "This view of {title} is too large to show in the chat. " + _NOT_SEEN
+TOO_MANY = (
+    "This answer already shows {count} views, so this view of {title} is not shown. " + _NOT_SEEN
+)
 NOT_KEPT = (
     "OpenAlgo could not keep this view of {title} for the chat, so it is not shown. " + _NOT_SEEN
 )
@@ -102,6 +106,8 @@ def show(context: Any, chat: Chat | None, call: FinishedCall) -> str:
         return NOT_HERE.format(title=title)
     if not connector.shows_views:
         return SWITCHED_OFF.format(title=title)
+    if not viz_sink.app_room(chat.sink):
+        return TOO_MANY.format(count=viz_sink.MAX_TURN_APPS, title=title)
     data = apps.view_data(call.arguments, call.result.call_result())
     if data is None:
         return TOO_LARGE.format(title=title)
@@ -127,5 +133,7 @@ def show(context: Any, chat: Chat | None, call: FinishedCall) -> str:
         result=data["result"],
     )
     if not viz_sink.emit_frame(chat.sink, tool=call.label, frame=frame):
+        if not viz_sink.app_room(chat.sink):
+            return TOO_MANY.format(count=viz_sink.MAX_TURN_APPS, title=title)
         return NOT_HERE.format(title=title)
     return SHOWN.format(title=title)
