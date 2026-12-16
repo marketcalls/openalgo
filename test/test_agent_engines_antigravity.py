@@ -2860,7 +2860,7 @@ class TestModelListing:
         assert found["models"] == {"source": "cli", "default": "gemini-3-flash", "options": LISTED}
         assert found["models_note"] is None
 
-    def test_the_session_is_a_turns_without_tools_or_prompt_and_is_closed(self, client, engines):
+    def test_the_session_is_a_turns_without_tools_or_prompt(self, client, engines):
         set_knobs(engines.home, CLI, model_select=AGY_SELECT, levels=AGY_LEVELS)
 
         sign_in_and_list()
@@ -2871,7 +2871,6 @@ class TestModelListing:
             "session/new",
             "session/set_config_option",
             "session/set_config_option",
-            "session/close",
         ]
         assert session[0]["params"] == acp_core.initialize_params()
         new = session[1]["params"]
@@ -2882,7 +2881,6 @@ class TestModelListing:
             ("model", "gemini-3-pro"),
             ("model", "claude-sonnet-4-6"),
         ]
-        assert session[4]["params"] == {"sessionId": switches[0]["sessionId"]}
         (seen,) = loaded(engines.home)
         assert seen == {"settings": antigravity.SETTINGS, "mcp_servers": []}
         (start,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
@@ -2940,20 +2938,114 @@ class TestModelListing:
         give_up = time.monotonic() + 5
         assert acp_core.hold_home(KIND, object(), lambda: time.monotonic() > give_up)
 
-    def test_it_waits_while_a_turn_prepares_the_home(self, client, engines, monkeypatch):
+    def test_while_a_turn_holds_the_home_it_starts_no_agy_and_waits_for_nothing(
+        self, client, engines, monkeypatch
+    ):
         from services.agent.engines import models
 
-        monkeypatch.setattr(models, "MODELS_TIMEOUT_S", 1.0)
+        monkeypatch.setattr(models, "MODELS_TIMEOUT_S", 20.0)
         set_knobs(engines.home, CLI, model_select=AGY_SELECT)
         turn = object()
         assert acp_core.hold_home(KIND, turn, lambda: False)
+        started = time.monotonic()
         try:
             sign_in_and_list()
         finally:
             acp_core.free_home(KIND, turn)
 
-        assert row(client)["models_note"].startswith("Antigravity took longer than 1 seconds")
+        assert time.monotonic() - started < 10
+        assert row(client)["models_note"] == (
+            "Antigravity is answering a chat. Choose Check again in a moment to see its models."
+        )
         assert not [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
+
+    def conversations(self) -> Path:
+        return own_home() / ".gemini" / "antigravity-cli" / "conversations"
+
+    def test_agy_offers_no_close_so_the_listing_removes_its_own_conversation_alone(
+        self, client, engines
+    ):
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT, levels=AGY_LEVELS)
+        kept = self.conversations()
+        kept.mkdir(parents=True)
+        others = [kept / "ses_of_a_chat.db", kept / "ses_of_a_chat.db-wal", kept / "notes.txt"]
+        for other in others:
+            other.write_bytes(b"kept")
+
+        sign_in_and_list()
+
+        session = rpc(engines.home)
+        assert "session/close" not in [m["method"] for m in session]
+        listed = next(m["params"]["sessionId"] for m in session if "sessionId" in m["params"])
+        assert not list(kept.glob(f"{listed}*"))
+        assert all(other.read_bytes() == b"kept" for other in others)
+        assert len(row(client)["models"]["options"]) == 3
+
+    def test_an_agy_that_offers_close_is_asked_to_close_and_its_conversation_goes(
+        self, client, engines
+    ):
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT, closes=True)
+
+        sign_in_and_list()
+
+        session = rpc(engines.home)
+        (closed,) = [m for m in session if m["method"] == "session/close"]
+        assert not list(self.conversations().glob(f"{closed['params']['sessionId']}*"))
+
+    def test_a_listing_never_reaches_a_conversation_through_a_link(self, client, engines):
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT)
+        outside = engines.root / "outside"
+        outside.mkdir()
+        (outside / "ses_fake1.db").write_bytes(b"kept")
+        folder = self.conversations()
+        folder.parent.mkdir(parents=True)
+        link(outside, folder)
+
+        sign_in_and_list()
+
+        assert (outside / "ses_fake1.db").read_bytes() == b"kept"
+
+    def test_an_agy_that_exits_during_the_survey_keeps_the_models_it_listed(self, client, engines):
+        set_knobs(
+            engines.home,
+            CLI,
+            model_select=AGY_SELECT,
+            levels=AGY_LEVELS,
+            exits_on=["claude-sonnet-4-6"],
+        )
+
+        sign_in_and_list()
+
+        found = row(client)
+        assert found["models"]["options"] == [
+            LISTED[0],
+            LISTED[1],
+            {"id": "claude-sonnet-4-6", "label": "Claude Sonnet 4.6 (Thinking)"},
+        ]
+        assert found["models_note"] is None
+
+    def test_the_list_is_kept_until_agy_changes(self, client, engines, monkeypatch):
+        from services.agent.engines import models
+
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT)
+        sign_in_and_list()
+        monkeypatch.setattr(models, "MODELS_TTL_S", 0.0)
+
+        def starts() -> int:
+            return len([c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]])
+
+        def checked() -> None:
+            discovery.invalidate()
+            discovery.snapshot()
+            assert discovery.wait_for_refresh(60)
+
+        checked()
+        checked()
+        assert starts() == 1
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT, version="1.5.32")
+        checked()
+        assert starts() == 2
+        assert len(row(client)["models"]["options"]) == 3
 
     def test_its_own_default_stays_and_a_listed_model_is_added_by_its_name(self, client, engines):
         set_knobs(engines.home, CLI, model_select=AGY_SELECT, levels=AGY_LEVELS)
@@ -3053,14 +3145,56 @@ class TestPickedModel:
             ("thought_level", "high"),
         ]
 
-    def test_a_level_the_model_does_not_offer_leaves_its_own(self, client, engines):
+    def test_a_level_the_model_lacks_takes_its_nearest_and_the_chat_says_which(
+        self, client, engines
+    ):
         self.setup(client, engines)
         model_id = add_model(client, "gemini-3-pro")["id"]
+        set_knobs(
+            engines.home,
+            CLI,
+            model_select=AGY_SELECT,
+            levels={"gemini-3-pro": ["high", "low"]},
+            turn="bridge-call",
+            args={"symbol": "INFY", "exchange": "NSE"},
+        )
 
         frames = frames_of(chat(client, model_id, reasoning_effort="medium"))
 
         assert frames[-1] == {"type": "done", "reason": "stop"}, frames
-        assert self.switches(engines.home) == [("model", "gemini-3-pro")]
+        assert self.switches(engines.home) == [("model", "gemini-3-pro"), ("thought_level", "low")]
+        notices = [frame["message"] for frame in frames if frame["type"] == "notice"]
+        assert notices == [acp_core.level_substituted("Gemini 3 Pro", "Medium", "Low")]
+
+    def test_a_turn_that_wants_the_home_stops_a_listing_and_runs_at_once(
+        self, client, engines, monkeypatch
+    ):
+        from services.agent.engines import models
+
+        monkeypatch.setattr(models, "MODELS_TIMEOUT_S", 60.0)
+        self.setup(client, engines)
+        model_id = add_model(client, "gemini-3-pro")["id"]
+        set_knobs(
+            engines.home,
+            CLI,
+            model_select=AGY_SELECT,
+            levels=AGY_LEVELS,
+            turn="bridge-call",
+            args={"symbol": "INFY", "exchange": "NSE"},
+            session_new="hang-once",
+        )
+        listing = threading.Thread(target=refreshed, daemon=True)
+        listing.start()
+        assert wait_until(lambda: "session/new" in [m.get("method") for m in rpc(engines.home)], 30)
+        started = time.monotonic()
+
+        frames = frames_of(chat(client, model_id))
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        assert time.monotonic() - started < 20
+        listing.join(60)
+        assert not listing.is_alive()
+        assert row(client)["models"]["options"] == LISTED
 
     def test_a_row_whose_model_has_no_levels_sends_no_level(self, client, engines):
         self.setup(client, engines)

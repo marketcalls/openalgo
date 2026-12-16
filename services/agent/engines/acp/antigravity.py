@@ -79,15 +79,18 @@ folder, which agy does not restore while its checksum file stands.
 
 Its models are those a session of its own offers (``models.py``): agy started
 as for a turn, its home prepared, a session opened with no MCP server and
-closed without a prompt. agy 1.5.31 offers them in the ``model`` select of a
+never prompted. agy 1.5.31 offers them in the ``model`` select of a
 session's ``configOptions``, by name, and the current model's thinking levels
 in ``thought_level`` (``none`` to ``max``); the listing switches that session
 to each model in turn to learn its levels, which agy keeps for that session
-alone. A turn on a chosen model switches its session to it with
-``session/set_config_option``, then sets the trader's reasoning as the model's
-``thought_level`` where the model offers that level (``AcpLaunch.effort_option``).
-agy 1.5.31 sends its command list again after each switch, and each list must
-pass the same check as the first.
+alone. agy 1.5.31 offers no ``session/close`` and keeps every session it
+opened as a conversation (:data:`CONVERSATIONS`), so once agy has stopped
+:func:`forget_session` removes the listing's own. A turn on a chosen model
+switches its session to it with ``session/set_config_option``, then sets the
+trader's reasoning as the model's ``thought_level``, the level the model
+offers nearest it (``AcpLaunch.effort_option``). agy 1.5.31 sends its command
+list again after each switch, and each list must pass the same check as the
+first.
 
 ``agy acp`` 1.5.30 takes neither ``--disable-slash-commands`` nor
 ``--disable-memory`` (it exits with its usage). It offers its own commands in
@@ -229,6 +232,12 @@ WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 HOME_FOLDERS = (".gemini", *WORKSPACE_FOLDERS)
 #: Where agy 1.5.30 keeps plugins under ``<home>/.gemini``.
 PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins"))
+#: Where agy 1.5.31 keeps each conversation under ``<home>/.gemini``: ``<id>.db``,
+#: with SQLite's ``-wal`` and ``-shm`` beside it, the three files its
+#: ``trajectorystore.SqliteStore.Delete`` removes.
+CONVERSATIONS = ("antigravity-cli", "conversations")
+CONVERSATION_FILES = (".db", ".db-wal", ".db-shm")
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 #: The tools of its own agy 1.5.30 keeps for an agent with excludeDefaultComponents.
 KEPT_TOOLS = ("list_resources", "read_resource", "manage_task")
@@ -357,6 +366,29 @@ def prepare(env: Mapping[str, str]) -> None:
     for *parents, name in PLUGIN_FOLDERS:
         _remove(_inside(home, folder.joinpath(*parents)) / name)
     _write_agents(home, folder.joinpath(*AGENTS_FOLDER))
+
+
+def forget_session(env: Mapping[str, str], session_id: str) -> None:
+    """Remove the conversation agy kept of ``session_id`` in the home ``env`` names:
+    that session's own files, never another's, nor anything through a link.
+
+    Raises:
+        OSError: The conversations folder leads out of the home, or a file
+            could not be removed.
+    """
+    if not _CONVERSATION_ID.fullmatch(session_id):
+        return
+    folder = gemini_dir(env)
+    conversations = folder.joinpath(*CONVERSATIONS)
+    if any(_is_link(path) for path in (folder, conversations.parent, conversations)):
+        return
+    if not conversations.is_dir():
+        return
+    _inside(folder.parent, conversations)
+    for suffix in CONVERSATION_FILES:
+        path = conversations / f"{session_id}{suffix}"
+        if path.is_file() and not _is_link(path):
+            path.unlink()
 
 
 def call_name(update: Mapping[str, Any]) -> str | None:
@@ -795,4 +827,5 @@ SPEC = EngineSpec(
     memory_cap_mb=4096,
     private_home=True,
     private_home_kept=True,
+    hooks={"forget_session": forget_session},
 )

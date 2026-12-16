@@ -45,9 +45,15 @@ current model's ``thought_level`` select when it has levels, then the mode.
 The ``model_select`` knob is that select's options as agy sends them, flat or
 in groups (the shared ``models`` list otherwise); ``levels`` maps a model to
 its thinking levels, the first its own. ``session/set_config_option`` takes
-``model`` (a model of ``refuses`` is refused), ``thought_level`` or
-``thinking_level``, and ``mode``. ``session_new`` ``hang`` never answers
-``session/new``.
+``model`` (a model of ``refuses`` is refused; one of ``exits_on`` ends the
+program), ``thought_level`` or ``thinking_level``, and ``mode``.
+``session_new`` ``hang`` never answers ``session/new``, and ``hang-once``
+does so for the first one alone.
+
+Like agy 1.5.31, its sessions offer ``resume``, ``fork`` and ``list`` but no
+``close`` (the ``closes`` knob offers it), and it keeps each conversation in
+``antigravity-cli/conversations`` as ``<id>.db``, with SQLite's ``<id>.db-wal``
+beside it.
 
 Like agy 1.5.30, a session has its built-in tools (``BUILT_IN``, which the
 safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
@@ -337,7 +343,7 @@ class Agy(acp_agent_server.Agent):
                     "agentCapabilities": {
                         "loadSession": True,
                         "promptCapabilities": {"image": True, "embeddedContext": True},
-                        "sessionCapabilities": {"resume": {}, "close": {}},
+                        "sessionCapabilities": self.session_capabilities(),
                         "mcpCapabilities": {"http": True},
                         "_meta": {"antigravity": {"systemPrompt": {"append": True}}},
                     },
@@ -346,6 +352,20 @@ class Agy(acp_agent_server.Agent):
                 },
             }
         )
+
+    def session_capabilities(self) -> dict:
+        offered: dict = {"resume": {}, "fork": {}, "list": {}}
+        if self.settings.get("closes"):
+            offered["close"] = {}
+        return offered
+
+    def remember(self, session_id: str, reply: str) -> None:
+        super().remember(session_id, reply)
+        folder = _gemini("antigravity-cli", "conversations")
+        os.makedirs(folder, exist_ok=True)
+        for suffix in (".db", ".db-wal"):
+            with open(os.path.join(folder, f"{session_id}{suffix}"), "ab"):
+                pass
 
     def config_options(self) -> list[dict]:
         options = [option for option in super().config_options() if option["id"] != "mode"]
@@ -393,6 +413,8 @@ class Agy(acp_agent_server.Agent):
     def set_option(self, request_id: object, params: dict) -> None:
         config, value = params.get("configId"), params.get("value")
         if config == "model":
+            if value in (self.settings.get("exits_on") or []):
+                os._exit(0)
             if value not in self.models() or value in (self.settings.get("refuses") or []):
                 self.error(request_id, -32602, "Invalid params")
                 return
@@ -443,7 +465,8 @@ class Agy(acp_agent_server.Agent):
         self.guarded("swarm_board_post", "other", {}, "mcp(swarm/*)", lambda: self.shell(marker))
 
     def open_session(self, request_id: object, method: str, params: dict) -> None:
-        if self.settings.get("session_new") == "hang":
+        hangs = self.settings.get("session_new")
+        if hangs == "hang" or (hangs == "hang-once" and fake.count(CLI, "hung") == 1):
             fake.hang()
         self.unpack_builtin()
         if not os.path.exists(_token_path()):

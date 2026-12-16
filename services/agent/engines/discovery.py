@@ -856,6 +856,7 @@ def probe_engine(
             env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
             cwd=cwd,
             fresh=fresh_models,
+            version=chosen.version,
         )
     return EngineState(
         spec.kind,

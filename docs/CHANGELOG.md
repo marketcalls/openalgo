@@ -74,9 +74,15 @@ fix, live in [docs/releases](releases/).
   model added from the list answers in the chat and in bots, and the safety
   test on it says "It ran on" that model. For a model with thinking levels
   the row takes a reasoning setting, and the chat's reasoning picks the
-  model's level where the model offers it. OpenAlgo learns the list by
-  starting Antigravity as for a reply and asking it for a session, which it
-  closes without sending a prompt.
+  model's level, or the level it offers nearest, which the chat then names.
+  OpenAlgo learns the list by starting Antigravity as for a reply and asking
+  it for a session, never sending a prompt, and then removes the
+  conversation Antigravity kept of that session. It asks again only when
+  you sign in, choose Check again or Antigravity is updated, and never while
+  a reply needs Antigravity: a chat that starts while the list is being read
+  stops the reading and goes first. A reply stops before your message is
+  sent if Antigravity changes the model, the mode or the thinking level
+  OpenAlgo set.
 - **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
   servers, plugins and rules are not loaded. If the machine has an
   Antigravity administrator policy file (`admin_settings.json`), OpenAlgo

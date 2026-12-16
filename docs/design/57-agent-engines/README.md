@@ -1375,10 +1375,17 @@ bridge's bearer token included, so it goes to the null device.
   `thinking_level`) and `mode`, answers with the session's options, then
   sends its command list again; a switch changes only that conversation's
   model, in memory (`SetConversationModel`), so the listing's survey of each
-  model's levels changes no default. Its `session/close` drops the session.
-  A turn on a chosen model switches to it, then holds mode `default`, then
-  sets the trader's reasoning (`low`, `medium` or `high`) as `thought_level`
-  where the model offers that level; each must be echoed, and each command
+  model's levels changes no default. It has a `session/close` handler but
+  does not offer it (its session capabilities are `resume`, `fork` and
+  `list`), and keeps every session as a conversation in
+  `.gemini/antigravity-cli/conversations`, which is why the listing removes
+  its own. A turn on a chosen model switches to it, then holds mode
+  `default`, then sets the trader's reasoning (`low`, `medium` or `high`) as
+  `thought_level`, or the level the model offers nearest it (the lower of
+  two as near, never `none`), and the chat says which level it used. What
+  the turn wants is fixed once the model is held: every later echo must
+  still hold the chosen model and each option already set, or the turn
+  stops before the prompt with a sentence naming what changed; each command
   list agy sends again must pass the agent check. A row for a model with
   levels takes a reasoning setting; "its default model" stays the first
   choice and the row `antigravity/default` runs agy's own default as before. Whether agy applies a resume's
@@ -2903,8 +2910,17 @@ either.
     current value the default. Where the engine names a thinking level option
     (`AcpLaunch.effort_option`), the session is switched to each other model
     while time is left, and the levels it then offers are kept with each model
-    (`EngineModel.levels`). The session is closed (`session/close`) and the
-    program stopped; no prompt is ever sent. A signed-out, unknown, outdated
+    (`EngineModel.levels`); a program that exits during that survey keeps the
+    models already read. The session is closed when the engine offers
+    `session/close`, the program is stopped, and the spec's `forget_session`
+    hook removes what the engine kept of that session (Antigravity: that
+    session's `<id>.db`, `-wal` and `-shm`, nothing else, never through a
+    link). No prompt is ever sent. A turn comes first: the listing holds the
+    engine's home only while no turn holds or waits for it, and a turn that
+    wants it stops the listing's program (`hold_home(gives_way=...)`); the
+    listing then shows the list it had, or a sentence. Its list is kept until
+    the program or its version changes or a forced refresh (sign-in,
+    sign-out, Check again). A signed-out, unknown, outdated
     or failed listing shows a sentence, never an empty list. The answer is kept 30 minutes per engine
     and asked afresh on any forced refresh; the M3 picker group reuses it.
   - No plan usage meters for now. When they come, they are asked of the CLI
