@@ -1,3 +1,4 @@
+import { makeFormatCurrency } from '@/lib/utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import Plotly from '@/lib/plotly-2d'
 import {
@@ -12,7 +13,10 @@ import {
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
   quoteTick,
+  priceDp,
+  tickDecimals,
   shownDecimals,
+  snapTick,
 } from './format'
 
 describe('formatIndian', () => {
@@ -39,6 +43,34 @@ describe('fmtPrice', () => {
   it('still writes a terminal price to its tick, grouped', () => {
     expect(fmtPrice(25752.8, 0.05, 25752.8)).toBe('25,752.80')
     expect(fmtPrice(1234567.5, 0.0025, 1234567.5)).toBe('12,34,567.5000')
+    expect(fmtPrice(12.34567, 0.0001, 12.34567)).toBe('12.3457')
+  })
+
+
+  it('handles scientific notation and very small decimal ticks exactly', () => {
+    expect(tickDecimals(1e-8)).toBe(8)
+    expect(snapTick(1.23456789e-7, 1e-8)).toBe(1.2e-7)
+    expect(snapTick(1.25e-7, 1e-8)).toBe(1.3e-7)
+    expect(fmtPrice(1.23456789e-7, 1e-8, 1.23456789e-7)).toBe('0.00000012')
+  })
+
+  it('keeps the native minimum of two display decimals for coarse ticks', () => {
+    expect(priceDp(1, 6123)).toBe(2)
+    expect(fmtPrice(6123, 1, 6123)).toBe('6,123.00')
+    expect(priceDp(0.1, 6123.4)).toBe(2)
+    expect(fmtPrice(6123.4, 0.1, 6123.4)).toBe('6,123.40')
+    expect(tickDecimals(1)).toBe(0)
+    expect(tickDecimals(0.1)).toBe(1)
+    expect(shownDecimals(0.000000001, 1)).toBe(8)
+  })
+
+  it('infers display precision from a fractional reference when tick metadata is missing', () => {
+    expect(priceDp(undefined, 2.1234)).toBe(4)
+    expect(fmtPrice(2.1234, undefined, 2.1234)).toBe('2.1234')
+    expect(priceDp(null, 0.00001234)).toBe(8)
+    expect(fmtPrice(0.00001234, null, 0.00001234)).toBe('0.00001234')
+    expect(fmtPrice(2, undefined, 0.00001234)).toBe('2.00000000')
+    expect(fmtPrice(123.456789, 0, 123.456789)).toBe('123.456789')
   })
 })
 
@@ -56,7 +88,6 @@ describe('fmtShownPrice', () => {
     ['MCX', 76543, '76,543.00'],
   ])('writes a %s price of %s as the cards always did: %s', (exchange, price, shown) => {
     expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(shown)
-    expect(fmtShownPrice(price, quoteTick(exchange), price)).toBe(fmtPrice(price, undefined, price))
   })
 
   it.each([
@@ -199,5 +230,58 @@ describe('PLOTLY_INDIAN_LOCALE', () => {
     const ticks = Array.from(host.querySelectorAll('.ytick text'), (t) => t.textContent)
     expect(ticks).toContain('20,00,000')
     expect(ticks).toContain('1,00,00,000')
+  })
+})
+
+
+describe('tick-aware order price precision', () => {
+  it('snaps option prices to six- and four-decimal contract ticks', () => {
+    expect(snapTick(0.1234567, 0.000001)).toBe(0.123457)
+    expect(snapTick(0.1234554, 0.000001)).toBe(0.123455)
+    expect(snapTick(0.1234576, 0.000001)).toBe(0.123458)
+    expect(snapTick(12.34567, 0.0001)).toBe(12.3457)
+    expect(snapTick(6123.6, 1)).toBe(6124)
+    expect(snapTick(-1.5, 1)).toBe(-1)
+  })
+
+  it('preserves a supplied price when tick metadata is unavailable', () => {
+    expect(snapTick(0.12345678, undefined)).toBe(0.12345678)
+    expect(fmtPrice(0.12345678, undefined, 0.12345678)).toBe('0.12345678')
+  })
+})
+
+
+describe('currency formatter compatibility', () => {
+  it('keeps the existing two-decimal currency output for one-argument calls', () => {
+    const formatINR = makeFormatCurrency(null)
+    const formatUSD = makeFormatCurrency('deltaexchange')
+    expect(formatINR(1234.5)).toBe(
+      new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 2,
+      }).format(1234.5)
+    )
+    expect(formatUSD(1234.5)).toBe(
+      new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'USD',
+        minimumFractionDigits: 2,
+      }).format(1234.5)
+    )
+  })
+
+  it('uses explicit precision only when an order-price caller supplies it', () => {
+    const formatINR = makeFormatCurrency(null)
+    expect(formatINR(0.123456, 6)).toBe(
+      new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        minimumFractionDigits: 6,
+        maximumFractionDigits: 6,
+      }).format(0.123456)
+    )
+    expect(formatINR(0.123456, undefined)).toBe(formatINR(0.123456))
+    expect([1.2, 2.34567].map(formatINR)).toEqual([formatINR(1.2), formatINR(2.34567)])
   })
 })

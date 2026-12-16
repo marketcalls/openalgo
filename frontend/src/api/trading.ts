@@ -22,6 +22,7 @@ export interface QuotesData {
   open: number
   prev_close: number
   volume: number
+  tick_size?: number | null
 }
 
 export interface DepthLevel {
@@ -42,6 +43,7 @@ export interface DepthData {
   totalbuyqty: number
   totalsellqty: number
   volume: number
+  tick_size?: number | null
 }
 
 export interface MultiQuotesSymbol {

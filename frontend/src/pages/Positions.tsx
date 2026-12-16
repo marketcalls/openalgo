@@ -62,6 +62,7 @@ import { onModeChange } from '@/stores/themeStore'
 import type { Position } from '@/types/trading'
 import { showToast } from '@/utils/toast'
 
+import { fmtPrice } from '@/lib/trading/format'
 const STORAGE_KEY = 'openalgo_positions_prefs'
 
 type GroupingType = 'none' | 'underlying' | 'underlying_expiry'
@@ -1128,10 +1129,10 @@ export default function Positions() {
                                   {position.quantity}
                                 </TableCell>
                                 <TableCell className="w-[120px] text-right font-mono">
-                                  {formatCurrency(position.average_price)}
+                                  {fmtPrice(position.average_price, position.tick_size, position.average_price)}
                                 </TableCell>
                                 <TableCell className="w-[120px] text-right font-mono">
-                                  {position.ltp !== undefined ? formatCurrency(position.ltp) : '-'}
+                                  {position.ltp !== undefined ? fmtPrice(position.ltp, position.tick_size, position.ltp) : '-'}
                                 </TableCell>
                                 <TableCell
                                   className={cn(

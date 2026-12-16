@@ -1,4 +1,5 @@
 export interface Position {
+  tick_size?: number
   symbol: string
   exchange: string
   product: 'MIS' | 'NRML' | 'CNC'
@@ -12,6 +13,7 @@ export interface Position {
 }
 
 export interface Order {
+  tick_size?: number
   symbol: string
   exchange: string
   action: 'BUY' | 'SELL'
@@ -26,6 +28,7 @@ export interface Order {
 }
 
 export interface Trade {
+  tick_size?: number
   symbol: string
   exchange: string
   action: 'BUY' | 'SELL'

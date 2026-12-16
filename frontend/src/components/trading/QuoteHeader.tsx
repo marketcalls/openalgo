@@ -3,9 +3,11 @@
 
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import { fmtPrice } from '@/lib/trading/format'
 
 export interface QuoteHeaderProps {
   exchange: string
+  tickSize?: number
   ltp?: number
   prevClose?: number
   change?: number
@@ -41,6 +43,7 @@ function getExchangeBadgeClass(exchange: string): string {
 
 export function QuoteHeader({
   exchange,
+  tickSize,
   ltp,
   prevClose,
   change,
@@ -75,13 +78,13 @@ export function QuoteHeader({
           {exchange}
         </Badge>
         <div className="flex items-center gap-2">
-          <span className="text-xl font-bold">{ltp !== undefined ? ltp.toFixed(2) : '-'}</span>
+          <span className="text-xl font-bold">{ltp !== undefined ? fmtPrice(ltp, tickSize, ltp) : '-'}</span>
           {displayChange !== undefined && (
             <span
               className={cn('text-sm font-medium', isPositive ? 'text-green-500' : 'text-red-500')}
             >
               {isPositive ? '+' : ''}
-              {displayChange.toFixed(2)}
+              {fmtPrice(displayChange, tickSize, ltp ?? displayChange)}
               {displayChangePercent !== undefined && (
                 <span className="ml-1">
                   ({isPositive ? '+' : ''}
@@ -98,7 +101,7 @@ export function QuoteHeader({
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground">Bid:</span>
           <span className="text-emerald-400 font-medium font-mono">
-            {bidPrice !== undefined && bidPrice > 0 ? bidPrice.toFixed(2) : '-'}
+            {bidPrice !== undefined && bidPrice > 0 ? fmtPrice(bidPrice, tickSize, bidPrice) : '-'}
           </span>
           {bidSize !== undefined && bidSize > 0 && (
             <span className="text-muted-foreground text-xs">x{bidSize.toLocaleString()}</span>
@@ -108,7 +111,7 @@ export function QuoteHeader({
         <div className="flex items-center gap-2">
           <span className="text-muted-foreground">Ask:</span>
           <span className="text-rose-400 font-medium font-mono">
-            {askPrice !== undefined && askPrice > 0 ? askPrice.toFixed(2) : '-'}
+            {askPrice !== undefined && askPrice > 0 ? fmtPrice(askPrice, tickSize, askPrice) : '-'}
           </span>
           {askSize !== undefined && askSize > 0 && (
             <span className="text-muted-foreground text-xs">x{askSize.toLocaleString()}</span>

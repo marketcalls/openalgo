@@ -103,6 +103,59 @@ describe('parsing', () => {
     })
   })
 
+
+  it('preserves tick metadata while parsing order, position and trade rows', () => {
+    const parsedOrder = parseOrder(
+      {
+        orderid: 'A2',
+        symbol: 'BANKNIFTY',
+        exchange: 'NFO',
+        action: 'BUY',
+        product: 'NRML',
+        pricetype: 'LIMIT',
+        quantity: '15',
+        price: '123.4567',
+        trigger_price: '123.4501',
+        tick_size: '0.0001' as unknown as number,
+        order_status: 'open',
+        timestamp: 't',
+      } as unknown as Order
+    )
+    const parsedPosition = parsePosition(
+      {
+        symbol: 'BANKNIFTY',
+        exchange: 'NFO',
+        product: 'NRML',
+        quantity: '15',
+        average_price: '123.4567',
+        ltp: '123.4568',
+        pnl: '0.0015',
+        tick_size: '0.0001' as unknown as number,
+      } as unknown as Position
+    )
+    const parsedTrade = parseTrade(
+      {
+        orderid: 'A2',
+        symbol: 'BANKNIFTY',
+        exchange: 'NFO',
+        action: 'BUY',
+        product: 'NRML',
+        quantity: '15',
+        average_price: '123.4567',
+        trade_value: '1851.8505',
+        tick_size: '0.0001' as unknown as number,
+        timestamp: 't',
+      } as unknown as Trade
+    )
+
+    expect(parsedOrder.tick_size).toBe(0.0001)
+    expect(parsedPosition.tick_size).toBe(0.0001)
+    expect(parsedTrade.tick_size).toBe(0.0001)
+    expect(parsedOrder.price).toBe(123.4567)
+    expect(parsedPosition.average_price).toBe(123.4567)
+    expect(parsedTrade.average_price).toBe(123.4567)
+  })
+
   it('normalises the status and fills a completed order', () => {
     const raw = {
       orderid: 'A1',

@@ -3,6 +3,7 @@ from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from services.broker_busy import BrokerBusyError, broker_busy_result
+from services.instrument_metadata import attach_tick_size
 from utils.logging import get_logger
 
 # Initialize logger
@@ -98,7 +99,12 @@ def get_holdings_with_auth(
                 400,
             )
 
-        return sandbox_get_holdings(api_key, original_data)
+        success, response, status_code = sandbox_get_holdings(api_key, original_data)
+        if success and isinstance(response, dict):
+            data = response.get("data")
+            if isinstance(data, dict) and isinstance(data.get("holdings"), list):
+                attach_tick_size(data["holdings"])
+        return success, response, status_code
 
     broker_funcs = import_broker_module(broker)
     if broker_funcs is None:
@@ -125,6 +131,9 @@ def get_holdings_with_auth(
 
         # Format numeric values to 2 decimal places
         formatted_holdings = format_holdings_data(holdings)
+        # Holdings prices are instrument prices, not currency totals. Attach the
+        # existing token-master tick without changing any broker-supplied prices.
+        attach_tick_size(formatted_holdings)
         formatted_stats = format_statistics(portfolio_stats)
 
         return (

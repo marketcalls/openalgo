@@ -1,15 +1,31 @@
 import importlib
+import math
 from collections.abc import Mapping
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
-from database.token_db import get_token
+from database.token_db import get_symbol_info, get_token
 from services.broker_busy import BrokerBusyError, broker_busy_result
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
 
 # Initialize logger
 logger = get_logger(__name__)
+
+
+
+def _get_tick_size(symbol: str, exchange: str) -> float | None:
+    """Return authoritative token-master tick metadata without altering prices."""
+    try:
+        symbol_info = get_symbol_info(symbol, exchange.upper())
+        tick_size = getattr(symbol_info, "tick_size", None) if symbol_info else None
+        if tick_size is None:
+            return None
+        tick_size = float(tick_size)
+        return tick_size if tick_size > 0 and math.isfinite(tick_size) else None
+    except Exception as error:
+        logger.warning(f"Could not resolve tick size for {exchange}:{symbol}: {error}")
+        return None
 
 
 def validate_symbol_exchange(symbol: str, exchange: str) -> tuple[bool, str | None]:
@@ -142,7 +158,12 @@ def get_quotes_with_auth(
         if quotes is None:
             return False, {"status": "error", "message": "Failed to fetch quotes"}, 500
 
-        return True, {"status": "success", "data": quotes}, 200
+        tick_size = _get_tick_size(symbol, exchange)
+        response_data = dict(quotes) if isinstance(quotes, dict) else quotes
+        if isinstance(response_data, dict) and tick_size is not None:
+            response_data["tick_size"] = tick_size
+
+        return True, {"status": "success", "data": response_data}, 200
     except BrokerBusyError as e:
         return broker_busy_result(e, f"Quote request for {exchange}:{symbol}")
     except Exception as e:
@@ -290,8 +311,12 @@ def get_multiquotes_with_auth(
             for item in valid_symbols:
                 try:
                     quote = data_handler.get_quotes(item["symbol"], item["exchange"])
+                    quote_data = dict(quote) if isinstance(quote, dict) else quote
+                    tick_size = _get_tick_size(item["symbol"], item["exchange"])
+                    if isinstance(quote_data, dict) and tick_size is not None:
+                        quote_data["tick_size"] = tick_size
                     results.append(
-                        {"symbol": item["symbol"], "exchange": item["exchange"], "data": quote}
+                        {"symbol": item["symbol"], "exchange": item["exchange"], "data": quote_data}
                     )
                 except BrokerBusyError:
                     # The symbols after this one would be refused the same way.
@@ -314,8 +339,23 @@ def get_multiquotes_with_auth(
         if multiquotes is None:
             return False, {"status": "error", "message": "Failed to fetch multiquotes"}, 500
 
+        # Attach token-master metadata to each valid broker result. Broker price
+        # fields are copied as-is; only tick_size is added to the nested data.
+        broker_results = multiquotes if isinstance(multiquotes, list) else []
+        for result in broker_results:
+            if not isinstance(result, dict) or result.get("error"):
+                continue
+            symbol = result.get("symbol")
+            exchange = result.get("exchange")
+            if not symbol or not exchange:
+                continue
+            tick_size = _get_tick_size(symbol, exchange)
+            quote_data = result.get("data")
+            if tick_size is not None and isinstance(quote_data, dict):
+                result["data"] = {**quote_data, "tick_size": tick_size}
+
         # Combine broker results with invalid symbol errors
-        combined_results = results + (multiquotes if isinstance(multiquotes, list) else [])
+        combined_results = results + broker_results
 
         return True, {"status": "success", "results": combined_results}, 200
     except BrokerBusyError as e:

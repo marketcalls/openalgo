@@ -47,7 +47,7 @@ import {
 } from '@/components/ui/select'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { putCallRatio } from '@/lib/putCallRatio'
-import { formatRatio } from '@/lib/trading/format'
+import { fmtPrice, formatRatio } from '@/lib/trading/format'
 import { needsPreviousClose } from '@/lib/trading/previousClose'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
@@ -152,7 +152,7 @@ function compact(value: number | undefined): string {
 function metricOf(leg: OptionData | null, metric: Metric): string {
   if (!leg) return '-'
 
-  if (metric === 'ltp') return leg.ltp > 0 ? leg.ltp.toFixed(2) : '-'
+  if (metric === 'ltp') return leg.ltp > 0 ? fmtPrice(leg.ltp, leg.tick_size, leg.ltp) : '-'
   if (metric === 'oi') return compact(leg.oi)
   if (metric === 'volume') return compact(leg.volume)
 
@@ -559,7 +559,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                 spotDirection === 'flat' && 'text-foreground'
               )}
             >
-              {chain.underlying_ltp?.toFixed(2) ?? '-'}
+              {fmtPrice(chain.underlying_ltp, chain.underlying_tick_size, chain.underlying_ltp)}
             </span>
           </span>
           <span className="flex items-center gap-1">
@@ -783,7 +783,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
         exchange={prefs.exchange}
         action={order?.action}
         lotSize={order?.leg.lotsize ?? 1}
-        tickSize={order?.leg.tick_size ?? 0.05}
+        tickSize={order?.leg.tick_size}
         product="NRML"
         onSuccess={() => setOrder(null)}
       />

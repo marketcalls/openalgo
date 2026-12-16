@@ -41,6 +41,8 @@ def format_order_data(order_data):
                     # Keep quantity fields as integers when whole, preserve float for fractional (crypto spot)
                     if key.lower() in quantity_fields:
                         formatted_item[key] = int(value) if value == int(value) else value
+                    elif key.lower() in {"price", "trigger_price", "average_price"}:
+                        formatted_item[key] = value
                     else:
                         formatted_item[key] = format_decimal(value)
                 else:
@@ -165,6 +167,8 @@ def get_orderbook_with_auth(
 
         # Format numeric values to 2 decimal places
         formatted_orders = format_order_data(order_data)
+        from services.instrument_metadata import attach_tick_size
+        attach_tick_size(formatted_orders)
         formatted_stats = format_statistics(order_stats)
 
         return (

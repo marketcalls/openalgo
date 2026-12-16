@@ -27,7 +27,7 @@ both; ``sum`` blocks both for users who prefer the conservative reading.
 
 import uuid
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select, update
 
@@ -110,8 +110,19 @@ def _resolve_expiry(supplied) -> datetime:
     return _now() + timedelta(days=DEFAULT_EXPIRY_DAYS)
 
 
-def _pricing_basis(leg: dict, last_price) -> float:
-    """Price to size a leg's margin against.
+def _as_decimal(value) -> Decimal:
+    """Convert a supplied instrument price without passing through binary float."""
+    if value is None or value == "":
+        return Decimal("0")
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal("0")
+    return result if result.is_finite() else Decimal("0")
+
+
+def _pricing_basis(leg: dict, last_price) -> Decimal:
+    """Price to size a leg's margin against, retaining instrument precision.
 
     A LIMIT leg is sized at its limit. A MARKET leg has no limit price, and
     sizing it at 0 reserves nothing - the GTT would be accepted, then fail to
@@ -119,13 +130,13 @@ def _pricing_basis(leg: dict, last_price) -> float:
     available for a MARKET leg, since that is roughly where it will execute;
     the placement LTP is the fallback if even that is missing.
     """
-    price = float(leg.get("price") or 0)
+    price = _as_decimal(leg.get("price"))
     if price > 0:
         return price
-    trigger = float(leg.get("trigger_price") or 0)
+    trigger = _as_decimal(leg.get("trigger_price"))
     if trigger > 0:
         return trigger
-    return float(last_price or 0)
+    return _as_decimal(last_price)
 
 
 def leg_is_triggered_by(direction: str, trigger_price, ltp) -> bool:
@@ -260,7 +271,7 @@ class GTTManager:
                 trigger_type=trigger_type,
                 symbol=symbol,
                 exchange=exchange,
-                last_price=Decimal(str(last_price or 0)),
+                last_price=_as_decimal(last_price),
                 gtt_status="active",
                 margin_blocked=blocked,
                 expires_at=_resolve_expiry(gtt_data.get("expires_at")),
@@ -320,16 +331,10 @@ class GTTManager:
         action = (gtt_data.get("action") or "").upper()
         quantity = gtt_data.get("quantity")
         pricetype = (gtt_data.get("pricetype") or "LIMIT").upper()
-        price = gtt_data.get("price") or 0
+        price = _as_decimal(gtt_data.get("price"))
 
-        def as_float(value):
-            try:
-                return float(value or 0)
-            except (TypeError, ValueError):
-                return 0.0
-
-        sl_trigger = as_float(gtt_data.get("triggerprice_sl"))
-        tg_trigger = as_float(gtt_data.get("triggerprice_tg"))
+        sl_trigger = _as_decimal(gtt_data.get("triggerprice_sl"))
+        tg_trigger = _as_decimal(gtt_data.get("triggerprice_tg"))
         is_oco = (gtt_data.get("trigger_type") or "").upper() == "OCO"
 
         if is_oco:
@@ -341,7 +346,7 @@ class GTTManager:
                     "direction": "below",  # stoploss leg: the lower trigger
                     "action": action,
                     "quantity": quantity,
-                    "price": as_float(gtt_data.get("stoploss")) or price,
+                    "price": _as_decimal(gtt_data.get("stoploss")) or price,
                     "pricetype": pricetype,
                 },
                 {
@@ -349,7 +354,7 @@ class GTTManager:
                     "direction": "above",  # target leg: the higher trigger
                     "action": action,
                     "quantity": quantity,
-                    "price": as_float(gtt_data.get("target")) or price,
+                    "price": _as_decimal(gtt_data.get("target")) or price,
                     "pricetype": pricetype,
                 },
             ]
@@ -985,7 +990,7 @@ def _fire_claimed_leg(leg, gtt, leg_id: int, execution_price) -> bool:
             "exchange": gtt.exchange,
             "action": leg.action,
             "quantity": leg.quantity,
-            "price": float(leg.price or 0),
+            "price": _as_decimal(leg.price),
             "trigger_price": 0,
             "price_type": leg.pricetype,
             "product": leg.product,

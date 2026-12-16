@@ -45,12 +45,13 @@ Strike Labels (different for CE and PE):
     - Strike ABOVE ATM: CE is OTM, PE is ITM
 """
 
+import math
 from datetime import UTC, datetime
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.symbol import SymToken, db_session
-from database.token_db import get_br_symbol
+from database.token_db import get_br_symbol, get_symbol_info
 from database.token_db_enhanced import fno_search_symbols
 from services.broker_busy import BrokerBusyError, broker_busy_result, is_broker_busy
 from services.option_greeks_service import (
@@ -525,6 +526,24 @@ def get_option_chain(
                 status_code,
             )
 
+        # Resolve tick metadata for the exact instrument used by the underlying quote.
+        # The token database remains the single authoritative source.
+        underlying_tick_size = None
+        try:
+            underlying_info = get_symbol_info(quote_symbol, quote_exchange)
+            tick = getattr(underlying_info, "tick_size", None) if underlying_info else None
+            if tick is not None:
+                tick_value = float(tick)
+                if math.isfinite(tick_value) and tick_value > 0:
+                    underlying_tick_size = tick_value
+        except Exception as metadata_error:
+            logger.warning(
+                "Could not resolve tick size for %s on %s: %s",
+                quote_symbol,
+                quote_exchange,
+                metadata_error,
+            )
+
         underlying_data = quote_response.get("data", {})
         underlying_ltp = underlying_data.get("ltp")
         underlying_prev_close = underlying_data.get("prev_close", 0)
@@ -798,6 +817,7 @@ def get_option_chain(
                 "underlying": base_symbol,
                 **_reference_metadata(quote_symbol, quote_exchange),
                 "underlying_ltp": underlying_ltp,
+                "underlying_tick_size": underlying_tick_size,
                 "underlying_prev_close": underlying_prev_close,
                 "expiry_date": final_expiry,
                 "expiry_ts": expiry_ts,

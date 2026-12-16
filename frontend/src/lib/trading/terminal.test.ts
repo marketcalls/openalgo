@@ -197,10 +197,16 @@ describe('resolveTick', () => {
     ['BSE_INDEX', 0.0001],
     ['MCX_INDEX', 0.0005],
     ['GLOBAL_INDEX', 0.0001],
-  ])('pins %s to paise, whatever tick the feed supplies', (exchange, fed) => {
-    // A sub-paise tick put four decimals on the axis, so NIFTY read 24175.6500.
+  ])('preserves the native paise display convention for quote-only %s', (exchange, fed) => {
     expect(resolveTick(exchange, fed)).toBe(0.05)
     expect(priceDp(resolveTick(exchange, fed), 24175)).toBe(2)
+  })
+
+  it('keeps the quote-only display convention isolated from tradable instruments', () => {
+    // The native 0.05 convention is for quote-only index display, not a
+    // fallback for an instrument that can be submitted as an order.
+    expect(resolveTick('NSE_INDEX', undefined)).toBe(0.05)
+    expect(resolveTick('NSE', undefined)).toBe(0)
   })
 
   it('leaves a tradeable instrument its real tick', () => {
@@ -215,10 +221,10 @@ describe('resolveTick', () => {
     expect(priceDp(resolveTick('CDS', 0.0025), 87)).toBe(4)
   })
 
-  it('falls back when the master contract carries nothing usable', () => {
-    expect(resolveTick('NSE', 0)).toBe(0.05)
-    expect(resolveTick('NSE', undefined)).toBe(0.05)
-    expect(resolveTick('NSE', 'nonsense')).toBe(0.05)
+  it('does not invent a trading tick when master metadata is unavailable', () => {
+    expect(resolveTick('NSE', 0)).toBe(0)
+    expect(resolveTick('NSE', undefined)).toBe(0)
+    expect(resolveTick('NSE', 'nonsense')).toBe(0)
   })
 })
 

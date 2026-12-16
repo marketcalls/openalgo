@@ -13,6 +13,7 @@ import { timeKey } from './format'
 
 export interface DockOrder {
   orderid: string
+  tick_size?: number
   symbol: string
   exchange: string
   action: string
@@ -33,6 +34,7 @@ export interface DockOrder {
 export interface DockPosition {
   symbol: string
   exchange: string
+  tick_size?: number
   product: string
   quantity: number
   average_price: number
@@ -45,6 +47,7 @@ export interface DockPosition {
 
 export interface DockTrade {
   orderid: string
+  tick_size?: number
   symbol: string
   exchange: string
   action: string
@@ -79,6 +82,7 @@ export function parseOrder(raw: Order): DockOrder {
   const withFill = raw as Order & { filled_quantity?: unknown; average_price?: unknown }
   const order: DockOrder = {
     orderid: text(raw.orderid),
+    ...(raw.tick_size != null ? { tick_size: num(raw.tick_size) } : {}),
     symbol: text(raw.symbol),
     exchange: text(raw.exchange),
     action: text(raw.action).toUpperCase(),
@@ -100,6 +104,7 @@ export function parsePosition(raw: Position): DockPosition {
   const position: DockPosition = {
     symbol: text(raw.symbol),
     exchange: text(raw.exchange),
+    ...(raw.tick_size != null ? { tick_size: num(raw.tick_size) } : {}),
     product: text(raw.product).toUpperCase(),
     quantity: num(raw.quantity),
     average_price: num(raw.average_price),
@@ -119,6 +124,7 @@ export function parsePosition(raw: Position): DockPosition {
 export function parseTrade(raw: Trade): DockTrade {
   return {
     orderid: text(raw.orderid),
+    ...(raw.tick_size != null ? { tick_size: num(raw.tick_size) } : {}),
     symbol: text(raw.symbol),
     exchange: text(raw.exchange),
     action: text(raw.action).toUpperCase(),

@@ -21,7 +21,7 @@ import {
   TH,
   TH_NUM,
 } from './cells'
-import { fmt2, formatTime } from './format'
+import { price, formatTime } from './format'
 
 interface Props {
   orders: DockOrder[]
@@ -39,9 +39,9 @@ function qtyText(order: DockOrder): string {
 
 function priceText(order: DockOrder): string {
   if (order.pricetype === 'MARKET' || order.pricetype === 'SL-M') {
-    return order.average_price ? fmt2(order.average_price) : 'MKT'
+    return order.average_price ? price(order.average_price, order.tick_size) : 'MKT'
   }
-  return order.price ? fmt2(order.price) : '-'
+  return order.price ? price(order.price, order.tick_size) : '-'
 }
 
 export function OrdersTable({
@@ -122,7 +122,7 @@ export function OrdersTable({
               <td className={TD_NUM}>{qtyText(order)}</td>
               <td className={TD_NUM}>{priceText(order)}</td>
               <td className={cn(TD_NUM, !order.trigger_price && 'text-muted-foreground')}>
-                {order.trigger_price ? fmt2(order.trigger_price) : '-'}
+                {order.trigger_price ? price(order.trigger_price, order.tick_size) : '-'}
               </td>
               <td className={TD}>
                 <StatusBadge status={order.order_status} />

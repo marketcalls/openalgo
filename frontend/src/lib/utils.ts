@@ -28,18 +28,37 @@ export function sanitizeCSV(value: string | number | null | undefined): string {
  * - deltaexchange → USD ($)
  * - all other brokers  → INR (₹)
  */
-export function makeFormatCurrency(broker?: string | null): (value: number) => string {
+type CurrencyFormatter = {
+  (value: number): string
+  (value: number, decimals: number): string
+}
+
+export function makeFormatCurrency(broker?: string | null): CurrencyFormatter {
   const isUSD = broker === 'deltaexchange'
-  return (value: number) =>
-    isUSD
-      ? new Intl.NumberFormat('en-US', {
-          style: 'currency',
-          currency: 'USD',
-          minimumFractionDigits: 2,
-        }).format(value)
-      : new Intl.NumberFormat('en-IN', {
-          style: 'currency',
-          currency: 'INR',
-          minimumFractionDigits: 2,
-        }).format(value)
+  const formatters = new Map<number, Intl.NumberFormat>()
+
+  const getFormatter = (fractionDigits: number): Intl.NumberFormat => {
+    let formatter = formatters.get(fractionDigits)
+    if (!formatter) {
+      formatter = new Intl.NumberFormat(isUSD ? 'en-US' : 'en-IN', {
+        style: 'currency',
+        currency: isUSD ? 'USD' : 'INR',
+        minimumFractionDigits: fractionDigits,
+        maximumFractionDigits: Math.max(2, fractionDigits),
+      })
+      formatters.set(fractionDigits, formatter)
+    }
+    return formatter
+  }
+
+  // Array.map supplies (value, index, array). Ignore its index so existing
+  // uses such as values.map(formatCurrency) retain the native 2 dp default.
+  return (value: number, decimals?: number, values?: readonly number[]) => {
+    const requestedDecimals = values === undefined ? decimals : undefined
+    const fractionDigits =
+      typeof requestedDecimals === 'number' && Number.isInteger(requestedDecimals)
+        ? Math.max(0, Math.min(20, requestedDecimals))
+        : 2
+    return getFormatter(fractionDigits).format(value)
+  }
 }

@@ -187,7 +187,13 @@ def sandbox_get_orderbook(
 
         order_manager = OrderManager(user_id)
         success, response, status_code = order_manager.get_orderbook()
-
+        if success and isinstance(response, dict):
+            from services.instrument_metadata import attach_tick_size
+            data = response.get("data")
+            if isinstance(data, dict) and isinstance(data.get("orders"), list):
+                attach_tick_size(data["orders"])
+            elif isinstance(data, list):
+                attach_tick_size(data)
         return success, response, status_code
 
     except Exception as e:
@@ -239,7 +245,10 @@ def sandbox_get_positions(
 
         position_manager = PositionManager(user_id)
         success, response, status_code = position_manager.get_open_positions(update_mtm=True)
-
+        if success and isinstance(response, dict):
+            from services.instrument_metadata import attach_tick_size
+            if isinstance(response.get("data"), list):
+                attach_tick_size(response["data"])
         return success, response, status_code
 
     except Exception as e:
@@ -285,7 +294,10 @@ def sandbox_get_tradebook(
 
         position_manager = PositionManager(user_id)
         success, response, status_code = position_manager.get_tradebook()
-
+        if success and isinstance(response, dict):
+            from services.instrument_metadata import attach_tick_size
+            if isinstance(response.get("data"), list):
+                attach_tick_size(response["data"])
         return success, response, status_code
 
     except Exception as e:

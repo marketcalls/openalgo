@@ -9,43 +9,71 @@
  */
 import type { Config } from 'plotly.js'
 
-/** The instrument tick, guarded against an implausibly coarse feed. */
-export function tickSize(tick: number | undefined, refPrice: number): number {
-  const t = Number(tick)
-  if (!(t > 0)) return 0.05
-  // A tick greater than ~1% of the price is impossible for a real instrument
-  // (e.g. a ₹1 tick on a ₹23 stock, or a paise/rupee unit mismatch) and would
-  // snap every order to a whole number — fall back to a valid 0.05.
-  if (refPrice > 0 && t > refPrice * 0.01) return 0.05
-  return t
+/** Return a valid instrument tick, or 0 when metadata is unavailable. */
+export function tickSize(tick: number | null | undefined, _refPrice = 0): number {
+  const value = Number(tick)
+  return Number.isFinite(value) && value > 0 ? value : 0
 }
 
-const MAX_DECIMALS = 8
-
-function decimalsOf(step: number): number {
-  if (step >= 1) return 0
-  let d = 0
-  let v = step
-  while (d < MAX_DECIMALS && Math.abs(v - Math.round(v)) > 1e-9) {
-    v *= 10
-    d++
+/** Convert a finite JS number's shortest decimal representation to an exact decimal. */
+function decimalParts(value: number): { negative: boolean; coefficient: bigint; scale: number } {
+  const negative = value < 0
+  const text = Math.abs(value).toString().toLowerCase()
+  const [mantissa, exponentText] = text.split('e')
+  const exponent = exponentText === undefined ? 0 : Number(exponentText)
+  const [integerPart, fractionalPart = ''] = mantissa.split('.')
+  const digits = `${integerPart}${fractionalPart}`.replace(/^0+(?=\d)/, '') || '0'
+  let coefficient = BigInt(digits)
+  let scale = fractionalPart.length - exponent
+  if (scale < 0) {
+    coefficient *= 10n ** BigInt(-scale)
+    scale = 0
   }
-  return d
+  return { negative, coefficient, scale }
 }
 
-/** Decimals implied by the tick (0.05→2, 0.01→2, 0.1→1, 1→0), computed numerically. */
-export function tickDecimals(tick: number | undefined, refPrice: number): number {
-  return decimalsOf(tickSize(tick, refPrice))
+/** Decimal places required to represent every valid multiple of a known tick. */
+export function tickDecimals(tick: number | null | undefined, _refPrice = 0): number {
+  const value = tickSize(tick)
+  return value ? decimalParts(value).scale : 0
 }
 
-/** Display decimals: tick-accurate, floored at 2 so every price shows ≥ 2 dp. */
-export const priceDp = (tick: number | undefined, refPrice: number): number =>
-  Math.max(2, tickDecimals(tick, refPrice))
+/**
+ * Display precision follows the terminal's native policy: a known tick has at
+ * least two decimals; without a tick, infer display precision from the reference
+ * price without treating that inference as a tradable tick.
+ */
+export const priceDp = (tick: number | null | undefined, refPrice: number): number =>
+  shownDecimals(tick ?? undefined, refPrice)
 
-/** Snap a price to the instrument tick. */
-export function snapTick(price: number, tick: number | undefined, refPrice: number): number {
-  const t = tickSize(tick, refPrice)
-  return Number((Math.round(price / t) * t).toFixed(tickDecimals(tick, refPrice)))
+function floorDiv(numerator: bigint, denominator: bigint): bigint {
+  if (numerator >= 0n) return numerator / denominator
+  return -((-numerator + denominator - 1n) / denominator)
+}
+
+function scaledIntegerToNumber(value: bigint, scale: number): number {
+  const negative = value < 0n
+  const digits = (negative ? -value : value).toString()
+  const padded = digits.padStart(scale + 1, '0')
+  const whole = scale ? padded.slice(0, -scale) : padded
+  const fraction = scale ? `.${padded.slice(-scale)}` : ''
+  return Number(`${negative ? '-' : ''}${whole}${fraction}`)
+}
+
+/** Snap using exact decimal representations of the supplied JS numbers. */
+export function snapTick(price: number, tick: number | null | undefined, _refPrice = 0): number {
+  const step = tickSize(tick)
+  if (!step || !Number.isFinite(price)) return price
+
+  const priceParts = decimalParts(price)
+  const tickParts = decimalParts(step)
+  const scale = Math.max(priceParts.scale, tickParts.scale)
+  const priceMagnitude = priceParts.coefficient * 10n ** BigInt(scale - priceParts.scale)
+  const signedPrice = priceParts.negative ? -priceMagnitude : priceMagnitude
+  const tickMagnitude = tickParts.coefficient * 10n ** BigInt(scale - tickParts.scale)
+  // Match Math.round's tie direction (towards +infinity), without binary division noise.
+  const units = floorDiv(2n * signedPrice + tickMagnitude, 2n * tickMagnitude)
+  return scaledIntegerToNumber(units * tickMagnitude, scale)
 }
 
 /**
@@ -67,9 +95,29 @@ function groupFixed(n: number, decimals: number): string {
   return `${neg ? '-' : ''}${grouped}${fp ? `.${fp}` : ''}`
 }
 
-/** Fixed-decimal price with Indian grouping — byte-identical on every platform. */
-export function fmtPrice(n: number, tick: number | undefined, refPrice: number): string {
-  return groupFixed(n, priceDp(tick, refPrice))
+/** Format a price using tick precision or the native reference-price display policy. */
+function groupPriceFixed(value: number, decimals: number): string {
+  const parts = decimalParts(value)
+  let scaled = parts.coefficient
+  if (parts.scale < decimals) {
+    scaled *= 10n ** BigInt(decimals - parts.scale)
+  } else if (parts.scale > decimals) {
+    const divisor = 10n ** BigInt(parts.scale - decimals)
+    const quotient = scaled / divisor
+    const remainder = scaled % divisor
+    scaled = quotient + (remainder * 2n >= divisor ? 1n : 0n)
+  }
+  const digits = scaled.toString().padStart(decimals + 1, '0')
+  const integerPart = decimals ? digits.slice(0, -decimals) : digits
+  const fractionalPart = decimals ? digits.slice(-decimals) : ''
+  const grouped = groupIndian(integerPart)
+  const sign = parts.negative && scaled !== 0n ? '-' : ''
+  return `${sign}${grouped}${fractionalPart ? `.${fractionalPart}` : ''}`
+}
+
+export function fmtPrice(n: number, tick: number | null | undefined, refPrice = n): string {
+  if (!Number.isFinite(n)) return ''
+  return groupPriceFixed(n, priceDp(tick, refPrice))
 }
 
 const CURRENCY_TICK = 0.0025
@@ -98,6 +146,7 @@ export function quoteTick(exchange: string | null | undefined): number | undefin
   return exchange ? QUOTE_TICKS[exchange] : undefined
 }
 
+const MAX_DECIMALS = 8
 const SIGNIFICANT_DIGITS = 4
 
 /** The decimals a number is written with: 0.0025 has 4, 1.5e-7 has 8, 120 none. */
@@ -117,7 +166,7 @@ export function writtenDecimals(n: number): number {
  */
 export function shownDecimals(tick: number | undefined, reference: number): number {
   const step = Number(tick)
-  if (step > 0) return Math.max(2, decimalsOf(step))
+  if (step > 0) return Math.min(MAX_DECIMALS, Math.max(2, tickDecimals(step)))
   const size = Math.abs(reference)
   if (!(size > 0) || !Number.isFinite(size)) return 2
   const significant = size < 1 ? SIGNIFICANT_DIGITS - 1 - Math.floor(Math.log10(size)) : 0

@@ -1,3 +1,4 @@
+import { fmtPrice } from '@/lib/trading/format'
 /**
  * How the dock prints a figure. Right-aligned tabular numbers are the
  * tables' job; this is what goes in the cell.
@@ -8,12 +9,16 @@ const TWO_DP = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 2,
 })
 
-/** A price or a value: grouped, two decimals, no currency. */
+/** Legacy generic two-decimal value formatter; not for instrument prices. */
 export function fmt2(value: number): string {
   return TWO_DP.format(value)
 }
 
 /** A signed figure. The sign is always printed so colour is never the only cue. */
+export function price(value: number, tickSize?: number): string {
+  return fmtPrice(value, tickSize, value)
+}
+
 export function signed(value: number): string {
   if (value > 0) return `+${TWO_DP.format(value)}`
   if (value < 0) return `-${TWO_DP.format(Math.abs(value))}`

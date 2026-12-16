@@ -33,7 +33,11 @@ def format_trade_data(trade_data):
             {
                 key: (int(value) if value == int(value) else value)
                 if (key.lower() in quantity_fields and isinstance(value, (int, float)))
-                else (format_decimal(value) if isinstance(value, (int, float)) else value)
+                else (
+                    value
+                    if key.lower() in {"average_price", "price"}
+                    else (format_decimal(value) if isinstance(value, (int, float)) else value)
+                )
                 for key, value in item.items()
             }
             for item in trade_data
@@ -128,6 +132,8 @@ def get_tradebook_with_auth(
 
         # Format numeric values to 2 decimal places
         formatted_trades = format_trade_data(trade_data)
+        from services.instrument_metadata import attach_tick_size
+        attach_tick_size(formatted_trades)
 
         return True, {"status": "success", "data": formatted_trades}, 200
     except BrokerBusyError as e:

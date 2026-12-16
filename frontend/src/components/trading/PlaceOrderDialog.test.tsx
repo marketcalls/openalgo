@@ -8,6 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tradingApi } from '@/api/trading'
+import { fireEvent } from '@testing-library/react'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { showToast } from '@/utils/toast'
 import { lotsFor, PlaceOrderDialog } from './PlaceOrderDialog'
@@ -160,6 +161,46 @@ describe('PlaceOrderDialog', () => {
         quantity: 150,
       })
     )
+  })
+
+
+  it('normalizes limit and trigger prices to the supplied instrument tick', () => {
+    render(
+      <PlaceOrderDialog
+        {...nifty}
+        priceType="SL"
+        price={12.34567}
+        triggerPrice={12.34561}
+        tickSize={0.0001}
+      />
+    )
+
+    const [, priceInput, triggerInput] = screen.getAllByRole('spinbutton')
+    expect(priceInput).toHaveAttribute('step', '0.0001')
+    expect(triggerInput).toHaveAttribute('step', '0.0001')
+
+    fireEvent.blur(priceInput)
+    fireEvent.blur(triggerInput)
+
+    expect(priceInput).toHaveValue(12.3457)
+    expect(triggerInput).toHaveValue(12.3456)
+  })
+
+  it('does not invent a tick or round a price when metadata is unavailable', () => {
+    render(
+      <PlaceOrderDialog
+        {...nifty}
+        priceType="LIMIT"
+        price={12.345678}
+        tickSize={null}
+      />
+    )
+
+    const [, priceInput] = screen.getAllByRole('spinbutton')
+    expect(priceInput).toHaveAttribute('step', 'any')
+    fireEvent.blur(priceInput)
+    expect(priceInput).toHaveValue(12.345678)
+    expect(screen.getByText('Tick size unavailable')).toBeInTheDocument()
   })
 
   it('renders inside the container it is given', () => {

@@ -40,7 +40,7 @@ import { useOptionChainPreferences } from '@/hooks/useOptionChainPreferences'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { putCallRatio } from '@/lib/putCallRatio'
 import { serverSentence } from '@/lib/serverSentence'
-import { formatRatio } from '@/lib/trading/format'
+import { fmtPrice, formatRatio } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import type { BarDataSource, BarStyle, ColumnKey, OptionStrike } from '@/types/option-chain'
@@ -77,9 +77,25 @@ function formatInLakhs(num: number | undefined | null): string {
   }
 }
 
-function formatPrice(num: number | undefined | null): string {
-  if (num === undefined || num === null) return '0.00'
-  return num.toFixed(2)
+/**
+ * Option quote prices use the contract's own tick size. The underlying quote
+ * uses the tick size for the exact resolved quote instrument when available.
+ * Missing or invalid metadata never triggers an assumed tick size.
+ */
+export function formatOptionChainPrice(
+  num: number | undefined | null,
+  instrumentTickSize?: number | null
+): string {
+  if (num === undefined || num === null || !Number.isFinite(num)) return '0.00'
+  if (
+    instrumentTickSize !== undefined &&
+    instrumentTickSize !== null &&
+    Number.isFinite(instrumentTickSize) &&
+    instrumentTickSize > 0
+  ) {
+    return fmtPrice(num, instrumentTickSize, 0)
+  }
+  return String(num)
 }
 
 /**
@@ -163,7 +179,7 @@ interface PlaceOrderParams {
   exchange: string
   action: 'BUY' | 'SELL'
   lotSize: number
-  tickSize: number
+  tickSize?: number
 }
 
 interface OptionChainRowProps {
@@ -249,19 +265,31 @@ const OptionChainRow = React.memo(function OptionChainRow({
       case 'ce_bid_qty':
         return <span className={numClass}>{ce?.bid_qty ?? 0}</span>
       case 'ce_bid':
-        return <span className={cn(numClass, 'text-red-500')}>{formatPrice(ce?.bid)}</span>
+        return (
+          <span className={cn(numClass, 'text-red-500')}>
+            {formatOptionChainPrice(ce?.bid, ce?.tick_size)}
+          </span>
+        )
       case 'ce_ltp':
         return (
           <span className={cn(numClass, 'font-semibold', ceFlashClass)}>
-            {formatPrice(ce?.ltp)}
+            {formatOptionChainPrice(ce?.ltp, ce?.tick_size)}
           </span>
         )
       case 'ce_ask':
-        return <span className={cn(numClass, 'text-green-500')}>{formatPrice(ce?.ask)}</span>
+        return (
+          <span className={cn(numClass, 'text-green-500')}>
+            {formatOptionChainPrice(ce?.ask, ce?.tick_size)}
+          </span>
+        )
       case 'ce_ask_qty':
         return <span className={numClass}>{ce?.ask_qty ?? 0}</span>
       case 'ce_spread':
-        return <span className={cn(numClass, ceSpreadClass)}>{formatPrice(ceSpread)}</span>
+        return (
+          <span className={cn(numClass, ceSpreadClass)}>
+            {formatOptionChainPrice(ceSpread, ce?.tick_size)}
+          </span>
+        )
       case 'ce_iv':
         return (
           <span className={cn(numClass, 'font-semibold', greekMutedClass(ce?.implied_volatility))}>
@@ -306,19 +334,31 @@ const OptionChainRow = React.memo(function OptionChainRow({
       case 'pe_bid_qty':
         return <span className={numClass}>{pe?.bid_qty ?? 0}</span>
       case 'pe_bid':
-        return <span className={cn(numClass, 'text-red-500')}>{formatPrice(pe?.bid)}</span>
+        return (
+          <span className={cn(numClass, 'text-red-500')}>
+            {formatOptionChainPrice(pe?.bid, pe?.tick_size)}
+          </span>
+        )
       case 'pe_ltp':
         return (
           <span className={cn(numClass, 'font-semibold', peFlashClass)}>
-            {formatPrice(pe?.ltp)}
+            {formatOptionChainPrice(pe?.ltp, pe?.tick_size)}
           </span>
         )
       case 'pe_ask':
-        return <span className={cn(numClass, 'text-green-500')}>{formatPrice(pe?.ask)}</span>
+        return (
+          <span className={cn(numClass, 'text-green-500')}>
+            {formatOptionChainPrice(pe?.ask, pe?.tick_size)}
+          </span>
+        )
       case 'pe_ask_qty':
         return <span className={numClass}>{pe?.ask_qty ?? 0}</span>
       case 'pe_spread':
-        return <span className={cn(numClass, peSpreadClass)}>{formatPrice(peSpread)}</span>
+        return (
+          <span className={cn(numClass, peSpreadClass)}>
+            {formatOptionChainPrice(peSpread, pe?.tick_size)}
+          </span>
+        )
       case 'pe_iv':
         return (
           <span className={cn(numClass, 'font-semibold', greekMutedClass(pe?.implied_volatility))}>
@@ -400,7 +440,7 @@ const OptionChainRow = React.memo(function OptionChainRow({
                     exchange: optionExchange,
                     action: 'BUY',
                     lotSize: ce.lotsize ?? 1,
-                    tickSize: ce.tick_size ?? 0.05,
+                    tickSize: ce.tick_size ?? undefined,
                   })
                 }}
                 className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-green-600 text-white hover:bg-green-700"
@@ -416,7 +456,7 @@ const OptionChainRow = React.memo(function OptionChainRow({
                     exchange: optionExchange,
                     action: 'SELL',
                     lotSize: ce.lotsize ?? 1,
-                    tickSize: ce.tick_size ?? 0.05,
+                    tickSize: ce.tick_size ?? undefined,
                   })
                 }}
                 className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-600 text-white hover:bg-amber-700"
@@ -491,7 +531,7 @@ const OptionChainRow = React.memo(function OptionChainRow({
                     exchange: optionExchange,
                     action: 'BUY',
                     lotSize: pe.lotsize ?? 1,
-                    tickSize: pe.tick_size ?? 0.05,
+                    tickSize: pe.tick_size ?? undefined,
                   })
                 }}
                 className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-green-600 text-white hover:bg-green-700"
@@ -507,7 +547,7 @@ const OptionChainRow = React.memo(function OptionChainRow({
                     exchange: optionExchange,
                     action: 'SELL',
                     lotSize: pe.lotsize ?? 1,
-                    tickSize: pe.tick_size ?? 0.05,
+                    tickSize: pe.tick_size ?? undefined,
                   })
                 }}
                 className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-600 text-white hover:bg-amber-700"
@@ -581,7 +621,7 @@ export default function OptionChain() {
     action: 'BUY' | 'SELL'
     quantity: number
     lotSize: number
-    tickSize: number
+    tickSize?: number
   } | null>(null)
 
   // Re-sync exchange when broker capabilities load asynchronously
@@ -911,10 +951,10 @@ export default function OptionChain() {
               <CardContent className="p-4">
                 <div className="text-sm text-muted-foreground">{selectedUnderlying} Spot</div>
                 <div className="text-2xl font-bold text-primary">
-                  {formatPrice(data.underlying_ltp)}
+                  {formatOptionChainPrice(data.underlying_ltp, data.underlying_tick_size)}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  Prev Close: {formatPrice(data.underlying_prev_close)}
+                  Prev Close: {formatOptionChainPrice(data.underlying_prev_close, data.underlying_tick_size)}
                 </div>
               </CardContent>
             </Card>

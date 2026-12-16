@@ -41,7 +41,9 @@ def format_position_data(position_data):
                 key: value
                 if key.lower() in passthrough_fields
                 else (
-                    (int(value) if value == int(value) else value)
+                    value
+                    if key.lower() in {"average_price", "ltp", "last_price"}
+                    else (int(value) if value == int(value) else value)
                     if (key.lower() in quantity_fields and isinstance(value, (int, float)))
                     else (format_decimal(value) if isinstance(value, (int, float)) else value)
                 )
@@ -139,6 +141,8 @@ def get_positionbook_with_auth(
 
         # Format numeric values to 2 decimal places
         formatted_positions = format_position_data(positions_data)
+        from services.instrument_metadata import attach_tick_size
+        attach_tick_size(formatted_positions)
 
         return True, {"status": "success", "data": formatted_positions}, 200
     except BrokerBusyError as e:
