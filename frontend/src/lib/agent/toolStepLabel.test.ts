@@ -123,8 +123,7 @@ describe('groupToolSteps', () => {
       tool: 'create_view',
       tool_title: 'Draw Diagram',
       page: 'a'.repeat(64),
-      input: {},
-      result: { content: [] },
+      call: 'c'.repeat(64),
     }
     const reach = (id: string, server: string, tool: string): ToolCall => ({
       id,

@@ -17,8 +17,7 @@ const app: AgentMcpApp = {
   tool: 'create_view',
   tool_title: 'Draw Diagram',
   page: 'a'.repeat(64),
-  input: { elements: '[]' },
-  result: { content: [{ type: 'text', text: 'Diagram displayed' }] },
+  call: 'c'.repeat(64),
 }
 
 const call = (id: string, tool: string, extra: Partial<ToolCall> = {}): ToolCall => ({

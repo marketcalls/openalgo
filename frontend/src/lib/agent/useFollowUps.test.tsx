@@ -121,7 +121,7 @@ describe('useNextTurns', () => {
     expect(send.mock.calls).toEqual([['From the view'], ['A: NIFTY']])
   })
 
-  it('drops what is held when the trader opens another chat before the turn ends', () => {
+  it('never sends what is held for one chat into another', () => {
     const { send, hook } = nextTurns(true)
 
     act(() => {
@@ -138,5 +138,24 @@ describe('useNextTurns', () => {
     })
     expect(taken).toBe(true)
     expect(send.mock.calls).toEqual([['For chat 8']])
+  })
+
+  it('keeps what is held for a chat, and sends it once that chat is open and idle again', () => {
+    const { send, hook } = nextTurns(true)
+
+    act(() => {
+      hook.result.current.fromView('For chat 7')
+    })
+    hook.rerender({ running: false, chat: 8 })
+    hook.rerender({ running: true, chat: 7 })
+    expect(send).not.toHaveBeenCalled()
+    let second = true
+    act(() => {
+      second = hook.result.current.fromView('Another for chat 7')
+    })
+    expect(second).toBe(false)
+
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['For chat 7']])
   })
 })

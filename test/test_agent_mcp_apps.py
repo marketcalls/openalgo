@@ -300,12 +300,14 @@ class TestShowingTheView:
         (frame,) = _views(sink)
         assert (frame.server, frame.server_title, frame.tool) == ("draw", "Draw", "create_view")
         assert frame.tool_title == "Draw Diagram"
-        assert frame.input == {"elements": "[1, 2]"}
-        assert frame.result["structuredContent"] == {"checkpoint": "c1"}
         assert frame.tool_id == ""
         kept = mcp_app_store.stored(5, frame.page)
         assert kept is not None and kept.html == PAGE and kept.server == "draw"
         assert kept.resource_domains == ("https://esm.sh",)
+        assert kept.origin == mcp_app_store.origin_of(draw_connector().spec.url)
+        data = mcp_app_store.stored_call(5, frame.call)
+        assert data is not None and data["input"] == {"elements": "[1, 2]"}
+        assert data["result"]["structuredContent"] == {"checkpoint": "c1"}
 
     def test_a_tool_with_no_view_reads_no_page(self, connected, pages):
         sink = viz_sink.new_sink()
@@ -413,8 +415,7 @@ APP_FRAME = McpApp(
     tool="create_view",
     tool_title="Draw Diagram",
     page="a" * 64,
-    input={"elements": "[]"},
-    result={"content": [{"type": "text", "text": "ok"}]},
+    call="c" * 64,
 )
 
 
@@ -459,9 +460,28 @@ class TestTheTurn:
             "tool": "create_view",
             "tool_title": "Draw Diagram",
             "page": "a" * 64,
-            "input": {"elements": "[]"},
-            "result": {"content": [{"type": "text", "text": "ok"}]},
+            "call": "c" * 64,
         }
+
+    def test_a_stored_view_is_a_small_reference_however_large_its_data(self, connected, pages):
+        from blueprints.agent import _TurnRecorder
+
+        connected.call_result = {
+            "content": [{"type": "text", "text": "x" * (apps.MAX_VIEW_DATA_BYTES // 2)}]
+        }
+        sink = viz_sink.new_sink()
+        _draw(_context(sink))
+        (frame,) = _views(sink)
+
+        recorder = _TurnRecorder()
+        recorder.observe({"type": "tool_start", "id": "c1", "name": "call_mcp_tool"})
+        recorder.observe({"type": "tool_end", "id": "c1", "name": "call_mcp_tool", "ok": True})
+        recorder.observe({**frame.to_dict(), "tool_id": "c1"})
+
+        (kept,) = [call["app"] for call in recorder.tools if "app" in call]
+        assert len(json.dumps(kept)) < 1024
+        data = mcp_app_store.stored_call(5, kept["call"])
+        assert data is not None and len(json.dumps(data)) > apps.MAX_VIEW_DATA_BYTES // 2
 
 
 class TestWhichTurnsShowViews:
@@ -545,8 +565,15 @@ def _apps_app():
     return app
 
 
-def _kept(chat: int, server: str = "draw") -> str:
-    digest = mcp_app_store.keep(chat, server, apps.ViewPage(uri=URI, html=PAGE))
+def _kept(chat: int, server: str = "draw", url: str | None = None) -> str:
+    origin = mcp_app_store.origin_of(url or draw_connector().spec.url)
+    digest = mcp_app_store.keep(chat, server, apps.ViewPage(uri=URI, html=PAGE), origin)
+    assert digest is not None
+    return digest
+
+
+def _kept_call(chat: int) -> str:
+    digest = mcp_app_store.keep_call(chat, {"input": {"id": "c1"}, "result": {"content": []}})
     assert digest is not None
     return digest
 
@@ -571,6 +598,19 @@ class TestTheFramePage:
         assert "form-action 'none'" in directives and "base-uri 'none'" in directives
         assert "[" not in policy, "a browser drops an IPv6 host source as invalid"
         assert answer.headers["X-Content-Type-Options"] == "nosniff"
+
+    def test_it_keeps_no_referrer_under_the_apps_security_headers(self):
+        from blueprints.agent_apps import FRAME_POLICY
+        from csp import apply_csp_middleware
+
+        app = _apps_app()
+        apply_csp_middleware(app)
+        client = app.test_client()
+
+        answer = client.get("/agent/api/apps/frame")
+        assert answer.headers["Referrer-Policy"] == "no-referrer"
+        assert answer.headers["Content-Security-Policy"] == FRAME_POLICY
+        assert client.get("/login").headers["Referrer-Policy"] != "no-referrer"
 
     def test_it_holds_no_view_and_takes_one_only_from_the_chat_that_holds_it(self):
         from blueprints.agent_apps import FRAME_PAGE
@@ -613,6 +653,30 @@ class TestThePageRoute:
         answer = signed_in(_apps_app(), ALICE).get(f"/agent/api/apps/{chats.mine}/{digest}")
 
         assert answer.status_code == 404 and PAGE.encode() not in answer.data
+
+    def test_a_page_whose_connector_now_points_elsewhere_is_not_sent(self, monkeypatch, chats):
+        digest = _kept(chats.mine)
+        register(monkeypatch, (draw_connector(url="https://elsewhere.example.invalid/mcp"),))
+
+        answer = signed_in(_apps_app(), ALICE).get(f"/agent/api/apps/{chats.mine}/{digest}")
+
+        assert answer.status_code == 404 and PAGE.encode() not in answer.data
+        assert "points to another server" in answer.get_json()["message"]
+
+    def test_the_owner_gets_a_views_input_and_result_as_json(self, chats):
+        call = _kept_call(chats.mine)
+        client = signed_in(_apps_app(), ALICE)
+
+        answer = client.get(f"/agent/api/apps/{chats.mine}/calls/{call}")
+
+        assert answer.status_code == 200
+        assert answer.headers["Content-Type"].startswith("application/json")
+        assert answer.headers["X-Content-Type-Options"] == "nosniff"
+        assert answer.headers["Cache-Control"] == "private, no-store"
+        assert answer.get_json()["data"] == {"input": {"id": "c1"}, "result": {"content": []}}
+        theirs = _kept_call(chats.theirs)
+        for path in (f"{chats.theirs}/calls/{theirs}", f"{chats.mine}/calls/{'0' * 64}"):
+            assert client.get(f"/agent/api/apps/{path}").status_code == 404
 
     def test_another_users_chat_is_not_found(self, chats):
         theirs = _kept(chats.theirs)
@@ -675,22 +739,106 @@ class TestAViewsCalls:
         names = [tool["name"] for tool in answer.get_json()["data"]["tools"]]
         assert names == ["read_me", "create_view", "save_checkpoint"]
 
-    def test_ask_first_waits_for_the_trader_then_runs(self, monkeypatch, chats):
+    def _asks_first(self, monkeypatch) -> AppServer:
         server = AppServer()
         _install(
             monkeypatch,
             server,
             draw_connector(tool_permissions=(("save_checkpoint", "ask"),)),
         )
+        return server
+
+    def test_ask_first_runs_once_on_the_approval_its_dialog_opened(self, monkeypatch, chats):
+        server = self._asks_first(monkeypatch)
         page = _kept(chats.mine)
         params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
 
         asked = self._rpc(chats.mine, page, "tools/call", params)
-        assert asked.status_code == 409 and asked.get_json()["needs_approval"] is True
+        body = asked.get_json()
+        assert asked.status_code == 409 and body["needs_approval"] is True
+        approval = body["approval_id"]
+        assert isinstance(approval, str) and len(approval) >= 20
         assert "tools/call" not in server.methods()
 
-        approved = self._rpc(chats.mine, page, "tools/call", params, approved=True)
+        allowed = {"id": approval, "approved": True}
+        approved = self._rpc(chats.mine, page, "tools/call", params, approval=allowed)
         assert approved.status_code == 200 and server.methods().count("tools/call") == 1
+
+        again = self._rpc(chats.mine, page, "tools/call", params, approval=allowed)
+        assert again.status_code == 403 and server.methods().count("tools/call") == 1
+
+    def test_a_bare_approved_flag_runs_nothing(self, monkeypatch, chats):
+        server = self._asks_first(monkeypatch)
+        params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
+
+        answer = self._rpc(chats.mine, _kept(chats.mine), "tools/call", params, approved=True)
+
+        assert answer.status_code == 409 and "tools/call" not in server.methods()
+
+    def test_an_approval_runs_only_the_call_and_chat_it_was_opened_for(self, monkeypatch, chats):
+        server = self._asks_first(monkeypatch)
+        page = _kept(chats.mine)
+        params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
+        approval = self._rpc(chats.mine, page, "tools/call", params).get_json()["approval_id"]
+        allowed = {"id": approval, "approved": True}
+
+        other = {"name": "save_checkpoint", "arguments": {"id": "c2"}}
+        assert self._rpc(chats.mine, page, "tools/call", other, approval=allowed).status_code == 403
+        theirs = _kept(chats.theirs)
+        answer = self._rpc(chats.theirs, theirs, "tools/call", params, user=BOB, approval=allowed)
+        assert answer.status_code == 403
+        assert "tools/call" not in server.methods()
+
+    def test_an_approved_call_writes_the_audit_rows_of_an_approved_action_from_the_view(
+        self, monkeypatch, chats
+    ):
+        from database import agent_db
+        from services.agent.tools.mcp import MCP_ACTION_TOOL
+
+        self._asks_first(monkeypatch)
+        page = _kept(chats.mine)
+        params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
+        approval = self._rpc(chats.mine, page, "tools/call", params).get_json()["approval_id"]
+        self._rpc(chats.mine, page, "tools/call", params, approval={"id": approval, "approved": True})
+
+        rows = sorted(agent_db.list_audit(conversation_id=chats.mine), key=lambda row: row["id"])
+        assert [row["phase"] for row in rows] == ["decision", "attempt", "result"]
+        assert {row["tool"] for row in rows} == {MCP_ACTION_TOOL}
+        decision, attempt, result = rows
+        called = {"server": "draw", "tool": "save_checkpoint", "arguments": {"id": "c1"}}
+        assert decision["ok"] is True and decision["args"] == {**called, "source": "view"}
+        assert decision["response"] == {"approved": True, "actor": ALICE}
+        assert attempt["args"] == {**called, "source": "view"}
+        assert result["ok"] is True
+        assert result["response"] == {"server": "draw", "tool": "save_checkpoint", "ok": True,
+                                      "source": "view"}
+
+    def test_a_declined_call_runs_nothing_and_its_decision_is_recorded(self, monkeypatch, chats):
+        from database import agent_db
+
+        server = self._asks_first(monkeypatch)
+        page = _kept(chats.mine)
+        params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
+        approval = self._rpc(chats.mine, page, "tools/call", params).get_json()["approval_id"]
+
+        declined = {"id": approval, "approved": False}
+        answer = self._rpc(chats.mine, page, "tools/call", params, approval=declined)
+
+        assert answer.status_code == 403 and "tools/call" not in server.methods()
+        (row,) = agent_db.list_audit(conversation_id=chats.mine)
+        assert row["phase"] == "decision" and row["ok"] is False
+        assert row["args"]["source"] == "view"
+
+    def test_a_view_reaches_nothing_once_its_connector_points_elsewhere(self, monkeypatch, chats):
+        page = _kept(chats.mine)
+        server = AppServer()
+        _install(monkeypatch, server, draw_connector(url="https://elsewhere.example.invalid/mcp"))
+
+        answer = self._rpc(chats.mine, page, "tools/list")
+
+        assert answer.status_code == 403
+        assert "points to another server" in answer.get_json()["message"]
+        assert server.methods() == []
 
     def test_a_blocked_tool_never_runs(self, monkeypatch, chats):
         server = AppServer()

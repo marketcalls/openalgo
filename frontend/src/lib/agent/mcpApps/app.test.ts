@@ -8,6 +8,7 @@ import type { ToolCall } from '@/api/agent'
 import { appToolDefinition, connectorOf, readMcpApp, usedAnything, usedInChat } from './app'
 
 const PAGE = 'a'.repeat(64)
+const CALL = 'c'.repeat(64)
 
 const APP = {
   server: 'excalidraw',
@@ -15,8 +16,7 @@ const APP = {
   tool: 'create_view',
   tool_title: 'Draw Diagram',
   page: PAGE,
-  input: { elements: '[]' },
-  result: { content: [{ type: 'text', text: 'ok' }] },
+  call: CALL,
 }
 
 function call(overrides: Partial<ToolCall> = {}): ToolCall {
@@ -38,6 +38,8 @@ describe('readMcpApp', () => {
     for (const bad of [
       { ...APP, page: '../../etc/passwd' },
       { ...APP, page: PAGE.toUpperCase() },
+      { ...APP, call: '../calls' },
+      { ...APP, call: undefined },
       { ...APP, server: 'Excalidraw' },
       { ...APP, server: '../x' },
       { ...APP, tool: '' },
@@ -54,14 +56,11 @@ describe('readMcpApp', () => {
       ...APP,
       server_title: 7,
       tool_title: undefined,
-      input: [],
-      result: 'x',
     })
     expect(read).toMatchObject({
       server_title: 'excalidraw',
       tool_title: 'create_view',
-      input: {},
-      result: { content: [] },
+      call: CALL,
     })
   })
 

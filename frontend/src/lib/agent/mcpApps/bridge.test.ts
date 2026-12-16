@@ -255,6 +255,21 @@ describe('the method table', () => {
     expect(h.calls.modes).toEqual(['fullscreen', 'inline'])
   })
 
+  it('goes full screen only after the trader used the view', async () => {
+    const h = harness()
+    await h.connect()
+    h.setEngaged(false)
+    expect((await h.request('ui/request-display-mode', { mode: 'fullscreen' }))?.result).toEqual({
+      mode: 'inline',
+    })
+    expect(h.calls.modes).toEqual([])
+    h.setEngaged(true)
+    expect((await h.request('ui/request-display-mode', { mode: 'fullscreen' }))?.result).toEqual({
+      mode: 'fullscreen',
+    })
+    expect(h.calls.modes).toEqual(['fullscreen'])
+  })
+
   it('refuses methods outside the table with -32601', async () => {
     const h = harness()
     await h.connect()

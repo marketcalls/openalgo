@@ -60,6 +60,21 @@ describe('a declared host', () => {
     expect(normalizeAppDomain('ws://127.0.0.1:5000', local)).toBeNull()
   })
 
+  it("never keeps OpenAlgo's own origin under any loopback name", () => {
+    for (const own of ['http://127.0.0.1:5000', 'http://localhost:5000', 'http://[::1]:5000']) {
+      const local = { websockets: true, loopback: true, own }
+      for (const entry of [
+        'http://127.0.0.1:5000',
+        'http://localhost:5000',
+        'ws://localhost:5000',
+        'ws://127.0.0.1:5000',
+      ]) {
+        expect(normalizeAppDomain(entry, local), `${entry} under ${own}`).toBeNull()
+      }
+      expect(normalizeAppDomain('http://localhost:5001', local)).toBe('http://localhost:5001')
+    }
+  })
+
   it("never keeps OpenAlgo's own origin, by name, by port or by wildcard", () => {
     const local = { ...FILTER, loopback: true }
     expect(normalizeAppDomain('http://127.0.0.1:5000', local)).toBeNull()

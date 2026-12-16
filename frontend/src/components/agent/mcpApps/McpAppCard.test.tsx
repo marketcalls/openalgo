@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMcpApp } from '@/api/agent'
 import type { ViewPage } from '@/api/agentApps'
+import type { AppCall } from '@/lib/agent/mcpApps/bridge'
 import type { AppFrameAdapter } from '@/lib/agent/mcpApps/frameHost'
 import { ViewHostContext } from '@/lib/agent/viewScope'
 import { customConnector } from '@/test/mcpFixtures'
@@ -10,15 +11,20 @@ import { McpAppCard } from './McpAppCard'
 
 const api = vi.hoisted(() => ({
   getViewPage: vi.fn(),
+  getViewCall: vi.fn(),
   callViewRpc: vi.fn(),
   getMcpConnectors: vi.fn(),
 }))
 
-const mounted = vi.hoisted(() => ({ adapter: null as AppFrameAdapter | null }))
+const mounted = vi.hoisted(() => ({
+  adapter: null as AppFrameAdapter | null,
+  call: null as AppCall | null,
+}))
 
 vi.mock('@/api/agentApps', async (actual) => ({
   ...(await actual<typeof import('@/api/agentApps')>()),
   getViewPage: api.getViewPage,
+  getViewCall: api.getViewCall,
   callViewRpc: api.callViewRpc,
 }))
 
@@ -28,6 +34,7 @@ vi.mock('@/lib/agent/mcpApps/frameHost', async (actual) => {
     ...real,
     mountAppFrame: (options: Parameters<typeof real.mountAppFrame>[0]) => {
       mounted.adapter = options.adapter
+      mounted.call = options.call
       return real.mountAppFrame(options)
     },
   }
@@ -44,7 +51,11 @@ const app: AgentMcpApp = {
   tool: 'create_view',
   tool_title: 'Draw Diagram',
   page: 'b'.repeat(64),
-  input: {},
+  call: 'c'.repeat(64),
+}
+
+const callData = {
+  input: { elements: '[]' },
   result: { content: [{ type: 'text', text: 'Diagram displayed' }] },
 }
 
@@ -56,6 +67,22 @@ const viewPage: ViewPage = {
   resource_domains: ['https://esm.sh'],
   border: true,
   loopback: false,
+}
+
+async function askFirst(_chat: number, request: { approval?: { approved: boolean } }) {
+  if (request.approval?.approved) {
+    return { ok: true, result: { content: [{ type: 'text', text: 'saved' }] } }
+  }
+  if (request.approval) {
+    return { ok: false, status: 403, code: -32000, message: 'The trader did not allow this call.' }
+  }
+  return {
+    ok: false,
+    status: 409,
+    code: -32000,
+    message: 'Ask first',
+    approval: { id: 'ap1', tool: 'save_checkpoint', title: 'Excalidraw', arguments: { id: 'c1' } },
+  }
 }
 
 function card(sendMessage?: (text: string) => boolean) {
@@ -79,7 +106,10 @@ describe('a connector view card', () => {
   beforeEach(() => {
     api.getViewPage.mockReset()
     api.callViewRpc.mockReset()
+    api.getViewCall.mockReset()
+    api.getViewCall.mockResolvedValue(callData)
     mounted.adapter = null
+    mounted.call = null
     api.getMcpConnectors.mockReset()
     api.getMcpConnectors.mockResolvedValue({
       servers: [customConnector({ key: 'excalidraw', title: 'Excalidraw' })],
@@ -94,6 +124,14 @@ describe('a connector view card', () => {
     await drawn()
     expect(screen.getByRole('button', { name: 'Report this view' })).toBeInTheDocument()
     expect(api.getViewPage).toHaveBeenCalledWith(7, app.page, expect.anything())
+  })
+
+  it("gives the view its call's kept input and result, read by digest", async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    card()
+    await drawn()
+    expect(api.getViewCall).toHaveBeenCalledWith(7, app.call, expect.anything())
+    expect(mounted.call).toMatchObject(callData)
   })
 
   it('loads the view in a frame with an opaque origin, never the page as a document', async () => {
@@ -131,17 +169,7 @@ describe('a connector view card', () => {
 
   it('asks the trader about one Ask first call at a time and refuses another meanwhile', async () => {
     api.getViewPage.mockResolvedValue(viewPage)
-    api.callViewRpc.mockImplementation(async (_chat: number, request: { approved?: boolean }) =>
-      request.approved
-        ? { ok: true, result: { content: [{ type: 'text', text: 'saved' }] } }
-        : {
-            ok: false,
-            status: 409,
-            code: -32000,
-            message: 'Ask first',
-            approval: { tool: 'save_checkpoint', title: 'Excalidraw', arguments: { id: 'c1' } },
-          }
-    )
+    api.callViewRpc.mockImplementation(askFirst)
     card()
     await drawn()
     const adapter = mounted.adapter as AppFrameAdapter
@@ -155,6 +183,27 @@ describe('a connector view card', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Allow once' }))
     await expect(first).resolves.toEqual({ content: [{ type: 'text', text: 'saved' }] })
     expect(api.callViewRpc).toHaveBeenCalledTimes(3)
+    expect(api.callViewRpc).toHaveBeenLastCalledWith(
+      7,
+      expect.objectContaining({ approval: { id: 'ap1', approved: true } })
+    )
+  })
+
+  it('tells OpenAlgo when the trader declines, so the decision is recorded', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    api.callViewRpc.mockImplementation(askFirst)
+    card()
+    await drawn()
+    const adapter = mounted.adapter as AppFrameAdapter
+    const asked = adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Decline' })
+    )
+    await expect(asked).rejects.toMatchObject({ message: 'The trader did not allow this call.' })
+    expect(api.callViewRpc).toHaveBeenLastCalledWith(
+      7,
+      expect.objectContaining({ approval: { id: 'ap1', approved: false } })
+    )
   })
 
   it('asks about one link at a time and refuses another meanwhile', async () => {
@@ -174,14 +223,14 @@ describe('a connector view card', () => {
     opened.mockRestore()
   })
 
-  it("sends a view's message as the trader's, and refuses one while another waits", async () => {
+  it("sends a view's message as from the view, and refuses one while another waits", async () => {
     api.getViewPage.mockResolvedValue(viewPage)
     const sendMessage = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false)
     card(sendMessage)
     await drawn()
     const adapter = mounted.adapter as AppFrameAdapter
     await adapter.sendMessage('Explain this diagram')
-    expect(sendMessage).toHaveBeenCalledWith('Explain this diagram')
+    expect(sendMessage).toHaveBeenCalledWith('From Excalidraw: Explain this diagram')
     await expect(adapter.sendMessage('And this one')).rejects.toMatchObject({
       message: 'Another message from a view is waiting for the running turn to end.',
     })
