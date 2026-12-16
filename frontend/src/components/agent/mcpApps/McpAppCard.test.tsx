@@ -146,7 +146,7 @@ describe('a connector view card', () => {
     await drawn()
     const adapter = mounted.adapter as AppFrameAdapter
     const first = adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
-    const dialog = await screen.findByRole('alertdialog')
+    const dialog = await screen.findByRole('dialog')
     await expect(
       adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
     ).rejects.toMatchObject({
@@ -164,7 +164,7 @@ describe('a connector view card', () => {
     await drawn()
     const adapter = mounted.adapter as AppFrameAdapter
     const first = adapter.openLink('https://excalidraw.com/')
-    const dialog = await screen.findByRole('alertdialog')
+    const dialog = await screen.findByRole('dialog')
     await expect(adapter.openLink('https://example.com/')).rejects.toMatchObject({
       message: 'The trader is still answering another link from this view.',
     })
