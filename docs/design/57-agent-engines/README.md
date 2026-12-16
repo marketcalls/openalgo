@@ -1171,8 +1171,9 @@ engine's own: an API model's provider key is not handed to OpenCode.
 Model catalog (`ModelList.refresh`, `catalogs.py`): opencode answers its
 model list from its models.dev cache with `OPENCODE_DISABLE_MODELS_FETCH=1`,
 which every listing sets. Every 3 hours on the wall clock, asked by the agent
-clock every 10 minutes and recorded in the `engine_catalogs_read` setting,
-discovery refetches it: opencode 1.19 runs `models --refresh` first; opencode
+clock every 10 minutes and recorded in the `engine_catalogs_read` setting
+(a record later than now counts as due), discovery refetches it for an
+installed engine switched on: opencode 1.19 runs `models --refresh` first; opencode
 2.5.1, which refuses that flag, lists without the switch, stays open 10
 seconds while its own refetch runs and lists again in a second session.
 Neither spends a prompt, and `acp` never starts the trader's service. A kept

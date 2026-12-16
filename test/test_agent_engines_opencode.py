@@ -38,6 +38,7 @@ from agent_engines_harness import (
     signed_in,
     wait_until,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
@@ -3228,8 +3229,15 @@ class TestCatalogSchedule:
         monkeypatch.setattr(
             discovery, "request_refresh", lambda *args, **kwargs: asked.append(kwargs) or True
         )
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(True))
         yield asked
         catalogs.forget()
+
+    @staticmethod
+    def switch(enabled: bool) -> agent_engines_db.EngineSwitch:
+        return agent_engines_db.EngineSwitch(
+            enabled=enabled, confinement="confined", confinement_reason=None
+        )
 
     def test_an_engine_never_refetched_is_refetched_at_the_first_look(self, asked):
         assert catalogs.check(now=1_000_000.0) == ["opencode"]
@@ -3259,6 +3267,32 @@ class TestCatalogSchedule:
         agent_db.set_setting(agent_db.SETTING_ENGINE_CATALOGS_READ, stored)
 
         assert catalogs.check(now=1_000_000.0) == ["opencode"]
+
+    def test_a_record_from_the_future_counts_as_due(self, asked):
+        agent_db.set_setting(
+            agent_db.SETTING_ENGINE_CATALOGS_READ, json.dumps({"opencode": 1_000_000.0 + 60})
+        )
+
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+        assert catalogs.read_at() == {"opencode": 1_000_000.0}
+
+    def test_an_engine_switched_off_is_not_refetched_until_it_is_on(self, asked, monkeypatch):
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(False))
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert catalogs.read_at() == {}
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(True))
+        catalogs.forget()
+        assert catalogs.check(now=1_000_000.0 + 60) == ["opencode"]
+
+    def test_a_switch_that_cannot_be_read_skips_the_engine(self, asked, monkeypatch):
+        def unreadable(_kind):
+            raise SQLAlchemyError("locked")
+
+        monkeypatch.setattr(agent_engines_db, "engine_switch", unreadable)
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert asked == []
 
     def test_an_engine_not_installed_is_never_refetched(self, client, engines, monkeypatch):
         set_knobs(engines.home, "opencode", missing=True)

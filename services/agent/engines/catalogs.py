@@ -3,9 +3,10 @@
 it again past its cache, so a model its maker adds appears by itself.
 
 The agent clock asks :func:`check` on every tick; it looks at most once per
-``check_every_s`` and, for each installed engine whose last refetch is
-``every_s`` old on the wall clock, records the time and has discovery refetch
-it on its next check. No prompt is spent.
+``check_every_s`` and, for each installed engine switched on whose last
+refetch is ``every_s`` old on the wall clock, or recorded later than now,
+records the time and has discovery refetch it on its next check. No prompt is
+spent.
 """
 
 from __future__ import annotations
@@ -13,9 +14,11 @@ from __future__ import annotations
 import json
 import time
 
-from database import agent_db
+from sqlalchemy.exc import SQLAlchemyError
+
+from database import agent_db, agent_engines_db
 from services.agent.engines import discovery
-from services.agent.engines.spec import EngineSpec, all_specs
+from services.agent.engines.spec import CatalogRefresh, EngineSpec, all_specs
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -44,6 +47,21 @@ def read_at() -> dict[str, float]:
     }
 
 
+def _switched_on(kind: str) -> bool:
+    try:
+        return agent_engines_db.engine_switch(kind).enabled
+    except SQLAlchemyError:
+        logger.warning(f"Could not read whether {kind} is on for chats")
+        return False
+
+
+def _due(refresh: CatalogRefresh, read_at_s: float | None, now: float) -> bool:
+    if read_at_s is None:
+        return True
+    elapsed = now - read_at_s
+    return elapsed < 0 or elapsed >= refresh.every_s
+
+
 def check(now: float | None = None) -> list[str]:
     """Have discovery refetch the catalog of each engine that is due. Call with
     an app context. Returns the kinds asked for."""
@@ -64,7 +82,7 @@ def check(now: float | None = None) -> list[str]:
         state = discovery.current_state(spec.kind)
         if refresh is None or state is None or state.installed is not True:
             continue
-        if now - read.get(spec.kind, 0.0) >= refresh.every_s:
+        if _due(refresh, read.get(spec.kind), now) and _switched_on(spec.kind):
             due.append(spec.kind)
     if not due:
         return []
