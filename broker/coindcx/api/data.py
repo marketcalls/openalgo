@@ -1,0 +1,363 @@
+# CoinDCX market data: quotes, depth, history, multiquotes. All public, unsigned.
+#
+#   Spot     GET api.coindcx.com/exchange/ticker                 every market, one call
+#            GET api.coindcx.com/market_data/orderbook?pair=..   depth 1,5,10,20,50,100,200
+#            GET api.coindcx.com/market_data/candles             1m, 15m, 1h, 1d only
+#   Futures  GET public.coindcx.com/market_data/v3/current_prices/futures/rt   every pair
+#            GET public.coindcx.com/market_data/v3/orderbook/{pair}-futures/{10|20|50}
+#            GET public.coindcx.com/market_data/candlesticks?pcode=f   1,5,15,30,60,240,480,1D
+#
+# Every failure raises: a quote, depth or history call never answers with zeros.
+
+import time
+from datetime import datetime, timedelta
+
+import pandas as pd
+import pytz
+
+from broker.coindcx.api.client import CoinDCXError, error_message, public_get
+from broker.coindcx.mapping.numbers import to_number
+from database.token_db import get_symbol_info
+from utils.logging import get_logger
+from utils.thread_safe_cache import LockedTTLCache
+
+logger = get_logger(__name__)
+
+IST = pytz.timezone("Asia/Kolkata")
+EXCHANGE = "CRYPTO"
+SPOT_TOKEN_PREFIX = "S:"
+
+# One snapshot call serves every symbol, so it is shared for a second.
+_snapshots = LockedTTLCache(maxsize=4, ttl=1.0)
+
+# OpenAlgo interval -> (native source resolution key, pandas rule or None)
+# Native keys: spot "1m","15m","1h","1d"; futures "1","5","15","30","60","240","1D".
+_SPOT_NATIVE = {"1m": "1m", "15m": "15m", "1h": "1h", "D": "1d"}
+_FUT_NATIVE = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h": "240", "D": "1D"}
+_RESAMPLE = {  # interval -> (source interval, rule)
+    "2m": ("1m", "2min"),
+    "3m": ("1m", "3min"),
+    "5m": ("1m", "5min"),
+    "10m": ("1m", "10min"),
+    "20m": ("1m", "20min"),
+    "30m": ("15m", "30min"),
+    "2h": ("1h", "2h"),
+    "3h": ("1h", "3h"),
+    "4h": ("1h", "4h"),
+}
+
+COLUMNS = ["timestamp", "open", "high", "low", "close", "volume", "oi"]
+
+
+def _snapshot(kind: str) -> dict:
+    """Spot: {market: ticker row}. Futures: {pair: price row}."""
+    cached = _snapshots.get(kind)
+    if cached is not None:
+        return cached
+    if kind == "spot":
+        status, data, text = public_get("/exchange/ticker")
+        if status != 200 or not isinstance(data, list):
+            raise CoinDCXError(f"Spot ticker failed: {error_message(data, status, text)}", status)
+        snap = {row["market"]: row for row in data if isinstance(row, dict) and row.get("market")}
+    else:
+        status, data, text = public_get("/market_data/v3/current_prices/futures/rt", host="public")
+        if status != 200 or not isinstance(data, dict) or not isinstance(data.get("prices"), dict):
+            raise CoinDCXError(
+                f"Futures prices failed: {error_message(data, status, text)}", status
+            )
+        snap = data["prices"]
+    _snapshots[kind] = snap
+    return snap
+
+
+def _price_fields(info):
+    """(ltp, high, low, change_pct, bid, ask) from the shared snapshot. Missing -> None."""
+    if info.instrumenttype == "SPOT":
+        row = _snapshot("spot").get(info.brsymbol)
+        if row is None:
+            raise CoinDCXError(f"No ticker for {info.brsymbol}")
+        return (
+            to_number(row.get("last_price")),
+            to_number(row.get("high")),
+            to_number(row.get("low")),
+            to_number(row.get("change_24_hour")),
+            to_number(row.get("bid")),
+            to_number(row.get("ask")),
+        )
+    row = _snapshot("futures").get(info.brsymbol)
+    if row is None:
+        raise CoinDCXError(f"No price for {info.brsymbol}")
+    return (
+        to_number(row.get("ls")),
+        to_number(row.get("h")),
+        to_number(row.get("l")),
+        to_number(row.get("pc")),
+        None,
+        None,
+    )
+
+
+def _resolve(symbol: str, exchange: str):
+    if str(exchange).upper() != EXCHANGE:
+        raise CoinDCXError(f"CoinDCX serves only the {EXCHANGE} exchange, not '{exchange}'")
+    info = get_symbol_info(symbol, EXCHANGE)
+    if not info or info.instrumenttype not in ("SPOT", "PERPFUT"):
+        raise CoinDCXError(f"Symbol '{symbol}' not found on {EXCHANGE}")
+    return info
+
+
+def _spot_pair(info) -> str:
+    token = str(info.token)
+    return token[len(SPOT_TOKEN_PREFIX) :] if token.startswith(SPOT_TOKEN_PREFIX) else token
+
+
+def _fetch_book(info, levels: int):
+    """(bids, asks) as lists of (price, qty), best first, at most `levels` long."""
+    if info.instrumenttype == "SPOT":
+        depth = min(d for d in (1, 5, 10, 20, 50, 100, 200) if d >= levels)
+        status, data, text = public_get(
+            "/market_data/orderbook", params={"pair": _spot_pair(info), "depth": depth}
+        )
+    else:
+        depth = min(d for d in (10, 20, 50) if d >= levels)
+        status, data, text = public_get(
+            f"/market_data/v3/orderbook/{info.brsymbol}-futures/{depth}", host="public"
+        )
+    if status != 200 or not isinstance(data, dict) or "bids" not in data or "asks" not in data:
+        raise CoinDCXError(f"Order book failed: {error_message(data, status, text)}", status)
+
+    def side(raw, reverse):
+        rows = []
+        for price, qty in (raw or {}).items():
+            p, q = to_number(price), to_number(qty)
+            if p is not None and q is not None:
+                rows.append((p, q))
+        rows.sort(key=lambda r: r[0], reverse=reverse)
+        return rows[:levels]
+
+    return side(data["bids"], True), side(data["asks"], False)
+
+
+class BrokerData:
+    """CoinDCX market data provider. The auth token is unused: every call is public."""
+
+    TIMEFRAME_MAP = {
+        k: k
+        for k in ("1m", "2m", "3m", "5m", "10m", "15m", "20m", "30m", "1h", "2h", "3h", "4h", "D")
+    }
+
+    def __init__(self, auth_token=None):
+        self.auth_token = auth_token
+        self.timeframe_map = self.TIMEFRAME_MAP
+
+    # -- quotes --------------------------------------------------------------
+
+    def _day_candles(self, info):
+        """(today_open, today_volume, previous_close) from the two latest daily bars."""
+        end = datetime.now(pytz.UTC)
+        df = self._fetch_native(info, "D", end - timedelta(days=4), end)
+        if df.empty:
+            return None, None, None
+        today = df.iloc[-1]
+        prev = df.iloc[-2]["close"] if len(df) > 1 else None
+        return today["open"], today["volume"], prev
+
+    def get_quotes(self, symbol: str, exchange: str) -> dict:
+        info = _resolve(symbol, exchange)
+        ltp, high, low, _pct, bid, ask = _price_fields(info)
+        if info.instrumenttype == "PERPFUT":
+            bids, asks = _fetch_book(info, 1)
+            bid = bids[0][0] if bids else None
+            ask = asks[0][0] if asks else None
+        open_, volume, prev_close = self._day_candles(info)
+        return {
+            "ltp": ltp,
+            "open": open_,
+            "high": high,
+            "low": low,
+            "volume": volume,
+            "prev_close": prev_close,
+            "bid": bid,
+            "ask": ask,
+        }
+
+    def get_multiquotes(self, symbols: list) -> list:
+        """Quotes for many symbols from the shared snapshots (one call per product).
+
+        The snapshots carry no open or volume, so `open` and `prev_close` are
+        the price 24 hours ago, derived from the 24-hour change, and volume is
+        left out. Use get_quotes for exact daily figures.
+        """
+        results = []
+        for item in symbols:
+            sym, exch = item["symbol"], item["exchange"]
+            try:
+                info = _resolve(sym, exch)
+                ltp, high, low, pct, bid, ask = _price_fields(info)
+                ago = ltp / (1 + pct / 100) if ltp is not None and pct is not None else None
+                results.append(
+                    {
+                        "symbol": sym,
+                        "exchange": exch,
+                        "data": {
+                            "ltp": ltp,
+                            "open": ago,
+                            "high": high,
+                            "low": low,
+                            "prev_close": ago,
+                            "bid": bid,
+                            "ask": ask,
+                        },
+                    }
+                )
+            except Exception as e:
+                if e.__class__.__name__ == "BrokerBusyError":
+                    raise
+                results.append({"symbol": sym, "exchange": exch, "error": str(e)})
+        return results
+
+    # -- depth ---------------------------------------------------------------
+
+    def get_depth(self, symbol: str, exchange: str) -> dict:
+        info = _resolve(symbol, exchange)
+        bids, asks = _fetch_book(info, 5)
+        quote = self.get_quotes(symbol, exchange)
+
+        def levels(rows):
+            out = [{"price": p, "quantity": q} for p, q in rows]
+            while len(out) < 5:
+                out.append({"price": 0, "quantity": 0})
+            return out
+
+        return {
+            "bids": levels(bids),
+            "asks": levels(asks),
+            "ltp": quote["ltp"],
+            "open": quote["open"],
+            "high": quote["high"],
+            "low": quote["low"],
+            "prev_close": quote["prev_close"],
+            "volume": quote["volume"],
+            "totalbuyqty": sum(q for _, q in bids),
+            "totalsellqty": sum(q for _, q in asks),
+        }
+
+    # -- history -------------------------------------------------------------
+
+    def get_history(self, symbol, exchange, interval, start_date, end_date) -> pd.DataFrame:
+        if interval not in self.TIMEFRAME_MAP:
+            raise CoinDCXError(
+                f"Unsupported interval '{interval}'. Supported: {', '.join(self.TIMEFRAME_MAP)}"
+            )
+        info = _resolve(symbol, exchange)
+        start = self._ist_day(start_date, end_of_day=False)
+        end = min(self._ist_day(end_date, end_of_day=True), datetime.now(pytz.UTC))
+        if end < start:
+            return pd.DataFrame(columns=COLUMNS)
+
+        native = _SPOT_NATIVE if info.instrumenttype == "SPOT" else _FUT_NATIVE
+        if interval in native:
+            df = self._fetch_native(info, interval, start, end)
+        else:
+            source, rule = _RESAMPLE[interval]
+            if source not in native:
+                raise CoinDCXError(f"Interval '{interval}' is not available for {symbol}")
+            df = self._resample(self._fetch_native(info, source, start, end), rule)
+        return df[
+            (df["timestamp"] >= int(start.timestamp())) & (df["timestamp"] <= int(end.timestamp()))
+        ].reset_index(drop=True)
+
+    @staticmethod
+    def _ist_day(value, end_of_day: bool):
+        """A YYYY-MM-DD date read as an IST calendar day, returned as UTC datetime."""
+        if isinstance(value, str):
+            day = datetime.strptime(value, "%Y-%m-%d")
+        else:
+            day = datetime(value.year, value.month, value.day)
+        day = day.replace(hour=23, minute=59, second=59) if end_of_day else day
+        return IST.localize(day).astimezone(pytz.UTC)
+
+    def _fetch_native(self, info, interval, start, end) -> pd.DataFrame:
+        """Candles in the product's own resolution, ascending, de-duplicated."""
+        rows = []
+        if info.instrumenttype == "SPOT":
+            end_ms, start_ms = int(end.timestamp() * 1000), int(start.timestamp() * 1000)
+            while end_ms >= start_ms:
+                status, data, text = public_get(
+                    "/market_data/candles",
+                    params={
+                        "pair": _spot_pair(info),
+                        "interval": _SPOT_NATIVE[interval],
+                        "startTime": start_ms,
+                        "endTime": end_ms,
+                        "limit": 1000,
+                    },
+                    timeout=30.0,
+                )
+                if status != 200 or not isinstance(data, list):
+                    raise CoinDCXError(
+                        f"Candles failed: {error_message(data, status, text)}", status
+                    )
+                rows.extend(data)
+                if len(data) < 1000:
+                    break
+                oldest = min(int(c["time"]) for c in data)
+                end_ms = oldest - 1  # candles come newest first
+        else:
+            status, data, text = public_get(
+                "/market_data/candlesticks",
+                params={
+                    "pair": info.brsymbol,
+                    "from": int(start.timestamp()),
+                    "to": int(end.timestamp()),
+                    "resolution": _FUT_NATIVE[interval],
+                    "pcode": "f",
+                },
+                host="public",
+                timeout=60.0,
+            )
+            if status != 200 or not isinstance(data, dict) or data.get("s") != "ok":
+                raise CoinDCXError(f"Candles failed: {error_message(data, status, text)}", status)
+            rows = data.get("data") or []
+
+        records = []
+        for c in rows:
+            o, h, lo, cl, v, t = (
+                to_number(c.get(k)) for k in ("open", "high", "low", "close", "volume", "time")
+            )
+            if None in (o, h, lo, cl, t):
+                continue
+            records.append(
+                {
+                    "timestamp": int(t // 1000),
+                    "open": o,
+                    "high": h,
+                    "low": lo,
+                    "close": cl,
+                    "volume": v if v is not None else 0.0,
+                    "oi": 0,
+                }
+            )
+        if not records:
+            return pd.DataFrame(columns=COLUMNS)
+        df = pd.DataFrame(records)
+        return (
+            df.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)[COLUMNS]
+        )
+
+    @staticmethod
+    def _resample(df: pd.DataFrame, rule: str) -> pd.DataFrame:
+        if df.empty:
+            return df
+        idx = pd.to_datetime(df["timestamp"], unit="s", utc=True)
+        frame = df.set_index(idx)
+        out = frame.resample(rule, origin="epoch", label="left", closed="left").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+        )
+        out = out.dropna(subset=["open"])
+        out["timestamp"] = (out.index.astype("int64") // 10**9).astype("int64")
+        out["oi"] = 0
+        return out.reset_index(drop=True)[COLUMNS]
+
+    def get_intervals(self) -> list:
+        return list(self.TIMEFRAME_MAP.keys())

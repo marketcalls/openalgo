@@ -90,6 +90,22 @@ so `BTCINR` ≈ 62,000 × 96 = **₹59,52,000** (₹59.52 L). This is exactly wh
 account's home currency — the same BTC contract is quoted ~62,000 on `BTCUSDFUT`
 (USD) and ~₹59.5 L on `BTCINR` (INR). Formatting must follow the instrument.
 
+### CoinDCX
+
+`brexchange = COINDCX`, exchange `CRYPTO`. CoinDCX lists spot markets and
+USDT-margined perpetual futures (`broker/coindcx/database/master_contract_db.py`).
+
+| Instrument | Venue native (`brsymbol`) | Token | OpenAlgo symbol | `instrumenttype` |
+| --- | --- | --- | --- | --- |
+| BTC/INR spot | `BTCINR` | `S:I-BTC_INR` | `BTCINR` | `SPOT` |
+| BTC/USDT spot | `BTCUSDT` | `S:B-BTC_USDT` | `BTCUSDT` | `SPOT` |
+| BTC perpetual (USDT margin) | `B-BTC_USDT` | `B-BTC_USDT` | `BTCUSDTFUT` | `PERPFUT` |
+
+A spot token is `S:` plus the pair, because the spot market and the futures
+contract share the pair string (`B-BTC_USDT`). Quantities are in units of the
+underlying (0.001 BTC), and `lotsize` is the instrument's quantity step.
+CoinDCX has no options.
+
 ### Other Contract Types
 
 `MOVE` (move options), `IRS` (interest-rate swaps), `SPREAD`, and `COMBO`
