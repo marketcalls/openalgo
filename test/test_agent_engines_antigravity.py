@@ -34,6 +34,7 @@ from agent_engines_harness import (
     calls,
     confine,
     isolate,
+    its_default_row,
     let_in,
     my_sid,
     scratch_agent_db,
@@ -74,6 +75,7 @@ requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno packag
 
 USER = "engines-antigravity-tests"
 ENGINES = "/agent/api/engines"
+CATALOG = "/agent/api/model-catalog"
 STREAM = "/agent/api/chat/stream"
 KIND = "antigravity"
 CLI = "agy"
@@ -2245,9 +2247,7 @@ def enable(client) -> str:
     confine(KIND)
     status, body = ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/{KIND}/models", {"model": None})
-    assert status == 201, body
-    return body["data"]["id"]
+    return its_default_row(KIND)["id"]
 
 
 @requires_agno
@@ -3133,7 +3133,7 @@ class TestModelListing:
         sign_in_and_list()
         on(client)
 
-        default = add_model(client, None)
+        default = its_default_row(KIND)
         pro = add_model(client, "gemini-3-pro")
         flash = add_model(client, "gemini-3-flash")
         status, body = ask(client, "post", f"{ENGINES}/{KIND}/models", {"model": "gemini-9"})
@@ -3149,6 +3149,45 @@ class TestModelListing:
         assert [default["supports_reasoning"], pro["supports_reasoning"]] == [False, True]
         assert flash["supports_reasoning"] is False
         assert status == 400 and "Choose one of the models Antigravity lists" in body["message"]
+
+    @pytest.mark.parametrize(
+        ("select", "default_thinks"),
+        [(AGY_SELECT, False), ([AGY_SELECT[1], AGY_SELECT[0], AGY_SELECT[2]], True)],
+        ids=["default-without-levels", "default-with-levels"],
+    )
+    def test_the_model_menu_offers_its_default_then_its_models_with_their_thinking(
+        self, client, engines, select, default_thinks
+    ):
+        set_knobs(engines.home, CLI, model_select=select, levels=AGY_LEVELS)
+        sign_in_and_list()
+        on(client)
+
+        status, body = ask(client, "get", CATALOG)
+        picked_status, picked = ask(
+            client,
+            "post",
+            f"{CATALOG}/pick",
+            {"ai": f"engine:{KIND}", "model": f"{KIND}/gemini-3-pro"},
+        )
+
+        assert status == 200, body
+        (antigravity,) = [ai for ai in body["data"] if ai["key"] == f"engine:{KIND}"]
+        assert (antigravity["title"], antigravity["default"]) == (TITLE, f"{KIND}/default")
+        thinks = {option["id"]: bool(option.get("levels")) for option in LISTED}
+        assert [
+            (model["name"], model["label"], model["reasoning"]) for model in antigravity["models"]
+        ] == [
+            (f"{KIND}/default", "Its default model", default_thinks),
+            *(
+                (f"{KIND}/{option['value']}", option["name"], thinks[option["value"]])
+                for option in select
+            ),
+        ]
+        assert picked_status == 200, picked
+        assert (picked["data"]["display_name"], picked["data"]["supports_reasoning"]) == (
+            "Antigravity: Gemini 3 Pro",
+            True,
+        )
 
 
 @requires_agno

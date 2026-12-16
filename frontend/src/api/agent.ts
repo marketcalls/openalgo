@@ -30,10 +30,10 @@ import { webClient } from './client'
 /**
  * The provider kinds `ag_provider_model.provider_kind` accepts.
  *
- * `engine` is a row made by "Add as model" in Agent settings, never by the
- * model routes: it runs on a CLI engine signed in on the machine running
- * OpenAlgo, and its `model_name` is `<engine kind>/<model id>` or
- * `<engine kind>/default`.
+ * `engine` is a row made when an engine's model is first picked in the model
+ * menu, or by `addEngineModel`, never by the model routes: it runs on a CLI
+ * engine signed in on the machine running OpenAlgo, and its `model_name` is
+ * `<engine kind>/<model id>` or `<engine kind>/default`.
  */
 export type ProviderKind =
   | 'openai'
@@ -194,6 +194,11 @@ export interface AgentModel {
   supports_pdf?: boolean
   /** The model's input window from the catalogue; absent on an engine row, null when unknown. */
   context_window?: number | null
+  /**
+   * On an engine row only: the sentence a turn on it is refused with while
+   * OpenAlgo's own sign-ins to its engine lack the model's provider, else null.
+   */
+  sign_in_needed?: string | null
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -884,6 +889,26 @@ export interface AgentMedia {
   limit_bytes?: number
 }
 
+/**
+ * A connector tool's own view (MCP Apps) on the call that showed it. The page
+ * is kept on the server for the chat and named by its digest; it reaches the
+ * page only through `readMcpApp` in `lib/agent/mcpApps/app.ts`.
+ */
+export interface AgentMcpApp {
+  /** The connector's key. */
+  server: string
+  server_title: string
+  tool: string
+  tool_title: string
+  /** The kept page's digest: `/agent/api/apps/<chat>/<page>`. */
+  page: string
+  /**
+   * The digest of the arguments the tool ran with and its answer, as the view
+   * is told them: `/agent/api/apps/<chat>/calls/<call>`.
+   */
+  call: string
+}
+
 export interface ToolCall {
   id: string
   name: string
@@ -926,6 +951,8 @@ export interface ToolCall {
   duration?: number | null
   /** The images and videos the call's answer carried, when it was a connector's. */
   media?: AgentMedia[]
+  /** The connector's own view of the call's answer, shown in place of the step. */
+  app?: AgentMcpApp
   /**
    * How much of the answer's text came before the call, in UTF-16 code units:
    * where the answer splits into the messages either side of the step.
@@ -1262,6 +1289,47 @@ export async function listCatalogModels(
 export async function listModels(): Promise<AgentModel[]> {
   const response = await webClient.get<{ data: AgentModel[] }>(`${AGENT_API_BASE}/models`)
   return response.data.data ?? []
+}
+
+/** One model an AI offers, with the row that already stores it, if any. */
+export interface CatalogAiModel {
+  /** The stored model name a pick of it keeps. */
+  name: string
+  label: string
+  /** Whether it takes a reasoning effort. */
+  reasoning: boolean
+  row_id: number | null
+}
+
+/** Where an AI sits in the menu: a sign-in, an API key, or this computer. */
+export type CatalogSection = 'cloud' | 'api' | 'local'
+
+/** One connected provider or engine, and every model it offers. */
+export interface CatalogAi {
+  /** `engine:<kind>`, `plan`, `api:<kind>`, `litellm:<prefix>` or `local:<kind>`. */
+  key: string
+  title: string
+  section: CatalogSection
+  /** Whether a pick of a model with no row adds one; false lists only its rows. */
+  addable: boolean
+  /** The model the AI runs when none is chosen, by name. */
+  default: string | null
+  models: CatalogAiModel[]
+}
+
+/** Every AI the trader can pick from, in menu order: sign-ins, API keys, this computer. */
+export async function listModelCatalog(): Promise<CatalogAi[]> {
+  const response = await webClient.get<{ data: CatalogAi[] }>(`${AGENT_API_BASE}/model-catalog`)
+  return response.data.data ?? []
+}
+
+/** The model row for a model an AI lists, added on the server when it has none yet. */
+export async function pickCatalogModel(ai: string, model: string): Promise<AgentModel> {
+  const response = await webClient.post<{ data: AgentModel }>(
+    `${AGENT_API_BASE}/model-catalog/pick`,
+    { ai, model }
+  )
+  return response.data.data
 }
 
 /**
@@ -3009,6 +3077,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.catalog(), 'models', provider, chatOnly] as const,
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
+  modelCatalog: () => [...agentQueryKeys.models(), 'catalog'] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,

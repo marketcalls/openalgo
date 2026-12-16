@@ -350,6 +350,11 @@ class SignIn:
     ``per_provider`` is set for a CLI that keeps one sign-in per provider
     (OpenCode): its sign-in adds a provider or replaces a key, so the panel
     shows its sign-in and sign-out commands whatever sign-ins it has.
+
+    ``missing`` is set for per-provider sign-ins that are OpenAlgo's own
+    (``terminal_in_own_home``): given a model id and the ids the engine lists
+    now, the name of the sign-in that model needs and OpenAlgo's sign-ins lack,
+    or None when it has that sign-in or the listing offers the model anyway.
     """
 
     kind: str
@@ -362,6 +367,7 @@ class SignIn:
     code_pattern: re.Pattern[str] | None = None
     pasted: PastedCode | None = None
     terminal_in_own_home: bool = False
+    missing: Callable[[str, Collection[str]], str | None] | None = None
 
     def signed_out(self, title: str, then: str) -> str:
         """The sentence for a CLI OpenAlgo finds signed out, ending with ``then``. An
@@ -373,6 +379,12 @@ class SignIn:
             f"apart from your own {title}, and signing in or out of it never changes yours. "
             f"{then}"
         )
+
+    @staticmethod
+    def missing_sentence(provider: str) -> str:
+        """The sentence for a model whose ``provider`` OpenAlgo's own sign-ins lack,
+        both where the model is listed and when a turn on it is refused."""
+        return f"Sign in to {provider} for OpenAlgo on the Engines page."
 
     @property
     def started_by_openalgo(self) -> bool:
@@ -773,6 +785,8 @@ class EngineSpec:
             raise ValueError(f"{self.kind} has a kept private home but no private home")
         if self.private_home_per_instance and not self.private_home:
             raise ValueError(f"{self.kind} has a private home per install but no private home")
+        if self.sign_in.missing is not None and not self.sign_in.terminal_in_own_home:
+            raise ValueError(f"{self.kind} names missing sign-ins that are not OpenAlgo's own")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""

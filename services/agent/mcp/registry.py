@@ -355,6 +355,11 @@ class Connector:
     row: Any = field(default=None, compare=False)
 
     @property
+    def shows_views(self) -> bool:
+        """Whether the chat shows the views its tools ship (MCP Apps): the trader's switch, on by default."""
+        return self.row is None or getattr(self.row, "show_views", True) is not False
+
+    @property
     def key(self) -> str:
         return self.spec.key
 

@@ -32,6 +32,8 @@ const KEYS = {
   channels: agentQueryKeys.channels(),
   queue: agentQueryKeys.queue(7),
   otherQueue: agentQueryKeys.queue(8),
+  models: agentQueryKeys.models(),
+  modelCatalog: agentQueryKeys.modelCatalog(),
 }
 
 function mountAll() {
@@ -124,13 +126,13 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ list: 1, open: 1, bots: 1 })
   })
 
-  it('reads the engine listing again when a check finishes, and nothing else', async () => {
+  it('reads the engine listing and the model lists again when a check finishes, and nothing else', async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.engines).toBe(1))
 
     socket.push('agent_engines', {})
 
-    await waitFor(() => expect(reads.engines).toBe(2))
+    await waitFor(() => expect(reads).toMatchObject({ engines: 2, models: 2, modelCatalog: 2 }))
     expect(reads).toMatchObject({ list: 1, open: 1, chatgpt: 1, codexSignIn: 1 })
   })
 
@@ -193,6 +195,8 @@ describe('useAgentEvents', () => {
         channels: 2,
         queue: 2,
         otherQueue: 2,
+        models: 2,
+        modelCatalog: 2,
       })
     )
   })

@@ -123,7 +123,7 @@ describe('turnRefusal', () => {
     })
 
     expect(turnRefusal(stray, readiness([readyClaude()]))).toBe(
-      'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.'
+      "Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list, then pick the engine again in a chat's model menu."
     )
   })
 })

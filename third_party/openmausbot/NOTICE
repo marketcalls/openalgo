@@ -87,5 +87,28 @@ The ported parts are:
   apps/server/src/provider/AntigravityAuth.ts), Copyright (c) 2026 T3 Tools
   Inc., used under the MIT License (third_party/t3-code/LICENSE).
 
+- A connector tool's own view in the chat (MCP Apps): which tools a view and
+  the model may call, the view's page and its declared hosts, and the input
+  and result a view is given (services/agent/mcp/apps.py, from
+  server/mcp-app-observer.ts, server/chat-apps-mcp.ts and
+  packages/phone-protocol/src/app.ts), changed to Python and OpenAlgo's
+  connector client; the host side of its bridge
+  (frontend/src/lib/agent/mcpApps/bridge.ts and bridge.test.ts, from
+  shared/app-frame/bridge.ts, shared/app-frame/bridge.test.ts and
+  packages/phone-protocol/src/app-rpc.ts); the page's policy from its declared
+  hosts (frontend/src/lib/agent/mcpApps/csp.ts and csp.test.ts, from
+  shared/app-frame/csp.ts, shared/app-frame/document.ts and their tests); the
+  view's frame (frontend/src/lib/agent/mcpApps/frameHost.ts, from
+  src/components/app/app-frame-host.ts) and the host context it is given
+  (frontend/src/lib/agent/mcpApps/hostContext.ts, from
+  src/components/app/app-host-context.ts); the card that shows it
+  (frontend/src/components/agent/mcpApps/McpAppCard.tsx, from
+  src/components/app/AppFrame.tsx, src/components/app/AppMessage.tsx and
+  src/components/app/AppChrome.tsx); and the switch that turns a connector's
+  views on or off (frontend/src/components/agent/config/McpViewsSwitch.tsx,
+  from src/components/McpAppsSwitch.tsx). The TypeScript parts stay
+  TypeScript, changed to OpenAlgo's chat, theme, connector settings and
+  Ask first rules.
+
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.
