@@ -1976,24 +1976,36 @@ def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
     assert wait_until(lambda: engine_run.running() == [], 15)
 
 
-def test_a_question_claude_never_reads_is_reported_and_the_reply_ends(
+def test_a_question_claude_never_reads_is_reported_and_sent_as_the_next_turn(
     app, client, engines, ready, monkeypatch
 ):
     monkeypatch.setattr(claude_stream, "STEERED_START_GRACE_S", 0.2)
     set_knobs(engines.home, "claude", turn="steer-dropped")
     response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
     seen = read_until(chunks, "Looking at NIFTY")
 
-    assert steer(client, start["conversation_id"], "And BANKNIFTY?")["steered"] is True
+    assert steer(client, conversation_id, "And BANKNIFTY?")["steered"] is True
+    set_knobs(engines.home, "claude")
 
     frames = parse(seen) + drain(response, chunks)
     assert {"type": "notice", "level": "warning", "message": claude_stream.NOT_TAKEN_IN} in frames
     assert "steered" not in kinds(frames)
     assert frames[-1] == {"type": "done", "reason": "stop"}
+    assert wait_until(
+        lambda: (
+            last_exchange(conversation_id) == [("user", "And BANKNIFTY?"), ("assistant", ANSWER)]
+        ),
+        30,
+    )
+    assert waiting(client, conversation_id) == []
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert wait_until(lambda: open_streams() == 0, 15)
 
 
 def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(client, ready):
-    _status, _response, text = send(client, ready["id"])
+    status, _response, text = send(client, ready["id"])
+    assert status == 200, text
     conversation_id = parse(text)[0]["conversation_id"]
     agent_db.queue_message(conversation_id, USER, "Later")
     queued_id = agent_db.list_queued(conversation_id)[0]["id"]
@@ -2004,5 +2016,7 @@ def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(clien
 
     assert status == 200 and body["steered"] is False
     assert body["started"] is True and body["data"] == []
-    assert wait_until(lambda: stored(conversation_id)[-1][0] == "assistant", 30)
-    assert [content for role, content in stored(conversation_id) if role == "user"][-1] == "Later"
+    assert wait_until(
+        lambda: last_exchange(conversation_id) == [("user", "Later"), ("assistant", ANSWER)], 30
+    )
+    assert wait_until(lambda: engine_run.running() == [], 15)
