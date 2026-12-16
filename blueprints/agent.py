@@ -2796,7 +2796,7 @@ def save_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s saved", kind, env)
-    _relist_after_key_change(settings)
+    _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
             "data": {"keys": engine_keys.states(spec)},
@@ -2806,9 +2806,7 @@ def save_engine_key(kind: str, env: str):
     )
 
 
-def _relist_after_key_change(settings: dict) -> None:
-    """Check the engines again; only the one whose keys changed lists its models
-    again, since its kept list no longer matches them."""
+def _check_engines_keeping_model_lists_their_keys_match(settings: dict) -> None:
     engine_discovery.request_refresh(
         engine_discovery.saved_cli_paths(settings), rescan=False, forced=False
     )
@@ -2835,7 +2833,7 @@ def remove_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s removed", kind, env)
-    _relist_after_key_change(settings)
+    _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
             "data": {"keys": engine_keys.states(spec)},
