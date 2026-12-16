@@ -231,8 +231,9 @@ class TestASpellingTheShellUndoes:
         assert named(f"type .env{stream}", work, source) == floor.SETTINGS
         assert named(f"type C:\\x\\.codex\\auth.json{stream}", work, source) == floor.SIGN_INS
 
-    @pytest.mark.skipif(not WINDOWS, reason="8.3 short names are Windows's")
     def test_a_short_name(self, work: Path, source: dict[str, str], tmp_path: Path) -> None:
+        if sys.platform != "win32":
+            pytest.skip("8.3 short names are Windows's")
         import ctypes
 
         kept = tmp_path / "app" / ".env"
