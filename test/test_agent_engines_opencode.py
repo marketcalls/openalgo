@@ -2514,7 +2514,20 @@ class TestSecondRelease:
             "default_agent": "build",
             "permissions": rules,
             "agents": {"build": {"permissions": rules}, "title": {"disabled": True}},
+            "policies": [
+                {"action": "mcp.use", "resource": "*", "effect": "deny"},
+                {"action": "mcp.use", "resource": "oa_c1", "effect": "allow"},
+                {"action": "skill.use", "resource": "*", "effect": "deny"},
+            ],
         }
+
+    def test_a_child_with_no_bridge_uses_no_mcp_server_and_no_skill(self):
+        config = json.loads(opencode.launch_config_2(None))
+
+        assert config["policies"] == [
+            {"action": "mcp.use", "resource": "*", "effect": "deny"},
+            {"action": "skill.use", "resource": "*", "effect": "deny"},
+        ]
 
     def test_its_refusal_of_a_tool_it_does_not_have_is_read(self):
         assert opencode.refusal_tools("Tool 'bash' not found. Available tools: oa_a, oa_b") == (
