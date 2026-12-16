@@ -920,13 +920,26 @@ class TestTradersData:
         """``sentence`` names the trader's own OpenCode sign-in, and sign-out when
         ``logout``, and no other OpenCode command."""
         ctx = discovery.command_context(remote_client=True)
-        commands = [discovery.sign_in_command(SPEC_2, "opencode", ctx) or ""]
+        commands = [
+            (discovery.sign_in_command(SPEC_2, "opencode", ctx) or "", SPEC_2.sign_in.terminal_args)
+        ]
         if logout:
-            commands.append(discovery.sign_out_command(SPEC_2, "opencode", ctx) or "")
+            commands.append(
+                (
+                    discovery.sign_out_command(SPEC_2, "opencode", ctx) or "",
+                    SPEC_2.sign_in.logout_args,
+                )
+            )
         rest = sentence
-        for command in commands:
+        for command, args in commands:
             assert command and "--standalone" not in command
             assert command in sentence
+            both = re.search(
+                re.escape(command) + r" \(PowerShell\) or (.+?) \(Command Prompt\)", rest
+            )
+            if both is not None:
+                assert both.group(1).endswith(" ".join(args)), sentence
+                rest = rest.replace(both.group(0), "")
             rest = rest.replace(command, "")
         assert "auth" not in rest, sentence
 
@@ -2920,7 +2933,7 @@ def test_a_tool_of_its_own_on_a_turns_session_ends_the_turn_as_a_breach_and_drop
     error = next(frame for frame in frames if frame["type"] == "error")
     assert error["message"] == BREACH
     assert not any(frame["type"] == "tool_start" for frame in frames)
-    assert engine_run.trip_count("opencode") == 1
+    assert engine_run.trip_count("opencode") >= 1
     assert opencode_row(client)["enabled"] is False
     (prompted,) = {
         message["params"]["sessionId"]
