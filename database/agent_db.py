@@ -1306,7 +1306,8 @@ class AgMcpServer(Base):
     ``server_info`` is what a custom connector's server said about itself in
     its last passing test, already cleaned for display. ``auth_method`` is how
     a custom connector proves who it is (``oauth``, ``header`` or ``none``);
-    null on a row saved before the choice existed.
+    null on a row saved before the choice existed. ``show_views`` is false when
+    the trader switched off the views its tools ship (MCP Apps); null is on.
     """
 
     __tablename__ = "ag_mcp_server"
@@ -1328,6 +1329,7 @@ class AgMcpServer(Base):
     default_permission: Mapped[str | None] = mapped_column(String(8), nullable=True)
     server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     auth_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    show_views: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -8,6 +8,43 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Agent: a connector's own view in the chat (MCP Apps)
+
+- **A connector that draws shows its drawing.** When a connector's tool comes
+  with its own view (the MCP Apps extension, as the public Excalidraw
+  connector's Draw Diagram does), the view shows in the chat in place of that
+  tool step, with the connector's earlier steps on one line above it ("Used
+  Excalidraw: Read me"). It shows in bot chats and in the /trading Assistant
+  panel, follows the light, dark and Analyzer themes, opens full screen with
+  the expand button, and comes back when you reload the chat. The model still
+  reads the tool's text answer.
+- **Used in this session.** A button in the chat header, and in the /trading
+  panel's header, lists what the chat used: its connectors, skills and web
+  search. It shows only once the chat used something.
+- **Show its views in chat.** A switch on each connector's Configuration tab,
+  shown for a connector whose tools have views, on by default. Off, the tool
+  still runs and the bot answers in words. Telegram and WhatsApp replies, and
+  routine results sent as text to Telegram, WhatsApp, Slack or Discord, never
+  show a view either, and the bot is told so, so it never says a diagram
+  appeared.
+- **A view is locked in.** It runs in a sandboxed frame with no origin of its
+  own: it never sees OpenAlgo's cookies, pages or API, loads only from the
+  hosts its connector declared, and cannot open a page or a popup unless you
+  agree. It can call only its own connector's tools, through that
+  connector's Allow, Ask first and Blocked settings, never OpenAlgo's
+  trading or account tools. An Ask first call from a view runs once, on the
+  approval its dialog opened, and is written to the audit trail like the
+  bot's own, marked as coming from the view. A view whose connector now
+  points to another server reaches nothing. A message a view sends shows in
+  the chat as "From <connector>: ...", and a view goes full screen on its own
+  only after you clicked in it. A tool only its view may call is never
+  offered to the bot or read by its live views. The flag button on a view shows what it may reach, copies the
+  details to report it, and switches off views from that connector.
+- **Upgrade from 2.0.4.2.** One nullable column, `show_views` on the
+  connectors table, is added on start; existing rows read as on and no row
+  is rewritten. Existing connectors, chats and their stored steps work as
+  before.
+
 ### Agent: Antigravity as an engine
 
 - **Google Antigravity answers chats.** Install Google's Antigravity CLI

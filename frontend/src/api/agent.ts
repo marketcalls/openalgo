@@ -889,6 +889,26 @@ export interface AgentMedia {
   limit_bytes?: number
 }
 
+/**
+ * A connector tool's own view (MCP Apps) on the call that showed it. The page
+ * is kept on the server for the chat and named by its digest; it reaches the
+ * page only through `readMcpApp` in `lib/agent/mcpApps/app.ts`.
+ */
+export interface AgentMcpApp {
+  /** The connector's key. */
+  server: string
+  server_title: string
+  tool: string
+  tool_title: string
+  /** The kept page's digest: `/agent/api/apps/<chat>/<page>`. */
+  page: string
+  /**
+   * The digest of the arguments the tool ran with and its answer, as the view
+   * is told them: `/agent/api/apps/<chat>/calls/<call>`.
+   */
+  call: string
+}
+
 export interface ToolCall {
   id: string
   name: string
@@ -931,6 +951,8 @@ export interface ToolCall {
   duration?: number | null
   /** The images and videos the call's answer carried, when it was a connector's. */
   media?: AgentMedia[]
+  /** The connector's own view of the call's answer, shown in place of the step. */
+  app?: AgentMcpApp
   /**
    * How much of the answer's text came before the call, in UTF-16 code units:
    * where the answer splits into the messages either side of the step.
