@@ -1249,7 +1249,10 @@ class TestSweep:
     @contextlib.contextmanager
     def held_by_another_turn(session: str) -> Iterator[None]:
         """``session``'s mark locked as a turn of another process holds it."""
-        path = procs.private_home_folder(get_spec(CLI), acp_sessions.MARKS_FOLDER) / session
+        path = (
+            procs.private_home_folder(get_spec(CLI), f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / session
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert acp_sessions._try_lock(fd)
@@ -1262,7 +1265,10 @@ class TestSweep:
         on_2x(engines.home)
         spec = get_spec(CLI)
         acp_sessions.mark_open(spec, "ses_turn")
-        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_turn"
+        path = (
+            procs.private_home_folder(spec, f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / "ses_turn"
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert not acp_sessions._try_lock(fd)
@@ -1434,7 +1440,10 @@ class TestSweep:
         assert acp_sessions.mark_open(spec, "ses_both") is True
         acp_sessions._tried(spec, {"ses_both"}, set())
 
-        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_both"
+        path = (
+            procs.private_home_folder(spec, f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / "ses_both"
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert not acp_sessions._try_lock(fd)
@@ -1495,7 +1504,9 @@ class TestSweep:
         assert set(kept_sessions(engines.home)) == {"ses_orphan"}
 
         assert self.swept() == 1
-        assert (procs.private_home_path(spec) / acp_sessions.SWEEP_LOCK).is_file()
+        assert (
+            procs.private_home_path(spec) / f"{acp_sessions.SWEEP_LOCK}-{TEST_INSTANCE}.lock"
+        ).is_file()
 
     @pytest.fixture
     def sweeps(self, monkeypatch) -> list[tuple[str, ...]]:
