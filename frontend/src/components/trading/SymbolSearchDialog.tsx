@@ -248,6 +248,8 @@ interface Props {
   /** Bound to the pane terminal's search; returns broker-supported symbols. */
   search: (query: string, exchange?: string, limit?: number) => Promise<SearchRow[]>
   onPick: (row: SearchRow) => void
+  multiSelect?: boolean
+  onPickMany?: (rows: SearchRow[]) => void
   /** Seeds the input (usually the pane's current symbol) and is text-selected on open. */
   initialQuery?: string
   /**
@@ -267,6 +269,8 @@ export function SymbolSearchDialog({
   onOpenChange,
   search,
   onPick,
+  multiSelect = false,
+  onPickMany,
   initialQuery,
   selectInitial = true,
   mode = 'symbol',
@@ -279,6 +283,8 @@ export function SymbolSearchDialog({
   const [chip, setChip] = useState<Chip>('ALL')
   const [sel, setSel] = useState(0)
   const [loading, setLoading] = useState(false)
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
+  const [anchorKey, setAnchorKey] = useState<string | null>(null)
 
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -343,6 +349,8 @@ export function SymbolSearchDialog({
     if (!open) return
     setChip('ALL')
     setSel(0)
+    setSelectedKeys(new Set())
+    setAnchorKey(null)
     setQuery(initialQuery ?? '')
     const t = setTimeout(() => {
       const node = inputRef.current
@@ -449,6 +457,58 @@ export function SymbolSearchDialog({
     caretRef.current = next.length
   }
 
+  const rowKey = (r: SearchRow) => `${String(r.exchange)}:${String(r.symbol)}`
+
+  const toggleRowSelection = (r: SearchRow, index: number, shiftKey = false) => {
+    const k = rowKey(r)
+    if (shiftKey) {
+      const fallbackAnchor = anchorKey ?? (filtered[sel] ? rowKey(filtered[sel]) : k)
+      const startIdx = filtered.findIndex((item) => rowKey(item) === fallbackAnchor)
+      if (startIdx >= 0) {
+        const [lo, hi] = startIdx <= index ? [startIdx, index] : [index, startIdx]
+        const rangeKeys = filtered.slice(lo, hi + 1).map(rowKey)
+        setSelectedKeys((prev) => {
+          const next = new Set(prev)
+          for (const rk of rangeKeys) next.add(rk)
+          return next
+        })
+      } else {
+        setSelectedKeys(new Set([k]))
+      }
+      if (!anchorKey) setAnchorKey(fallbackAnchor)
+      setSel(index)
+      return
+    }
+
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(k)) next.delete(k)
+      else next.add(k)
+      return next
+    })
+    setAnchorKey(k)
+    setSel(index)
+  }
+
+  const handleResultClick = (e: React.MouseEvent, r: SearchRow, index: number) => {
+    if (multiSelect) {
+      e.preventDefault()
+      toggleRowSelection(r, index, e.shiftKey)
+      return
+    }
+    chooseRow(r)
+  }
+
+  const commitSelected = () => {
+    if (selectedKeys.size === 0) return
+    const picked = rows.filter((r) => selectedKeys.has(rowKey(r)))
+    if (onPickMany) onPickMany(picked)
+    else for (const r of picked) onPick(r)
+    setSelectedKeys(new Set())
+    setAnchorKey(null)
+    onOpenChange(false)
+  }
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -458,6 +518,15 @@ export function SymbolSearchDialog({
       setSel((s) => Math.max(s - 1, 0))
     } else if (e.key === 'Enter') {
       e.preventDefault()
+      if (multiSelect) {
+        if ((e.ctrlKey || e.metaKey) && selectedKeys.size > 0) {
+          commitSelected()
+          return
+        }
+        const row = filtered[sel]
+        if (row) toggleRowSelection(row, sel, e.shiftKey)
+        return
+      }
       // Arithmetic wins over the result list: the rows below are matches for
       // the last leg the user typed, and loading one of those would silently
       // discard the expression they built. `expression` is already false when
@@ -571,11 +640,35 @@ export function SymbolSearchDialog({
         {/* Column headers */}
         <div
           className={cn(
-            'grid h-7 shrink-0 grid-cols-[1fr_1fr_auto] items-center gap-3 border-b px-5',
+            'grid h-7 shrink-0 items-center gap-3 border-b px-5',
+            multiSelect ? 'grid-cols-[18px_1fr_1fr_auto]' : 'grid-cols-[1fr_1fr_auto]',
             RULE,
             MICRO
           )}
         >
+          {multiSelect && (
+            <input
+              type="checkbox"
+              aria-label="Select all visible symbols"
+              checked={filtered.length > 0 && filtered.every((r) => selectedKeys.has(rowKey(r)))}
+              onChange={(e) => {
+                if (e.target.checked) {
+                  setSelectedKeys((prev) => {
+                    const next = new Set(prev)
+                    for (const r of filtered) next.add(rowKey(r))
+                    return next
+                  })
+                } else {
+                  setSelectedKeys((prev) => {
+                    const next = new Set(prev)
+                    for (const r of filtered) next.delete(rowKey(r))
+                    return next
+                  })
+                }
+              }}
+              className="h-3.5 w-3.5 cursor-pointer accent-primary"
+            />
+          )}
           <span>Symbol</span>
           <span>Description</span>
           <span className="text-right">Exchange</span>
@@ -592,61 +685,112 @@ export function SymbolSearchDialog({
                   : 'No matching symbols'}
             </div>
           ) : (
-            filtered.map((r, i) => (
-              <button
-                type="button"
-                key={`${r.symbol}:${r.exchange}`}
-                data-idx={i}
-                onClick={() => chooseRow(r)}
-                onMouseEnter={() => setSel(i)}
-                className={cn(
-                  // Keyboard focus is the inset accent ring the watchlist and
-                  // option chain rows wear. Tab does not move the highlight, so
-                  // the focused row needs its own mark: Enter loads that row.
-                  'grid h-9 w-full grid-cols-[1fr_1fr_auto] items-center gap-3 px-5 text-left outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-brand)]',
-                  i > 0 && 'border-t border-grid',
-                  // The highlighted row: the pressed ground and the accent rule
-                  // a current row carries everywhere in the terminal.
-                  i === sel && 'bg-pressed shadow-[inset_2px_0_0_0_var(--color-brand)]'
-                )}
-              >
-                <span className="truncate font-mono text-sm font-medium text-foreground">
-                  {r.symbol}
-                </span>
-                <span className="truncate text-sm text-text-2">
-                  <Highlight text={r.name || ''} q={leg.trim()} />
-                </span>
-                <span className="flex items-center justify-end gap-2">
-                  <span className="font-mono text-xs leading-4 font-medium text-text-3 uppercase">
-                    {typeBadge(r)}
+            filtered.map((r, i) => {
+              const k = rowKey(r)
+              const isSelected = multiSelect && selectedKeys.has(k)
+              return (
+                <button
+                  type="button"
+                  key={`${r.symbol}:${r.exchange}`}
+                  data-idx={i}
+                  onClick={(e) => handleResultClick(e, r, i)}
+                  onMouseEnter={() => setSel(i)}
+                  className={cn(
+                    // Keyboard focus is the inset accent ring the watchlist and
+                    // option chain rows wear. Tab does not move the highlight, so
+                    // the focused row needs its own mark: Enter loads that row.
+                    'grid h-9 w-full items-center gap-3 px-5 text-left outline-none select-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-brand)]',
+                    multiSelect ? 'grid-cols-[18px_1fr_1fr_auto]' : 'grid-cols-[1fr_1fr_auto]',
+                    i > 0 && 'border-t border-grid',
+                    // The highlighted row: the pressed ground and the accent rule
+                    // a current row carries everywhere in the terminal.
+                    isSelected
+                      ? 'bg-primary/15 shadow-[inset_2px_0_0_0_var(--color-brand)]'
+                      : i === sel && 'bg-pressed shadow-[inset_2px_0_0_0_var(--color-brand)]'
+                  )}
+                >
+                  {multiSelect && (
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      readOnly
+                      tabIndex={-1}
+                      aria-hidden="true"
+                      className="pointer-events-none h-3.5 w-3.5 accent-primary"
+                    />
+                  )}
+                  <span className="truncate font-mono text-sm font-medium text-foreground">
+                    {r.symbol}
                   </span>
-                  <Badge variant="secondary" className="font-mono">
-                    {String(r.exchange)}
-                  </Badge>
-                </span>
-              </button>
-            ))
+                  <span className="truncate text-sm text-text-2">
+                    <Highlight text={r.name || ''} q={leg.trim()} />
+                  </span>
+                  <span className="flex items-center justify-end gap-2">
+                    <span className="font-mono text-xs leading-4 font-medium text-text-3 uppercase">
+                      {typeBadge(r)}
+                    </span>
+                    <Badge variant="secondary" className="font-mono">
+                      {String(r.exchange)}
+                    </Badge>
+                  </span>
+                </button>
+              )
+            })
           )}
         </div>
 
-        <div
-          className={cn(
-            'shrink-0 border-t px-5 py-3 text-center text-xs leading-4 text-text-3',
-            RULE
-          )}
-        >
-          {expression ? (
-            <>
-              Press Enter to chart{' '}
-              <span className="font-mono font-medium text-foreground">{query.trim()}</span>. A
-              computed chart cannot be traded.
-            </>
-          ) : mode === 'comparison' ? (
-            'Search and select a symbol to compare with the current chart.'
-          ) : (
-            'Start typing to search, then press Enter to load the highlighted symbol. Operators build an expression.'
-          )}
-        </div>
+        {multiSelect && selectedKeys.size > 0 ? (
+          <div
+            className={cn(
+              'flex shrink-0 items-center justify-between border-t bg-primary/10 px-5 py-2.5 text-xs',
+              RULE
+            )}
+          >
+            <span className="font-medium text-foreground">
+              {selectedKeys.size} symbol{selectedKeys.size > 1 ? 's' : ''} selected
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKeys(new Set())
+                  setAnchorKey(null)
+                }}
+                className="rounded px-2.5 py-1 text-text-2 hover:bg-pressed hover:text-foreground"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={commitSelected}
+                className="rounded bg-primary px-3 py-1 font-semibold text-primary-foreground hover:bg-primary/90"
+              >
+                Add Selected ({selectedKeys.size})
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            className={cn(
+              'shrink-0 border-t px-5 py-3 text-center text-xs leading-4 text-text-3',
+              RULE
+            )}
+          >
+            {expression ? (
+              <>
+                Press Enter to chart{' '}
+                <span className="font-mono font-medium text-foreground">{query.trim()}</span>. A
+                computed chart cannot be traded.
+              </>
+            ) : mode === 'comparison' ? (
+              'Search and select a symbol to compare with the current chart.'
+            ) : multiSelect ? (
+              'Click scrips to check/uncheck them, then click Add Selected.'
+            ) : (
+              'Start typing to search, then press Enter to load the highlighted symbol. Operators build an expression.'
+            )}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )
