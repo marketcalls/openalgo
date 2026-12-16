@@ -1233,34 +1233,31 @@ continue it.
   and `install_command` follows it. A trader chooses OpenCode 2 with
   `opencode upgrade --major`, or with OpenCode's installer for it (`curl
   -fsSL https://opencode.ai/v2/install | bash -s -- --version <2.x>`), which
-  puts it at the same path; the next check finds 2.x and OpenAlgo runs it in
-  its own 2.x profile, with a sign-in of its own.
-- Docker sign-in: on 1.x `opencode auth login` (`docker exec -it
-  openalgo-web /home/appuser/.opencode/bin/opencode auth login`); on 2.x
-  `auth login --standalone` with every variable of OpenAlgo's own profile for
-  it, whose folder `home-opencode-<instance>` is this install's
-  (`EngineSpec.private_home_per_instance`), so no fixed line can show it.
-  `install-docker.sh` prints it from the container instead
-  (`scripts/engine_sign_in_command.py`, `discovery.installed_sign_in`): it
+  puts it at the same path; the next check finds 2.x and OpenAlgo runs it on
+  the container's own OpenCode data and sign-ins.
+- Docker sign-in: `opencode auth login` on 1.x and 2.x alike (`docker exec
+  -it openalgo-web /home/appuser/.opencode/bin/opencode auth login`), on the
+  container's own OpenCode data. `install-docker.sh` prints it from the
+  container (`scripts/engine_sign_in_command.py`, `discovery.installed_sign_in`): it
   finds the program, runs only `--version`, and prints `sign_in_command` for
   that release, the command Agent settings shows.
 - Kept folder: its private folder, whose database holds the sessions later
-  turns resume, is kept (`EngineSpec.private_home_kept`): on POSIX it is
-  `<HOME>/.local/state/openalgo/engines/home-opencode` (`home-opencode-<instance>`
-  on 2.x), which in Docker is on the volume, so a chat goes on after a reboot
-  or a recreated container; on Windows it stays under the scratch root in
-  `%LOCALAPPDATA%`.
+  turns resume on 1.x, is kept (`EngineSpec.private_home_kept`): on POSIX it is
+  `<HOME>/.local/state/openalgo/engines/home-opencode`, which in Docker is on
+  the volume, so a chat goes on after a reboot or a recreated container; on
+  Windows it stays under the scratch root in `%LOCALAPPDATA%`. On 2.x the
+  sessions are in OpenCode's own database in its data folder
+  (`<HOME>/.local/share/opencode`), on the volume too.
 - CI's docker-build job installs both majors in the image, pinned, each with
   OpenCode's installer for it. On opencode 1.19.0 it runs
   `test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them`
   and requires `scripts/engine_sign_in_command.py` to print the 1.x
   sign-in. On opencode 2.5.1, after OpenAlgo checks the real program, it runs
-  the same turns in OpenAlgo's own 2.x profile, whose global configuration
-  names the scripted model
+  the same turns on 2.x, whose configuration folder of OpenAlgo's own names
+  the scripted model
   (`test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them`),
-  and requires the script to print the own-profile `--standalone` command
-  the Engines row shows
-  (`test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in`).
+  and requires the script to print the plain `auth login` the Engines row
+  shows (`test_the_docker_installer_prints_the_real_opencode_2s_sign_in`).
   With a scripted model that never writes the summary
   (`test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_session`):
   on a 32000 token window, which 2.5.1's own prompt and tools fill past its

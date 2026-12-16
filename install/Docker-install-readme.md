@@ -168,15 +168,9 @@ docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode upgrade --majo
 docker exec -it openalgo-web bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.1'
 ```
 
-Then choose Check again in Agent settings. OpenAlgo then runs OpenCode 2 in a profile of its own, with its own sign-in, apart from OpenCode 1's: sign in again with the command Agent settings shows.
+Then choose Check again in Agent settings.
 
-OpenCode runs its free models with no sign-in. To use a provider you have an account with, sign in once yourself, with the command Agent settings shows for your container (`install-docker.sh` prints it too when it installs OpenCode). From OpenCode 2, OpenAlgo runs an OpenCode of its own, with its own sign-ins, apart from any other; its sign-in names this install's folder for it, where `<id>` is a 12-character name OpenAlgo makes once:
-
-```bash
-docker exec -it openalgo-web env HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/home OPENCODE_CONFIG_DIR=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/config OPENCODE_DB=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/data/opencode/opencode.db OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1 OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 OPENCODE_DISABLE_PROJECT_CONFIG=1 USERPROFILE=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/home XDG_CACHE_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/cache XDG_CONFIG_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/config XDG_DATA_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/data XDG_STATE_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/state /home/appuser/.opencode/bin/opencode auth login --standalone
-```
-
-With OpenCode 1.x the sign-in is:
+OpenCode runs its free models with no sign-in. To use a provider you have an account with, or an OpenCode Go or Zen plan, sign in once yourself, with the command Agent settings shows for your container (`install-docker.sh` prints it too when it installs OpenCode). It is the same for OpenCode 1 and OpenCode 2, which both run on the container's own OpenCode data, so every sign-in made there is offered in Agent settings:
 
 ```bash
 docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth login
@@ -186,8 +180,8 @@ The program and your sign-in live on the `openalgo_home` volume, so updating the
 
 - **A sign-in that waits for a browser on the same machine cannot finish inside the container.** Choose one that gives you a code to paste or takes an API key, or use OpenCode's free models.
 - **OpenCode runs only OpenAlgo's tools**, in the container as on a computer: it runs no command and reads no file, even for a bot whose commands are on, and OpenCode settings in appuser's home do not load.
-- **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with the sign-out command Agent settings shows (`auth logout --standalone` in OpenAlgo's folder for it from OpenCode 2, `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout` with 1.x).
-- **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode-<id>` (`home-opencode` with 1.x), so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
+- **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout`, the sign-out Agent settings shows.
+- **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode` with OpenCode 1 and in OpenCode's own database in `/home/appuser/.local/share/opencode` with OpenCode 2, so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
 
 ### Google Antigravity for the Agent (optional)
 

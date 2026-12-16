@@ -2768,8 +2768,8 @@ def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows
     engines, capsys, release
 ):
     """For the OpenCode installed, the installer prints the sign-in Agent settings
-    shows: on 2.x ``auth login --standalone`` in OpenAlgo's own profile for this
-    install, on 1.x ``auth login``. Only ``--version`` runs."""
+    shows: the plain ``auth login`` on the trader's own data, on 1.x and 2.x
+    alike. Only ``--version`` runs."""
     if release is not None:
         second_release(engines.home)
     rows = discovery.engine_rows(remote_client=True)["engines"]
@@ -2780,9 +2780,8 @@ def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows
 
     assert capsys.readouterr().out == f"{shown}\n"
     assert [call["argv"] for call in calls(engines.home, "opencode")[asked:]] == [["--version"]]
-    assert ("auth login --standalone" in shown) == (release is not None)
-    if release is not None:
-        assert str(procs.private_home_path(SPEC_2)) in shown
+    assert shown.endswith(" auth login") and "--standalone" not in shown
+    assert str(procs.private_home_path(SPEC_2)) not in shown
 
 
 def test_the_docker_installer_prints_no_sign_in_for_an_engine_not_installed(engines, capsys):
