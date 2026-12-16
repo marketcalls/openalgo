@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@/test/test-utils'
 import { createAgentMessage } from './useAgentStream'
-import { useAnswerAfterTurn, useFollowUps } from './useFollowUps'
+import { useAnswerAfterTurn, useFollowUps, useViewMessage } from './useFollowUps'
 
 vi.mock('@/components/socket/SocketProvider', async () => {
   const { testSocket } = await import('@/test/fakeSocket')
@@ -73,5 +73,46 @@ describe('useAnswerAfterTurn', () => {
     rerender({ running: true })
     rerender({ running: false })
     expect(send).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useViewMessage', () => {
+  it('sends a view message at once when no turn runs', () => {
+    const send = vi.fn()
+    const { result } = renderHook(() => useViewMessage(false, send))
+
+    let taken = false
+    act(() => {
+      taken = result.current('Explain this diagram')
+    })
+
+    expect(taken).toBe(true)
+    expect(send).toHaveBeenCalledWith('Explain this diagram')
+  })
+
+  it('holds one message while a turn runs, refuses another, and sends the held one when it ends', () => {
+    const send = vi.fn()
+    const { result, rerender } = renderHook(
+      ({ running }: { running: boolean }) => useViewMessage(running, send),
+      { initialProps: { running: true } }
+    )
+
+    const answers: boolean[] = []
+    act(() => {
+      answers.push(result.current('first'))
+      answers.push(result.current('second'))
+    })
+    expect(answers).toEqual([true, false])
+    expect(send).not.toHaveBeenCalled()
+
+    rerender({ running: false })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith('first')
+
+    rerender({ running: true })
+    act(() => {
+      answers.push(result.current('third'))
+    })
+    expect(answers[2]).toBe(true)
   })
 })

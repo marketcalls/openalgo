@@ -123,7 +123,7 @@ import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
-import { useAnswerAfterTurn, useFollowUps } from '@/lib/agent/useFollowUps'
+import { useAnswerAfterTurn, useFollowUps, useViewMessage } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
 import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
@@ -642,9 +642,10 @@ export default function AgentChat() {
     [handleSend]
   )
   const handleAnswer = useAnswerAfterTurn(running, sendAnswer)
+  const sendFromView = useViewMessage(running, sendAnswer)
   const viewHost = useMemo(
-    () => ({ conversationId: conversationId ?? null, sendMessage: handleAnswer }),
-    [conversationId, handleAnswer]
+    () => ({ conversationId: conversationId ?? null, sendMessage: sendFromView }),
+    [conversationId, sendFromView]
   )
   const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
 

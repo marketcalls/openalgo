@@ -97,6 +97,18 @@ export function useFollowUps({
   }
 }
 
+/** A message held while a turn runs, sent as the next turn as soon as it ends. */
+function useHeldUntilTurnEnds(running: boolean, send: (text: string) => void) {
+  const held = useRef<string | null>(null)
+  useEffect(() => {
+    const text = held.current
+    if (running || text === null) return
+    held.current = null
+    send(text)
+  }, [running, send])
+  return held
+}
+
 /**
  * Send the answer to a question card, once the turn that asked has ended.
  *
@@ -108,18 +120,33 @@ export function useAnswerAfterTurn(
   running: boolean,
   send: (text: string) => void
 ): (text: string) => void {
-  const held = useRef<string | null>(null)
-  useEffect(() => {
-    const text = held.current
-    if (running || text === null) return
-    held.current = null
-    send(text)
-  }, [running, send])
+  const held = useHeldUntilTurnEnds(running, send)
   return useCallback(
     (text: string) => {
       if (running) held.current = text
       else send(text)
     },
-    [running, send]
+    [held, running, send]
+  )
+}
+
+/**
+ * Send a connector view's message (`ui/message`) as the trader's next turn,
+ * held until the running turn ends. One message waits at a time: another is
+ * refused (false) until the waiting one has been sent.
+ */
+export function useViewMessage(
+  running: boolean,
+  send: (text: string) => void
+): (text: string) => boolean {
+  const held = useHeldUntilTurnEnds(running, send)
+  return useCallback(
+    (text: string) => {
+      if (held.current !== null) return false
+      if (running) held.current = text
+      else send(text)
+      return true
+    },
+    [held, running, send]
   )
 }

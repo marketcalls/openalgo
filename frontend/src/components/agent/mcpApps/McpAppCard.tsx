@@ -33,6 +33,7 @@ const HOST_VERSION = '1'
 
 const STILL_ASKING = 'The trader is still answering another call from this view.'
 const STILL_LINKING = 'The trader is still answering another link from this view.'
+const STILL_SENDING = 'Another message from a view is waiting for the running turn to end.'
 
 /** The height each view last reported, so a card reopened in this session keeps its size. */
 const heights = new Map<string, number>()
@@ -53,7 +54,7 @@ interface FrameProps {
   onLeft(): void
   ask(pending: Omit<PendingAsk, 'answer'>): Promise<boolean>
   confirmLink(url: string): Promise<boolean>
-  send?: (text: string) => void
+  send?: (text: string) => boolean
 }
 
 /** The view's frame. It mounts once per page; everything else reaches it through the host. */
@@ -121,7 +122,7 @@ function ViewFrame(props: FrameProps) {
         async sendMessage(text) {
           const send = latest.current.send
           if (!send) throw refused('This chat cannot take a message from the view.')
-          send(text)
+          if (!send(text)) throw refused(STILL_SENDING)
         },
         async openLink(url) {
           if (!(await latest.current.confirmLink(url))) {

@@ -58,11 +58,11 @@ const viewPage: ViewPage = {
   loopback: false,
 }
 
-function card() {
+function card(sendMessage?: (text: string) => boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <ViewHostContext.Provider value={{ conversationId: 7 }}>
+      <ViewHostContext.Provider value={{ conversationId: 7, sendMessage }}>
         <McpAppCard app={app} />
       </ViewHostContext.Provider>
     </QueryClientProvider>
@@ -172,5 +172,18 @@ describe('a connector view card', () => {
     await first
     expect(opened).toHaveBeenCalledWith('https://excalidraw.com/', '_blank', 'noopener,noreferrer')
     opened.mockRestore()
+  })
+
+  it("sends a view's message as the trader's, and refuses one while another waits", async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const sendMessage = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false)
+    card(sendMessage)
+    await drawn()
+    const adapter = mounted.adapter as AppFrameAdapter
+    await adapter.sendMessage('Explain this diagram')
+    expect(sendMessage).toHaveBeenCalledWith('Explain this diagram')
+    await expect(adapter.sendMessage('And this one')).rejects.toMatchObject({
+      message: 'Another message from a view is waiting for the running turn to end.',
+    })
   })
 })
