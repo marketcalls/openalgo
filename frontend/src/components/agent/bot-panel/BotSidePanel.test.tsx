@@ -96,6 +96,7 @@ vi.mock('@/api/agentCommands', async (importOriginal) => {
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => server.models,
+  listModelCatalog: async () => [],
   listBots: async () => ({
     bots: server.bot ? [server.bot] : [],
     builtin: server.builtin ?? builtinBot(),
@@ -378,13 +379,14 @@ describe('BotSidePanel', () => {
     renderPanel()
 
     await user.click(await screen.findByRole('button', { name: /^Model .*Change either\.$/ }))
-    const providers = await screen.findByRole('group', { name: 'Providers' })
+    await user.click(await screen.findByRole('menuitem', { name: /^AI: / }))
+    const cloud = await screen.findByRole('group', { name: 'Cloud' })
     expect(
-      within(providers)
-        .getAllByRole('menuitemradio')
-        .map((entry) => entry.getAttribute('aria-label'))
+      within(cloud)
+        .getAllByRole('menuitem')
+        .map((entry) => entry.getAttribute('aria-label')?.replace(', not ready', ''))
     ).toEqual(['Claude Code', 'Codex'])
-    await user.click(within(providers).getByRole('menuitemradio', { name: 'Codex' }))
+    await user.click(within(cloud).getByRole('menuitem', { name: /^Codex/ }))
     await user.click(screen.getByRole('menuitemradio', { name: 'Codex: its default model' }))
 
     await waitFor(() => expect(server.updated).toEqual([[7, { model_id: 3 }]]))
@@ -637,7 +639,8 @@ describe('BotSidePanel', () => {
     expect(picker).toHaveTextContent('(default)')
     expect(picker).toHaveAttribute('title', 'Follows the default model set in Agent settings')
     await user.click(picker)
-    await user.click(screen.getByRole('menuitemradio', { name: /Fast model/ }))
+    await user.click(screen.getByRole('menuitem', { name: /^Model: / }))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Fast model/ }))
     await waitFor(() => expect(server.updated).toEqual([['builtin', { model_id: 2 }]]))
 
     await user.click(await screen.findByRole('button', { name: /^Model Fast model/ }))

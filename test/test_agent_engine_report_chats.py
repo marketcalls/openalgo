@@ -29,6 +29,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     scratch_agent_db,
     signed_in,
     wait_until,
@@ -87,14 +88,12 @@ def client(monkeypatch: pytest.MonkeyPatch, engines: Any) -> Any:
 
 
 def engine_model(client: Any, kind: str) -> dict[str, Any]:
-    """``kind`` tested, on for chats and added as a model; never the default."""
+    """``kind`` tested and on for chats, which adds its default model's row; never the default."""
     confine(kind)
     status, body = ask(client, "put", f"{ENGINES}/{kind}", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/{kind}/models", {"model": None})
-    assert status == 201, body
     assert agent_db.get_default_model() is None
-    return body["data"]
+    return its_default_row(kind)
 
 
 def last_pick(row: dict[str, Any]) -> None:

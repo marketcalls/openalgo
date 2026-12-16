@@ -67,6 +67,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -1753,6 +1754,19 @@ def _validate_model_config(
     return None
 
 
+_model_identities = threading.Lock()
+
+
+def _identity_ids(provider_kind: str, model_name: str, base_url: str | None) -> Query:
+    query = db_session.query(AgProviderModel.id).filter(
+        AgProviderModel.provider_kind == provider_kind,
+        AgProviderModel.model_name == model_name,
+    )
+    if base_url is None:
+        return query.filter(AgProviderModel.base_url.is_(None))
+    return query.filter(AgProviderModel.base_url == base_url)
+
+
 def _duplicate_model_exists(
     provider_kind: str, model_name: str, base_url: str | None, exclude_id: int | None = None
 ) -> bool:
@@ -1762,17 +1776,20 @@ def _duplicate_model_exists(
     treats NULLs as distinct, so the constraint does not fire for the common
     case of a provider that needs no base URL.
     """
-    query = db_session.query(AgProviderModel.id).filter(
-        AgProviderModel.provider_kind == provider_kind,
-        AgProviderModel.model_name == model_name,
-    )
-    if base_url is None:
-        query = query.filter(AgProviderModel.base_url.is_(None))
-    else:
-        query = query.filter(AgProviderModel.base_url == base_url)
+    query = _identity_ids(provider_kind, model_name, base_url)
     if exclude_id is not None:
         query = query.filter(AgProviderModel.id != exclude_id)
     return query.first() is not None
+
+
+def enabled_model_id(provider_kind: str, model_name: str, base_url: str | None) -> int | None:
+    """The enabled row that stores (kind, model_name, base_url), or None."""
+    found = (
+        _identity_ids(provider_kind, model_name, _normalize_base_url(base_url))
+        .filter(AgProviderModel.enabled.is_(True))
+        .first()
+    )
+    return int(found[0]) if found is not None else None
 
 
 def _clear_other_defaults(model_id: int | None) -> None:
@@ -1826,6 +1843,9 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
     model that has just been created has not been. ``set_default_model`` or a
     successful ``record_model_test`` promotes it.
 
+    Two calls for one model at once add one row: the other is refused as
+    already registered.
+
     Args:
         config: ``provider_kind``, ``model_name`` and ``display_name`` are
             required. ``base_url``, ``enabled``, ``supports_reasoning``,
@@ -1846,23 +1866,24 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
         if error:
             return None, error
 
-        if _duplicate_model_exists(provider_kind, model_name, base_url):
-            return None, f"{display_name} is already registered for this provider"
+        with _model_identities:
+            if _duplicate_model_exists(provider_kind, model_name, base_url):
+                return None, f"{display_name} is already registered for this provider"
 
-        row = AgProviderModel(
-            provider_kind=provider_kind,
-            model_name=model_name,
-            display_name=display_name,
-            base_url=base_url,
-            enabled=bool(config.get("enabled", True)),
-            is_default=False,
-            supports_reasoning=bool(config.get("supports_reasoning", False)),
-            default_reasoning_effort=effort,
-            supports_vision=bool(config.get("supports_vision", False)),
-            tools_unreliable=bool(config.get("tools_unreliable", False)),
-        )
-        db_session.add(row)
-        db_session.commit()
+            row = AgProviderModel(
+                provider_kind=provider_kind,
+                model_name=model_name,
+                display_name=display_name,
+                base_url=base_url,
+                enabled=bool(config.get("enabled", True)),
+                is_default=False,
+                supports_reasoning=bool(config.get("supports_reasoning", False)),
+                default_reasoning_effort=effort,
+                supports_vision=bool(config.get("supports_vision", False)),
+                tools_unreliable=bool(config.get("tools_unreliable", False)),
+            )
+            db_session.add(row)
+            db_session.commit()
         return provider_model_to_dict(row), None
     except Exception:
         db_session.rollback()

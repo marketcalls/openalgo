@@ -13,7 +13,8 @@ import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
 import { builtinBot } from '@/test/botFixtures'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
-import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { browseAi, modelInMenu } from '@/test/modelMenu'
+import { act, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
 const sonnet = engineModelRow('claude_code', 'Claude Code', {
@@ -97,6 +98,7 @@ vi.mock('@/api/client', async (importOriginal) => ({
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
+  listModelCatalog: async () => [],
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
@@ -119,9 +121,7 @@ function wrap(node: ReactElement) {
 
 async function pick(trigger: RegExp, row: RegExp) {
   await userEvent.click(await screen.findByRole('button', { name: trigger }))
-  const rail = await screen.findByRole('group', { name: 'Providers' })
-  await userEvent.click(await within(rail).findByRole('menuitemradio', { name: 'Claude Code' }))
-  await userEvent.click(await screen.findByRole('menuitemradio', { name: row }))
+  await userEvent.click(await modelInMenu(/^Claude Code/, row))
 }
 
 async function ask(words: string) {
@@ -218,14 +218,13 @@ describe('AgentChat with no default model', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /^Model Claude Code: Claude Sonnet 5\.5/ })
     )
-    const rail = await screen.findByRole('group', { name: 'Providers' })
-    await userEvent.click(await within(rail).findByRole('menuitemradio', { name: 'Claude Code' }))
+    await browseAi(/^Claude Code/)
     for (const row of [/^Claude Code: Claude Sonnet 5\.5/, /^Claude Code: Claude Opus 5\.5/]) {
       expect(await screen.findByRole('menuitemradio', { name: row })).not.toHaveAttribute(
         'aria-disabled'
       )
     }
-    await userEvent.keyboard('{Escape}')
+    await userEvent.keyboard('{Escape}{Escape}')
 
     await ask('Should I add?')
     expect(sent[0]).toMatchObject({ model_id: sonnet.id, conversation_id: resultsChat.id })
@@ -245,8 +244,7 @@ describe('AgentChat with no default model', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /^Model Claude Code: Claude Sonnet 5\.5/ })
     )
-    const rail = await screen.findByRole('group', { name: 'Providers' })
-    await userEvent.click(await within(rail).findByRole('menuitemradio', { name: 'Claude Code' }))
+    await browseAi(/^Claude Code/)
     expect(
       await screen.findByRole('menuitemradio', { name: /^Claude Code: Claude Opus 5\.5/ })
     ).not.toHaveAttribute('aria-disabled')
@@ -261,8 +259,7 @@ describe('AgentChat with no default model', () => {
     expect(await screen.findByText(/NHPC closed above 85/)).toBeInTheDocument()
 
     await userEvent.click(await screen.findByRole('button', { name: /^Model / }))
-    const rail = await screen.findByRole('group', { name: 'Providers' })
-    await userEvent.click(await within(rail).findByRole('menuitemradio', { name: 'Claude Code' }))
+    await browseAi(/^Claude Code/)
     expect(
       await screen.findByRole('menuitemradio', { name: /^Claude Code: Claude Sonnet 5\.5/ })
     ).toHaveAttribute('aria-disabled', 'true')

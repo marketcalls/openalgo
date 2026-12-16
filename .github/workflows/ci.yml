@@ -167,6 +167,7 @@ jobs:
             test/test_agent_engines_bridge_http.py \
             test/test_agent_engines_opencode.py \
             test/test_agent_engines_antigravity.py \
+            test/test_agent_engines_first_run.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
@@ -178,6 +179,7 @@ jobs:
             test/test_agent_chatgpt_models.py \
             test/test_agent_chatgpt_oauth.py \
             test/test_agent_chatgpt_wiring.py \
+            test/test_agent_model_catalog.py \
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_trading.py \
             test/test_eval_views.py \
@@ -566,6 +568,7 @@ jobs:
           test/test_agent_engines_bridge_http.py
           test/test_agent_engines_opencode.py
           test/test_agent_engines_antigravity.py
+          test/test_agent_engines_first_run.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py

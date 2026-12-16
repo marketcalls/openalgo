@@ -2,20 +2,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import {
-  addEngineModel,
   type EngineRetest,
   type EngineSnapshot,
   engineErrorMessage,
   engineQueryKeys,
   setEngineEnabled,
 } from '@/api/agentEngines'
-import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
 import { formatRelative } from '@/lib/agent/relativeTime'
-import { ChosenSignInNote, EngineModelSelect } from './EngineModelSelect'
-import { chosenModel, ITS_DEFAULT } from './engineModelChoice'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import { storeSnapshot } from './engineListing'
@@ -108,6 +104,7 @@ function ChatSwitch({ engine, ready, onOutcome }: ChatSwitchProps) {
       storeSnapshot(queryClient, change.data)
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
       const fallback = enabled ? `${title} is on for chats.` : `${title} is off for chats.`
       onOutcome({ tone: 'ok', text: change.message || fallback })
     },
@@ -138,52 +135,6 @@ function ChatSwitch({ engine, ready, onOutcome }: ChatSwitchProps) {
   )
 }
 
-function AddAsModel({ engine }: { engine: EngineSnapshot }) {
-  const queryClient = useQueryClient()
-  const selectId = useId()
-  const [choice, setChoice] = useState(ITS_DEFAULT)
-  const [outcome, setOutcome] = useState<Outcome | null>(null)
-
-  const add = useMutation({
-    mutationFn: (model: string | null) => addEngineModel(engine.kind, model),
-    onMutate: () => setOutcome(null),
-    onSuccess: (change) => {
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
-      setOutcome({
-        tone: 'ok',
-        text: change.message || `${change.data.display_name} is added. Pick it in the Agent chat.`,
-      })
-    },
-    onError: (cause) =>
-      setOutcome({
-        tone: 'error',
-        text: engineErrorMessage(cause, `OpenAlgo could not add ${engine.title} as a model.`),
-      }),
-  })
-
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={selectId} className="text-xs">
-        Model to add
-      </Label>
-      <div className="flex flex-wrap items-center gap-2">
-        <EngineModelSelect engine={engine} id={selectId} value={choice} onValueChange={setChoice} />
-        <Button
-          type="button"
-          size="sm"
-          disabled={add.isPending}
-          onClick={() => add.mutate(chosenModel(choice))}
-        >
-          {add.isPending ? 'Adding' : 'Add as model'}
-        </Button>
-      </div>
-      <ChosenSignInNote engine={engine} value={choice} />
-      <OutcomeLine outcome={outcome} />
-    </div>
-  )
-}
-
 export interface EngineChatsProps {
   engine: EngineSnapshot
   state: EngineRowState
@@ -192,9 +143,10 @@ export interface EngineChatsProps {
 /**
  * What a row offers for chats. An engine whose chats are in this release
  * gets the safety test while it can be tested, the chat switch once it
- * passed, and "Add as model" once it is on; any other engine gets the
- * routes' later-update sentence in their place. An engine already on keeps
- * its switch, whatever its state, so it can be turned off.
+ * passed, and once it is on, where its models are: the chat's model menu
+ * lists them; any other engine gets the routes' later-update sentence in
+ * their place. An engine already on keeps its switch, whatever its state, so
+ * it can be turned off.
  */
 export function EngineChats({ engine, state }: EngineChatsProps) {
   return CHAT_ENGINES.has(engine.kind) ? (
@@ -244,7 +196,11 @@ function ServedEngineChats({ engine, state }: EngineChatsProps) {
       ) : null}
       {onNote ? <p className="text-xs text-muted-foreground">{onNote}</p> : null}
       <OutcomeLine outcome={switchOutcome} />
-      {ready && engine.enabled ? <AddAsModel engine={engine} /> : null}
+      {ready && engine.enabled ? (
+        <p className="text-xs text-muted-foreground">
+          {engine.title}'s models are in a chat's model menu: choose AI, then {engine.title}.
+        </p>
+      ) : null}
       {testable ? <EngineNotes engine={engine} /> : null}
     </div>
   )
