@@ -146,9 +146,7 @@ def test_the_stopped_answer_of_a_deleted_chat_is_stored_in_no_chat(held, surface
     assert agent_db.list_messages(later) == []
 
 
-def test_an_api_turn_whose_chat_is_deleted_before_its_question_is_stored_stops(
-    held, monkeypatch
-):
+def test_an_api_turn_whose_chat_is_deleted_before_its_question_is_stored_stops(held, monkeypatch):
     chat = opened()
 
     def built_as_the_chat_is_deleted(_context: Any, **_kwargs: Any) -> object:
@@ -189,9 +187,7 @@ class TestIds:
         assert opened() == chats[-1] + 1
 
     @pytest.mark.parametrize("table", TABLES_NAMING_A_CHAT)
-    def test_a_store_from_before_the_floor_numbers_past_a_deleted_chat_a_table_names(
-        self, table
-    ):
+    def test_a_store_from_before_the_floor_numbers_past_a_deleted_chat_a_table_names(self, table):
         chats = [opened() for _ in range(3)]
         assert agent_db.delete_conversation(chats[-1], USER) == (True, None)
         left_behind(table, chats[-1])
