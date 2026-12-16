@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { connectorIconPath, connectorLogoPath, type McpConnector } from '@/api/agentMcp'
 import { cn } from '@/lib/utils'
 
@@ -25,13 +25,16 @@ function logoSrc(connector: LogoSource): string | null {
 export function ConnectorLogo({
   connector,
   size = 'sm',
+  fallback = null,
 }: {
   connector: LogoSource
   size?: 'sm' | 'lg'
+  /** Shown when the connector has no logo, or its logo did not load. */
+  fallback?: ReactNode
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const src = logoSrc(connector)
-  if (!src || src === failedSrc) return null
+  if (!src || src === failedSrc) return fallback
   return (
     <img
       src={src}

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@/test/test-utils'
 import { createAgentMessage } from './useAgentStream'
-import { useAnswerAfterTurn, useFollowUps } from './useFollowUps'
+import { useFollowUps, useNextTurns } from './useFollowUps'
 
 vi.mock('@/components/socket/SocketProvider', async () => {
   const { testSocket } = await import('@/test/fakeSocket')
@@ -47,31 +47,115 @@ describe('useFollowUps', () => {
   })
 })
 
-describe('useAnswerAfterTurn', () => {
-  it('sends a card answer at once when no turn runs', () => {
-    const send = vi.fn()
-    const { result } = renderHook(() => useAnswerAfterTurn(false, send))
+function nextTurns(running: boolean, chat: number | null = 7) {
+  const send = vi.fn()
+  const hook = renderHook(
+    (props: { running: boolean; chat: number | null }) =>
+      useNextTurns(props.running, props.chat, send),
+    { initialProps: { running, chat } }
+  )
+  return { send, hook }
+}
 
-    act(() => result.current('A: NIFTY'))
+describe('useNextTurns', () => {
+  it('sends a card answer or a view message at once when no turn runs', () => {
+    const { send, hook } = nextTurns(false)
 
-    expect(send).toHaveBeenCalledWith('A: NIFTY')
+    let taken = false
+    act(() => hook.result.current.answer('A: NIFTY'))
+    act(() => {
+      taken = hook.result.current.fromView('Explain this diagram')
+    })
+
+    expect(taken).toBe(true)
+    expect(send.mock.calls).toEqual([['A: NIFTY'], ['Explain this diagram']])
   })
 
   it('holds a card answer given while the turn that asked ends, and sends it once it has', () => {
-    const send = vi.fn()
-    const { result, rerender } = renderHook(
-      ({ running }: { running: boolean }) => useAnswerAfterTurn(running, send),
-      { initialProps: { running: true } }
-    )
+    const { send, hook } = nextTurns(true)
 
-    act(() => result.current('A: NIFTY'))
+    act(() => hook.result.current.answer('A: NIFTY'))
     expect(send).not.toHaveBeenCalled()
-    rerender({ running: false })
+    hook.rerender({ running: false, chat: 7 })
 
+    expect(send.mock.calls).toEqual([['A: NIFTY']])
+    hook.rerender({ running: true, chat: 7 })
+    hook.rerender({ running: false, chat: 7 })
     expect(send).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledWith('A: NIFTY')
-    rerender({ running: true })
-    rerender({ running: false })
+  })
+
+  it('holds one view message while a turn runs, refuses another, and sends the held one when it ends', () => {
+    const { send, hook } = nextTurns(true)
+
+    const answers: boolean[] = []
+    act(() => {
+      answers.push(hook.result.current.fromView('first'))
+      answers.push(hook.result.current.fromView('second'))
+    })
+    expect(answers).toEqual([true, false])
+    expect(send).not.toHaveBeenCalled()
+
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['first']])
+
+    hook.rerender({ running: true, chat: 7 })
+    act(() => {
+      answers.push(hook.result.current.fromView('third'))
+    })
+    expect(answers[2]).toBe(true)
+  })
+
+  it('sends a held card answer and a held view message as two turns, oldest first', () => {
+    const { send, hook } = nextTurns(true)
+
+    act(() => {
+      hook.result.current.fromView('From the view')
+      hook.result.current.answer('A: NIFTY')
+    })
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['From the view']])
+
+    hook.rerender({ running: true, chat: 7 })
     expect(send).toHaveBeenCalledTimes(1)
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['From the view'], ['A: NIFTY']])
+  })
+
+  it('never sends what is held for one chat into another', () => {
+    const { send, hook } = nextTurns(true)
+
+    act(() => {
+      hook.result.current.fromView('For chat 7')
+      hook.result.current.answer('A: chat 7')
+    })
+    hook.rerender({ running: false, chat: 8 })
+    hook.rerender({ running: false, chat: 8 })
+
+    expect(send).not.toHaveBeenCalled()
+    let taken = false
+    act(() => {
+      taken = hook.result.current.fromView('For chat 8')
+    })
+    expect(taken).toBe(true)
+    expect(send.mock.calls).toEqual([['For chat 8']])
+  })
+
+  it('keeps what is held for a chat, and sends it once that chat is open and idle again', () => {
+    const { send, hook } = nextTurns(true)
+
+    act(() => {
+      hook.result.current.fromView('For chat 7')
+    })
+    hook.rerender({ running: false, chat: 8 })
+    hook.rerender({ running: true, chat: 7 })
+    expect(send).not.toHaveBeenCalled()
+    let second = true
+    act(() => {
+      second = hook.result.current.fromView('Another for chat 7')
+    })
+    expect(second).toBe(false)
+
+    hook.rerender({ running: false, chat: 7 })
+    expect(send.mock.calls).toEqual([['For chat 7']])
   })
 })

@@ -1,7 +1,8 @@
 """Engine model rows, and the chat turns that run on them: the Agent chat's and the
 trading panel's.
 
-An engine becomes a model through "Add as model" in the Engines section: an
+An engine's model becomes a row when the trader first picks it in the model
+menu (``services.agent.model_catalog``): an
 ``ag_provider_model`` row whose ``provider_kind`` is ``engine`` and whose
 ``model_name`` is ``<engine kind>/<model id>`` or ``<engine kind>/default``. It
 has no base URL and no key. A turn on it runs the trader's own signed-in CLI
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import base64
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -59,7 +60,9 @@ logger = get_logger(__name__)
 ENGINE_PROVIDER_KIND = agent_db.ENGINE_PROVIDER_KIND
 DEFAULT_MODEL = agent_db.DEFAULT_MODEL
 API_MODELS = "API models"
-ENGINE_MODEL_REFUSED = "Add an engine from Agent settings."
+ENGINE_MODEL_REFUSED = (
+    "Turn an engine on for chats on the Engines page, then pick it in a chat's model menu."
+)
 CHAT_ONLY = builder.ENGINE_CHAT_ONLY
 ERROR_KIND_BUSY = "busy"
 #: The engines whose own shell the bot's command level governs.
@@ -219,6 +222,32 @@ def program_refusal(spec: EngineSpec) -> str | None:
     return engine_run.unavailable_sentence(spec) or _signed_out(spec)
 
 
+def model_sign_in(spec: EngineSpec, model: str | None) -> str | None:
+    """Why ``model`` cannot answer until OpenAlgo's own sign-ins include its
+    provider (``SignIn.missing``), or None. Read from the engine's last check,
+    and only once that check found the engine signed in and listed its models."""
+    missing = spec.sign_in.missing
+    state = discovery.current_state(spec.kind)
+    if missing is None or model is None or state is None or state.models is None:
+        return None
+    if state.sign_in is None or state.sign_in.signed_in is not True or not state.models.answered:
+        return None
+    provider = missing(model, {option.id for option in state.models.options})
+    return None if provider is None else spec.sign_in.missing_sentence(provider)
+
+
+def row_sign_in(model_name: str) -> str | None:
+    """:func:`model_sign_in` for an engine row's ``model_name``."""
+    target = parse_model_name(model_name)
+    if target is None:
+        return None
+    try:
+        spec = get_spec(target.engine_kind)
+    except UnknownEngine:
+        return None
+    return model_sign_in(spec, target.model)
+
+
 def save_breach(kind: str, sentence: str) -> bool:
     """Switch ``kind`` off as unconfined; once saved, the in-process trip is cleared.
 
@@ -317,24 +346,50 @@ def test_refusal(spec: EngineSpec) -> str | None:
     return program_refusal(spec)
 
 
-def record_engine_rows(spec: EngineSpec) -> None:
+def record_engine_rows(spec: EngineSpec, *, by_trader: bool = False) -> None:
     """Record the engine's state now as the last test of each of its model rows.
 
     Called after its safety Test and after it is switched on or off, so the
     setup gate follows the switch.
 
+    Args:
+        spec: The engine.
+        by_trader: The trader switched it on or ran its Test. A ready engine
+            with no model row then gets its default model's row, so an install
+            with only that engine can open the chat; what OpenAlgo does by
+            itself, such as the Test after an update, adds none.
+
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
-    _record_rows(spec, turn_refusal(spec))
+    refusal = turn_refusal(spec)
+    if refusal is None and by_trader:
+        _keep_a_row(spec)
+    _record_rows(spec, refusal)
+
+
+def _keep_a_row(spec: EngineSpec) -> None:
+    if any(_runs_on(row, spec) for row in agent_db.list_models()):
+        return
+    try:
+        add_engine_model(spec.kind, None)
+    except EngineRefusal as refusal:
+        if refusal.status != 409:
+            logger.warning(
+                "Could not add the default model of %s: %s", spec.title, refusal.sentence
+            )
+
+
+def _runs_on(row: Mapping[str, Any], spec: EngineSpec) -> bool:
+    if row.get("provider_kind") != ENGINE_PROVIDER_KIND:
+        return False
+    target = parse_model_name(str(row.get("model_name") or ""))
+    return target is not None and target.engine_kind == spec.kind
 
 
 def _record_rows(spec: EngineSpec, refusal: str | None) -> None:
     for row in agent_db.list_models():
-        if row.get("provider_kind") != ENGINE_PROVIDER_KIND:
-            continue
-        target = parse_model_name(str(row.get("model_name") or ""))
-        if target is not None and target.engine_kind == spec.kind:
+        if _runs_on(row, spec):
             agent_db.record_model_test(int(row["id"]), refusal is None, refusal)
 
 
@@ -468,7 +523,7 @@ def run_engine_test(
             _default_refused.pop(kind, None)
     if not after_update:
         retest.forget_outcome(kind)
-    record_engine_rows(spec)
+    record_engine_rows(spec, by_trader=not after_update)
     return result
 
 
@@ -481,7 +536,7 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
     except UnknownEngine:
         raise EngineRefusal(
             f"{agent_db.shown_name(row)} does not name an engine OpenAlgo knows. Remove it from the "
-            "model list and add the engine again from Agent settings."
+            "model list, then pick the engine again in a chat's model menu."
         ) from None
 
 
@@ -502,6 +557,12 @@ def _model_options(kind: str) -> dict[str, str]:
         option.id: f"{option.group}: {option.label}" if option.group else option.label
         for option in (models.options if models else ())
     }
+
+
+def takes_effort(spec: EngineSpec, model: str | None) -> bool:
+    """Whether a row of ``spec`` on ``model``, or None for the engine's default,
+    takes a thinking effort: the model menu and :func:`add_engine_model` both ask."""
+    return spec.kind in TAKES_EFFORT
 
 
 def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
@@ -535,7 +596,7 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
         raise EngineRefusal(never)
     switch = agent_engines_db.engine_switch(kind)
     if not switch.enabled:
-        raise EngineRefusal(f"Turn {spec.title} on for chats first, then add it as a model.")
+        raise EngineRefusal(f"Turn {spec.title} on for chats on the Engines page first.")
     if switch.confinement != "confined":
         raise EngineRefusal(confinement.test_first_sentence(spec.title))
 
@@ -556,7 +617,7 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
             "display_name": display_name,
             "base_url": None,
             "default_reasoning_effort": "off",
-            "supports_reasoning": kind in TAKES_EFFORT,
+            "supports_reasoning": takes_effort(spec, model),
             "supports_vision": False,
             "tools_unreliable": False,
             "enabled": True,
@@ -591,11 +652,11 @@ def check_engine_model(row: AgProviderModel) -> tuple[bool, str]:
         ``(ok, message)``.
     """
     try:
-        spec, _target = _spec_of(row)
+        spec, target = _spec_of(row)
     except EngineRefusal as exc:
         ok, message = False, exc.sentence
     else:
-        refusal = turn_refusal(spec)
+        refusal = turn_refusal(spec) or model_sign_in(spec, target.model)
         ok = refusal is None
         message = refusal or f"{spec.title} is ready to answer in the Agent chat."
     agent_db.record_model_test(int(row.id), ok, None if ok else message)
@@ -765,8 +826,10 @@ def check_turn(
 
     Raises:
         EngineRefusal: 400 ``input`` for the voice surface or an attachment;
-            400 ``config`` for an engine that is off, missing, outdated or
-            signed out; 409 for a conversation that runs on something else.
+            400 ``config`` for an engine that is off, missing or outdated;
+            400 ``signed_out`` for one signed out, or for a model whose
+            provider OpenAlgo's own sign-ins lack; 409 for a conversation that
+            runs on something else.
         SQLAlchemyError: A saved switch or pin could not be read.
     """
     if surface not in CHAT_SURFACES:
@@ -777,6 +840,9 @@ def check_turn(
     if refusal is not None:
         signed_out = refusal == _signed_out(spec)
         raise EngineRefusal(refusal, kind=ErrorKind.SIGNED_OUT if signed_out else ErrorKind.CONFIG)
+    missing = model_sign_in(spec, target.model)
+    if missing is not None:
+        raise EngineRefusal(missing, kind=ErrorKind.SIGNED_OUT)
     unreadable = file_refusal(spec, files)
     if unreadable is not None:
         raise EngineRefusal(unreadable, kind=ErrorKind.INPUT)
@@ -1217,7 +1283,7 @@ def _claim(
     except ValueError:
         raise EngineRefusal(
             f"OpenAlgo cannot pass this model or conversation to {title}. Start a new "
-            "conversation, or add the engine again from Agent settings."
+            f"conversation, or pick {title} again in a chat's model menu."
         ) from None
     store = _SessionStore()
     hooks = engine_run.TurnHooks(on_session=store, on_breach=on_breach)

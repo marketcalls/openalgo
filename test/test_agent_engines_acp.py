@@ -1092,6 +1092,22 @@ class TestEveryEnding:
         assert acp_sessions.left_open(get_spec(CLI)) == set()
 
 
+class GoingOn:
+    """The sessions conversations go on with, as a sweep reads them; a fork the
+    sweep saves takes its original's place, as ``sessions._replaced`` has it."""
+
+    def __init__(self, *sessions: str) -> None:
+        self.sessions = set(sessions)
+        self.replaced: list[tuple[str, str]] = []
+
+    def __call__(self) -> set[str]:
+        return set(self.sessions)
+
+    def replace(self, original: str, fork: str) -> None:
+        self.replaced.append((original, fork))
+        self.sessions = (self.sessions - {original}) | {fork}
+
+
 class TestSweep:
     def sessions(self, engines, folders: dict[str, Path]) -> None:
         stored = {session: {"reply": "", "cwd": str(folder)} for session, folder in folders.items()}
@@ -1135,15 +1151,15 @@ class TestSweep:
         )
         self.left_by_an_earlier_process("ses_left", "ses_left_orphan", "ses_never_listed")
         acp_sessions.occupy(busy)
-        replaced: list[tuple[str, str]] = []
+        going_on = GoingOn("ses_kept", "ses_left")
 
         try:
-            gone = self.swept(lambda: {"ses_kept", "ses_left"}, lambda *pair: replaced.append(pair))
+            gone = self.swept(going_on, going_on.replace)
         finally:
             acp_sessions.vacate(busy)
 
         kept = kept_sessions(engines.home)
-        ((original, fork),) = replaced
+        ((original, fork),) = going_on.replaced
         assert original == "ses_left" and kept[fork]["cwd"] == str(talk)
         assert gone == 4
         assert set(kept) == {"ses_trader", "ses_login", "ses_kept", "ses_busy", fork}
@@ -1209,13 +1225,14 @@ class TestSweep:
         talk = procs.conversation_dir(5)
         self.sessions(engines, {"ses_running": talk})
         self.left_by_an_earlier_process("ses_running")
+        going_on = GoingOn("ses_running")
 
         with self.held_by_another_turn("ses_running"):
-            assert self.swept(lambda: {"ses_running"}) == 0
+            assert self.swept(going_on, going_on.replace) == 0
         assert sent(engines.home, "session/fork") == sent(engines.home, "session/delete") == []
         assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_running"}
 
-        assert self.swept(lambda: {"ses_running"}) == 1
+        assert self.swept(going_on, going_on.replace) == 1
         assert acp_sessions.left_open(get_spec(CLI)) == set()
 
     def test_a_session_another_process_holds_marked_is_never_deleted_as_unused(self, engines):
@@ -1244,6 +1261,36 @@ class TestSweep:
         assert "ses_left" in kept_sessions(engines.home)
         assert sent(engines.home, "session/delete") == []
         assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_left"}
+
+    @pytest.mark.parametrize(
+        "meanwhile", ["a turn runs in its folder", "a turn holds it", "a conversation refers to it"]
+    )
+    def test_a_session_taken_again_while_its_fork_is_saved_is_not_deleted(self, engines, meanwhile):
+        on_2x(engines.home)
+        talk = procs.conversation_dir(5)
+        self.sessions(engines, {"ses_left": talk})
+        self.left_by_an_earlier_process("ses_left")
+        spec = get_spec(CLI)
+        refers = {"ses_left"}
+        takes = {
+            "a turn runs in its folder": lambda: acp_sessions.occupy(talk),
+            "a turn holds it": lambda: acp_sessions.mark_open(spec, "ses_left"),
+            "a conversation refers to it": lambda: refers.add("ses_left"),
+        }
+
+        def save_as_it_is_taken(original: str, fork: str) -> None:
+            refers.symmetric_difference_update({original, fork})
+            takes[meanwhile]()
+
+        try:
+            gone = self.swept(lambda: set(refers), save_as_it_is_taken)
+        finally:
+            acp_sessions.vacate(talk)
+            acp_sessions.hand_over(spec, "ses_left")
+
+        assert gone == 0
+        assert "ses_left" in kept_sessions(engines.home)
+        assert sent(engines.home, "session/delete") == []
 
     def test_sessions_kept_in_memory_go_on_as_their_forks(self, engines, monkeypatch):
         on_2x(engines.home)
