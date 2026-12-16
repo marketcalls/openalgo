@@ -693,6 +693,25 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
     }
   }
 
+  const addManySymbols = async (rowsToAdd: SearchRow[]) => {
+  if (!active || rowsToAdd.length === 0) return
+  const existing = new Set(active.items.map((i) => `${i.exchange}:${i.symbol}`))
+  const uniqueNew = rowsToAdd.filter((r) => !existing.has(`${r.exchange}:${r.symbol}`))
+  if (uniqueNew.length === 0) {
+    showToast.info('Selected symbols are already in the watchlist')
+    return
+  }
+  try {
+    await Promise.all(
+      uniqueNew.map((row) => watchlistApi.addItem(active.id, row.symbol, row.exchange))
+    )
+    await refresh(active.id)
+    showToast.success(`Added ${uniqueNew.length} symbol${uniqueNew.length > 1 ? 's' : ''}`)
+  } catch (error) {
+    showToast.error(watchlistError(error, 'Could not add selected instruments'))
+  }
+}
+
   const removeSymbol = async (item: WatchlistItem) => {
     if (!active) return
     // Optimistic: the row disappears on click rather than after a round trip,
@@ -1313,11 +1332,14 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
       )}
 
       <SymbolSearchDialog
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        search={search}
-        onPick={(row) => void addSymbol(row)}
-      />
+  open={searchOpen}
+  onOpenChange={setSearchOpen}
+  search={search}
+  multiSelect
+  onPick={(row) => void addSymbol(row)}
+  onPickMany={(rowsToAdd) => void addManySymbols(rowsToAdd)}
+/>
+
 
       {/* Create / rename / copy */}
       <Dialog open={nameDialog !== null} onOpenChange={(open) => !open && setNameDialog(null)}>
