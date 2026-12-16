@@ -642,8 +642,15 @@ class BrokerData:
             dfs = []
             current_start = from_date
 
+            # RMoney answers a long window in one request (30 years of daily bars
+            # in 0.1s; a year of 1m bars in 1s), so the old 7-day slices only
+            # multiplied calls: 30 years of D took ~1,500 requests and 85s, and
+            # the /trading Y chart gave up. Daily goes in one request; intraday
+            # in 90-day slices, well inside what was tried.
+            slice_days = (to_date - from_date).days + 1 if compression_value == "D" else 90
+
             while current_start <= to_date:
-                current_end = min(current_start + timedelta(days=6), to_date)
+                current_end = min(current_start + timedelta(days=slice_days - 1), to_date)
 
                 # RMoney expects MMM DD YYYY HHMMSS in IST
                 from_str = current_start.strftime("%b %d %Y %H%M%S")
