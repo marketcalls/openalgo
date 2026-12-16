@@ -1296,7 +1296,13 @@ class TestSpec:
 
     def test_opencode_2_names_the_sign_in_a_model_misses_on_the_traders_machine(self):
         assert SPEC.sign_in.missing is None
-        assert SPEC_2.sign_in.missing is signins.missing
+        assert SPEC_2.sign_in.missing is opencode.missing_sign_in
+        signins.remember_providers([])
+        try:
+            assert opencode.missing_sign_in(GO, [ZEN_FREE]) == signins.missing(GO, [ZEN_FREE])
+            assert opencode.missing_sign_in(GO, [ZEN_FREE]) == "OpenCode Go"
+        finally:
+            signins.forget()
         assert SPEC_2.sign_in.missing_sentence("OpenCode Go") == GO_SIGN_IN
 
 
