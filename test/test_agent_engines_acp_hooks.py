@@ -369,6 +369,16 @@ class FakeBridge:
         return None
 
 
+BRIDGE_TOKEN = "3f" * 32
+
+
+class TokenBridge(FakeBridge):
+    mcp_server = {
+        **FakeBridge.mcp_server,
+        "env": {"OA_BRIDGE_ADDR": "127.0.0.1:4321", "OA_BRIDGE_TOKEN": BRIDGE_TOKEN},
+    }
+
+
 def spec_with(**launch_fields):
     return dataclasses.replace(
         OPENCODE, launch=dataclasses.replace(OPENCODE_LAUNCH, **launch_fields)
@@ -1134,26 +1144,48 @@ class TestStderrLog:
         (path,) = (folder / "engines").iterdir()
         return path.read_bytes()
 
-    def test_a_hidden_value_never_reaches_the_log_even_split_across_reads(
-        self, monkeypatch, tmp_path
-    ):
+    def test_a_hidden_value_is_hidden_even_split_across_reads(self):
         from services.agent.engines import run as engine_run
 
-        monkeypatch.setenv("LOG_DIR", str(tmp_path))
         secret = b"tok_" + b"x" * 40
-        log = engine_run._StderrLog("opencode", "run-1", hide=(secret,))
+        hider = engine_run._Hider((secret,))
 
-        log.write(b"mcp server headers: Authorization: Bearer " + secret[:10])
-        log.write(secret[10:30])
-        log.write(secret[30:] + b"\nstarted\n")
-        log.write(secret + b" again\n")
-        log.close()
+        given = [
+            hider.feed(b"mcp server headers: Authorization: Bearer " + secret[:10]),
+            hider.feed(secret[10:30]),
+            hider.feed(secret[30:] + b"\nstarted\n"),
+            hider.feed(secret + b" again\n"),
+            hider.rest(),
+        ]
 
-        written = self.read_log(tmp_path)
-        assert secret not in written and secret[:20] not in written
-        assert b"Bearer [hidden]\nstarted\n[hidden] again\n" in written
+        assert given[1:3] == [b"", b"[hidden]\nstarted\n"]
+        assert b"".join(given) == (
+            b"mcp server headers: Authorization: Bearer [hidden]\nstarted\n[hidden] again\n"
+        )
 
-    def test_without_hidden_values_every_byte_is_written_at_once(self, monkeypatch, tmp_path):
+    def test_only_what_could_begin_a_hidden_value_waits_for_the_next_read(self):
+        from services.agent.engines import run as engine_run
+
+        hider = engine_run._Hider((b"tok_secret",))
+
+        assert hider.feed(b"failed model call\n") == b"failed model call\n"
+        assert hider.feed(b"partial to") == b"partial "
+        assert hider.rest() == b"[hidden]"
+        assert hider.rest() == b""
+        assert engine_run._Hider(()).feed(b"partial line") == b"partial line"
+
+    def test_a_stream_that_ends_inside_a_hidden_value_writes_none_of_it(self):
+        from services.agent.engines import run as engine_run
+
+        secret = b"tok_" + b"y" * 40
+        hider = engine_run._Hider((secret,))
+
+        given = hider.feed(b"Bearer " + secret[:-1]) + hider.rest()
+
+        assert given == b"Bearer [hidden]"
+        assert secret[:8] not in given
+
+    def test_the_log_writes_every_byte_at_once(self, monkeypatch, tmp_path):
         from services.agent.engines import run as engine_run
 
         monkeypatch.setenv("LOG_DIR", str(tmp_path))
@@ -1172,3 +1204,14 @@ class TestStderrLog:
         assert engine_run.hidden_values(spec, FakeBridge()) == (b"per-turn-token",)
         assert engine_run.hidden_values(OPENCODE, FakeBridge()) == ()
         assert engine_run.hidden_values(spec, None) == ()
+
+    @pytest.mark.parametrize("spec", engine_spec.all_specs(), ids=lambda spec: spec.kind)
+    def test_every_engine_hides_its_bridge_token_from_the_turns_log(self, spec):
+        from services.agent.engines import run as engine_run
+
+        hider = engine_run._Hider(engine_run.hidden_values(spec, TokenBridge()))
+        printed = f"mcp server oa env {BRIDGE_TOKEN} at 127.0.0.1:4321\n".encode()
+
+        logged = hider.feed(printed) + hider.rest()
+
+        assert logged == b"mcp server oa env [hidden] at 127.0.0.1:4321\n"

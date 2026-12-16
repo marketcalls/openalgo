@@ -361,6 +361,36 @@ def test_a_current_copy_later_on_the_path_wins_over_an_outdated_earlier_one(monk
     assert asked.count(["auth", "status", "--json"]) == 1
 
 
+def test_a_copy_is_held_to_the_floor_of_its_own_version(monkeypatch, tmp_path):
+    """OpenCode 2.x needs a later 2.x than 1.x needs of 1.x: an older 2.x first on
+    the path gives way to a current 2.x after it."""
+    older = launcher(install_fakes(tmp_path / "older", ["opencode"]), "opencode")
+    current = launcher(install_fakes(tmp_path / "current", ["opencode"]), "opencode")
+    iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(older.parent, current.parent))
+    set_knobs(iso.home, "opencode", version="2.5.1")
+    versions = {norm(older): "2.4.0", norm(current): "2.5.1"}
+
+    def answer(spec, argv, *, env, cwd, path):
+        return discovery.VersionCheck("ok", version=versions[norm(path)])
+
+    monkeypatch.setattr(discovery, "probe_version", answer)
+
+    state = probe("opencode")
+
+    assert norm(state.path) == norm(current)
+    assert state.version == "2.5.1" and not state.outdated and state.reason is None
+
+
+def test_a_copy_checked_after_a_later_major_reads_its_own_floor(monkeypatch, tmp_path):
+    iso = isolate(monkeypatch, tmp_path, fakes=("opencode",))
+    set_knobs(iso.home, "opencode", version="1.19.6")
+    after_2x = get_spec("opencode").at_version("2.5.1")
+
+    state = discovery.probe_engine(after_2x, dirs=discovery.build_search_path(login_shell=False))
+
+    assert state.version == "1.19.6" and not state.outdated and state.reason is None
+
+
 def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
     first = claude_at(tmp_path / "first", "1.0.62")
     second = claude_at(tmp_path / "second", "2.1.100")
@@ -1123,6 +1153,10 @@ def test_a_sentence_names_powershell_alone_for_a_command_only_it_runs(tmp_path):
     assert discovery.shells_named(ctx, r"C:\100%\claude.exe", login) == "PowerShell"
     assert discovery.shells_named(ctx, None, login) == "PowerShell or Command Prompt"
     assert discovery.shells_named(CommandContext("linux"), "/x/claude", login) == "a terminal"
+    assert discovery.shells_named(ctx, str(named), login, own_home=True) == "PowerShell"
+    assert discovery.shells_named(CommandContext("linux"), "/x/claude", login, own_home=True) == (
+        "a terminal"
+    )
 
 
 def test_the_search_path_is_looked_in_once_per_check(tmp_path, monkeypatch):
@@ -1264,18 +1298,42 @@ def in_own_home(kind: str):
     )
 
 
-def test_a_command_shown_in_an_engines_own_home_carries_its_switches_for_that_command():
+TRADERS_DATA = "/data/trader"
+
+
+def set_for(spec, *switches: tuple[str, str]) -> list[tuple[str, str]]:
+    """``switches`` and the homes a child of ``spec`` is set, in the order its
+    shown commands set them, with the trader's data folder at ``TRADERS_DATA``."""
+    own = procs.private_home_path(spec)
+    homes = [
+        ("HOME", str(own / "home")),
+        ("USERPROFILE", str(own / "home")),
+        ("XDG_CONFIG_HOME", str(own / "config")),
+        ("XDG_DATA_HOME", TRADERS_DATA),
+    ]
+    return sorted([*switches, *homes])
+
+
+def test_a_command_shown_in_an_engines_own_home_sets_what_a_child_of_it_gets(monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", TRADERS_DATA)
     spec = in_own_home("codex")
-    own = str(procs.private_home_path(spec) / "home")
+    login = set_for(spec, ("EVERY_CHILD", "1"), ("SIGN_IN_ONLY", "a b"))
+    logout = set_for(spec, ("EVERY_CHILD", "1"))
 
     assert sign_in_command(spec, "/x/codex", SERVER) == shlex.join(
         [
-            *("sudo", "-u", "openalgo", "env", f"HOME={own}"),
-            *("EVERY_CHILD=1", "SIGN_IN_ONLY=a b", "/x/codex", "login", "--device-auth"),
+            *("sudo", "-u", "openalgo", "env"),
+            *(f"{name}={value}" for name, value in login),
+            *("/x/codex", "login", "--device-auth"),
         ]
     )
     assert sign_out_command(spec, "/x/codex", DOCKER) == shlex.join(
-        [*IN_DOCKER.split(), "env", f"HOME={own}", "EVERY_CHILD=1", "/x/codex", "logout"]
+        [
+            *IN_DOCKER.split(),
+            "env",
+            *(f"{name}={value}" for name, value in logout),
+            *("/x/codex", "logout"),
+        ]
     )
 
 
@@ -1291,24 +1349,27 @@ def test_a_sign_in_in_an_engines_own_home_gets_no_command_prompt_form(tmp_path):
     assert sign_in_command(spec, str(cmd), ctx).startswith("& { $before0")
 
 
-def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone():
+def powershell_block(names: list[tuple[str, str]], program: str) -> str:
+    kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
+    quoted = [(name, value.replace("'", "''")) for name, value in names]
+    given = "; ".join(f"$env:{name} = '{value}'" for name, value in quoted)
+    back = "; ".join(f"$env:{name} = $before{i}" for i, (name, _) in enumerate(names))
+    return f"& {{ {kept}; try {{ {given}; {program} }} finally {{ {back} }} }}"
+
+
+def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone(
+    monkeypatch,
+):
+    monkeypatch.setenv("XDG_DATA_HOME", TRADERS_DATA)
     spec = in_own_home("codex")
-    own = str(procs.private_home_path(spec) / "home").replace("'", "''")
     windows = CommandContext("win32")
 
-    assert sign_in_command(spec, r"C:\npm\codex.cmd", windows) == (
-        "& { $before0 = $env:USERPROFILE; $before1 = $env:EVERY_CHILD; "
-        "$before2 = $env:SIGN_IN_ONLY; "
-        f"try {{ $env:USERPROFILE = '{own}'; $env:EVERY_CHILD = '1'; $env:SIGN_IN_ONLY = 'a b'; "
-        r"& 'C:\npm\codex.cmd' login --device-auth } "
-        "finally { $env:USERPROFILE = $before0; $env:EVERY_CHILD = $before1; "
-        "$env:SIGN_IN_ONLY = $before2 } }"
+    assert sign_in_command(spec, r"C:\npm\codex.cmd", windows) == powershell_block(
+        set_for(spec, ("EVERY_CHILD", "1"), ("SIGN_IN_ONLY", "a b")),
+        r"& 'C:\npm\codex.cmd' login --device-auth",
     )
-    assert sign_out_command(spec, r"C:\npm\codex.cmd", windows) == (
-        "& { $before0 = $env:USERPROFILE; $before1 = $env:EVERY_CHILD; "
-        f"try {{ $env:USERPROFILE = '{own}'; $env:EVERY_CHILD = '1'; "
-        r"& 'C:\npm\codex.cmd' logout } "
-        "finally { $env:USERPROFILE = $before0; $env:EVERY_CHILD = $before1 } }"
+    assert sign_out_command(spec, r"C:\npm\codex.cmd", windows) == powershell_block(
+        set_for(spec, ("EVERY_CHILD", "1")), r"& 'C:\npm\codex.cmd' logout"
     )
 
 

@@ -98,6 +98,11 @@ SIGN_IN_FAILURES = ("key_expired", "key_refused", "plan", "free_limit", "limit")
 #: one line the engine wrote to stderr; None for any other line.
 StderrFailure = Callable[[str, str | None], ModelFailure | None]
 
+#: ``(session_info_update, model or None) -> failure or None``: a model call
+#: failure the engine reports over ACP while it waits to try again; None for an
+#: update that reports none.
+InfoFailure = Callable[[Mapping[str, Any], str | None], ModelFailure | None]
+
 #: ``(model or None, failure reason or None)``: how a turn on ``model`` ended for
 #: its sign-in, one of :data:`SIGN_IN_FAILURES`, or None when it answered.
 TurnOutcome = Callable[[str | None, str | None], None]
@@ -134,6 +139,18 @@ class AcpLaunch:
         stderr_failure: Reads a model call failure from one line the engine
             writes to stderr. Set for an engine that tries a failed call again
             without a word over ACP.
+        info_failure: Reads a model call failure from a ``session_info_update``,
+            for an engine that reports each try it schedules over ACP.
+        settles_sessions: Security invariant: set for an engine that marks a
+            session busy while its prompt runs, and whose background service,
+            started on that database, takes up a busy session's work later
+            with the service's own tools. A turn that ends any way but a
+            finished prompt leaves no session busy: a clean Stop forks
+            the session, saves the fork for the next turn and deletes the
+            original; any other ending, and a Stop whose fork or delete failed,
+            is settled by :mod:`services.agent.engines.acp.sessions` once the
+            tree is gone, before the conversation is released. After a breach
+            the session is deleted without a fork.
         failure_of: The failure an error the prompt was answered with says
             about the model's sign-in, as :attr:`ModelFailure.reason`.
         outcome: Told how each turn ended for the sign-in of its model.
@@ -181,6 +198,8 @@ class AcpLaunch:
     error_sentence: ErrorSentence | None = None
     session_gone: Callable[[Mapping[str, Any]], bool] | None = None
     stderr_failure: StderrFailure | None = None
+    info_failure: InfoFailure | None = None
+    settles_sessions: bool = False
     failure_of: Callable[[Mapping[str, Any], str | None], str | None] | None = None
     outcome: TurnOutcome | None = None
     prepare: Prepare | None = None

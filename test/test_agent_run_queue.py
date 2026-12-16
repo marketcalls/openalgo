@@ -387,7 +387,7 @@ class TestEngineSlots:
 def claims(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """Engine turn claims with the program lookup stubbed; nothing is spawned."""
     engine_run.reset_state()
-    monkeypatch.setattr(engine_run, "_program", lambda _spec: ("engine",))
+    monkeypatch.setattr(engine_run, "_program", lambda _spec, _state: ("engine",))
     yield engine_run
     engine_run.reset_state()
 
