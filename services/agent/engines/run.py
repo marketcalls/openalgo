@@ -53,6 +53,7 @@ from services.agent import run_queue
 from services.agent.engines import discovery, egress, procs
 from services.agent.engines.acp.core import AcpStream, masked
 from services.agent.engines.acp.launch import AcpLaunch
+from services.agent.engines.bridge_host import TOKEN_ENV
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.codex_stream import CodexStream
 from services.agent.engines.lines import LineReader, OutputOverflow
@@ -625,14 +626,16 @@ HIDDEN = b"[hidden]"
 
 
 def hidden_values(spec: EngineSpec, bridge: BridgeMount | None) -> tuple[bytes, ...]:
-    """What the turn's stderr log must never hold: the bearer of an HTTP bridge, which
-    the engine was handed in the session request and may print."""
-    if bridge is None or spec.bridge_mount != "acp_http":
+    """What the turn's stderr log must never hold: the token of the bridge's stdio
+    server, and the bearer of an HTTP bridge, which the engine was handed and may print."""
+    if bridge is None:
         return ()
-    headers = bridge.mcp_http.get("headers") or {}
-    return tuple(
-        str(value).split(" ")[-1].encode("utf-8") for value in headers.values() if str(value)
-    )
+    env = bridge.mcp_server.get("env") or {}
+    hidden = [str(env.get(TOKEN_ENV) or "")]
+    if spec.bridge_mount == "acp_http":
+        headers = bridge.mcp_http.get("headers") or {}
+        hidden += [str(value).split(" ")[-1] for value in headers.values()]
+    return tuple(value.encode("utf-8") for value in hidden if value)
 
 
 class _Hider:

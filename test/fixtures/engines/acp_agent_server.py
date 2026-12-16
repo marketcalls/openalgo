@@ -60,7 +60,8 @@ Knobs (``_fake_common``):
   answers ``{}``, ``session/fork`` answers a new session id, and
   ``session/list`` lists the sessions with their folders, ``list_page`` (100)
   to a page, when they are offered. ``fork`` or ``delete`` set to ``fail``
-  answers that request with an error.
+  answers that request with an error; ``delete`` set to ``exit`` exits
+  without answering it.
 
 Every answer of the client to a request the agent made is appended to
 ``$HOME/.oa-fake/<cli>-answers.jsonl``.
@@ -211,6 +212,8 @@ class Agent:
         if self.settings.get("delete") == "fail":
             self.error(request_id, -32603, "Internal error: delete failed")
             return
+        if self.settings.get("delete") == "exit":
+            os._exit(0)
         sessions = self.sessions()
         sessions.pop(str(params.get("sessionId")), None)
         self.store(sessions)

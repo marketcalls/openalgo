@@ -113,6 +113,9 @@ and modes, ``mcp.json`` with each server's ``env`` reduced to its names,
 ``--allowedTools`` as a list, ``settings.json``, the system prompt, the user
 message read from stdin, and the proxy variables' values.
 
+``stderr_first`` knob: pieces a turn writes to stderr once its first stdin
+message arrives.
+
 A launcher may pass knobs first, as ``--oa-<knob>=<value>``
 (``--oa-version=1.0.62``). They win over the knob file, so two copies on one
 search path can answer differently.
@@ -1227,6 +1230,8 @@ def turn(argv: list[str], settings: dict) -> int:
         prompt = first
     dump(argv, prompt)
     fake.err("fake-claude: turn started\n")
+    for piece in settings.get("stderr_first") or ():
+        fake.err(str(piece))
     mode = settings.get("turn", "happy")
     session = arg_after(argv, "--resume") or arg_after(argv, "--session-id") or "no-session"
     if prompt_text(prompt).startswith("/compact"):

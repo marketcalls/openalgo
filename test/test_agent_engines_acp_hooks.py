@@ -339,6 +339,16 @@ class FakeBridge:
         return None
 
 
+BRIDGE_TOKEN = "3f" * 32
+
+
+class TokenBridge(FakeBridge):
+    mcp_server = {
+        **FakeBridge.mcp_server,
+        "env": {"OA_BRIDGE_ADDR": "127.0.0.1:4321", "OA_BRIDGE_TOKEN": BRIDGE_TOKEN},
+    }
+
+
 def spec_with(**launch_fields):
     return dataclasses.replace(
         OPENCODE, launch=dataclasses.replace(OPENCODE_LAUNCH, **launch_fields)
@@ -1071,3 +1081,14 @@ class TestStderrLog:
         assert engine_run.hidden_values(spec, FakeBridge()) == (b"per-turn-token",)
         assert engine_run.hidden_values(OPENCODE, FakeBridge()) == ()
         assert engine_run.hidden_values(spec, None) == ()
+
+    @pytest.mark.parametrize("spec", engine_spec.all_specs(), ids=lambda spec: spec.kind)
+    def test_every_engine_hides_its_bridge_token_from_the_turns_log(self, spec):
+        from services.agent.engines import run as engine_run
+
+        hider = engine_run._Hider(engine_run.hidden_values(spec, TokenBridge()))
+        printed = f"mcp server oa env {BRIDGE_TOKEN} at 127.0.0.1:4321\n".encode()
+
+        logged = hider.feed(printed) + hider.rest()
+
+        assert logged == b"mcp server oa env [hidden] at 127.0.0.1:4321\n"

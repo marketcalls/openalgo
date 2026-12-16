@@ -959,6 +959,27 @@ class TestEveryEnding:
         assert sent(engines.home, "session/delete") == [{"sessionId": opened}]
         assert going_on in kept_sessions(engines.home) and going_on != opened
 
+    def test_a_turn_whose_mark_another_process_holds_is_stopped_and_leaves_it_be(
+        self, engines, monkeypatch
+    ):
+        on_2x(engines.home)
+        monkeypatch.setattr(acp_sessions, "MARK_WAIT_S", 0.3)
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+        held = first.session_id
+        spec = get_spec(CLI)
+        TestSweep.left_by_an_earlier_process(held)
+
+        with TestSweep.held_by_another_turn(held):
+            frames, _ = play(request(session_id=held))
+
+        assert error_of(frames) == acp_core.session_in_use(spec.title)
+        assert len(sent(engines.home, "session/prompt")) == 1
+        assert sent(engines.home, "session/fork") == sent(engines.home, "session/delete") == []
+        assert held in kept_sessions(engines.home)
+        assert acp_sessions.left_open(spec) == {held}
+
     def test_a_breach_deletes_the_session_without_a_fork(self, engines):
         on_2x(engines.home)
         hooks = Recorder()
@@ -1169,9 +1190,9 @@ class TestSweep:
         assert self.swept(lambda: {"ses_running"}) == 1
         assert acp_sessions.left_open(get_spec(CLI)) == set()
 
-    def test_a_mark_that_never_settles_is_left_after_a_few_sweeps(self, engines, tmp_path):
-        on_2x(engines.home)
-        self.sessions(engines, {"ses_stuck": tmp_path / "trader-project"})
+    def test_a_mark_whose_delete_the_engine_refuses_is_left_after_a_few_sweeps(self, engines):
+        on_2x(engines.home, delete="fail")
+        self.sessions(engines, {"ses_stuck": procs.conversation_dir(6)})
         self.left_by_an_earlier_process("ses_stuck")
         spec = get_spec(CLI)
 
@@ -1182,6 +1203,73 @@ class TestSweep:
         assert acp_sessions.left_behind(spec) == set()
         assert acp_sessions.left_open(spec) == {"ses_stuck"}
         assert set(kept_sessions(engines.home)) == {"ses_stuck"}
+        assert len(sent(engines.home, "session/delete")) == acp_sessions.SETTLE_TRIES
+
+    def test_a_sweep_child_that_stops_answering_counts_no_try(self, engines):
+        on_2x(engines.home, delete="exit")
+        self.sessions(engines, {"ses_left": procs.conversation_dir(6)})
+        self.left_by_an_earlier_process("ses_left")
+        spec = get_spec(CLI)
+
+        for _ in range(acp_sessions.SETTLE_TRIES + 1):
+            assert self.swept() == 0
+        assert len(sent(engines.home, "session/delete")) == acp_sessions.SETTLE_TRIES + 1
+        assert acp_sessions.left_behind(spec) == {"ses_left"}
+
+        set_knobs(engines.home, CLI, version="2.5.1")
+        assert self.swept() == 1
+        assert acp_sessions.left_open(spec) == set()
+
+    def test_a_mark_a_listing_cut_short_never_reached_counts_no_try(
+        self, engines, monkeypatch, tmp_path
+    ):
+        on_2x(engines.home, list_page=1)
+        monkeypatch.setattr(acp_sessions, "LIST_PAGES", 1)
+        self.sessions(
+            engines,
+            {"ses_trader": tmp_path / "trader-project", "ses_later": procs.conversation_dir(6)},
+        )
+        self.left_by_an_earlier_process("ses_later")
+
+        for _ in range(acp_sessions.SETTLE_TRIES + 1):
+            assert self.swept() == 0
+        assert acp_sessions.left_behind(get_spec(CLI)) == {"ses_later"}
+
+        monkeypatch.setattr(acp_sessions, "LIST_PAGES", 20)
+        assert self.swept() == 1
+        assert set(kept_sessions(engines.home)) == {"ses_trader"}
+
+    def test_a_mark_whose_session_is_listed_outside_openalgos_folders_is_let_go(
+        self, engines, tmp_path
+    ):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_elsewhere": tmp_path / "trader-project"})
+        self.left_by_an_earlier_process("ses_elsewhere")
+
+        assert self.swept() == 0
+
+        assert acp_sessions.left_open(get_spec(CLI)) == set()
+        assert set(kept_sessions(engines.home)) == {"ses_elsewhere"}
+        assert sent(engines.home, "session/fork") == sent(engines.home, "session/delete") == []
+
+    def test_a_turn_takes_over_a_mark_a_sweep_of_its_own_process_holds(self, engines):
+        on_2x(engines.home)
+        spec = get_spec(CLI)
+        self.left_by_an_earlier_process("ses_both")
+        assert acp_sessions._held_by_sweep(spec, {"ses_both"}) == {"ses_both"}
+
+        assert acp_sessions.mark_open(spec, "ses_both") is True
+        acp_sessions._tried(spec, {"ses_both"}, set())
+
+        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_both"
+        fd = os.open(path, os.O_RDWR)
+        try:
+            assert not acp_sessions._try_lock(fd)
+            acp_sessions.hand_over(spec, "ses_both")
+            assert acp_sessions._try_lock(fd)
+            acp_sessions._unlock(fd)
+        finally:
+            os.close(fd)
 
     def test_a_mark_waiting_on_a_turn_in_its_folder_is_not_counted_as_a_try(self, engines):
         on_2x(engines.home)
@@ -1492,6 +1580,19 @@ class TestBridge:
         token = mounted.mcp_server["env"]["OA_BRIDGE_TOKEN"]
         (call,) = [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
         assert token not in json.dumps(call)
+
+    def test_a_bare_bridge_token_the_engine_prints_is_logged_hidden(
+        self, engines, mounted, tmp_path
+    ):
+        token = mounted.mcp_server["env"][bridge_host.TOKEN_ENV]
+        set_knobs(engines.home, CLI, stderr_first=[f"mcp server oa env {token}\n"])
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert text(frames) == ANSWER
+        logged = b"".join(path.read_bytes() for path in (tmp_path / "log" / "engines").iterdir())
+        assert b"mcp server oa env [hidden]" in logged
+        assert token.encode() not in logged
 
     def test_the_turn_allows_only_its_bridges_tools_in_opencodes_permission(self, engines, mounted):
         frames, _ = play(request(bridge=mounted))

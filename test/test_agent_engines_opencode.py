@@ -17,7 +17,7 @@ import shutil
 import stat
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -662,6 +662,20 @@ class TestPermission:
         ]
 
 
+def paths_in(env: dict[str, str]) -> list[Path]:
+    """Every absolute path ``env`` names, each part of a search path included."""
+    return [
+        Path(part)
+        for value in env.values()
+        for part in value.split(os.pathsep)
+        if part and os.path.isabs(part)
+    ]
+
+
+def inside_any(path: Path, folders: Iterable[Path]) -> bool:
+    return any(path.is_relative_to(folder) for folder in folders)
+
+
 class TestOwnHome:
     """No child reads the operator's own OpenCode configuration."""
 
@@ -705,18 +719,32 @@ class TestOwnHome:
     def test_asking_its_version_reaches_no_data_folder_or_database_of_either_release(
         self, monkeypatch, tmp_path
     ):
-        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
-        monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
         home = tmp_path / "home"
-        traders = {name: str(home / name) for name in ("XDG_DATA_HOME", "XDG_CACHE_HOME")}
-        source = {"HOME": str(home), "USERPROFILE": str(home), **traders}
+        engines = home / ".local" / "state" / "openalgo" / "engines"
+        monkeypatch.setattr(procs, "SCRATCH_BASE", engines.parent)
+        monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
+        traders = {
+            "XDG_DATA_HOME": home / ".local" / "share",
+            "XDG_CACHE_HOME": home / ".cache",
+            "XDG_STATE_HOME": home / "xdg-state",
+        }
+        source = {
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            **{name: str(path) for name, path in traders.items()},
+        }
 
         for spec in (SPEC, SPEC_2):
+            own = procs.private_home_path(spec, source)
             env = self.env_of(spec, "version", source)
 
+            assert own.parent == engines, spec.min_version
             assert "XDG_DATA_HOME" not in env and "OPENCODE_DB" not in env, spec.min_version
-            assert not any(str(home) in value for value in env.values()), spec.min_version
-            assert env["HOME"] == str(procs.private_home_path(spec, source) / "home")
+            assert env["HOME"] == str(own / "home")
+            for path in paths_in(env):
+                assert not inside_any(path, traders.values()), (spec.min_version, path)
+                if path.is_relative_to(home):
+                    assert path.is_relative_to(engines), (spec.min_version, path)
             assert "XDG_DATA_HOME" not in procs.set_for_child(spec, "version", source)
 
     def test_its_folder_outlives_tmp_off_windows_and_stays_put_on_windows(self, monkeypatch):
@@ -787,20 +815,20 @@ class TestOwnProfile:
             assert env["XDG_CACHE_HOME"] == str(own / "cache"), purpose
             assert env["XDG_STATE_HOME"] == str(own / "state"), purpose
             assert env["OPENCODE_CONFIG_DIR"] == str(own / "config"), purpose
-            for trader in traders.values():
-                assert not any(str(trader) in value for value in env.values()), purpose
+            for path in paths_in(env):
+                assert not inside_any(path, traders.values()), (purpose, path)
         assert own.name == f"home-opencode-{TEST_INSTANCE}"
         assert [path.name for path in (own / "data").rglob("*")] == ["opencode"]
 
     def test_the_traders_default_data_folder_is_never_given_either(self, named, tmp_path):
         home = tmp_path / "home"
         source = {"HOME": str(home), "USERPROFILE": str(home)}
-        traders = str(home / ".local" / "share")
+        traders = home / ".local" / "share"
 
         for purpose in PURPOSES:
             env = TestOwnHome.env_of(SPEC_2, purpose, source)
 
-            assert not any(traders in value for value in env.values()), purpose
+            assert not any(path.is_relative_to(traders) for path in paths_in(env)), purpose
 
     def test_each_install_has_a_profile_of_its_own_and_opencode_1_keeps_its_folder(
         self, monkeypatch, tmp_path
