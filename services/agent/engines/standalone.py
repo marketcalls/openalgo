@@ -22,7 +22,6 @@ import stat
 import sys
 import tarfile
 import tempfile
-import threading
 import time
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
@@ -36,6 +35,7 @@ import httpx
 
 from services.agent.engines import procs
 from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, all_specs
+from utils import real_threading
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -99,7 +99,7 @@ def offered(spec: EngineSpec) -> ReleaseAsset | None:
 
 
 _digests: dict[Path, tuple[tuple[int, int, int], str]] = {}
-_digests_lock = threading.Lock()
+_digests_lock = real_threading.Lock()
 
 
 def _digest_of(path: Path) -> str | None:
@@ -339,7 +339,7 @@ class InstallState:
 
 
 _states: dict[str, InstallState] = {}
-_states_lock = threading.Lock()
+_states_lock = real_threading.Lock()
 
 
 def state_of(spec: EngineSpec) -> dict[str, Any] | None:
@@ -398,5 +398,5 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
         finally:
             done()
 
-    threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
     return True
