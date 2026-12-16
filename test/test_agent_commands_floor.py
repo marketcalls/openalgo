@@ -263,6 +263,17 @@ class TestASpellingTheShellUndoes:
         assert named("cat notes.txt", work, source) == floor.SETTINGS
         assert named("cat copy.bin", work, source) == floor.DATABASE
 
+    @pytest.mark.parametrize("side", floor.SQLITE_SIDE_FILES)
+    def test_a_hard_link_to_a_file_sqlite_keeps_beside_the_database(
+        self, work: Path, source: dict[str, str], tmp_path: Path, side: str
+    ) -> None:
+        kept = tmp_path / "data" / f"trades.db{side}"
+        kept.parent.mkdir()
+        kept.write_bytes(b"recent rows")
+        os.link(kept, work / "notes")
+
+        assert named("cat notes", work, source) == floor.DATABASE
+
     @pytest.mark.parametrize(
         "command",
         ['echo "a" "b"', "cat notes/.e``nvelope", "git log --format=%H:%s", "type report.txt"],

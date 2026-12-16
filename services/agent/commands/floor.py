@@ -214,6 +214,7 @@ def protected(source: Mapping[str, str]) -> Protected:
     places += [(SETTINGS, path) for path in PROJECT_ROOT.glob(".env*")]
     for path in database_files(source):
         places.append((DATABASE, path))
+        places += [(DATABASE, path.with_name(path.name + side)) for side in SQLITE_SIDE_FILES]
         if path.parent.name.casefold() == DATABASE_FOLDER:
             places.append((DATABASE, path.parent))
     vault = agent_vault.folder_for(agent_db.engine.url)
