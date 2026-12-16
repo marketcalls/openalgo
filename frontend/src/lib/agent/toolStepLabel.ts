@@ -1,4 +1,5 @@
-import type { ToolCall } from '@/api/agent'
+import type { AgentMcpApp, ToolCall } from '@/api/agent'
+import { connectorOf } from './mcpApps/app'
 
 type StepTool = Pick<ToolCall, 'name' | 'args'>
 
@@ -55,6 +56,7 @@ const STEP_WORDS: Record<string, string> = {
   memory_update: 'Update its memory',
   memory_search: 'Search its memory',
   profile_update: 'Change its name',
+  run_command: 'Run a command',
 }
 
 /** The OpenAlgo tools that reach a connector; the step is the connector tool they name. */
@@ -150,16 +152,36 @@ export function describeRun(tools: readonly StepTool[]): string {
   return `${tools.length} steps · ${shown}${rest}`
 }
 
-/** Consecutive finished calls fold into one run; every other call stands alone. */
+/**
+ * Consecutive finished calls fold into one run; every other call stands alone.
+ * A call that showed its connector's own view is that view, with the finished
+ * calls to the same connector just before it as one line above it.
+ */
 export type ToolStepItem =
   | { kind: 'step'; tool: ToolCall }
   | { kind: 'run'; id: string; tools: ToolCall[] }
+  | { kind: 'app'; tool: ToolCall; app: AgentMcpApp; used: ToolCall[] }
+
+/**
+ * The line over a view for the calls it followed: `Used Excalidraw: Read me`.
+ *
+ * @param connector - The connector's name.
+ * @param tools - The calls, in order.
+ */
+export function describeUsed(connector: string, tools: readonly StepTool[]): string {
+  const labels = [...new Set(tools.map(toolStepLabel))]
+  const shown = labels.slice(0, MAX_RUN_NAMES).join(', ')
+  const rest = labels.length > MAX_RUN_NAMES ? ` +${labels.length - MAX_RUN_NAMES} more` : ''
+  return `Used ${connector}: ${shown}${rest}`
+}
 
 /**
  * Group a turn's calls the way the chat shows them.
  *
  * Two or more calls in a row that succeeded become one run. A call that failed
  * or has not finished stays on its own, so it is never hidden behind a summary.
+ * A call with its connector's view takes the calls to that connector just
+ * before it.
  *
  * @param tools - The turn's calls, in dispatch order.
  * @returns The items, in the same order.
@@ -173,6 +195,16 @@ export function groupToolSteps(tools: readonly ToolCall[]): ToolStepItem[] {
     run = []
   }
   for (const tool of tools) {
+    if (tool.ok === true && tool.app) {
+      const server = tool.app.server
+      let cut = run.length
+      while (cut > 0 && connectorOf(run[cut - 1]) === server) cut -= 1
+      const used = run.slice(cut)
+      run = run.slice(0, cut)
+      flush()
+      items.push({ kind: 'app', tool, app: tool.app, used })
+      continue
+    }
     if (tool.ok === true) {
       run.push(tool)
       continue

@@ -30,10 +30,10 @@ import { webClient } from './client'
 /**
  * The provider kinds `ag_provider_model.provider_kind` accepts.
  *
- * `engine` is a row made by "Add as model" in Agent settings, never by the
- * model routes: it runs on a CLI engine signed in on the machine running
- * OpenAlgo, and its `model_name` is `<engine kind>/<model id>` or
- * `<engine kind>/default`.
+ * `engine` is a row made when an engine's model is first picked in the model
+ * menu, or by `addEngineModel`, never by the model routes: it runs on a CLI
+ * engine signed in on the machine running OpenAlgo, and its `model_name` is
+ * `<engine kind>/<model id>` or `<engine kind>/default`.
  */
 export type ProviderKind =
   | 'openai'
@@ -194,6 +194,11 @@ export interface AgentModel {
   supports_pdf?: boolean
   /** The model's input window from the catalogue; absent on an engine row, null when unknown. */
   context_window?: number | null
+  /**
+   * On an engine row only: the sentence a turn on it is refused with while
+   * OpenAlgo's own sign-ins to its engine lack the model's provider, else null.
+   */
+  sign_in_needed?: string | null
   tools_unreliable: boolean
   /** Naive UTC ISO string, or null when the model has never been tested. */
   last_tested_at: string | null
@@ -884,6 +889,26 @@ export interface AgentMedia {
   limit_bytes?: number
 }
 
+/**
+ * A connector tool's own view (MCP Apps) on the call that showed it. The page
+ * is kept on the server for the chat and named by its digest; it reaches the
+ * page only through `readMcpApp` in `lib/agent/mcpApps/app.ts`.
+ */
+export interface AgentMcpApp {
+  /** The connector's key. */
+  server: string
+  server_title: string
+  tool: string
+  tool_title: string
+  /** The kept page's digest: `/agent/api/apps/<chat>/<page>`. */
+  page: string
+  /**
+   * The digest of the arguments the tool ran with and its answer, as the view
+   * is told them: `/agent/api/apps/<chat>/calls/<call>`.
+   */
+  call: string
+}
+
 export interface ToolCall {
   id: string
   name: string
@@ -926,6 +951,8 @@ export interface ToolCall {
   duration?: number | null
   /** The images and videos the call's answer carried, when it was a connector's. */
   media?: AgentMedia[]
+  /** The connector's own view of the call's answer, shown in place of the step. */
+  app?: AgentMcpApp
   /**
    * How much of the answer's text came before the call, in UTF-16 code units:
    * where the answer splits into the messages either side of the step.
@@ -1031,10 +1058,11 @@ export interface ConfirmDecision {
 
 /**
  * What an engine's parked call would do: place, change or cancel an order,
- * write to a connector, or a call an API turn asks to confirm too (a routine's
- * code or its resume), shown as that turn's card shows it.
+ * write to a connector, run a command on this computer, or a call an API turn
+ * asks to confirm too (a routine's code or its resume), shown as that turn's
+ * card shows it.
  */
-export type EngineRequestKind = 'order' | 'connector' | 'confirmation'
+export type EngineRequestKind = 'order' | 'connector' | 'command' | 'confirmation'
 
 export type EngineRequestDecision = 'allow' | 'deny'
 
@@ -1261,6 +1289,47 @@ export async function listCatalogModels(
 export async function listModels(): Promise<AgentModel[]> {
   const response = await webClient.get<{ data: AgentModel[] }>(`${AGENT_API_BASE}/models`)
   return response.data.data ?? []
+}
+
+/** One model an AI offers, with the row that already stores it, if any. */
+export interface CatalogAiModel {
+  /** The stored model name a pick of it keeps. */
+  name: string
+  label: string
+  /** Whether it takes a reasoning effort. */
+  reasoning: boolean
+  row_id: number | null
+}
+
+/** Where an AI sits in the menu: a sign-in, an API key, or this computer. */
+export type CatalogSection = 'cloud' | 'api' | 'local'
+
+/** One connected provider or engine, and every model it offers. */
+export interface CatalogAi {
+  /** `engine:<kind>`, `plan`, `api:<kind>`, `litellm:<prefix>` or `local:<kind>`. */
+  key: string
+  title: string
+  section: CatalogSection
+  /** Whether a pick of a model with no row adds one; false lists only its rows. */
+  addable: boolean
+  /** The model the AI runs when none is chosen, by name. */
+  default: string | null
+  models: CatalogAiModel[]
+}
+
+/** Every AI the trader can pick from, in menu order: sign-ins, API keys, this computer. */
+export async function listModelCatalog(): Promise<CatalogAi[]> {
+  const response = await webClient.get<{ data: CatalogAi[] }>(`${AGENT_API_BASE}/model-catalog`)
+  return response.data.data ?? []
+}
+
+/** The model row for a model an AI lists, added on the server when it has none yet. */
+export async function pickCatalogModel(ai: string, model: string): Promise<AgentModel> {
+  const response = await webClient.post<{ data: AgentModel }>(
+    `${AGENT_API_BASE}/model-catalog/pick`,
+    { ai, model }
+  )
+  return response.data.data
 }
 
 /**
@@ -2705,60 +2774,6 @@ export async function deleteBot(id: number): Promise<AgentAck> {
 /** A bot's id, or `builtin` for the built-in bot, in a memory route. */
 export type MemoryOwner = BotRef
 
-/** A bot's file, as the server names it for download. */
-export interface BotFile {
-  fileName: string
-  text: string
-}
-
-/**
- * A bot's definition as a file: its name, look, job, instructions, tools and
- * skills, and its notes only when `withMemory`. Never its model, connectors,
- * trading or chats.
- */
-export async function exportBot(owner: MemoryOwner, withMemory: boolean): Promise<BotFile> {
-  const response = await webClient.get<string>(`${AGENT_API_BASE}/bots/${owner}/export`, {
-    params: withMemory ? { memory: '1' } : {},
-    responseType: 'text',
-  })
-  const named = /filename="([^"]+)"/.exec(String(response.headers['content-disposition'] ?? ''))
-  return { fileName: named?.[1] ?? 'bot.openalgo-bot.json', text: response.data }
-}
-
-/** What importing a bot file would store, checked by the server. */
-export interface BotFilePreview {
-  name: string
-  description: string | null
-  instructions: string | null
-  color: string | null
-  face_color: Bot['face_color']
-  shape: string | null
-  /** Null is every tool; a toolkit this install lacks is already dropped. */
-  toolkits: string[] | null
-  skills: string[]
-  memory_lines: number
-}
-
-const BOT_FILE_HEADERS = { 'Content-Type': 'application/json' }
-
-/** Check a bot file without storing anything. */
-export async function checkBotFile(file: Blob): Promise<BotFilePreview> {
-  const response = await webClient.post<{ data: BotFilePreview }>(
-    `${AGENT_API_BASE}/bots/import/check`,
-    file,
-    { headers: BOT_FILE_HEADERS }
-  )
-  return response.data.data
-}
-
-/** Add the bot in a file, with its skills and notes. It arrives with trading off. */
-export async function importBot(file: Blob): Promise<Bot> {
-  const response = await webClient.post<{ data: Bot }>(`${AGENT_API_BASE}/bots/import`, file, {
-    headers: BOT_FILE_HEADERS,
-  })
-  return response.data.data
-}
-
 /** A bot's memory: the notes every chat turn of that bot reads, as stored. */
 export interface BotMemory {
   notes: string
@@ -2892,6 +2907,8 @@ export interface JournalCall {
   conversation_id: number | null
   chat: string | null
   chat_deleted: boolean
+  /** Brought from another OpenAlgo with an agent file; `chat` is its title there. */
+  imported: boolean
 }
 
 export interface JournalReply {
@@ -3000,16 +3017,23 @@ export async function cancelRun(runId: string): Promise<CancelRunResult> {
 /**
  * Answer an engine's parked call. No stream opens: the turn's own stream,
  * still running, carries the outcome back as `engine_request_resolved`.
+ *
+ * `remember` allows a command and saves it, exactly as written, for its bot,
+ * model kind and folder.
  */
 export async function answerEngineRequest(
   runId: string,
   requestId: string,
   decision: EngineRequestDecision,
-  note?: string
+  note?: string,
+  remember = false
 ): Promise<EngineRequestAnswer> {
+  const body: { decision: EngineRequestDecision; note?: string; remember?: true } = { decision }
+  if (note) body.note = note
+  if (remember && decision === 'allow') body.remember = true
   const response = await webClient.post<EngineRequestAnswer>(
     `${AGENT_API_BASE}/chat/${encodeURIComponent(runId)}/requests/${encodeURIComponent(requestId)}`,
-    note ? { decision, note } : { decision }
+    body
   )
   return response.data
 }
@@ -3053,6 +3077,7 @@ export const agentQueryKeys = {
     [...agentQueryKeys.catalog(), 'models', provider, chatOnly] as const,
   models: () => [...agentQueryKeys.all, 'models'] as const,
   model: (id: number) => [...agentQueryKeys.models(), id] as const,
+  modelCatalog: () => [...agentQueryKeys.models(), 'catalog'] as const,
   settings: () => [...agentQueryKeys.all, 'settings'] as const,
   usage: () => [...agentQueryKeys.all, 'usage'] as const,
   // One key for the whole web search config. Every mutation here (provider,

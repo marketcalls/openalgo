@@ -16,9 +16,19 @@ from pathlib import Path
 from typing import IO
 
 import pytest
-from agent_engines_harness import PROVIDER_KEYS, sample_env_names
+from agent_engines_harness import (
+    PROVIDER_KEYS,
+    STRANGER_SID,
+    SYSTEM_SID,
+    access_entries,
+    let_in,
+    lists_out_of_reach,
+    my_sid,
+    sample_env_names,
+    take_from_parent,
+)
 
-from services.agent.engines import procs
+from services.agent.engines import procs, win_access
 from services.agent.engines.procs import (
     BASE_ENV_NAMES,
     PENDING_KEYRING_ENV_NAMES,
@@ -75,6 +85,7 @@ def allowed_names(spec) -> set[str]:
             names.add(spec.home_env)
         for switches in spec.env_switches.values():
             names.update(switches)
+        names.update(spec.private_paths)
     return {name.upper() for name in names}
 
 
@@ -197,6 +208,116 @@ def test_windows_scratch_root_is_in_the_local_profile(monkeypatch):
     assert procs.scratch_root_path(profile_only) == Path(
         "C:/Users/a/AppData/Local/OpenAlgo/engines"
     )
+
+
+def kept(kind: str = "opencode"):
+    """A ``private_home`` spec whose home is kept: one such spec in all but the flag."""
+    import dataclasses
+
+    return dataclasses.replace(get_spec(kind), kind=f"{kind}kept", private_home_kept=True)
+
+
+def test_a_kept_private_home_needs_a_private_home():
+    import dataclasses
+
+    with pytest.raises(ValueError, match="kept"):
+        dataclasses.replace(get_spec("codex"), private_home_kept=True)
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_is_in_the_operators_home_not_tmp(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "home-opencodekept"
+
+    env = child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+    assert procs.private_home_path(kept(), source) == folder
+    assert env["HOME"] == str(folder / "home") and env["XDG_CONFIG_HOME"] == str(folder / "config")
+    for made in (folder.parent, folder, folder / "home", folder / "config"):
+        assert stat.S_IMODE(os.lstat(made).st_mode) == 0o700, made
+        assert os.lstat(made).st_uid == os.getuid()
+    assert not (tmp_path / "base").exists()
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_open_to_others_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.mkdir(parents=True, mode=0o755)
+    os.chmod(folder, 0o755)
+
+    with pytest.raises(ScratchRootError, match="open to other users"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+@POSIX_ONLY
+def test_a_kept_private_home_owned_by_another_uid_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.mkdir(parents=True, mode=0o700)
+    os.chmod(folder.parent, 0o700)
+    os.chmod(folder, 0o700)
+    other = posix_uid() + 1
+    monkeypatch.setattr(procs.os, "getuid", lambda: other)
+
+    with pytest.raises(ScratchRootError, match="belongs to another user"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+@POSIX_ONLY
+def test_a_linked_kept_private_home_is_refused(monkeypatch, tmp_path):
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    folder = procs.private_home_path(kept(), source)
+    folder.parent.mkdir(parents=True, mode=0o700)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    folder.symlink_to(elsewhere)
+
+    with pytest.raises(ScratchRootError, match="link"):
+        child_env(kept(), "turn", search_path="/usr/bin", tmp_dir=None, source=source)
+
+
+def test_on_windows_a_kept_private_home_stays_under_the_scratch_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "IS_WINDOWS", True)
+    monkeypatch.setattr(procs, "SCRATCH_BASE", None)
+    source = {"LOCALAPPDATA": "C:/Users/a/AppData/Local", "USERPROFILE": "C:/Users/a"}
+
+    assert procs.private_home_path(kept(), source) == Path(
+        "C:/Users/a/AppData/Local/OpenAlgo/engines/home-opencodekept"
+    )
+
+
+@POSIX_ONLY
+def test_opencodes_private_home_and_paths_are_kept_in_the_operators_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin"}
+    own = tmp_path / "home" / ".local" / "state" / "openalgo" / "engines" / "home-opencode"
+
+    env = child_env(
+        get_spec("opencode"), "turn", search_path="/usr/bin", tmp_dir=None, source=source
+    )
+
+    assert env["HOME"] == str(own / "home") and env["XDG_CONFIG_HOME"] == str(own / "config")
+    assert env["OPENCODE_DB"] == str(own / "opencode.db")
+    assert env["OPENCODE_TEST_MANAGED_CONFIG_DIR"] == str(own / "managed")
+    assert stat.S_IMODE(os.lstat(own).st_mode) == 0o700
+    assert not (tmp_path / "base").exists()
+
+
+@WINDOWS_ONLY
+def test_on_windows_opencodes_private_home_stays_under_the_scratch_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+    source = {"USERPROFILE": str(tmp_path / "home"), "PATH": "C:/Windows"}
+    own = procs.scratch_root_path(source) / "home-opencode"
+
+    env = child_env(get_spec("opencode"), "turn", search_path="", tmp_dir=None, source=source)
+
+    assert procs.private_home_path(get_spec("opencode"), source) == own
+    assert env["HOME"] == str(own / "home") and env["USERPROFILE"] == str(own / "home")
+    assert env["XDG_CONFIG_HOME"] == str(own / "config")
+    assert env["OPENCODE_DB"] == str(own / "opencode.db")
+    assert not (tmp_path / "home" / ".local" / "state").exists()
 
 
 @pytest.fixture
@@ -347,6 +468,298 @@ def test_a_file_where_the_root_should_be_is_refused(monkeypatch, tmp_path):
         procs.scratch_root(check_markers=False)
 
 
+ME = "S-1-5-21-1-2-3-1001"
+SHARED = win_access.AccessList(
+    protected=False, owner=ME, allowed=(STRANGER_SID, win_access.SYSTEM, ME)
+)
+ITS_OWN = win_access.AccessList(protected=True, owner=ME, allowed=(win_access.SYSTEM, ME))
+
+
+def windows_lists(monkeypatch, *lists: win_access.AccessList | OSError) -> list[Path]:
+    """Windows as the access-list calls see it: ``read`` answers ``lists`` in turn (an
+    OSError is raised). Returns the folders ``protect`` was asked for."""
+    answers = iter(lists)
+    protected: list[Path] = []
+
+    def read(path):
+        answer = next(answers)
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(procs, "IS_WINDOWS", True)
+    monkeypatch.setattr(win_access, "this_account", lambda: ME)
+    monkeypatch.setattr(win_access, "read", read)
+    monkeypatch.setattr(win_access, "protect", protected.append)
+    return protected
+
+
+class TestWindowsScratchRootIsThisAccountsAlone:
+    """On Windows the scratch root takes no entries from ``%LOCALAPPDATA%``, which can
+    let other accounts of the machine in, and lets in only this account and SYSTEM."""
+
+    def test_one_that_lets_others_in_is_given_a_list_of_its_own(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        protected = windows_lists(monkeypatch, SHARED, ITS_OWN)
+
+        root = procs.scratch_root(check_markers=False)
+
+        assert protected == [root]
+
+    def test_one_already_its_own_is_left_as_it_is(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        protected = windows_lists(monkeypatch, ITS_OWN, ITS_OWN)
+
+        procs.scratch_root(check_markers=False)
+        procs.probe_dirs()
+
+        assert protected == []
+
+    @pytest.mark.parametrize(
+        "after",
+        [
+            SHARED,
+            win_access.AccessList(protected=True, owner=STRANGER_SID, allowed=(ME,)),
+            OSError(5, "Access is denied"),
+        ],
+        ids=["still-shared", "owned-by-another", "unreadable"],
+    )
+    def test_one_that_cannot_be_made_so_is_used_as_on_the_last_release(
+        self, monkeypatch, tmp_path, caplog, after
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        protected = windows_lists(monkeypatch, SHARED, after, SHARED, after)
+
+        first = procs.scratch_root(check_markers=False)
+        again = procs.scratch_root(check_markers=False)
+
+        assert first == again == tmp_path / "base" / "engines"
+        assert protected == [first, first]
+        assert caplog.text.count("could not be made this account's alone") == 1
+
+    @pytest.mark.parametrize(
+        "after",
+        [SHARED, OSError(5, "Access is denied")],
+        ids=["still-shared", "unreadable"],
+    )
+    def test_app_start_goes_on_when_it_cannot_be_made_so(self, monkeypatch, tmp_path, after):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        (tmp_path / "base" / "engines").mkdir(parents=True)
+        protected = windows_lists(monkeypatch, SHARED, after)
+
+        procs.protect_existing_root()
+
+        assert protected == [tmp_path / "base" / "engines"]
+
+    @pytest.mark.parametrize(
+        ("lists", "left_shared"),
+        [((ITS_OWN,), False), ((SHARED, ITS_OWN), False), ((SHARED, SHARED), True)],
+        ids=["its-own", "made-so", "still-shared"],
+    )
+    def test_an_engine_that_needs_it_is_told_when_it_is_still_shared(
+        self, monkeypatch, tmp_path, lists, left_shared
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        windows_lists(monkeypatch, *lists)
+
+        shared = procs.root_left_shared()
+
+        assert shared == (tmp_path / "base" / "engines" if left_shared else None)
+        assert (tmp_path / "base" / "engines").is_dir()
+
+    def test_on_posix_no_root_is_left_shared(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "IS_WINDOWS", False)
+        monkeypatch.setattr(win_access, "read", lambda path: pytest.fail("read on POSIX"))
+
+        assert procs.root_left_shared() is None
+
+    def test_at_app_start_an_existing_one_is_made_so(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        (tmp_path / "base" / "engines").mkdir(parents=True)
+        protected = windows_lists(monkeypatch, SHARED, ITS_OWN)
+
+        procs.protect_existing_root()
+
+        assert protected == [tmp_path / "base" / "engines"]
+
+    def test_at_app_start_none_is_made(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        protected = windows_lists(monkeypatch)
+
+        procs.protect_existing_root()
+
+        assert protected == [] and not (tmp_path / "base").exists()
+
+    def test_on_posix_app_start_has_nothing_to_do(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "IS_WINDOWS", False)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        monkeypatch.setattr(win_access, "read", lambda path: pytest.fail("read on POSIX"))
+
+        procs.protect_existing_root()
+
+    @pytest.mark.parametrize(
+        ("access", "strangers", "alone"),
+        [
+            (ITS_OWN, (), True),
+            (SHARED, (STRANGER_SID,), False),
+            (
+                win_access.AccessList(False, ME, (win_access.SYSTEM, ME)),
+                (),
+                False,
+            ),
+            (
+                win_access.AccessList(True, ME, (win_access.ADMINISTRATORS, ME)),
+                (),
+                False,
+            ),
+            (
+                win_access.AccessList(True, STRANGER_SID, (ME,)),
+                (STRANGER_SID,),
+                False,
+            ),
+            (
+                win_access.AccessList(True, ME, (win_access.EVERYONE,)),
+                (win_access.EVERYONE,),
+                False,
+            ),
+            (
+                win_access.AccessList(True, ME, (win_access.UNREAD_ENTRY, STRANGER_SID)),
+                (win_access.UNREAD_ENTRY, STRANGER_SID),
+                False,
+            ),
+        ],
+        ids=[
+            "its-own",
+            "shared",
+            "taken-from-its-parent",
+            "administrators-let-in",
+            "owned-by-another",
+            "no-list",
+            "an-entry-not-read",
+        ],
+    )
+    def test_whom_a_list_lets_in(self, access, strangers, alone):
+        assert win_access.strangers(access, ME) == strangers
+        assert win_access.is_this_accounts_alone(access, ME) is alone
+
+    @WINDOWS_ONLY
+    def test_a_real_one_under_a_shared_folder_and_what_it_holds_let_in_no_one_else(
+        self, monkeypatch, tmp_path
+    ):
+        base = tmp_path / "base"
+        base.mkdir()
+        let_in(base, passed_down=True)
+        held = base / "engines" / "home-antigravity" / "home"
+        held.mkdir(parents=True)
+        (held / "kept.txt").write_text("kept", encoding="utf-8")
+        assert STRANGER_SID in access_entries(held / "kept.txt", tmp_path)[1]
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+
+        root = procs.scratch_root(check_markers=False)
+
+        mine = {SYSTEM_SID, my_sid()}
+        assert access_entries(root, tmp_path) == (True, mine)
+        for path in (held, held / "kept.txt", procs.probe_dirs()[1]):
+            assert access_entries(path, tmp_path) == (False, mine), path
+
+    @WINDOWS_ONLY
+    def test_it_lets_in_the_account_the_app_runs_as(self):
+        assert win_access.this_account() == my_sid()
+
+    @WINDOWS_ONLY
+    def test_a_real_one_the_last_release_made_stays_the_apps_own_to_read_and_write(
+        self, monkeypatch, tmp_path
+    ):
+        base = tmp_path / "base"
+        base.mkdir()
+        let_in(base, passed_down=True)
+        root = base / "engines"
+        kept = {
+            "home-antigravity/home/.gemini/antigravity-cli/antigravity-oauth-token": "token",
+            "home-opencode/home/.config/opencode/opencode.json": "{}",
+            "home-opencode/home/.local/share/opencode/opencode.db": "db",
+            "home-opencode/home/.local/share/opencode/log/run.log": "log",
+            "canary-abab/note.txt": "note",
+            "r-run1/mcp.json": "{}",
+            "c-0123456789abcdef/notes.md": "notes",
+            "login-codex/tmp/left.txt": "left",
+        }
+        for name, text in kept.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        assert STRANGER_SID in access_entries(root, tmp_path)[1]
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+
+        procs.protect_existing_root()
+
+        mine = {SYSTEM_SID, my_sid()}
+        assert access_entries(root, tmp_path) == (True, mine)
+        for name, text in kept.items():
+            path = root / name
+            assert access_entries(path, tmp_path) == (False, mine), name
+            with path.open("r+", encoding="utf-8") as handle:
+                assert handle.read() == text
+                handle.write("+")
+            new = path.parent / "new.txt"
+            new.write_text("new", encoding="utf-8")
+            new.unlink()
+        assert procs.scratch_root(check_markers=False) == root
+        _cwd, tmp = procs.login_dirs("codex")
+        (tmp / "new.txt").write_text("new", encoding="utf-8")
+        old = time.time() - 3600
+        for folder in ("r-run1", "canary-abab"):
+            os.utime(root / folder, (old, old))
+        procs.remove_left_behind(root, older_than_s=1800)
+        assert not (root / "r-run1").exists() and not (root / "canary-abab").exists()
+
+    @WINDOWS_ONLY
+    def test_a_real_one_whose_list_windows_will_not_let_it_change_is_used_as_it_is(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        base = tmp_path / "base"
+        root = base / "engines"
+        root.mkdir(parents=True)
+        lists_out_of_reach(root)
+        trial = tmp_path / "trial"
+        trial.mkdir()
+        lists_out_of_reach(trial)
+        try:
+            win_access.protect(trial)
+        except OSError:
+            pass
+        else:
+            pytest.skip("this account may change any access list (an elevated runner)")
+        (root / "home-opencode").mkdir()
+        (root / "home-opencode" / "kept.txt").write_text("kept", encoding="utf-8")
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+
+        procs.protect_existing_root()
+        assert procs.scratch_root(check_markers=False) == root
+        _cwd, tmp = procs.login_dirs("codex")
+        (tmp / "new.txt").write_text("new", encoding="utf-8")
+
+        assert (root / "home-opencode" / "kept.txt").read_text(encoding="utf-8") == "kept"
+        assert procs.root_left_shared() == root
+        assert STRANGER_SID in access_entries(root, tmp_path)[1]
+        assert caplog.text.count("could not be made this account's alone") == 1
+
+    @WINDOWS_ONLY
+    def test_a_real_one_made_to_take_its_parents_entries_again_is_fixed_at_next_use(
+        self, monkeypatch, tmp_path
+    ):
+        base = tmp_path / "base"
+        base.mkdir()
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+        root = procs.scratch_root(check_markers=False)
+        let_in(base, passed_down=True)
+        take_from_parent(root)
+        assert STRANGER_SID in access_entries(root, tmp_path)[1]
+
+        procs.scratch_root(check_markers=False)
+
+        assert access_entries(root, tmp_path) == (True, {SYSTEM_SID, my_sid()})
+
+
 def test_run_and_login_folder_names_are_checked(monkeypatch, tmp_path):
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path)
     with pytest.raises(ValueError):
@@ -374,6 +787,21 @@ def test_left_behind_run_and_canary_folders_go_once_older_than_any_turn(tmp_path
         "probe",
         "r-file",
         "r-fresh",
+    ]
+
+
+def test_left_behind_plainly_named_safety_test_folders_go_too(tmp_path):
+    old = time.time() - 3600
+    for name in ("openalgo-check-12345678", "openalgo-check-87654321", "openalgo-check-notes"):
+        (tmp_path / name).mkdir()
+        if name != "openalgo-check-87654321":
+            os.utime(tmp_path / name, (old, old))
+
+    procs.remove_left_behind(tmp_path, older_than_s=1800)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "openalgo-check-87654321",
+        "openalgo-check-notes",
     ]
 
 
@@ -704,3 +1132,56 @@ def test_there_is_one_engine_probe_thread():
         procs.probe_worker.call(lambda: None, timeout=10)
     names = [thread.name for thread in threading.enumerate()]
     assert names.count("engine-probe") == 1
+
+
+class _Member:
+    def __init__(self, held: int | None, error: Exception | None = None) -> None:
+        self.held, self.error = held, error
+
+    def memory_info(self):
+        if self.error is not None:
+            raise self.error
+        return type("Info", (), {"private": self.held, "rss": self.held})()
+
+
+class _Top(_Member):
+    def __init__(self, members: list[_Member], held: int = 100) -> None:
+        super().__init__(held)
+        self.members = members
+
+    def children(self, recursive: bool = False) -> list[_Member]:
+        return self.members
+
+
+class TestTreeMemory:
+    def test_it_adds_every_member_and_skips_one_that_has_exited(self, monkeypatch):
+        psutil = pytest.importorskip("psutil")
+        gone = _Member(None, psutil.NoSuchProcess(2))
+        monkeypatch.setattr(procs.psutil, "Process", lambda _pid: _Top([_Member(50), gone]))
+
+        assert procs.tree_memory_bytes(1) == 150
+
+    def test_a_tree_that_has_exited_holds_nothing(self, monkeypatch):
+        psutil = pytest.importorskip("psutil")
+
+        def gone(_pid):
+            raise psutil.NoSuchProcess(1)
+
+        monkeypatch.setattr(procs.psutil, "Process", gone)
+
+        assert procs.tree_memory_bytes(1) is None
+
+    @pytest.mark.parametrize("where", ["top", "member"])
+    def test_a_member_it_may_not_read_is_unreadable_not_nothing(self, monkeypatch, where):
+        psutil = pytest.importorskip("psutil")
+        denied = psutil.AccessDenied(3)
+
+        def process(_pid):
+            if where == "top":
+                raise denied
+            return _Top([_Member(None, denied)])
+
+        monkeypatch.setattr(procs.psutil, "Process", process)
+
+        with pytest.raises(procs.MemoryUnreadable):
+            procs.tree_memory_bytes(1)

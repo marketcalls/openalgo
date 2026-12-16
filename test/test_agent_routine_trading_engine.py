@@ -22,8 +22,10 @@ from agent_engines_harness import (
     PROVIDER_KEYS,
     agent_app,
     bound_marker_walk,
+    calls,
     confine,
     isolate,
+    its_default_row,
     sample_env_names,
     scratch_agent_db,
     set_knobs,
@@ -158,10 +160,8 @@ def chat(monkeypatch: pytest.MonkeyPatch, engines: Path) -> Iterator[int]:
     confine()
     switched = client.put(f"{ENGINES}/claude_code", json={"enabled": True})
     assert switched.status_code == 200, switched.get_json()
-    added = client.post(f"{ENGINES}/claude_code/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
     opened, failure = agent_db.create_conversation(
-        USER, title="Open", model_id=added.get_json()["data"]["id"]
+        USER, title="Open", model_id=its_default_row()["id"]
     )
     assert opened is not None, failure
     with app.app_context():
@@ -342,11 +342,9 @@ def any_engine(
     confine(kind)
     switched = client.put(f"{ENGINES}/{kind}", json={"enabled": True})
     assert switched.status_code == 200, switched.get_json()
-    added = client.post(f"{ENGINES}/{kind}/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
     with app.app_context():
         yield SimpleNamespace(
-            home=isolated.home, fake=fake, model_id=int(added.get_json()["data"]["id"])
+            home=isolated.home, fake=fake, model_id=int(its_default_row(kind)["id"])
         )
     reset_turn_state()
     discovery.reset_state()
@@ -397,6 +395,24 @@ def test_an_engine_run_that_trades_alone_is_not_given_an_uploaded_skill(
     assert alone, "the engine recorded nothing"
     assert UPLOADED_CANARY not in alone
     assert UPLOADED_CANARY in both[len(alone) :]
+
+
+def test_a_routine_that_trades_alone_runs_with_the_shell_off_at_full_access(
+    engines: Path, orders: SimpleNamespace, chat: int, tmp_path: Path
+) -> None:
+    from services.agent.commands import settings as command_settings
+
+    work = tmp_path / "work"
+    work.mkdir()
+    command_settings.update(None, USER, {"on": True, "level": "full", "folder": str(work)})
+    set_knobs(engines, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+
+    run_alone(chat)
+
+    (turn,) = [call["argv"] for call in calls(engines, "claude") if "-p" in call["argv"]]
+    assert "Bash" not in turn[turn.index("--tools") + 1]
+    assert turn[turn.index("--permission-mode") + 1] == "default"
+    assert "--add-dir" not in turn and "--permission-prompt-tool" not in turn
 
 
 def test_an_engine_run_that_trades_alone_is_offered_no_skill_and_no_code_runner(

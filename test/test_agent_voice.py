@@ -82,6 +82,9 @@ VOICE_READ_ONLY = {
     # one does, and the surface is built on the ear taking the conclusion while
     # the screen keeps the detail.
     "openui",
+    # show_data draws what this turn read, so it reaches voice for the same
+    # reason: the view lands on screen while the ear takes the conclusion.
+    "show_data",
 }
 
 
@@ -112,7 +115,7 @@ class TestVoiceWidensNothing:
 
     def test_voice_can_draw(self):
         spoken = keys_for(surface=SURFACE_VOICE)
-        assert {"openui", "viz", "option_viz"} <= spoken
+        assert {"openui", "viz", "option_viz", "show_data"} <= spoken
 
     def test_chat_still_gets_them(self):
         # The other half of the claim above: the narrowing removed them from

@@ -494,7 +494,9 @@ class TestThePositionBookNeedsTheAccountSwitch:
         assert _called(broker, "get_positionbook") == []
 
     @pytest.mark.parametrize(
-        "args", [{}, {"legs": [LEG], "include_open_positions": True}], ids=["no legs", "added"]
+        "args",
+        [{"include_open_positions": True}, {"legs": [LEG], "include_open_positions": True}],
+        ids=["open positions", "added"],
     )
     def test_the_model_tool_reads_no_position_book_either(self, broker, args):
         from agno.exceptions import RetryAgentRun
@@ -521,7 +523,7 @@ class TestThePositionBookNeedsTheAccountSwitch:
         context = ToolContext(
             api_key="k", surface=SURFACE_CHAT, extras={viz_sink.SINK_KEY: viz_sink.new_sink()}
         )
-        OptionVizToolkit(context).plot_payoff()
+        OptionVizToolkit(context).plot_payoff(include_open_positions=True)
         assert len(_called(broker, "get_positionbook")) == 1
 
 

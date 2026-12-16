@@ -58,6 +58,7 @@ import {
 } from './engineRequests'
 import { failureOf } from './failedActions'
 import { putTurnStatus } from './liveStatus'
+import { readMcpApp } from './mcpApps/app'
 import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import type { AgentReport } from './reports'
@@ -284,6 +285,15 @@ function onCompactionFrame(
   }
   const divider = compactionMessage(frame.message_id, frame.by, frame.summary ?? '')
   setMessages((prev) => withCompaction(prev, divider))
+}
+
+/** The most a running call's streamed output keeps: its latest characters. */
+export const LIVE_OUTPUT_CHARS = 20_000
+
+/** A running call's output with the next piece added, keeping its latest characters. */
+export function liveOutput(sofar: unknown, piece: string): string {
+  const joined = (typeof sofar === 'string' ? sofar : '') + piece
+  return joined.length > LIVE_OUTPUT_CHARS ? joined.slice(-LIVE_OUTPUT_CHARS) : joined
 }
 
 function storedId(id: number | string | null | undefined): string | null {
@@ -628,6 +638,14 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           ]
           scheduleFlush()
           break
+        case 'tool_output': {
+          const running = draft.tools.find((tool) => tool.id === frame.id)
+          if (running && running.ok === undefined) {
+            running.result = liveOutput(running.result, frame.text)
+            scheduleFlush()
+          }
+          break
+        }
         case 'tool_end': {
           // Matched by call id, never by name or position: one turn can run the
           // same tool more than once and the results come back interleaved.
@@ -665,6 +683,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           const call = draft.tools.find((tool) => tool.id === frame.tool_id)
           if (call) {
             call.media = mergeMedia(call.media ?? [], readMedia(frame.items))
+            scheduleFlush()
+          }
+          break
+        }
+        case 'mcp_app': {
+          const call = draft.tools.find((tool) => tool.id === frame.tool_id)
+          const app = readMcpApp(frame)
+          if (call && app && !call.app) {
+            call.app = app
             scheduleFlush()
           }
           break

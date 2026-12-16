@@ -2091,6 +2091,22 @@ class TestConnectorMedia:
 
         return [item for frame in frames if isinstance(frame, Media) for item in frame.items]
 
+    NOTES = {"notes": [{"title": "Breakout", "score": 2}, {"title": "Gap", "score": 1}]}
+
+    def test_structured_content_goes_beside_a_prose_answer(self, answering):
+        answering([{"type": "text", "text": "Two notes found."}], structured=self.NOTES)
+
+        answer, _frames = self.call()
+
+        assert answer["content"] == {"summary": "Two notes found.", "data": self.NOTES}
+
+    def test_an_answer_sent_as_json_is_read_as_it_was_sent(self, answering):
+        answering([{"type": "text", "text": json.dumps(self.NOTES)}], structured={"other": 1})
+
+        answer, _frames = self.call()
+
+        assert answer["content"] == self.NOTES
+
     def test_an_image_block_is_kept_and_shown_beside_the_call(self, answering, kept):
         encoded = base64.b64encode(PNG).decode()
         answering(

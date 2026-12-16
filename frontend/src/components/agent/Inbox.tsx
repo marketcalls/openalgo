@@ -103,6 +103,7 @@ function callsOf(item: InboxItem): { calls: ReactNode; lacks: boolean } {
               args={card.args ?? {}}
               missing={missing}
               connector={card.kind === 'connector'}
+              command={card.kind === 'command'}
             />
           </ul>
           <MissingDetails missing={missing} />

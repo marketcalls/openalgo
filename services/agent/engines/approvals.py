@@ -52,11 +52,13 @@ class RequestKind(StrEnum):
     ``order`` places, changes or cancels an order. ``connector`` sends to a
     connector. ``confirmation`` is a call an API turn pauses on too, a
     routine's code or its resume, shown exactly as that turn's card shows it.
+    ``command`` runs a command on this computer, from any model kind.
     """
 
     ORDER = "order"
     CONNECTOR = "connector"
     CONFIRMATION = "confirmation"
+    COMMAND = "command"
 
 
 class Source(StrEnum):
@@ -282,6 +284,17 @@ def allow_for_routine(
     return decision
 
 
+def peek(run_id: str, request_id: str, user_id: str) -> PendingRequest:
+    """A request still waiting, without answering it.
+
+    Raises:
+        UnknownRequest: No such request on ``run_id`` for ``user_id``.
+        AlreadyAnswered: It ended already.
+    """
+    with _lock:
+        return _open_locked(run_id, request_id, user_id)
+
+
 def _open_locked(run_id: str, request_id: str, user_id: str) -> PendingRequest:
     request = _pending.get(request_id)
     if request is None:
@@ -318,6 +331,19 @@ def end_session(session_id: str, source: Source) -> list[Decision]:
     for decision in decisions:
         _deliver(decision)
     return decisions
+
+
+def withdraw(request_id: str) -> Decision | None:
+    """Deny one request still waiting because its engine gave up on the call
+    (``Source.DISCONNECT``); None when it already ended."""
+    with _lock:
+        request = _pending.get(request_id)
+        if request is None:
+            return None
+        _take_locked(request)
+    decision = Decision(request, False, Source.DISCONNECT)
+    _deliver(decision)
+    return decision
 
 
 def pending() -> list[PendingRequest]:
@@ -387,6 +413,8 @@ def _nothing_done(request: PendingRequest) -> str:
         return f"nothing was sent to {request.server}" if request.server else "nothing was sent"
     if request.kind is RequestKind.CONFIRMATION:
         return "nothing was changed"
+    if request.kind is RequestKind.COMMAND:
+        return "the command did not run"
     return "nothing was sent to the broker"
 
 

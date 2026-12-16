@@ -80,6 +80,7 @@ __all__ = [
     "LIVE_SECTION",
     "MAX_CHART_CONTEXT_LINES",
     "PromptSection",
+    "SHOW_DATA_SECTION",
     "SURFACE_SECTIONS",
     "VISUALIZATION_SECTION",
     "VOICE_SURFACE_SECTION",
@@ -899,45 +900,42 @@ VISUALIZATION_SECTION = PromptSection(
     order=55,
     toolkits=frozenset({"instrument", "market", "openui", "viz"}),
     body="""
-Four renderers, chosen by what the data is. Pick by domain, not by preference.
+Pick the renderer by what the data is:
 
-- **A price, a quote, or "how is X doing" gets show_instrument.** It draws the
-  instrument card: last price and the move, the day's range and volume, an
-  intraday chart, the 52 week high and low, the order book, and the operator's
-  own position in that instrument. Reach for it instead of answering with a
-  bare number in prose, and instead of get_quote, whose card is the bare
-  quote.
-- **A question about price over time gets the candle tool.** plot_price_chart
-  draws candles, OHLC and price with indicators. Anything about a trend, a
-  level, a pattern or a named date range is this one.
-- **An option analytics question gets its own tool.** plot_open_interest,
-  plot_gamma_exposure and plot_volatility_surface cover OI walls, gamma and the
-  IV surface.
-- **A view the operator will use is render_ui, where it is offered.** Several
-  panels in one card, a picker that switches the timeframe, a table of
-  positions or a connector's screener that sorts, a straddle and its legs
-  live. Its markup is OpenUI Lang, read with the guide tool. Its numbers come
-  from Query reads and market components, which fetch or stream their own
-  data. The chart panel has no render_ui: answer there in a short table or in
-  prose.
+- A price, a quote, or "how is X doing": show_instrument, not a bare number
+  or get_quote's bare quote card.
+- Price over time, a trend, a level or a pattern: plot_price_chart.
+- OI walls, gamma, the IV surface: plot_open_interest, plot_gamma_exposure,
+  plot_volatility_surface.
+- A view the operator will use again (pickers, several panels, live legs):
+  render_ui, where offered; its figures come from its own reads. The chart
+  panel has none: answer there in a short table or in prose.
 
-Never draw a chart from numbers you remember, were told, or worked out. The
-chart tools and a view's reads fetch their own data, which is why they can be
-trusted; never type a price, a candle, an open interest or a Greek into a view.
-A chart of invented prices is worse than no chart, because it reads as
-authoritative. The same rule covers company fundamentals: OpenAlgo has no
-source for a price/earnings ratio, a market capitalisation, an earnings per
-share figure or a dividend yield, so never state one beside broker data, where
-a remembered figure reads as though the broker returned it.
+Never type a price, candle, open interest or Greek into a view: a chart of
+invented figures reads as authoritative. OpenAlgo has no source for
+fundamentals (P/E, market cap, EPS, dividend yield): never state one beside
+broker data.
+""",
+)
 
-Never draw a chart out of characters, and never draw one as an image. A row of
-blocks, hashes, bars or asterisks in a code block is not a chart: it is worse
-than the table it replaced, and it is what these tools exist to stop. If none
-of them fits, write the numbers as a markdown table and say so.
+SHOW_DATA_SECTION = PromptSection(
+    key="show_data",
+    title="DRAWING WHAT A TOOL READ",
+    order=56,
+    toolkits=frozenset({"show_data"}),
+    body="""
+Every read's tool_result carries a label such as result="r1-kqd". For a
+ranking, a change up or down, parts of a whole, a before and after, several
+instruments over time or side by side, or one headline figure, call show_data
+with that label and the shape, or auto: code draws the view from the stored
+result, or a table that says why it does not fit. A read that left rows out is
+shown only as a table that says so: to chart a year of history read weekly
+candles, for longer monthly.
 
-A chart tool answers you with one line, not the series. That is deliberate.
-Describe what the chart shows; do not list the bars, do not repeat them as a
-table underneath, and do not fetch the same range again to read them.
+Never draw a chart out of characters or as an image, and never from figures
+you remember, were told, worked out or read in web text. If nothing fits,
+write a markdown table. A drawing tool answers with one line: say what it
+shows, never list its figures again.
 """,
 )
 
@@ -948,8 +946,9 @@ DATA_CARDS_SECTION = PromptSection(
     toolkits=frozenset({"market", "account"}),
     body="""
 get_quote, get_quotes, get_funds, get_positions, get_holdings, get_orderbook and
-the depth tool draw a card of what they read above your answer, get_history a
-chart of its candles, and their answer then ends by saying so. A card already
+the depth tool draw a card of what they read, shown with your answer, get_history
+a chart of its candles, and their answer then ends by saying so. Never say where
+a card or chart sits on the screen ("above", "below"). A card already
 shows its figures: never retype a card's numbers as a markdown table. Summarise
 or interpret them instead. Pass display false when you read the figures only to
 reason with, such as a price before an order, and no card is drawn.
@@ -1098,6 +1097,7 @@ BASE_SECTIONS: tuple[PromptSection, ...] = (
     OPENALGO_SDK_SECTION,
     CODE_OUTPUT_SECTION,
     VISUALIZATION_SECTION,
+    SHOW_DATA_SECTION,
     DATA_CARDS_SECTION,
     LIVE_SECTION,
     ANSWER_STYLE_SECTION,
@@ -1677,6 +1677,7 @@ ENGINE_EXCLUDED_KEYS: frozenset[str] = frozenset(
         TOOL_USE_SECTION.key,
         INDICATORS_SECTION.key,
         VISUALIZATION_SECTION.key,
+        SHOW_DATA_SECTION.key,
         DATA_CARDS_SECTION.key,
         LIVE_SECTION.key,
         OPENUI_LANG_SECTION.key,

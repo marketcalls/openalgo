@@ -30,6 +30,8 @@ want.
 - ``ag_engine``          per engine CLI: the program path override and its switches
 - ``ag_engine_session``  the engine a conversation runs on, and the engine's session id
 - ``ag_mcp_server``      per MCP connector: its switch, test state and tool trust
+- ``ag_transfer``        one row per agent file imported, and the bots it went into
+- ``ag_imported_call``   a journal call brought from another OpenAlgo, never an audit row
 
 Three rules this module exists to hold:
 
@@ -65,6 +67,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -92,7 +95,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Mapped, Query, mapped_column, scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, Query, Session, mapped_column, scoped_session, sessionmaker
 
 from database import agent_vault
 from database.agent_vault import SecretUnreadable, VaultUnavailable
@@ -139,6 +142,8 @@ PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
 ENGINE_PROVIDER_KIND = "engine"
+#: An engine row's ``model_name`` is ``<engine kind>/<model id or this>``.
+DEFAULT_MODEL = "default"
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -146,6 +151,16 @@ PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
 REASONING_EFFORTS = ("off", "low", "medium", "high")
 
 SURFACES = ("chat", "chart", "voice")
+
+#: How a bot's commands are approved: ask the trader, let the engine's own reviewer
+#: decide (an API model asks), or run without asking.
+COMMAND_LEVELS = ("ask", "auto", "full")
+#: A bot's command settings: on its row, changed only on its Commands page, never
+#: through the bot fields.
+COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder")
+#: Who let a command run: the trader on its card, an exact saved command, or the level.
+COMMAND_APPROVERS = ("trader", "saved", "level", "denied")
+COMMAND_OUTCOMES = ("ran", "failed", "denied", "stopped", "timed_out", "refused")
 
 #: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /trading.
 #: Such a chat is stored as the built-in bot's ``chat``: the panel is that bot.
@@ -220,6 +235,10 @@ SETTING_SKILLS_OFFER = "skills_offer"
 #: "Pause all": no routine of any bot starts a run while it is true; absent is false.
 SETTING_AUTOMATIONS_PAUSED = "automations_paused"
 SETTING_LAST_PICKED_MODEL = "last_picked_model"
+#: This install's name for itself among OpenAlgo installs that share an account's
+#: engine folders: written once (:func:`setting_once`) and never changed, since an
+#: engine's own data for this install is kept under it.
+SETTING_ENGINE_INSTANCE = "engine_instance"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
@@ -365,6 +384,14 @@ class _BotProfile:
     paper = Column(Boolean, nullable=False, default=False)
     #: Its routines start runs; off holds every one, each keeping its own switch.
     automations_on = Column(Boolean, nullable=False, default=True, server_default=true())
+    #: Whether its runs may run commands on this computer; off for every bot until the
+    #: trader turns it on (``services.agent.commands.settings``).
+    commands_on = Column(Boolean, nullable=False, default=False, server_default=false())
+    #: One of COMMAND_LEVELS; turning commands on sets ``ask``, and any other stored
+    #: value is read as ``ask``.
+    command_level = Column(String(8), nullable=False, default="ask", server_default="ask")
+    #: The folder its commands run in; None is its own folder in this user's data folder.
+    command_folder = Column(Text, nullable=True)
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -456,6 +483,56 @@ class AgBotChange(Base):
     before = Column(Text, nullable=False)
     after = Column(Text, nullable=False)
     restorable = Column(Boolean, nullable=False, default=False)
+
+
+class AgCommandRule(Base):
+    """One command the trader saved with "Always allow this command".
+
+    A rule allows exactly ``command`` in exactly ``folder`` for one bot on one
+    engine kind (``api`` or an engine spec kind), compared as whole strings.
+    ``bot_id`` None is the built-in bot.
+    """
+
+    __tablename__ = "ag_command_rule"
+    __table_args__ = (Index("ix_ag_command_rule_owner", "user_id", "bot_id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=True)
+    engine = Column(String(20), nullable=False)
+    folder = Column(Text, nullable=False)
+    command = Column(Text, nullable=False)
+    created_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+
+class AgCommandRun(Base):
+    """One command a bot ran, or asked to run and was refused.
+
+    ``approved_by`` is one of COMMAND_APPROVERS and ``outcome`` one of
+    COMMAND_OUTCOMES. ``bot_id`` None is the built-in bot.
+    """
+
+    __tablename__ = "ag_command_run"
+    __table_args__ = (Index("ix_ag_command_run_owner", "user_id", "bot_id", "id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(String(80), nullable=False)
+    bot_id = Column(Integer, nullable=True)
+    conversation_id = Column(Integer, nullable=True)
+    run_id = Column(String(120), nullable=True)
+    engine = Column(String(20), nullable=False)
+    command = Column(Text, nullable=False)
+    folder = Column(Text, nullable=False)
+    level = Column(String(8), nullable=False)
+    approved_by = Column(String(10), nullable=False)
+    outcome = Column(String(12), nullable=False)
+    exit_code = Column(Integer, nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    started_at = Column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
 
 
 class AgSkill(Base):
@@ -592,6 +669,8 @@ class AgConversation(Base):
     bot_id = Column(Integer, nullable=True, index=True)
     #: The model this conversation was moved to; None follows its bot's.
     model_id = Column(Integer, nullable=True)
+    #: The level this chat runs commands at, one of COMMAND_LEVELS; None follows its bot's.
+    command_level = Column(String(8), nullable=True)
     #: The last message a noticing pass read; None before the first.
     noticed_through = Column(Integer, nullable=True)
     #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
@@ -1227,7 +1306,8 @@ class AgMcpServer(Base):
     ``server_info`` is what a custom connector's server said about itself in
     its last passing test, already cleaned for display. ``auth_method`` is how
     a custom connector proves who it is (``oauth``, ``header`` or ``none``);
-    null on a row saved before the choice existed.
+    null on a row saved before the choice existed. ``show_views`` is false when
+    the trader switched off the views its tools ship (MCP Apps); null is on.
     """
 
     __tablename__ = "ag_mcp_server"
@@ -1249,6 +1329,7 @@ class AgMcpServer(Base):
     default_permission: Mapped[str | None] = mapped_column(String(8), nullable=True)
     server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     auth_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    show_views: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1266,6 +1347,55 @@ class AgMcpServer(Base):
         default=lambda: datetime.now(UTC).replace(tzinfo=None),
         onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
     )
+
+
+class AgTransfer(Base):
+    """One agent file the trader imported: what it was, and the bots it went into.
+
+    ``sha256`` is the digest of the file as uploaded, so importing it again
+    finds this row. ``bots`` maps each bot's key in the file to the bot here
+    it was added as or merged into (0 for the built-in bot), which is where
+    the same bot goes next time. ``counts`` is what the import added.
+    """
+
+    __tablename__ = "ag_transfer"
+    __table_args__ = (UniqueConstraint("user_id", "sha256", name="uq_ag_transfer_file"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: ``openalgo``, ``bot_file``, ``assistant`` or ``skills``.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    bots: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    counts: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+    )
+
+
+class AgImportedCall(Base):
+    """A call from a bot's journal on another OpenAlgo, shown in its journal here as imported.
+
+    Kept apart from ``ag_audit`` on purpose: the audit records what ran on
+    this OpenAlgo, and the daily limits and the routine allowances count its
+    rows. ``bot_id`` None is the built-in bot.
+    """
+
+    __tablename__ = "ag_imported_call"
+    __table_args__ = (Index("ix_ag_imported_call_owner_at", "user_id", "bot_id", "at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    bot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    tool: Mapped[str] = mapped_column(String(120), nullable=False)
+    line: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    outcome: Mapped[str] = mapped_column(String(10), nullable=False)
+    paper: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    order_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    chat: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    transfer_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1436,6 +1566,20 @@ def _secret_index(names: list[str]) -> dict[str, AgSecret]:
 # ---------------------------------------------------------------------------
 
 
+def shown_name(row: AgProviderModel) -> str:
+    """The row's name wherever OpenAlgo shows it: an OpenCode row still named as
+    it was when it was added is named by its sign-in, its stored name and model
+    kept."""
+    kind, _, model = str(row.model_name or "").partition("/")
+    if row.provider_kind != ENGINE_PROVIDER_KIND or kind != "opencode" or not model:
+        return row.display_name
+    from services.agent.engines.acp import opencode_signins
+
+    return opencode_signins.shown_row_name(
+        row.display_name, None if model == DEFAULT_MODEL else model
+    )
+
+
 def provider_model_to_dict(
     row: AgProviderModel, secret_index: dict[str, AgSecret] | None = None
 ) -> dict:
@@ -1464,7 +1608,7 @@ def provider_model_to_dict(
         "id": row.id,
         "provider_kind": row.provider_kind,
         "model_name": row.model_name,
-        "display_name": row.display_name,
+        "display_name": shown_name(row),
         "base_url": row.base_url,
         "enabled": bool(row.enabled),
         "is_default": bool(row.is_default),
@@ -1528,6 +1672,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "engine_kind": engine_kind,
         "bot_id": row.bot_id,
         "model_id": row.model_id,
+        "command_level": row.command_level,
         "setting_up": bool(row.setting_up),
         "opened_on": row.opened_on,
         "kind": row.kind,
@@ -1611,6 +1756,19 @@ def _validate_model_config(
     return None
 
 
+_model_identities = threading.Lock()
+
+
+def _identity_ids(provider_kind: str, model_name: str, base_url: str | None) -> Query:
+    query = db_session.query(AgProviderModel.id).filter(
+        AgProviderModel.provider_kind == provider_kind,
+        AgProviderModel.model_name == model_name,
+    )
+    if base_url is None:
+        return query.filter(AgProviderModel.base_url.is_(None))
+    return query.filter(AgProviderModel.base_url == base_url)
+
+
 def _duplicate_model_exists(
     provider_kind: str, model_name: str, base_url: str | None, exclude_id: int | None = None
 ) -> bool:
@@ -1620,17 +1778,20 @@ def _duplicate_model_exists(
     treats NULLs as distinct, so the constraint does not fire for the common
     case of a provider that needs no base URL.
     """
-    query = db_session.query(AgProviderModel.id).filter(
-        AgProviderModel.provider_kind == provider_kind,
-        AgProviderModel.model_name == model_name,
-    )
-    if base_url is None:
-        query = query.filter(AgProviderModel.base_url.is_(None))
-    else:
-        query = query.filter(AgProviderModel.base_url == base_url)
+    query = _identity_ids(provider_kind, model_name, base_url)
     if exclude_id is not None:
         query = query.filter(AgProviderModel.id != exclude_id)
     return query.first() is not None
+
+
+def enabled_model_id(provider_kind: str, model_name: str, base_url: str | None) -> int | None:
+    """The enabled row that stores (kind, model_name, base_url), or None."""
+    found = (
+        _identity_ids(provider_kind, model_name, _normalize_base_url(base_url))
+        .filter(AgProviderModel.enabled.is_(True))
+        .first()
+    )
+    return int(found[0]) if found is not None else None
 
 
 def _clear_other_defaults(model_id: int | None) -> None:
@@ -1684,6 +1845,9 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
     model that has just been created has not been. ``set_default_model`` or a
     successful ``record_model_test`` promotes it.
 
+    Two calls for one model at once add one row: the other is refused as
+    already registered.
+
     Args:
         config: ``provider_kind``, ``model_name`` and ``display_name`` are
             required. ``base_url``, ``enabled``, ``supports_reasoning``,
@@ -1704,23 +1868,24 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
         if error:
             return None, error
 
-        if _duplicate_model_exists(provider_kind, model_name, base_url):
-            return None, f"{display_name} is already registered for this provider"
+        with _model_identities:
+            if _duplicate_model_exists(provider_kind, model_name, base_url):
+                return None, f"{display_name} is already registered for this provider"
 
-        row = AgProviderModel(
-            provider_kind=provider_kind,
-            model_name=model_name,
-            display_name=display_name,
-            base_url=base_url,
-            enabled=bool(config.get("enabled", True)),
-            is_default=False,
-            supports_reasoning=bool(config.get("supports_reasoning", False)),
-            default_reasoning_effort=effort,
-            supports_vision=bool(config.get("supports_vision", False)),
-            tools_unreliable=bool(config.get("tools_unreliable", False)),
-        )
-        db_session.add(row)
-        db_session.commit()
+            row = AgProviderModel(
+                provider_kind=provider_kind,
+                model_name=model_name,
+                display_name=display_name,
+                base_url=base_url,
+                enabled=bool(config.get("enabled", True)),
+                is_default=False,
+                supports_reasoning=bool(config.get("supports_reasoning", False)),
+                default_reasoning_effort=effort,
+                supports_vision=bool(config.get("supports_vision", False)),
+                tools_unreliable=bool(config.get("tools_unreliable", False)),
+            )
+            db_session.add(row)
+            db_session.commit()
         return provider_model_to_dict(row), None
     except Exception:
         db_session.rollback()
@@ -1921,6 +2086,26 @@ def get_default_model() -> AgProviderModel | None:
     except Exception:
         logger.exception("Could not read the default agent model")
         return None
+
+
+def enabled_model_names(provider_kind: str) -> list[str]:
+    """The ``model_name`` of each switched-on model row of ``provider_kind``,
+    oldest first; empty when the table cannot be read."""
+    try:
+        rows = (
+            db_session.query(AgProviderModel.model_name)
+            .filter(
+                AgProviderModel.provider_kind == provider_kind,
+                AgProviderModel.enabled.is_(True),
+            )
+            .order_by(AgProviderModel.id.asc())
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the agent model names")
+        return []
+    return [str(row.model_name or "") for row in rows]
 
 
 def list_models(enabled_only: bool = False) -> list[dict]:
@@ -2611,6 +2796,39 @@ def set_setting(key: str, value: str | None) -> bool:
         _settings_cache.pop(key, None)
         logger.exception("Could not write agent setting %s", key)
         return False
+
+
+def setting_once(key: str, value: str) -> str | None:
+    """The setting's stored value, first writing ``value`` only when the key has no
+    row. A stored value is never changed: of two processes writing at once, the
+    first write is what both read back. Runs in a session of its own, closed before
+    it returns, so a caller on any thread is left with no transaction open.
+
+    Returns:
+        The stored value, or None when it could not be read or written.
+    """
+    try:
+        with Session(engine) as session:
+            row = session.get(AgSetting, key)
+            if row is None:
+                session.add(AgSetting(key=key, value=value))
+                try:
+                    session.commit()
+                except IntegrityError:
+                    session.rollback()
+                row = session.get(AgSetting, key)
+            stored = row.value if row is not None else None
+    except SQLAlchemyError:
+        logger.exception("Could not keep agent setting %s", key)
+        return None
+    _settings_cache.invalidate(key)
+    return stored or None
+
+
+def forget_cached_settings(keys: Iterable[str]) -> None:
+    """Drop ``keys`` from the settings cache after a transaction wrote their rows itself."""
+    for key in keys:
+        _settings_cache.invalidate(key)
 
 
 def get_bool_setting(key: str, default: bool = False) -> bool:
@@ -3417,51 +3635,71 @@ def update_bot(
     if bot_id is None and values.get("archived"):
         return None, BUILTIN_BOT_STAYS
     try:
-        row = bot_row(bot_id, user_id)
-        if row is None:
+        after = stage_bot_update(bot_id, user_id, values, journal=journal, actor=actor)
+        if after is None:
             return None, BOT_NOT_FOUND
-        fields = BOT_FIELDS if bot_id is not None else BUILTIN_BOT_FIELDS
-        before = bot_to_dict(row)
-        for field, value in values.items():
-            if field in fields:
-                setattr(row, field, value)
-        row.updated_at = utcnow()
-        after = bot_to_dict(row)
-        restored = before["archived"] and not after["archived"]
-        if restored or (not before["automations_on"] and after["automations_on"]):
-            db_session.query(AgRoutine).filter(
-                _same_bot(AgRoutine.bot_id, bot_id),
-                AgRoutine.user_id == user_id,
-                AgRoutine.enabled.is_(True),
-            ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
-            _held_check_backs_resumed(
-                _same_bot(AgCheckBack.bot_id, bot_id), AgCheckBack.user_id == user_id
-            )
-        if journal is not None:
-            changes = journal(before, after)
-            for change in changes:
-                db_session.add(
-                    AgBotChange(
-                        user_id=user_id,
-                        bot_id=bot_key(bot_id),
-                        at=row.updated_at,
-                        actor=actor,
-                        field=change.field,
-                        summary=change.summary[:300],
-                        before=change.before,
-                        after=change.after,
-                        restorable=change.restorable,
-                    )
-                )
-            if changes:
-                db_session.flush()
-                _prune_bot_changes(user_id, bot_key(bot_id))
         db_session.commit()
         return after, None
     except Exception:
         db_session.rollback()
         logger.exception("Could not update agent bot %s", bot_id)
         return None, "Could not update the bot"
+
+
+def stage_bot_update(
+    bot_id: int | None,
+    user_id: str,
+    values: Mapping[str, Any],
+    *,
+    journal: BotJournal | None = None,
+    actor: str = "person",
+) -> dict | None:
+    """:func:`update_bot`'s change and its history rows, left for the caller's transaction to
+    commit; None when the bot is not there.
+
+    Raises:
+        SQLAlchemyError: A read or write failed; the caller rolls back.
+    """
+    row = bot_row(bot_id, user_id)
+    if row is None:
+        return None
+    fields = BOT_FIELDS if bot_id is not None else BUILTIN_BOT_FIELDS
+    before = bot_to_dict(row)
+    for field, value in values.items():
+        if field in fields:
+            setattr(row, field, value)
+    row.updated_at = utcnow()
+    after = bot_to_dict(row)
+    restored = before["archived"] and not after["archived"]
+    if restored or (not before["automations_on"] and after["automations_on"]):
+        db_session.query(AgRoutine).filter(
+            _same_bot(AgRoutine.bot_id, bot_id),
+            AgRoutine.user_id == user_id,
+            AgRoutine.enabled.is_(True),
+        ).update({AgRoutine.due_from: row.updated_at}, synchronize_session=False)
+        _held_check_backs_resumed(
+            _same_bot(AgCheckBack.bot_id, bot_id), AgCheckBack.user_id == user_id
+        )
+    if journal is not None:
+        changes = journal(before, after)
+        for change in changes:
+            db_session.add(
+                AgBotChange(
+                    user_id=user_id,
+                    bot_id=bot_key(bot_id),
+                    at=row.updated_at,
+                    actor=actor,
+                    field=change.field,
+                    summary=change.summary[:300],
+                    before=change.before,
+                    after=change.after,
+                    restorable=change.restorable,
+                )
+            )
+        if changes:
+            db_session.flush()
+            _prune_bot_changes(user_id, bot_key(bot_id))
+    return after
 
 
 def _prune_bot_changes(user_id: str, bot_id: int) -> None:
@@ -3543,6 +3781,8 @@ def delete_bot(bot_id: int, user_id: str) -> tuple[bool, str | None]:
         )
         for owned in (
             AgBotChange,
+            AgCommandRule,
+            AgCommandRun,
             AgSkill,
             AgSkillChange,
             AgCheckBack,
@@ -3624,60 +3864,18 @@ def write_memory(
     if actor not in MEMORY_ACTORS:
         raise ValueError(f"Unknown memory actor {actor!r}")
     try:
-        row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
-        before = _memory_state(row)
-        if before.revision != expected_revision:
-            return None, MEMORY_CHANGED
-        revision = expected_revision + 1
-        if row is None:
-            db_session.add(
-                AgMemory(
-                    user_id=user_id,
-                    bot_id=bot_id,
-                    notes=written.notes,
-                    archive=written.archive,
-                    forgotten=written.forgotten,
-                    revision=revision,
-                )
-            )
-        else:
-            stored = (
-                db_session.query(AgMemory)
-                .filter_by(id=row.id, revision=expected_revision)
-                .update(
-                    {
-                        AgMemory.notes: written.notes,
-                        AgMemory.archive: written.archive,
-                        AgMemory.forgotten: written.forgotten,
-                        AgMemory.revision: revision,
-                        AgMemory.updated_at: datetime.now(UTC).replace(tzinfo=None),
-                    },
-                    synchronize_session=False,
-                )
-            )
-            if stored != 1:
-                db_session.rollback()
-                return None, MEMORY_CHANGED
-        archive_changed = written.archive != before.archive
-        forgotten_changed = written.forgotten != before.forgotten
-        db_session.add(
-            AgMemoryChange(
-                user_id=user_id,
-                bot_id=bot_id,
-                actor=actor,
-                conversation_id=conversation_id,
-                summary=summary[:300],
-                revision=revision,
-                notes_before=before.notes,
-                notes_after=written.notes,
-                archive_before=before.archive if archive_changed else None,
-                archive_after=written.archive if archive_changed else None,
-                forgotten_before=before.forgotten if forgotten_changed else None,
-                forgotten_after=written.forgotten if forgotten_changed else None,
-            )
+        revision = stage_memory_write(
+            user_id,
+            bot_id,
+            written,
+            expected_revision=expected_revision,
+            actor=actor,
+            summary=summary,
+            conversation_id=conversation_id,
         )
-        db_session.flush()
-        _prune_memory_changes(user_id, bot_id)
+        if revision is None:
+            db_session.rollback()
+            return None, MEMORY_CHANGED
         db_session.commit()
         return replace(written, revision=revision), None
     except IntegrityError:
@@ -3687,6 +3885,80 @@ def write_memory(
         db_session.rollback()
         logger.exception("Could not save the memory of agent bot %s", bot_id)
         return None, "Could not save the memory"
+
+
+def stage_memory_write(
+    user_id: str,
+    bot_id: int,
+    written: MemoryState,
+    *,
+    expected_revision: int,
+    actor: str,
+    summary: str,
+    conversation_id: int | None = None,
+) -> int | None:
+    """:func:`write_memory` in the open transaction, not committed.
+
+    Returns:
+        The memory's new revision, or None when it is no longer at
+        ``expected_revision``; the caller rolls back.
+    """
+    if actor not in MEMORY_ACTORS:
+        raise ValueError(f"Unknown memory actor {actor!r}")
+    row = db_session.query(AgMemory).filter_by(user_id=user_id, bot_id=bot_id).first()
+    before = _memory_state(row)
+    if before.revision != expected_revision:
+        return None
+    revision = expected_revision + 1
+    if row is None:
+        db_session.add(
+            AgMemory(
+                user_id=user_id,
+                bot_id=bot_id,
+                notes=written.notes,
+                archive=written.archive,
+                forgotten=written.forgotten,
+                revision=revision,
+            )
+        )
+    else:
+        stored = (
+            db_session.query(AgMemory)
+            .filter_by(id=row.id, revision=expected_revision)
+            .update(
+                {
+                    AgMemory.notes: written.notes,
+                    AgMemory.archive: written.archive,
+                    AgMemory.forgotten: written.forgotten,
+                    AgMemory.revision: revision,
+                    AgMemory.updated_at: datetime.now(UTC).replace(tzinfo=None),
+                },
+                synchronize_session=False,
+            )
+        )
+        if stored != 1:
+            return None
+    archive_changed = written.archive != before.archive
+    forgotten_changed = written.forgotten != before.forgotten
+    db_session.add(
+        AgMemoryChange(
+            user_id=user_id,
+            bot_id=bot_id,
+            actor=actor,
+            conversation_id=conversation_id,
+            summary=summary[:300],
+            revision=revision,
+            notes_before=before.notes,
+            notes_after=written.notes,
+            archive_before=before.archive if archive_changed else None,
+            archive_after=written.archive if archive_changed else None,
+            forgotten_before=before.forgotten if forgotten_changed else None,
+            forgotten_after=written.forgotten if forgotten_changed else None,
+        )
+    )
+    db_session.flush()
+    _prune_memory_changes(user_id, bot_id)
+    return revision
 
 
 def _prune_memory_changes(user_id: str, bot_id: int) -> None:
@@ -8874,60 +9146,6 @@ def _json_names(raw: str | None) -> list[str]:
     except ValueError:
         return []
     return [str(item) for item in value] if isinstance(value, list) else []
-
-
-def import_bot(
-    user_id: str,
-    values: Mapping[str, Any],
-    skills: Sequence[LearnedSkill],
-    notes: str,
-    *,
-    summary: str,
-) -> tuple[dict | None, str | None]:
-    """Add a bot with its skills and notes, all or nothing, each journalled as the trader's.
-
-    Args:
-        values: The bot's fields, already checked by ``services.agent.bots.checked``.
-        skills: Checked skills with distinct names.
-
-    Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
-    """
-    try:
-        row = AgBot(user_id=user_id, **{k: v for k, v in values.items() if k in BOT_FIELDS})
-        db_session.add(row)
-        db_session.flush()
-        for skill in skills:
-            _put_skill(user_id, row.id, skill.name, None, skill)
-            _journal_skill(
-                user_id,
-                row.id,
-                skill.name,
-                actor="person",
-                summary=summary,
-                before=None,
-                after=_skill_json(skill),
-                conversation_id=None,
-            )
-        if notes:
-            db_session.add(AgMemory(user_id=user_id, bot_id=row.id, notes=notes, revision=1))
-            db_session.add(
-                AgMemoryChange(
-                    user_id=user_id,
-                    bot_id=row.id,
-                    actor="person",
-                    summary=summary[:300],
-                    revision=1,
-                    notes_before="",
-                    notes_after=notes,
-                )
-            )
-        db_session.commit()
-        return bot_to_dict(row), None
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not import an agent bot for %s", user_id)
-        return None, "Could not import the bot"
 
 
 def skill_changes(user_id: str, bot_id: int, limit: int = 50) -> list[dict] | None:

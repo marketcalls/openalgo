@@ -506,6 +506,8 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         agent_db.mark_run_chat(chat["id"], run.routine_id)
         options = {key: value for key, value in run.options.items() if key not in DELIVERY_OPTIONS}
         options["search_words"] = run.search_words
+        if run.options.get("send_to"):
+            options[report_delivery.SENT_AS_TEXT] = True
         if alone:
             options[routine_trading.OPTION] = run.routine_id
         try:

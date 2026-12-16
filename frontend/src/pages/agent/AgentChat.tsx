@@ -85,6 +85,7 @@ import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
@@ -96,6 +97,7 @@ import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { SetupCard } from '@/components/agent/SetupCard'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
@@ -112,18 +114,18 @@ import { conversationPin, holdsTurns } from '@/lib/agent/engines'
 import type { FollowUp } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { freeColor } from '@/lib/agent/mascot/palette'
-import { useStampedIds } from '@/lib/agent/timeStamps'
-import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
 import { useReportChannels } from '@/lib/agent/routines'
 import { offersSetup } from '@/lib/agent/setup'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
-import { useAnswerAfterTurn, useFollowUps } from '@/lib/agent/useFollowUps'
+import { useFollowUps, useNextTurns } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import { ViewHostContext } from '@/lib/agent/viewScope'
@@ -421,7 +423,6 @@ export default function AgentChat() {
     threadEngine,
     conversationId !== null && (hadTurns || holdsTurns(messages))
   )
-  const viewHost = useMemo(() => ({ conversationId: conversationId ?? null }), [conversationId])
 
   // The composer and the sidebar wait for a compaction or a fresh start, so the
   // next question is read after it and its divider lands in the chat it was
@@ -640,7 +641,16 @@ export default function AgentChat() {
     (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
     [handleSend]
   )
-  const handleAnswer = useAnswerAfterTurn(running, sendAnswer)
+  const { answer: handleAnswer, fromView: sendFromView } = useNextTurns(
+    running,
+    conversationId ?? null,
+    sendAnswer
+  )
+  const viewHost = useMemo(
+    () => ({ conversationId: conversationId ?? null, sendMessage: sendFromView }),
+    [conversationId, sendFromView]
+  )
+  const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
 
   const handleSelectConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {
@@ -864,9 +874,15 @@ export default function AgentChat() {
         <ImportBotDialog
           file={importing}
           onClose={() => setImporting(null)}
-          onImported={(imported) => {
+          onImported={(botId) => {
             setImporting(null)
-            welcomeBot(imported)
+            void queryClient
+              .refetchQueries({ queryKey: agentQueryKeys.bots(), exact: true })
+              .then(() => {
+                if (botId === null) return
+                handleNewChat(botId)
+                setPanel({ botId, tab: 'details', pages: [] })
+              })
           }}
         />
         <DeleteBotDialog
@@ -922,6 +938,7 @@ export default function AgentChat() {
                   the model picker because adding a model is what the config page
                   is most often opened to do. */}
               {phone ? null : modelPicker}
+              <UsedInSession turns={turnTools} />
               <Button
                 asChild
                 variant="ghost"
@@ -1116,6 +1133,7 @@ export default function AgentChat() {
                 controls={
                   <>
                     {phone ? modelPicker : null}
+                    <ChatCommandLevel conversationId={conversationId} disabled={running} />
                     {/* Renders nothing unless voice is configured and switched
                         on. A spoken turn runs on the same model the picker beside
                         it is showing, so the answer does not change character

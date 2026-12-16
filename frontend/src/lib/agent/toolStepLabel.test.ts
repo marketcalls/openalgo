@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ToolCall } from '@/api/agent'
 import {
   describeRun,
+  describeUsed,
   groupToolSteps,
   humanizeToolName,
   isLoadedStep,
@@ -113,6 +114,43 @@ describe('groupToolSteps', () => {
       'd',
       'e',
     ])
+  })
+
+  it("puts a connector's view in place of its call, with that connector's calls just before it", () => {
+    const app = {
+      server: 'excalidraw',
+      server_title: 'Excalidraw',
+      tool: 'create_view',
+      tool_title: 'Draw Diagram',
+      page: 'a'.repeat(64),
+      call: 'c'.repeat(64),
+    }
+    const reach = (id: string, server: string, tool: string): ToolCall => ({
+      id,
+      name: 'call_mcp_tool',
+      args: { server, tool },
+      ok: true,
+    })
+    const items = groupToolSteps([
+      call('q', 'get_quotes', true),
+      reach('o', 'other', 'x'),
+      reach('r', 'excalidraw', 'read_me'),
+      reach('s', 'excalidraw', 'read_me'),
+      { ...reach('v', 'excalidraw', 'create_view'), app },
+      { ...reach('w', 'excalidraw', 'create_view'), app, ok: false },
+    ])
+    expect(items.map((item) => item.kind)).toEqual(['run', 'app', 'step'])
+    const [run, view] = items
+    expect(run.kind === 'run' && run.tools.map((tool) => tool.id)).toEqual(['q', 'o'])
+    expect(view.kind === 'app' && view.used.map((tool) => tool.id)).toEqual(['r', 's'])
+    expect(view.kind === 'app' && view.app.tool).toBe('create_view')
+  })
+})
+
+describe('describeUsed', () => {
+  it("names the connector and each tool once: 'Used Excalidraw: Read me'", () => {
+    const readMe = connector('read_me')
+    expect(describeUsed('Excalidraw', [readMe, readMe])).toBe('Used Excalidraw: Read me')
   })
 })
 

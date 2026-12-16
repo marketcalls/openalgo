@@ -132,6 +132,13 @@ export interface ToolEndFrame {
   reason?: string | null
 }
 
+/** Output a running call wrote so far: a command's next piece, appended in order. */
+export interface ToolOutputFrame {
+  type: 'tool_output'
+  id: string
+  text: string
+}
+
 /** One chunk of the model's reasoning trace, appended like a token. */
 export interface ReasoningFrame {
   type: 'reasoning'
@@ -193,6 +200,22 @@ export interface MediaFrame {
   type: 'media'
   tool_id: string
   items: unknown[]
+}
+
+/**
+ * A connector tool's own view of the call named by `tool_id`, sent right after
+ * its `tool_end`. Read through `readMcpApp` before anything draws.
+ */
+export interface McpAppFrame {
+  type: 'mcp_app'
+  tool_id: string
+  server: string
+  server_title: string
+  tool: string
+  tool_title: string
+  page: string
+  input: Record<string, unknown>
+  result: Record<string, unknown>
 }
 
 /** Commands for the `/trading` terminal to apply. */
@@ -354,10 +377,12 @@ export type AgentFrame =
   | TokenFrame
   | ToolStartFrame
   | ToolEndFrame
+  | ToolOutputFrame
   | ReasoningFrame
   | UiFrame
   | VizFrame
   | MediaFrame
+  | McpAppFrame
   | ChartCommandFrame
   | ConfirmFrame
   | EngineRequestFrame

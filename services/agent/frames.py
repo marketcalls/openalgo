@@ -284,6 +284,24 @@ class ToolEnd(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class ToolOutput(Frame):
+    """Output a running tool wrote, sent while it runs: a command's stdout and stderr.
+
+    The pieces of one call, appended in order, are what it wrote so far; the
+    :class:`ToolEnd` that follows carries the result the model reads.
+
+    Attributes:
+        id: The tool call id, matching its :class:`ToolStart`.
+        text: The next piece, appended to the ones before it.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "tool_output"
+
+    id: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class Reasoning(Frame):
     """One chunk of the model's reasoning trace.
 
@@ -404,6 +422,39 @@ class Media(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class McpApp(Frame):
+    """A connector tool's own view, shown in the chat in place of the call's step.
+
+    Sent right after the :class:`ToolEnd` of the connector call whose tool
+    names a view (MCP Apps), only on a turn whose chat can show one. The page
+    itself is not in the frame: it is kept for the chat and read from
+    ``/agent/api/apps/<conversation id>/<page>`` (``blueprints/agent_apps.py``).
+
+    Attributes:
+        tool_id: The call that showed it. Set by :func:`for_call`.
+        server: The connector's key.
+        server_title: The connector's name, as the trader reads it.
+        tool: The connector tool the call ran.
+        tool_title: That tool's display title, else its name.
+        page: The kept page's digest (``services/agent/mcp_app_store.py``).
+        call: The digest of the arguments the tool ran with and its answer
+            as an MCP ``CallToolResult``, cut to fit
+            (``services/agent/mcp/apps.py``) and kept beside the page; read from
+            ``/agent/api/apps/<conversation id>/calls/<call>``.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "mcp_app"
+
+    tool_id: str = ""
+    server: str = ""
+    server_title: str = ""
+    tool: str = ""
+    tool_title: str = ""
+    page: str = ""
+    call: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class ChartCommand(Frame):
     """Commands for the `/trading` terminal to apply.
 
@@ -451,14 +502,15 @@ class EngineRequest(Frame):
     Attributes:
         run_id: The engine turn.
         request_id: What the answer names.
-        kind: ``order``, ``connector`` or ``confirmation``.
+        kind: ``order``, ``connector``, ``confirmation`` or ``command``.
         tool: The bare tool name, such as ``place_order``,
             ``request_mcp_action`` or ``routine_code``.
         server: The connector key for ``connector``, None otherwise.
         args: The arguments as the card shows them: redacted for an order, for
             a connector exactly as they would be sent, and for a confirmation
             as an API turn's confirm card shows them (a routine's whole code,
-            or the routine as stored).
+            or the routine as stored), and for a command the command whole,
+            its folder, the bot, the model kind and whether it can be saved.
         summary: One plain sentence saying what approving does.
         missing: Arguments the call lacks; Approve stays disabled while any is named.
         expires_at: Epoch seconds after which the request is denied.
@@ -753,10 +805,12 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Token.FRAME_TYPE: Token,
         ToolStart.FRAME_TYPE: ToolStart,
         ToolEnd.FRAME_TYPE: ToolEnd,
+        ToolOutput.FRAME_TYPE: ToolOutput,
         Reasoning.FRAME_TYPE: Reasoning,
         Ui.FRAME_TYPE: Ui,
         Viz.FRAME_TYPE: Viz,
         Media.FRAME_TYPE: Media,
+        McpApp.FRAME_TYPE: McpApp,
         ChartCommand.FRAME_TYPE: ChartCommand,
         Confirm.FRAME_TYPE: Confirm,
         EngineRequest.FRAME_TYPE: EngineRequest,
@@ -777,14 +831,16 @@ FRAME_TYPES: tuple[str, ...] = tuple(FRAME_CLASSES)
 
 
 def for_call(frames: Iterable[Frame], call_id: str) -> list[Frame]:
-    """``frames``, each :class:`Media` frame that names no call addressed to ``call_id``.
+    """``frames``, each :class:`Media` or :class:`McpApp` frame that names no call addressed to ``call_id``.
 
     Args:
         frames: What a call left on the run's sink, taken right after its end.
         call_id: That call's id, as its :class:`ToolEnd` carries it.
     """
     return [
-        replace(frame, tool_id=call_id) if isinstance(frame, Media) and not frame.tool_id else frame
+        replace(frame, tool_id=call_id)
+        if isinstance(frame, (Media, McpApp)) and not frame.tool_id
+        else frame
         for frame in frames
     ]
 
