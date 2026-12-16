@@ -136,9 +136,7 @@ class TestInstall:
         assert program == standalone.program_path(spec, "9.9.9", place)
         assert standalone.verified_program(spec, place) == program
         root = standalone.programs_root(place)
-        assert files_under(root / "opencode") == sorted(
-            [str(Path("9.9.9") / "bin" / name)]
-        )
+        assert files_under(root / "opencode") == sorted([str(Path("9.9.9") / "bin" / name)])
         assert not (root.parent / "outside").exists()
         assert server.asked == ["github.com", "release-assets.githubusercontent.com"]
 

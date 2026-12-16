@@ -15,7 +15,6 @@ those last hashed. A copy the trader installs always comes first.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import platform as host
 import shutil
@@ -23,7 +22,6 @@ import stat
 import sys
 import tarfile
 import tempfile
-import time
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
