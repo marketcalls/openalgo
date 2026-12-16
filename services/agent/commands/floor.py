@@ -44,6 +44,7 @@ DATABASES: Mapping[str, str] = {
     "HEALTH_DATABASE_URL": "sqlite:///db/health.db",
     "SANDBOX_DATABASE_URL": "sqlite:///db/sandbox.db",
     "HISTORIFY_DATABASE_URL": "db/historify.duckdb",
+    "HISTORIFY_DATABASE_PATH": "db/historify.duckdb",
 }
 #: The folder OpenAlgo keeps its databases in by default, in its own folder.
 DATABASE_FOLDER = "db"
@@ -85,7 +86,7 @@ def named(command: str, folder: str | None, source: Mapping[str, str]) -> str | 
             return found
         if places is None:
             places = protected_places(source)
-        found = by_place(word, folder, places)
+        found = by_place(word, folder, places, source)
         if found is not None:
             return found
     return None
@@ -143,16 +144,24 @@ def by_name(word: str, source: Mapping[str, str]) -> str | None:
     return None
 
 
-def by_place(word: str, folder: str | None, places: list[tuple[str, str]]) -> str | None:
-    """The secret ``word`` leads into from ``folder``, links followed."""
+def by_place(
+    word: str, folder: str | None, places: list[tuple[str, str]], source: Mapping[str, str]
+) -> str | None:
+    """The secret ``word`` leads into from ``folder``, links followed, and the one a
+    link's target names."""
     if not os.path.isabs(word):
         if folder is None:
             return None
         word = os.path.join(folder, word)
     try:
-        candidates = {_key(os.path.normpath(word)), _key(os.path.realpath(word))}
+        written, real = os.path.normpath(word), os.path.realpath(word)
     except (OSError, ValueError):
         return None
+    if _key(real) != _key(written):
+        found = by_name(real, source)
+        if found is not None:
+            return found
+    candidates = {_key(written), _key(real)}
     for what, place in places:
         if any(
             path == place or path.startswith(place.rstrip(os.sep) + os.sep) for path in candidates

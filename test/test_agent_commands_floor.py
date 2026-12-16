@@ -72,6 +72,14 @@ class TestEachSecret:
         assert named(f"cat {kept / 'trades.db-wal'}", work, source) == floor.DATABASE
         assert named(f"cat {kept / 'notes.txt'}", work, source) is None
 
+    def test_historify_s_database_where_its_path_setting_puts_it(
+        self, work: Path, source: dict[str, str], tmp_path: Path
+    ) -> None:
+        source["HISTORIFY_DATABASE_PATH"] = str(tmp_path / "market" / "prices.duckdb")
+
+        assert named(f"cat {tmp_path / 'market' / 'prices.duckdb'}", work, source) == floor.DATABASE
+        assert named("duckdb prices.duckdb", work, source) == floor.DATABASE
+
     def test_the_key_vault(self, work: Path, source: dict[str, str]) -> None:
         vault = agent_vault.folder_for(agent_db.engine.url).resolve()
 
@@ -161,6 +169,25 @@ class TestHowAWordNamesIt:
             link.symlink_to(target, target_is_directory=True)
 
         assert named("cat notes/auth.json", work, source) == floor.SIGN_INS
+
+    @pytest.mark.parametrize(
+        ("secret", "found"),
+        [(".env", floor.SETTINGS), (".codex", floor.SIGN_INS), ("agent-vault", floor.VAULT)],
+    )
+    def test_through_a_plainly_named_link_to_a_secret_named_by_its_name(
+        self, work: Path, source: dict[str, str], tmp_path: Path, secret: str, found: str
+    ) -> None:
+        target = tmp_path / "app" / secret
+        target.mkdir(parents=True)
+        link = work / "notes"
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+
+        assert named("cat notes", work, source) == found
 
     @pytest.mark.parametrize(
         "command",

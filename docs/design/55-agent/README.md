@@ -4489,7 +4489,8 @@ A bot can run commands on the computer OpenAlgo runs on
   a `.env` or `.env.*` file, a name in `floor.SIGN_IN_FOLDERS`, the vault
   folder's name, an `openalgo-engines-<uid>` or `openalgo/engines` folder,
   OpenCode's `share/opencode`, or a database file's name (and its SQLite
-  side files); or when it leads, from the command's folder, with `$NAME`,
+  side files), the word itself or the target of a link it names; or when it
+  leads, from the command's folder, with `$NAME`,
   `${NAME}`, `%NAME%`, `$env:NAME` and `~` filled in and links followed, into
   the project's `db` folder, a configured database file, the vault folder,
   the engines roots, a sign-in folder in the home, a folder `CODEX_HOME`,
