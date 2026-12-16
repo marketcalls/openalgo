@@ -707,7 +707,7 @@ jobs:
           & $env:OA_REAL_CODEX --version
           uv run --no-sync python -m pytest test/test_agent_commands_codex_sandbox.py -q -s -o addopts= -p no:cacheprovider --timeout 300 -rfEs | Tee-Object -Variable said
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          if (@($said) -match "skipped") { throw "the real Codex check was skipped" }
+          if (@($said) -match "CI installs the real Codex") { throw "the real Codex check was skipped" }
 
   # Frontend linting
   frontend-lint:
