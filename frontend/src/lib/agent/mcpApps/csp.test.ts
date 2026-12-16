@@ -50,6 +50,16 @@ describe('a declared host', () => {
     expect(normalizeAppDomain('http://example.com', { ...FILTER, loopback: true })).toBeNull()
   })
 
+  it('keeps a loopback ws connection only for a connector on this computer, and only to connect', () => {
+    const local = { ...FILTER, loopback: true }
+    expect(normalizeAppDomain('ws://127.0.0.1:3000', FILTER)).toBeNull()
+    expect(normalizeAppDomain('ws://127.0.0.1:3000', local)).toBe('ws://127.0.0.1:3000')
+    expect(normalizeAppDomain('ws://localhost:3000', local)).toBe('ws://localhost:3000')
+    expect(normalizeAppDomain('ws://127.0.0.1:3000', { ...local, websockets: false })).toBeNull()
+    expect(normalizeAppDomain('ws://example.com', local)).toBeNull()
+    expect(normalizeAppDomain('ws://127.0.0.1:5000', local)).toBeNull()
+  })
+
   it("never keeps OpenAlgo's own origin, by name, by port or by wildcard", () => {
     const local = { ...FILTER, loopback: true }
     expect(normalizeAppDomain('http://127.0.0.1:5000', local)).toBeNull()

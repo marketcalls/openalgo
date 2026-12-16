@@ -25,7 +25,10 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1'])
 
 export interface AppDomainFilter {
   websockets: boolean
-  /** Keeps http://localhost and http://127.0.0.1 (any port): only for a connector on this computer. */
+  /**
+   * Keeps http://localhost and http://127.0.0.1 (any port), and with websockets
+   * their ws:// forms: only for a connector on this computer.
+   */
   loopback: boolean
   /** OpenAlgo's own origin, never kept. */
   own: string
@@ -75,9 +78,9 @@ export function normalizeAppDomain(entry: string, filter: AppDomainFilter): stri
   if (port !== undefined && (!PORT.test(port) || Number(port) > 65535)) return null
   if (namesOwnOrigin(host, port, filter.own)) return null
   const suffix = port !== undefined ? `:${port}` : ''
-  if (scheme === 'http') {
+  if (scheme === 'http' || (scheme === 'ws' && filter.websockets)) {
     if (!filter.loopback || !LOOPBACK_HOSTS.has(host)) return null
-    return `http://${host}${suffix}`
+    return `${scheme}://${host}${suffix}`
   }
   if (scheme !== 'https' && !(scheme === 'wss' && filter.websockets)) return null
   const bare = host.startsWith('*.') ? host.slice(2) : host
