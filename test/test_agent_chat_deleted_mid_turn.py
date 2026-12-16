@@ -12,7 +12,7 @@ import json
 import threading
 import types
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -28,6 +28,7 @@ from test_agent_compaction import (
 
 import blueprints.agent as agent_routes
 from database import agent_db
+from services.agent import mcp_app_store, media_store
 from utils import stream_registry
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
@@ -87,6 +88,46 @@ def stored() -> list[tuple[int, str, str]]:
     return [(int(row.conversation_id), str(row.role), str(row.content)) for row in rows]
 
 
+TABLES_NAMING_A_CHAT = sorted(
+    table.name for table in agent_db.Base.metadata.sorted_tables if "conversation_id" in table.c
+)
+SAMPLE_VALUES: dict[type, Any] = {
+    str: "x",
+    int: 1,
+    float: 1.0,
+    bool: False,
+    datetime: datetime(2026, 12, 1, 9, 15),
+    dict: {},
+    list: [],
+}
+
+
+def left_behind(table_name: str, conversation_id: int) -> None:
+    """A row a deleted chat still names in ``table_name``, as a 2.0.4.2 store can hold."""
+    table = agent_db.Base.metadata.tables[table_name]
+    values: dict[str, Any] = {"conversation_id": conversation_id}
+    for column in table.c:
+        if column.name in values or column.primary_key or column.nullable:
+            continue
+        if column.default is None and column.server_default is None:
+            values[column.name] = SAMPLE_VALUES[column.type.python_type]
+    with agent_db.engine.begin() as connection:
+        connection.execute(table.insert().values(values))
+
+
+def from_before_the_floor() -> None:
+    agent_db.db_session.query(agent_db.AgConversationIdFloor).delete()
+    agent_db.db_session.commit()
+
+
+@pytest.fixture
+def chat_folders(monkeypatch, tmp_path):
+    folders = types.SimpleNamespace(media=tmp_path / "agent_media", apps=tmp_path / "agent_apps")
+    monkeypatch.setattr(media_store, "MEDIA_ROOT", folders.media)
+    monkeypatch.setattr(mcp_app_store, "APPS_ROOT", folders.apps)
+    return folders
+
+
 @pytest.mark.parametrize("surface", ["chat", "chart"])
 def test_the_stopped_answer_of_a_deleted_chat_is_stored_in_no_chat(held, surface):
     deleted = opened(surface)
@@ -105,7 +146,29 @@ def test_the_stopped_answer_of_a_deleted_chat_is_stored_in_no_chat(held, surface
     assert agent_db.list_messages(later) == []
 
 
-@pytest.mark.usefixtures("store")
+def test_an_api_turn_whose_chat_is_deleted_before_its_question_is_stored_stops(
+    held, monkeypatch
+):
+    chat = opened()
+
+    def built_as_the_chat_is_deleted(_context: Any, **_kwargs: Any) -> object:
+        assert agent_db.delete_conversation(chat, USER) == (True, None)
+        return object()
+
+    monkeypatch.setattr(agent_routes.builder, "build_agent", built_as_the_chat_is_deleted)
+
+    response = held.routes.client.post(
+        f"{API}/chat/stream", json={"conversation_id": chat, "message": QUESTION}
+    )
+
+    assert response.status_code == 404, response.get_data(as_text=True)
+    assert response.get_json()["message"] == agent_db.CONVERSATION_GONE
+    assert not held.answer.said.is_set()
+    assert stored() == []
+    assert open_streams() == 0
+
+
+@pytest.mark.usefixtures("store", "chat_folders")
 class TestIds:
     def test_a_new_chat_is_never_given_the_id_of_a_deleted_one(self):
         opened()
@@ -124,6 +187,33 @@ class TestIds:
 
         assert [row["id"] for row in agent_db.list_conversations(USER)] == chats[1::-1]
         assert opened() == chats[-1] + 1
+
+    @pytest.mark.parametrize("table", TABLES_NAMING_A_CHAT)
+    def test_a_store_from_before_the_floor_numbers_past_a_deleted_chat_a_table_names(
+        self, table
+    ):
+        chats = [opened() for _ in range(3)]
+        assert agent_db.delete_conversation(chats[-1], USER) == (True, None)
+        left_behind(table, chats[-1])
+        from_before_the_floor()
+
+        agent_db.settle_conversation_id_floor()
+
+        assert opened() == chats[-1] + 1
+
+    @pytest.mark.parametrize("root", ["media", "apps"])
+    def test_a_store_from_before_the_floor_numbers_past_a_chat_folder_left_behind(
+        self, chat_folders, root
+    ):
+        chats = [opened() for _ in range(2)]
+        folder = getattr(chat_folders, root)
+        (folder / str(chats[-1] + 3)).mkdir(parents=True)
+        (folder / "notes").mkdir()
+        from_before_the_floor()
+
+        agent_db.settle_conversation_id_floor()
+
+        assert opened() == chats[-1] + 4
 
     def test_chats_opened_at_once_each_get_their_own_id(self):
         made: list[int] = []
@@ -174,8 +264,61 @@ def test_nothing_is_written_into_a_deleted_chat():
         chat,
         agent_db.NewWatch("NIFTY", "NSE_INDEX", "above", 25000.0, "x", now, None, {}),
     )
+    queued = agent_db.queue_message(chat, USER, "Then sell it")
+    agent_db.restore_queued(
+        {"conversation_id": chat, "user_id": USER, "content": "And hedge it", "queued_at": now}
+    )
 
     gone = agent_db.CONVERSATION_GONE
-    assert (message, item, check_back, watch) == ((None, gone), None, (None, gone), (None, gone))
-    for table in (agent_db.AgMessage, agent_db.AgInbox, agent_db.AgCheckBack, agent_db.AgWatch):
+    assert (message, item, check_back, watch, queued) == (
+        (None, gone),
+        None,
+        (None, gone),
+        (None, gone),
+        (None, gone),
+    )
+    for table in (
+        agent_db.AgMessage,
+        agent_db.AgInbox,
+        agent_db.AgCheckBack,
+        agent_db.AgWatch,
+        agent_db.AgQueuedMessage,
+    ):
         assert agent_db.db_session.query(table).count() == 0, table
+
+
+def refused_writes(chat: int) -> dict[str, Any]:
+    now = agent_db.utcnow()
+    return {
+        "message": lambda: agent_db.add_message(chat, "assistant", "Checking the margin"),
+        "inbox": lambda: agent_db.open_inbox_item(
+            USER,
+            None,
+            chat,
+            agent_db.NewInboxItem(kind="question", origin="chat", subject="S", text="Which lot?"),
+        ),
+        "check_back": lambda: agent_db.add_check_back(
+            USER, None, chat, "NIFTY at 24000", now + timedelta(hours=1)
+        ),
+        "watch": lambda: agent_db.add_watch(
+            USER,
+            None,
+            chat,
+            agent_db.NewWatch("NIFTY", "NSE_INDEX", "above", 25000.0, "x", now, None, {}),
+        ),
+        "queue": lambda: agent_db.queue_message(chat, USER, "Then sell it"),
+    }
+
+
+@pytest.mark.usefixtures("store")
+@pytest.mark.parametrize("write", ["message", "inbox", "check_back", "watch", "queue"])
+def test_a_write_refused_for_a_deleted_chat_keeps_the_callers_other_rows(write):
+    kept = opened()
+    chat = opened()
+    assert agent_db.delete_conversation(chat, USER) == (True, None)
+    agent_db.db_session.add(agent_db.AgMessage(conversation_id=kept, role="user", content="Kept"))
+
+    refused_writes(chat)[write]()
+    agent_db.db_session.commit()
+
+    assert [row["content"] for row in agent_db.list_messages(kept)] == ["Kept"]
