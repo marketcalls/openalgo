@@ -268,6 +268,8 @@ def install(
         return target
     kind_folder = programs_root(source) / spec.kind
     try:
+        if procs.IS_WINDOWS:
+            procs.scratch_root(check_markers=False, source=source)
         for folder in (programs_root(source).parent, programs_root(source), kind_folder):
             procs.own_folder(folder, parents=True)
     except procs.ScratchRootError as exc:
