@@ -17,7 +17,7 @@ import psutil
 import pytest
 from agent_engines_harness import scratch_agent_db
 
-from database import agent_commands_db
+from database import agent_commands_db, agent_db
 from services.agent import inbox
 from services.agent.commands import asking, levels, rules, runner, sandbox, settings, shell
 from services.agent.engines import approvals
@@ -342,9 +342,14 @@ class _Live(LiveFrames):
         return self._stopped
 
 
+CHAT = 1
+
+
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    chat, failure = agent_db.create_conversation(USER)
+    assert chat is not None and chat["id"] == CHAT, failure
     approvals.reset_state()
     yield
     approvals.reset_state()
@@ -357,7 +362,7 @@ def toolkit(level: str, folder: Path, live: LiveFrames | None) -> CommandsToolki
     context = ToolContext(
         api_key="oa-test",
         user_id=USER,
-        conversation_id=7,
+        conversation_id=CHAT,
         run_id="run-1",
         commands=grant,
         extras=extras,

@@ -84,7 +84,7 @@ def open_streams() -> int:
 
 def stored() -> list[tuple[int, str, str]]:
     rows = agent_db.db_session.query(agent_db.AgMessage).order_by(agent_db.AgMessage.id).all()
-    return [(row.conversation_id, row.role, row.content) for row in rows]
+    return [(int(row.conversation_id), str(row.role), str(row.content)) for row in rows]
 
 
 @pytest.mark.parametrize("surface", ["chat", "chart"])
