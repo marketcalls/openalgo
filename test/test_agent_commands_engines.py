@@ -841,3 +841,149 @@ def test_an_acp_engine_never_gets_commands(engines: Any, work: Path) -> None:
     followed = settings.granted(base, None, "Built-in", trades_alone=False)
 
     assert engine_chat.engine_commands(followed, "grok") is None
+
+
+UNELEVATED_PIN = 'windows.sandbox="unelevated"'
+ELEVATED_PIN = 'windows.sandbox="elevated"'
+
+
+def windows_pins(args: list[str]) -> list[str]:
+    return [arg for arg in args if arg.startswith("windows.sandbox=")]
+
+
+def command_turn_launches(iso: Any) -> list[list[str]]:
+    """Every ``app-server`` start of a turn whose bot runs commands, in order."""
+    return [
+        call["argv"]
+        for call in calls(iso.home, "codex")
+        if call["argv"][:1] == ["app-server"] and "features.shell_tool=true" in call["argv"]
+    ]
+
+
+class TestCodexWindowsSandbox:
+    @pytest.mark.parametrize("level", ["ask", "auto"])
+    def test_on_windows_codex_runs_commands_below_full_access_in_its_own_sandbox(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        level: str,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", True, raising=False)
+        model = ready(app, "codex")
+        commands_at(level, work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", windows=True)
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert [windows_pins(args) for args in command_turn_launches(engines)] == [[UNELEVATED_PIN]]
+        assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
+
+    @pytest.mark.parametrize(
+        ("windows", "level"),
+        [(False, "ask"), (False, "auto"), (True, "full"), (True, None)],
+        ids=["elsewhere-ask", "elsewhere-auto", "windows-full", "windows-off"],
+    )
+    def test_codex_gets_no_windows_sandbox_elsewhere_at_full_access_or_without_commands(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        windows: bool,
+        level: str | None,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", windows, raising=False)
+        model = ready(app, "codex")
+        commands_at(level, work)
+        knobs(
+            engines, "codex", tmp_path / "ran.txt", turn="happy" if level is None else "run-command"
+        )
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert windows_pins(codex_argv(engines)) == []
+        assert frames[-1]["type"] == "done"
+
+    def test_a_trader_who_chose_codex_s_elevated_sandbox_keeps_it(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", True, raising=False)
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", windows=True, windows_sandbox="elevated")
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert [windows_pins(args) for args in command_turn_launches(engines)] == [
+            [UNELEVATED_PIN],
+            [ELEVATED_PIN],
+        ]
+        assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
+
+    def test_a_codex_that_does_not_turn_its_windows_sandbox_on_runs_no_command(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", True, raising=False)
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(
+            engines, "codex", noted, turn="run-command", windows=True, windows_sandbox_unknown=True
+        )
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert errors == [codex_commands.sandbox_off("Codex")]
+        assert cards(frames) == [] and ran(noted) == []
+
+    def test_a_thread_codex_reports_outside_the_level_s_sandbox_names_the_sandbox(
+        self,
+        app: Any,
+        engines: Any,
+        work: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(codex_commands, "ON_WINDOWS", False, raising=False)
+        model = ready(app, "codex")
+        commands_at("auto", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", windows=True)
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        errors = [frame["message"] for frame in frames if frame["type"] == "error"]
+        assert errors == [codex_commands.sandbox_off("Codex")]
+        assert "did not switch its own tools off" not in errors[0]
+        assert cards(frames) == [] and ran(noted) == []
+
+    @pytest.mark.parametrize("escalation", ["retry", "widen"])
+    def test_codex_asking_to_run_a_command_outside_its_sandbox_is_declined_without_a_card(
+        self, app: Any, engines: Any, work: Path, tmp_path: Path, escalation: str
+    ) -> None:
+        model = ready(app, "codex")
+        commands_at("ask", work)
+        noted = tmp_path / "ran.txt"
+        knobs(engines, "codex", noted, turn="run-command", escalation=escalation)
+
+        frames = stream(app, model, {"decision": "allow"})
+
+        assert cards(frames) == [] and ran(noted) == []
+        assert frames[-1]["type"] == "done"

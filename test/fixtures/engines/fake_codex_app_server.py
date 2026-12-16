@@ -88,6 +88,19 @@ when none were named, and always on ``thread/resume``, as Codex does).
   else the ``cwd``), with a ``disabledReason`` unless that root is trusted, as
   codex-cli 0.174.0 does.
 
+- ``windows_sandbox``: the ``[windows] sandbox`` of the operator's own
+  configuration, which a ``-c windows.sandbox=...`` override replaces; the
+  user layer ``config/read`` lists carries it, and a ``sessionFlags`` layer
+  first carries the override, as codex-cli 0.174.0 lists them.
+- ``windows``: Codex on Windows, where codex-cli 0.174.0 with no
+  ``windows.sandbox`` in effect runs commands with no sandbox and reports a
+  thread asked for ``workspace-write`` as ``readOnly``.
+- ``windows_sandbox_unknown``: a Codex that does not know ``windows.sandbox``:
+  ``config/read`` leaves it out whatever the overrides say.
+- ``escalation``: the command's approval asks to leave Codex's sandbox:
+  ``retry`` (codex-cli 0.174.0's retry after its sandbox blocked the command)
+  or ``widen`` (more folders than the sandbox allows).
+
 ``stderr_first``: pieces ``app-server`` writes to stderr as it starts.
 
 A command's output is ``ran in <cwd>``, or the ``output`` knob, streamed in two
@@ -123,6 +136,8 @@ CARRIED = {"inputTokens": 5000, "outputTokens": 300, "cachedInputTokens": 4000}
 TURN_USAGE = {"inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 1000}
 CONTEXT_WINDOW = 272_000
 ANSWER = ("Hello from ", "fake Codex.")
+WINDOWS_SANDBOX = "windows.sandbox"
+RETRY_UNSANDBOXED = "command failed; retry without sandbox?"
 INLINE_DISABLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*\{\s*enabled\s*=\s*false\s*\}')
 
 
@@ -290,6 +305,20 @@ def project_layers(cwd: object, trusted: object) -> list[dict]:
     return [*layers, {"name": {"type": "user", "file": "config.toml", "profile": None}}]
 
 
+def config_layers(cwd: object, settings: dict, argv: list[str]) -> list[dict]:
+    """``config/read`` layers as codex-cli 0.174.0 lists them: the launch's ``-c``
+    overrides first, then the project layers for ``cwd``, then the operator's own."""
+    layers = project_layers(cwd, settings.get("trusted"))
+    pinned = dict(overrides(argv)).get(WINDOWS_SANDBOX)
+    if pinned is not None:
+        session = {"windows": {"sandbox": toml_value(pinned)}}
+        layers.insert(0, {"name": {"type": "sessionFlags"}, "config": session})
+    own = settings.get("windows_sandbox")
+    if own and layers and layers[-1]["name"]["type"] == "user":
+        layers[-1]["config"] = {"windows": {"sandbox": own}}
+    return layers
+
+
 def effective_config(argv: list[str], settings: dict) -> dict:
     """The operator's configuration with the ``-c`` overrides merged in, as Codex reads it."""
     mode = settings.get("config", "clean")
@@ -309,6 +338,8 @@ def effective_config(argv: list[str], settings: dict) -> dict:
         }
     if mode == "loud-feature":
         config["features"]["chronicle"] = True
+    if settings.get("windows_sandbox"):
+        config["windows"] = {"sandbox": settings["windows_sandbox"]}
     for key, raw in overrides(argv):
         value = toml_value(raw)
         if key == "mcp_servers" and isinstance(value, dict):
@@ -320,6 +351,8 @@ def effective_config(argv: list[str], settings: dict) -> dict:
         for part in parents:
             target = target.setdefault(part, {})
         target[leaf] = value
+    if settings.get("windows_sandbox_unknown"):
+        config.pop("windows", None)
     for name, table in config["mcp_servers"].items():
         if "command" not in table and "url" not in table:
             fake.err(f"Error: invalid transport\nin `mcp_servers.{name}`\n")
@@ -461,6 +494,10 @@ class Session:
             sandbox = {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False}
         elif mode == "network":
             sandbox = {"type": "readOnly", "networkAccess": True}
+        windows = effective_config(self.argv, self.settings).get("windows") or {}
+        if self.settings.get("windows") and sandbox["type"] == "workspaceWrite":
+            if not windows.get("sandbox"):
+                sandbox = {"type": "readOnly", "networkAccess": False}
         return {
             "thread": {
                 "id": self.thread,
@@ -768,6 +805,12 @@ class Session:
         self.item("item/started", {**item, "status": "inProgress"})
         decision = "accept"
         if turn.get("approvalPolicy") != "never" and not allowed_by_rules(command):
+            escalation = self.settings.get("escalation")
+            leaving: dict = {}
+            if escalation == "retry":
+                leaving["reason"] = RETRY_UNSANDBOXED
+            elif escalation == "widen":
+                leaving["additionalPermissions"] = {"fileSystem": {"write": [os.path.dirname(cwd)]}}
             asked = self.ask(
                 "item/commandExecution/requestApproval",
                 threadId=self.thread,
@@ -776,6 +819,7 @@ class Session:
                 command=command,
                 cwd=cwd,
                 startedAtMs=0,
+                **leaving,
             )
             while True:
                 message = self.read()
@@ -960,7 +1004,7 @@ def serve(session: Session, mode: str) -> int:
                 continue
             result: dict = {"config": session.config, "origins": {"model": {"name": "user"}}}
             if params.get("includeLayers") is True:
-                result["layers"] = project_layers(params.get("cwd"), settings.get("trusted"))
+                result["layers"] = config_layers(params.get("cwd"), settings, session.argv)
             send({"jsonrpc": "2.0", "id": request_id, "result": result})
         elif method in ("thread/start", "thread/resume"):
             if session.config is None:
