@@ -1023,6 +1023,13 @@ def setup_environment(app):
             except Exception:
                 logger.exception("Could not start the agent clock")
 
+            try:
+                from services.agent.engines import procs as engine_procs
+
+                engine_procs.protect_existing_root()
+            except Exception:
+                logger.exception("Could not make the engines' folder this account's alone")
+
             # Auto-start analyzer mode services (depends on DB being ready)
             try:
                 from database.agent_db import any_paper_bot

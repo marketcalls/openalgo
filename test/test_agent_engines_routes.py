@@ -40,7 +40,7 @@ from sqlalchemy.pool import NullPool
 import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
-from services.agent.engines import device_login, discovery
+from services.agent.engines import device_login, discovery, procs, win_access
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -80,15 +80,20 @@ SNAPSHOT_KEYS = {
     "last_retest",
     "confinement_reason",
     "loads_personal_instructions",
+    "tripped_by",
     "sandbox_blocked",
     "enabled",
     "reason",
     "install_command",
     "sign_in_kind",
+    "sign_in_account",
     "sign_in_command",
     "sign_out_command",
+    "command_prompt_forms",
     "sign_in_per_provider",
+    "sign_ins",
     "can_sign_out",
+    "signs_in_own_home",
     "link_hosts",
     "docs_url",
     "models",
@@ -307,6 +312,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
         "codex",
         "grok",
         "opencode",
+        "antigravity",
     ]
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]
@@ -403,7 +409,7 @@ def test_grok_build_is_unavailable_on_windows(client, monkeypatch, engines):
     assert grok["available"] is False and grok["can_sign_out"] is False
     windows_grok = (
         "OpenAlgo does not support Grok Build on Windows yet. "
-        "On this system OpenAlgo offers Claude Code, Codex and OpenCode."
+        "On this system OpenAlgo offers Claude Code, Codex, OpenCode and Antigravity."
     )
     assert grok["unavailable_reason"] == windows_grok
     assert status == 400 and body["message"] == windows_grok
@@ -431,6 +437,35 @@ def test_inside_docker_the_listing_says_where_commands_run_and_codex_signs_in(
     assert sign_in_status == 200, sign_in_body
     assert flow_until(client, "codex", ("pending",))["user_code"] == CODEX_CODE
     assert login_calls(engines.home, "codex")
+    assert wait_until(lambda: not discovery._in_flight, timeout=90)
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Windows access lists")
+def test_an_engines_folder_windows_will_not_make_private_keeps_only_antigravity_off(
+    client, monkeypatch, engines
+):
+    kept = ("available", "installed", "signed_in", "enabled", "confinement", "reason")
+    before = rows(checked(client))
+
+    def denied(path):
+        raise OSError(5, "Access is denied")
+
+    monkeypatch.setattr(win_access, "protect", denied)
+    monkeypatch.setattr(win_access, "is_this_accounts_alone", lambda access, user: False)
+    set_knobs(engines.home, "codex", status="out", login="approve")
+    after = rows(checked(client))
+    sign_in_status, sign_in_body = ask(client, "post", f"{ENGINES}/codex/sign-in", {})
+
+    assert (
+        f"under {procs.scratch_root_path()}, which other accounts"
+        in (after["antigravity"]["reason"])
+    )
+    assert "The other engines are not affected." in after["antigravity"]["reason"]
+    for kind in ("claude_code", "opencode"):
+        assert {key: after[kind][key] for key in kept} == {key: before[kind][key] for key in kept}
+    assert after["codex"]["installed"] is True and after["codex"]["available"] is True
+    assert sign_in_status == 200, sign_in_body
+    assert flow_until(client, "codex", ("pending",))["user_code"] == CODEX_CODE
     assert wait_until(lambda: not discovery._in_flight, timeout=90)
 
 
@@ -666,9 +701,11 @@ def test_claude_code_is_never_signed_in_or_out_from_here(client, engines):
         assert body["data"]["flow_id"] is None
     assert sign_out[0] == 400
     assert sign_out[1]["message"].startswith("Sign Claude Code out yourself")
-    shell = "PowerShell" if IS_WINDOWS else "a terminal"
+    shell = "PowerShell or Command Prompt" if IS_WINDOWS else "a terminal"
     assert f"in {shell} on the machine running OpenAlgo" in sign_out[1]["message"]
-    assert sign_out[1]["message"].endswith(" auth logout")
+    assert sign_out[1]["message"].endswith(
+        " auth logout (Command Prompt)" if IS_WINDOWS else " auth logout"
+    )
     claude_argv = [call["argv"] for call in calls(engines.home, "claude")]
     assert ["auth", "login"] not in claude_argv and ["auth", "logout"] not in claude_argv
 

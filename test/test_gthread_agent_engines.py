@@ -247,7 +247,7 @@ def claims(monkeypatch):
     from services.agent.engines import run as engine_run
 
     engine_run.reset_state()
-    monkeypatch.setattr(engine_run, "_program", lambda spec: ("claude",))
+    monkeypatch.setattr(engine_run, "_program", lambda _spec, _state: ("claude",))
     yield engine_run
     engine_run.reset_state()
 

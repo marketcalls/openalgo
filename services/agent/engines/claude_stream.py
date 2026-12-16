@@ -44,7 +44,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -57,12 +57,15 @@ from services.agent.engines.lines import decode_object
 from services.agent.engines.procs import write_private
 from services.agent.engines.spec import EngineSpec
 from services.agent.engines.turn import (
+    INTERRUPT_GRACE_S,
     BridgeMount,
+    Launched,
     Step,
     TurnDocument,
     TurnImage,
     TurnRequest,
     Violation,
+    never,
 )
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
@@ -635,7 +638,12 @@ class ClaudeStream:
         #: Content block indexes of bridge and web calls in the message streaming now.
         self._tool_blocks: set[int] = set()
 
-    def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+    def launch(
+        self,
+        run_folder: Path,
+        env: MutableMapping[str, str],
+        _cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
         bridge = self._bridge
         servers = {} if bridge is None else {bridge.name: self._server_entry(bridge)}
         write_private(run_folder / MCP_FILE, json.dumps({"mcpServers": servers}))
@@ -667,6 +675,9 @@ class ClaudeStream:
             )
         ]
 
+    def on_stderr(self, _line: bytes) -> Step:
+        return Step()
+
     def on_tick(self, now: float) -> Step:
         answers = [] if self._commands is None else self._commands.answers()
         if answers:
@@ -691,6 +702,7 @@ class ClaudeStream:
         return []
 
     steers_images = True
+    interrupt_grace_s = INTERRUPT_GRACE_S
 
     def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
         if self._ended or self._refused or not self._saw_init:
@@ -723,6 +735,12 @@ class ClaudeStream:
         return step
 
     def unfinished(self) -> Violation | None:
+        return None
+
+    def settle(self, _launched: Launched, _breached: bool) -> str | None:
+        return None
+
+    def close(self) -> None:
         return None
 
     def on_exit(self, returncode: int | None) -> list[Frame]:

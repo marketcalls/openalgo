@@ -108,7 +108,8 @@ def _verify_pin(client, base_url, device_id, auth_token, mpin):
     except ValueError:
         data = {}
 
-    logger.debug(f"Nubra PIN verification response: {data}")
+    # The reply carries the session token, so only its field names are logged.
+    logger.debug(f"Nubra PIN verification response fields: {sorted(data)}")
 
     if response.status_code != 200:
         return None, _error_message(data, "PIN verification failed")
@@ -299,7 +300,8 @@ def authenticate_broker_totp(totp_code):
 
         totp_response, totp_data = _totp_login(client, base_url, device_id, phone, totp_str)
         logger.info(f"Nubra TOTP login response status: {totp_response.status_code}")
-        logger.info(f"Nubra TOTP login response data: {totp_data}")
+        # The reply carries the auth token, so only its field names are logged.
+        logger.debug(f"Nubra TOTP login response fields: {sorted(totp_data)}")
 
         # Check for auth_token in response (success indicator)
         auth_token = totp_data.get("auth_token")

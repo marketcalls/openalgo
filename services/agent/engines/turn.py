@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -49,6 +49,12 @@ class BridgeMount(Protocol):
     @property
     def mcp_server(self) -> dict[str, Any]:
         """The stdio server entry mounted under :attr:`name`."""
+        ...
+
+    @property
+    def mcp_http(self) -> dict[str, Any]:
+        """The HTTP endpoint mounted under :attr:`name` for an ``acp_http`` engine:
+        ``url`` and ``headers``, its bearer among them."""
         ...
 
     def bare_name(self, qualified: str) -> str | None:
@@ -240,14 +246,40 @@ class Step:
     engine_said: str | None = None
 
 
+#: How long a stopped turn usually gets to end itself before its tree is killed.
+INTERRUPT_GRACE_S = 0.75
+
+
+def never() -> bool:
+    """A Stop that never comes, for a launch outside a runner."""
+    return False
+
+
+@dataclass(frozen=True)
+class Launched:
+    """How a turn's program was started: its argv, environment and folder."""
+
+    argv: tuple[str, ...]
+    env: Mapping[str, str]
+    cwd: Path
+
+
 class TurnProtocol(Protocol):
     """One engine's wire protocol for one turn. Called only on the turn's ``-out`` thread."""
 
-    def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+    def launch(
+        self,
+        run_folder: Path,
+        env: MutableMapping[str, str],
+        cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
         """Write the run files into ``run_folder`` and return the arguments after the program.
 
         Called again for a relaunch. ``env`` is the child's environment, to
-        which a protocol may add the values its arguments name.
+        which a protocol may add the values its arguments name. ``cancelled``
+        says whether the turn was stopped; a protocol that waits before it can
+        launch stops waiting once it is true, and the runner then ends the turn
+        without starting the program.
         """
         ...
 
@@ -263,10 +295,19 @@ class TurnProtocol(Protocol):
         """Called on every pass of the read loop, with ``time.monotonic()``."""
         ...
 
+    def on_stderr(self, line: bytes) -> Step:
+        """One stderr line, without its newline. The line is logged either way."""
+        ...
+
     def interrupt(self) -> list[bytes]:
         """The stdin lines that ask the CLI to stop its turn, sent on Stop before the
         kill; empty when it has no such request."""
         ...
+
+    #: How long a stopped turn may take to end itself after :meth:`interrupt`
+    #: before its tree is killed. Read at every check, so it may grow while the
+    #: protocol ends the turn.
+    interrupt_grace_s: float
 
     #: Whether :meth:`steer` passes pictures on; one that does not is never given any.
     steers_images: bool
@@ -285,6 +326,26 @@ class TurnProtocol(Protocol):
         """The breach of a tool of the CLI's own still running when the turn ended
         (Stop, a limit, an exit), or None. A protocol that judges each such call when
         it starts has none."""
+        ...
+
+    def settle(self, launched: Launched, breached: bool) -> str | None:
+        """Called once the turn's tree is gone and before its conversation is
+        released, with how the program was started.
+
+        Security invariant: an engine that keeps its sessions where another
+        program may take up one left unfinished (OpenCode 2.x, whose background
+        service takes up a busy session) must leave none such behind. After a
+        breach the session goes without a copy.
+
+        Returns:
+            The session the conversation goes on with, "" for none, or None
+            when nothing changed.
+        """
+        ...
+
+    def close(self) -> None:
+        """Called once the turn is over, however it ended, even when the program never
+        started: frees what :meth:`launch` took for the turn."""
         ...
 
 

@@ -3227,8 +3227,8 @@ def sec_orders(run: Runner) -> None:
         need(r["exchange"] == "NFO", f"NSE_INDEX order landed on {r['exchange']}, expected NFO")
         if "BFO" not in run.env["exchanges"] or "BSE_INDEX" not in run.env["exchanges"]:
             raise Warn("NFO routing verified; BFO/BSE_INDEX not claimed by this broker")
-        blot = _lot_by_name(run, "SENSEX", "BFO")
         bexp = _nearest_expiry(run, "SENSEX", "BFO")
+        blot = _lot_by_name(run, "SENSEX", "BFO", bexp)
         if not (blot and bexp):
             raise Warn("NFO routing verified; SENSEX lot/expiry unresolved")
         r2 = run.ok(run.client.optionsorder(
@@ -3783,10 +3783,23 @@ def _lot(run: Runner, sym: str, ex: str) -> int:
     return int(row[0]) if row and row[0] else 1
 
 
-def _lot_by_name(run: Runner, name: str, ex: str) -> int:
+def _lot_by_name(run: Runner, name: str, ex: str, expiry: str = "") -> int:
+    """Lot size of an underlying's options; of one expiry when given (DDMMMYY).
+
+    An exchange revises a lot size between expiries (SENSEX: 20 up to 31-DEC-26,
+    25 from 07-JAN-27), so the lot of an arbitrary row is the wrong quantity for
+    an order on the nearest expiry.
+    """
     with run.db() as c:
-        row = c.execute("select lotsize from symtoken where name=? and exchange=? "
-                        "and instrumenttype in ('CE','PE') limit 1", (name, ex)).fetchone()
+        row = None
+        if expiry:
+            row = c.execute("select lotsize from symtoken where name=? and exchange=? "
+                            "and instrumenttype in ('CE','PE') "
+                            "and upper(replace(expiry,'-',''))=? limit 1",
+                            (name, ex, expiry.upper())).fetchone()
+        if row is None:
+            row = c.execute("select lotsize from symtoken where name=? and exchange=? "
+                            "and instrumenttype in ('CE','PE') limit 1", (name, ex)).fetchone()
     return int(row[0]) if row and row[0] else 0
 
 

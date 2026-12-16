@@ -15,8 +15,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shlex
 import stat
+import subprocess
 import sys
 import threading
 from dataclasses import dataclass, field
@@ -25,7 +27,7 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
 BIN = FIXTURES / "bin"
 SHIMS = FIXTURES / "shims"
-FAKE_NAMES = ("claude", "codex", "grok", "opencode")
+FAKE_NAMES = ("claude", "codex", "grok", "opencode", "agy")
 IS_WINDOWS = os.name == "nt"
 
 #: A product deadline in a test that is not about it. On Windows a fake starts
@@ -40,6 +42,7 @@ _FAKE_SCRIPTS = {
     "codex": ("fake_codex_app_server.py", ()),
     "grok": ("fake_acp_agent.py", ("--oa-profile=grok",)),
     "opencode": ("fake_acp_agent.py", ("--oa-profile=opencode",)),
+    "agy": ("fake_acp_agent.py", ("--oa-profile=antigravity",)),
 }
 
 
@@ -126,6 +129,10 @@ PROVIDER_KEYS = (
 )
 
 
+#: This install's engine name in a test (``services.agent.engines.instance``).
+TEST_INSTANCE = "0a1b2c3d4e5f"
+
+
 @dataclass
 class Isolated:
     root: Path
@@ -183,7 +190,16 @@ def isolate(
     """Point every home and search variable into ``tmp_path``, reset discovery and
     what the safety Test and its automatic run after an update remember, and lift
     the version, status and model-list deadlines out of the way of a slow start."""
-    from services.agent.engines import confinement, discovery, models, procs, retest, status
+    from services.agent.engines import (
+        confinement,
+        discovery,
+        instance,
+        models,
+        procs,
+        retest,
+        status,
+    )
+    from services.agent.engines.acp import sessions
 
     home = tmp_path / "home"
     home.mkdir()
@@ -208,7 +224,13 @@ def isolate(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir), *(str(p) for p in extra_path)]))
     monkeypatch.setattr(discovery, "SYSTEM_FOLDERS", ())
+    monkeypatch.setattr(sessions, "after_check", lambda _states: None)
+    monkeypatch.setattr(sessions, "_live", set())
+    monkeypatch.setattr(sessions, "_held", {})
+    monkeypatch.setattr(sessions, "_tries", {})
+    monkeypatch.setattr(sessions, "SETTLE_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(procs, "SCRATCH_BASE", scratch)
+    monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
     monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(status, "STATUS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(models, "MODELS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
@@ -298,6 +320,93 @@ def bound_marker_walk(monkeypatch, stop: Path) -> None:
                 return
 
     monkeypatch.setattr(procs, "_ancestor_dirs", walk)
+
+
+#: BUILTIN\Users: every account that signs in to the machine is in it, as Codex's
+#: Windows sandbox accounts are in the group it lets into AppData.
+STRANGER_SID = "S-1-5-32-545"
+
+
+def let_in(path: Path, sid: str = STRANGER_SID, *, passed_down: bool = False) -> None:
+    """Windows: let ``sid`` read ``path`` (icacls), and with ``passed_down`` what is made
+    in it later too."""
+    rights = "(OI)(CI)(RX)" if passed_down else "(RX)"
+    subprocess.run(
+        ["icacls", str(path), "/grant", f"*{sid}:{rights}"], check=True, capture_output=True
+    )
+
+
+def lists_out_of_reach(path: Path) -> None:
+    """Windows: a folder whose list this process may not change, though it may read and
+    write what the folder holds: modify for its owner, which takes away the owner's
+    right to change the list (OWNER RIGHTS), full control for SYSTEM, and read for
+    the stranger, each passed down (icacls)."""
+    subprocess.run(
+        [
+            "icacls",
+            str(path),
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-3-4:(OI)(CI)(M)",
+            "*S-1-5-18:(OI)(CI)(F)",
+            f"*{STRANGER_SID}:(OI)(CI)(RX)",
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+def take_from_parent(path: Path) -> None:
+    """Windows: let ``path`` take its parent's entries again, as a folder made under
+    ``%LOCALAPPDATA%`` does (icacls)."""
+    subprocess.run(["icacls", str(path), "/inheritance:e"], check=True, capture_output=True)
+
+
+def _as_sid(account: str) -> str:
+    """Windows: an SDDL account, a SID or an alias such as ``SY``, ``BU`` or ``LA`` (the
+    built-in Administrator, which a CI runner can run as), as a SID string."""
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    binary = ctypes.c_void_p()
+    text = wintypes.LPWSTR()
+    if not advapi32.ConvertStringSidToSidW(wintypes.LPCWSTR(account), ctypes.byref(binary)):
+        raise OSError(ctypes.get_last_error(), f"not an SDDL account: {account}")
+    try:
+        if not advapi32.ConvertSidToStringSidW(binary, ctypes.byref(text)):
+            raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW")
+        found = str(text.value)
+        kernel32.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+        return found
+    finally:
+        kernel32.LocalFree(binary)
+
+
+def access_entries(path: Path, spare: Path) -> tuple[bool, set[str]]:
+    """Windows: whether ``path``'s access list is its own, and the SID of each entry, as
+    icacls saves them, read without OpenAlgo's own reader. ``spare`` is a folder for
+    icacls's file."""
+    saved = spare / f"acl-{secrets.token_hex(4)}.txt"
+    subprocess.run(["icacls", str(path), "/save", str(saved)], check=True, capture_output=True)
+    sddl = saved.read_bytes().decode("utf-16-le").splitlines()[1]
+    saved.unlink()
+    dacl = sddl[sddl.index("D:") + 2 :]
+    flags = dacl.split("(", 1)[0]
+    entries = re.findall(r"\(([^()]*)\)", dacl)
+    return "P" in flags, {_as_sid(entry.split(";")[5]) for entry in entries}
+
+
+SYSTEM_SID = "S-1-5-18"
+
+
+def my_sid() -> str:
+    """Windows: this account's SID, as ``whoami`` says it."""
+    found = subprocess.run(
+        ["whoami", "/user", "/fo", "csv", "/nh"], check=True, capture_output=True, text=True
+    )
+    return found.stdout.strip().rsplit(",", 1)[-1].strip('"')
 
 
 def confine(kind: str = "claude_code") -> str:

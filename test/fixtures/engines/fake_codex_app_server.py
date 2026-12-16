@@ -88,6 +88,8 @@ when none were named, and always on ``thread/resume``, as Codex does).
   else the ``cwd``), with a ``disabledReason`` unless that root is trusted, as
   codex-cli 0.174.0 does.
 
+``stderr_first``: pieces ``app-server`` writes to stderr as it starts.
+
 A command's output is ``ran in <cwd>``, or the ``output`` knob, streamed in two
 deltas cut in its middle, as Codex streams output in pieces cut anywhere.
 
@@ -917,6 +919,8 @@ class Session:
 
 def app_server(argv: list[str], settings: dict) -> int:
     mode = settings.get("models", "pages")
+    for piece in settings.get("stderr_first") or ():
+        fake.err(str(piece))
     session = Session(argv, settings)
     try:
         return serve(session, mode)

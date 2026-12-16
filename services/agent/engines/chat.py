@@ -42,6 +42,7 @@ from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CLAUDE_CODE, CODEX
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.codex_stream import MAX_MODEL_CHARS, bounded_text
 from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec, tool_prefix_of
@@ -56,7 +57,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 ENGINE_PROVIDER_KIND = agent_db.ENGINE_PROVIDER_KIND
-DEFAULT_MODEL = "default"
+DEFAULT_MODEL = agent_db.DEFAULT_MODEL
 API_MODELS = "API models"
 ENGINE_MODEL_REFUSED = "Add an engine from Agent settings."
 CHAT_ONLY = builder.ENGINE_CHAT_ONLY
@@ -64,11 +65,12 @@ ERROR_KIND_BUSY = "busy"
 #: The engines whose own shell the bot's command level governs.
 COMMAND_ENGINES = frozenset({CLAUDE_CODE, CODEX})
 
-#: Seconds a turn sent right after Stop waits for the previous turn's reap.
-CLAIM_WAIT_S = 10.0
+#: Seconds a turn sent right after Stop waits for the previous turn's reap, which
+#: may include a cleanup child that runs up to its own limit.
+CLAIM_WAIT_S = engine_sessions.SETTLE_TIMEOUT_S + 10.0
 
 #: The engines that may be switched on for chats in this release.
-CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode"})
+CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode", "antigravity"})
 #: The engines that read a PDF sent with the message. Codex's input takes text
 #: and images only.
 PDF_ENGINES = frozenset({"claude_code"})
@@ -205,10 +207,10 @@ def _signed_out(spec: EngineSpec) -> str | None:
     sign_in = state.sign_in if state is not None else None
     if sign_in is None or sign_in.signed_in is not False:
         return None
-    return (
-        f"{spec.title} is signed out on the machine running OpenAlgo. Sign in to it as "
-        "Agent settings shows, then choose Check again."
-    )
+    then = "Sign in to it as Agent settings shows, then choose Check again."
+    if spec.sign_in.terminal_in_own_home:
+        return spec.sign_in.signed_out(spec.title, then)
+    return f"{spec.title} is signed out on the machine running OpenAlgo. {then}"
 
 
 def program_refusal(spec: EngineSpec) -> str | None:
@@ -460,9 +462,9 @@ def run_engine_test(
     with _test_choice_lock:
         if picked:
             _test_models[kind] = chosen
-        if chosen is None and result.engine_error is not None:
+        if chosen is None and result.reached and result.engine_error is not None:
             _default_refused[kind] = _DefaultRefused(result.engine_error, result.model)
-        elif chosen is None:
+        elif chosen is None and result.reached:
             _default_refused.pop(kind, None)
     if not after_update:
         retest.forget_outcome(kind)
@@ -478,7 +480,7 @@ def _spec_of(row: AgProviderModel) -> tuple[EngineSpec, EngineModelName]:
         return get_spec(target.engine_kind), target
     except UnknownEngine:
         raise EngineRefusal(
-            f"{row.display_name} does not name an engine OpenAlgo knows. Remove it from the "
+            f"{agent_db.shown_name(row)} does not name an engine OpenAlgo knows. Remove it from the "
             "model list and add the engine again from Agent settings."
         ) from None
 
@@ -496,7 +498,10 @@ def turn_model(spec: EngineSpec, chosen: str | None) -> str | None:
 def _model_options(kind: str) -> dict[str, str]:
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
-    return {option.id: option.label for option in (models.options if models else ())}
+    return {
+        option.id: f"{option.group}: {option.label}" if option.group else option.label
+        for option in (models.options if models else ())
+    }
 
 
 def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
@@ -534,12 +539,14 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     if switch.confinement != "confined":
         raise EngineRefusal(confinement.test_first_sentence(spec.title))
 
-    if model is None:
+    label = None if model is None else _model_options(kind).get(model)
+    if model is not None and label is None:
+        raise not_listed
+    if spec.row_name is not None:
+        display_name = spec.row_name(model)
+    elif model is None:
         display_name = f"{spec.title}: its default model"
     else:
-        label = _model_options(kind).get(model)
-        if label is None:
-            raise not_listed
         display_name = f"{spec.title}: {label}"
 
     created, failure = agent_db.create_model(
@@ -814,6 +821,30 @@ def _unsaved_for(conversation_id: int, generation: int) -> str | None:
         return unsaved[1] if unsaved[0] == generation else None
 
 
+def unsaved_sessions() -> set[str]:
+    """The engine sessions kept in this process because their write failed."""
+    with _unsaved_lock:
+        return {session for _generation, session in _unsaved.values() if session}
+
+
+def replace_unsaved_session(original: str, fork: str) -> None:
+    """Have a conversation whose session is kept in memory go on with ``fork``."""
+    with _unsaved_lock:
+        for conversation_id, (generation, session) in list(_unsaved.items()):
+            if session == original:
+                _unsaved[conversation_id] = (generation, fork)
+
+
+def pinned_kind(conversation_id: int) -> str | None:
+    """The engine ``conversation_id`` runs on, or None; None too when it cannot be read."""
+    try:
+        pinned = agent_engines_db.conversation_engine(conversation_id)
+    except SQLAlchemyError:
+        logger.exception("Could not read the engine of conversation %s", conversation_id)
+        return None
+    return pinned.engine_kind if pinned is not None else None
+
+
 def forget_conversation(conversation_id: int) -> None:
     """Drop the session this process keeps for a deleted conversation, and keep none
     that a turn still running in it reports afterwards."""
@@ -934,6 +965,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             engine_defers=spec.confinement.defers_mcp_tools,
             tool_prefix=prefix,
             needs_progress=bridge_host.waits_only_with_progress(spec.mcp_call_timeout),
+            http=spec.bridge_mount == "acp_http",
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None

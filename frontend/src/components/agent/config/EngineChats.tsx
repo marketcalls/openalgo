@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
 import { formatRelative } from '@/lib/agent/relativeTime'
-import { EngineModelSelect } from './EngineModelSelect'
+import { ChosenSignInNote, EngineModelSelect } from './EngineModelSelect'
 import { chosenModel, ITS_DEFAULT } from './engineModelChoice'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
@@ -178,6 +178,7 @@ function AddAsModel({ engine }: { engine: EngineSnapshot }) {
           {add.isPending ? 'Adding' : 'Add as model'}
         </Button>
       </div>
+      <ChosenSignInNote engine={engine} value={choice} />
       <OutcomeLine outcome={outcome} />
     </div>
   )
@@ -249,9 +250,20 @@ function ServedEngineChats({ engine, state }: EngineChatsProps) {
   )
 }
 
+function namesWithOr(names: string[]): string {
+  if (names.length < 2) return names.join('')
+  return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+}
+
 function EngineNotes({ engine }: { engine: EngineSnapshot }) {
   return (
     <>
+      {engine.tripped_by.length > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          If {engine.title}'s model calls {namesWithOr(engine.tripped_by)}, OpenAlgo switches it off
+          until you run the Test again.
+        </p>
+      ) : null}
       {engine.loads_personal_instructions ? (
         <p className="text-xs text-muted-foreground">
           {engine.title} also reads your personal instructions file from its own folder on the

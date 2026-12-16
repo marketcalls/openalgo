@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 import psutil
 
+from services.agent.engines import win_access
 from services.agent.engines.spec import PURPOSES
 from utils import real_threading, runtime
 from utils.logging import get_logger
@@ -208,23 +209,70 @@ def child_env(
         for name in TMP_ENV_NAMES:
             env[name] = str(tmp_dir)
     if spec is not None and purpose != "kill":
-        env.update(spec.env_switches_for(purpose))
         for name in spec.keep_out_env:
             env.pop(name, None)
         if spec.private_home:
-            env.update(_private_home_env(spec, source))
+            _make_private_home(spec, source)
+        if purpose == "version":
+            for name in spec.version_keeps_out:
+                env.pop(name, None)
+        env.update(set_for_child(spec, purpose, source))
     return {key: str(value) for key, value in env.items() if value is not None}
 
 
-def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
-    """The engine's own folder, ``home-<kind>``, without creating or checking it:
-    under the scratch root, or on POSIX for ``EngineSpec.private_home_kept`` under
-    ``<HOME>/.local/state/openalgo/engines``."""
+def set_for_child(
+    spec: EngineSpec, purpose: str, source: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Every variable :func:`child_env` sets for a child of ``spec`` and ``purpose``,
+    over what the child inherits: the spec's switches, and a ``private_home``
+    spec's homes. A command the trader runs as such a child sets exactly these.
+    Makes no folder.
+
+    Raises:
+        ScratchRootError: A ``private_home`` spec's folder could not be named.
+    """
     source = os.environ if source is None else source
+    values = {
+        name: value
+        for name, value in spec.env_switches_for(purpose).items()
+        if name not in spec.keep_out_env
+    }
+    if spec.private_home:
+        values.update(_private_home_values(spec, private_home_path(spec, source), source))
+    if purpose == "version":
+        for name in spec.version_keeps_out:
+            values.pop(name, None)
+    return values
+
+
+def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
+    """The engine's own folder, ``home-<kind>`` (``home-<kind>-<install>`` for
+    ``EngineSpec.private_home_per_instance``), without creating or checking it:
+    under the scratch root, or on POSIX for ``EngineSpec.private_home_kept`` under
+    ``<HOME>/.local/state/openalgo/engines``.
+
+    Raises:
+        ScratchRootError: This install's name could not be read.
+    """
+    source = os.environ if source is None else source
+    name = f"home-{spec.kind}"
+    if spec.private_home_per_instance:
+        from services.agent.engines.instance import InstanceUnknown, instance_id
+
+        try:
+            name = f"{name}-{instance_id()}"
+        except InstanceUnknown as exc:
+            raise ScratchRootError(
+                str(exc),
+                sentence=(
+                    f"OpenAlgo could not read its own settings to find {spec.title}'s folder. "
+                    "Choose Check again in Agent settings."
+                ),
+            ) from None
     if spec.private_home_kept and not IS_WINDOWS:
         kept = user_home(source) / ".local" / "state" / "openalgo" / "engines"
-        return kept / f"home-{spec.kind}"
-    return _default_scratch_root(source) / f"home-{spec.kind}"
+        return kept / name
+    return _default_scratch_root(source) / name
 
 
 def _engine_folder(spec: EngineSpec, path: Path, *, parents: bool = False) -> Path:
@@ -254,18 +302,39 @@ def _ensure_private_home(spec: EngineSpec, source: Mapping[str, str]) -> Path:
     return _engine_folder(spec, own)
 
 
-def _private_home_env(spec: EngineSpec, source: Mapping[str, str]) -> dict[str, str]:
-    """``EngineSpec.private_home``: ``home-<kind>/home`` and ``.../config``
-    (:func:`private_home_path`), the operator's own XDG data folder, and the
-    spec's ``private_paths``."""
+def private_home_folder(spec: EngineSpec, name: str | None = None) -> Path:
+    """The engine's own folder (:func:`private_home_path`), or the folder ``name``
+    in it, created or accepted as private.
+
+    Raises:
+        ScratchRootError: with a ``sentence`` for the trader.
+    """
+    own = _ensure_private_home(spec, os.environ)
+    return own if name is None else _engine_folder(spec, own / name)
+
+
+def _make_private_home(spec: EngineSpec, source: Mapping[str, str]) -> None:
+    """Make ``EngineSpec.private_home``'s folders private: ``home-<kind>``
+    (:func:`private_home_path`), its ``home`` and ``config``, and the folders
+    each of the spec's ``private_paths`` sits in."""
     own = _ensure_private_home(spec, source)
-    home = _engine_folder(spec, own / "home")
-    config = _engine_folder(spec, own / "config")
+    _engine_folder(spec, own / "home")
+    _engine_folder(spec, own / "config")
+    for path in spec.private_paths.values():
+        folder = own
+        for part in Path(path).parts[:-1]:
+            folder = _engine_folder(spec, folder / part)
+
+
+def _private_home_values(spec: EngineSpec, own: Path, source: Mapping[str, str]) -> dict[str, str]:
+    """``EngineSpec.private_home``'s variables: ``home`` and ``config`` in ``own``,
+    the operator's own XDG data folder, and the spec's ``private_paths``."""
+    home = str(own / "home")
     data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
     return {
-        "HOME": str(home),
-        "USERPROFILE": str(home),
-        "XDG_CONFIG_HOME": str(config),
+        "HOME": home,
+        "USERPROFILE": home,
+        "XDG_CONFIG_HOME": str(own / "config"),
         "XDG_DATA_HOME": data,
         **{name: str(own / path) for name, path in spec.private_paths.items()},
     }
@@ -365,6 +434,62 @@ def marker_above(root: Path, specs: Iterable[EngineSpec], *, home: Path) -> Path
     return None
 
 
+_root_lock = real_threading.Lock()
+_warned_shared: set[Path] = set()
+
+
+def _this_accounts_alone(root: Path) -> bool:
+    """Windows: give ``root`` an access list of its own that lets in only the account
+    this process runs as and SYSTEM, passed down to everything in it, unless it
+    already has one. Returns whether it has one; when it cannot get one, the root
+    is used as it is and the log says so once."""
+    with _root_lock:
+        try:
+            user = win_access.this_account()
+            alone = win_access.is_this_accounts_alone(win_access.read(root), user)
+            if not alone:
+                win_access.protect(root)
+                alone = win_access.is_this_accounts_alone(win_access.read(root), user)
+            problem = "it still lets other accounts in"
+        except OSError as exc:
+            alone, problem = False, str(exc)
+        if alone:
+            _warned_shared.discard(root)
+        elif root not in _warned_shared:
+            _warned_shared.add(root)
+            logger.warning(
+                f"The engines' folder {root} could not be made this account's alone: {problem}"
+            )
+        return alone
+
+
+def protect_existing_root(source: Mapping[str, str] | None = None) -> None:
+    """At app start on Windows: make the scratch root, if there is one, this account's
+    alone, as :func:`scratch_root` does at every use. Nothing is created, and a root
+    that cannot be made so is used as it is."""
+    if not IS_WINDOWS:
+        return
+    root = _default_scratch_root(os.environ if source is None else source)
+    if root.is_dir() and not root.is_symlink() and not root.is_junction():
+        _this_accounts_alone(root)
+
+
+def root_left_shared(source: Mapping[str, str] | None = None) -> Path | None:
+    """For an engine whose sign-in lives under the scratch root: on Windows, make the
+    root, created when missing, this account's alone as at every use, and return it
+    when other accounts can still open it. None when it is this account's alone and
+    on POSIX, where :func:`scratch_root` refuses a root that is not.
+
+    Raises:
+        ScratchRootError: The root could not be created.
+    """
+    if not IS_WINDOWS:
+        return None
+    root = _default_scratch_root(os.environ if source is None else source)
+    _ensure_private_dir(root, parents=True)
+    return None if _this_accounts_alone(root) else root
+
+
 def scratch_root(
     *,
     check_markers: bool = True,
@@ -375,8 +500,12 @@ def scratch_root(
     """Create or check the scratch root and return it.
 
     POSIX: ``/tmp/openalgo-engines-<uid>``, 0700, a real folder owned by this
-    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines``, whose profile ACL
-    already admits only this user and administrators.
+    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines`` with an access list of its
+    own that lets in only the account this process runs as and SYSTEM and is
+    passed down to every file and folder in it (:mod:`win_access`): the
+    profile's list, which it would otherwise take, can let other accounts of
+    the machine in. A root that cannot be given one is used as it is
+    (:func:`root_left_shared`).
 
     With ``check_markers`` (every working folder), no folder from the root up
     may hold a spec's project marker; probes and logins, which do not run in
@@ -388,6 +517,8 @@ def scratch_root(
     source = os.environ if source is None else source
     root = _default_scratch_root(source)
     _ensure_private_dir(root, parents=True)
+    if IS_WINDOWS:
+        _this_accounts_alone(root)
     if check_markers:
         from services.agent.engines.spec import all_specs
 
@@ -450,11 +581,12 @@ def run_dir(run_id: str) -> Path:
     return _private_child(f"r-{run_id}", check_markers=True)
 
 
-_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}")
+_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}|openalgo-check-[0-9]{8}")
 
 
 def remove_left_behind(root: Path, *, older_than_s: float, now: float | None = None) -> None:
-    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up.
+    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up,
+    the safety Test's plainly named ones (``openalgo-check-<8 digits>``) included.
 
     A process stopped by a signal, a crash or a power cut cannot remove its
     run folder, and the folder still holds that turn's launch files. Only a

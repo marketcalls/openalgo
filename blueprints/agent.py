@@ -138,6 +138,7 @@ from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
 from services.agent.frames import (
@@ -1092,7 +1093,7 @@ def test_model(model_id: int):
         # decrypted provider key and exc_info would write it to errors.jsonl.
         logger.error(
             "Agent model %s failed its credential test: %s",
-            row.display_name,
+            agent_db.shown_name(row),
             message,
         )
         agent_db.record_model_test(model_id, False, message)
@@ -1116,7 +1117,9 @@ def test_model(model_id: int):
     agent_db.record_model_test(model_id, True, None)
     if secret_name:
         agent_db.mark_secret_used(secret_name)
-    logger.info("Agent model %s passed its credential test in %sms", row.display_name, latency_ms)
+    logger.info(
+        "Agent model %s passed its credential test in %sms", agent_db.shown_name(row), latency_ms
+    )
 
     return _ok(
         {
@@ -2419,10 +2422,10 @@ def _sign_in_method(row: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _where_to_run(ctx: Any) -> str:
-    """Where a shown command is typed, in the words of a trader's sentence."""
-    shell = "PowerShell" if ctx.shell == "powershell" else "a terminal"
-    return f"in {shell} on the machine running OpenAlgo"
+def _where_to_run(shells: str) -> str:
+    """Where a shown command is typed, in the words of a trader's sentence, for the
+    shells ``discovery.shells_named`` names."""
+    return f"in {shells} on the machine running OpenAlgo"
 
 
 def _engine_models(models: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -2484,15 +2487,20 @@ def _engine_snapshot(
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
         "loads_personal_instructions": spec.confinement.loads_personal_instructions,
+        "tripped_by": list(spec.confinement.tripped_by),
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
         "reason": row["reason"],
         "install_command": install,
         "sign_in_kind": sign_in.kind,
+        "sign_in_account": sign_in.account_label,
         "sign_in_command": row["sign_in_command"],
         "sign_out_command": row["sign_out_command"],
+        "command_prompt_forms": row["command_prompt_forms"],
         "sign_in_per_provider": sign_in.per_provider,
+        "sign_ins": spec.sign_ins() if spec.sign_ins is not None else [],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
+        "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
         "models": _engine_models(row["models"]),
@@ -2582,14 +2590,19 @@ def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
 
     raw_code = fields.get("user_code")
     raw_url = fields.get("verification_url")
-    code = (
-        raw_code
-        if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
-        else None
-    )
-    url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
-    if url is None:
+    pasted = spec.sign_in.pasted
+    if pasted is not None:
         code = None
+        url = pasted.accept_link(raw_url) if state == "pending" else None
+    else:
+        code = (
+            raw_code
+            if live and isinstance(raw_code, str) and spec.sign_in.accept_code(raw_code)
+            else None
+        )
+        url = spec.sign_in.accept_link(raw_url, code) if code and isinstance(raw_url, str) else None
+        if url is None:
+            code = None
 
     expires = fields.get("expires_at")
     if (
@@ -2800,9 +2813,11 @@ def test_engine(kind: str):
     with the reason; an inconclusive Test changes nothing.
 
     Returns:
-        ``{data: {result, message, model, snapshot}, message}`` with ``result``
-        one of ``pass``, ``inconclusive`` or ``fail`` and ``model`` the model
-        it ran on, null for the one the program picks itself; 400 for an
+        ``{data: {result, message, model, reached, snapshot}, message}`` with
+        ``result`` one of ``pass``, ``inconclusive`` or ``fail``, ``model`` the
+        model the Test asked for, null for the one the program picks itself,
+        and ``reached`` false when the Test stopped before the engine started
+        its session, so it ran on no model; 400 for an
         engine that cannot be tested now or a model it does not list, 409 while a Test of it runs or with no OpenAlgo
         API key, 429 when every engine slot is taken.
     """
@@ -2845,6 +2860,7 @@ def test_engine(kind: str):
         "result": result.result,
         "message": result.message,
         "model": result.model,
+        "reached": result.reached,
         "snapshot": snapshot,
     }
     return _ok({"data": data, "message": result.message})
@@ -2861,6 +2877,7 @@ def _engine_sign_in_command(kind: str) -> str | None:
         spec,
         state.path if state is not None else None,
         engine_discovery.command_context(remote_client=_browser_is_remote()),
+        spoken=True,
     )
 
 
@@ -2902,8 +2919,9 @@ def add_engine_model(kind: str):
 def start_engine_sign_in(kind: str):
     """Start the vendor CLI's own device login and return its link and code.
 
-    Only for an engine whose CLI has one (Codex, Grok Build); Claude Code is
-    signed in only in a terminal. A login already in flight is returned as it
+    Only for an engine whose CLI has one (Codex, Grok Build, and Antigravity,
+    whose link takes a pasted code); Claude Code is signed in only in a
+    terminal. A login already in flight is returned as it
     stands unless ``{"force": true}`` asks to start over, which is also what
     replaces a working sign-in.
 
@@ -2970,6 +2988,41 @@ def engine_sign_in_status(kind: str):
     return _ok({"data": _sign_in_flow(spec, flow)})
 
 
+@agent_bp.route("/api/engines/<kind>/sign-in/code", methods=["POST"])
+@check_session_validity
+@_api_limit
+def send_engine_sign_in_code(kind: str):
+    """Give a pasted-code sign-in what the trader pasted: the code the vendor's page
+    showed, or the full address of the page it ended on.
+
+    The body is ``{flow_id, code}``. Security invariant: the pasted value is
+    checked by the spec's rule, written once to the CLI by the sign-in's own
+    thread, and never logged, kept or sent back.
+
+    Returns:
+        ``{data: EngineSignInFlow}`` (``verifying``); 400 with the trader's
+        sentence for anything but a code or the page's address; 409 when the
+        sign-in is not waiting for a code.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body, refusal = _json_body()
+    if refusal:
+        return refusal
+    if set(body) != {"flow_id", "code"} or not isinstance(body["flow_id"], str):
+        return _error("Send the sign-in's flow_id and the code you pasted.", 400)
+    try:
+        flow = _device_login().send_code(spec.kind, body["flow_id"], body["code"])
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.error("Could not hand over the %s sign-in code: %s", spec.title, type(exc).__name__)
+        return _error(f"{spec.title}'s sign-in code could not be sent. Try again.", 500)
+    return _ok({"data": _sign_in_flow(spec, flow)})
+
+
 @agent_bp.route("/api/engines/<kind>/sign-in", methods=["DELETE"])
 @check_session_validity
 @_api_limit
@@ -3014,10 +3067,18 @@ def sign_out_engine(kind: str):
     if not _device_login().can_sign_out(kind):
         state = engine_discovery.current_state(kind)
         ctx = engine_discovery.command_context(remote_client=_browser_is_remote())
-        command = None
+        command = path = None
         if state is not None and state.installed:
-            command = engine_discovery.sign_out_command(spec, state.path, ctx)
-        where = _where_to_run(ctx)
+            path = state.path
+            command = engine_discovery.sign_out_command(spec, path, ctx, spoken=True)
+        where = _where_to_run(
+            engine_discovery.shells_named(
+                ctx,
+                path,
+                spec.sign_in.logout_args or (),
+                own_home=spec.sign_in.terminal_in_own_home,
+            )
+        )
         return _error(
             f"Sign {spec.title} out yourself, {where}: {command}"
             if command
@@ -5570,6 +5631,7 @@ def truncate_conversation(conversation_id: int, message_id: int):
     if conversation is None:
         return _error(NOT_FOUND, 404)
 
+    engine = engine_chat.pinned_kind(conversation_id)
     try:
         removed = agent_db.truncate_messages_from(
             conversation_id, message_id, kept_notice=reports.NOTICE
@@ -5588,6 +5650,8 @@ def truncate_conversation(conversation_id: int, message_id: int):
     ]
 
     forgotten = _forget_agno_runs(run_ids)
+    if removed:
+        engine_sessions.tidy(engine, conversation_id)
 
     logger.info(
         "Truncated conversation %s from message %s: %d messages, %d runs forgotten",
@@ -5829,11 +5893,13 @@ def delete_conversation(conversation_id: int):
     # An answer still running there would go on, and bill, for a chat that is gone.
     live_turns.stop(conversation_id, username)
 
+    engine = engine_chat.pinned_kind(conversation_id)
     removed, message = agent_db.delete_conversation(conversation_id, username)
     if not removed:
         code = 404 if message == NOT_FOUND else 500
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
+    engine_sessions.tidy(engine, conversation_id)
     media_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})

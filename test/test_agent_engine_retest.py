@@ -721,7 +721,7 @@ def trader_engine_turns(monkeypatch) -> list[Any]:
     monkeypatch.setattr(
         engine_run,
         "_program",
-        lambda spec: ("engine",) if spec.kind == "codex" else real_program(spec),
+        lambda spec, state: ("engine",) if spec.kind == "codex" else real_program(spec, state),
     )
     return [
         engine_run.claim_turn(

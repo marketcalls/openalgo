@@ -442,6 +442,7 @@ def _sign_in_command(spec: EngineSpec) -> str | None:
         spec,
         state.path if state is not None else None,
         discovery.command_context(remote_client=True),
+        spoken=True,
     )
 
 

@@ -56,13 +56,14 @@ import re
 import shlex
 import stat
 import sys
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from services.agent.engines import discovery
-from services.agent.engines.acp.launch import AcpLaunch
+from services.agent.engines.acp import opencode_signins as signins
+from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.procs import ProbeOutput, user_home
 from services.agent.engines.spec import (
     Confinement,
@@ -74,6 +75,7 @@ from services.agent.engines.spec import (
     StatusCheck,
     npm,
     script,
+    version_triple,
 )
 from services.agent.engines.status import SignInStatus, bounded_text
 from services.agent.engines.turn import model_id_ok
@@ -118,20 +120,38 @@ _MODEL_LINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+\[\]-]*/[A-Za-z0-9][A-Za-z0-9
 REFUSAL = re.compile(
     r"Model tried to call unavailable tool '[^'\n]{0,128}'\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
 )
+#: opencode 2.5.1's words for a tool it does not have; "none" when it has none.
+REFUSAL_2 = re.compile(
+    r"Tool '[^'\n]{0,128}' not found\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
+)
 
 _FUNDS = re.compile(
     r"insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|"
-    r"no credits? (?:left|remaining)|payment required|"
+    r"no credits? (?:left|remaining)|not enough credits?|payment required|"
+    r"\bbalance is too low\b|\bused all (?:of )?(?:your |its |the )?(?:available )?credits?\b|"
     r"\b(?:status(?:\s*code)?|statusCode|http)[\"']?\s*[:=]?\s*402\b",
     re.I,
 )
-_FREE_LIMIT = re.compile(r"\bfree(?:UsageLimitError|\s+usage\s+limit)\b", re.I)
-_LIMIT = re.compile(
-    r"\bquota\b|usage limit|\b(?:Free|Go)UsageLimitError\b|"
-    r"(?:hourly|daily|weekly|monthly|5-hour) limit",
+# opencode 2.5.1 names each failure by type, such as "provider.free-limit".
+_FREE_LIMIT = re.compile(
+    r"\bFreeUsageLimitError\b|\bprovider\.free-limit\b|\bfree\s+usage\s+(?:limit|exceeded)\b|"
+    r"\bfree\s+(?:tier|quota|models?)\s+(?:limit\s+)?(?:reached|exceeded|exhausted|used up)\b",
     re.I,
 )
-_SUBSCRIPTION = re.compile(r"\bsubscription\b", re.I)
+# A quota for a day, a week or a month, which waiting a minute does not lift,
+# whatever words a provider wraps it in: OpenRouter's "Rate limit exceeded:
+# free-models-per-day", Groq's "Rate limit reached ... on tokens per day
+# (TPD)", OpenAI's requests per day (RPD), Cerebras's "Tokens per day limit
+# exceeded", xAI's "monthly spending limit", Anthropic's "API usage limits".
+_LIMIT = re.compile(
+    r"\bquota\b|usage limits?\b|\b(?:Free|Go)UsageLimitError\b|"
+    r"\b(?:hourly|daily|weekly|monthly|5-hour)\s+(?:(?:token|request|usage|spend(?:ing)?|rate)\s+)?"
+    r"limits?\b|\bper[ _-](?:day|week|month)\b|\b[TR]PD\b|"
+    r"\bspend(?:ing)? limit\b|\bkey limit exceeded\b|"
+    r"\bprovider\.(?:go-limit|quota|budget-limit|model-budget-limit|chatgpt-workspace-limit)\b",
+    re.I,
+)
+_SUBSCRIPTION = re.compile(r"\bsubscription\b|\bprovider\.go-access\b", re.I)
 _CONSOLE_REFUSAL = re.compile(
     r"\bsubscri(?:be|ption)\b|\bplan\b|\bforbidden\b|\b403\b|\bbalance\b|\bbilling\b",
     re.I,
@@ -141,7 +161,7 @@ _CONSOLE_REFUSAL = re.compile(
 _KEY_EXPIRED = re.compile(r"api key (?:has |is )?(?:been )?expired|expired api key", re.I)
 _KEY = re.compile(
     r"invalid (?:x-)?api[ _-]?key|api key (?:is |has been )?(?:invalid|not valid|revoked)|"
-    r"incorrect api key|unauthori[sz]ed|\b401\b|authentication failed",
+    r"incorrect api key|unauthori[sz]ed|\b401\b|authentication failed|\bprovider\.auth\b",
     re.I,
 )
 _NO_SIGN_IN = re.compile(
@@ -149,7 +169,8 @@ _NO_SIGN_IN = re.compile(
     re.I,
 )
 _UNREACHED = re.compile(
-    r"\bECONNREFUSED\b|\bConnectionRefused\b|\bCannot connect to API: Unable to connect\b"
+    r"\bECONNREFUSED\b|\bConnectionRefused\b|\bCannot connect to API: Unable to connect\b|"
+    r"\bprovider\.transport\b"
 )
 # opencode 1.19.6 answers with the provider's words once its own retries are
 # spent: "The inference service is overloaded. Please try again later." from
@@ -157,7 +178,7 @@ _UNREACHED = re.compile(
 _BUSY = re.compile(
     r"\boverloaded\b|\btry again later\b|\btoo many requests\b|\brate[ -]?limit(?:ed)?\b|"
     r"\bservice (?:is )?(?:temporarily )?unavailable\b|\bbad gateway\b|\bgateway time-?out\b|"
-    r"\binternal server error\b|"
+    r"\binternal server error\b|\bprovider\.internal\b|"
     r"\b(?:status(?:\s*code)?|statusCode|http)[\"']?\s*[:=]?\s*(?:429|5\d\d)\b",
     re.I,
 )
@@ -222,12 +243,18 @@ def turn_env(
 
 
 def refusal_tools(text: str) -> tuple[str, ...] | None:
-    """The tools opencode 1.19.0's refusal of a tool it does not have says it has, or None.
+    """The tools OpenCode's refusal of a tool it does not have says it has, or None.
 
-    It answers a call of a tool it does not offer with
-    "Model tried to call unavailable tool 'invalid'. Available tools: a, b."
+    opencode 1.19.0 answers a call of a tool it does not offer with "Model
+    tried to call unavailable tool 'invalid'. Available tools: a, b.", and
+    opencode 2.5.1 with "Tool 'invalid' not found. Available tools: a, b".
     """
-    match = REFUSAL.fullmatch(text.strip())
+    stripped = text.strip()
+    match = REFUSAL.fullmatch(stripped)
+    if match is None:
+        match = REFUSAL_2.fullmatch(stripped)
+        if match is not None and match.group("tools").strip() == "none":
+            return ()
     if match is None:
         return None
     listed = match.group("tools").strip()
@@ -239,10 +266,6 @@ def _error_text(error: Mapping[str, Any]) -> str:
     data = data if isinstance(data, dict) else {}
     parts = (error.get("message"), data.get("message"), data.get("details"), data.get("errorName"))
     return " ".join(part for part in parts if isinstance(part, str))
-
-
-def _own(args: tuple[str, ...]) -> str:
-    return discovery.own_command(SPEC, args)
 
 
 @dataclass(frozen=True)
@@ -283,13 +306,14 @@ def _console_account(model: str | None, text: str) -> _Account | None:
     return _ZEN if _NAMES_CONSOLE.search(text) else None
 
 
-def _key_sentence(model: str | None, text: str, verb: str) -> str:
-    login = _own(SPEC.sign_in.terminal_args)
+def _key_sentence(spec: EngineSpec, model: str | None, text: str, verb: str) -> str:
+    login = discovery.own_sign_in(spec)
     account = _console_account(model, text)
     if account is not None:
         return (
             f"The key of {account.label} {verb}. To drop only that key, run "
-            f"{_own(('auth', 'logout'))} and choose {account.name}; your other sign-ins stay. "
+            f"{discovery.own_sign_in(spec, out=True)} and choose {account.name}; your other "
+            "sign-ins stay. "
             "Or create a new key in OpenCode Console (opencode.ai/console) and add it with "
             f"{login}. Or {_ANOTHER}."
         )
@@ -329,7 +353,94 @@ def _console_sentence(account: _Account) -> str:
     )
 
 
+_FIRST_MATCH = (
+    ("free_limit", _FREE_LIMIT),
+    ("funds", _FUNDS),
+    ("limit", _LIMIT),
+    ("key_expired", _KEY_EXPIRED),
+    ("key_refused", _KEY),
+)
+#: What each failure says about the model's sign-in (``opencode_signins``).
+_SIGN_IN_REASON = {
+    "free_limit": "free_limit",
+    "funds": "plan",
+    "limit": "limit",
+    "key_expired": "key_expired",
+    "key_refused": "key_refused",
+    "console": "plan",
+    "subscription": "plan",
+}
+#: Failures opencode 1.19.6 tries again on its own; any other ends the turn.
+_TRIED_AGAIN = frozenset({"busy", "unreached", None})
+
+
+def _failure(text: str, code: object, model: str | None) -> str | None:
+    """Which failure an error's words are, in the order their sentences are tried:
+    a usage limit, a plan or a key before a busy service, whose words a limit
+    can share ("try again later")."""
+    for reason, pattern in _FIRST_MATCH:
+        if pattern.search(text):
+            return reason
+    if _NO_SIGN_IN.search(text) or code == -32000:
+        return "no_sign_in"
+    if _console_account(model, text) is not None and _CONSOLE_REFUSAL.search(text):
+        return "console"
+    if _SUBSCRIPTION.search(text):
+        return "subscription"
+    if _BUSY.search(text):
+        return "busy"
+    if _UNREACHED.search(text):
+        return "unreached"
+    return None
+
+
+def _spoken(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
+
+
+def _reached(model: str | None, limit: str) -> tuple[str, str]:
+    """That ``limit`` of the sign-in ``model`` answers through is reached, and
+    where else the trader can turn: the other sign-ins, as a phrase."""
+    provider = signins.provider_of(model)
+    others = signins.others(provider)
+    here = f" ({_spoken(others)} here)" if others else ""
+    named = signins.name_of(provider) if provider else TITLE
+    owner = (
+        f"{named}'s {limit}"
+        if named != provider
+        else f'The {limit} of the "{bounded_text(provider, 64)}" sign-in'
+    )
+    subject = f" for {bounded_text(signins.short(model), 64)}" if model else ""
+    return f"{owner} is reached{subject}.", here
+
+
+def _free_limit_sentence(model: str | None) -> str:
+    reached, here = _reached(model, "free usage limit")
+    return (
+        f"{reached} Choose a model from another sign-in for {TITLE} in Agent settings{here}, "
+        "or try again after the limit resets."
+    )
+
+
+def _limit_sentence(model: str | None) -> str:
+    reached, here = _reached(model, "usage limit")
+    return (
+        f"{reached} Wait for it to reset, or choose a model from another sign-in for {TITLE} "
+        f"in Agent settings{here}."
+    )
+
+
 def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    return _error_sentence(SPEC, error, model)
+
+
+def error_sentence_2(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    return _error_sentence(SPEC_2, error, model)
+
+
+def _error_sentence(
+    spec: EngineSpec, error: Mapping[str, Any], model: str | None
+) -> tuple[str, str] | None:
     """The trader's sentence for an error OpenCode answered the prompt with.
 
     opencode 1.18 and 1.19 wrap a provider's refusal as ``-32603`` with
@@ -338,54 +449,161 @@ def error_sentence(error: Mapping[str, Any], model: str | None) -> tuple[str, st
     never repeats the provider's words, which can carry a key or an account.
     """
     text = _error_text(error)
-    if _FREE_LIMIT.search(text):
-        return (
-            ErrorKind.LIMIT,
-            f"{TITLE}'s free models reached their usage limit. Wait for it to reset, or sign "
-            f"in to {TITLE} and choose a paid model.",
-        )
-    if _FUNDS.search(text):
+    failure = _failure(text, error.get("code"), model)
+    data = error.get("data")
+    if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
+        failure = "unreached"
+    return _sentence(spec, failure, model, text)
+
+
+def failure_of(error: Mapping[str, Any], model: str | None) -> str | None:
+    """What an error the prompt was answered with says about the model's sign-in."""
+    return _SIGN_IN_REASON.get(_failure(_error_text(error), error.get("code"), model) or "")
+
+
+def _sentence(
+    spec: EngineSpec, failure: str | None, model: str | None, text: str
+) -> tuple[str, str] | None:
+    if failure == "free_limit":
+        return ErrorKind.LIMIT, _free_limit_sentence(model)
+    if failure == "funds":
         return (
             ErrorKind.LIMIT,
             f"The {TITLE} account behind this model has run out of credit. Add credit there, "
             f"or choose one of {TITLE}'s free models.",
         )
-    if _LIMIT.search(text):
-        return (
-            ErrorKind.LIMIT,
-            f"{TITLE} says this account's usage limit has been reached. Wait for it to reset, "
-            f"or choose another {TITLE} model.",
-        )
-    if _KEY_EXPIRED.search(text):
-        return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "has expired")
-    if _KEY.search(text):
-        return ErrorKind.SIGNED_OUT, _key_sentence(model, text, "was refused")
-    if _NO_SIGN_IN.search(text) or error.get("code") == -32000:
+    if failure == "limit":
+        return ErrorKind.LIMIT, _limit_sentence(model)
+    if failure == "key_expired":
+        return ErrorKind.SIGNED_OUT, _key_sentence(spec, model, text, "has expired")
+    if failure == "key_refused":
+        return ErrorKind.SIGNED_OUT, _key_sentence(spec, model, text, "was refused")
+    if failure == "no_sign_in":
         return (
             ErrorKind.SIGNED_OUT,
             f"{TITLE} has no working sign-in for {model or 'this model'}. Run "
-            f"{_own(SPEC.sign_in.terminal_args)} on the machine running OpenAlgo, or {_ANOTHER}.",
+            f"{discovery.own_sign_in(spec)} on the machine running OpenAlgo, or {_ANOTHER}.",
         )
     account = _console_account(model, text)
-    if account is not None and _CONSOLE_REFUSAL.search(text):
+    if failure == "console" and account is not None:
         return ErrorKind.PROVIDER, _console_sentence(account)
-    if _SUBSCRIPTION.search(text):
+    if failure == "subscription":
         return (
             ErrorKind.PROVIDER,
             f"This model needs an active subscription with its provider. Renew it, or {_ANOTHER}.",
         )
-    if _BUSY.search(text):
+    if failure == "busy":
         return ErrorKind.PROVIDER, _busy_sentence(model, text)
-    if _UNREACHED.search(text) or (
-        isinstance(error.get("data"), dict)
-        and error["data"].get("errorName") == "provider.no-route"
-    ):
+    if failure == "unreached":
         return (
             ErrorKind.PROVIDER,
             f"{TITLE} could not reach the server of {model or 'its model'}. Check the "
             "machine's connection, or choose another model.",
         )
     return None
+
+
+# opencode 1.19.6 with --print-logs writes one logfmt line to stderr for each
+# failed model call, then may wait out the provider's retry-after (up to 2^31
+# ms) before trying again, five times at most, with nothing sent over ACP:
+# timestamp=... level=ERROR ... message="stream error" ... error.error="AI_APICallError: ..."
+_STREAM_ERROR = re.compile(r'\bmessage="stream error"')
+#: The attributes that hold a failed call's message, the first found kept:
+#: opencode 1.19.6 writes it as ``error.error``. A value never spans lines,
+#: since logfmt writes a line end in one as ``\n``.
+_LOGGED_ERRORS = tuple(
+    re.compile(rf'(?:^|\s){re.escape(name)}="((?:[^"\\\n]|\\.)*)"')
+    for name in ("error.error", "error.message")
+)
+_LOGGED_MODEL = re.compile(r"\bproviderID=(\S+) modelID=(\S+)")
+
+
+#: The fields of an opencode 1.19.6 log line the engines log keeps. Its line
+#: for a failed call also holds the request it sent and the provider's whole
+#: answer, which carry the conversation.
+LOGGED_FIELDS = frozenset(
+    {
+        "timestamp",
+        "level",
+        "run",
+        "message",
+        "service",
+        "providerID",
+        "modelID",
+        "session.id",
+        "small",
+        "agent",
+        "mode",
+        "error.name",
+        "error.error",
+        "error.message",
+        "error.statusCode",
+        "error.isRetryable",
+    }
+)
+_LOGFMT_TOKEN = re.compile(r'\s*(?:([A-Za-z_][\w.]*)=)?("(?:[^"\\]|\\.)*"|[^\s"]*)(?=\s|$)')
+
+
+def _logfmt_fields(line: str) -> tuple[list[tuple[str, str]], int]:
+    """The fields of a logfmt line, read in order from its start, and how many
+    other tokens it holds. A quoted value the line was cut inside ends the
+    reading, so no text in it is ever read as a field."""
+    fields: list[tuple[str, str]] = []
+    others = 0
+    at = 0
+    while (found := _LOGFMT_TOKEN.match(line, at)) and found.end() > at:
+        if found.group(1):
+            fields.append((found.group(1), found.group(2)))
+        else:
+            others += 1
+        at = found.end()
+    return fields, others + bool(line[at:].strip())
+
+
+def logged_stderr(line: str) -> str:
+    """What the engines log keeps of one line opencode wrote to stderr: of one of
+    its log lines, only the :data:`LOGGED_FIELDS`; any other line whole."""
+    fields, others = _logfmt_fields(line)
+    if not any(name == "level" for name, _ in fields):
+        return line
+    kept = [f"{name}={value}" for name, value in fields if name in LOGGED_FIELDS]
+    dropped = len(fields) - len(kept) + others
+    return " ".join(kept) + (f" ({dropped} other fields not kept)" if dropped else "")
+
+
+def stderr_failure(line: str, model: str | None) -> ModelFailure | None:
+    """A failed model call in one line opencode 1.19.6 wrote to stderr."""
+    if not _STREAM_ERROR.search(line):
+        return None
+    logged = next((found for pattern in _LOGGED_ERRORS if (found := pattern.search(line))), None)
+    words = re.sub(r"\\(.)", r"\1", logged.group(1)) if logged else ""
+    named = _LOGGED_MODEL.search(line)
+    return _model_failure(SPEC, words, f"{named.group(1)}/{named.group(2)}" if named else model)
+
+
+def _model_failure(spec: EngineSpec, words: str, model: str | None) -> ModelFailure:
+    """A failed model call on ``model`` that ``words`` describe."""
+    failure = _failure(words, None, model)
+    said = _sentence(spec, failure, model, words)
+    provider = signins.provider_of(model)
+    where = signins.name_of(provider) if provider else TITLE
+    reason = _SIGN_IN_REASON.get(failure or "")
+    if failure in _TRIED_AGAIN:
+        reach = f"{TITLE} could not reach {where if provider else 'its model'}"
+        answered = f"{where} answered with an error"
+        phrase, retrying = {
+            "busy": (f"{where} was busy", f"{where} is busy, retrying"),
+            "unreached": (reach, f"{reach}, retrying"),
+        }.get(failure or "", (answered, f"{answered}, retrying"))
+        gave_up = said or (
+            ErrorKind.PROVIDER,
+            f"{where} kept answering with an error, so OpenAlgo stopped the reply. Try again "
+            f"later, or {_ANOTHER}.",
+        )
+        return ModelFailure(words, None, retrying, gave_up, model, phrase=phrase)
+    final = said or (ErrorKind.PROVIDER, f"{where} refused the reply. {_ANOTHER.capitalize()}.")
+    phrase = f"{where}: {signins.FAILURE_WORDS.get(reason or '', 'refused')}"
+    return ModelFailure(words, final, "", final, model, reason, phrase)
 
 
 def managed_files() -> tuple[Path, ...]:
@@ -432,13 +650,13 @@ def managed_configuration() -> str | None:
     )
 
 
-def _serves_configuration(names: list[str]) -> str:
+def _serves_configuration(spec: EngineSpec, names: list[str]) -> str:
     shown = [name for name in (bounded_text(name, 200) for name in names) if name]
     server = ", ".join(shown) if shown else "a server"
     return (
         f"{TITLE} has a sign-in for {server} that loads settings from that server into "
         f"every {TITLE} session, and they could give {TITLE} tools OpenAlgo does not allow. "
-        f"Remove it with {_own(('auth', 'logout'))} on the machine "
+        f"Remove it with {discovery.own_sign_in(spec, out=True)} on the machine "
         "running OpenAlgo, then choose Check again in Agent settings."
     )
 
@@ -468,11 +686,12 @@ def parse_providers(out: ProbeOutput) -> SignInStatus:
     rows = [match for line in text.splitlines() if (match := _ROW.match(line.strip()))]
     if len(rows) != int(count.group(1)):
         return SignInStatus(None)
+    signins.remember((row.group("name"), row.group("type")) for row in rows)
     if not rows:
         return SignInStatus(True, {"method": "free"})
     remote = [row.group("name") for row in rows if row.group("type") == "wellknown"]
     if remote:
-        return SignInStatus(None, detail=_serves_configuration(remote))
+        return SignInStatus(None, detail=_serves_configuration(SPEC, remote))
     types = {row.group("type") for row in rows}
     return SignInStatus(True, {"method": "subscription"} if "oauth" in types else {})
 
@@ -541,10 +760,181 @@ def parse_models(out: ProbeOutput) -> tuple[tuple[EngineModel, ...], str | None]
         if model in seen or not (model_id_ok(model) and _MODEL_LINE.fullmatch(model)):
             continue
         seen.add(model)
-        options.append(EngineModel(model, model))
+        provider = signins.provider_of(model)
+        group = signins.name_of(provider) if provider else None
+        options.append(EngineModel(model, signins.short(model), group))
         if len(options) >= MAX_MODELS:
             break
     return tuple(options), recent_model(seen)
+
+
+#: The release of OpenCode 2 whose confinement was checked against the real program.
+MIN_VERSION_2 = "2.5.1"
+#: How long ``auth list --standalone`` may take: it starts OpenCode's server in
+#: its own process first, 0.7 to 0.8 s on opencode 2.5.1.
+STATUS_TIMEOUT_2_S = 20.0
+#: The key under ``_meta`` of opencode 2.5.1's ``session_info_update`` for a
+#: model call it will try again: ``{attempt, nextRetryAt, error: {type, message}}``,
+#: or null once the next try starts.
+RETRY_META = "opencode/retry"
+_SIGN_IN_TYPES = {"key": "api", "oauth": "oauth", "external": "oauth"}
+
+
+def permissions_2(bridge_name: str | None) -> list[dict[str, str]]:
+    """opencode 2.5.1's ``permissions`` for a turn: every action on every
+    resource denied, then the bridge's tools allowed. An MCP tool's action is
+    ``<server>_<tool>``, the name the model calls it by. Its last matching rule
+    wins, and it offers no tool whose action can only be denied."""
+    rules = [{"action": "*", "resource": "*", "effect": "deny"}]
+    if bridge_name:
+        rules.append({"action": f"{bridge_name}_*", "resource": "*", "effect": "allow"})
+    return rules
+
+
+def launch_config_2(bridge_name: str | None) -> str:
+    """``OPENCODE_CONFIG_CONTENT`` for an opencode 2.5.1 child.
+
+    Security invariant: opencode 2.5.1 reads this document after the global,
+    project, integration and remote ones and adds each document's agent rules
+    after every global rule, so the ``build`` agent's rules here come last and
+    win. Automations, which run sessions of their own, and the hidden
+    ``title`` agent's model call are off.
+    """
+    rules = permissions_2(bridge_name)
+    return json.dumps(
+        {
+            "automations": False,
+            "default_agent": "build",
+            "permissions": rules,
+            "agents": {"build": {"permissions": rules}, "title": {"disabled": True}},
+        }
+    )
+
+
+def turn_env_2(
+    _env: Mapping[str, str], bridge_name: str | None, _web: bool, _model: str | None
+) -> dict[str, str]:
+    return {"OPENCODE_CONFIG_CONTENT": launch_config_2(bridge_name)}
+
+
+def system_folder() -> Path:
+    """Where opencode 2.5.1 takes configuration for the whole machine, which it
+    loads before every other source: ``ProgramData\\opencode`` on the drive
+    Windows is on, ``/Library/Application Support/opencode`` on macOS and
+    ``/etc/opencode`` elsewhere."""
+    if sys.platform == "win32":
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(260)
+        length = ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buffer, len(buffer))
+        windows = buffer.value if 0 < length < len(buffer) else os.environ.get("SystemRoot", "C:\\")
+        return Path(os.path.splitdrive(windows)[0] + "\\") / "ProgramData" / "opencode"
+    if sys.platform == "darwin":
+        return Path("/Library/Application Support/opencode")
+    return Path("/etc/opencode")
+
+
+def managed_configuration_2() -> str | None:
+    """Why OpenCode 2 cannot run while the machine holds configuration for every
+    OpenCode on it, or None. An existence check alone: nothing is read."""
+    folder = system_folder()
+    if not folder.is_dir():
+        return None
+    container = discovery.command_context(remote_client=True).container
+    remove = (
+        f"Remove it inside the container with docker exec -u root -it {container} rm -r "
+        f"{shlex.quote(str(folder))}"
+        if container is not None
+        else "Remove it, or ask whoever manages this machine to"
+    )
+    return (
+        f"This machine has {TITLE} settings for every account on it, in {folder}. {TITLE} "
+        "loads them with everything OpenAlgo sets, so they could give it tools OpenAlgo "
+        f"does not allow, and OpenAlgo does not run {TITLE} while that folder is there. "
+        f"{remove}, then choose Check again in Agent settings."
+    )
+
+
+def parse_integrations(out: ProbeOutput) -> SignInStatus:
+    """``opencode auth list --standalone --format json`` on opencode 2.5.1: each
+    provider with a stored sign-in as ``{id, name, connections}``, a
+    connection by type and method only, never its key.
+
+    Security invariant: a sign-in to a server that serves configuration, whose
+    id is that server's address, refuses OpenCode, as on opencode 1.19.
+    """
+    try:
+        listed = json.loads(out.stdout or "null") if out.returncode in (0, None) else None
+    except (ValueError, RecursionError):
+        listed = None
+    if not isinstance(listed, list):
+        return SignInStatus(None)
+    rows: list[tuple[str, str, str]] = []
+    remote: list[str] = []
+    for entry in listed:
+        if not isinstance(entry, dict):
+            return SignInStatus(None)
+        provider, name = entry.get("id"), entry.get("name")
+        connections = entry.get("connections")
+        if not isinstance(provider, str) or not isinstance(connections, list):
+            return SignInStatus(None)
+        shown = name if isinstance(name, str) else provider
+        if provider.startswith(("http://", "https://")):
+            remote.append(shown)
+            continue
+        methods = {
+            _SIGN_IN_TYPES.get(str(connection.get("method")), "api")
+            for connection in connections
+            if isinstance(connection, dict)
+        }
+        if methods:
+            rows.append((provider, shown, "oauth" if "oauth" in methods else "api"))
+    if remote:
+        return SignInStatus(None, detail=_serves_configuration(SPEC_2, remote))
+    signins.remember_providers(rows)
+    if not rows:
+        return SignInStatus(True, {"method": "free"})
+    oauth = any(kind == "oauth" for _, _, kind in rows)
+    return SignInStatus(True, {"method": "subscription"} if oauth else {})
+
+
+def acp_models_2(
+    pairs: Sequence[tuple[str, str]], current: str | None
+) -> tuple[tuple[EngineModel, ...], str | None]:
+    """opencode 2.5.1's models, as the model option of a new session offers them:
+    ``provider/model`` values in its order, grouped by sign-in. The default is
+    the trader's most recent of them (:func:`recent_model`), else the
+    session's own."""
+    options: list[EngineModel] = []
+    for value, _name in pairs:
+        if not (model_id_ok(value) and _MODEL_LINE.fullmatch(value)):
+            continue
+        provider = signins.provider_of(value)
+        group = signins.name_of(provider) if provider else None
+        options.append(EngineModel(value, signins.short(value), group))
+        if len(options) >= MAX_MODELS:
+            break
+    listed = {option.id for option in options}
+    default = recent_model(listed) or (current if current in listed else None)
+    return tuple(options), default
+
+
+def retry_failure(update: Mapping[str, Any], model: str | None) -> ModelFailure | None:
+    """A model call opencode 2.5.1 will try again, from its ``session_info_update``."""
+    meta = update.get("_meta")
+    retry = meta.get(RETRY_META) if isinstance(meta, dict) else None
+    error = retry.get("error") if isinstance(retry, dict) else None
+    if not isinstance(error, dict):
+        return None
+    words = " ".join(
+        part for part in (error.get("type"), error.get("message")) if isinstance(part, str)
+    )
+    return _model_failure(SPEC_2, words, model)
+
+
+def _for_version(version: str | None) -> EngineSpec:
+    triple = version_triple(version)
+    return SPEC_2 if triple is not None and triple[0] >= 2 else SPEC
 
 
 SPEC = EngineSpec(
@@ -596,14 +986,20 @@ SPEC = EngineSpec(
         },
     },
     launch=AcpLaunch(
-        args=("acp",),
+        args=("acp", "--print-logs", "--log-level", "ERROR"),
         turn_env=turn_env,
         model_option="model",
         own_calls_end_first=True,
         refusal=refusal_tools,
         error_sentence=error_sentence,
         session_gone=session_gone,
+        stderr_failure=stderr_failure,
+        failure_of=failure_of,
+        outcome=signins.record,
     ),
+    row_name=signins.row_name,
+    hooks={"stderr_logged": logged_stderr},
+    sign_ins=signins.snapshot,
     bridge_mount="acp_stdio",
     confinement=Confinement(
         lever=(
@@ -633,4 +1029,83 @@ SPEC = EngineSpec(
         "OPENCODE_DB": "opencode.db",
         "OPENCODE_TEST_MANAGED_CONFIG_DIR": "managed",
     },
+    # opencode 2.5.1 makes <XDG_CACHE_HOME>/opencode/bin even for --version.
+    version_keeps_out=("XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "OPENCODE_DB"),
+    by_version=_for_version,
+)
+
+# opencode 2.5.1 keeps its sign-ins, sessions and automations in one database,
+# and every server it starts, an acp child's own included, runs the automation
+# scheduler on that database. So each OpenAlgo install runs it as an OpenCode of
+# its own: home, data folder (XDG_DATA_HOME), database (OPENCODE_DB), global
+# configuration folder (OPENCODE_CONFIG_DIR), and the cache (XDG_CACHE_HOME,
+# where 2.5.1 keeps provider and plugin packages) and state folders, all in
+# that install's folder, never the trader's. A new database imports the
+# sign-ins file of its data folder, and this data folder has none. The trader
+# signs it in once with `auth login --standalone` in that folder; its sign-in
+# listing starts a server, so only the background check runs it.
+SPEC_2 = replace(
+    SPEC,
+    min_version=MIN_VERSION_2,
+    sign_in=replace(
+        SPEC.sign_in,
+        terminal_args=("auth", "login", "--standalone"),
+        logout_args=("auth", "logout", "--standalone"),
+        terminal_in_own_home=True,
+    ),
+    status=StatusCheck(
+        args=("auth", "list", "--standalone", "--format", "json"),
+        parse=parse_integrations,
+        gates_turns=True,
+        refuse=managed_configuration_2,
+        background_only=True,
+        timeout_s=STATUS_TIMEOUT_2_S,
+    ),
+    env_switches={
+        "*": {
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+            "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+            "OPENCODE_DISABLE_CLAUDE_CODE": "1",
+            "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+            "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1",
+        },
+        "turn": {"OPENCODE_CONFIG_CONTENT": launch_config_2(None)},
+    },
+    launch=replace(
+        SPEC.launch,
+        args=("acp",),
+        turn_env=turn_env_2,
+        stderr_failure=None,
+        info_failure=retry_failure,
+        error_sentence=error_sentence_2,
+        # opencode 2.5.1 marks a session busy (time_suspended) while a prompt
+        # runs in it, and a background service started on that database takes
+        # up every busy session, and any with work waiting (wake_on_restart),
+        # with that service's own tools.
+        settles_sessions=True,
+    ),
+    confinement=replace(
+        SPEC.confinement,
+        lever=(
+            "OPENCODE_CONFIG_CONTENT denies every action on every resource and allows only "
+            "<bridge>_*, globally and for the build agent; project configuration, automations "
+            "and Claude Code's files off; no file system or terminal on offer"
+        ),
+    ),
+    models=ModelList(
+        live_args=("acp",),
+        acp_models=acp_models_2,
+        signs_in=True,
+        default_named=True,
+        default_unlisted=recent_model,
+    ),
+    private_paths={
+        "OPENCODE_CONFIG_DIR": "config",
+        "XDG_DATA_HOME": "data",
+        "XDG_CACHE_HOME": "cache",
+        "XDG_STATE_HOME": "state",
+        "OPENCODE_DB": "data/opencode/opencode.db",
+    },
+    version_keeps_out=("XDG_DATA_HOME", "OPENCODE_DB"),
+    private_home_per_instance=True,
 )

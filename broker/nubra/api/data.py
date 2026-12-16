@@ -262,7 +262,7 @@ def get_api_response(endpoint, auth, method="GET", payload=""):
                 raise NubraSessionExpired()
 
             if response.status_code == 403:
-                logger.debug(f"Debug - API returned 403 Forbidden. Headers: {headers}")
+                logger.debug("Debug - API returned 403 Forbidden")
                 logger.debug(f"Debug - Response text: {response.text}")
                 raise Exception("Authentication failed. Please check your auth token.")
 
@@ -345,7 +345,7 @@ class BrokerData:
                     except Exception:
                         pass
 
-                logger.info("Creating new Nubra WebSocket connection")
+                logger.debug("Creating new Nubra WebSocket connection")
                 ws = NubraWebSocket(self.auth_token)
                 ws.connect()
 
@@ -361,7 +361,7 @@ class BrokerData:
                     return None
 
                 self._websocket = ws
-                logger.info("Nubra WebSocket connected successfully")
+                logger.debug("Nubra WebSocket connected successfully")
                 return self._websocket
 
             except Exception as e:
@@ -611,7 +611,7 @@ class BrokerData:
                 logger.warning(f"Invalid token '{token}' for {symbol}. REST API requires numeric ref_id.")
                 return None
 
-            logger.info(f"Fetching REST quotes for {symbol} on {exchange} with token {token}")
+            logger.debug(f"Fetching REST quotes for {symbol} on {exchange} with token {token}")
 
             # Call Nubra's orderbooks API with 1 level of depth for quotes
             response = get_api_response(
@@ -727,7 +727,7 @@ class BrokerData:
                 websocket.subscribe_orderbook(all_tokens)
                 websocket.change_orderbook_depth(5)
                 websocket.subscribe_greeks(all_tokens)
-                logger.info(f"Batch subscribed {len(all_tokens)} orderbook+greeks tokens")
+                logger.debug(f"Batch subscribed {len(all_tokens)} orderbook+greeks tokens")
 
             # --- Batch subscribe OHLCV (indices) ---
             for symbol, exchange, br_symbol, ws_exchange in index_items:
@@ -1385,7 +1385,7 @@ class BrokerData:
                 return None
 
             token_int = int(token)
-            logger.info(f"Subscribing to WS orderbook+greeks for token {token_int}")
+            logger.debug(f"Subscribing to WS orderbook+greeks for token {token_int}")
             success = websocket.subscribe_orderbook([token_int])
             if not success:
                 return None
@@ -1474,7 +1474,7 @@ class BrokerData:
                 logger.warning(f"Invalid token '{token}' for {symbol}. REST requires numeric ref_id.")
                 return None
 
-            logger.info(f"Fetching REST depth for {symbol} on {exchange} with token {token}")
+            logger.debug(f"Fetching REST depth for {symbol} on {exchange} with token {token}")
 
             response = get_api_response(
                 f"/orderbooks/{token}?levels=5", self.auth_token, "GET"

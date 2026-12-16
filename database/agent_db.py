@@ -94,7 +94,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Mapped, Query, mapped_column, scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, Query, Session, mapped_column, scoped_session, sessionmaker
 
 from database import agent_vault
 from database.agent_vault import SecretUnreadable, VaultUnavailable
@@ -141,6 +141,8 @@ PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
 ENGINE_PROVIDER_KIND = "engine"
+#: An engine row's ``model_name`` is ``<engine kind>/<model id or this>``.
+DEFAULT_MODEL = "default"
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -232,6 +234,10 @@ SETTING_SKILLS_OFFER = "skills_offer"
 #: "Pause all": no routine of any bot starts a run while it is true; absent is false.
 SETTING_AUTOMATIONS_PAUSED = "automations_paused"
 SETTING_LAST_PICKED_MODEL = "last_picked_model"
+#: This install's name for itself among OpenAlgo installs that share an account's
+#: engine folders: written once (:func:`setting_once`) and never changed, since an
+#: engine's own data for this install is kept under it.
+SETTING_ENGINE_INSTANCE = "engine_instance"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
@@ -1557,6 +1563,20 @@ def _secret_index(names: list[str]) -> dict[str, AgSecret]:
 # ---------------------------------------------------------------------------
 
 
+def shown_name(row: AgProviderModel) -> str:
+    """The row's name wherever OpenAlgo shows it: an OpenCode row still named as
+    it was when it was added is named by its sign-in, its stored name and model
+    kept."""
+    kind, _, model = str(row.model_name or "").partition("/")
+    if row.provider_kind != ENGINE_PROVIDER_KIND or kind != "opencode" or not model:
+        return row.display_name
+    from services.agent.engines.acp import opencode_signins
+
+    return opencode_signins.shown_row_name(
+        row.display_name, None if model == DEFAULT_MODEL else model
+    )
+
+
 def provider_model_to_dict(
     row: AgProviderModel, secret_index: dict[str, AgSecret] | None = None
 ) -> dict:
@@ -1585,7 +1605,7 @@ def provider_model_to_dict(
         "id": row.id,
         "provider_kind": row.provider_kind,
         "model_name": row.model_name,
-        "display_name": row.display_name,
+        "display_name": shown_name(row),
         "base_url": row.base_url,
         "enabled": bool(row.enabled),
         "is_default": bool(row.is_default),
@@ -2753,6 +2773,33 @@ def set_setting(key: str, value: str | None) -> bool:
         _settings_cache.pop(key, None)
         logger.exception("Could not write agent setting %s", key)
         return False
+
+
+def setting_once(key: str, value: str) -> str | None:
+    """The setting's stored value, first writing ``value`` only when the key has no
+    row. A stored value is never changed: of two processes writing at once, the
+    first write is what both read back. Runs in a session of its own, closed before
+    it returns, so a caller on any thread is left with no transaction open.
+
+    Returns:
+        The stored value, or None when it could not be read or written.
+    """
+    try:
+        with Session(engine) as session:
+            row = session.get(AgSetting, key)
+            if row is None:
+                session.add(AgSetting(key=key, value=value))
+                try:
+                    session.commit()
+                except IntegrityError:
+                    session.rollback()
+                row = session.get(AgSetting, key)
+            stored = row.value if row is not None else None
+    except SQLAlchemyError:
+        logger.exception("Could not keep agent setting %s", key)
+        return None
+    _settings_cache.invalidate(key)
+    return stored or None
 
 
 def forget_cached_settings(keys: Iterable[str]) -> None:

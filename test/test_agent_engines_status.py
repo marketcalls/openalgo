@@ -323,6 +323,7 @@ def test_engine_names_are_plain_text():
         "Codex",
         "Grok Build",
         "OpenCode",
+        "Antigravity",
     ]
 
 
