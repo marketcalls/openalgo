@@ -2583,6 +2583,24 @@ class TestSecondRelease:
                 True,
             ),
             (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "Bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "read",
+                False,
+            ),
+            (
                 'No tool named "read" is currently available. '
                 "Please use a tool from the available tool list.",
                 "bash",

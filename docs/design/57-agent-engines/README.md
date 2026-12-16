@@ -1075,16 +1075,20 @@ of the system's) are under that folder too (`EngineSpec.private_paths`).
 model only the bridge's tools: bash, read, edit, webfetch, task and the tools
 of the operator's own MCP servers are absent, and a call of one is answered
 "Model tried to call unavailable tool 'invalid'. Available tools: ...".
-opencode 2.5.1's session runner answers it 'No tool named "bash" is
+opencode 2.5.1's session runner answers it 'No tool named "read" is
 currently available. Please use a tool from the available tool list.'
-(`opencode.UNOFFERED_2`). That counts as a refusal (`AcpLaunch.denied`,
+(`opencode.UNOFFERED_2`). Its built-in tool input repair runs a call of
+`bash` or `Bash` as one of `shell`, so a bash call's refusal names `shell`
+(`opencode.REPAIRED_2`). That counts as a refusal (`AcpLaunch.denied`,
 `opencode.unoffered_refused_2`) only as the whole text of a failed call
-whose tool it names, and never for a name under OpenAlgo's bridge prefix
-`oa_`; anything else is a breach. Known open risk: a tool of an operator's
-MCP server that OpenCode did run could answer with those words naming
-itself; CI's real-program check configures such a server and requires that
-OpenCode never offers its tool. OpenCode announces each call as `in_progress` before it looks the tool up, so
-its own calls are judged when they end. Checked against the real program
+whose tool it names, or the tool the repair runs that call as, and never
+for a name under OpenAlgo's bridge prefix `oa_`; anything else is a breach.
+Known open risk: a tool OpenCode did run, its shell or a tool of an
+operator's MCP server, could fail with those words as its whole output; CI's
+real-program check configures such a server and requires that OpenCode
+offers the model only the bridge's tools.
+OpenCode announces each call as `in_progress` before it looks the tool up,
+so its own calls are judged when they end. Checked against the real program
 offline, in a home holding a hostile `~/.config/opencode` and `~/.opencode`
 (`"*"` then allow rules, an agent allowing bash and webfetch, a user MCP
 server, an AGENTS.md): a scripted local model asked in turn for bash, read,

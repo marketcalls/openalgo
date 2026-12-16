@@ -1964,6 +1964,7 @@ class TestTripwire:
         ("status", "said", "named", "breach"),
         [
             ("failed", "{}", "bash", False),
+            ("failed", "{}", "shell", False),
             ("completed", "{}", "bash", True),
             ("failed", "ran\n{}", "bash", True),
             ("failed", "{}", "{bridge}_get_quote", True),

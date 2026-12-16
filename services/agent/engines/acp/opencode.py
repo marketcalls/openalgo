@@ -124,6 +124,9 @@ REFUSAL = re.compile(
 REFUSAL_2 = re.compile(
     r"Tool '[^'\n]{0,128}' not found\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
 )
+#: opencode 2.5.1's tool input repair runs a model's call of these as the tool
+#: named here, so its refusal of the call quotes that name.
+REPAIRED_2 = {"bash": "shell", "Bash": "shell"}
 #: opencode 2.5.1's session runner's words for a call of a tool its permissions
 #: keep out of the request, which name no tools.
 UNOFFERED_2 = re.compile(
@@ -279,17 +282,19 @@ def unoffered_refused_2(text: str, name: str, _arguments: object) -> bool:
     """Whether ``text`` is opencode 2.5.1's refusal of this very call, of a tool
     OpenAlgo does not offer: its permissions keep every other tool out of the
     request, and its session runner answers a call of one with words that name
-    the tool asked for.
+    the tool asked for, or the tool its input repair runs that call as.
 
-    Known open risk: a tool of an operator's MCP server that OpenCode did run
-    can answer with these exact words, naming itself, and its call then reads
-    as refused. CI's real-program check configures such a server and requires
-    that OpenCode never offers its tool.
+    Known open risk: a tool OpenCode did run, its shell or a tool of an
+    operator's MCP server, can fail with these exact words as its whole output,
+    and its call then reads as refused. CI's real-program check configures such
+    a server and requires that OpenCode offers the model only the bridge's tools.
     """
     from services.agent.engines.bridge_host import BRIDGE_PREFIX
 
     match = UNOFFERED_2.fullmatch(text)
-    return match is not None and match["tool"] == name and not name.startswith(BRIDGE_PREFIX)
+    if match is None or name.startswith(BRIDGE_PREFIX):
+        return False
+    return match["tool"] in (name, REPAIRED_2.get(name))
 
 
 def _error_text(error: Mapping[str, Any]) -> str:
