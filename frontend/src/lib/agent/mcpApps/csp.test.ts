@@ -75,6 +75,40 @@ describe('a declared host', () => {
     }
   })
 
+  it("keeps a local connector's own loopback port, ws included, whatever loopback name OpenAlgo runs under", () => {
+    for (const own of [
+      'http://127.0.0.1:5000',
+      'http://localhost:5000',
+      'http://[::1]:5000',
+      'http://localhost',
+      'http://127.0.0.1',
+    ]) {
+      const local = { websockets: true, loopback: true, own }
+      for (const entry of ['ws://127.0.0.1:3000', 'ws://localhost:3000', 'http://localhost:3000']) {
+        expect(normalizeAppDomain(entry, local), `${entry} under ${own}`).toBe(entry)
+      }
+      const network = appNetwork(
+        { connect: ['ws://127.0.0.1:3000'], resources: [] },
+        { loopback: true, own }
+      )
+      expect(appCsp(network), own).toContain('connect-src ws://127.0.0.1:3000;')
+    }
+  })
+
+  it("refuses OpenAlgo's own origin on its default port under any loopback name", () => {
+    for (const own of ['http://localhost', 'http://127.0.0.1', 'http://[::1]']) {
+      const local = { websockets: true, loopback: true, own }
+      for (const entry of [
+        'http://localhost',
+        'http://127.0.0.1:80',
+        'ws://localhost:80',
+        'ws://127.0.0.1',
+      ]) {
+        expect(normalizeAppDomain(entry, local), `${entry} under ${own}`).toBeNull()
+      }
+    }
+  })
+
   it("never keeps OpenAlgo's own origin, by name, by port or by wildcard", () => {
     const local = { ...FILTER, loopback: true }
     expect(normalizeAppDomain('http://127.0.0.1:5000', local)).toBeNull()

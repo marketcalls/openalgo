@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMcpApp } from '@/api/agent'
 import type { ViewPage } from '@/api/agentApps'
@@ -204,6 +204,34 @@ describe('a connector view card', () => {
       7,
       expect.objectContaining({ approval: { id: 'ap1', approved: false } })
     )
+  })
+
+  it('refuses a call whose approval lapsed without a strip, and shows any other refusal', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const lapsed = 'That approval is not open for this call any more. The view can ask again.'
+    api.callViewRpc.mockImplementation(
+      async (chat: number, request: { approval?: { approved: boolean } }) =>
+        request.approval?.approved
+          ? { ok: false, status: 403, code: -32000, message: lapsed, approvalClosed: true }
+          : askFirst(chat, request)
+    )
+    card()
+    await drawn()
+    const adapter = mounted.adapter as AppFrameAdapter
+    const asked = adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
+    fireEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Allow once' })
+    )
+    await expect(asked).rejects.toMatchObject({ message: lapsed })
+    await act(async () => {})
+    expect(screen.queryByText(lapsed)).toBeNull()
+
+    const blocked = 'save_checkpoint on Excalidraw is blocked in Settings.'
+    api.callViewRpc.mockResolvedValue({ ok: false, status: 403, code: -32000, message: blocked })
+    await expect(
+      adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
+    ).rejects.toMatchObject({ message: blocked })
+    expect(await screen.findByText(blocked)).toBeInTheDocument()
   })
 
   it('asks about one link at a time and refuses another meanwhile', async () => {

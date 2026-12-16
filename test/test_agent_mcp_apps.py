@@ -632,6 +632,32 @@ class TestTheFramePage:
         assert answer.headers["Content-Security-Policy"] == FRAME_POLICY
         assert client.get("/login").headers["Referrer-Policy"] != "no-referrer"
 
+    @pytest.mark.parametrize(
+        ("sent", "kept"),
+        [("no-referrer", True), ("same-origin", True), ("unsafe-url", False), ("origin", False)],
+    )
+    def test_a_route_keeps_only_a_stricter_referrer_policy_of_its_own(
+        self, monkeypatch, sent, kept
+    ):
+        from flask import Flask, Response
+
+        from csp import apply_csp_middleware
+
+        default = "strict-origin-when-cross-origin"
+        monkeypatch.setenv("REFERRER_POLICY", default)
+        app = Flask(__name__)
+
+        @app.get("/own")
+        def own() -> Response:
+            response = Response("ok")
+            response.headers["Referrer-Policy"] = sent
+            return response
+
+        apply_csp_middleware(app)
+
+        answer = app.test_client().get("/own")
+        assert answer.headers["Referrer-Policy"] == (sent if kept else default)
+
     def test_it_holds_no_view_and_takes_one_only_from_the_chat_that_holds_it(self):
         from blueprints.agent_apps import FRAME_PAGE
 
@@ -794,6 +820,7 @@ class TestAViewsCalls:
 
         again = self._rpc(chats.mine, page, "tools/call", params, approval=allowed)
         assert again.status_code == 403 and server.methods().count("tools/call") == 1
+        assert again.get_json()["approval_closed"] is True
 
     def test_a_lapsed_approval_runs_nothing(self, monkeypatch, chats):
         from services.agent import mcp_app_approvals
@@ -809,6 +836,7 @@ class TestAViewsCalls:
         answer = self._rpc(chats.mine, page, "tools/call", params, approval=allowed)
 
         assert answer.status_code == 403 and "tools/call" not in server.methods()
+        assert answer.get_json()["approval_closed"] is True
 
     def test_a_bare_approved_flag_runs_nothing(self, monkeypatch, chats):
         server = self._asks_first(monkeypatch)
