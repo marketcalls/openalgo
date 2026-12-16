@@ -218,7 +218,10 @@ describe('EnginesPanel', () => {
     served = listing([opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'absent' } })])
     api.installEngine.mockImplementation(async () => {
       served = listing([
-        opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'installing', done: 40_000_000 } }),
+        opencodeSnapshot({
+          ...missing,
+          own_copy: { ...copy, state: 'installing', done: 40_000_000 },
+        }),
       ])
     })
     const user = userEvent.setup()

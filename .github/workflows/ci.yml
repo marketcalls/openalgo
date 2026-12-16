@@ -166,6 +166,7 @@ jobs:
             test/test_agent_engines_acp_hooks.py \
             test/test_agent_engines_bridge_http.py \
             test/test_agent_engines_opencode.py \
+            test/test_agent_engines_standalone.py \
             test/test_agent_engines_antigravity.py \
             test/test_agent_engines_first_run.py \
             test/test_agent_engines_steer.py \
@@ -568,6 +569,7 @@ jobs:
           test/test_agent_engines_acp_hooks.py
           test/test_agent_engines_bridge_http.py
           test/test_agent_engines_opencode.py
+          test/test_agent_engines_standalone.py
           test/test_agent_engines_antigravity.py
           test/test_agent_engines_first_run.py
           test/test_agent_engines_steer.py

@@ -319,9 +319,9 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
   const name = `${engine.title} ${copy.version}`
   if (copy.state === 'installing') {
     return (
-      <p className="text-sm text-muted-foreground" role="status">
+      <output className="block text-sm text-muted-foreground">
         Installing {name} for OpenAlgo: {megabytes(copy.done)} of {megabytes(copy.bytes)} MB.
-      </p>
+      </output>
     )
   }
   const failed = install.error
@@ -332,16 +332,11 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked
-        against the release OpenAlgo was tested on. A copy you install yourself always comes first.
+        Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked against
+        the release OpenAlgo was tested on. A copy you install yourself always comes first.
       </p>
       {failed ? <p className="text-sm text-destructive">{failed}</p> : null}
-      <Button
-        type="button"
-        size="sm"
-        disabled={install.isPending}
-        onClick={() => install.mutate()}
-      >
+      <Button type="button" size="sm" disabled={install.isPending} onClick={() => install.mutate()}>
         {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
       </Button>
     </div>
