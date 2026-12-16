@@ -26,12 +26,11 @@ def stub_symbols(monkeypatch):
     monkeypatch.setattr(
         order_data, "get_symbol", lambda token, e: {"B-BTC_USDT": "BTCUSDTFUT"}.get(token)
     )
-    monkeypatch.setattr(
-        order_data, "get_oa_symbol", lambda name, e: {"BTCINR": "BTCINR"}.get(name)
-    )
+    monkeypatch.setattr(order_data, "get_oa_symbol", lambda name, e: {"BTCINR": "BTCINR"}.get(name))
 
 
 # -- signing -----------------------------------------------------------------
+
 
 def test_signature_is_hmac_of_the_exact_body():
     body, headers = build_signed_request({"side": "buy"}, "KEY", "SECRET")
@@ -44,6 +43,7 @@ def test_signature_is_hmac_of_the_exact_body():
 
 
 # -- numbers -----------------------------------------------------------------
+
 
 @pytest.mark.parametrize("raw", [None, "", " ", "-", "nan", float("inf"), True])
 def test_to_number_rejects_blank_and_non_finite(raw):
@@ -59,25 +59,43 @@ def test_to_number_and_plain_string():
 
 # -- master contract ---------------------------------------------------------
 
+
 def test_spot_rows():
     markets = [
-        {"coindcx_name": "BTCINR", "pair": "I-BTC_INR", "status": "active",
-         "target_currency_short_name": "BTC", "step": 1e-05, "min_quantity": 1e-05,
-         "base_currency_precision": 1},
+        {
+            "coindcx_name": "BTCINR",
+            "pair": "I-BTC_INR",
+            "status": "active",
+            "target_currency_short_name": "BTC",
+            "step": 1e-05,
+            "min_quantity": 1e-05,
+            "base_currency_precision": 1,
+        },
         {"coindcx_name": "DEADINR", "pair": "I-DEAD_INR", "status": "inactive"},
     ]
     df = mc.process_spot_markets(markets)
     assert len(df) == 1
     row = df.iloc[0]
-    assert (row.symbol, row.brsymbol, row.token, row["name"]) == ("BTCINR", "BTCINR", "S:I-BTC_INR", "BTC")
+    assert (row.symbol, row.brsymbol, row.token, row["name"]) == (
+        "BTCINR",
+        "BTCINR",
+        "S:I-BTC_INR",
+        "BTC",
+    )
     assert (row.exchange, row.brexchange, row.instrumenttype) == ("CRYPTO", "COINDCX", "SPOT")
     assert row.tick_size == pytest.approx(0.1)
 
 
 def test_futures_rows_skip_exit_only_and_inactive():
     instruments = [
-        {"pair": "B-BTC_USDT", "status": "active", "price_increment": 0.1,
-         "quantity_increment": 0.001, "min_quantity": 0.001, "unit_contract_value": 1.0},
+        {
+            "pair": "B-BTC_USDT",
+            "status": "active",
+            "price_increment": 0.1,
+            "quantity_increment": 0.001,
+            "min_quantity": 0.001,
+            "unit_contract_value": 1.0,
+        },
         {"pair": "B-OLD_USDT", "status": "active", "exit_only": True},
         {"pair": "B-GONE_USDT", "status": "inactive"},
     ]
@@ -85,22 +103,34 @@ def test_futures_rows_skip_exit_only_and_inactive():
     assert list(df.symbol) == ["BTCUSDTFUT"]
     row = df.iloc[0]
     assert (row.token, row.brsymbol, row["name"], row.instrumenttype) == (
-        "B-BTC_USDT", "B-BTC_USDT", "BTC", "PERPFUT")
+        "B-BTC_USDT",
+        "B-BTC_USDT",
+        "BTC",
+        "PERPFUT",
+    )
     assert row.expiry == ""
 
 
 def test_spot_and_futures_tokens_never_collide():
     spot = mc.process_spot_markets(
-        [{"coindcx_name": "BTCUSDT", "pair": "B-BTC_USDT", "status": "active"}])
+        [{"coindcx_name": "BTCUSDT", "pair": "B-BTC_USDT", "status": "active"}]
+    )
     fut = mc.process_futures_instruments([{"pair": "B-BTC_USDT", "status": "active"}])
     assert set(spot.token).isdisjoint(set(fut.token))
 
 
 # -- order payloads ----------------------------------------------------------
 
+
 def _order(**kw):
-    base = {"symbol": "BTCUSDTFUT", "exchange": "CRYPTO", "action": "BUY",
-            "quantity": "0.5", "pricetype": "MARKET", "product": "NRML"}
+    base = {
+        "symbol": "BTCUSDTFUT",
+        "exchange": "CRYPTO",
+        "action": "BUY",
+        "quantity": "0.5",
+        "pricetype": "MARKET",
+        "product": "NRML",
+    }
     base.update(kw)
     return base
 
@@ -114,7 +144,8 @@ def test_futures_market_has_no_price_and_no_time_in_force():
 
 def test_futures_stop_orders():
     sl = transform_data.build_futures_order(
-        _order(pricetype="SL", price="100", trigger_price="99"), FUT)
+        _order(pricetype="SL", price="100", trigger_price="99"), FUT
+    )
     assert (sl["order_type"], sl["price"], sl["stop_price"]) == ("stop_limit", "100", "99")
     slm = transform_data.build_futures_order(_order(pricetype="SL-M", trigger_price="99"), FUT)
     assert slm["order_type"] == "stop_market" and "price" not in slm
@@ -132,7 +163,8 @@ def test_spot_refuses_stop_orders():
 
 def test_spot_limit_payload():
     o = transform_data.build_spot_order(
-        _order(symbol="BTCINR", pricetype="LIMIT", price="4500000", quantity="0.0001"), SPOT)
+        _order(symbol="BTCINR", pricetype="LIMIT", price="4500000", quantity="0.0001"), SPOT
+    )
     assert o["market"] == "BTCINR" and o["price_per_unit"] == "4500000"
     assert o["total_quantity"] == "0.0001" and len(o["client_order_id"]) <= 36
 
@@ -145,6 +177,7 @@ def test_unknown_exchange_and_symbol_refused():
 
 
 # -- order API against a stubbed broker --------------------------------------
+
 
 class Broker:
     """Records private calls and answers from a script of (endpoint -> reply)."""
@@ -166,20 +199,26 @@ def broker(monkeypatch):
         b = Broker(replies)
         monkeypatch.setattr(order_api, "private_request", b)
         return b
+
     return install
 
 
 def test_place_spot_returns_numeric_id(broker):
     b = broker({"/exchange/v1/orders/create": (200, {"orders": [{"id": "815052513"}]})})
-    _, resp, orderid = order_api.place_order_api(_order(symbol="BTCINR", pricetype="LIMIT", price="1"), "k")
+    _, resp, orderid = order_api.place_order_api(
+        _order(symbol="BTCINR", pricetype="LIMIT", price="1"), "k"
+    )
     assert orderid == "815052513" and resp["status"] == "success"
     assert b.calls[0][1]["market"] == "BTCINR"
 
 
 def test_place_refusal_over_http_200_is_an_error(broker):
-    broker({"/exchange/v1/orders/create": (200, {"message": "Insufficient funds", "status": "error"})})
+    broker(
+        {"/exchange/v1/orders/create": (200, {"message": "Insufficient funds", "status": "error"})}
+    )
     r, resp, orderid = order_api.place_order_api(
-        _order(symbol="BTCINR", pricetype="LIMIT", price="1"), "k")
+        _order(symbol="BTCINR", pricetype="LIMIT", price="1"), "k"
+    )
     assert orderid is None and resp["status"] == "error" and "Insufficient" in resp["message"]
     assert r.status == 400
 
@@ -194,14 +233,18 @@ def test_place_futures_wraps_order(broker, monkeypatch):
 
 def test_cancel_routes_by_id_shape(broker):
     ok = {"message": "success", "status": "success", "code": 200}
-    b = broker({
-        "/exchange/v1/orders/cancel": (200, ok),
-        "/exchange/v1/derivatives/futures/orders/cancel": (200, ok),
-    })
+    b = broker(
+        {
+            "/exchange/v1/orders/cancel": (200, ok),
+            "/exchange/v1/derivatives/futures/orders/cancel": (200, ok),
+        }
+    )
     assert order_api.cancel_order("815052513", "k")[1] == 200
     assert order_api.cancel_order("714d2080-1fe3-4c6e-ba81-9d2ac9a46003", "k")[1] == 200
     assert [c[0] for c in b.calls] == [
-        "/exchange/v1/orders/cancel", "/exchange/v1/derivatives/futures/orders/cancel"]
+        "/exchange/v1/orders/cancel",
+        "/exchange/v1/derivatives/futures/orders/cancel",
+    ]
     assert b.calls[0][1] == {"id": 815052513}
 
 
@@ -214,14 +257,16 @@ def test_cancel_failure_reports_broker_message(broker):
 def test_modify_spot_refuses_quantity_change(broker):
     broker({"/exchange/v1/orders/status": (200, {"id": "1", "total_quantity": 2})})
     body, status = order_api.modify_order(
-        {"orderid": "1", "pricetype": "LIMIT", "price": "10", "quantity": "3"}, "k")
+        {"orderid": "1", "pricetype": "LIMIT", "price": "10", "quantity": "3"}, "k"
+    )
     assert status == 400 and "price only" in body["message"]
 
 
 def test_modify_refuses_non_limit(broker):
     broker({})
     body, status = order_api.modify_order(
-        {"orderid": "1", "pricetype": "SL", "price": "10", "quantity": "3"}, "k")
+        {"orderid": "1", "pricetype": "SL", "price": "10", "quantity": "3"}, "k"
+    )
     assert status == 400
 
 
@@ -233,13 +278,19 @@ def test_close_all_reports_read_failure(broker):
 
 def test_close_all_exits_each_position_and_lists_failures(broker):
     exits = iter([(200, {"message": "success", "code": 200}), (400, {"message": "nope"})])
-    b = broker({
-        "/exchange/v1/derivatives/futures/positions": (200, [
-            {"id": "p1", "pair": "B-BTC_USDT", "active_pos": 1.0},
-            {"id": "p2", "pair": "B-ETH_USDT", "active_pos": -2.0},
-            {"id": "p3", "pair": "B-SOL_USDT", "active_pos": 0.0}]),
-        "/exchange/v1/derivatives/futures/positions/exit": lambda body: next(exits),
-    })
+    b = broker(
+        {
+            "/exchange/v1/derivatives/futures/positions": (
+                200,
+                [
+                    {"id": "p1", "pair": "B-BTC_USDT", "active_pos": 1.0},
+                    {"id": "p2", "pair": "B-ETH_USDT", "active_pos": -2.0},
+                    {"id": "p3", "pair": "B-SOL_USDT", "active_pos": 0.0},
+                ],
+            ),
+            "/exchange/v1/derivatives/futures/positions/exit": lambda body: next(exits),
+        }
+    )
     body, status = order_api.close_all_positions("apikey", "k")
     assert status == 500 and "B-ETH_USDT" in body["message"]
     exited = [c[1]["id"] for c in b.calls if c[0].endswith("/exit")]
@@ -262,14 +313,34 @@ def test_positions_read_failure_is_an_error_not_flat(broker):
 
 # -- order book mapping ------------------------------------------------------
 
+
 def test_order_mapping_statuses_and_symbols():
     rows = [
-        {"_kind": "futures", "id": "u1", "pair": "B-BTC_USDT", "side": "sell", "status": "untriggered",
-         "order_type": "stop_market", "total_quantity": 1.0, "remaining_quantity": 1.0,
-         "stop_price": 99.0, "price": 0.0, "created_at": 1797400000000},
-        {"_kind": "spot", "id": "8", "market": "BTCINR", "side": "buy", "status": "partially_filled",
-         "order_type": "limit_order", "total_quantity": 2, "remaining_quantity": 1,
-         "price_per_unit": 10, "created_at": "2026-12-16T05:00:00.000Z"},
+        {
+            "_kind": "futures",
+            "id": "u1",
+            "pair": "B-BTC_USDT",
+            "side": "sell",
+            "status": "untriggered",
+            "order_type": "stop_market",
+            "total_quantity": 1.0,
+            "remaining_quantity": 1.0,
+            "stop_price": 99.0,
+            "price": 0.0,
+            "created_at": 1797400000000,
+        },
+        {
+            "_kind": "spot",
+            "id": "8",
+            "market": "BTCINR",
+            "side": "buy",
+            "status": "partially_filled",
+            "order_type": "limit_order",
+            "total_quantity": 2,
+            "remaining_quantity": 1,
+            "price_per_unit": 10,
+            "created_at": "2026-12-16T05:00:00.000Z",
+        },
     ]
     mapped = order_data.map_order_data(rows)
     out = order_data.transform_order_data(mapped)
@@ -284,3 +355,23 @@ def test_order_mapping_statuses_and_symbols():
 def test_error_dict_passes_through_mapping():
     err = {"status": "error", "message": "x"}
     assert order_data.map_order_data(err) is err
+
+
+# -- login reply -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "reply, ok",
+    [
+        ([{"coindcx_id": "x"}], True),  # as documented
+        ({"coindcx_id": "x"}, True),  # as the live API answers
+        ({"data": {"coindcx_id": "x"}}, True),
+        ({"status": "error", "message": "nope"}, False),
+        ([], False),
+        ({}, False),
+    ],
+)
+def test_login_reply_shapes(reply, ok):
+    from broker.coindcx.api.auth_api import _has_account_id
+
+    assert _has_account_id(reply) is ok

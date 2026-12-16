@@ -12,6 +12,24 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def _has_account_id(data, depth=0):
+    """True when the reply carries a coindcx_id.
+
+    The docs show a one-item list; the live API has answered with a single
+    object, so both are read, and one level of nesting (e.g. a "data" key).
+    """
+    if isinstance(data, list):
+        return bool(data) and _has_account_id(data[0], depth)
+    if isinstance(data, dict):
+        if data.get("coindcx_id"):
+            return True
+        if depth < 2:
+            return any(
+                isinstance(v, (dict, list)) and _has_account_id(v, depth + 1) for v in data.values()
+            )
+    return False
+
+
 def authenticate_broker(code=None):
     """
     Validate the CoinDCX API key and secret.
@@ -38,15 +56,14 @@ def authenticate_broker(code=None):
 
         if response.status_code == 200:
             data = response.json()
-            if (
-                isinstance(data, list)
-                and data
-                and isinstance(data[0], dict)
-                and data[0].get("coindcx_id")
-            ):
+            if _has_account_id(data):
                 logger.info("CoinDCX authentication successful")
                 return api_key, None
-            msg = f"CoinDCX returned an unexpected account reply ({type(data).__name__})"
+            # Account data is private: name the shape and keys, never the values.
+            shape = type(data).__name__
+            if isinstance(data, dict):
+                shape += f" with keys {sorted(str(k) for k in data)[:12]}"
+            msg = f"CoinDCX returned an unexpected account reply ({shape})"
             logger.error(msg)
             return None, msg
 
