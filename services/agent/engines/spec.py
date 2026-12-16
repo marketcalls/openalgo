@@ -683,12 +683,18 @@ class Release:
     (:mod:`services.agent.engines.standalone`): its version, the only hosts its
     downloads and their redirects may reach, each platform's archive by
     ``standalone.release_platform`` key, and per platform the program sha256 of
-    earlier pinned releases, still used until this one is installed."""
+    earlier pinned releases, still used until this one is installed.
+
+    Security invariant: with ``mac_team_id``, a macOS program is installed and
+    used only while ``codesign`` finds it signed with a Developer ID that Apple
+    issued to that team, checked before its first use and again at each start
+    of OpenAlgo; a check that cannot run refuses it."""
 
     version: str
     hosts: tuple[str, ...]
     assets: Mapping[str, ReleaseAsset]
     previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    mac_team_id: str | None = None
 
 
 @dataclass(frozen=True)

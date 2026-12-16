@@ -941,6 +941,10 @@ _RELEASE_URL = "https://github.com/anomalyco/opencode/releases/download/v2.5.1/"
 #: as GitHub's release lists it and its program's as read from that archive.
 RELEASE = Release(
     version="2.5.1",
+    # Anomaly Innovations signs opencode's macOS programs with its Developer ID,
+    # team 5NZ4Q7NXJ4 (opencode 2.3.2 checked with codesign; 2.5.1 checked by
+    # CI's macOS install of this release).
+    mac_team_id="5NZ4Q7NXJ4",
     hosts=("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"),
     assets={
         "win32-x64": ReleaseAsset(
