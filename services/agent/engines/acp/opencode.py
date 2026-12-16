@@ -291,6 +291,11 @@ def _declared(model: str | None, spec: EngineSpec) -> dict[str, Any]:
 
 
 def missing_sign_in(model: str, listed: Collection[str]) -> str | None:
+    """The sign-in ``model`` lacks, as :func:`signins.missing` reads it; a model
+    typed by hand lacks none while ``listed`` offers its provider, which a
+    sign-in or a key saved on the OpenCode card can both bring."""
+    if runs_typed(model, listed):
+        return None
     return signins.missing(option_value(model), listed)
 
 

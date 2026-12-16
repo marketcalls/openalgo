@@ -3462,3 +3462,14 @@ def test_a_model_typed_by_hand_needs_the_sign_in_of_its_provider():
         assert opencode.missing_sign_in(saved, [ZEN_FREE]) == "OpenCode Go"
     finally:
         signins.forget()
+
+
+def test_a_typed_model_under_a_provider_listed_through_a_saved_key_needs_no_sign_in():
+    saved = opencode.typed_saved_id("opencode-go/new-model")
+    assert saved is not None
+    signins.remember_providers([])
+    try:
+        assert opencode.missing_sign_in(saved, ["opencode-go/old-model"]) is None
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) == "OpenCode Go"
+    finally:
+        signins.forget()
