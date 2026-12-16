@@ -127,7 +127,7 @@ REFUSAL_2 = re.compile(
 #: opencode 2.5.1's session runner's words for a call of a tool its permissions
 #: keep out of the request, which name no tools.
 UNOFFERED_2 = re.compile(
-    r'No tool named "[^"\n]{0,128}" is currently available\. '
+    r'No tool named "(?P<tool>[^"\n]{0,128})" is currently available\. '
     r"Please use a tool from the available tool list\."
 )
 
@@ -261,13 +261,9 @@ def refusal_tools(text: str) -> tuple[str, ...] | None:
 
     opencode 1.19.0 answers a call of a tool it does not offer with "Model
     tried to call unavailable tool 'invalid'. Available tools: a, b.", and
-    opencode 2.5.1 with "Tool 'invalid' not found. Available tools: a, b", or
-    from its session runner with 'No tool named "bash" is currently available.
-    Please use a tool from the available tool list.', which lists none.
+    opencode 2.5.1 with "Tool 'invalid' not found. Available tools: a, b".
     """
     stripped = text.strip()
-    if UNOFFERED_2.fullmatch(stripped):
-        return ()
     match = REFUSAL.fullmatch(stripped)
     if match is None:
         match = REFUSAL_2.fullmatch(stripped)
@@ -277,6 +273,23 @@ def refusal_tools(text: str) -> tuple[str, ...] | None:
         return None
     listed = match.group("tools").strip()
     return tuple(name.strip() for name in listed.split(",") if name.strip()) if listed else ()
+
+
+def unoffered_refused_2(text: str, name: str, _arguments: object) -> bool:
+    """Whether ``text`` is opencode 2.5.1's refusal of this very call, of a tool
+    OpenAlgo does not offer: its permissions keep every other tool out of the
+    request, and its session runner answers a call of one with words that name
+    the tool asked for.
+
+    Known open risk: a tool of an operator's MCP server that OpenCode did run
+    can answer with these exact words, naming itself, and its call then reads
+    as refused. CI's real-program check configures such a server and requires
+    that OpenCode never offers its tool.
+    """
+    from services.agent.engines.bridge_host import BRIDGE_PREFIX
+
+    match = UNOFFERED_2.fullmatch(text)
+    return match is not None and match["tool"] == name and not name.startswith(BRIDGE_PREFIX)
 
 
 def _error_text(error: Mapping[str, Any]) -> str:
@@ -309,8 +322,12 @@ _NAMES_CONSOLE = re.compile(r"\bOpenCode (?:Console|Zen)\b|\bopencode\.ai\b", re
 _ANOTHER = "choose a model from another sign-in for OpenCode in Agent settings"
 COMPACTION_FAILED = (
     f"{TITLE} could not shorten this long chat to go on with it. Choose Start fresh in the "
-    "context ring beside Send, or press Ctrl+Shift+K, then send your message again. Or start "
-    "a new chat."
+    "context ring beside Send, or press Ctrl+Shift+K in the message box, then send your "
+    "message again. Or start a new chat."
+)
+WINDOW_TOO_SMALL = (
+    f"This model's context window is too small for {TITLE} 2 to answer in. Choose a model "
+    "with a larger context window for this chat, then send your message again."
 )
 
 
@@ -461,6 +478,29 @@ def error_sentence_2(error: Mapping[str, Any], model: str | None) -> tuple[str, 
     return _error_sentence(SPEC_2, error, model)
 
 
+def fresh_session_error_2(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    """A compaction opencode 2.5.1 cannot finish on a session the turn opened.
+
+    It compacts before a step once its estimate of the prompt passes the
+    model's window less the larger of 15 percent and 16000 tokens. On a new
+    session that estimate is its own instructions and tools with the message,
+    so a fresh session would meet the same failure.
+    """
+    failure, text = _cause(error, model)
+    if failure is None and _COMPACTION.search(text):
+        return ErrorKind.PROVIDER, WINDOW_TOO_SMALL
+    return None
+
+
+def _cause(error: Mapping[str, Any], model: str | None) -> tuple[str | None, str]:
+    text = _error_text(error)
+    failure = _failure(text, error.get("code"), model)
+    data = error.get("data")
+    if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
+        failure = "unreached"
+    return failure, text
+
+
 def _error_sentence(
     spec: EngineSpec, error: Mapping[str, Any], model: str | None
 ) -> tuple[str, str] | None:
@@ -471,11 +511,7 @@ def _error_sentence(
     A key or plan sentence names the sign-in the model answers through, and
     never repeats the provider's words, which can carry a key or an account.
     """
-    text = _error_text(error)
-    failure = _failure(text, error.get("code"), model)
-    data = error.get("data")
-    if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
-        failure = "unreached"
+    failure, text = _cause(error, model)
     if failure is None and _COMPACTION.search(text):
         return ErrorKind.PROVIDER, COMPACTION_FAILED
     return _sentence(spec, failure, model, text)
@@ -1104,6 +1140,8 @@ SPEC_2 = replace(
         stderr_failure=None,
         info_failure=retry_failure,
         error_sentence=error_sentence_2,
+        fresh_session_error=fresh_session_error_2,
+        denied=unoffered_refused_2,
         # opencode 2.5.1 marks a session busy (time_suspended) while a prompt
         # runs in it, and a background service started on that database takes
         # up every busy session, and any with work waiting (wake_on_restart),

@@ -2406,13 +2406,18 @@ def sessions_asked(home: Path) -> list[str]:
 @requires_agno
 def test_a_chat_opencode_2_could_not_compact_goes_on_after_a_fresh_start(client, engines):
     model_id = ready_model(client)
-    second_release(
-        engines.home, turn="error-said", message="Internal error: Compaction produced no summary"
-    )
+    second_release(engines.home, turn="happy")
     confine("opencode")
+    conversation_id = turn_frames(client, model_id)[0]["conversation_id"]
+    set_knobs(
+        engines.home,
+        "opencode",
+        version=SECOND,
+        turn="error-said",
+        message="Internal error: Compaction produced no summary",
+    )
 
-    failed = turn_frames(client, model_id)
-    conversation_id = failed[0]["conversation_id"]
+    failed = turn_frames(client, model_id, conversation_id)
     status, body = ask(client, "post", f"/agent/api/conversations/{conversation_id}/fresh-start")
     set_knobs(engines.home, "opencode", version=SECOND, turn="happy")
     asked_before = len(sessions_asked(engines.home))
@@ -2424,6 +2429,21 @@ def test_a_chat_opencode_2_could_not_compact_goes_on_after_a_fresh_start(client,
     assert status == 200, body
     assert answered[-1] == {"type": "done", "reason": "stop"}, answered
     assert sessions_asked(engines.home)[asked_before:] == ["session/new"]
+
+
+@requires_agno
+def test_a_first_chat_turn_opencode_2_could_not_compact_names_the_models_window(client, engines):
+    model_id = ready_model(client)
+    second_release(
+        engines.home, turn="error-said", message="Internal error: Compaction produced no summary"
+    )
+    confine("opencode")
+
+    failed = turn_frames(client, model_id)
+
+    (error,) = [frame for frame in failed if frame["type"] == "error"]
+    assert (error["kind"], error["message"]) == ("provider", opencode.WINDOW_TOO_SMALL)
+    assert "Start fresh" not in error["message"] and "larger context window" in error["message"]
 
 
 def second_release(home: Path, **knobs: Any) -> None:
@@ -2554,23 +2574,40 @@ class TestSecondRelease:
         assert opencode.refusal_tools("Tool 'bash' ran.") is None
 
     @pytest.mark.parametrize(
-        ("text", "tools"),
+        ("text", "name", "refused"),
         [
             (
                 'No tool named "bash" is currently available. '
                 "Please use a tool from the available tool list.",
-                (),
+                "bash",
+                True,
+            ),
+            (
+                'No tool named "read" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                False,
+            ),
+            (
+                'No tool named "oa_1a2b3c4d_get_quote" is currently available. '
+                "Please use a tool from the available tool list.",
+                "oa_1a2b3c4d_get_quote",
+                False,
             ),
             (
                 'No tool named "bash" is currently available. '
                 "Please use a tool from the available tool list.\nand it ran",
-                None,
+                "bash",
+                False,
             ),
-            ('Done. No tool named "bash" is currently available.', None),
+            ('Done. No tool named "bash" is currently available.', "bash", False),
         ],
     )
-    def test_its_runners_refusal_of_a_tool_it_does_not_offer_names_none(self, text, tools):
-        assert opencode.refusal_tools(text) == tools
+    def test_its_runners_refusal_counts_for_that_very_call_of_a_tool_not_offered(
+        self, text, name, refused
+    ):
+        assert opencode.unoffered_refused_2(text, name, {}) is refused
+        assert opencode.refusal_tools(text) is None
 
     @pytest.mark.parametrize(
         ("kind", "words", "final"),

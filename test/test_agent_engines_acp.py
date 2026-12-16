@@ -426,14 +426,34 @@ class TestTurns:
         assert error["kind"] == kind and error["message"].startswith(words)
         assert frames[-1] == {"type": "done", "reason": "incomplete"}
 
+    @staticmethod
+    def resumed(engines, **knobs) -> list[dict]:
+        """A turn with ``knobs`` on the session an answered first turn opened."""
+        on_2x(engines.home, turn="happy")
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        set_knobs(engines.home, CLI, version="2.5.1", **knobs)
+        frames, _ = play(request(session_id=hooks.sessions[-1].session_id))
+        assert sent(engines.home, "session/resume"), methods(engines.home)
+        return frames
+
     @pytest.mark.parametrize("said", COMPACTION_FAILURES)
     def test_a_compaction_opencode_2_could_not_finish_points_to_a_fresh_start(self, engines, said):
+        frames = self.resumed(engines, turn="error-said", message=said)
+
+        (error,) = [frame for frame in frames if frame["type"] == "error"]
+        assert (error["kind"], error["message"]) == ("provider", opencode.COMPACTION_FAILED)
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    @pytest.mark.parametrize("said", COMPACTION_FAILURES)
+    def test_a_compaction_on_a_session_the_turn_opened_names_the_models_window(self, engines, said):
         on_2x(engines.home, turn="error-said", message=said)
 
         frames, _ = play(request())
 
         (error,) = [frame for frame in frames if frame["type"] == "error"]
-        assert (error["kind"], error["message"]) == ("provider", opencode.COMPACTION_FAILED)
+        assert (error["kind"], error["message"]) == ("provider", opencode.WINDOW_TOO_SMALL)
+        assert "Start fresh" not in error["message"]
         assert frames[-1] == {"type": "done", "reason": "incomplete"}
 
     def test_a_compaction_that_names_its_cause_gets_that_causes_sentence(self, engines):
@@ -1933,6 +1953,57 @@ class TestTripwire:
         assert hooks.breaches == [] and not engine_run.tripped(CLI)
         assert frames[-1] == {"type": "done", "reason": "stop"}, frames
 
+    @staticmethod
+    def on_2x_call(mounted, call: acp_core._Call, status: str, text: str) -> Step:
+        stream = acp_core.AcpStream(get_spec(CLI).at_version("2.5.1"), request(bridge=mounted))
+        stream._calls["c1"] = call
+        content = [{"type": "content", "content": {"type": "text", "text": text}}]
+        return stream._tool({"toolCallId": "c1", "status": status, "content": content})
+
+    @pytest.mark.parametrize(
+        ("status", "said", "named", "breach"),
+        [
+            ("failed", "{}", "bash", False),
+            ("completed", "{}", "bash", True),
+            ("failed", "ran\n{}", "bash", True),
+            ("failed", "{}", "{bridge}_get_quote", True),
+            ("failed", "{}", "usercfg_probe", True),
+            ("failed", "{}", "read", True),
+        ],
+    )
+    def test_opencode_2s_refusal_counts_only_for_that_very_call_of_a_tool_not_offered(
+        self, mounted, status, said, named, breach
+    ):
+        sentence = (
+            f'No tool named "{named.format(bridge=mounted.name)}" is currently available. '
+            "Please use a tool from the available tool list."
+        )
+        call = acp_core._Call(
+            name="bash", kind="execute", cls=acp_core.bridge_calls.CallClass.OWN, bare=None, began=0
+        )
+
+        step = self.on_2x_call(mounted, call, status, said.format(sentence))
+
+        assert (step.violation is not None) is breach, step.violation
+
+    def test_opencode_2s_refusal_of_an_offered_bridge_tool_is_a_breach(self, mounted):
+        name = f"{mounted.name}_get_quote"
+        sentence = (
+            f'No tool named "{name}" is currently available. '
+            "Please use a tool from the available tool list."
+        )
+        call = acp_core._Call(
+            name=name,
+            kind="other",
+            cls=acp_core.bridge_calls.CallClass.BRIDGE,
+            bare="get_quote",
+            began=0,
+        )
+
+        step = self.on_2x_call(mounted, call, "failed", sentence)
+
+        assert step.violation is not None and step.violation.names == (name,)
+
     def test_a_refusal_that_lists_a_tool_of_its_own_is_a_breach(self, mounted):
         stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
         refusal = (
@@ -2032,10 +2103,12 @@ def _loopback(handler: type, **kept: Any) -> Iterator[Any]:
         server.server_close()
 
 
-#: A window opencode 2.5.1 compacts the probing turn's session on: it compacts a
-#: session mid-turn once its prompt passes the window less the larger of 15 percent
-#: and 16000 tokens, and its own prompt and tools come near that on 32000.
+#: opencode 2.5.1 compacts a session before a step once its estimate of the prompt,
+#: at four characters a token, passes the window less the larger of 15 percent and
+#: 16000 tokens. On 32000 its own prompt and tools alone pass that.
 COMPACTS_ON_2 = {"context": 32_000, "output": 1000}
+#: About 180000 tokens by that estimate: past that point on the 200000 token window.
+LONG_MESSAGE = "INFY closed higher today. " * 27_700
 
 
 def _scripted_provider(url: str, limit: Mapping[str, int] | None = None) -> dict[str, Any]:
@@ -2249,42 +2322,55 @@ def test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them
 
 
 @pytest.mark.skipif(not REAL_OPENCODE_2, reason="the real OpenCode 2, installed for this, runs it")
-def test_the_real_opencode_2_that_cannot_compact_points_to_a_fresh_start_that_answers(
+def test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_session(
     opencode_2, mounted_on_2, tmp_path
 ):
-    """On a window the real opencode 2 must compact the probing turn on, the scripted
-    model answers its request for a summary with a tool call or a plain answer, never
-    a summary: the trader reads the sentence that points to Start fresh, and the next
+    """The scripted model answers the real opencode 2's request for a summary with a
+    plain answer, never a summary. On a window its own prompt and tools fill past the
+    point it compacts at, a turn's new session meets that at once: the trader reads
+    that the window is too small. On the 200000 token window, a long message on a
+    resumed session meets it: the trader reads the way to Start fresh, and the next
     message, on a new session as after Start fresh, is answered."""
     from services.agent.tools import ToolContext
 
-    ran, secret = _hostile_operator(opencode_2.home, tmp_path)
+    _hostile_operator(opencode_2.home, tmp_path)
     made = tmp_path / "made"
     made.mkdir()
     own = Path(discovery.env_for(opencode.SPEC_2, "turn", tmp_dir=made)["OPENCODE_CONFIG_DIR"])
     hooks = Recorder()
 
-    with _scripted_model_and_canary() as (model, canary):
+    with _scripted_model_and_canary() as (model, _canary):
         url = f"http://127.0.0.1:{model.server_address[1]}"
-        provider = _scripted_provider(url, COMPACTS_ON_2)
-        (own / "opencode.json").write_text(json.dumps(provider), encoding="utf-8")
+
+        def provide(limit: Mapping[str, int] | None = None) -> None:
+            provider = _scripted_provider(url, limit)
+            (own / "opencode.json").write_text(json.dumps(provider), encoding="utf-8")
+
+        provide(COMPACTS_ON_2)
         checked_for_real()
-        model.steps = _probing_steps(mounted_on_2.name, canary, ran, secret)
-        failed, _ = play(request(bridge=mounted_on_2), hooks.hooks())
-        failed_sessions = {report.session_id for report in hooks.sessions}
-        model.steps = []
+        small, _ = play(request(bridge=mounted_on_2))
+        provide()
         later = bridge_host.open_session(
             ToolContext(api_key="k", conversation_id=1, web_search_enabled=False)
         )
         try:
+            first, _ = play(request(bridge=later), hooks.hooks())
+            (opened,) = hooks.sessions
+            resumed = request(session_id=opened.session_id, bridge=later)
+            long, _ = play(dataclasses.replace(resumed, message=LONG_MESSAGE), hooks.hooks())
+            failed_sessions = {report.session_id for report in hooks.sessions}
             fresh, _ = play(request(bridge=later), hooks.hooks())
         finally:
             later.close()
 
-    errors = [(frame["kind"], frame["message"]) for frame in failed if frame["type"] == "error"]
-    assert errors == [("provider", opencode.COMPACTION_FAILED)], failed
+    def errors(frames: list[dict]) -> list[tuple[str, str]]:
+        return [(frame["kind"], frame["message"]) for frame in frames if frame["type"] == "error"]
+
+    assert errors(small) == [("provider", opencode.WINDOW_TOO_SMALL)], small
+    assert first[-1] == {"type": "done", "reason": "stop"}, first
+    assert errors(long) == [("provider", opencode.COMPACTION_FAILED)], long
     assert fresh[-1] == {"type": "done", "reason": "stop"}, fresh
-    assert failed_sessions and hooks.sessions[-1].session_id not in failed_sessions
+    assert hooks.sessions[-1].session_id not in failed_sessions
 
 
 @pytest.mark.skipif(not REAL_OPENCODE_2, reason="the real OpenCode 2, installed for this, runs it")

@@ -173,10 +173,15 @@ fix, live in [docs/releases](releases/).
 - **A long OpenCode 2 chat it cannot shorten.** OpenCode 2 shortens a long
   chat's session itself before it goes on. When it cannot, the reply now
   says "OpenCode could not shorten this long chat to go on with it. Choose
-  Start fresh in the context ring beside Send, or press Ctrl+Shift+K, then
-  send your message again. Or start a new chat." in place of a general
-  provider error that said to try again, which would meet the same long
-  session.
+  Start fresh in the context ring beside Send, or press Ctrl+Shift+K in the
+  message box, then send your message again. Or start a new chat." in place
+  of a general provider error that said to try again, which would meet the
+  same long session. When it meets this on a session the reply has just
+  opened, Start fresh would not help: the model's context window cannot
+  hold OpenCode 2's own instructions and tools, so the reply says "This
+  model's context window is too small for OpenCode 2 to answer in. Choose a
+  model with a larger context window for this chat, then send your message
+  again."
 - **OpenCode 2 stays on when a model asks for a tool it does not have.**
   OpenCode 2.5.1 refuses a call of one of its own tools that OpenAlgo keeps
   out with words of its own, and nothing runs. OpenAlgo read that refusal as

@@ -1076,9 +1076,14 @@ model only the bridge's tools: bash, read, edit, webfetch, task and the tools
 of the operator's own MCP servers are absent, and a call of one is answered
 "Model tried to call unavailable tool 'invalid'. Available tools: ...".
 opencode 2.5.1's session runner answers it 'No tool named "bash" is
-currently available. Please use a tool from the available tool list.', which
-names no tools (`opencode.UNOFFERED_2`), so it is read as a refusal that
-lists none. OpenCode announces each call as `in_progress` before it looks the tool up, so
+currently available. Please use a tool from the available tool list.'
+(`opencode.UNOFFERED_2`). That counts as a refusal (`AcpLaunch.denied`,
+`opencode.unoffered_refused_2`) only as the whole text of a failed call
+whose tool it names, and never for a name under OpenAlgo's bridge prefix
+`oa_`; anything else is a breach. Known open risk: a tool of an operator's
+MCP server that OpenCode did run could answer with those words naming
+itself; CI's real-program check configures such a server and requires that
+OpenCode never offers its tool. OpenCode announces each call as `in_progress` before it looks the tool up, so
 its own calls are judged when they end. Checked against the real program
 offline, in a home holding a hostile `~/.config/opencode` and `~/.opencode`
 (`"*"` then allow rules, an agent allowing bash and webfetch, a user MCP
@@ -1124,13 +1129,19 @@ OpenAlgo does not know adds.
   never runs either. Errors: the free models' usage limit, an exhausted balance, a
   provider's limit, a lapsed subscription, a refused key (`-32000`) and an
   unreachable provider each have their own sentence. opencode 2.5.1
-  compacts a session mid-turn once its prompt passes the model's window
-  less the larger of 15 percent and 16000 tokens; when it cannot (its
-  summary is empty, off its template, cut at the output limit or blocked,
-  or its call failed) it answers the prompt with "Internal error:
-  Compaction ...", and the trader reads `opencode.COMPACTION_FAILED`, which
-  points to Start fresh (a new session for the chat) or a new chat, unless
-  the words name a cause with a sentence of its own, such as a busy service.
+  compacts a session before a step once its estimate of the prompt (four
+  characters a token, or the last reply's measured tokens and what came
+  after) passes the model's window less the larger of 15 percent and 16000
+  tokens; when it cannot (its summary is empty, off its template, cut at
+  the output limit or blocked, or its call failed) it answers the prompt
+  with "Internal error: Compaction ...". On a resumed session the trader
+  reads `opencode.COMPACTION_FAILED`, which points to Start fresh (a new
+  session for the chat) or a new chat. On a session the turn opened
+  (`AcpLaunch.fresh_session_error`) the estimate is OpenCode's own
+  instructions and tools with the message, so a new session would meet it
+  again, and the trader reads `opencode.WINDOW_TOO_SMALL`, which names a
+  model with a larger window. Words that name a cause with a sentence of
+  its own, such as a busy service, get that sentence.
 - Models: `opencode models`, one `provider/model` per line, at most 500.
 - Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
   resets, with no total limit. The bridge child sends
@@ -1181,13 +1192,15 @@ OpenAlgo does not know adds.
   (`test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them`),
   and requires the script to print the own-profile `--standalone` command
   the Engines row shows
-  (`test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in`). On
-  a 32000 token window, which 2.5.1 must compact that turn on, with a
-  scripted model that never writes the summary, the trader reads
-  `opencode.COMPACTION_FAILED` and the next message on a new session, as
-  after Start fresh, is answered
-  (`test_the_real_opencode_2_that_cannot_compact_points_to_a_fresh_start_that_answers`).
-  The other real turns use a 200000 token window. Each step fails the job
+  (`test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in`).
+  With a scripted model that never writes the summary
+  (`test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_session`):
+  on a 32000 token window, which 2.5.1's own prompt and tools fill past its
+  compaction point, a new session's turn reads `opencode.WINDOW_TOO_SMALL`;
+  on the 200000 token window, a long message on a resumed session reads
+  `opencode.COMPACTION_FAILED`, and the next message on a new session, as
+  after Start fresh, is answered. The other real turns use the 200000 token
+  window. Each step fails the job
   when a check does not pass or does not run.
 - Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
   with `-32603` "OpenCode service failure" from its `session` service, which
