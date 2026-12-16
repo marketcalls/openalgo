@@ -30,6 +30,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     confine,
+    install_fakes,
     isolate,
     its_default_row,
     launcher,
@@ -3216,6 +3217,27 @@ class TestModelCatalog:
 
         assert len(runs_of(engines.home, ["acp"])) > before
         assert listed_ids(client) == FETCHED
+
+    def test_a_saved_or_removed_key_lists_no_other_engines_models_again(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE])
+        install_fakes(engines.bin, ("codex",))
+        discovery.request_refresh()
+        assert discovery.wait_for_refresh(60)
+        codex_listings = len(codex_app_servers(engines.home))
+        opencode_listings = len(runs_of(engines.home, ["acp"]))
+
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        assert ask(client, "delete", f"{KEYS_PATH}/OPENCODE_API_KEY")[0] == 200
+        assert discovery.wait_for_refresh(60)
+
+        assert codex_listings > 0
+        assert len(codex_app_servers(engines.home)) == codex_listings
+        assert len(runs_of(engines.home, ["acp"])) >= opencode_listings + 2
+
+
+def codex_app_servers(home: Path) -> list[dict[str, Any]]:
+    return [call for call in calls(home, "codex") if call["argv"][:1] == ["app-server"]]
 
 
 class TestCatalogSchedule:

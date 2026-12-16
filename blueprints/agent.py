@@ -2796,13 +2796,21 @@ def save_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s saved", kind, env)
-    engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings), rescan=False)
+    _relist_after_key_change(settings)
     return _ok(
         {
             "data": {"keys": engine_keys.states(spec)},
             "message": f"The {key.provider} key is saved for {spec.title}. OpenAlgo is checking "
             f"{spec.title} again.",
         }
+    )
+
+
+def _relist_after_key_change(settings: dict) -> None:
+    """Check the engines again; only the one whose keys changed lists its models
+    again, since its kept list no longer matches them."""
+    engine_discovery.request_refresh(
+        engine_discovery.saved_cli_paths(settings), rescan=False, forced=False
     )
 
 
@@ -2827,7 +2835,7 @@ def remove_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s removed", kind, env)
-    engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings), rescan=False)
+    _relist_after_key_change(settings)
     return _ok(
         {
             "data": {"keys": engine_keys.states(spec)},

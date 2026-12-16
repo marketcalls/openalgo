@@ -1179,7 +1179,8 @@ seconds while its own refetch runs and lists again in a second session.
 Neither spends a prompt, and `acp` never starts the trader's service. A kept
 list is kept only for the sign-ins and saved keys it was listed under, so a
 sign-in or sign-out in the trader's terminal shows its models at the next
-check.
+check, and saving or removing a key checks the engines again without asking
+any other engine for its models.
 
 Models typed by hand (`ModelList.typed`): the menu's search offers a
 `provider/model` id opencode does not list, under a provider it lists a
