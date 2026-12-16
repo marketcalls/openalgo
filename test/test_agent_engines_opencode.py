@@ -920,28 +920,32 @@ class TestTradersData:
         """``sentence`` names the trader's own OpenCode sign-in, and sign-out when
         ``logout``, and no other OpenCode command."""
         ctx = discovery.command_context(remote_client=True)
-        commands = [
-            (discovery.sign_in_command(SPEC_2, "opencode", ctx) or "", SPEC_2.sign_in.terminal_args)
-        ]
+        rest = TestTradersData.without(
+            sentence,
+            discovery.sign_in_command(SPEC_2, "opencode", ctx) or "",
+            SPEC_2.sign_in.terminal_args,
+        )
         if logout:
-            commands.append(
-                (
-                    discovery.sign_out_command(SPEC_2, "opencode", ctx) or "",
-                    SPEC_2.sign_in.logout_args,
-                )
+            rest = TestTradersData.without(
+                rest,
+                discovery.sign_out_command(SPEC_2, "opencode", ctx) or "",
+                SPEC_2.sign_in.logout_args,
             )
-        rest = sentence
-        for command, args in commands:
-            assert command and "--standalone" not in command
-            assert command in sentence
-            both = re.search(
-                re.escape(command) + r" \(PowerShell\) or (.+?) \(Command Prompt\)", rest
-            )
-            if both is not None:
-                assert both.group(1).endswith(" ".join(args)), sentence
-                rest = rest.replace(both.group(0), "")
-            rest = rest.replace(command, "")
         assert "auth" not in rest, sentence
+
+    @staticmethod
+    def without(sentence: str, command: str, args: tuple[str, ...]) -> str:
+        """``sentence`` with ``command`` taken out, and with its Command Prompt form
+        where the sentence names both Windows forms."""
+        assert command and "--standalone" not in command
+        assert command in sentence
+        both = re.search(
+            re.escape(command) + r" \(PowerShell\) or (.+?) \(Command Prompt\)", sentence
+        )
+        if both is not None:
+            assert both.group(1).endswith(" ".join(args)), sentence
+            sentence = sentence.replace(both.group(0), "")
+        return sentence.replace(command, "")
 
     @pytest.mark.parametrize(
         ("error", "model", "logout"),
@@ -983,8 +987,7 @@ class TestTradersData:
         assert status.signed_in is None and status.detail is not None
         ctx = discovery.command_context(remote_client=True)
         logout = discovery.sign_out_command(SPEC_2, "opencode", ctx) or ""
-        assert logout and "--standalone" not in logout and logout in status.detail
-        assert "auth" not in status.detail.replace(logout, "")
+        assert "auth" not in self.without(status.detail, logout, SPEC_2.sign_in.logout_args)
 
 
 class TestRefusal:
@@ -2393,7 +2396,12 @@ def second_release(home: Path, **knobs: Any) -> None:
     """The fake OpenCode as opencode 2.5.1, checked again."""
     set_knobs(home, "opencode", version=SECOND, **knobs)
     discovery.request_refresh()
-    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    def checked() -> bool:
+        state = discovery.current_state("opencode")
+        return state is not None and state.version == SECOND
+
+    assert wait_until(lambda: checked() and not discovery.snapshot().refreshing, 60)
 
 
 def integration_listings(home: Path) -> int:
