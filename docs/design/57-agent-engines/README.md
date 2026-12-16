@@ -1120,7 +1120,14 @@ OpenAlgo does not know adds.
   replacing an expired key needs them most once one is signed in. OpenAlgo
   never runs either. Errors: the free models' usage limit, an exhausted balance, a
   provider's limit, a lapsed subscription, a refused key (`-32000`) and an
-  unreachable provider each have their own sentence.
+  unreachable provider each have their own sentence. opencode 2.5.1
+  compacts a session mid-turn once its prompt passes the model's window
+  less the larger of 15 percent and 16000 tokens; when it cannot (its
+  summary is empty, off its template, cut at the output limit or blocked,
+  or its call failed) it answers the prompt with "Internal error:
+  Compaction ...", and the trader reads `opencode.COMPACTION_FAILED`, which
+  points to Start fresh (a new session for the chat) or a new chat, unless
+  the words name a cause with a sentence of its own, such as a busy service.
 - Models: `opencode models`, one `provider/model` per line, at most 500.
 - Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
   resets, with no total limit. The bridge child sends
@@ -1171,8 +1178,14 @@ OpenAlgo does not know adds.
   (`test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them`),
   and requires the script to print the own-profile `--standalone` command
   the Engines row shows
-  (`test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in`). Each
-  step fails the job when a check does not pass or does not run.
+  (`test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in`). On
+  a 32000 token window, which 2.5.1 must compact that turn on, with a
+  scripted model that never writes the summary, the trader reads
+  `opencode.COMPACTION_FAILED` and the next message on a new session, as
+  after Start fresh, is answered
+  (`test_the_real_opencode_2_that_cannot_compact_points_to_a_fresh_start_that_answers`).
+  The other real turns use a 200000 token window. Each step fails the job
+  when a check does not pass or does not run.
 - Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
   with `-32603` "OpenCode service failure" from its `session` service, which
   `AcpLaunch.session_gone` reads as gone, so the turn starts a new session.

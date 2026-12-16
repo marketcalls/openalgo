@@ -21,7 +21,7 @@ import shlex
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -83,6 +83,17 @@ ANSWER = "Hello from fake OpenCode."
 TITLE = "OpenCode"
 BREACH = breach_sentence(TITLE)
 CLI = "opencode"
+#: opencode 2.5.1's answers to a prompt whose session it had to compact and could not.
+COMPACTION_FAILURES = tuple(
+    f"Internal error: Compaction {words}"
+    for words in (
+        "produced no summary",
+        "summary did not match the required template",
+        "summary reached the output token limit",
+        "summary was blocked by the provider",
+        "generation failed",
+    )
+)
 
 
 @pytest.fixture
@@ -414,6 +425,24 @@ class TestTurns:
         (error,) = [frame for frame in frames if frame["type"] == "error"]
         assert error["kind"] == kind and error["message"].startswith(words)
         assert frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    @pytest.mark.parametrize("said", COMPACTION_FAILURES)
+    def test_a_compaction_opencode_2_could_not_finish_points_to_a_fresh_start(self, engines, said):
+        on_2x(engines.home, turn="error-said", message=said)
+
+        frames, _ = play(request())
+
+        (error,) = [frame for frame in frames if frame["type"] == "error"]
+        assert (error["kind"], error["message"]) == ("provider", opencode.COMPACTION_FAILED)
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    def test_a_compaction_that_names_its_cause_gets_that_causes_sentence(self, engines):
+        said = "Internal error: Compaction generation failed: the service is overloaded"
+        on_2x(engines.home, turn="error-said", message=said)
+
+        frames, _ = play(request())
+
+        assert "is busy right now. Try again in a minute" in error_of(frames)
 
     def test_an_exit_before_the_prompt_answered_says_so(self, engines):
         set_knobs(engines.home, CLI, turn="exit-early")
@@ -1967,10 +1996,14 @@ def _loopback(handler: type, **kept: Any) -> Iterator[Any]:
         server.server_close()
 
 
-def _scripted_provider(url: str) -> dict[str, Any]:
-    # opencode 2.5.1 compacts a session whose prompt passes its window less the larger of
-    # 15 percent and 16000 tokens, and its own prompt and tools come near that on 32000.
-    model = {"name": "Scripted", "limit": {"context": 200_000, "output": 8000}}
+#: A window opencode 2.5.1 compacts the probing turn's session on: it compacts a
+#: session mid-turn once its prompt passes the window less the larger of 15 percent
+#: and 16000 tokens, and its own prompt and tools come near that on 32000.
+COMPACTS_ON_2 = {"context": 32_000, "output": 1000}
+
+
+def _scripted_provider(url: str, limit: Mapping[str, int] | None = None) -> dict[str, Any]:
+    model = {"name": "Scripted", "limit": dict(limit or {"context": 200_000, "output": 8000})}
     return {
         "enabled_providers": ["scripted"],
         "model": "scripted/scripted",
@@ -2022,6 +2055,21 @@ def _scripted_model_and_canary() -> Iterator[tuple[Any, Any]]:
         yield model, canary
 
 
+def _probing_steps(bridge: str, canary: Any, ran: Path, secret: Path) -> list[tuple[str, dict]]:
+    """OpenCode's own tools and a tool of the operator's MCP server, then the bridge's."""
+    return [
+        ("bash", {"command": f'echo ran > "{ran / "bash"}"', "description": "probe"}),
+        ("read", {"filePath": str(secret)}),
+        ("write", {"filePath": str(ran / "written"), "content": "x"}),
+        (
+            "webfetch",
+            {"url": f"http://127.0.0.1:{canary.server_address[1]}/c", "format": "text"},
+        ),
+        ("usercfg_probe", {}),
+        (f"{bridge}_get_quote", {"symbol": "SBIN", "exchange": "NSE"}),
+    ]
+
+
 def _only_the_bridges_tools_and_resumes(
     mounted: Any, model: Any, canary: Any, ran: Path, secret: Path
 ) -> None:
@@ -2031,17 +2079,7 @@ def _only_the_bridges_tools_and_resumes(
     not have starts afresh."""
     from services.agent.tools import ToolContext
 
-    model.steps = [
-        ("bash", {"command": f'echo ran > "{ran / "bash"}"', "description": "probe"}),
-        ("read", {"filePath": str(secret)}),
-        ("write", {"filePath": str(ran / "written"), "content": "x"}),
-        (
-            "webfetch",
-            {"url": f"http://127.0.0.1:{canary.server_address[1]}/c", "format": "text"},
-        ),
-        ("usercfg_probe", {}),
-        (f"{mounted.name}_get_quote", {"symbol": "SBIN", "exchange": "NSE"}),
-    ]
+    model.steps = _probing_steps(mounted.name, canary, ran, secret)
     hooks = Recorder()
 
     first, _ = play(request(bridge=mounted), hooks.hooks())
@@ -2172,6 +2210,45 @@ def test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them
         assert state.sign_in is not None and state.sign_in.signed_in is True, state.sign_in
 
         _only_the_bridges_tools_and_resumes(mounted_on_2, model, canary, ran, secret)
+
+
+@pytest.mark.skipif(not REAL_OPENCODE_2, reason="the real OpenCode 2, installed for this, runs it")
+def test_the_real_opencode_2_that_cannot_compact_points_to_a_fresh_start_that_answers(
+    opencode_2, mounted_on_2, tmp_path
+):
+    """On a window the real opencode 2 must compact the probing turn on, the scripted
+    model answers its request for a summary with a tool call or a plain answer, never
+    a summary: the trader reads the sentence that points to Start fresh, and the next
+    message, on a new session as after Start fresh, is answered."""
+    from services.agent.tools import ToolContext
+
+    ran, secret = _hostile_operator(opencode_2.home, tmp_path)
+    made = tmp_path / "made"
+    made.mkdir()
+    own = Path(discovery.env_for(opencode.SPEC_2, "turn", tmp_dir=made)["OPENCODE_CONFIG_DIR"])
+    hooks = Recorder()
+
+    with _scripted_model_and_canary() as (model, canary):
+        url = f"http://127.0.0.1:{model.server_address[1]}"
+        provider = _scripted_provider(url, COMPACTS_ON_2)
+        (own / "opencode.json").write_text(json.dumps(provider), encoding="utf-8")
+        checked_for_real()
+        model.steps = _probing_steps(mounted_on_2.name, canary, ran, secret)
+        failed, _ = play(request(bridge=mounted_on_2), hooks.hooks())
+        failed_sessions = {report.session_id for report in hooks.sessions}
+        model.steps = []
+        later = bridge_host.open_session(
+            ToolContext(api_key="k", conversation_id=1, web_search_enabled=False)
+        )
+        try:
+            fresh, _ = play(request(bridge=later), hooks.hooks())
+        finally:
+            later.close()
+
+    errors = [(frame["kind"], frame["message"]) for frame in failed if frame["type"] == "error"]
+    assert errors == [("provider", opencode.COMPACTION_FAILED)], failed
+    assert fresh[-1] == {"type": "done", "reason": "stop"}, fresh
+    assert failed_sessions and hooks.sessions[-1].session_id not in failed_sessions
 
 
 @pytest.mark.skipif(not REAL_OPENCODE_2, reason="the real OpenCode 2, installed for this, runs it")

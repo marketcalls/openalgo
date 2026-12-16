@@ -2150,8 +2150,11 @@ def ready_model(client) -> int:
     return its_default_row("opencode")["id"]
 
 
-def turn_frames(client, model_id: int) -> list[dict]:
-    response = client.post(STREAM, json={"message": "What is INFY at?", "model_id": model_id})
+def turn_frames(client, model_id: int, conversation_id: int | None = None) -> list[dict]:
+    chat = {} if conversation_id is None else {"conversation_id": conversation_id}
+    response = client.post(
+        STREAM, json={"message": "What is INFY at?", "model_id": model_id, **chat}
+    )
     return [
         json.loads(line[len("data: ") :])
         for line in response.get_data(as_text=True).splitlines()
@@ -2389,6 +2392,38 @@ def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked
 
 
 SECOND = "2.5.1"
+
+
+def sessions_asked(home: Path) -> list[str]:
+    path = home / ".oa-fake" / "opencode-rpc.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    asked = (json.loads(line).get("method") for line in lines if line)
+    return [
+        method for method in asked if method in ("session/new", "session/resume", "session/load")
+    ]
+
+
+@requires_agno
+def test_a_chat_opencode_2_could_not_compact_goes_on_after_a_fresh_start(client, engines):
+    model_id = ready_model(client)
+    second_release(
+        engines.home, turn="error-said", message="Internal error: Compaction produced no summary"
+    )
+    confine("opencode")
+
+    failed = turn_frames(client, model_id)
+    conversation_id = failed[0]["conversation_id"]
+    status, body = ask(client, "post", f"/agent/api/conversations/{conversation_id}/fresh-start")
+    set_knobs(engines.home, "opencode", version=SECOND, turn="happy")
+    asked_before = len(sessions_asked(engines.home))
+    answered = turn_frames(client, model_id, conversation_id)
+
+    (error,) = [frame for frame in failed if frame["type"] == "error"]
+    assert (error["kind"], error["message"]) == ("provider", opencode.COMPACTION_FAILED)
+    assert "Start fresh" in error["message"]
+    assert status == 200, body
+    assert answered[-1] == {"type": "done", "reason": "stop"}, answered
+    assert sessions_asked(engines.home)[asked_before:] == ["session/new"]
 
 
 def second_release(home: Path, **knobs: Any) -> None:

@@ -1147,9 +1147,13 @@ jobs:
       # OpenAlgo checks the real program, then the same offline turns as for
       # OpenCode 1 run in OpenAlgo's own profile for OpenCode 2: only the
       # bridge's tools may be offered and nothing else may run, and a later
-      # turn resumes with a new bridge. The sign-in install-docker.sh prints
-      # for it must be OpenCode 2's own, auth login --standalone with every
-      # variable of that profile. A run that skips a check fails the step.
+      # turn resumes with a new bridge. On a window small enough that it must
+      # compact the turn's session, and a scripted model that never writes the
+      # summary, the trader gets the sentence that points to Start fresh, and
+      # the next message on a new session is answered. The sign-in
+      # install-docker.sh prints for it must be OpenCode 2's own, auth login
+      # --standalone with every variable of that profile. A run that skips a
+      # check fails the step.
       - name: OpenCode 2 confinement inside the image (real program, offline)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
         env:
@@ -1165,11 +1169,12 @@ jobs:
             || { echo "::error::the installer put OpenCode $installed in the image, not $OPENCODE_2_VERSION"; exit 1; }
           OA_REAL_OPENCODE_2="$OPENCODE" /app/.venv/bin/python -m pytest \
             test/test_agent_engines_acp.py::test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them \
+            test/test_agent_engines_acp.py::test_the_real_opencode_2_that_cannot_compact_points_to_a_fresh_start_that_answers \
             test/test_agent_engines_acp.py::test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in \
             -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-opencode-2 --timeout 600 -rfEs \
             | tee /tmp/opencode-2.log \
-            || { echo "::error::OpenCode 2 in the image offered or ran something beyond the bridge tools, or its sign-in is not the one Agent settings shows"; exit 1; }
-          grep -Eq "^2 passed(, [0-9]+ warnings?)? in " /tmp/opencode-2.log \
+            || { echo "::error::OpenCode 2 in the image offered or ran something beyond the bridge tools, a compaction it could not finish did not point to Start fresh, or its sign-in is not the one Agent settings shows"; exit 1; }
+          grep -Eq "^3 passed(, [0-9]+ warnings?)? in " /tmp/opencode-2.log \
             || { echo "::error::the real OpenCode 2 checks did not all run"; exit 1; }
           '
 

@@ -172,6 +172,14 @@ _UNREACHED = re.compile(
     r"\bECONNREFUSED\b|\bConnectionRefused\b|\bCannot connect to API: Unable to connect\b|"
     r"\bprovider\.transport\b"
 )
+# opencode 2.5.1 compacts a session mid-turn once its prompt nears the model's
+# window, and answers the prompt with one of these when the summary is empty,
+# off its template, cut at the output limit or blocked, or its call failed.
+_COMPACTION = re.compile(
+    r"\bCompaction (?:produced no summary|summary did not match the required template|"
+    r"summary reached the output token limit|summary was blocked by the provider|"
+    r"generation failed)\b"
+)
 # opencode 1.19.6 answers with the provider's words once its own retries are
 # spent: "The inference service is overloaded. Please try again later." from
 # OpenCode Go.
@@ -289,6 +297,11 @@ _CONSOLE_ACCOUNTS = {"opencode": _ZEN, "opencode-go": _GO}
 _NAMES_GO = re.compile(r"\bOpenCode Go\b|\bopencode-go\b", re.I)
 _NAMES_CONSOLE = re.compile(r"\bOpenCode (?:Console|Zen)\b|\bopencode\.ai\b", re.I)
 _ANOTHER = "choose a model from another sign-in for OpenCode in Agent settings"
+COMPACTION_FAILED = (
+    f"{TITLE} could not shorten this long chat to go on with it. Choose Start fresh in the "
+    "context ring beside Send, or press Ctrl+Shift+K, then send your message again. Or start "
+    "a new chat."
+)
 
 
 def _provider(model: str | None) -> str | None:
@@ -453,6 +466,8 @@ def _error_sentence(
     data = error.get("data")
     if failure is None and isinstance(data, dict) and data.get("errorName") == "provider.no-route":
         failure = "unreached"
+    if failure is None and _COMPACTION.search(text):
+        return ErrorKind.PROVIDER, COMPACTION_FAILED
     return _sentence(spec, failure, model, text)
 
 

@@ -170,6 +170,13 @@ fix, live in [docs/releases](releases/).
   the container (`opencode auth login` on 1.x, `auth login --standalone` in
   OpenAlgo's own profile for this install on 2.x), the command Agent
   settings shows.
+- **A long OpenCode 2 chat it cannot shorten.** OpenCode 2 shortens a long
+  chat's session itself before it goes on. When it cannot, the reply now
+  says "OpenCode could not shorten this long chat to go on with it. Choose
+  Start fresh in the context ring beside Send, or press Ctrl+Shift+K, then
+  send your message again. Or start a new chat." in place of a general
+  provider error that said to try again, which would meet the same long
+  session.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)
