@@ -45,6 +45,7 @@ from limiter import limiter
 from services.agent import bot_history
 from services.agent.engines import (
     bridge_host,
+    catalogs,
     confinement,
     discovery,
     instance,
@@ -3096,3 +3097,167 @@ class TestSavedKeys:
         state = key_state(opencode_row(client))
         assert state["saved"] is True and state["readable"] is False
         assert state["fingerprint"] is None
+
+
+CACHE_ONLY = "OPENCODE_DISABLE_MODELS_FETCH"
+FETCHED = [ZEN_FREE, GO]
+
+
+def listed_ids(client) -> list[str]:
+    return [model["id"] for model in opencode_row(client)["models"]["options"]]
+
+
+def refetched() -> None:
+    discovery.request_refresh(rescan=False, refetch={"opencode"}, forced=False)
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def runs_of(home: Path, argv: list[str]) -> list[dict[str, Any]]:
+    return [call for call in calls(home, "opencode") if call["argv"] == argv]
+
+
+@pytest.fixture
+def quick_settle(monkeypatch):
+    """OpenCode 2's refetch settles for half a second, past the fake's 0.2."""
+    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=0.5)
+    models = dataclasses.replace(opencode.SPEC_2.models, refresh=refresh)
+    monkeypatch.setattr(opencode, "SPEC_2", dataclasses.replace(opencode.SPEC_2, models=models))
+
+
+class TestModelCatalog:
+    def test_an_ordinary_listing_answers_from_opencodes_cache(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE], fetched_models=FETCHED)
+
+        assert listed_ids(client) == [ZEN_FREE]
+        listed = runs_of(engines.home, ["acp"])
+        assert listed and all(CACHE_ONLY in call["env_names"] for call in listed)
+
+    def test_a_refetch_lists_what_opencode_2_fetched_once_it_settled(
+        self, client, engines, quick_settle
+    ):
+        second_release(engines.home, models=[ZEN_FREE], fetched_models=FETCHED)
+        before = len(runs_of(engines.home, ["acp"]))
+        opened = len([m for m in sent_to_opencode(engines.home) if m["method"] == "session/new"])
+
+        refetched()
+
+        assert listed_ids(client) == FETCHED
+        (refetch,) = runs_of(engines.home, ["acp"])[before:]
+        assert CACHE_ONLY not in refetch["env_names"]
+        sent = sent_to_opencode(engines.home)
+        assert len([m for m in sent if m["method"] == "session/new"]) == opened + 2
+        assert len([m for m in sent if m["method"] == "session/delete"]) == opened + 2
+        assert acp_sessions.made(opencode.SPEC_2) == set()
+        assert runs_of(engines.home, ["models", "--refresh"]) == []
+
+    def test_a_refetch_that_fetched_nothing_keeps_the_first_sessions_models(
+        self, client, engines, quick_settle
+    ):
+        second_release(engines.home, models=[ZEN_FREE, GO], fetched_models=[], fetch_s=60)
+
+        refetched()
+
+        assert listed_ids(client) == [ZEN_FREE, GO]
+
+    def test_opencode_1_refetches_with_models_refresh_then_reads_its_cache(self, client, engines):
+        set_knobs(engines.home, "opencode", models=[ZEN_FREE], fetched_models=FETCHED)
+        discovery.request_refresh()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+        assert listed_ids(client) == [ZEN_FREE]
+        assert runs_of(engines.home, ["models", "--refresh"]) == []
+
+        refetched()
+
+        assert listed_ids(client) == FETCHED
+        (refresh,) = runs_of(engines.home, ["models", "--refresh"])
+        assert CACHE_ONLY not in refresh["env_names"]
+        printed = runs_of(engines.home, ["models"])
+        assert printed and all(CACHE_ONLY in call["env_names"] for call in printed)
+
+    def test_a_refetch_asks_no_other_engine_again(self, client, engines):
+        second_release(engines.home)
+        others = {kind: len(calls(engines.home, kind)) for kind in ("codex", "claude") if kind}
+
+        refetched()
+
+        assert {kind: len(calls(engines.home, kind)) for kind in others} == others
+
+    def test_a_changed_sign_in_lists_the_models_again_at_the_next_check(self, client, engines):
+        second_release(engines.home, status="free", models=[ZEN_FREE])
+        assert listed_ids(client) == [ZEN_FREE]
+        before = len(runs_of(engines.home, ["acp"]))
+        discovery.invalidate()
+        discovery.snapshot()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+        assert len(runs_of(engines.home, ["acp"])) == before
+
+        set_knobs(engines.home, "opencode", version=SECOND, status="oauth", models=FETCHED)
+        discovery.invalidate()
+        discovery.snapshot()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+        assert len(runs_of(engines.home, ["acp"])) == before + 1
+        assert listed_ids(client) == FETCHED
+
+    def test_a_saved_key_lists_the_models_again(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE])
+        before = len(runs_of(engines.home, ["acp"]))
+        set_knobs(engines.home, "opencode", version=SECOND, models=FETCHED)
+
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+
+        assert len(runs_of(engines.home, ["acp"])) > before
+        assert listed_ids(client) == FETCHED
+
+
+class TestCatalogSchedule:
+    HOURS_3 = 3 * 60 * 60.0
+
+    @pytest.fixture
+    def asked(self, client, engines, monkeypatch):
+        second_release(engines.home)
+        catalogs.forget()
+        asked: list[dict[str, Any]] = []
+        monkeypatch.setattr(
+            discovery, "request_refresh", lambda *args, **kwargs: asked.append(kwargs) or True
+        )
+        yield asked
+        catalogs.forget()
+
+    def test_an_engine_never_refetched_is_refetched_at_the_first_look(self, asked):
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+        assert asked == [{"rescan": False, "refetch": ["opencode"], "forced": False}]
+        assert catalogs.read_at() == {"opencode": 1_000_000.0}
+
+    def test_it_looks_once_every_ten_minutes_and_refetches_every_three_hours(self, asked):
+        start = 1_000_000.0
+        assert catalogs.check(now=start) == ["opencode"]
+        assert catalogs.check(now=start + 9 * 60) == []
+        assert catalogs.check(now=start + 10 * 60) == []
+        assert catalogs.check(now=start + self.HOURS_3 - 1) == []
+        catalogs.forget()
+        assert catalogs.check(now=start + self.HOURS_3) == ["opencode"]
+        assert len(asked) == 2
+
+    def test_the_last_refetch_outlives_a_restart(self, asked):
+        agent_db.set_setting(agent_db.SETTING_ENGINE_CATALOGS_READ, json.dumps({"opencode": 5.0}))
+        catalogs.forget()
+
+        assert catalogs.check(now=5.0 + 60) == []
+        catalogs.forget()
+        assert catalogs.check(now=5.0 + self.HOURS_3) == ["opencode"]
+
+    @pytest.mark.parametrize("stored", ["not json", "[1, 2]", '{"opencode": "soon"}'])
+    def test_an_unreadable_record_refetches(self, asked, stored):
+        agent_db.set_setting(agent_db.SETTING_ENGINE_CATALOGS_READ, stored)
+
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+
+    def test_an_engine_not_installed_is_never_refetched(self, client, engines, monkeypatch):
+        set_knobs(engines.home, "opencode", missing=True)
+        monkeypatch.setattr(discovery, "current_state", lambda _kind: None)
+        catalogs.forget()
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert catalogs.read_at() == {}
