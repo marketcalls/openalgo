@@ -698,6 +698,14 @@ class TestThePageRoute:
         for path in (f"{chats.theirs}/calls/{theirs}", f"{chats.mine}/calls/{'0' * 64}"):
             assert client.get(f"/agent/api/apps/{path}").status_code == 404
 
+    def test_a_chat_at_its_bounds_reloads_within_the_read_limit(self):
+        from blueprints.agent_apps import PAGE_RATE_LIMIT
+
+        count, unit = PAGE_RATE_LIMIT.split(" per ")
+        assert unit == "minute"
+        reads = mcp_app_store.MAX_CALLS_PER_CONVERSATION + mcp_app_store.MAX_PER_CONVERSATION
+        assert int(count) >= reads
+
     def test_another_users_chat_is_not_found(self, chats):
         theirs = _kept(chats.theirs)
         client = signed_in(_apps_app(), ALICE)
