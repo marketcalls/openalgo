@@ -641,3 +641,42 @@ def test_futures_history_is_read_in_windows_below_the_broker_cap(monkeypatch):
     assert len(df) >= days * 1440 - 1500  # the whole range, not the oldest 30,000
     assert df.timestamp.is_unique and df.timestamp.is_monotonic_increasing
     assert df.timestamp.iloc[-1] > df.timestamp.iloc[0] + 59 * 86400  # reaches the newest end
+
+
+def _spot_pages(monkeypatch):
+    """A spot candle endpoint: 1000 per call, newest first, one candle a minute."""
+    from broker.coindcx.api import data
+
+    spot = NS(instrumenttype="SPOT", brsymbol="BTCINR", token="S:I-BTC_INR", symbol="BTCINR")
+    monkeypatch.setattr(data, "get_symbol_info", lambda s, e: spot)
+    calls = []
+
+    def broker(url, params=None, host="api", timeout=20.0):
+        calls.append(params)
+        last = (params["endTime"] // 60000) * 60000
+        first = max(params["startTime"], last - 999 * 60000)
+        rows = [
+            {"time": t, "open": 1, "high": 2, "low": 1, "close": 1.5, "volume": 1}
+            for t in range(last, first - 1, -60000)
+        ]
+        return 200, rows, ""
+
+    monkeypatch.setattr(data, "public_get", broker)
+    return data, calls
+
+
+@pytest.mark.parametrize("interval", ["1m", "10m", "20m"])
+def test_spot_intraday_history_is_clamped_to_the_horizon(monkeypatch, interval):
+    data, calls = _spot_pages(monkeypatch)
+    df = data.BrokerData().get_history("BTCINR", "CRYPTO", interval, "2026-06-01", "2026-12-16")
+    # not the 200 pages six months of 1m needs; one call more may finish the boundary
+    assert len(calls) <= data._SPOT_MAX_1M_PAGES + 1
+    assert not df.empty
+    # the newest part is kept: the horizon cuts the old end, never the recent one
+    assert df.timestamp.iloc[-1] - df.timestamp.iloc[0] < 42 * 86400
+
+
+def test_spot_range_inside_the_horizon_is_not_clamped(monkeypatch):
+    data, calls = _spot_pages(monkeypatch)
+    df = data.BrokerData().get_history("BTCINR", "CRYPTO", "5m", "2026-11-16", "2026-12-16")
+    assert df.timestamp.iloc[-1] - df.timestamp.iloc[0] > 29 * 86400  # all 30 days

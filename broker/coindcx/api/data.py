@@ -47,6 +47,13 @@ _FUT_NATIVE = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h":
 # in windows of 25,000 candles of the resolution, so none is lost.
 _FUT_SECONDS = {"1": 60, "5": 300, "15": 900, "30": 1800, "60": 3600, "240": 14400, "1D": 86400}
 _FUT_WINDOW_CANDLES = 25_000
+# Spot serves 1000 candles a call and only 1m, 15m, 1h and 1d, so every interval
+# finer than 15m is built from 1m. Reading 60 days of 1m takes 87 calls and the
+# chart gives up at about 20 seconds, so intraday spot history has a horizon: a
+# range is clamped to its newest 60 pages (about 41 days of 1m) and what exists
+# is returned, as the Indian plugins do where a broker keeps limited history.
+_SPOT_MAX_1M_PAGES = 60
+_SPOT_PAGE_CANDLES = 1000
 _RESAMPLE = {  # interval -> (source interval, rule)
     "2m": ("1m", "2min"),
     "3m": ("1m", "3min"),
@@ -340,6 +347,16 @@ class BrokerData:
             return pd.DataFrame(columns=COLUMNS)
 
         native = _SPOT_NATIVE if info.instrumenttype == "SPOT" else _FUT_NATIVE
+        if info.instrumenttype == "SPOT" and (
+            interval == "1m" or _RESAMPLE.get(interval, (None,))[0] == "1m"
+        ):
+            horizon = end - timedelta(minutes=_SPOT_PAGE_CANDLES * _SPOT_MAX_1M_PAGES)
+            if start < horizon:
+                logger.info(
+                    f"CoinDCX spot {symbol} {interval}: range clamped to the newest "
+                    f"{_SPOT_MAX_1M_PAGES} pages of 1m candles ({horizon:%Y-%m-%d} onward)"
+                )
+                start = horizon
         if interval in native:
             df = self._fetch_native(info, interval, start, end)
         else:
