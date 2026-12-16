@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMcpApp } from '@/api/agent'
 import type { ViewPage } from '@/api/agentApps'
@@ -50,6 +50,12 @@ function card() {
   )
 }
 
+async function drawn(): Promise<HTMLElement> {
+  const button = await screen.findByRole('button', { name: 'Full screen' })
+  await waitFor(() => expect(button).toBeEnabled())
+  return button
+}
+
 describe('a connector view card', () => {
   beforeEach(() => {
     api.getViewPage.mockReset()
@@ -64,7 +70,7 @@ describe('a connector view card', () => {
     card()
     const view = await screen.findByRole('region', { name: 'Excalidraw: Draw Diagram' })
     expect(view).toHaveTextContent('Excalidraw')
-    expect(await screen.findByRole('button', { name: 'Full screen' })).toBeEnabled()
+    await drawn()
     expect(screen.getByRole('button', { name: 'Report this view' })).toBeInTheDocument()
     expect(api.getViewPage).toHaveBeenCalledWith(7, app.page, expect.anything())
   })
@@ -72,7 +78,7 @@ describe('a connector view card', () => {
   it('loads the view in a frame with an opaque origin, never the page as a document', async () => {
     api.getViewPage.mockResolvedValue(viewPage)
     const { container } = card()
-    await screen.findByRole('button', { name: 'Full screen' })
+    await drawn()
     const frame = container.querySelector('iframe') as HTMLIFrameElement
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms')
     expect(frame.getAttribute('src')).toBe('/agent/api/apps/frame')
@@ -84,7 +90,7 @@ describe('a connector view card', () => {
     api.getViewPage.mockResolvedValue(viewPage)
     const { container } = card()
     const section = () => container.querySelector('[data-mcp-app]') as HTMLElement
-    fireEvent.click(await screen.findByRole('button', { name: 'Full screen' }))
+    fireEvent.click(await drawn())
     expect(section()).toHaveAttribute('data-mcp-app-mode', 'fullscreen')
     fireEvent.click(screen.getByRole('button', { name: 'Exit full screen' }))
     expect(section()).toHaveAttribute('data-mcp-app-mode', 'inline')
