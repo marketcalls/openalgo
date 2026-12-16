@@ -96,6 +96,7 @@ from sqlalchemy import (
     or_,
     select,
     true,
+    update,
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -789,7 +790,7 @@ def settle_conversation_id_floor() -> None:
         _highest_numbered(media_store.MEDIA_ROOT),
         _highest_numbered(mcp_app_store.APPS_ROOT),
     ]
-    columns = [AgConversation.__table__.c.id] + [
+    columns = [AgConversation.id] + [
         table.c.conversation_id
         for table in Base.metadata.sorted_tables
         if "conversation_id" in table.c
@@ -4248,11 +4249,10 @@ def _chat_held(conversation_id: int, *, to_top: bool = False) -> bool:
     unsaved rows are not flushed by it; with ``to_top`` the chat moves to the
     top of the list.
     """
-    chats = AgConversation.__table__
     held = db_session.connection().execute(
-        chats.update()
-        .where(chats.c.id == conversation_id)
-        .values(updated_at=utcnow() if to_top else chats.c.updated_at)
+        update(AgConversation)
+        .where(AgConversation.id == conversation_id)
+        .values(updated_at=utcnow() if to_top else AgConversation.updated_at)
     )
     return bool(held.rowcount)
 
