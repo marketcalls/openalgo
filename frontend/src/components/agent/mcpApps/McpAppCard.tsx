@@ -31,6 +31,9 @@ import { McpAppReport } from './McpAppReport'
 
 const HOST_VERSION = '1'
 
+const STILL_ASKING = 'The trader is still answering another call from this view.'
+const STILL_LINKING = 'The trader is still answering another link from this view.'
+
 /** The height each view last reported, so a card reopened in this session keeps its size. */
 const heights = new Map<string, number>()
 
@@ -265,15 +268,34 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
     setMode('inline')
     setProblem({ kind: 'left' })
   }, [])
-  const ask = useCallback(
-    (pending: Omit<PendingAsk, 'answer'>) =>
-      new Promise<boolean>((resolve) => setPendingAsk({ ...pending, answer: resolve })),
-    []
-  )
-  const confirmLink = useCallback(
-    (url: string) => new Promise<boolean>((resolve) => setPendingLink({ url, answer: resolve })),
-    []
-  )
+  const asking = useRef(false)
+  const linking = useRef(false)
+  const ask = useCallback((pending: Omit<PendingAsk, 'answer'>) => {
+    if (asking.current) return Promise.reject(refused(STILL_ASKING))
+    asking.current = true
+    return new Promise<boolean>((resolve) =>
+      setPendingAsk({
+        ...pending,
+        answer: (allowed) => {
+          asking.current = false
+          resolve(allowed)
+        },
+      })
+    )
+  }, [])
+  const confirmLink = useCallback((url: string) => {
+    if (linking.current) return Promise.reject(refused(STILL_LINKING))
+    linking.current = true
+    return new Promise<boolean>((resolve) =>
+      setPendingLink({
+        url,
+        answer: (open) => {
+          linking.current = false
+          resolve(open)
+        },
+      })
+    )
+  }, [])
   const reopen = () => {
     setProblem(null)
     setGeneration((count) => count + 1)

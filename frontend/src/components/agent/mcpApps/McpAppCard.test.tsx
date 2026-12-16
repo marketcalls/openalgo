@@ -1,18 +1,37 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMcpApp } from '@/api/agent'
 import type { ViewPage } from '@/api/agentApps'
+import type { AppFrameAdapter } from '@/lib/agent/mcpApps/frameHost'
 import { ViewHostContext } from '@/lib/agent/viewScope'
 import { customConnector } from '@/test/mcpFixtures'
 import { McpAppCard } from './McpAppCard'
 
-const api = vi.hoisted(() => ({ getViewPage: vi.fn(), getMcpConnectors: vi.fn() }))
+const api = vi.hoisted(() => ({
+  getViewPage: vi.fn(),
+  callViewRpc: vi.fn(),
+  getMcpConnectors: vi.fn(),
+}))
+
+const mounted = vi.hoisted(() => ({ adapter: null as AppFrameAdapter | null }))
 
 vi.mock('@/api/agentApps', async (actual) => ({
   ...(await actual<typeof import('@/api/agentApps')>()),
   getViewPage: api.getViewPage,
+  callViewRpc: api.callViewRpc,
 }))
+
+vi.mock('@/lib/agent/mcpApps/frameHost', async (actual) => {
+  const real = await actual<typeof import('@/lib/agent/mcpApps/frameHost')>()
+  return {
+    ...real,
+    mountAppFrame: (options: Parameters<typeof real.mountAppFrame>[0]) => {
+      mounted.adapter = options.adapter
+      return real.mountAppFrame(options)
+    },
+  }
+})
 
 vi.mock('@/api/agentMcp', async (actual) => ({
   ...(await actual<typeof import('@/api/agentMcp')>()),
@@ -59,6 +78,8 @@ async function drawn(): Promise<HTMLElement> {
 describe('a connector view card', () => {
   beforeEach(() => {
     api.getViewPage.mockReset()
+    api.callViewRpc.mockReset()
+    mounted.adapter = null
     api.getMcpConnectors.mockReset()
     api.getMcpConnectors.mockResolvedValue({
       servers: [customConnector({ key: 'excalidraw', title: 'Excalidraw' })],
@@ -106,5 +127,50 @@ describe('a connector view card', () => {
     expect(await screen.findByText('This view is no longer kept.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open again' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Full screen' })).toBeDisabled()
+  })
+
+  it('asks the trader about one Ask first call at a time and refuses another meanwhile', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    api.callViewRpc.mockImplementation(async (_chat: number, request: { approved?: boolean }) =>
+      request.approved
+        ? { ok: true, result: { content: [{ type: 'text', text: 'saved' }] } }
+        : {
+            ok: false,
+            status: 409,
+            code: -32000,
+            message: 'Ask first',
+            approval: { tool: 'save_checkpoint', title: 'Excalidraw', arguments: { id: 'c1' } },
+          }
+    )
+    card()
+    await drawn()
+    const adapter = mounted.adapter as AppFrameAdapter
+    const first = adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
+    const dialog = await screen.findByRole('alertdialog')
+    await expect(
+      adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
+    ).rejects.toMatchObject({
+      message: 'The trader is still answering another call from this view.',
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Allow once' }))
+    await expect(first).resolves.toEqual({ content: [{ type: 'text', text: 'saved' }] })
+    expect(api.callViewRpc).toHaveBeenCalledTimes(3)
+  })
+
+  it('asks about one link at a time and refuses another meanwhile', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    card()
+    await drawn()
+    const adapter = mounted.adapter as AppFrameAdapter
+    const first = adapter.openLink('https://excalidraw.com/')
+    const dialog = await screen.findByRole('alertdialog')
+    await expect(adapter.openLink('https://example.com/')).rejects.toMatchObject({
+      message: 'The trader is still answering another link from this view.',
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Open link' }))
+    await first
+    expect(opened).toHaveBeenCalledWith('https://excalidraw.com/', '_blank', 'noopener,noreferrer')
+    opened.mockRestore()
   })
 })
