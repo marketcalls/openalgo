@@ -437,9 +437,10 @@ class McpApp(Frame):
         tool: The connector tool the call ran.
         tool_title: That tool's display title, else its name.
         page: The kept page's digest (``services/agent/mcp_app_store.py``).
-        input: The arguments the tool ran with.
-        result: The tool's answer as an MCP ``CallToolResult``, cut to fit
-            (``services/agent/mcp/apps.py``).
+        call: The digest of the arguments the tool ran with and its answer
+            as an MCP ``CallToolResult``, cut to fit
+            (``services/agent/mcp/apps.py``) and kept beside the page; read from
+            ``/agent/api/apps/<conversation id>/calls/<call>``.
     """
 
     FRAME_TYPE: ClassVar[str] = "mcp_app"
@@ -450,8 +451,7 @@ class McpApp(Frame):
     tool: str = ""
     tool_title: str = ""
     page: str = ""
-    input: dict[str, Any] = field(default_factory=dict)
-    result: dict[str, Any] = field(default_factory=dict)
+    call: str = ""
 
 
 @dataclass(frozen=True, slots=True)

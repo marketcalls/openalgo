@@ -4,7 +4,14 @@ import { useQuery } from '@tanstack/react-query'
 import { Blocks, CircleAlert, Maximize2, Minimize2, RotateCw } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentMcpApp } from '@/api/agent'
-import { callViewRpc, getViewPage, type ViewPage, ViewPageError } from '@/api/agentApps'
+import {
+  callViewRpc,
+  getViewCall,
+  getViewPage,
+  type ViewCall,
+  type ViewPage,
+  ViewPageError,
+} from '@/api/agentApps'
 import { getMcpConnectors, mcpQueryKeys } from '@/api/agentMcp'
 import { ConnectorLogo } from '@/components/agent/config/ConnectorLogo'
 import { Button } from '@/components/ui/button'
@@ -34,6 +41,7 @@ const HOST_VERSION = '1'
 const STILL_ASKING = 'The trader is still answering another call from this view.'
 const STILL_LINKING = 'The trader is still answering another link from this view.'
 const STILL_SENDING = 'Another message from a view is waiting for the running turn to end.'
+const DECLINED = 'The trader did not allow this call.'
 
 /** The height each view last reported, so a card reopened in this session keeps its size. */
 const heights = new Map<string, number>()
@@ -45,6 +53,7 @@ function refused(message: string): { code: number; message: string } {
 interface FrameProps {
   app: AgentMcpApp
   page: ViewPage
+  data: ViewCall
   conversationId: number
   mode: AppDisplayMode
   height: number
@@ -65,7 +74,7 @@ function ViewFrame(props: FrameProps) {
   useLayoutEffect(() => {
     latest.current = props
   })
-  const { app, page, conversationId } = props
+  const { app, page, data, conversationId } = props
 
   useLayoutEffect(() => {
     const container = box.current
@@ -76,30 +85,37 @@ function ViewFrame(props: FrameProps) {
     )
     const call: AppCall = {
       tool: appToolDefinition(app),
-      input: app.input,
-      result: app.result,
+      input: data.input,
+      result: data.result,
       network,
     }
     const rpc = async (
       method: string,
       params: Record<string, unknown>,
-      approved: boolean
+      approval?: { id: string; approved: boolean }
     ): Promise<unknown> => {
       const outcome = await callViewRpc(conversationId, {
         page: app.page,
         method,
         params,
-        ...(approved ? { approved: true } : {}),
+        ...(approval ? { approval } : {}),
       })
       if (outcome.ok) return outcome.result
-      if (outcome.approval && !approved) {
+      if (outcome.approval && !approval) {
+        const { id } = outcome.approval
         const allowed = await latest.current.ask({
           tool: outcome.approval.tool,
           connector: outcome.approval.title || app.server_title,
           arguments: outcome.approval.arguments,
         })
-        if (!allowed) throw refused('The trader did not allow this call.')
-        return rpc(method, params, true)
+        if (allowed) return rpc(method, params, { id, approved: true })
+        void callViewRpc(conversationId, {
+          page: app.page,
+          method,
+          params,
+          approval: { id, approved: false },
+        })
+        throw refused(DECLINED)
       }
       if (outcome.status === 403 || outcome.status === 0) latest.current.onProblem(outcome.message)
       throw { code: outcome.code, message: outcome.message }
@@ -118,11 +134,11 @@ function ViewFrame(props: FrameProps) {
       hostVersion: HOST_VERSION,
       onLeft: () => latest.current.onLeft(),
       adapter: {
-        callRpc: (method, params) => rpc(method, params, false),
+        callRpc: (method, params) => rpc(method, params),
         async sendMessage(text) {
           const send = latest.current.send
           if (!send) throw refused('This chat cannot take a message from the view.')
-          if (!send(text)) throw refused(STILL_SENDING)
+          if (!send(`From ${app.server_title}: ${text}`)) throw refused(STILL_SENDING)
         },
         async openLink(url) {
           if (!(await latest.current.confirmLink(url))) {
@@ -167,7 +183,7 @@ function ViewFrame(props: FrameProps) {
       host.current = null
       mounted.retire()
     }
-  }, [app, page, conversationId])
+  }, [app, page, data, conversationId])
 
   const { mode } = props
   useEffect(() => {
@@ -233,6 +249,10 @@ function stripText(
   return state.failure
 }
 
+function keptRetry(count: number, error: unknown): boolean {
+  return !(error instanceof ViewPageError && error.missing) && count < 2
+}
+
 function sameApp(a: { app: AgentMcpApp }, b: { app: AgentMcpApp }): boolean {
   return a.app === b.app || JSON.stringify(a.app) === JSON.stringify(b.app)
 }
@@ -258,12 +278,20 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
   const connectors = useQuery({ queryKey: mcpQueryKeys.list(), queryFn: getMcpConnectors })
   const connector = connectors.data?.servers.find((item) => item.key === app.server)
   const off = connector?.show_views === false
+  const wanted = conversationId !== null && !connectors.isPending && !off
   const page = useQuery({
     queryKey: ['agent', 'mcp-app-page', conversationId, app.page],
     queryFn: ({ signal }) => getViewPage(conversationId as number, app.page, signal),
-    enabled: conversationId !== null && !connectors.isPending && !off,
+    enabled: wanted,
     staleTime: Number.POSITIVE_INFINITY,
-    retry: (count, error) => !(error instanceof ViewPageError && error.missing) && count < 2,
+    retry: keptRetry,
+  })
+  const data = useQuery({
+    queryKey: ['agent', 'mcp-app-call', conversationId, app.call],
+    queryFn: ({ signal }) => getViewCall(conversationId as number, app.call, signal),
+    enabled: wanted,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: keptRetry,
   })
 
   const onHeight = useCallback(
@@ -313,6 +341,7 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
     setProblem(null)
     setGeneration((count) => count + 1)
     if (page.isError) void page.refetch()
+    if (data.isError) void data.refetch()
   }
 
   useEffect(() => {
@@ -327,7 +356,9 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
   if (conversationId === null) return null
   const expanded = mode === 'fullscreen' && !off
   const left = problem?.kind === 'left'
-  const failure = page.error instanceof ViewPageError ? page.error.message : null
+  const error = page.error ?? data.error
+  const failure = error instanceof ViewPageError ? error.message : null
+  const ready = page.data && data.data ? { page: page.data, data: data.data } : null
   const title = connector?.title ?? app.server_title
 
   return (
@@ -357,7 +388,7 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
             size="icon-sm"
             className="text-muted-foreground hover:text-foreground"
             onClick={() => setMode(expanded ? 'inline' : 'fullscreen')}
-            disabled={left || off || !page.data}
+            disabled={left || off || !ready}
             aria-label={expanded ? 'Exit full screen' : 'Full screen'}
             title={expanded ? 'Exit full screen' : 'Full screen'}
           >
@@ -369,11 +400,12 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
           </Button>
           <McpAppReport app={app} page={page.data ?? null} connector={connector ?? null} />
         </header>
-        {page.data && !left && !off ? (
+        {ready && !left && !off ? (
           <ViewFrame
             key={generation}
             app={app}
-            page={page.data}
+            page={ready.page}
+            data={ready.data}
             conversationId={conversationId}
             mode={mode}
             height={height}
@@ -385,13 +417,13 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
             confirmLink={confirmLink}
             send={sendMessage}
           />
-        ) : page.isPending && !off ? (
+        ) : (page.isPending || data.isPending) && !off && !failure ? (
           <div className="w-full animate-pulse bg-muted" style={{ height }} aria-hidden />
         ) : null}
         <ViewStrip
           text={stripText(title, { off, left, problem, failure })}
           onReopen={
-            !off && (left || (failure && !(page.error as ViewPageError).missing)) ? reopen : null
+            !off && (left || (failure && !(error as ViewPageError).missing)) ? reopen : null
           }
         />
       </section>

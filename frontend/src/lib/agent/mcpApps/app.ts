@@ -2,15 +2,16 @@
  * A connector tool's own view on a tool call, and what a chat used, as the chat reads them.
  *
  * Security: a view reaches the page only through `readMcpApp`, from an
- * `mcp_app` frame or a stored tool call. It names a page by its digest, which
- * the chat fetches from OpenAlgo's own route for this chat; the input and
- * result go to the view's frame and are never drawn as markup here.
+ * `mcp_app` frame or a stored tool call. It names its page and its call's
+ * input and result by digest, which the chat fetches from OpenAlgo's own
+ * routes for this chat; the input and result go to the view's frame and are
+ * never drawn as markup here.
  */
 
 import type { AgentMcpApp, ToolCall } from '@/api/agent'
 
 const SERVER_KEY = /^[a-z][a-z0-9_]{1,31}$/
-const PAGE_DIGEST = /^[0-9a-f]{64}$/
+const DIGEST = /^[0-9a-f]{64}$/
 const MAX_NAME_CHARS = 200
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -28,10 +29,10 @@ function name(value: unknown): string {
  */
 export function readMcpApp(value: unknown): AgentMcpApp | null {
   if (!isRecord(value)) return null
-  const server = value.server
-  const page = value.page
+  const { server, page, call } = value
   if (typeof server !== 'string' || !SERVER_KEY.test(server)) return null
-  if (typeof page !== 'string' || !PAGE_DIGEST.test(page)) return null
+  if (typeof page !== 'string' || !DIGEST.test(page)) return null
+  if (typeof call !== 'string' || !DIGEST.test(call)) return null
   const tool = name(value.tool)
   if (!tool) return null
   return {
@@ -40,8 +41,7 @@ export function readMcpApp(value: unknown): AgentMcpApp | null {
     tool,
     tool_title: name(value.tool_title) || tool,
     page,
-    input: isRecord(value.input) ? value.input : {},
-    result: isRecord(value.result) ? value.result : { content: [] },
+    call,
   }
 }
 

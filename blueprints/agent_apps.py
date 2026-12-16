@@ -5,6 +5,8 @@
   steps aside.
 * ``GET /agent/api/apps/<conversation id>/<page>`` is one kept page
   (:mod:`services.agent.mcp_app_store`), as JSON.
+* ``GET /agent/api/apps/<conversation id>/calls/<call>`` is the input and
+  result one call gave its view, as JSON.
 * ``POST /agent/api/apps/<conversation id>/rpc`` runs one request a view made:
   ``tools/call``, ``tools/list``, ``resources/read`` or ``resources/list``.
 
@@ -23,8 +25,12 @@ Security invariants
   call goes through that connector's client: never a toolkit of OpenAlgo's own,
   so never an order, an account read or a setting. A tool must list ``app``
   in its visibility, pass the connector's name rules and its Allow, Ask first
-  or Blocked setting; Ask first runs only once the trader approved it in the
-  chat.
+  or Blocked setting. Ask first runs only on a one-time approval opened for
+  that exact call (:mod:`services.agent.mcp_app_approvals`) and answered by the
+  trader in the chat, and writes the same audit rows as the model's own
+  approved action, marked as coming from the view.
+* **The connector is still where the page came from.** A page kept while the
+  connector had another address is neither sent nor allowed to reach it.
 * **Only the chat's owner.** Somebody else's chat answers exactly like a
   missing one.
 """
@@ -33,6 +39,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -41,12 +48,14 @@ from flask.typing import ResponseReturnValue
 
 from database import agent_db
 from limiter import limiter
-from services.agent import bots, mcp_app_store
+from services.agent import bots, mcp_app_approvals, mcp_app_store
 from services.agent import settings as agent_settings
 from services.agent.mcp import apps as mcp_apps
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import permissions as perms
 from services.agent.mcp.registry import Connector, connector_by_key, connectors_for_surface
+from services.agent.safety import audit
+from services.agent.tools.mcp import MCP_ACTION_TOOL
 from utils.logging import get_logger
 from utils.session import check_session_validity
 
@@ -64,6 +73,11 @@ MAX_RESOURCE_BYTES = 8 * 1024 * 1024
 
 NOT_FOUND = "That view is not in this chat."
 CONNECTOR_GONE = "This view's connector is no longer set up."
+CONNECTOR_MOVED = "This view's connector now points to another server, so the view cannot reach it."
+APPROVAL_CLOSED = "That approval is not open for this call any more. The view can ask again."
+DECLINED = "The trader did not allow this call."
+#: How an audit row says the call came from a connector's view, not the model.
+VIEW_SOURCE = "view"
 INVALID_PARAMS = -32602
 METHOD_NOT_FOUND = -32601
 REFUSED = -32000
@@ -165,22 +179,42 @@ def get_page(conversation_id: int, page: str) -> ResponseReturnValue:
         return _error(CONNECTOR_GONE, 404)
     if not connector.shows_views:
         return _error(f"Views from {connector.title} are switched off in Settings.", 404)
-    data = {**kept.as_dict(), "loopback": _on_this_computer(kept.server)}
+    if not _same_address(kept, connector):
+        return _error(CONNECTOR_MOVED, 404)
+    return _as_data({**kept.as_dict(), "loopback": _on_this_computer(connector)})
+
+
+@agent_apps_bp.route("/<int:conversation_id>/calls/<call>", methods=["GET"])
+@check_session_validity
+@_page_limit
+def get_call(conversation_id: int, call: str) -> ResponseReturnValue:
+    """The input and result one call gave its view, in the signed-in user's chat, as JSON."""
+    if _conversation(conversation_id, session.get("user")) is None:
+        return _error(NOT_FOUND, 404)
+    data = mcp_app_store.stored_call(conversation_id, call)
+    if data is None:
+        return _error(NOT_FOUND, 404)
+    return _as_data(data)
+
+
+def _as_data(data: Mapping[str, Any]) -> Response:
     response = jsonify({"status": "success", "data": data})
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
     # Kept out of the browser's cache, so a page whose connector's views were
-    # switched off cannot come back without this check.
+    # switched off cannot come back without the checks above.
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
-def _on_this_computer(key: str) -> bool:
+def _same_address(kept: mcp_app_store.KeptPage, connector: Connector) -> bool:
+    return kept.origin == mcp_app_store.origin_of(connector.spec.url)
+
+
+def _on_this_computer(connector: Connector) -> bool:
     """Whether the connector runs on this computer, so its view may reach it at a loopback host."""
-    connector = connector_by_key(key)
-    host = urlsplit(connector.spec.url).hostname if connector is not None else None
-    return host in _LOOPBACK_HOSTS
+    return urlsplit(connector.spec.url).hostname in _LOOPBACK_HOSTS
 
 
 def _body() -> dict[str, Any] | None:
@@ -232,8 +266,92 @@ def _app_tools(client: mcp_client.McpClient) -> list[dict[str, Any]]:
     return [dict(tool) for tool in client.list_tools() if mcp_apps.app_visible(tool)]
 
 
+@dataclass(frozen=True)
+class _Request:
+    """One request a view sent: whose chat, which kept page, and any answer to an Ask first."""
+
+    username: str
+    conversation_id: int
+    page: str
+    approval: tuple[str, bool] | None
+
+
+def _approval(body: Mapping[str, Any]) -> tuple[str, bool] | None:
+    given = body.get("approval")
+    if not isinstance(given, dict):
+        return None
+    approval, approved = given.get("id"), given.get("approved")
+    if not isinstance(approval, str) or not isinstance(approved, bool):
+        return None
+    return approval, approved
+
+
+def _run(client: mcp_client.McpClient, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    try:
+        result = client.call_tool(name, arguments)
+    except mcp_client.McpToolError as exc:
+        return {"content": [{"type": "text", "text": exc.text or str(exc)}], "isError": True}
+    return result.call_result()
+
+
+def _asked(
+    connector: Connector,
+    client: mcp_client.McpClient,
+    name: str,
+    arguments: dict[str, Any],
+    sent: _Request,
+) -> dict[str, Any]:
+    """Run an Ask first call once the trader answered the approval opened for it."""
+    call = mcp_app_approvals.AskedCall(
+        username=sent.username,
+        conversation_id=sent.conversation_id,
+        page=sent.page,
+        server=connector.key,
+        tool=name,
+        arguments=arguments,
+    )
+    if sent.approval is None:
+        raise _Refused(
+            f"{name} on {connector.title} asks you first.",
+            409,
+            needs_approval=True,
+            approval_id=mcp_app_approvals.open_for(call),
+            tool=name,
+            title=connector.title,
+            arguments=arguments,
+        )
+    approval, approved = sent.approval
+    if not mcp_app_approvals.take(approval, call):
+        raise _Refused(APPROVAL_CLOSED)
+    audited = {"server": connector.key, "tool": name, "arguments": arguments}
+    audit.record_decision(
+        MCP_ACTION_TOOL,
+        approved=approved,
+        args={**audited, "source": VIEW_SOURCE},
+        conversation_id=sent.conversation_id,
+        actor=sent.username,
+    )
+    if not approved:
+        raise _Refused(DECLINED)
+    audit.record_attempt(
+        MCP_ACTION_TOOL, {**audited, "source": VIEW_SOURCE}, conversation_id=sent.conversation_id
+    )
+    ok = False
+    try:
+        answer = _run(client, name, arguments)
+        ok = answer.get("isError") is not True
+        return answer
+    finally:
+        audit.record_result(
+            MCP_ACTION_TOOL,
+            ok=ok,
+            response={"server": connector.key, "tool": name, "ok": ok, "source": VIEW_SOURCE},
+            conversation_id=sent.conversation_id,
+        )
+
+
 def _call(
-    connector: Connector, client: mcp_client.McpClient, params: Mapping[str, Any], approved: bool
+    connector: Connector, client: mcp_client.McpClient, params: Mapping[str, Any], sent: _Request
 ) -> dict[str, Any]:
     name = params.get("name")
     arguments = params.get("arguments", {})
@@ -253,20 +371,9 @@ def _call(
     permission = connector.permission(name)
     if permission == perms.BLOCK:
         raise _Refused(f"{name} on {connector.title} is blocked in Settings.")
-    if permission == perms.ASK and not approved:
-        raise _Refused(
-            f"{name} on {connector.title} asks you first.",
-            409,
-            needs_approval=True,
-            tool=name,
-            title=connector.title,
-            arguments=arguments,
-        )
-    try:
-        result = client.call_tool(name, arguments)
-    except mcp_client.McpToolError as exc:
-        return {"content": [{"type": "text", "text": exc.text or str(exc)}], "isError": True}
-    return result.call_result()
+    if permission == perms.ASK:
+        return _asked(connector, client, name, arguments, sent)
+    return _run(client, name, arguments)
 
 
 def _resource(client: mcp_client.McpClient, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -280,11 +387,11 @@ def _resource(client: mcp_client.McpClient, params: Mapping[str, Any]) -> dict[s
 
 
 def _answer(
-    connector: Connector, method: Any, params: Mapping[str, Any], approved: bool
+    connector: Connector, method: Any, params: Mapping[str, Any], sent: _Request
 ) -> dict[str, Any]:
     client = mcp_client.client_for(connector)
     if method == "tools/call":
-        return _call(connector, client, params, approved)
+        return _call(connector, client, params, sent)
     if method == "tools/list":
         return {"tools": _app_tools(client)}
     if method == "resources/read":
@@ -313,9 +420,17 @@ def rpc(conversation_id: int) -> ResponseReturnValue:
     sent = body.get("params")
     params: dict[str, Any] = sent if isinstance(sent, dict) else {}
     method = body.get("method")
+    sent_by = _Request(
+        username=str(username),
+        conversation_id=conversation_id,
+        page=str(body.get("page")),
+        approval=_approval(body),
+    )
     try:
         connector = _connector(row, str(username), kept.server)
-        result = _answer(connector, method, params, body.get("approved") is True)
+        if not _same_address(kept, connector):
+            raise _Refused(CONNECTOR_MOVED)
+        result = _answer(connector, method, params, sent_by)
     except _Refused as exc:
         return _error(exc.message, exc.status, exc.code, **exc.extra)
     except mcp_client.McpError as exc:

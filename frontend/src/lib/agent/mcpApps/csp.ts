@@ -50,14 +50,22 @@ function hostOf(origin: string): { scheme: string; host: string; port: string } 
   }
 }
 
-/** Whether a host the page declared would match OpenAlgo's own origin. */
+/** Every name of this computer's loopback address, which all reach the same server. */
+const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
+function machine(host: string): string {
+  return LOOPBACK_NAMES.has(host) ? 'localhost' : host
+}
+
+/** Whether a host the page declared would match OpenAlgo's own origin, under any loopback name. */
 function namesOwnOrigin(host: string, port: string | undefined, own: string): boolean {
   const self = hostOf(own)
   if (!self) return false
-  const bare = host.startsWith('*.') ? host.slice(2) : host
+  const mine = machine(self.host)
+  const bare = machine(host.startsWith('*.') ? host.slice(2) : host)
   const sameHost = host.startsWith('*.')
-    ? self.host === bare || self.host.endsWith(`.${bare}`)
-    : self.host === host
+    ? mine === bare || mine.endsWith(`.${bare}`)
+    : mine === machine(host)
   return sameHost && (port === undefined || port === self.port || self.port === '')
 }
 

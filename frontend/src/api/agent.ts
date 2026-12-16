@@ -897,10 +897,11 @@ export interface AgentMcpApp {
   tool_title: string
   /** The kept page's digest: `/agent/api/apps/<chat>/<page>`. */
   page: string
-  /** The arguments the tool ran with, as the view is told them. */
-  input: Record<string, unknown>
-  /** The tool's answer, as the view is told it. */
-  result: Record<string, unknown>
+  /**
+   * The digest of the arguments the tool ran with and its answer, as the view
+   * is told them: `/agent/api/apps/<chat>/calls/<call>`.
+   */
+  call: string
 }
 
 export interface ToolCall {

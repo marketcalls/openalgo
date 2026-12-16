@@ -13,8 +13,9 @@
  * - Nothing but the answer to `ui/initialize` reaches a view before it says
  *   `ui/notifications/initialized`.
  * - A view's server calls go to the host, which sends them to the view's own
- *   connector and nowhere else; a link opens and a message is sent only after
- *   the trader clicked in the view, and under a rate limit.
+ *   connector and nowhere else; a link opens, a message is sent and the view
+ *   goes full screen only after the trader clicked in the view, the first two
+ *   under a rate limit.
  */
 
 /** The MCP Apps protocol version this host speaks. */
@@ -425,6 +426,9 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
         const wanted = params?.mode
         if (wanted !== 'inline' && wanted !== 'fullscreen') {
           return fail(id, RPC_INVALID_PARAMS, 'The display mode is inline or fullscreen.')
+        }
+        if (wanted === 'fullscreen' && !adapter.engaged()) {
+          return respond(id, { mode: context.displayMode ?? 'inline' })
         }
         return respond(id, { mode: adapter.requestDisplayMode(wanted) })
       }

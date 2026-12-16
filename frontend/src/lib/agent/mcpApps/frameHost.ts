@@ -172,13 +172,12 @@ function parkingPlace(doc: Document): HTMLElement {
 type MovableParent = HTMLElement & { moveBefore?: (node: Node, child: Node | null) => void }
 
 export function createAppIframe(
-  doc: Document,
+  document: Document,
   title: string,
   height: number,
   theme?: 'light' | 'dark'
 ): HTMLIFrameElement {
-  // react-doctor-disable-next-line react-doctor/iframe-missing-sandbox -- the DOM's createElement, not React's: the sandbox is set on the next line, before the frame has a src or a parent
-  const iframe = doc.createElement('iframe')
+  const iframe = document.createElement('iframe')
   iframe.setAttribute('sandbox', APP_FRAME_SANDBOX)
   iframe.setAttribute('referrerpolicy', 'no-referrer')
   iframe.setAttribute('title', title)

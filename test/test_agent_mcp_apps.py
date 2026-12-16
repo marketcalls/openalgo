@@ -503,20 +503,39 @@ class TestWhichTurnsShowViews:
         assert mcp_views.KEY not in self._extras({report_delivery.SENT_AS_TEXT: True})
 
 
+HERE = mcp_app_store.origin_of("https://draw.example.invalid/mcp")
+
+
 class TestKeptPages:
     def test_a_page_is_kept_once_and_found_again(self, pages):
         page = apps.ViewPage(uri=URI, html=PAGE, resource_domains=("https://esm.sh",))
 
-        digest = mcp_app_store.keep(7, "draw", page)
-        assert digest is not None and mcp_app_store.keep(7, "draw", page) == digest
+        digest = mcp_app_store.keep(7, "draw", page, HERE)
+        assert digest is not None and mcp_app_store.keep(7, "draw", page, HERE) == digest
         kept = mcp_app_store.stored(7, digest)
         assert kept is not None and kept.html == PAGE and kept.server == "draw"
+        assert kept.origin == HERE
         assert mcp_app_store.stored(8, digest) is None
 
-    def test_the_same_page_of_another_connector_is_its_own(self, pages):
+    def test_the_same_page_of_another_connector_or_address_is_its_own(self, pages):
         page = apps.ViewPage(uri=URI, html=PAGE)
+        there = mcp_app_store.origin_of("https://elsewhere.example.invalid/mcp")
 
-        assert mcp_app_store.keep(7, "draw", page) != mcp_app_store.keep(7, "other", page)
+        first = mcp_app_store.keep(7, "draw", page, HERE)
+        assert first != mcp_app_store.keep(7, "other", page, HERE)
+        assert first != mcp_app_store.keep(7, "draw", page, there)
+
+    def test_a_calls_data_is_kept_by_digest_and_only_for_its_chat(self, pages):
+        data = {"input": {"id": "c1"}, "result": {"content": [{"type": "text", "text": "ok"}]}}
+
+        digest = mcp_app_store.keep_call(7, data)
+
+        assert digest is not None and mcp_app_store.keep_call(7, data) == digest
+        assert mcp_app_store.stored_call(7, digest) == data
+        assert mcp_app_store.stored_call(8, digest) is None
+        assert mcp_app_store.stored(7, digest) is None
+        too_large = {"input": {}, "result": {"text": "x" * (apps.MAX_VIEW_DATA_BYTES + 2048)}}
+        assert mcp_app_store.keep_call(7, too_large) is None
 
     @pytest.mark.parametrize("digest", ["../x", "A" * 64, "a" * 63, None, 5])
     def test_a_digest_that_is_not_one_of_ours_finds_nothing(self, pages, digest):
@@ -525,14 +544,15 @@ class TestKeptPages:
     def test_a_chat_keeps_at_most_its_cap(self, pages, monkeypatch):
         monkeypatch.setattr(mcp_app_store, "MAX_PER_CONVERSATION", 2)
         kept = [
-            mcp_app_store.keep(7, "draw", apps.ViewPage(uri=URI, html=f"<p>{index}</p>"))
+            mcp_app_store.keep(7, "draw", apps.ViewPage(uri=URI, html=f"<p>{index}</p>"), HERE)
             for index in range(3)
         ]
 
         assert kept[2] is None and None not in kept[:2]
 
     def test_forgetting_a_chat_removes_its_pages(self, pages):
-        mcp_app_store.keep(7, "draw", apps.ViewPage(uri=URI, html=PAGE))
+        mcp_app_store.keep(7, "draw", apps.ViewPage(uri=URI, html=PAGE), HERE)
+        mcp_app_store.keep_call(7, {"input": {}, "result": {}})
 
         assert mcp_app_store.forget_conversation(7) and not (pages / "7").exists()
 
@@ -767,6 +787,21 @@ class TestAViewsCalls:
         again = self._rpc(chats.mine, page, "tools/call", params, approval=allowed)
         assert again.status_code == 403 and server.methods().count("tools/call") == 1
 
+    def test_a_lapsed_approval_runs_nothing(self, monkeypatch, chats):
+        from services.agent import mcp_app_approvals
+
+        server = self._asks_first(monkeypatch)
+        page = _kept(chats.mine)
+        params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
+        approval = self._rpc(chats.mine, page, "tools/call", params).get_json()["approval_id"]
+        later = mcp_app_approvals._now() + mcp_app_approvals.APPROVAL_TTL_S + 1
+        monkeypatch.setattr(mcp_app_approvals, "_now", lambda: later)
+
+        allowed = {"id": approval, "approved": True}
+        answer = self._rpc(chats.mine, page, "tools/call", params, approval=allowed)
+
+        assert answer.status_code == 403 and "tools/call" not in server.methods()
+
     def test_a_bare_approved_flag_runs_nothing(self, monkeypatch, chats):
         server = self._asks_first(monkeypatch)
         params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
@@ -799,7 +834,9 @@ class TestAViewsCalls:
         page = _kept(chats.mine)
         params = {"name": "save_checkpoint", "arguments": {"id": "c1"}}
         approval = self._rpc(chats.mine, page, "tools/call", params).get_json()["approval_id"]
-        self._rpc(chats.mine, page, "tools/call", params, approval={"id": approval, "approved": True})
+        self._rpc(
+            chats.mine, page, "tools/call", params, approval={"id": approval, "approved": True}
+        )
 
         rows = sorted(agent_db.list_audit(conversation_id=chats.mine), key=lambda row: row["id"])
         assert [row["phase"] for row in rows] == ["decision", "attempt", "result"]
@@ -810,8 +847,12 @@ class TestAViewsCalls:
         assert decision["response"] == {"approved": True, "actor": ALICE}
         assert attempt["args"] == {**called, "source": "view"}
         assert result["ok"] is True
-        assert result["response"] == {"server": "draw", "tool": "save_checkpoint", "ok": True,
-                                      "source": "view"}
+        assert result["response"] == {
+            "server": "draw",
+            "tool": "save_checkpoint",
+            "ok": True,
+            "source": "view",
+        }
 
     def test_a_declined_call_runs_nothing_and_its_decision_is_recorded(self, monkeypatch, chats):
         from database import agent_db
@@ -1012,7 +1053,8 @@ class TestEveryModelKind:
         assert "Diagram displayed." in text and "The trader sees Draw's own view" in text
         (view,) = views
         assert (view.tool_id, view.server, view.tool) == ("call-1", "draw", "create_view")
-        assert view.input == {"elements": "[1, 2]"}
+        data = mcp_app_store.stored_call(every_kind, view.call)
+        assert data is not None and data["input"] == {"elements": "[1, 2]"}
         kept = mcp_app_store.stored(every_kind, view.page)
         assert kept is not None and kept.html == PAGE
 

@@ -233,9 +233,12 @@ def apply_csp_middleware(app):
                 if header_type not in response.headers:
                     response.headers[header_type] = csp_header
 
-        # Add other security headers
+        # Add other security headers. A Referrer-Policy the route set is kept,
+        # so a route can send a stricter one.
         security_headers = get_security_headers()
         for header_name, header_value in security_headers.items():
+            if header_name == "Referrer-Policy" and header_name in response.headers:
+                continue
             response.headers[header_name] = header_value
 
         return response

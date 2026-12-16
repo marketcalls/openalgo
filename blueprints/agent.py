@@ -319,8 +319,8 @@ MAX_STORED_SNAPSHOTS = 8
 CHAT_APP_FIELD = "chat_app"
 
 #: How many connector views one stored turn keeps: as many as a turn shows. Each
-#: holds its call's input and result, cut to fit, and the digest of a page kept
-#: in the chat's folder.
+#: holds the digests of its page and of its call's input and result, kept in the
+#: chat's folder.
 MAX_STORED_APPS = viz_sink_module.MAX_TURN_APPS
 
 #: How many media items one stored turn keeps across its calls. Each is a short
@@ -6098,7 +6098,7 @@ class _TurnRecorder:
             return
         entry["app"] = {
             name: payload.get(name)
-            for name in ("server", "server_title", "tool", "tool_title", "page", "input", "result")
+            for name in ("server", "server_title", "tool", "tool_title", "page", "call")
         }
 
     def content(self) -> str:

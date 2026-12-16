@@ -32,8 +32,13 @@ fix, live in [docs/releases](releases/).
   hosts its connector declared, and cannot open a page or a popup unless you
   agree. It can call only its own connector's tools, through that
   connector's Allow, Ask first and Blocked settings, never OpenAlgo's
-  trading or account tools. A tool only its view may call is never offered
-  to the bot. The flag button on a view shows what it may reach, copies the
+  trading or account tools. An Ask first call from a view runs once, on the
+  approval its dialog opened, and is written to the audit trail like the
+  bot's own, marked as coming from the view. A view whose connector now
+  points to another server reaches nothing. A message a view sends shows in
+  the chat as "From <connector>: ...", and a view goes full screen on its own
+  only after you clicked in it. A tool only its view may call is never
+  offered to the bot or read by its live views. The flag button on a view shows what it may reach, copies the
   details to report it, and switches off views from that connector.
 - **Upgrade from 2.0.4.2.** One nullable column, `show_views` on the
   connectors table, is added on start; existing rows read as on and no row

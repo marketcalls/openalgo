@@ -51,6 +51,12 @@ export function readViewPage(value: unknown): ViewPage | null {
   }
 }
 
+/** The input and result one call gave its view. */
+export interface ViewCall {
+  input: Record<string, unknown>
+  result: Record<string, unknown>
+}
+
 export class ViewPageError extends Error {
   readonly missing: boolean
 
@@ -65,16 +71,38 @@ function messageOf(data: unknown, fallback: string): string {
   return typeof text === 'string' && text ? text : fallback
 }
 
-export async function getViewPage(
+function readViewCall(value: unknown): ViewCall | null {
+  const raw = record(value)
+  if (!('input' in raw) || !('result' in raw)) return null
+  return { input: record(raw.input), result: record(raw.result) }
+}
+
+export function getViewPage(
   conversationId: number,
   page: string,
   signal?: AbortSignal
 ): Promise<ViewPage> {
+  return getKept(`${APPS_BASE}/${conversationId}/${page}`, readViewPage, signal)
+}
+
+export function getViewCall(
+  conversationId: number,
+  call: string,
+  signal?: AbortSignal
+): Promise<ViewCall> {
+  return getKept(`${APPS_BASE}/${conversationId}/calls/${call}`, readViewCall, signal)
+}
+
+async function getKept<T>(
+  path: string,
+  read: (value: unknown) => T | null,
+  signal?: AbortSignal
+): Promise<T> {
   try {
-    const response = await webClient.get(`${APPS_BASE}/${conversationId}/${page}`, { signal })
-    const read = readViewPage(record(response.data).data)
-    if (!read) throw new ViewPageError('This view could not be read.', false)
-    return read
+    const response = await webClient.get(path, { signal })
+    const kept = read(record(response.data).data)
+    if (!kept) throw new ViewPageError('This view could not be read.', false)
+    return kept
   } catch (cause) {
     if (cause instanceof ViewPageError || axios.isCancel(cause)) throw cause
     if (axios.isAxiosError(cause) && cause.response) {
@@ -92,7 +120,8 @@ export interface ViewRpcRequest {
   page: string
   method: string
   params: Record<string, unknown>
-  approved?: boolean
+  /** The trader's answer to the Ask first approval OpenAlgo opened for this call. */
+  approval?: { id: string; approved: boolean }
 }
 
 export type ViewRpcOutcome =
@@ -102,8 +131,8 @@ export type ViewRpcOutcome =
       status: number
       code: number
       message: string
-      /** Ask first: the call waits for the trader, then is sent again with `approved`. */
-      approval?: { tool: string; title: string; arguments: Record<string, unknown> }
+      /** Ask first: the call waits for the trader, then is sent again with this approval's id. */
+      approval?: { id: string; tool: string; title: string; arguments: Record<string, unknown> }
     }
 
 export async function callViewRpc(
@@ -125,8 +154,13 @@ export async function callViewRpc(
       code,
       message: messageOf(body, 'OpenAlgo refused this request from the view.'),
     }
-    if (body.needs_approval === true && typeof body.tool === 'string') {
+    if (
+      body.needs_approval === true &&
+      typeof body.tool === 'string' &&
+      typeof body.approval_id === 'string'
+    ) {
       outcome.approval = {
+        id: body.approval_id,
         tool: body.tool,
         title: typeof body.title === 'string' ? body.title : '',
         arguments: record(body.arguments),

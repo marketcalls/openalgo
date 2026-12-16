@@ -119,8 +119,10 @@ def show(context: Any, chat: Chat | None, call: FinishedCall) -> str:
     except McpError as exc:
         logger.info("MCP %s view %s not read: %s", connector.key, uri[:200], exc.code)
         return NO_PAGE.format(title=title)
-    digest = mcp_app_store.keep(chat.conversation_id, connector.key, page)
-    if digest is None:
+    origin = mcp_app_store.origin_of(connector.spec.url)
+    digest = mcp_app_store.keep(chat.conversation_id, connector.key, page, origin)
+    kept_call = mcp_app_store.keep_call(chat.conversation_id, data)
+    if digest is None or kept_call is None:
         return NOT_KEPT.format(title=title)
     name = str(listed.get("name") or "")
     frame = McpApp(
@@ -129,8 +131,7 @@ def show(context: Any, chat: Chat | None, call: FinishedCall) -> str:
         tool=name,
         tool_title=tool_title(listed) or name,
         page=digest,
-        input=data["input"],
-        result=data["result"],
+        call=kept_call,
     )
     if not viz_sink.emit_frame(chat.sink, tool=call.label, frame=frame):
         if not viz_sink.app_room(chat.sink):
