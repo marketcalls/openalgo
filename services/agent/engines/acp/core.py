@@ -1036,8 +1036,7 @@ class AcpStream:
 
     def _error_frame(self, error: Mapping[str, Any]) -> Error:
         title = self._spec.title
-        hook = self._launch.error_sentence
-        said = hook(error, self._model or self._request.model) if hook is not None else None
+        said = self._said(error)
         if said is not None:
             kind, sentence = said
             return Error(message=sentence, kind=kind)
@@ -1056,6 +1055,15 @@ class AcpStream:
             f"it said: {masked(detail)}"
         )
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
+
+    def _said(self, error: Mapping[str, Any]) -> tuple[str, str] | None:
+        model = self._model or self._request.model
+        fresh = self._launch.fresh_session_error if self._fresh else None
+        for hook in (fresh, self._launch.error_sentence):
+            said = hook(error, model) if hook is not None else None
+            if said is not None:
+                return said
+        return None
 
     def _update(self, params: Mapping[str, Any]) -> Step:
         if self._session_id is not None and params.get("sessionId") != self._session_id:
