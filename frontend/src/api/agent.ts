@@ -1316,7 +1316,7 @@ export interface CatalogAi {
   default: string | null
   models: CatalogAiModel[]
   /** How to name a model typed by hand, for an engine that runs models its list lacks; null otherwise. */
-  typed: CatalogTyped | null
+  typed?: CatalogTyped | null
 }
 
 /** Models an engine runs that its list lacks, typed by hand as `provider/model`. */
