@@ -364,6 +364,11 @@ class AcpStream:
         self._spec = spec
         self._launch: AcpLaunch = spec.launch
         self._request = request
+        self._wanted = (
+            self._launch.option_value(request.model)
+            if request.model and self._launch.option_value is not None
+            else request.model
+        )
         self._bridge = request.bridge
         self._prefix = tool_prefix_of(spec)
         self._instructions = hashlib.sha256(request.system_prompt.encode("utf-8")).hexdigest()
@@ -497,7 +502,7 @@ class AcpStream:
         if hook is None or not self._reading_failures():
             return Step()
         return self._model_failed(
-            hook(line.decode("utf-8", "replace"), self._model or self._request.model)
+            hook(line.decode("utf-8", "replace"), self._model or self._wanted)
         )
 
     def _reading_failures(self) -> bool:
@@ -620,7 +625,7 @@ class AcpStream:
         if hook is None:
             return
         try:
-            hook(model or self._model or self._request.model, reason)
+            hook(model or self._model or self._wanted, reason)
         except Exception:
             logger.exception(f"{self._spec.title}: recording how the turn ended failed")
 
@@ -921,7 +926,7 @@ class AcpStream:
         found = _model_option(result.get("configOptions"), option) if option else None
         if found is not None and isinstance(found.get("currentValue"), str):
             self._model = bounded_text(found["currentValue"], MAX_MODEL_CHARS)
-        wanted = self._request.model
+        wanted = self._wanted
         if wanted and option:
             if found is None or wanted not in _offered(found):
                 return merge([step, self._refuse(model_not_offered(title, wanted))])
@@ -956,10 +961,10 @@ class AcpStream:
         option = self._launch.model_option or ""
         found = _model_option(result.get("configOptions"), option)
         current = found.get("currentValue") if found is not None else None
-        if current != self._request.model:
+        if current != self._wanted:
             logger.warning(f"{self._spec.title} did not switch to the chosen model")
-            return self._refuse(model_not_offered(self._spec.title, self._request.model or ""))
-        self._model = self._request.model
+            return self._refuse(model_not_offered(self._spec.title, self._wanted or ""))
+        self._model = self._wanted
         return self._held_or_prompt(result.get("configOptions"))
 
     def _prompt_text(self) -> str:
@@ -1014,7 +1019,7 @@ class AcpStream:
         if method == "session/set_config_option" and self._setting is not None:
             return self._refuse(options_not_held(title))
         if method == "session/set_config_option":
-            return self._refuse(model_not_offered(title, self._request.model or ""))
+            return self._refuse(model_not_offered(title, self._wanted or ""))
         if method == "session/prompt" and self._stopping:
             unfinished = self.unfinished()
             if unfinished is not None:
@@ -1024,7 +1029,7 @@ class AcpStream:
             return self._fork_failed(method, text)
         self._ended = self._explained = True
         if method == "session/prompt" and self._launch.failure_of is not None:
-            reason = self._launch.failure_of(error, self._model or self._request.model)
+            reason = self._launch.failure_of(error, self._model or self._wanted)
             if reason is not None:
                 self._tell_outcome(reason)
         return Step(
@@ -1037,7 +1042,7 @@ class AcpStream:
     def _error_frame(self, error: Mapping[str, Any]) -> Error:
         title = self._spec.title
         hook = self._launch.error_sentence
-        said = hook(error, self._model or self._request.model) if hook is not None else None
+        said = hook(error, self._model or self._wanted) if hook is not None else None
         if said is not None:
             kind, sentence = said
             return Error(message=sentence, kind=kind)
@@ -1080,7 +1085,7 @@ class AcpStream:
             hook = self._launch.info_failure
             if hook is None or not self._reading_failures():
                 return Step()
-            return self._model_failed(hook(update, self._model or self._request.model))
+            return self._model_failed(hook(update, self._model or self._wanted))
         if kind == "usage_update":
             used, size = _count(update.get("used")), _count(update.get("size"))
             if used or size:
@@ -1330,7 +1335,7 @@ class AcpStream:
             reasoning_tokens=_count(usage.get("thoughtTokens")),
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._request.model,
+            model=self._model or self._wanted,
             ttft_ms=ttft,
             context_tokens=context or None,
             context_window=window or None,

@@ -121,6 +121,8 @@ class AcpLaunch:
             gets that configuration, every turn.
         model_option: The ``configOptions`` id ``session/set_config_option``
             takes for the model, or None when the engine takes none.
+        option_value: The value of that option for a turn's model, where it
+            differs from the id OpenAlgo keeps (``ModelList.typed``).
         own_calls_end_first: The engine reports every tool call its model
             makes as ``in_progress`` before it knows whether it has that tool
             or whether its own rules let it run, so the tripwire judges a call
@@ -183,6 +185,7 @@ class AcpLaunch:
     args: tuple[str, ...]
     turn_env: TurnEnv | None = None
     model_option: str | None = None
+    option_value: Callable[[str], str] | None = None
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None

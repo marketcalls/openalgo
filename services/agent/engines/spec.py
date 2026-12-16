@@ -647,6 +647,24 @@ class CatalogRefresh:
 
 
 @dataclass(frozen=True)
+class TypedModels:
+    """Model ids a trader may type by hand for a program whose own list lacks them.
+
+    ``saved_id`` reads what the trader typed into the id a row keeps, or None
+    when it cannot be one; ``model_of`` reads that id back, or None for any
+    other id; ``runs`` says whether the program can run a saved id, given the
+    ids it lists now; ``label`` names it in the menu. Security invariant: a
+    saved id is only ever handed to the program as ``model_of`` reads it, and
+    only once ``runs`` holds.
+    """
+
+    saved_id: Callable[[str], str | None]
+    model_of: Callable[[str | None], str | None]
+    runs: Callable[[str, Collection[str]], bool]
+    label: Callable[[str], str]
+
+
+@dataclass(frozen=True)
 class ModelList:
     """Where an engine's models come from.
 
@@ -658,7 +676,7 @@ class ModelList:
     them, ``listed`` is OpenAlgo's own list, kept for a CLI that has no way to
     list its models; the account's plan still decides which of them it can use.
     ``refresh``: the program keeps a catalog of its own, read again past it on a
-    schedule.
+    schedule. ``typed``: the trader may type a model the list lacks.
 
     ``signs_in``: the program's own list is its sign-in. It lists the models
     of every provider it can run, and its free ones need none, so a list with
@@ -678,6 +696,7 @@ class ModelList:
     default_unlisted: Callable[[Collection[str]], str | None] | None = None
     signs_in: bool = False
     refresh: CatalogRefresh | None = None
+    typed: TypedModels | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
