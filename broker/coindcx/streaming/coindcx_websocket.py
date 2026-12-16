@@ -32,12 +32,14 @@ URL = "wss://stream.coindcx.com/socket.io/?EIO=3&transport=websocket"
 class CoinDCXSocket:
     MAX_BACKOFF = 60.0
 
-    def __init__(self, on_event, on_open=None, on_close=None, name="coindcx", url=URL):
+    def __init__(self, on_event, on_open=None, on_close=None, name="coindcx", url=URL, origin=None):
         self._on_event = on_event
         self._on_open = on_open
         self._on_close = on_close
         self.name = name
         self.url = url
+        # The options host refuses a handshake that carries no Origin.
+        self.origin = origin
 
         self._lock = threading.Lock()
         self._channels: set[str] = set()
@@ -113,7 +115,7 @@ class CoinDCXSocket:
             try:
                 # Engine.IO v3 pings are the client's job; websocket-client's own
                 # ping frames are not used.
-                app.run_forever(ping_interval=0)
+                app.run_forever(ping_interval=0, origin=self.origin)
             except Exception:
                 logger.exception("CoinDCX socket loop error")
             with self._lock:

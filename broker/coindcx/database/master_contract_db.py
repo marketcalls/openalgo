@@ -4,20 +4,29 @@
 #   Spot     GET /exchange/v1/markets_details               one call, every market
 #   Futures  GET /exchange/v1/derivatives/futures/data/active_instruments
 #            GET /exchange/v1/derivatives/futures/data/instrument?pair=..   one call per pair
+#   Options  GET public.coindcx.com/api/v1/options/instruments   one call, every contract
 #
 # OpenAlgo symbols (docs/prompt/crypto-symbol-format.md), exchange CRYPTO:
 #   spot             BTCINR, BTCUSDT          (CoinDCX market name)   instrumenttype SPOT
-#   perpetual future BTCUSDTFUT               (B-BTC_USDT + FUT)      instrumenttype PERPFUT
+#   perpetual future BTCUSDFUT                (underlying + USDFUT)   instrumenttype PERPFUT
+#   option           BTC17DEC2644250CE        (underlying, expiry, strike, CE/PE)   CE / PE
+#
+# The perpetual is named {underlying}USDFUT because the option chain, expiry
+# and Greeks tools look up a crypto underlying's perpetual by that name. The
+# contract is USDT margined; the name is the platform's, not the margin currency.
 #
 # Tokens: a futures token is the pair ("B-BTC_USDT"); a spot token is "S:" plus
 # the pair ("S:B-BTC_USDT"). The pair alone is the same string for the spot
-# market and the futures contract, so the prefix keeps tokens unique.
-# brsymbol is the name the broker's order API takes: the market name for spot
-# ("BTCINR"), the pair for futures ("B-BTC_USDT").
+# market and the futures contract, so the prefix keeps tokens unique. An
+# option's token is its CoinDCX symbol ("BTC-17DEC26-44250-C-USDT").
+# brsymbol is the name the broker's API takes: the market name for spot
+# ("BTCINR"), the pair for futures ("B-BTC_USDT"), the symbol for an option.
 
 import os
+from datetime import datetime
 
 import pandas as pd
+import pytz
 from sqlalchemy import Column, Float, Index, Integer, Sequence, String, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -76,6 +85,8 @@ EXCHANGE = "CRYPTO"
 BREXCHANGE = "COINDCX"
 SPOT_TOKEN_PREFIX = "S:"
 FUTURES_MARGIN = "USDT"
+IST = pytz.timezone("Asia/Kolkata")
+OPTION_KINDS = {"Call": "CE", "Put": "PE"}
 
 # A refresh that loses more than this share of futures instruments to failed
 # detail calls is treated as a failed download, so the stored table is kept.
@@ -93,9 +104,8 @@ def spot_symbol(coindcx_name: str) -> str:
 
 
 def futures_symbol(pair: str) -> str:
-    """B-BTC_USDT -> BTCUSDTFUT."""
-    body = pair.split("-", 1)[1] if "-" in pair else pair
-    return body.replace("_", "").upper() + "FUT"
+    """B-BTC_USDT -> BTCUSDFUT, the name the option tools look an underlying up by."""
+    return futures_underlying(pair) + "USDFUT"
 
 
 def futures_underlying(pair: str) -> str:
@@ -172,6 +182,61 @@ def process_futures_instruments(instruments) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def option_expiry(expiry_ms) -> datetime | None:
+    """An option's expiry as an IST datetime, or None when the field is unusable."""
+    ms = _num(expiry_ms)
+    if ms is None or ms <= 0:
+        return None
+    return datetime.fromtimestamp(ms / 1000, pytz.UTC).astimezone(IST)
+
+
+def option_symbol(underlying: str, expiry: datetime, strike: float, kind: str) -> str:
+    """BTC, 17 Dec 2026, 44250, CE -> BTC17DEC2644250CE."""
+    strike_text = str(int(strike)) if strike == int(strike) else str(strike)
+    return f"{underlying}{expiry.strftime('%d%b%y').upper()}{strike_text}{kind}"
+
+
+def process_option_instruments(instruments) -> pd.DataFrame:
+    """options/instruments -> SymToken rows. Only active contracts."""
+    rows = []
+    for inst in instruments:
+        if not isinstance(inst, dict) or inst.get("isActive") is not True:
+            continue
+        kind = OPTION_KINDS.get(inst.get("optionsType"))
+        symbol, underlying = inst.get("symbol"), inst.get("baseCoin")
+        strike = _num(inst.get("strikePrice"))
+        expiry = option_expiry(inst.get("expiryTime"))
+        if not (kind and symbol and underlying and strike and expiry):
+            continue
+        underlying = underlying.upper()
+        rows.append(
+            {
+                "token": symbol,
+                "symbol": option_symbol(underlying, expiry, strike, kind),
+                "brsymbol": symbol,
+                "name": underlying,
+                "exchange": EXCHANGE,
+                "brexchange": BREXCHANGE,
+                "expiry": expiry.strftime("%d-%b-%y").upper(),
+                "strike": strike,
+                "lotsize": _num((inst.get("lotSizeFilter") or {}).get("qtyStep")),
+                "instrumenttype": kind,
+                "tick_size": _num((inst.get("priceFilter") or {}).get("tickSize")),
+                "contract_value": 1.0,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def fetch_option_instruments():
+    """Every listed option contract, or raise."""
+    status, data, _ = public_get("/api/v1/options/instruments", host="public", timeout=60.0)
+    rows = data.get("data") if isinstance(data, dict) else None
+    if status != 200 or not isinstance(rows, list) or not rows:
+        raise Exception(f"CoinDCX options instruments failed (HTTP {status})")
+    return rows
+
+
 def fetch_spot_markets():
     status, data, text_ = public_get("/exchange/v1/markets_details")
     if status != 200 or not isinstance(data, list) or not data:
@@ -241,7 +306,7 @@ def replace_symtoken_table(frames):
 
 
 def master_contract_download():
-    """Download spot markets and futures instruments, then replace symtoken."""
+    """Download spot markets, futures instruments and options, then replace symtoken."""
     logger.info("Downloading Master Contract from CoinDCX")
     try:
         spot_df = process_spot_markets(fetch_spot_markets())
@@ -251,13 +316,17 @@ def master_contract_download():
         if fut_df.empty:
             raise Exception("CoinDCX returned no active futures instruments")
 
-        total = replace_symtoken_table([spot_df, fut_df])
+        opt_df = process_option_instruments(fetch_option_instruments())
+        if opt_df.empty:
+            raise Exception("CoinDCX returned no active option contracts")
+
+        total = replace_symtoken_table([spot_df, fut_df, opt_df])
         return socketio.emit(
             "master_contract_download",
             {
                 "status": "success",
                 "message": f"Successfully Downloaded {total} CoinDCX instruments "
-                f"({len(spot_df)} spot, {len(fut_df)} futures)",
+                f"({len(spot_df)} spot, {len(fut_df)} futures, {len(opt_df)} options)",
             },
         )
     except Exception as e:

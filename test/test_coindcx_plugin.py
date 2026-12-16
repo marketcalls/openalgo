@@ -15,8 +15,8 @@ from broker.coindcx.mapping import order_data, transform_data
 from broker.coindcx.mapping.numbers import to_number, to_plain_string
 
 SPOT = NS(instrumenttype="SPOT", brsymbol="BTCINR", token="S:I-BTC_INR", symbol="BTCINR")
-FUT = NS(instrumenttype="PERPFUT", brsymbol="B-BTC_USDT", token="B-BTC_USDT", symbol="BTCUSDTFUT")
-INFOS = {"BTCINR": SPOT, "BTCUSDTFUT": FUT}
+FUT = NS(instrumenttype="PERPFUT", brsymbol="B-BTC_USDT", token="B-BTC_USDT", symbol="BTCUSDFUT")
+INFOS = {"BTCINR": SPOT, "BTCUSDFUT": FUT}
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +24,7 @@ def stub_symbols(monkeypatch):
     monkeypatch.setattr(transform_data, "get_symbol_info", lambda s, e: INFOS.get(s))
     monkeypatch.setattr(order_api, "get_symbol_info", lambda s, e: INFOS.get(s))
     monkeypatch.setattr(
-        order_data, "get_symbol", lambda token, e: {"B-BTC_USDT": "BTCUSDTFUT"}.get(token)
+        order_data, "get_symbol", lambda token, e: {"B-BTC_USDT": "BTCUSDFUT"}.get(token)
     )
     monkeypatch.setattr(order_data, "get_oa_symbol", lambda name, e: {"BTCINR": "BTCINR"}.get(name))
 
@@ -100,7 +100,7 @@ def test_futures_rows_skip_exit_only_and_inactive():
         {"pair": "B-GONE_USDT", "status": "inactive"},
     ]
     df = mc.process_futures_instruments(instruments)
-    assert list(df.symbol) == ["BTCUSDTFUT"]
+    assert list(df.symbol) == ["BTCUSDFUT"]
     row = df.iloc[0]
     assert (row.token, row.brsymbol, row["name"], row.instrumenttype) == (
         "B-BTC_USDT",
@@ -124,7 +124,7 @@ def test_spot_and_futures_tokens_never_collide():
 
 def _order(**kw):
     base = {
-        "symbol": "BTCUSDTFUT",
+        "symbol": "BTCUSDFUT",
         "exchange": "CRYPTO",
         "action": "BUY",
         "quantity": "0.5",
@@ -344,7 +344,7 @@ def test_order_mapping_statuses_and_symbols():
     ]
     mapped = order_data.map_order_data(rows)
     out = order_data.transform_order_data(mapped)
-    assert out[0]["symbol"] == "BTCUSDTFUT" and out[0]["pricetype"] == "SL-M"
+    assert out[0]["symbol"] == "BTCUSDFUT" and out[0]["pricetype"] == "SL-M"
     assert out[0]["order_status"] == "open" and out[0]["product"] == "NRML"
     assert out[1]["symbol"] == "BTCINR" and out[1]["product"] == "CNC"
     assert out[1]["filled_quantity"] == 1
@@ -375,3 +375,214 @@ def test_login_reply_shapes(reply, ok):
     from broker.coindcx.api.auth_api import _has_account_id
 
     assert _has_account_id(reply) is ok
+
+
+# -- options ------------------------------------------------------------------
+
+
+def _option(**kw):
+    base = {
+        "symbol": "BTC-17DEC26-44250-C-USDT",
+        "isActive": True,
+        "baseCoin": "BTC",
+        "optionsType": "Call",
+        "expiryTime": "1797494400000",
+        "strikePrice": "44250",
+        "priceFilter": {"tickSize": "5"},
+        "lotSizeFilter": {"qtyStep": "0.01"},
+    }
+    base.update(kw)
+    return base
+
+
+def test_option_rows():
+    df = mc.process_option_instruments(
+        [
+            _option(),
+            _option(symbol="BTC-17DEC26-44250-P-USDT", optionsType="Put"),
+            _option(symbol="X-OLD", isActive=False),
+            _option(symbol="X-NOSTRIKE", strikePrice=""),
+        ]
+    )
+    call, put = df.iloc[0], df.iloc[1]
+    assert (call.symbol, call.instrumenttype, call.expiry) == (
+        "BTC17DEC2644250CE",
+        "CE",
+        "17-DEC-26",
+    )
+    assert put.symbol == "BTC17DEC2644250PE" and put.instrumenttype == "PE"
+    assert (call.brsymbol, call.token, call["name"], call.strike) == (
+        "BTC-17DEC26-44250-C-USDT",
+        "BTC-17DEC26-44250-C-USDT",
+        "BTC",
+        44250.0,
+    )
+    assert (call.lotsize, call.tick_size, call.exchange, call.brexchange) == (
+        0.01,
+        5.0,
+        "CRYPTO",
+        "COINDCX",
+    )
+    assert len(df) == 2
+
+
+def test_option_symbol_pads_the_day_the_broker_leaves_bare():
+    # CoinDCX writes 1JAN27; OpenAlgo's option tools build 01JAN27.
+    df = mc.process_option_instruments(
+        [_option(symbol="BTC-1JAN27-44250-C-USDT", expiryTime="1798790400000")]
+    )
+    assert df.iloc[0].symbol == "BTC01JAN2744250CE" and df.iloc[0].expiry == "01-JAN-27"
+
+
+def test_option_tokens_do_not_collide_with_spot_or_futures():
+    opt = mc.process_option_instruments([_option()])
+    spot = mc.process_spot_markets(
+        [{"coindcx_name": "BTCUSDT", "pair": "B-BTC_USDT", "status": "active"}]
+    )
+    fut = mc.process_futures_instruments([{"pair": "B-BTC_USDT", "status": "active"}])
+    assert set(opt.token).isdisjoint(spot.token) and set(opt.token).isdisjoint(fut.token)
+
+
+def test_perpetual_is_named_the_way_the_option_tools_look_it_up():
+    assert mc.futures_symbol("B-BTC_USDT") == "BTCUSDFUT"
+    assert mc.futures_symbol("B-1000SHIB_USDT") == "1000SHIBUSDFUT"
+
+
+def test_option_order_is_refused_with_a_way_forward(monkeypatch):
+    ce = NS(
+        instrumenttype="CE",
+        brsymbol="BTC-17DEC26-44250-C-USDT",
+        token="t",
+        symbol="BTC17DEC2644250CE",
+    )
+    monkeypatch.setattr(transform_data, "get_symbol_info", lambda s, e: ce)
+    with pytest.raises(transform_data.OrderRefused, match="CoinDCX app"):
+        transform_data.resolve_instrument("BTC17DEC2644250CE", "CRYPTO")
+
+
+@pytest.fixture
+def option_data(monkeypatch):
+    from broker.coindcx.api import data
+
+    ce = NS(
+        instrumenttype="CE",
+        brsymbol="BTC-17DEC26-44250-C-USDT",
+        token="t",
+        symbol="BTC17DEC2644250CE",
+    )
+    monkeypatch.setattr(data, "get_symbol_info", lambda s, e: ce if s == ce.symbol else None)
+    data._option_tickers.clear()
+    calls = []
+
+    def serve(replies):
+        def fake(url, params=None, host="api", timeout=20.0):
+            calls.append((url, params))
+            return replies[url]
+
+        monkeypatch.setattr(data, "public_get", fake)
+        return calls
+
+    return data, serve
+
+
+TICKER = {
+    "symbol": "BTC-17DEC26-44250-C-USDT",
+    "lastPrice": "720",
+    "highPrice24h": "920",
+    "lowPrice24h": "695",
+    "bidPrice": "725",
+    "askPrice": "730",
+    "volume24h": "5.27",
+    "openInterest": "2.63",
+    "change24h": "0.0714285",
+}
+
+
+def _ticker_reply(row=TICKER):
+    return (200, {"status": "success", "data": [row]}, "")
+
+
+def test_option_quote_comes_from_the_ticker(option_data):
+    data, serve = option_data
+    calls = serve({"/api/v1/options/ticker": _ticker_reply()})
+    q = data.BrokerData().get_quotes("BTC17DEC2644250CE", "CRYPTO")
+    assert (q["ltp"], q["high"], q["low"], q["bid"], q["ask"], q["volume"], q["oi"]) == (
+        720.0,
+        920.0,
+        695.0,
+        725.0,
+        730.0,
+        5.27,
+        2.63,
+    )
+    assert q["prev_close"] == pytest.approx(720 / 1.0714285)
+    assert calls == [("/api/v1/options/ticker", {"symbol": "BTC-17DEC26-44250-C-USDT"})]
+
+
+def test_option_multiquotes_keep_one_failure_from_sinking_the_rest(option_data):
+    data, serve = option_data
+    serve({"/api/v1/options/ticker": _ticker_reply()})
+    out = data.BrokerData().get_multiquotes(
+        [
+            {"symbol": "BTC17DEC2644250CE", "exchange": "CRYPTO"},
+            {"symbol": "NOPE", "exchange": "CRYPTO"},
+        ]
+    )
+    assert out[0]["data"]["ltp"] == 720.0 and "volume" not in out[0]["data"]
+    assert "not found" in out[1]["error"]
+
+
+def test_option_quote_failure_raises_not_zeros(option_data):
+    data, serve = option_data
+    serve(
+        {
+            "/api/v1/options/ticker": (
+                400,
+                {"status": "error", "error": {"details": "instrument not found"}},
+                "",
+            )
+        }
+    )
+    with pytest.raises(data.CoinDCXError, match="instrument not found"):
+        data.BrokerData().get_quotes("BTC17DEC2644250CE", "CRYPTO")
+
+
+def test_option_depth_reads_the_book(option_data):
+    data, serve = option_data
+    serve(
+        {
+            "/api/v1/options/ticker": _ticker_reply(),
+            "/api/v1/options/orderbook/BTC-17DEC26-44250-C-USDT": (
+                200,
+                {
+                    "status": "success",
+                    "data": {"bids": {"725": "1.08", "720": "2"}, "asks": {"730": "0.33"}},
+                },
+                "",
+            ),
+        }
+    )
+    d = data.BrokerData().get_depth("BTC17DEC2644250CE", "CRYPTO")
+    assert d["bids"][0] == {"price": 725.0, "quantity": 1.08} and d["asks"][0]["price"] == 730.0
+    assert len(d["bids"]) == 5 and d["totalbuyqty"] == pytest.approx(3.08)
+
+
+def test_option_history_is_refused_not_empty(option_data):
+    data, _ = option_data
+    with pytest.raises(data.CoinDCXError, match="no candle history for options"):
+        data.BrokerData().get_history(
+            "BTC17DEC2644250CE", "CRYPTO", "5m", "2026-12-15", "2026-12-16"
+        )
+
+
+def test_option_stream_fields_and_channels():
+    from broker.coindcx.streaming.coindcx_adapter import _ticker_fields
+    from broker.coindcx.streaming.coindcx_mapping import CoinDCXChannelMapper
+
+    fields = _ticker_fields(TICKER)
+    assert fields["ltp"] == 720.0 and fields["bid_price"] == 725.0 and fields["oi"] == 2.63
+    assert fields["change_percent"] == pytest.approx(7.14285)
+    assert "bid_qty" not in fields  # the broker did not send it
+    sym = "BTC-17DEC26-44250-C-USDT"
+    assert CoinDCXChannelMapper.option_channels(sym, 2) == (f"{sym}.ticker",)
+    assert CoinDCXChannelMapper.option_channels(sym, 3) == (f"{sym}.ticker", f"{sym}.orderbook.25")

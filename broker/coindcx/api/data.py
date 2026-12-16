@@ -6,6 +6,9 @@
 #   Futures  GET public.coindcx.com/market_data/v3/current_prices/futures/rt   every pair
 #            GET public.coindcx.com/market_data/v3/orderbook/{pair}-futures/{10|20|50}
 #            GET public.coindcx.com/market_data/candlesticks?pcode=f   1,5,15,30,60,240,480,1D
+#   Options  GET public.coindcx.com/api/v1/options/ticker?symbol=..      one contract per call
+#            GET public.coindcx.com/api/v1/options/orderbook/{symbol}
+#            No candle history is published for options.
 #
 # Every failure raises: a quote, depth or history call never answers with zeros.
 
@@ -29,6 +32,11 @@ SPOT_TOKEN_PREFIX = "S:"
 
 # One snapshot call serves every symbol, so it is shared for a second.
 _snapshots = LockedTTLCache(maxsize=4, ttl=1.0)
+# An option ticker answers one contract, so a quote and a depth request made
+# together for the same contract share one call.
+_option_tickers = LockedTTLCache(maxsize=1024, ttl=1.0)
+
+OPTION_TYPES = ("CE", "PE")
 
 # OpenAlgo interval -> (native source resolution key, pandas rule or None)
 # Native keys: spot "1m","15m","1h","1d"; futures "1","5","15","30","60","240","1D".
@@ -97,11 +105,64 @@ def _price_fields(info):
     )
 
 
+def _option_ticker(info) -> dict:
+    """The ticker row of one option contract."""
+    cached = _option_tickers.get(info.brsymbol)
+    if cached is not None:
+        return cached
+    status, data, text = public_get(
+        "/api/v1/options/ticker", params={"symbol": info.brsymbol}, host="public"
+    )
+    rows = data.get("data") if isinstance(data, dict) else None
+    if (
+        status != 200
+        or data.get("status") != "success"
+        or not rows
+        or not isinstance(rows[0], dict)
+    ):
+        raise CoinDCXError(
+            f"Option ticker failed for {info.brsymbol}: {_option_error(data, status, text)}", status
+        )
+    _option_tickers[info.brsymbol] = rows[0]
+    return rows[0]
+
+
+def _option_error(data, status, text) -> str:
+    """The options service nests its message under `error`."""
+    err = data.get("error") if isinstance(data, dict) else None
+    if isinstance(err, dict):
+        return str(err.get("details") or err.get("message") or status)
+    return error_message(data, status, text)
+
+
+def _option_quote(info) -> dict:
+    """A quote from the option ticker.
+
+    The ticker has no open or previous close, so both are the price 24 hours
+    ago, derived from the 24-hour change, as multiquotes do for the other
+    products.
+    """
+    row = _option_ticker(info)
+    ltp, pct = to_number(row.get("lastPrice")), to_number(row.get("change24h"))
+    ago = ltp / (1 + pct) if ltp is not None and pct is not None and pct != -1 else None
+    return {
+        "ltp": ltp,
+        "open": ago,
+        "high": to_number(row.get("highPrice24h")),
+        "low": to_number(row.get("lowPrice24h")),
+        "volume": to_number(row.get("volume24h")),
+        "prev_close": ago,
+        "bid": to_number(row.get("bidPrice")),
+        "ask": to_number(row.get("askPrice")),
+        "oi": to_number(row.get("openInterest")),
+    }
+
+
 def _resolve(symbol: str, exchange: str):
     if str(exchange).upper() != EXCHANGE:
         raise CoinDCXError(f"CoinDCX serves only the {EXCHANGE} exchange, not '{exchange}'")
     info = get_symbol_info(symbol, EXCHANGE)
-    if not info or info.instrumenttype not in ("SPOT", "PERPFUT"):
+    if not info or info.instrumenttype not in ("SPOT", "PERPFUT", *OPTION_TYPES):
         raise CoinDCXError(f"Symbol '{symbol}' not found on {EXCHANGE}")
     return info
 
@@ -113,7 +174,13 @@ def _spot_pair(info) -> str:
 
 def _fetch_book(info, levels: int):
     """(bids, asks) as lists of (price, qty), best first, at most `levels` long."""
-    if info.instrumenttype == "SPOT":
+    if info.instrumenttype in OPTION_TYPES:
+        status, data, text = public_get(f"/api/v1/options/orderbook/{info.brsymbol}", host="public")
+        book = data.get("data") if isinstance(data, dict) else None
+        if status != 200 or not isinstance(book, dict):
+            raise CoinDCXError(f"Order book failed: {_option_error(data, status, text)}", status)
+        data = book
+    elif info.instrumenttype == "SPOT":
         depth = min(d for d in (1, 5, 10, 20, 50, 100, 200) if d >= levels)
         status, data, text = public_get(
             "/market_data/orderbook", params={"pair": _spot_pair(info), "depth": depth}
@@ -164,6 +231,8 @@ class BrokerData:
 
     def get_quotes(self, symbol: str, exchange: str) -> dict:
         info = _resolve(symbol, exchange)
+        if info.instrumenttype in OPTION_TYPES:
+            return _option_quote(info)
         ltp, high, low, _pct, bid, ask = _price_fields(info)
         if info.instrumenttype == "PERPFUT":
             bids, asks = _fetch_book(info, 1)
@@ -193,6 +262,11 @@ class BrokerData:
             sym, exch = item["symbol"], item["exchange"]
             try:
                 info = _resolve(sym, exch)
+                if info.instrumenttype in OPTION_TYPES:
+                    quote = _option_quote(info)
+                    quote.pop("volume")  # multiquotes leave volume out for every product
+                    results.append({"symbol": sym, "exchange": exch, "data": quote})
+                    continue
                 ltp, high, low, pct, bid, ask = _price_fields(info)
                 ago = ltp / (1 + pct / 100) if ltp is not None and pct is not None else None
                 results.append(
@@ -250,6 +324,11 @@ class BrokerData:
                 f"Unsupported interval '{interval}'. Supported: {', '.join(self.TIMEFRAME_MAP)}"
             )
         info = _resolve(symbol, exchange)
+        if info.instrumenttype in OPTION_TYPES:
+            raise CoinDCXError(
+                f"CoinDCX publishes no candle history for options ({symbol}); "
+                "use quotes, depth or the live stream."
+            )
         start = self._ist_day(start_date, end_of_day=False)
         end = min(self._ist_day(end_date, end_of_day=True), datetime.now(pytz.UTC))
         if end < start:

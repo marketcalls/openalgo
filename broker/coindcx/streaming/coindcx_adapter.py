@@ -6,6 +6,10 @@ broadcast channel per product (every market in one join), order books from a
 channel per instrument. Every event names its market, so one connection serves
 any number of symbols.
 
+Options live on their own host, wss://options-stream.coindcx.com, which speaks
+the same protocol: a ticker channel and an order-book channel per contract. Its
+connection is opened when the first option is subscribed.
+
   futures  currentPrices@futures@rt   keyed by pair      (B-BTC_USDT)
            {pair}@orderbook@10-futures  s = "BTCUSDT", pr = "futures"
   spot     currentPrices@spot@1s      keyed by market    (BTCINR)
@@ -23,6 +27,8 @@ from typing import Any
 from broker.coindcx.mapping.numbers import to_number
 from broker.coindcx.streaming.coindcx_mapping import (
     FUTURES_PRICES_CHANNEL,
+    OPTIONS_STREAM_ORIGIN,
+    OPTIONS_STREAM_URL,
     SPOT_PRICES_CHANNEL,
     SPOT_STATS_CHANNEL,
     CoinDCXCapabilityRegistry,
@@ -35,6 +41,35 @@ from websocket_proxy.base_adapter import BaseBrokerWebSocketAdapter
 
 SPOT_TOKEN_PREFIX = "S:"
 DEPTH_LEVELS = 5
+OPTION_TYPES = ("CE", "PE")
+
+
+def _depth_key(kind: str, br_symbol: str) -> str:
+    """The `s` an order-book event of this product carries."""
+    return _futures_depth_name(br_symbol) if kind == "futures" else br_symbol
+
+
+def _ticker_fields(row: dict) -> dict:
+    """OpenAlgo fields from an option ticker row, REST or stream: the same shape."""
+    fields: dict = {}
+    for src, dst in (
+        ("lastPrice", "ltp"),
+        ("highPrice24h", "high"),
+        ("lowPrice24h", "low"),
+        ("bidPrice", "bid_price"),
+        ("bidSize", "bid_qty"),
+        ("askPrice", "ask_price"),
+        ("askSize", "ask_qty"),
+        ("volume24h", "volume"),
+        ("openInterest", "oi"),
+    ):
+        value = to_number(row.get(src))
+        if value is not None:
+            fields[dst] = value
+    change = to_number(row.get("change24h"))  # a fraction: 0.07 is +7%
+    if change is not None:
+        fields["change_percent"] = change * 100
+    return fields
 
 
 def _futures_depth_name(pair: str) -> str:
@@ -52,6 +87,8 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.broker_name = "coindcx"
         self.user_id = None
         self.ws_client: CoinDCXSocket | None = None
+        self.options_client: CoinDCXSocket | None = None
+        self._options_started = False
         self.running = False
         self._lock = threading.RLock()
         # corr_id -> subscription; channel -> corr_ids that need it
@@ -70,6 +107,14 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.user_id = user_id
         self.ws_client = CoinDCXSocket(
             on_event=self._on_event, on_open=self._on_open, on_close=self._on_close
+        )
+        self.options_client = CoinDCXSocket(
+            on_event=self._on_event,
+            on_open=self._on_options_open,
+            on_close=self._on_options_close,
+            name="coindcx-options",
+            url=OPTIONS_STREAM_URL,
+            origin=OPTIONS_STREAM_ORIGIN,
         )
         self.running = True
         self.logger.info("CoinDCX adapter initialised")
@@ -91,6 +136,9 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             self._books.clear()
         if self.ws_client:
             self.ws_client.close_connection()
+        if self.options_client:
+            self.options_client.close_connection()
+        self._options_started = False
         self.connected = False
         self.cleanup_zmq()
 
@@ -117,19 +165,23 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             )
 
         info = get_symbol_info(symbol, exchange)
-        if not info or info.instrumenttype not in ("SPOT", "PERPFUT"):
+        if not info or info.instrumenttype not in ("SPOT", "PERPFUT", *OPTION_TYPES):
             return self._create_error_response(
                 "SYMBOL_NOT_FOUND", f"{symbol} not found for exchange {exchange}"
             )
 
-        is_spot = info.instrumenttype == "SPOT"
         br_symbol = info.brsymbol
         token = str(info.token)
         pair = token[len(SPOT_TOKEN_PREFIX) :] if token.startswith(SPOT_TOKEN_PREFIX) else token
-        channels = CoinDCXChannelMapper.channels(is_spot, pair, mode)
+        if info.instrumenttype in OPTION_TYPES:
+            kind = "options"
+            channels = CoinDCXChannelMapper.option_channels(br_symbol, mode)
+        else:
+            kind = "spot" if info.instrumenttype == "SPOT" else "futures"
+            channels = CoinDCXChannelMapper.channels(kind == "spot", pair, mode)
         corr_id = f"{symbol}_{exchange}_{mode}"
-        kind = "spot" if is_spot else "futures"
-        depth_key = br_symbol if is_spot else _futures_depth_name(br_symbol)
+        depth_key = _depth_key(kind, br_symbol)
+        client = self._client_for(kind)
 
         with self._lock:
             self.subscriptions[corr_id] = {
@@ -151,7 +203,7 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 users.add(corr_id)
 
         for channel in to_join:
-            self.ws_client.join(channel)
+            client.join(channel)
         threading.Thread(
             target=self._seed, args=(corr_id, info), name="coindcx-seed", daemon=True
         ).start()
@@ -178,7 +230,7 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 )
             kind, br_symbol = sub["kind"], sub["br_symbol"]
             self._discard(self._by_price_key, (kind, br_symbol), corr_id)
-            depth_key = br_symbol if kind == "spot" else _futures_depth_name(br_symbol)
+            depth_key = _depth_key(kind, br_symbol)
             self._discard(self._by_depth_key, (kind, depth_key), corr_id)
             for channel in sub["channels"]:
                 users = self._channel_users.get(channel)
@@ -195,13 +247,25 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             if (kind, depth_key) not in self._by_depth_key:
                 self._books.pop((kind, depth_key), None)
 
+        client = self._client_for(kind)
         for channel in to_leave:
-            self.ws_client.leave(channel)
+            client.leave(channel)
         # Deliberately not disconnecting at zero subscriptions: the connection
         # pool reuses this adapter, and an idle connection costs nothing.
         return self._create_success_response(
             f"Unsubscribed from {symbol}.{exchange}", symbol=symbol, exchange=exchange, mode=mode
         )
+
+    def _client_for(self, kind: str) -> CoinDCXSocket:
+        """The connection a product streams on; the options one starts on first use."""
+        if kind != "options":
+            return self.ws_client
+        with self._lock:
+            start = not self._options_started
+            self._options_started = True
+        if start:
+            self.options_client.connect()
+        return self.options_client
 
     @staticmethod
     def _discard(index: dict, key, corr_id: str) -> None:
@@ -223,11 +287,23 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         with self._lock:
             self._books.clear()  # books are rebuilt from the next snapshot
 
+    def _on_options_open(self) -> None:
+        self.logger.info("CoinDCX options stream connected")
+
+    def _on_options_close(self) -> None:
+        self.logger.info("CoinDCX options stream closed")
+        with self._lock:
+            for key in [k for k in self._books if k[0] == "options"]:
+                del self._books[key]
+
     # -- seed ----------------------------------------------------------------
 
     def _seed(self, corr_id: str, info) -> None:
         """Publish the REST snapshot at once, so a subscriber sees a value before
         the first broadcast tick arrives (quiet markets can take a while)."""
+        if info.instrumenttype in OPTION_TYPES:
+            self._seed_option(corr_id, info)
+            return
         try:
             from broker.coindcx.api.data import _price_fields
 
@@ -251,6 +327,18 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             fields["ask_price"] = ask
         self._publish_for_ids({corr_id}, fields, seeded=True)
 
+    def _seed_option(self, corr_id: str, info) -> None:
+        try:
+            from broker.coindcx.api.data import _option_ticker
+
+            fields = _ticker_fields(_option_ticker(info))
+        except Exception as e:
+            self.logger.warning(f"CoinDCX seed for {info.symbol} unavailable: {e}")
+            return
+        self._publish_for_ids(
+            {corr_id}, fields, ltp_for_close=fields.get("change_percent"), seeded=True
+        )
+
     # -- event handling ------------------------------------------------------
 
     def _on_event(self, event: str, data) -> None:
@@ -262,8 +350,22 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             self._on_spot_prices(data)
         elif event.startswith("priceStats@spot#"):
             self._on_spot_stats(data)
+        elif event == "ticker":
+            self._on_option_ticker(data)
         elif event in ("depth-snapshot", "depth-update"):
             self._on_depth(event, data)
+
+    def _on_option_ticker(self, data: dict) -> None:
+        symbol = data.get("symbol")
+        if not isinstance(symbol, str):
+            return
+        with self._lock:
+            ids = set(self._by_price_key.get(("options", symbol), ()))
+        if not ids:
+            return
+        fields = _ticker_fields(data)
+        if fields:
+            self._publish_for_ids(ids, fields, ltp_for_close=fields.get("change_percent"))
 
     def _on_futures_prices(self, data: dict) -> None:
         prices = data.get("prices")
@@ -313,7 +415,7 @@ class CoindcxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self._publish_for_ids(ids, {"change_percent": pct}, ltp_for_close=pct)
 
     def _on_depth(self, event: str, data: dict) -> None:
-        kind = "spot" if data.get("pr") == "spot" else "futures"
+        kind = {"spot": "spot", "options": "options"}.get(data.get("pr"), "futures")
         key = (kind, str(data.get("s", "")))
         with self._lock:
             ids = set(self._by_depth_key.get(key, ()))

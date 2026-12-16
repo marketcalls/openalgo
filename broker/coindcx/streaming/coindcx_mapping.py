@@ -3,6 +3,8 @@
 FUTURES_PRICES_CHANNEL = "currentPrices@futures@rt"
 SPOT_PRICES_CHANNEL = "currentPrices@spot@1s"
 SPOT_STATS_CHANNEL = "priceStats@spot@60s"
+OPTIONS_STREAM_URL = "wss://options-stream.coindcx.com/socket.io/?EIO=3&transport=websocket"
+OPTIONS_STREAM_ORIGIN = "https://coindcx.com"
 
 
 class CoinDCXChannelMapper:
@@ -16,7 +18,15 @@ class CoinDCXChannelMapper:
     Spot     prices   currentPrices@spot@1s        events ...#snapshot / ...#update
              stats    priceStats@spot@60s          24h change per market
              depth    {pair}@orderbook@20          events depth-snapshot / depth-update
+    Options  (a second host, options-stream.coindcx.com, one channel per contract)
+             ticker   {symbol}.ticker              event ticker: prices, Greeks, open interest
+             depth    {symbol}.orderbook.25        event depth-snapshot (whole book, about 1 a second)
     """
+
+    @staticmethod
+    def option_channels(symbol: str, mode: int) -> tuple[str, ...]:
+        ticker = f"{symbol}.ticker"
+        return (ticker,) if mode in (1, 2) else (ticker, f"{symbol}.orderbook.25")
 
     @staticmethod
     def depth_channel(is_spot: bool, pair: str) -> str:

@@ -99,12 +99,19 @@ USDT-margined perpetual futures (`broker/coindcx/database/master_contract_db.py`
 | --- | --- | --- | --- | --- |
 | BTC/INR spot | `BTCINR` | `S:I-BTC_INR` | `BTCINR` | `SPOT` |
 | BTC/USDT spot | `BTCUSDT` | `S:B-BTC_USDT` | `BTCUSDT` | `SPOT` |
-| BTC perpetual (USDT margin) | `B-BTC_USDT` | `B-BTC_USDT` | `BTCUSDTFUT` | `PERPFUT` |
+| BTC perpetual (USDT margin) | `B-BTC_USDT` | `B-BTC_USDT` | `BTCUSDFUT` | `PERPFUT` |
+| BTC call, 17 Dec 2026, strike 44250 | `BTC-17DEC26-44250-C-USDT` | same | `BTC17DEC2644250CE` | `CE` |
+| BTC put, 17 Dec 2026, strike 44250 | `BTC-17DEC26-44250-P-USDT` | same | `BTC17DEC2644250PE` | `PE` |
 
 A spot token is `S:` plus the pair, because the spot market and the futures
 contract share the pair string (`B-BTC_USDT`). Quantities are in units of the
 underlying (0.001 BTC), and `lotsize` is the instrument's quantity step.
-CoinDCX has no options.
+The perpetual is named `{underlying}USDFUT` because the option chain, expiry and
+Greeks tools find a crypto underlying's perpetual by that name; the contract is
+USDT margined. Options (BTC, ETH, SOL, XAUT, USDT settled, expiring 13:30 IST)
+are market data only: prices, depth, the option chain and the live stream.
+CoinDCX publishes no candle history for them and no API to place option orders,
+so an option order is refused with a message to use the CoinDCX app.
 
 ### Other Contract Types
 

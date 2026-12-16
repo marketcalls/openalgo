@@ -243,7 +243,7 @@ SPECS = {
     "coindcx": Spec(
         path="/exchange/v1/",
         fail_path="/exchange/v1/derivatives/futures/positions",
-        symbol="BTCUSDTFUT",
+        symbol="BTCUSDFUT",
         br_symbol="B-BTC_USDT",
         exchange="CRYPTO",
         book=_coindcx_book,

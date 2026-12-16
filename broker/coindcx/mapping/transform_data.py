@@ -49,6 +49,12 @@ def resolve_instrument(symbol: str, exchange: str):
         raise OrderRefused(
             f"Symbol '{symbol}' not found on {EXCHANGE}. Download the master contract and retry."
         )
+    if info.instrumenttype in ("CE", "PE"):
+        raise OrderRefused(
+            f"{symbol} is a CoinDCX option. OpenAlgo shows its prices and option chain, "
+            "but CoinDCX has no API for option orders, so place option orders in the "
+            "CoinDCX app or website."
+        )
     if info.instrumenttype not in (SPOT, PERPFUT):
         raise OrderRefused(f"Instrument type '{info.instrumenttype}' is not tradable on CoinDCX")
     return info
