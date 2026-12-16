@@ -2020,12 +2020,3 @@ def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(clien
         lambda: last_exchange(conversation_id) == [("user", "Later"), ("assistant", ANSWER)], 30
     )
     assert wait_until(lambda: engine_run.running() == [], 15)
-
-
-for _round in range(40):
-    globals()[f"test_zz_repro_{_round:02d}_a"] = (
-        test_a_question_claude_never_reads_is_reported_and_sent_as_the_next_turn
-    )
-    globals()[f"test_zz_repro_{_round:02d}_b"] = (
-        test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn
-    )
