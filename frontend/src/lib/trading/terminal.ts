@@ -143,6 +143,11 @@ import {
   validateWorkspacePaneSupport,
 } from './workspaceState'
 
+export interface TraderLineHandle {
+  primitive: IPrimitive
+  hitTest: (localX: number, localY: number) => boolean
+}
+
 export { dedupeIndicators } from './indicatorTemplates'
 
 // Re-exported so the React layer imports its chart types from this facade
@@ -2440,6 +2445,216 @@ export class TradingTerminal {
     }
   }
 
+
+  //   /** Add a ~10-bar horizontal line with a badge pill to the left of the price axis. */
+  // addTraderPriceLine(options: {
+  //   id?: string
+  //   price: number
+  //   color: string
+  //   title: string
+  //   armed?: boolean
+  //   lineWidth?: number
+  // }): IPrimitive | null {
+  //   if (!this.chart || this.chart.isDestroyed) return null
+  //   const chart = this.chart
+
+  //   const primitive: IPrimitive = {
+  //     zOrder: () => 'top',
+  //     draw: (ctx: CanvasRenderingContext2D) => {
+  //       if (chart.isDestroyed) return
+  //       // ... rest of draw implementation unchanged
+
+  //       const y = chart.priceToCoordinate(options.price, 0)
+  //       if (y === null || !Number.isFinite(y)) return
+
+  //       // Right edge of the plot area (just to the left of the price axis)
+  //       const timeScale = chart.timeScale
+  //       const bars = chart.primaryBars()
+  //       const lastIdx = Math.max(0, bars.length - 1)
+  //       const lastX = timeScale.indexToX(lastIdx)
+  //       const spacing = timeScale.barSpacing || 8
+
+  //       // Plot right boundary: clamp to visible canvas width minus price axis (~68px)
+  //       const host = (chart as unknown as { container?: HTMLElement }).container
+  //       const plotRight = host ? Math.max(80, host.clientWidth - 72) : lastX + spacing * 2
+  //       const lineEndX = Math.min(plotRight - 4, lastX + spacing * 1.5)
+  //       const lineStartX = Math.max(8, lineEndX - spacing * 10) // ~10 bars wide
+
+  //       ctx.save()
+
+  //       // 1. Short ~10-bar dashed line
+  //       ctx.beginPath()
+  //       ctx.strokeStyle = options.color
+  //       ctx.lineWidth = options.lineWidth ?? 2
+  //       ctx.setLineDash([5, 4])
+  //       ctx.moveTo(lineStartX, Math.round(y) + 0.5)
+  //       ctx.lineTo(lineEndX, Math.round(y) + 0.5)
+  //       ctx.stroke()
+  //       ctx.setLineDash([])
+
+  //       // 2. Pill label on the LEFT of the price axis (never overlaps axis LTP tag)
+  //       const text = `${options.title} ${options.price}`
+  //       ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace'
+  //       const padX = 5
+  //       const boxH = 16
+  //       const boxW = Math.ceil(ctx.measureText(text).width) + padX * 2
+  //       const boxX = Math.max(4, plotRight - boxW - 4)
+  //       const boxY = Math.round(y - boxH / 2)
+
+  //       ctx.fillStyle = options.armed ? '#d946ef' : options.color
+  //       ctx.beginPath()
+  //       ctx.roundRect(boxX, boxY, boxW, boxH, 3)
+  //       ctx.fill()
+
+  //       ctx.fillStyle = '#09090b'
+  //       ctx.textBaseline = 'middle'
+  //       ctx.fillText(text, boxX + padX, Math.round(y))
+
+  //       ctx.restore()
+  //     },
+  //   }
+
+  //   chart.addPrimitive(primitive, 0)
+  //   return primitive
+  // }
+
+  // /** Remove a trader line primitive previously returned by addTraderPriceLine. */
+  // removeTraderPriceLine(line: IPrimitive | null): void {
+  //   if (!line || !this.chart || this.chart.isDestroyed) return
+  //   this.chart.removePrimitive(line)
+  // }
+
+    /** Add a ~10-bar horizontal line with badge left of price axis and price inside axis. */
+  addTraderPriceLine(options: {
+    id?: string
+    price: number
+    color: string
+    armedColor?: string
+    title: string
+    armed?: boolean
+    lineWidth?: number
+  }): TraderLineHandle | null {
+    if (!this.chart || this.chart.isDestroyed) return null
+    const chart = this.chart
+    let hitBox = { x: -1, y: -1, w: 0, h: 0 }
+
+    const primitive: IPrimitive = {
+      zOrder: () => 'top',
+      draw: (ctx: CanvasRenderingContext2D) => {
+        if (chart.isDestroyed) return
+        const y = chart.priceToCoordinate(options.price, 0)
+        if (y === null || !Number.isFinite(y)) {
+          hitBox = { x: -1, y: -1, w: 0, h: 0 }
+          return
+        }
+
+        const host = (chart as unknown as { container?: HTMLElement }).container
+        const totalW = host?.clientWidth ?? ctx.canvas.clientWidth
+        const slots = chart.priceAxisLayout?.(0) ?? []
+        const rightSlot = slots.find((s) => s.side === 'right')
+        const axisW = rightSlot && rightSlot.width > 0 ? rightSlot.width : 62
+        const axisLeft = Math.max(80, totalW - axisW)
+
+        // 1. Pill badge ("EN" / "TG" / "SL") flush on the LEFT of the price axis
+        ctx.save()
+        ctx.font = 'bold 10px ui-monospace, SFMono-Regular, Menlo, monospace'
+        const padX = 5
+        const badgeH = 16
+        const badgeW = Math.ceil(ctx.measureText(options.title).width) + padX * 2
+        const badgeX = Math.max(4, axisLeft - badgeW - 2)
+        const badgeY = Math.round(y - badgeH / 2)
+
+        hitBox = { x: badgeX - 2, y: badgeY - 2, w: badgeW + 4, h: badgeH + 4 }
+
+        const activeBg = options.armed ? (options.armedColor ?? '#d946ef') : options.color
+        ctx.fillStyle = activeBg
+        ctx.beginPath()
+        ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 3)
+        ctx.fill()
+
+        if (options.armed) {
+          ctx.strokeStyle = '#ffffff'
+          ctx.lineWidth = 1.5
+          ctx.stroke()
+        }
+
+        ctx.fillStyle = options.armed ? '#ffffff' : '#09090b'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(options.title, badgeX + padX, Math.round(y))
+
+        // 2. Short ~10-bar dashed line ending just left of the badge (never hidden by badge)
+        const spacing = chart.timeScale.barSpacing || 8
+        const lineEndX = Math.max(12, badgeX - 3)
+        const lineStartX = Math.max(8, lineEndX - spacing * 10)
+
+        ctx.beginPath()
+        ctx.strokeStyle = activeBg
+        ctx.lineWidth = options.lineWidth ?? 2
+        ctx.setLineDash([5, 4])
+        ctx.moveTo(lineStartX, Math.round(y) + 0.5)
+        ctx.lineTo(lineEndX, Math.round(y) + 0.5)
+        ctx.stroke()
+        ctx.setLineDash([])
+
+        // 3. Price value pill INSIDE the price axis
+        const priceText = options.price.toFixed(2)
+        const pBoxX = axisLeft + 1
+        const pBoxW = Math.max(36, axisW - 2)
+        ctx.fillStyle = activeBg
+        ctx.beginPath()
+        ctx.roundRect(pBoxX, badgeY, pBoxW, badgeH, 2)
+        ctx.fill()
+
+        ctx.fillStyle = options.armed ? '#ffffff' : '#09090b'
+        ctx.fillText(priceText, pBoxX + 4, Math.round(y))
+
+        ctx.restore()
+      },
+    }
+
+    chart.addPrimitive(primitive, 0)
+    return {
+      primitive,
+      hitTest: (localX: number, localY: number) =>
+        hitBox.w > 0 &&
+        localX >= hitBox.x &&
+        localX <= hitBox.x + hitBox.w &&
+        localY >= hitBox.y &&
+        localY <= hitBox.y + hitBox.h,
+    }
+  }
+
+  /** Remove a trader line primitive previously returned by addTraderPriceLine. */
+  removeTraderPriceLine(handle: TraderLineHandle | null): void {
+    if (!handle || !this.chart || this.chart.isDestroyed) return
+    this.chart.removePrimitive(handle.primitive)
+  }
+
+
+  /** Convert a pixel Y coordinate on the primary chart pane to a price. */
+  pixelYToPrice(localY: number): number | null {
+    if (!this.chart || this.chart.isDestroyed) return null
+    return this.chart.coordinateToPrice(localY, 0)
+  }
+
+  /** Subscribe to plain chart pane clicks for arming Entry / Target / Stop levels. */
+  onPaneDomClick(handler: (price: number) => void): () => void {
+    const chart = this.chart
+    if (!chart || chart.isDestroyed) return () => {}
+    const host = (chart as unknown as { container?: HTMLElement }).container
+    if (!host) return () => {}
+    const listener = (ev: MouseEvent) => {
+      if (ev.button !== 0) return
+      const rect = host.getBoundingClientRect()
+      const localY = ev.clientY - rect.top
+      const p = chart.coordinateToPrice(localY, 0)
+      if (p !== null && Number.isFinite(p)) handler(p)
+    }
+    host.addEventListener('click', listener)
+    return () => host.removeEventListener('click', listener)
+  }
+
+
   /* ── chart build + interaction wiring ─────────────────────────────────── */
   private profileBlockMinutes(): number {
     return readProfileSettings('tpo', this.chartSettingsSaved).blockMinutes
@@ -2765,24 +2980,29 @@ export class TradingTerminal {
         : this.rawBars.length
           ? this.rawBars[this.rawBars.length - 1].close
           : null
+          void lp
 
-    // inline SELL · qty · BUY panel, docked top-left below the OHLC legend.
-    if (!this.sym!.quoteOnly) {
-      this.tradeBtns = new BuySellButtons({
-        id: 'trade',
-        position: 'top-left',
-        margin: { x: 14, y: 44 },
-        qty: this.qtyChip(),
-        scale: 0.72,
-      })
-      if (lp != null) this.tradeBtns.setMark(lp)
-      this.applyTradeColors()
-      // Order entry is an affordance, not chart content: it is left out of a
-      // saved image (see `screenshotExcluded`).
-      this.addExcludedPrimitive(this.tradeBtns, 0)
-    } else this.tradeBtns = null
+        void this.qtyChip
+        void this.addExcludedPrimitive
 
-    this.chart.subscribeCrosshairMove((e) => {
+
+       // inline SELL · qty · BUY panel, docked top-left below the OHLC legend.
+    // if (!this.sym!.quoteOnly) {
+    //   this.tradeBtns = new BuySellButtons({
+    //     id: 'trade',
+    //     position: 'top-left',
+    //     margin: { x: 14, y: 44 },
+    //     qty: this.qtyChip(),
+    //     scale: 0.72,
+    //   })
+    //   if (lp != null) this.tradeBtns.setMark(lp)
+    //   this.applyTradeColors()
+    //   // Order entry is an affordance, not chart content: it is left out of a
+    //   // saved image (see `screenshotExcluded`).
+    //   //this.addExcludedPrimitive(this.tradeBtns, 0)
+    // } else this.tradeBtns = null
+
+      this.chart.subscribeCrosshairMove((e) => {
       this.legendTime = e.bar?.time ?? null
       this.refreshLegend(this.drawnBars())
       if (e.source !== 'linked') this.moveReplayPick(e.index ?? null)
@@ -6513,8 +6733,10 @@ export class TradingTerminal {
   private showTradeButtons(on: boolean): void {
     if (!this.chart || !this.tradeBtns) return
     if (this.workspaceReplayLocked) on = false
-    if (on) this.chart.addPrimitive(this.tradeBtns, 0)
-    else this.chart.removePrimitive(this.tradeBtns)
+    void on
+    // Disabled in favor of ChartButtonTrader toolbar:
+    // if (on) this.chart.addPrimitive(this.tradeBtns, 0)
+    // else this.chart.removePrimitive(this.tradeBtns)
   }
 
   private showReplayMark(on: boolean): void {
@@ -6657,7 +6879,9 @@ export class TradingTerminal {
     // Recolour with the price: the line belongs to the forming candle, so it
     // follows that candle's direction rather than sitting amber forever.
     if (this.position && this.posLine) this.posLine.setLeftLabel(this.posLabel())
-    if (this.tradeBtns && !this.depthActive) this.tradeBtns.setMark(e.ltp)
+    void this.depthActive
+    // if (this.tradeBtns && !this.depthActive) this.tradeBtns.setMark(e.ltp)
+
     if (this.builder) {
       let u
       try {
@@ -6765,7 +6989,7 @@ export class TradingTerminal {
       this.priceAxis.setQuote(bid, ask)
       if (typeof bid === 'number' && typeof ask === 'number' && bid > 0 && ask > 0) {
         this.depthActive = true
-        if (this.tradeBtns) this.tradeBtns.setPrices(bid, ask)
+        //if (this.tradeBtns) this.tradeBtns.setPrices(bid, ask)
       }
       // Depth is the terminal's ONLY subscription for tradeable instruments,
       // so the chart ticks off depth.ltp -- a first-class field in every mode-3
@@ -7382,7 +7606,7 @@ export class TradingTerminal {
   }
   setQty(n: number) {
     this.qty = Math.max(1, Math.floor(n || 1))
-    if (this.tradeBtns) this.tradeBtns.setQty(this.qtyChip())
+    //if (this.tradeBtns) this.tradeBtns.setQty(this.qtyChip())
   }
   /**
    * One-Click on or off. Nothing here gates a risk-reducing action: the
@@ -7405,13 +7629,15 @@ export class TradingTerminal {
    * its prices and its place.
    */
   private applyTradeColors(): void {
-    if (!this.tradeBtns) return
+   // if (!this.tradeBtns) return
     if (this.armed || !this.chartTheme) {
-      this.tradeBtns.setColors(undefined, undefined)
+    //  this.tradeBtns.setColors(undefined, undefined)
       return
     }
     const muted = mutedTradeColors(this.chartTheme)
-    this.tradeBtns.setColors(muted.buy, muted.sell)
+   void muted
+    // this.tradeBtns.setColors(muted.buy, muted.sell)
+
   }
   /** The overlay's Try again: repeat the load that drew no chart. */
   retryLoad(): void {

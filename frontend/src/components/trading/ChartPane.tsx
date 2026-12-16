@@ -145,6 +145,7 @@ import {
   TB_ON,
   ToolbarDivider,
 } from './toolbarStyles'
+import { ChartButtonTrader } from './ChartButtonTrader'
 
 // The forms a chart opens on request: none is needed to paint it. Mounted only
 // while open, so their code is fetched on the first opening rather than with
@@ -407,6 +408,8 @@ export function ChartPane({
   const [branding, setBranding] = useState<BrandingLink | null>(null)
   const [qty, setQty] = useState(1)
   const [wsState, setWsState] = useState('connecting')
+  const [liveLtp, setLiveLtp] = useState<number>(0)
+
   /**
    * Just the two history flags, mirrored locally. The full DrawStats is pushed
    * to the parent for the drawing rail, but the toolbar's undo/redo sit in THIS
@@ -577,7 +580,10 @@ export function ChartPane({
         if (preparedRef.current) workspaceCbRef.current?.()
       },
       onBrandingChange: (link) => current && setBranding(link),
-      onLtp: () => {}, // legend overlay + canvas render the live price
+     onLtp: (price) => {
+        if (current && price > 0) setLiveLtp(price)
+      },
+// legend overlay + canvas render the live price
       onDrawChange: (s) => {
         if (!current) return
         statsCbRef.current?.(s)
@@ -1557,6 +1563,24 @@ export function ChartPane({
           </div>
         </div>
       </ChartToolbar>
+
+      <ChartButtonTrader
+  sym={sym}
+  ltp={liveLtp}
+  wsState={wsState}
+  terminalRef={terminalRef}
+  chartContainerRef={chartRef}
+  orderBridge={orderBridge}
+  interactionBlocked={
+    transitionLocked ||
+    Boolean(sharedTool) ||
+    Boolean(replay) ||
+    picking ||
+    replayLoading
+  }
+    />
+
+      
 
       {/* Chart area */}
       {/* A size container, so the drawing properties bar fits the pane it is in. */}
