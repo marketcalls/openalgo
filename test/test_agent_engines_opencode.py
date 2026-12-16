@@ -852,6 +852,7 @@ class TestTradersData:
         source = {"HOME": str(home), "USERPROFILE": str(home)}
         per_install = dataclasses.replace(SPEC_2, private_home_per_instance=True)
         left = procs.private_home_path(per_install, source)
+        TestOwnHome.env_of(SPEC_2, "turn", source)
         (left / "data" / "opencode").mkdir(parents=True)
         (left / "data" / "opencode" / "opencode.db").write_bytes(b"sign-ins of its own")
         before = sorted((str(path), path.stat().st_mtime_ns) for path in left.rglob("*"))
@@ -1274,13 +1275,10 @@ class TestSpec:
         with pytest.raises(ValueError, match="live_args"):
             ModelList(parse=opencode.parse_models)
 
-    def test_only_sign_ins_of_openalgos_own_can_name_one_a_model_misses(self):
+    def test_opencode_2_names_the_sign_in_a_model_misses_on_the_traders_machine(self):
         assert SPEC.sign_in.missing is None
-        assert SPEC_2.sign_in.missing is None
-        with pytest.raises(ValueError, match="not OpenAlgo's own"):
-            dataclasses.replace(
-                SPEC, sign_in=dataclasses.replace(SPEC.sign_in, missing=signins.missing)
-            )
+        assert SPEC_2.sign_in.missing is signins.missing
+        assert SPEC_2.sign_in.missing_sentence("OpenCode Go") == GO_SIGN_IN
 
 
 @pytest.fixture
@@ -2571,7 +2569,7 @@ def test_opencode_2_offering_no_model_is_not_signed_in(client, engines):
 
     assert row["signed_in"] is False and row["models"] is None
     assert engine_chat.test_refusal(get_spec("opencode")) == (
-        "OpenCode is not signed in on the machine running OpenAlgo. "
+        "OpenCode is signed out on the machine running OpenAlgo. "
         "Sign in to it as Agent settings shows, then choose Check again."
     )
 
@@ -2703,7 +2701,7 @@ def sign_ins_needed(client) -> dict[str, str | None]:
     }
 
 
-GO_SIGN_IN = "Sign in to OpenCode Go for OpenAlgo on the Engines page."
+GO_SIGN_IN = "Sign in to OpenCode Go on the machine running OpenAlgo, as the Engines page shows."
 
 
 def test_a_row_whose_provider_openalgos_opencode_lacks_is_marked_and_refused_alike(client, engines):
@@ -2922,7 +2920,8 @@ def test_a_tool_of_its_own_on_a_turns_session_ends_the_turn_as_a_breach_and_drop
     error = next(frame for frame in frames if frame["type"] == "error")
     assert error["message"] == BREACH
     assert not any(frame["type"] == "tool_start" for frame in frames)
-    assert engine_run.tripped("opencode")
+    assert engine_run.trip_count("opencode") == 1
+    assert opencode_row(client)["enabled"] is False
     (prompted,) = {
         message["params"]["sessionId"]
         for message in sent_to_opencode(engines.home)

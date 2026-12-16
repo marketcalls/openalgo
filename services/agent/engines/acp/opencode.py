@@ -1127,6 +1127,7 @@ SPEC = EngineSpec(
 SPEC_2 = replace(
     SPEC,
     min_version=MIN_VERSION_2,
+    sign_in=replace(SPEC.sign_in, missing=signins.missing),
     status=StatusCheck(
         args=("auth", "list", "--standalone", "--format", "json"),
         parse=parse_integrations,
