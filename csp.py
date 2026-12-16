@@ -5,6 +5,8 @@ from functools import wraps
 
 from flask import current_app, request
 
+STRICTER_REFERRER_POLICIES = frozenset({"no-referrer", "same-origin"})
+
 
 def get_csp_config():
     """
@@ -233,11 +235,13 @@ def apply_csp_middleware(app):
                 if header_type not in response.headers:
                     response.headers[header_type] = csp_header
 
-        # Add other security headers. A Referrer-Policy the route set is kept,
-        # so a route can send a stricter one.
+        # Add other security headers
         security_headers = get_security_headers()
         for header_name, header_value in security_headers.items():
-            if header_name == "Referrer-Policy" and header_name in response.headers:
+            if (
+                header_name == "Referrer-Policy"
+                and response.headers.get(header_name) in STRICTER_REFERRER_POLICIES
+            ):
                 continue
             response.headers[header_name] = header_value
 

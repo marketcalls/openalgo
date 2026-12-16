@@ -133,6 +133,8 @@ export type ViewRpcOutcome =
       message: string
       /** Ask first: the call waits for the trader, then is sent again with this approval's id. */
       approval?: { id: string; tool: string; title: string; arguments: Record<string, unknown> }
+      /** The approval it was sent with had lapsed or was used; the view may ask again. */
+      approvalClosed?: boolean
     }
 
 export async function callViewRpc(
@@ -154,6 +156,7 @@ export async function callViewRpc(
       code,
       message: messageOf(body, 'OpenAlgo refused this request from the view.'),
     }
+    if (body.approval_closed === true) outcome.approvalClosed = true
     if (
       body.needs_approval === true &&
       typeof body.tool === 'string' &&

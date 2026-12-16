@@ -322,7 +322,7 @@ def _asked(
         )
     approval, approved = sent.approval
     if not mcp_app_approvals.take(approval, call):
-        raise _Refused(APPROVAL_CLOSED)
+        raise _Refused(APPROVAL_CLOSED, approval_closed=True)
     audited = {"server": connector.key, "tool": name, "arguments": arguments}
     audit.record_decision(
         MCP_ACTION_TOOL,

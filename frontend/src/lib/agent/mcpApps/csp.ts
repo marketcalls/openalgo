@@ -52,6 +52,7 @@ function hostOf(origin: string): { scheme: string; host: string; port: string } 
 
 /** Every name of this computer's loopback address, which all reach the same server. */
 const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+const DEFAULT_PORTS: Record<string, string> = { http: '80', ws: '80', https: '443', wss: '443' }
 
 function machine(host: string): string {
   return LOOPBACK_NAMES.has(host) ? 'localhost' : host
@@ -66,7 +67,8 @@ function namesOwnOrigin(host: string, port: string | undefined, own: string): bo
   const sameHost = host.startsWith('*.')
     ? mine === bare || mine.endsWith(`.${bare}`)
     : mine === machine(host)
-  return sameHost && (port === undefined || port === self.port || self.port === '')
+  const ownPort = self.port || DEFAULT_PORTS[self.scheme]
+  return sameHost && (port === undefined || port === ownPort)
 }
 
 /**

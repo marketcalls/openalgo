@@ -117,7 +117,9 @@ function ViewFrame(props: FrameProps) {
         })
         throw refused(DECLINED)
       }
-      if (outcome.status === 403 || outcome.status === 0) latest.current.onProblem(outcome.message)
+      if ((outcome.status === 403 && !outcome.approvalClosed) || outcome.status === 0) {
+        latest.current.onProblem(outcome.message)
+      }
       throw { code: outcome.code, message: outcome.message }
     }
     const mounted = mountAppFrame({
