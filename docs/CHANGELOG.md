@@ -401,6 +401,25 @@ fix, live in [docs/releases](releases/).
   after another request lowered it: the save is one conditional write, and
   such a request is asked to confirm instead.
 
+### Agent: Search, Inbox, Automations and New chat as one row of icons
+
+- **One row at the top of the chat sidebar.** A Search pill, then round icons
+  for the Inbox, Automations and New chat, after the button that collapses
+  the sidebar. The wide New chat button, the Inbox and Automations rows and
+  the Search chats field are gone, with no setting to bring them back.
+- **The Inbox icon carries the count** of what waits on you as a small badge
+  (9+ above nine), and its tooltip and screen reader label say the number. It
+  is filled while the Inbox is open.
+- **Ctrl+K (Cmd+K on a Mac) goes to Search** from anywhere on the Agent page,
+  expanding a collapsed sidebar first. Search finds messages in your chats as
+  the Search chats field did, in the same place. Escape clears it and keeps
+  it focused; in an empty pill, Escape is left to the page. On a narrow
+  touch screen the pill drops its magnifier so the word Search fits; the
+  sidebar keeps its 256 px.
+- **A collapsed sidebar keeps every icon** in a column: Show conversations,
+  Search, Inbox, Automations and New chat. Before, it held only the first and
+  the last, and the Inbox did not open there from its link.
+
 ## [Unreleased]
 
 ### Agent: bots run commands, when you turn it on

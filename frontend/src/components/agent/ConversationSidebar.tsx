@@ -33,9 +33,10 @@
  *   followed again by opening it. `busy` is only for work that leaving would
  *   lose.
  *
- * The search box above the bots finds a question or answer in any chat;
- * while it holds a search the list shows what it found, and choosing one
- * opens that chat on that message.
+ * The top row is one line of controls: collapse the sidebar, a Search pill
+ * (Ctrl+K), then icons for the Inbox, Automations and New chat. The pill finds
+ * a question or answer in any chat; while it holds a search the list shows
+ * what it found, and choosing one opens that chat on that message.
  *
  * The collapsed state is remembered per browser under an `oa-` key, and a
  * viewport too narrow to hold both the list and a readable answer starts
@@ -43,18 +44,8 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertCircle,
-  CalendarClock,
-  ChevronRight,
-  Loader2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Trash2,
-} from 'lucide-react'
+import { AlertCircle, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
 import {
   type AgentSurface,
   type AnyBot,
@@ -82,19 +73,19 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { automationsPath } from '@/lib/agent/automations'
 import { builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { STEP_WORDS, useChatStep } from '@/lib/agent/liveStatus'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
-import { STEP_WORDS, useChatStep } from '@/lib/agent/liveStatus'
+import { useSearchShortcut } from '@/lib/agent/searchShortcut'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
 import { ArchivedBots } from './ArchivedBots'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
-import { InboxButton } from './Inbox'
+import { SidebarTopRail, SidebarTopRow } from './SidebarTopRow'
 import { TradingTag } from './TradingTag'
 import { WorkingDots } from './WorkingDots'
 
@@ -258,6 +249,7 @@ export function ConversationSidebar({
   const [openError, setOpenError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
+  const [query, setQuery] = useState('')
   const activeKey = sectionKey(activeBotId)
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeKey]))
   // The bot of the chat on screen is always open, so its row is never hidden.
@@ -364,6 +356,34 @@ export function ConversationSidebar({
     },
   })
 
+  const searchBox = useRef<HTMLInputElement | null>(null)
+  const focusSearchOnExpand = useRef(false)
+  const searchRef = useCallback((node: HTMLInputElement | null) => {
+    searchBox.current = node
+    if (node && focusSearchOnExpand.current) {
+      focusSearchOnExpand.current = false
+      node.focus()
+    }
+  }, [])
+  const openSearch = useCallback(() => {
+    const box = searchBox.current
+    if (box) {
+      box.focus()
+      box.select()
+      return
+    }
+    focusSearchOnExpand.current = true
+    setCollapsed(false)
+  }, [])
+  const clearSearch = useCallback(() => {
+    setQuery('')
+    searchBox.current?.focus()
+  }, [])
+  useSearchShortcut(openSearch)
+
+  const openFromInbox = useCallback((id: number) => void handleOpen(id), [handleOpen])
+  const newChat = useCallback(() => startFresh(activeBotId), [activeBotId, startFresh])
+
   const toggle = useCallback((id: number | null) => {
     const key = sectionKey(id)
     setOpened((current) => {
@@ -376,33 +396,15 @@ export function ConversationSidebar({
 
   if (collapsed) {
     return (
-      <div
-        className={cn(
-          'flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border py-2.5',
-          className
-        )}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setCollapsed(false)}
-          aria-label="Show conversations"
-          title="Show conversations"
-        >
-          <PanelLeftOpen className="h-4 w-4" aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => startFresh(activeBotId)}
-          disabled={busy}
-          aria-label="New chat"
-          title="New chat"
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-        </Button>
+      <div className={cn('flex w-12 shrink-0 flex-col border-r border-border py-2', className)}>
+        <SidebarTopRail
+          onExpand={() => setCollapsed(false)}
+          onSearch={openSearch}
+          bots={botListing}
+          busy={busy}
+          onOpenChat={openFromInbox}
+          onNewChat={newChat}
+        />
       </div>
     )
   }
@@ -412,46 +414,21 @@ export function ConversationSidebar({
       className={cn('flex w-64 shrink-0 flex-col border-r border-border', className)}
       aria-label="Conversations"
     >
-      <div className="flex shrink-0 items-center gap-1 px-2 py-2.5">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="min-w-0 flex-1 justify-start"
-          onClick={() => startFresh(activeBotId)}
-          disabled={busy}
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-          New chat
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setCollapsed(true)}
-          aria-label="Hide conversations"
-          title="Hide conversations"
-        >
-          <PanelLeftClose className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-
-      <InboxButton bots={botListing} busy={busy} onOpenChat={(id) => void handleOpen(id)} />
-      <div className="shrink-0 px-2 pb-1">
-        <Button
-          asChild
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start text-muted-foreground"
-        >
-          <Link to={automationsPath('all')}>
-            <CalendarClock className="h-4 w-4" aria-hidden />
-            Automations
-          </Link>
-        </Button>
-      </div>
+      <SidebarTopRow
+        query={query}
+        onQuery={setQuery}
+        onClearSearch={clearSearch}
+        searchRef={searchRef}
+        onCollapse={() => setCollapsed(true)}
+        bots={botListing}
+        busy={busy}
+        onOpenChat={openFromInbox}
+        onNewChat={newChat}
+      />
 
       <ChatSearch
+        query={query}
+        onClear={() => setQuery('')}
         surface={surface}
         bots={botListing}
         activeId={activeId}
