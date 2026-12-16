@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/acp/opencode-go.ts, server/drivers/acp/opencode-unreached.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/acp/opencode-go.ts, server/drivers/acp/opencode-unreached.ts, server/drivers/acp/opencode-typed-model.ts, server/drivers/acp/opencode-model-refresh.ts, shared/opencode-model-id.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """OpenCode: its spec. Its turn protocol is the ACP core (``acp/core.py``).
 
 OpenCode runs its free models with no sign-in, and the models of every

@@ -8,7 +8,7 @@ import {
   turnRefusal,
 } from '@/lib/agent/engines'
 import { modelProviders, RAIL_SECTIONS, type RailSection } from '@/lib/agent/modelProviders'
-import { typedModelLabel, typedModelName } from '@/lib/agent/typedModel'
+import { typedMenuModel } from '@/lib/agent/typedModel'
 
 /** How many of an AI's models show before "Show all". */
 export const SUGGESTED = 4
@@ -187,7 +187,7 @@ export function modelListing(
     const shown = ordered.filter((model) =>
       `${model.label} ${model.name}`.toLowerCase().includes(needle)
     )
-    const typed = typedModel(ai, query)
+    const typed = typedMenuModel(ai, query)
     if (typed) shown.push(typed)
     return { shown, hidden: 0, total, matches: shown.length }
   }
@@ -196,27 +196,6 @@ export function modelListing(
   const hidden = total - suggested.length
   if (hidden <= 1) return { shown: ordered, hidden: 0, total, matches: null }
   return { shown: suggested, hidden, total, matches: null }
-}
-
-/** The model typed in the search box, offered by hand when the AI runs it and lists no model of that name. */
-function typedModel(ai: MenuAi, query: string): MenuModel | null {
-  if (!ai.typed) return null
-  const name = typedModelName(ai.typed, query)
-  if (name === null) return null
-  const id = name.slice(ai.typed.name_prefix.length)
-  const plain = `${ai.typed.name_prefix.slice(0, ai.typed.name_prefix.indexOf('/') + 1)}${id}`
-  if (ai.models.some((model) => model.name === name || model.name === plain)) return null
-  const like = ai.models[0]
-  return {
-    key: `${ai.key}\n${name}`,
-    aiKey: ai.key,
-    name,
-    label: typedModelLabel(id),
-    reasoning: like?.reasoning ?? false,
-    row: null,
-    refusal: ai.refusal,
-    signIn: null,
-  }
 }
 
 /** The menu model a row is, and the AI it runs on; nulls when no AI lists it. */

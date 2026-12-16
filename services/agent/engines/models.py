@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/codex-catalog.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/codex-catalog.ts, server/drivers/acp/opencode-probe.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """The models each engine can run, as Agent settings shows them.
 
 A CLI that can list its models is asked: Codex's app-server answers
