@@ -1137,6 +1137,37 @@ jobs:
             || { echo "::error::install-docker.sh would print another sign-in for OpenCode $OPENCODE_VERSION"; exit 1; }
           '
 
+      # The real OpenCode 2, pinned, installed as appuser with OpenCode's own
+      # installer for it (its default installer installs OpenCode 1 only).
+      # OpenAlgo checks the real program, then the same offline turns as for
+      # OpenCode 1 run in OpenAlgo's own profile for OpenCode 2: only the
+      # bridge's tools may be offered and nothing else may run, and a later
+      # turn resumes with a new bridge. The sign-in install-docker.sh prints
+      # for it must be OpenCode 2's own, auth login --standalone with every
+      # variable of that profile. A run that skips a check fails the step.
+      - name: OpenCode 2 confinement inside the image (real program, offline)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          OPENCODE_2_VERSION: "2.5.1"
+        run: |
+          docker run --rm -e OPENCODE_2_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://opencode.ai/v2/install | bash -s -- --version "$OPENCODE_2_VERSION" --no-modify-path > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the OpenCode 2 installer failed"; exit 1; }
+          OPENCODE="$HOME/.opencode/bin/opencode"
+          installed=$("$OPENCODE" --version | grep -Eom1 "[0-9]+[.][0-9]+[.][0-9]+")
+          [ "$installed" = "$OPENCODE_2_VERSION" ] \
+            || { echo "::error::the installer put OpenCode $installed in the image, not $OPENCODE_2_VERSION"; exit 1; }
+          OA_REAL_OPENCODE_2="$OPENCODE" /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_acp.py::test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them \
+            test/test_agent_engines_acp.py::test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-opencode-2 --timeout 600 -rfEs \
+            | tee /tmp/opencode-2.log \
+            || { echo "::error::OpenCode 2 in the image offered or ran something beyond the bridge tools, or its sign-in is not the one Agent settings shows"; exit 1; }
+          grep -Eq "^2 passed(, [0-9]+ warnings?)? in " /tmp/opencode-2.log \
+            || { echo "::error::the real OpenCode 2 checks did not all run"; exit 1; }
+          '
+
       # The real Antigravity CLI, signed out, inside the image, with appuser's
       # home on a volume as the openalgo_home volume keeps it. Google's
       # installer, run as appuser as a trader runs it, puts agy in

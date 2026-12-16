@@ -125,10 +125,14 @@ fix, live in [docs/releases](releases/).
   the key. The key and your workspace are never shown.
 - **In OpenAlgo's Docker install.** `install-docker.sh` offers to install
   OpenCode in the container with Claude Code, Codex, Grok Build and
-  Antigravity, and prints its sign-in for the release it installed: from
-  OpenCode 2, `auth login --standalone` in OpenAlgo's own OpenCode for this
-  install; with 1.x, `opencode auth login`. It is the command Agent settings
-  shows.
+  Antigravity, with OpenCode's default installer, which installs OpenCode 1.
+  To choose OpenCode 2, run `opencode upgrade --major` in the container, or
+  OpenCode's installer for it (`https://opencode.ai/v2/install`) with a
+  pinned `--version`; OpenAlgo then runs it in its own OpenCode 2 profile,
+  with its own sign-in. The installer prints the sign-in for the release in
+  the container (`opencode auth login` on 1.x, `auth login --standalone` in
+  OpenAlgo's own profile for this install on 2.x), the command Agent
+  settings shows.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)

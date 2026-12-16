@@ -161,6 +161,15 @@ The image does not include it either. Install it inside the container with OpenC
 docker exec -it openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash'
 ```
 
+That installer installs OpenCode 1, OpenCode's default. OpenAlgo runs OpenCode 1 and OpenCode 2 alike. To choose OpenCode 2, upgrade the one in the container, or install a pinned OpenCode 2 release with OpenCode's installer for it:
+
+```bash
+docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode upgrade --major
+docker exec -it openalgo-web bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.1'
+```
+
+Then choose Check again in Agent settings. OpenAlgo then runs OpenCode 2 in a profile of its own, with its own sign-in, apart from OpenCode 1's: sign in again with the command Agent settings shows.
+
 OpenCode runs its free models with no sign-in. To use a provider you have an account with, sign in once yourself, with the command Agent settings shows for your container (`install-docker.sh` prints it too when it installs OpenCode). From OpenCode 2, OpenAlgo runs an OpenCode of its own, with its own sign-ins, apart from any other; its sign-in names this install's folder for it, where `<id>` is a 12-character name OpenAlgo makes once:
 
 ```bash

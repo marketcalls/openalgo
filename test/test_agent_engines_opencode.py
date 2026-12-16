@@ -29,6 +29,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     confine,
+    engine_sign_in_script,
     isolate,
     launcher,
     scratch_agent_db,
@@ -2607,18 +2608,6 @@ def test_an_older_opencode_2_reads_as_one_to_update(client, engines):
     assert SECOND in row["reason"]
 
 
-def sign_in_script() -> Any:
-    """``scripts/engine_sign_in_command.py``, which ``install-docker.sh`` runs in the container."""
-    import importlib.util
-
-    path = Path(__file__).resolve().parent.parent / "scripts" / "engine_sign_in_command.py"
-    loaded = importlib.util.spec_from_file_location("engine_sign_in_command_under_test", path)
-    assert loaded is not None and loaded.loader is not None
-    module = importlib.util.module_from_spec(loaded)
-    loaded.loader.exec_module(module)
-    return module
-
-
 @pytest.mark.parametrize("release", [None, SECOND])
 def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows(
     engines, capsys, release
@@ -2632,7 +2621,7 @@ def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows
     shown = next(row for row in rows if row["kind"] == "opencode")["sign_in_command"]
     asked = len(calls(engines.home, "opencode"))
 
-    assert sign_in_script().main(["opencode"]) == 0
+    assert engine_sign_in_script().main(["opencode"]) == 0
 
     assert capsys.readouterr().out == f"{shown}\n"
     assert [call["argv"] for call in calls(engines.home, "opencode")[asked:]] == [["--version"]]
@@ -2642,7 +2631,7 @@ def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows
 
 
 def test_the_docker_installer_prints_no_sign_in_for_an_engine_not_installed(engines, capsys):
-    script = sign_in_script()
+    script = engine_sign_in_script()
 
     assert script.main(["claude_code"]) == 1
     assert script.main(["no_such_engine"]) == 2
