@@ -66,7 +66,7 @@ __all__ = ["APP_RPC_RATE_LIMIT", "FRAME_POLICY", "agent_apps_bp"]
 agent_apps_bp = Blueprint("agent_apps_bp", __name__, url_prefix="/agent/api/apps")
 
 APP_RPC_RATE_LIMIT = "120 per minute"
-PAGE_RATE_LIMIT = "120 per minute"
+PAGE_RATE_LIMIT = "600 per minute"
 MAX_BODY_BYTES = 96 * 1024
 MAX_ARGUMENT_BYTES = 64 * 1024
 MAX_RESOURCE_BYTES = 8 * 1024 * 1024
