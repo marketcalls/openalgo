@@ -165,6 +165,14 @@ with OpenAlgo's configuration: every action denied but OpenAlgo's tools,
 automations off, no MCP server started but OpenAlgo's, no skill, and none of
 your OpenCode configuration files, plugins or agents loaded.
 
+An API key you save for OpenCode in Agent settings (OpenCode Zen and Go, or a
+provider's) is sealed in OpenAlgo's vault like your other agent keys. It is
+handed only to the OpenCode OpenAlgo starts, in its environment, while it
+runs a chat, a model listing or a Test, never to its version check. It is
+never written to a file, OpenCode's own included, and never logged. A saved
+key that no longer opens on this install stops OpenCode's chats until you
+save it again or remove it.
+
 Every OpenAlgo chat is a project and a session in your own OpenCode, in its
 history like your own. You can open and resume it there, and it then runs
 with your OpenCode's own tools and configuration, outside OpenAlgo's limits.

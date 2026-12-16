@@ -1156,6 +1156,45 @@ comes first. Its program is hashed against the pins whenever the search path
 is built, the hash kept per size, change time and file id, and the folder is
 left out when it matches none.
 
+Keys (`EngineSpec.keys`, `keys.py`): the trader may save, on the OpenCode
+card, `OPENCODE_API_KEY` (OpenCode Zen and Go) and the key of each provider
+opencode reads one from (Anthropic, OpenAI, Google Gemini, Google, DeepSeek,
+Groq, Kimi, Moonshot AI, MiniMax, Cline). Each is a vault secret
+`engine:opencode:<variable>`, sealed and failing closed like the other agent
+keys, and is added to a child's environment for every purpose but `version`,
+`path_probe` and `kill` (`discovery.engine_env`), never in the variables a
+sign-in command or a file gets. One that no longer opens refuses the
+engine's turns with a sentence that says to save it again. These keys are the
+engine's own: an API model's provider key is not handed to OpenCode.
+
+Model catalog (`ModelList.refresh`, `catalogs.py`): opencode answers its
+model list from its models.dev cache with `OPENCODE_DISABLE_MODELS_FETCH=1`,
+which every listing sets. Every 3 hours on the wall clock, asked by the agent
+clock every 10 minutes and recorded in the `engine_catalogs_read` setting,
+discovery refetches it: opencode 1.19 runs `models --refresh` first; opencode
+2.5.1, which refuses that flag, lists without the switch, stays open 10
+seconds while its own refetch runs and lists again in a second session.
+Neither spends a prompt, and `acp` never starts the trader's service. A kept
+list is kept only for the sign-ins and saved keys it was listed under, so a
+sign-in or sign-out in the trader's terminal shows its models at the next
+check.
+
+Models typed by hand (`ModelList.typed`): the menu's search offers a
+`provider/model` id opencode does not list, under a provider it lists a
+model of, as `opencode/typed::<provider>/<model>` ("(typed by hand)"). A turn
+on it declares that one model under its provider in the turn's
+`OPENCODE_CONFIG_CONTENT` (`provider.<provider>.models.<model>: {}`), which
+opencode 1.19 and 2.5.1 add to that provider's catalog (checked on 2.5.1 with
+no sign-in and no prompt: the session's model option gained the declared
+ids), and sets the session's model to the plain id
+(`AcpLaunch.option_value`). Under a provider it no longer lists, nothing is
+declared and the turn is refused as a model it does not offer.
+
+macOS: the copy OpenAlgo installs is used only while `codesign --verify
+--strict` finds Anomaly's Developer ID, team 5NZ4Q7NXJ4 (`Release.mac_team_id`),
+on it: before it is switched in, and at its first use after each start for
+the same unchanged file.
+
 Known open risk: every server opencode 2.5.1 starts, an `acp` child's
 included, runs the automation scheduler on the database it opens whenever no
 other live server holds the `automation:leader` lease. The trader's own
