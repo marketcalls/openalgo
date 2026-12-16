@@ -2554,6 +2554,25 @@ class TestSecondRelease:
         assert opencode.refusal_tools("Tool 'bash' ran.") is None
 
     @pytest.mark.parametrize(
+        ("text", "tools"),
+        [
+            (
+                'No tool named "bash" is currently available. '
+                "Please use a tool from the available tool list.",
+                (),
+            ),
+            (
+                'No tool named "bash" is currently available. '
+                "Please use a tool from the available tool list.\nand it ran",
+                None,
+            ),
+            ('Done. No tool named "bash" is currently available.', None),
+        ],
+    )
+    def test_its_runners_refusal_of_a_tool_it_does_not_offer_names_none(self, text, tools):
+        assert opencode.refusal_tools(text) == tools
+
+    @pytest.mark.parametrize(
         ("kind", "words", "final"),
         [
             ("provider.free-limit", "Free usage limit reached.", True),

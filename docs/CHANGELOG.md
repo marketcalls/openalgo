@@ -177,6 +177,11 @@ fix, live in [docs/releases](releases/).
   send your message again. Or start a new chat." in place of a general
   provider error that said to try again, which would meet the same long
   session.
+- **OpenCode 2 stays on when a model asks for a tool it does not have.**
+  OpenCode 2.5.1 refuses a call of one of its own tools that OpenAlgo keeps
+  out with words of its own, and nothing runs. OpenAlgo read that refusal as
+  a tool that ran, ended the reply and switched OpenCode off; it now reads
+  it as the refusal it is, and the reply goes on.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)

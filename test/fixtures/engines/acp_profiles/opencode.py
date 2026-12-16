@@ -65,8 +65,11 @@ def refusal(_name: str, tools: list[str]) -> str:
     )
 
 
-def refusal_2(name: str, tools: list[str]) -> str:
-    return f"Tool '{name}' not found. Available tools: {', '.join(sorted(tools)) or 'none'}"
+def refusal_2(name: str, _tools: list[str]) -> str:
+    return (
+        f'No tool named "{name}" is currently available. '
+        "Please use a tool from the available tool list."
+    )
 
 
 SHAPE = acp_agent_server.Shape(

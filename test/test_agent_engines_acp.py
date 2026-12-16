@@ -1897,6 +1897,15 @@ class TestTripwire:
         assert hooks.breaches == [] and not engine_run.tripped(CLI)
         assert kinds(frames) == ["start", "token", "token", "usage", "done"]
 
+    def test_opencode_2s_own_refusal_of_a_tool_it_does_not_have_ran_nothing(self, engines, mounted):
+        on_2x(engines.home, turn="refused")
+        hooks = Recorder()
+
+        frames, _ = play(request(bridge=mounted), hooks.hooks())
+
+        assert hooks.breaches == [] and not engine_run.tripped(CLI)
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+
     def test_a_refusal_that_lists_a_tool_of_its_own_is_a_breach(self, mounted):
         stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
         refusal = (

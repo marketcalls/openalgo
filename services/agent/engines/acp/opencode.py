@@ -124,6 +124,12 @@ REFUSAL = re.compile(
 REFUSAL_2 = re.compile(
     r"Tool '[^'\n]{0,128}' not found\. Available tools: (?P<tools>[^\n]{0,8192}?)\.?"
 )
+#: opencode 2.5.1's session runner's words for a call of a tool its permissions
+#: keep out of the request, which name no tools.
+UNOFFERED_2 = re.compile(
+    r'No tool named "[^"\n]{0,128}" is currently available\. '
+    r"Please use a tool from the available tool list\."
+)
 
 _FUNDS = re.compile(
     r"insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|"
@@ -255,9 +261,13 @@ def refusal_tools(text: str) -> tuple[str, ...] | None:
 
     opencode 1.19.0 answers a call of a tool it does not offer with "Model
     tried to call unavailable tool 'invalid'. Available tools: a, b.", and
-    opencode 2.5.1 with "Tool 'invalid' not found. Available tools: a, b".
+    opencode 2.5.1 with "Tool 'invalid' not found. Available tools: a, b", or
+    from its session runner with 'No tool named "bash" is currently available.
+    Please use a tool from the available tool list.', which lists none.
     """
     stripped = text.strip()
+    if UNOFFERED_2.fullmatch(stripped):
+        return ()
     match = REFUSAL.fullmatch(stripped)
     if match is None:
         match = REFUSAL_2.fullmatch(stripped)

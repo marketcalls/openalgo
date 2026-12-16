@@ -1075,7 +1075,10 @@ of the system's) are under that folder too (`EngineSpec.private_paths`).
 model only the bridge's tools: bash, read, edit, webfetch, task and the tools
 of the operator's own MCP servers are absent, and a call of one is answered
 "Model tried to call unavailable tool 'invalid'. Available tools: ...".
-OpenCode announces each call as `in_progress` before it looks the tool up, so
+opencode 2.5.1's session runner answers it 'No tool named "bash" is
+currently available. Please use a tool from the available tool list.', which
+names no tools (`opencode.UNOFFERED_2`), so it is read as a refusal that
+lists none. OpenCode announces each call as `in_progress` before it looks the tool up, so
 its own calls are judged when they end. Checked against the real program
 offline, in a home holding a hostile `~/.config/opencode` and `~/.opencode`
 (`"*"` then allow rules, an agent allowing bash and webfetch, a user MCP
