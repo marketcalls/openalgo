@@ -745,6 +745,33 @@ def forking_stream(shared: bool = True, offered: tuple[str, ...] = ("fork", "del
     return stream
 
 
+class TestAnErrorOnASessionTheTurnOpened:
+    @staticmethod
+    def frame(fresh: bool, on_new: tuple[str, str] | None) -> acp_core.Error:
+        spec = get_spec(CLI)
+        launch = dataclasses.replace(
+            spec.launch,
+            error_sentence=lambda _error, _model: ("provider", "Said on any session."),
+            fresh_session_error=lambda _error, _model: on_new,
+        )
+        stream = AcpStream(dataclasses.replace(spec, launch=launch), request(session_id="ses_1"))
+        stream._fresh = fresh
+        return stream._error_frame({"code": -32603, "message": "Internal error"})
+
+    def test_a_session_the_turn_opened_reads_its_own_sentence_first(self):
+        assert self.frame(True, ("provider", "Said on a new session.")).message == (
+            "Said on a new session."
+        )
+
+    def test_a_resumed_session_reads_the_usual_sentence(self):
+        assert self.frame(False, ("provider", "Said on a new session.")).message == (
+            "Said on any session."
+        )
+
+    def test_no_sentence_for_a_new_session_reads_the_usual_one(self):
+        assert self.frame(True, None).message == "Said on any session."
+
+
 def asked(lines: list[bytes]) -> list[tuple[int, str, dict]]:
     return [(m["id"], m["method"], m["params"]) for m in (json.loads(line) for line in lines)]
 
