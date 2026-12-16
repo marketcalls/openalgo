@@ -78,7 +78,9 @@ fix, live in [docs/releases](releases/).
   OpenAlgo learns the list by starting Antigravity as for a reply and asking
   it for a session, never sending a prompt, and then removes the
   conversation Antigravity kept of that session. It asks again only when
-  you sign in, choose Check again or Antigravity is updated, and never while
+  you sign in, even as another Google account from a terminal, choose Check
+  again or Antigravity is updated, forgets the list when you sign out, and
+  never asks while
   a reply needs Antigravity: a chat that starts while the list is being read
   stops the reading and goes first. A reply stops before your message is
   sent if Antigravity changes the model, the mode or the thinking level

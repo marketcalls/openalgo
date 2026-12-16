@@ -432,6 +432,25 @@ def _forget_session(spec: EngineSpec, env: Mapping[str, str], session_id: str) -
         )
 
 
+#: The spec hook that describes, without opening them, the files an engine keeps
+#: its sign-in in, called with no arguments. A list is kept for one description,
+#: so signing in again, even to another account, lists the models again.
+SIGN_IN_STAMP = "sign_in_stamp"
+
+
+def _sign_in_stamp(spec: EngineSpec) -> object:
+    """What :data:`SIGN_IN_STAMP` says of ``spec``'s sign-in files; an object equal
+    to no other when they cannot be looked at."""
+    stamp = spec.hooks.get(SIGN_IN_STAMP)
+    if stamp is None:
+        return None
+    try:
+        return stamp()
+    except (OSError, procs.ScratchRootError) as exc:
+        logger.warning(f"Could not look at {spec.title}'s sign-in files: {exc}")
+        return object()
+
+
 def lists_from_session(spec: EngineSpec) -> bool:
     """Whether ``spec`` lists its models in a session of its own (an ACP engine with
     ``live_args`` and no printed list)."""
@@ -445,7 +464,7 @@ def lists_from_session(spec: EngineSpec) -> bool:
 def _busy(spec: EngineSpec) -> EngineModels:
     return EngineModels(
         None,
-        note=f"{spec.title} is answering a chat. Choose Check again in a moment to see its models.",
+        note=f"{spec.title} is starting a chat. Choose Check again in a moment to see its models.",
     )
 
 
@@ -491,6 +510,7 @@ def _ask(
 class _Kept:
     argv: tuple[str, ...]
     version: str | None
+    sign_in: object
     models: EngineModels
     kept_at: float
     lasting: bool
@@ -504,26 +524,52 @@ _listed_last: dict[str, tuple[EngineModel, ...]] = {}
 
 
 def _kept_answer(
-    kind: str, argv: tuple[str, ...], version: str | None, *, any_age: bool = False
+    kind: str,
+    argv: tuple[str, ...],
+    version: str | None,
+    sign_in: object,
+    *,
+    any_age: bool = False,
 ) -> EngineModels | None:
-    """The answer kept for this program at this version; one older than
+    """The answer kept for this program at this version and sign-in; one older than
     :data:`MODELS_TTL_S` only when it lasts (a session listing's list) or for
     ``any_age``."""
     with _kept_lock:
         kept = _kept.get(kind)
-    if kept is None or kept.argv != argv or kept.version != version:
+    if kept is None or (kept.argv, kept.version, kept.sign_in) != (argv, version, sign_in):
         return None
     fresh = time.monotonic() - kept.kept_at <= MODELS_TTL_S
     return kept.models if fresh or kept.lasting or any_age else None
 
 
 def _keep(
-    kind: str, argv: tuple[str, ...], version: str | None, models: EngineModels, lasting: bool
+    kind: str,
+    argv: tuple[str, ...],
+    version: str | None,
+    sign_in: object,
+    models: EngineModels,
+    lasting: bool,
 ) -> None:
     with _kept_lock:
-        _kept[kind] = _Kept(argv, version, models, time.monotonic(), lasting)
+        _kept[kind] = _Kept(argv, version, sign_in, models, time.monotonic(), lasting)
         if models.source == "cli":
             _listed_last[kind] = models.options
+
+
+def _forget_kind(kind: str) -> None:
+    """Drop the answer and the last list kept for ``kind``."""
+    with _kept_lock:
+        _kept.pop(kind, None)
+        _listed_last.pop(kind, None)
+
+
+def _forget_other_sign_in(kind: str, sign_in: object) -> None:
+    """Drop the answer and the last list kept for ``kind`` under another sign-in."""
+    with _kept_lock:
+        kept = _kept.get(kind)
+        if kept is not None and kept.sign_in != sign_in:
+            del _kept[kind]
+            _listed_last.pop(kind, None)
 
 
 def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
@@ -583,6 +629,7 @@ def engine_models(
     if not spec.models.live_args:
         return _listed(spec)
     if signed_in is False:
+        _forget_kind(spec.kind)
         return EngineModels(None, note=f"Sign in to {spec.title} to see its models.")
     if signed_in is None:
         return EngineModels(
@@ -590,13 +637,16 @@ def engine_models(
             note=f"OpenAlgo lists {spec.title}'s models once {spec.title} reports its sign-in.",
         )
     program = tuple(argv)
+    sign_in = _sign_in_stamp(spec)
+    _forget_other_sign_in(spec.kind, sign_in)
     if not fresh:
-        kept = _kept_answer(spec.kind, program, version)
+        kept = _kept_answer(spec.kind, program, version, sign_in)
         if kept is not None:
             return kept
     try:
         found = _read_live(spec, argv, env=env, cwd=cwd)
     except HomeWanted:
-        return _kept_answer(spec.kind, program, version, any_age=True) or _busy(spec)
-    _keep(spec.kind, program, version, found, lists_from_session(spec) and found.source == "cli")
+        return _kept_answer(spec.kind, program, version, sign_in, any_age=True) or _busy(spec)
+    lasting = lists_from_session(spec) and found.source == "cli"
+    _keep(spec.kind, program, version, sign_in, found, lasting)
     return found

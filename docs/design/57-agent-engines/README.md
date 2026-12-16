@@ -2914,13 +2914,16 @@ either.
     models already read. The session is closed when the engine offers
     `session/close`, the program is stopped, and the spec's `forget_session`
     hook removes what the engine kept of that session (Antigravity: that
-    session's `<id>.db`, `-wal` and `-shm`, nothing else, never through a
-    link). No prompt is ever sent. A turn comes first: the listing holds the
+    session's `<id>.db`, `-wal` and `-shm` by their exact names, nothing else,
+    never through a link). No prompt is ever sent. A turn comes first: the listing holds the
     engine's home only while no turn holds or waits for it, and a turn that
     wants it stops the listing's program (`hold_home(gives_way=...)`); the
     listing then shows the list it had, or a sentence. Its list is kept until
-    the program or its version changes or a forced refresh (sign-in,
-    sign-out, Check again). A signed-out, unknown, outdated
+    the program or its version changes, its sign-in files change (the spec's
+    `sign_in_stamp` hook: each file's modification time and size, never its
+    contents, so a sign-in as another account from a terminal lists again), or
+    a forced refresh (sign-in, sign-out, Check again); a signed-out status
+    drops it and the last list. A signed-out, unknown, outdated
     or failed listing shows a sentence, never an empty list. The answer is kept 30 minutes per engine
     and asked afresh on any forced refresh; the M3 picker group reuses it.
   - No plan usage meters for now. When they come, they are asked of the CLI

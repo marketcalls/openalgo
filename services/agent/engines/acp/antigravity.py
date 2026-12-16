@@ -370,7 +370,8 @@ def prepare(env: Mapping[str, str]) -> None:
 
 def forget_session(env: Mapping[str, str], session_id: str) -> None:
     """Remove the conversation agy kept of ``session_id`` in the home ``env`` names:
-    that session's own files, never another's, nor anything through a link.
+    that session's own files, by their exact names (Windows matches a name in any
+    case), never another's, nor anything through a link.
 
     Raises:
         OSError: The conversations folder leads out of the home, or a file
@@ -380,15 +381,40 @@ def forget_session(env: Mapping[str, str], session_id: str) -> None:
         return
     folder = gemini_dir(env)
     conversations = folder.joinpath(*CONVERSATIONS)
-    if any(_is_link(path) for path in (folder, conversations.parent, conversations)):
+    on_the_way = (folder.parent, folder, conversations.parent, conversations)
+    if any(_is_link(path) for path in on_the_way):
         return
     if not conversations.is_dir():
         return
     _inside(folder.parent, conversations)
-    for suffix in CONVERSATION_FILES:
-        path = conversations / f"{session_id}{suffix}"
-        if path.is_file() and not _is_link(path):
-            path.unlink()
+    names = {f"{session_id}{suffix}" for suffix in CONVERSATION_FILES}
+    with os.scandir(conversations) as entries:
+        own = [
+            Path(entry.path)
+            for entry in entries
+            if entry.name in names and entry.is_file(follow_symlinks=False)
+        ]
+    for path in own:
+        path.unlink()
+
+
+def sign_in_stamp() -> tuple[tuple[str, int, int], ...]:
+    """The modification time and size of each sign-in file in OpenAlgo's home for
+    agy, looked at without opening one: signing in again, to any account, changes
+    them.
+
+    Raises:
+        OSError: A sign-in file could not be looked at.
+        procs.ScratchRootError: The scratch root is not safe to use.
+    """
+    found = []
+    for path in _sign_in_files(procs.private_home_path(SPEC) / "home"):
+        try:
+            info = os.stat(path)
+        except FileNotFoundError:
+            continue
+        found.append((str(path), info.st_mtime_ns, info.st_size))
+    return tuple(found)
 
 
 def call_name(update: Mapping[str, Any]) -> str | None:
@@ -827,5 +853,5 @@ SPEC = EngineSpec(
     memory_cap_mb=4096,
     private_home=True,
     private_home_kept=True,
-    hooks={"forget_session": forget_session},
+    hooks={"forget_session": forget_session, "sign_in_stamp": sign_in_stamp},
 )

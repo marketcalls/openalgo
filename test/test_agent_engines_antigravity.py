@@ -648,6 +648,14 @@ def agy_updated() -> None:
     shutil.rmtree(own_home() / ".gemini" / "antigravity-cli" / "builtin", ignore_errors=True)
 
 
+def looked_again() -> None:
+    """The panel's own check, which asks a program for its models only when what was
+    kept no longer holds."""
+    discovery.invalidate()
+    discovery.snapshot()
+    assert discovery.wait_for_refresh(60)
+
+
 def forget_listing() -> None:
     """Drop what agy recorded while OpenAlgo listed its models: its messages, what it
     loaded, the command lists it offered, and its start."""
@@ -2955,7 +2963,7 @@ class TestModelListing:
 
         assert time.monotonic() - started < 10
         assert row(client)["models_note"] == (
-            "Antigravity is answering a chat. Choose Check again in a moment to see its models."
+            "Antigravity is starting a chat. Choose Check again in a moment to see its models."
         )
         assert not [c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]]
 
@@ -3005,6 +3013,30 @@ class TestModelListing:
 
         assert (outside / "ses_fake1.db").read_bytes() == b"kept"
 
+    def test_a_home_that_is_a_link_keeps_every_conversation(self, engines):
+        outside = engines.root / "outside"
+        kept = outside.joinpath(".gemini", *antigravity.CONVERSATIONS, "ses_fake1.db")
+        kept.parent.mkdir(parents=True)
+        kept.write_bytes(b"kept")
+        home = engines.root / "home-link"
+        link(outside, home)
+
+        antigravity.forget_session({"HOME": str(home), "USERPROFILE": str(home)}, "ses_fake1")
+
+        assert kept.read_bytes() == b"kept"
+
+    def test_a_conversation_named_in_another_case_is_another_conversation(self, engines):
+        home = engines.root / "home-cased"
+        folder = home.joinpath(".gemini", *antigravity.CONVERSATIONS)
+        folder.mkdir(parents=True)
+        (folder / "ses_fake1.db").write_bytes(b"its own")
+        (folder / "SES_FAKE2.db").write_bytes(b"kept")
+
+        for session_id in ("ses_fake1", "ses_fake2"):
+            antigravity.forget_session({"HOME": str(home), "USERPROFILE": str(home)}, session_id)
+
+        assert sorted(path.name for path in folder.iterdir()) == ["SES_FAKE2.db"]
+
     def test_an_agy_that_exits_during_the_survey_keeps_the_models_it_listed(self, client, engines):
         set_knobs(
             engines.home,
@@ -3034,18 +3066,48 @@ class TestModelListing:
         def starts() -> int:
             return len([c for c in calls(engines.home, CLI) if c["argv"][:1] == ["acp"]])
 
-        def checked() -> None:
-            discovery.invalidate()
-            discovery.snapshot()
-            assert discovery.wait_for_refresh(60)
-
-        checked()
-        checked()
+        looked_again()
+        looked_again()
         assert starts() == 1
         set_knobs(engines.home, CLI, model_select=AGY_SELECT, version="1.5.32")
-        checked()
+        looked_again()
         assert starts() == 2
         assert len(row(client)["models"]["options"]) == 3
+
+    def test_a_sign_in_as_another_account_lists_that_accounts_models(self, client, engines):
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT)
+        sign_in_and_list()
+        assert len(row(client)["models"]["options"]) == 3
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT[:1])
+        token = own_token()
+        before = token.stat()
+
+        token.write_text(json.dumps({"token": {"access_token": "another"}}), encoding="utf-8")
+        os.utime(token, ns=(before.st_atime_ns, before.st_mtime_ns + 5_000_000_000))
+        looked_again()
+
+        assert row(client)["models"]["options"] == [LISTED[0]]
+
+    def test_signing_out_forgets_the_list(self, client, engines):
+        from services.agent.engines import models
+
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT)
+        sign_in_and_list()
+        token = own_token()
+        kept, before = token.read_bytes(), token.stat()
+
+        token.unlink()
+        looked_again()
+
+        found = row(client)
+        assert found["models"] is None
+        assert found["models_note"] == "Sign in to Antigravity to see its models."
+        assert models.known_models(SPEC) == ()
+        set_knobs(engines.home, CLI, model_select=AGY_SELECT[:1])
+        token.write_bytes(kept)
+        os.utime(token, ns=(before.st_atime_ns, before.st_mtime_ns))
+        looked_again()
+        assert row(client)["models"]["options"] == [LISTED[0]]
 
     def test_its_own_default_stays_and_a_listed_model_is_added_by_its_name(self, client, engines):
         set_knobs(engines.home, CLI, model_select=AGY_SELECT, levels=AGY_LEVELS)
