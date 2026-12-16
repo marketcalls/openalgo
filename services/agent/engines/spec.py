@@ -626,6 +626,27 @@ AcpModelReader = Callable[
 
 
 @dataclass(frozen=True)
+class CatalogRefresh:
+    """How a program reads its own model catalog again past the cache it keeps.
+
+    Every listing but a refetch runs with ``cache_only`` added to its
+    environment, so it answers from that cache. A refetch first runs ``args``
+    when there are any, within ``args_timeout_s``; with ``settle_s`` its
+    listing then runs without ``cache_only``, holds the program open that long
+    after it starts and lists again in a second session, which offers what the
+    program fetched meanwhile. OpenAlgo refetches once ``every_s`` passed since
+    the last refetch on the wall clock, asked every ``check_every_s``.
+    """
+
+    cache_only: Mapping[str, str]
+    every_s: float = 3 * 60 * 60.0
+    check_every_s: float = 10 * 60.0
+    args: tuple[str, ...] = ()
+    args_timeout_s: float = 75.0
+    settle_s: float = 0.0
+
+
+@dataclass(frozen=True)
 class ModelList:
     """Where an engine's models come from.
 
@@ -636,6 +657,8 @@ class ModelList:
     models, which ``parse`` reads with the default it names, if any. Without
     them, ``listed`` is OpenAlgo's own list, kept for a CLI that has no way to
     list its models; the account's plan still decides which of them it can use.
+    ``refresh``: the program keeps a catalog of its own, read again past it on a
+    schedule.
 
     ``signs_in``: the program's own list is its sign-in. It lists the models
     of every provider it can run, and its free ones need none, so a list with
@@ -654,6 +677,7 @@ class ModelList:
     #: program gave, for when its list could not be read now.
     default_unlisted: Callable[[Collection[str]], str | None] | None = None
     signs_in: bool = False
+    refresh: CatalogRefresh | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
@@ -664,6 +688,10 @@ class ModelList:
             raise ValueError("A ModelList reads printed models or an ACP session, not both.")
         if self.signs_in and not self.live_args:
             raise ValueError("Only a list the program gives can be its sign-in.")
+        if self.refresh is not None and not self.live_args:
+            raise ValueError("Only a list the program gives can be read again past its cache.")
+        if self.refresh is not None and self.refresh.settle_s and self.acp_models is None:
+            raise ValueError("Only an ACP session listing can settle and list again.")
 
 
 @dataclass(frozen=True)

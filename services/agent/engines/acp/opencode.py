@@ -66,6 +66,7 @@ from services.agent.engines.acp import opencode_signins as signins
 from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.procs import ProbeOutput, user_home
 from services.agent.engines.spec import (
+    CatalogRefresh,
     Confinement,
     EngineKey,
     EngineModel,
@@ -102,6 +103,15 @@ KEYS: tuple[EngineKey, ...] = (
     EngineKey("MINIMAX_API_KEY", "MiniMax"),
     EngineKey("CLINE_API_KEY", "Cline"),
 )
+#: opencode 1.19.4 and 2.5.1 answer from their models.dev cache with
+#: OPENCODE_DISABLE_MODELS_FETCH=1; without it each starts a refetch in the
+#: background, which on 1.19.4 holds a lock across processes that one ended
+#: mid-fetch leaves held for a minute. opencode 1.19.4 refetches with ``models
+#: --refresh``; 2.5.1 refuses that flag and offers a refetched catalog to a
+#: session opened after its own refetch ends.
+_CACHE_ONLY = {"OPENCODE_DISABLE_MODELS_FETCH": "1"}
+CATALOG_REFRESH = CatalogRefresh(cache_only=_CACHE_ONLY, args=("models", "--refresh"))
+CATALOG_REFRESH_2 = CatalogRefresh(cache_only=_CACHE_ONLY, settle_s=10.0)
 _PROGRAM_DATA = "C:\\ProgramData"
 _MANAGED_PLIST = "ai.opencode.managed.plist"
 MAX_MODELS = 500
@@ -1122,6 +1132,7 @@ SPEC = EngineSpec(
         parse=parse_models,
         default_named=True,
         default_unlisted=recent_model,
+        refresh=CATALOG_REFRESH,
     ),
     # opencode 1.19.0 calls an MCP tool with resetTimeoutOnProgress and no total
     # limit, and the bridge reports progress while a call waits for the trader.
@@ -1216,6 +1227,7 @@ SPEC_2 = replace(
         signs_in=True,
         default_named=True,
         default_unlisted=recent_model,
+        refresh=CATALOG_REFRESH_2,
     ),
     private_paths={
         "OPENCODE_CONFIG_DIR": "config",

@@ -239,6 +239,9 @@ SETTING_LAST_PICKED_MODEL = "last_picked_model"
 #: engine folders: written once (:func:`setting_once`) and never changed, since an
 #: engine's own data for this install is kept under it.
 SETTING_ENGINE_INSTANCE = "engine_instance"
+#: ``{kind: unix seconds}``: when each engine last read its own model catalog
+#: again past its cache (``services.agent.engines.catalogs``).
+SETTING_ENGINE_CATALOGS_READ = "engine_catalogs_read"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
