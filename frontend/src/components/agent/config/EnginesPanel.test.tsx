@@ -1006,6 +1006,34 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('switch', { name: 'Use for chats' })).not.toBeChecked()
   })
 
+  it("shows what the last check of Codex's own command sandbox found, when there is one", async () => {
+    const held =
+      "Codex's sandbox held on this computer for version 0.174.0: OpenAlgo's check command could not write outside its folder."
+    served = listing([
+      codexSnapshot({ confinement: 'confined', command_sandbox: { held: true, message: held } }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText(held)).toBeVisible()
+    expect(within(codex).queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a sandbox that did not hold as a refusal', async () => {
+    const escaped =
+      "Codex's sandbox did not hold on this computer: OpenAlgo's check command wrote outside its folder, so commands at Ask for approval and Approve for me cannot run."
+    served = listing([
+      codexSnapshot({
+        confinement: 'confined',
+        command_sandbox: { held: false, message: escaped },
+      }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByRole('alert')).toHaveTextContent(escaped)
+  })
+
   it('tests on the model the trader chooses, starting from the one the server keeps', async () => {
     const models = {
       source: 'cli' as const,

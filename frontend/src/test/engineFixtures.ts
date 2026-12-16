@@ -46,6 +46,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     models_note: null,
     test_model: null,
     test_note: null,
+    command_sandbox: null,
     checked_at: 1_800_000_000,
     enabled: false,
     ...overrides,

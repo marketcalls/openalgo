@@ -4450,7 +4450,10 @@ A bot can run commands on the computer OpenAlgo runs on
   (`engine_command_sandbox:<kind>`); escaped refuses the levels below Full
   access until the fingerprint changes; a check that could not run is not
   kept, refuses that turn on Windows and is logged elsewhere. One turn runs
-  a fingerprint's check and others wait for its result (`codex_canary.begin`). At `untrusted`, Codex itself runs the commands it counts as
+  a fingerprint's check and others wait for its result (`codex_canary.begin`).
+  The engine snapshot's `command_sandbox` (`chat.command_sandbox_view`)
+  gives the saved result for the program installed now, which the Codex row
+  on the Engines page shows as one line. At `untrusted`, Codex itself runs the commands it counts as
   read-only without asking, which the Ask hint names, and when its sandbox
   blocks a command the trader approved (`is_likely_sandbox_denied`), it runs
   the command again with no sandbox and no second request

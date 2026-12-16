@@ -218,7 +218,8 @@ In detail:
     approval and Approve for me run no command until Codex is updated
     again. If the check cannot run, Windows runs no command for that turn
     and checks again on the next one; macOS and Linux keep the checks
-    above and log it.
+    above and log it. The Codex row on the Engines page says what the last
+    check found for the version installed.
   - **In a container** Codex's sandbox cannot start, so commands run only
     at Full access there, as above.
   - **On every computer**, at Ask for approval, when a command you approved

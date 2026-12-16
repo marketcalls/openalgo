@@ -1066,6 +1066,12 @@ def checks(iso: Any) -> list[dict]:
     return codex_sent_all(iso, "command/exec")
 
 
+def engine_row(app: Any, kind: str) -> dict:
+    """``kind``'s row on the Engines page."""
+    listing = signed_in(app, USER).get(ENGINES).get_json()["data"]
+    return next(row for row in listing["engines"] if row["kind"] == kind)
+
+
 def check_folders() -> list[Path]:
     root = codex_canary.check_root()
     return sorted(root.glob(f"{codex_canary.FOLDER_PREFIX}*")) if root.exists() else []
@@ -1096,6 +1102,9 @@ class TestCodexSandboxCheck:
         assert check_folders() == []
         assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.HELD
         assert ran(noted) == [COMMAND] and frames[-1]["type"] == "done"
+        shown = engine_row(app, "codex")["command_sandbox"]
+        assert shown["held"] is True
+        assert shown["message"].startswith("Codex's sandbox held on this computer for version ")
 
     def test_a_program_already_proved_is_not_checked_again(
         self, app: Any, engines: Any, work: Path, tmp_path: Path
@@ -1121,6 +1130,7 @@ class TestCodexSandboxCheck:
             codex_canary.SETTING_PREFIX + "codex",
             json.dumps({"fingerprint": "an-older-codex", "result": codex_canary.HELD}),
         )
+        assert engine_row(app, "codex")["command_sandbox"] is None
 
         stream(app, model, {"decision": "allow"})
 
@@ -1167,6 +1177,7 @@ class TestCodexSandboxCheck:
         assert codex_canary.proof_for("codex", confined_fingerprint()) == codex_canary.ESCAPED
         assert again.status_code == 400 and again.get_json()["message"] == refusal
         assert len(checks(engines)) == 1
+        assert engine_row(app, "codex")["command_sandbox"] == {"held": False, "message": refusal}
 
     def test_a_sandbox_that_lets_the_temporary_folders_through_still_holds(
         self, app: Any, engines: Any, work: Path, tmp_path: Path

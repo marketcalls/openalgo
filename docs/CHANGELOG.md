@@ -438,6 +438,9 @@ fix, live in [docs/releases](releases/).
   it writes outside its folder, Ask for approval and Approve for me run no
   command until Codex is updated again. If it cannot run, Windows runs no
   command for that turn; macOS and Linux keep the other checks and log it.
+  The Codex row on the Engines page says in one line what the last check
+  found for the version installed: that the sandbox held, or why commands
+  below Full access are refused.
 - **Each refusal names its cause.** A turn Codex's sandbox stops says that
   the sandbox is not on, did not hold, or could not be checked, and what to
   choose instead.

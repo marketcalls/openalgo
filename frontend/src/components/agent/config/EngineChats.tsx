@@ -191,6 +191,7 @@ function ServedEngineChats({ engine, state }: EngineChatsProps) {
         />
       ) : null}
       {engine.retesting ? null : <LastRetest retest={engine.last_retest} />}
+      <CommandSandboxLine engine={engine} />
       {offersSwitch ? (
         <ChatSwitch engine={engine} ready={ready} onOutcome={setSwitchOutcome} />
       ) : null}
@@ -204,6 +205,12 @@ function ServedEngineChats({ engine, state }: EngineChatsProps) {
       {testable ? <EngineNotes engine={engine} /> : null}
     </div>
   )
+}
+
+function CommandSandboxLine({ engine }: { engine: EngineSnapshot }) {
+  const found = engine.command_sandbox
+  if (!found) return null
+  return <OutcomeLine outcome={{ tone: found.held ? 'ok' : 'error', text: found.message }} />
 }
 
 function namesWithOr(names: string[]): string {

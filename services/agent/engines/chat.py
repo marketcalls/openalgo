@@ -1124,6 +1124,30 @@ def sandbox_to_prove(context: ToolContext, spec: EngineSpec) -> str | None:
     return None if found == codex_canary.HELD else fingerprint
 
 
+def command_sandbox_view(
+    spec: EngineSpec, fingerprint: str | None, version: str | None
+) -> dict[str, Any] | None:
+    """What the saved check of ``spec``'s own command sandbox showed for the program
+    tested as ``fingerprint`` (:func:`sandbox_to_prove`), as the Engines page says it:
+    ``{"held": bool, "message": str}``; None before a check of the program installed now.
+    """
+    if spec.kind != CODEX or not fingerprint or confinement.program_changed(spec.kind, fingerprint):
+        return None
+    found = codex_canary.proof_for(spec.kind, fingerprint)
+    if found == codex_canary.ESCAPED:
+        return {"held": False, "message": codex_turn.sandbox_escaped(spec.title)}
+    if found != codex_canary.HELD:
+        return None
+    installed = (
+        f"version {bounded_text(version, MAX_MODEL_CHARS)}" if version else "the version installed"
+    )
+    return {
+        "held": True,
+        "message": f"{spec.title}'s sandbox held on this computer for {installed}: OpenAlgo's "
+        "check command could not write outside its folder.",
+    }
+
+
 def effort_for(turn: EngineTurn, requested: str | None, row: AgProviderModel) -> str | None:
     """The composer's effort, else the row's default; None for an engine that takes none."""
     if turn.spec.kind not in TAKES_EFFORT:
