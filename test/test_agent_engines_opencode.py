@@ -3261,3 +3261,186 @@ class TestCatalogSchedule:
 
         assert catalogs.check(now=1_000_000.0) == []
         assert catalogs.read_at() == {}
+
+
+TYPED_GO = "opencode-go/brand-new-model-1"
+
+
+class TestTypedModelRules:
+    @pytest.mark.parametrize(
+        ("typed", "saved"),
+        [
+            ("opencode-go/brand-new-model-1", "typed::opencode-go/brand-new-model-1"),
+            ("  openrouter/vendor/model:free  ", "typed::openrouter/vendor/model:free"),
+            ("openai/gpt-7.1+fast", "typed::openai/gpt-7.1+fast"),
+        ],
+    )
+    def test_a_provider_and_model_id_is_kept_as_typed_by_hand(self, typed, saved):
+        assert opencode.typed_saved_id(typed) == saved
+        assert opencode.typed_model(saved) == typed.strip()
+        assert opencode.option_value(saved) == typed.strip()
+
+    @pytest.mark.parametrize(
+        "typed",
+        [
+            "",
+            "gpt-7",
+            "openai/",
+            "/gpt-7",
+            "-openai/gpt-7",
+            "open ai/gpt-7",
+            "openai/gpt 7",
+            "openai/gpt-7\n",
+            "openai/--model",
+            "openai/gpt_7",
+            "openai/gpt-7é",
+            f"{'p' * 65}/gpt-7",
+            f"openai/{'m' * 130}",
+        ],
+    )
+    def test_anything_else_is_no_model_typed_by_hand(self, typed):
+        assert opencode.typed_saved_id(typed) is None
+        assert opencode.typed_model(f"typed::{typed}") is None
+
+    def test_a_listed_id_is_never_read_as_typed(self):
+        assert opencode.typed_model(GO) is None
+        assert opencode.option_value(GO) == GO
+
+    def test_it_runs_only_under_a_provider_opencode_lists_a_model_of(self):
+        saved = opencode.typed_saved_id(TYPED_GO)
+        assert saved is not None
+        assert opencode.runs_typed(saved, [ZEN_FREE, GO]) is True
+        assert opencode.runs_typed(saved, [ZEN_FREE]) is False
+        assert opencode.runs_typed(saved, ["opencode-gold/x"]) is False
+
+    def test_opencode_2_is_told_the_model_under_its_provider_and_nothing_else(self):
+        config = json.loads(
+            opencode.launch_config_2("oa_1", {"opencode-go": {"models": {"brand-new": {}}}})
+        )
+
+        assert config["provider"] == {"opencode-go": {"models": {"brand-new": {}}}}
+        assert config["policies"] == opencode.policies_2("oa_1")
+        assert "provider" not in json.loads(opencode.launch_config_2("oa_1"))
+
+    def test_opencode_1_runs_the_model_by_its_own_id(self):
+        config = json.loads(
+            opencode.launch_config("openai/gpt-7", None, {"openai": {"models": {"gpt-7": {}}}})
+        )
+
+        assert config["model"] == config["small_model"] == "openai/gpt-7"
+        assert config["provider"] == {"openai": {"models": {"gpt-7": {}}}}
+
+    def test_its_row_says_it_was_typed_by_hand(self):
+        saved = opencode.typed_saved_id(TYPED_GO)
+
+        assert opencode.typed_row_name(saved).endswith("(typed by hand)")
+        assert opencode.typed_label(saved) == f"{TYPED_GO} (typed by hand)"
+        assert opencode.typed_row_name(GO) == signins.row_name(GO)
+
+
+def catalog_opencode(client) -> dict[str, Any]:
+    status, body = ask(client, "get", "/agent/api/model-catalog")
+    assert status == 200, body
+    (found,) = [ai for ai in body["data"] if ai["key"] == "engine:opencode"]
+    return found
+
+
+class TestTypedModels:
+    @pytest.fixture
+    def ready(self, client, engines):
+        second_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+        ready_model(client)
+        yield
+        signins.forget()
+
+    def test_the_catalog_says_how_to_name_one_and_under_which_providers(self, client, ready):
+        typed = catalog_opencode(client)["typed"]
+
+        assert typed == {
+            "name_prefix": "opencode/typed::",
+            "providers": ["opencode", "opencode-go"],
+        }
+
+    def test_no_other_engine_takes_one(self, client, ready):
+        status, body = ask(client, "get", "/agent/api/model-catalog")
+
+        assert status == 200
+        assert all(ai["typed"] is None for ai in body["data"] if ai["key"] != "engine:opencode")
+
+    @requires_agno
+    def test_one_under_a_listed_provider_is_added_and_its_turn_declares_it(
+        self, client, engines, ready
+    ):
+        name = f"opencode/typed::{TYPED_GO}"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+        assert status == 200, body
+        row = agent_db.get_model(body["data"]["id"])
+        assert row.model_name == name and row.display_name.endswith("(typed by hand)")
+        set_knobs(engines.home, "opencode", version=SECOND, status="oauth", models=[ZEN_FREE, GO])
+
+        frames = turn_frames(client, row.id)
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        assert models_asked(engines.home)[-1] == TYPED_GO
+        turns = [
+            json.loads(line)
+            for line in (engines.home / ".oa-fake" / "opencode-config-calls.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        config = json.loads(turns[-1]["switches"]["OPENCODE_CONFIG_CONTENT"])
+        assert config["provider"] == {"opencode-go": {"models": {"brand-new-model-1": {}}}}
+
+    def test_one_under_a_provider_opencode_does_not_list_is_refused(self, client, ready):
+        name = "opencode/typed::someone-else/model-2"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+
+        assert status == 400
+        assert body["message"] == (
+            "OpenCode lists no model of someone-else on this machine, so it cannot run "
+            "someone-else/model-2. Type a model of a provider OpenCode lists, as provider/model."
+        )
+        assert agent_db.enabled_model_id(agent_db.ENGINE_PROVIDER_KIND, name, None) is None
+
+    @pytest.mark.parametrize("name", ["opencode/typed::not a model", "opencode/typed::gpt-7"])
+    def test_a_name_that_is_no_model_is_refused(self, client, ready, name):
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+
+        assert status == 400
+        assert body["message"] == "OpenCode does not list that model. Pick one from the menu."
+
+    @requires_agno
+    def test_a_turn_whose_provider_is_no_longer_listed_is_refused_and_declares_nothing(
+        self, client, engines, ready
+    ):
+        name = f"opencode/typed::{TYPED_GO}"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+        assert status == 200, body
+        second_release(engines.home, status="oauth", models=[ZEN_FREE])
+
+        frames = turn_frames(client, body["data"]["id"])
+
+        assert any(
+            frame.get("message") == model_not_offered("OpenCode", TYPED_GO) for frame in frames
+        ), frames
+        assert "session/prompt" not in [m.get("method") for m in sent_to_opencode(engines.home)]

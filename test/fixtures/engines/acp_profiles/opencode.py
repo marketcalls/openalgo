@@ -27,6 +27,9 @@ Like opencode 1.19.4, ``models --refresh`` refetches it, after which
 background, and a session it opens ``fetch_s`` seconds (default 0.2) after it
 starts offers these.
 
+Like opencode 1.19.4 and 2.5.1, a session also offers each model
+``OPENCODE_CONFIG_CONTENT`` declares under a provider's ``models``.
+
 ``acp`` plays ``acp_agent_server`` with OpenCode's shape: a tool of the MCP
 server ``<server>`` is named ``<server>_<tool>``, and a tool it does not offer
 is refused with opencode 1.19.0's own words. Like opencode 1.19.0 it reads the
@@ -222,6 +225,22 @@ def refresh_models(settings: dict) -> int:
     return 0
 
 
+def declared_models() -> list[str]:
+    try:
+        config = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "{}")
+    except ValueError:
+        return []
+    providers = config.get("provider") if isinstance(config, dict) else None
+    if not isinstance(providers, dict):
+        return []
+    return [
+        f"{provider}/{model}"
+        for provider, entry in providers.items()
+        if isinstance(entry, dict) and isinstance(entry.get("models"), dict)
+        for model in entry["models"]
+    ]
+
+
 class _Refetching(acp_agent_server.Agent):
     def __init__(self, shape: acp_agent_server.Shape, settings: dict) -> None:
         super().__init__(shape, settings)
@@ -294,6 +313,7 @@ def handle(argv: list[str], settings: dict) -> int | None:
     if argv in (["acp"], ["acp", "--print-logs", "--log-level", "ERROR"]):
         if not settings.get("models"):
             settings = {**settings, "models": FREE_MODELS}
+        settings = {**settings, "models": [*settings["models"], *declared_models()]}
         loaded = user_configuration(settings)
         given = {
             "loaded": loaded,
