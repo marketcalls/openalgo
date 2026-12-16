@@ -1168,6 +1168,21 @@ class ProbeWorker:
                 job = self._urgent.popleft()
             self._run(job)
 
+    def wait_serving_urgent(self, seconds: float) -> None:
+        """Wait ``seconds``; on this thread, run urgent jobs as they arrive meanwhile."""
+        until = time.monotonic() + seconds
+        if not self.on_worker_thread():
+            real_threading.wait_for(real_threading.Event(), seconds)
+            return
+        while True:
+            self.run_urgent()
+            left = until - time.monotonic()
+            if left <= 0:
+                return
+            with self._cond:
+                if not self._urgent:
+                    self._cond.wait(left)
+
     def _run(self, job: Callable[[], None]) -> None:
         try:
             job()

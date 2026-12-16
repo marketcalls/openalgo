@@ -1175,7 +1175,9 @@ clock every 10 minutes and recorded in the `engine_catalogs_read` setting
 (a record later than now counts as due), discovery refetches it for an
 installed engine switched on: opencode 1.19 runs `models --refresh` first; opencode
 2.5.1, which refuses that flag, lists without the switch, stays open 10
-seconds while its own refetch runs and lists again in a second session.
+seconds while its own refetch runs and lists again in a second session; the
+probe thread runs any urgent check, such as a path being saved, during those
+10 seconds (`ProbeWorker.wait_serving_urgent`).
 Neither spends a prompt, and `acp` never starts the trader's service. A kept
 list is kept only for the sign-ins and saved keys it was listed under, so a
 sign-in or sign-out in the trader's terminal shows its models at the next

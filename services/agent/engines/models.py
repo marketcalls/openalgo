@@ -180,7 +180,7 @@ def _acp_models(
     listed = _session_models(spec, channel, deadline, cwd, deletes=deletes)
     if settle_until is None:
         return listed
-    real_threading.wait_for(real_threading.Event(), max(0.0, settle_until - time.monotonic()))
+    procs.probe_worker.wait_serving_urgent(max(0.0, settle_until - time.monotonic()))
     later = _session_models(spec, channel, deadline, cwd, deletes=deletes)
     return later if later[0] else listed
 
