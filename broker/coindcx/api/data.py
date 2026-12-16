@@ -42,6 +42,11 @@ OPTION_TYPES = ("CE", "PE")
 # Native keys: spot "1m","15m","1h","1d"; futures "1","5","15","30","60","240","1D".
 _SPOT_NATIVE = {"1m": "1m", "15m": "15m", "1h": "1h", "D": "1d"}
 _FUT_NATIVE = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "4h": "240", "D": "1D"}
+# One futures candle call returns at most 30,000 candles and, when the range holds
+# more, the OLDEST 30,000: the newest part is silently dropped. A range is read
+# in windows of 25,000 candles of the resolution, so none is lost.
+_FUT_SECONDS = {"1": 60, "5": 300, "15": 900, "30": 1800, "60": 3600, "240": 14400, "1D": 86400}
+_FUT_WINDOW_CANDLES = 25_000
 _RESAMPLE = {  # interval -> (source interval, rule)
     "2m": ("1m", "2min"),
     "3m": ("1m", "3min"),
@@ -383,21 +388,32 @@ class BrokerData:
                 oldest = min(int(c["time"]) for c in data)
                 end_ms = oldest - 1  # candles come newest first
         else:
-            status, data, text = public_get(
-                "/market_data/candlesticks",
-                params={
-                    "pair": info.brsymbol,
-                    "from": int(start.timestamp()),
-                    "to": int(end.timestamp()),
-                    "resolution": _FUT_NATIVE[interval],
-                    "pcode": "f",
-                },
-                host="public",
-                timeout=60.0,
-            )
-            if status != 200 or not isinstance(data, dict) or data.get("s") != "ok":
-                raise CoinDCXError(f"Candles failed: {error_message(data, status, text)}", status)
-            rows = data.get("data") or []
+            resolution = _FUT_NATIVE[interval]
+            window = _FUT_SECONDS[resolution] * _FUT_WINDOW_CANDLES
+            cursor, last = int(start.timestamp()), int(end.timestamp())
+            while cursor <= last:
+                stop = min(cursor + window, last)
+                status, data, text = public_get(
+                    "/market_data/candlesticks",
+                    params={
+                        "pair": info.brsymbol,
+                        "from": cursor,
+                        "to": stop,
+                        "resolution": resolution,
+                        "pcode": "f",
+                    },
+                    host="public",
+                    timeout=60.0,
+                )
+                # "no_data" is the broker's answer for a window with no candles (before
+                # the contract existed, say): an empty series, as spot gives, not a failure.
+                answered = isinstance(data, dict) and data.get("s") in ("ok", "no_data")
+                if status != 200 or not answered:
+                    raise CoinDCXError(
+                        f"Candles failed: {error_message(data, status, text)}", status
+                    )
+                rows.extend(data.get("data") or [])
+                cursor = stop + 1
 
         records = []
         for c in rows:

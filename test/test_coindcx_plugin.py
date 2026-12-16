@@ -586,3 +586,58 @@ def test_option_stream_fields_and_channels():
     sym = "BTC-17DEC26-44250-C-USDT"
     assert CoinDCXChannelMapper.option_channels(sym, 2) == (f"{sym}.ticker",)
     assert CoinDCXChannelMapper.option_channels(sym, 3) == (f"{sym}.ticker", f"{sym}.orderbook.25")
+
+
+def test_futures_range_without_candles_is_empty_not_a_failure(monkeypatch):
+    """The chart asks for years before a contract existed; the broker says no_data."""
+    from broker.coindcx.api import data
+
+    fut = NS(
+        instrumenttype="PERPFUT", brsymbol="B-BTC_USDT", token="B-BTC_USDT", symbol="BTCUSDFUT"
+    )
+    monkeypatch.setattr(data, "get_symbol_info", lambda s, e: fut)
+    monkeypatch.setattr(data, "public_get", lambda *a, **k: (200, {"s": "no_data", "data": []}, ""))
+    df = data.BrokerData().get_history("BTCUSDFUT", "CRYPTO", "D", "1996-12-16", "2015-12-16")
+    assert df.empty and list(df.columns)[:2] == ["timestamp", "open"]
+
+
+def test_futures_candle_error_is_still_a_failure(monkeypatch):
+    from broker.coindcx.api import data
+
+    fut = NS(
+        instrumenttype="PERPFUT", brsymbol="B-BTC_USDT", token="B-BTC_USDT", symbol="BTCUSDFUT"
+    )
+    monkeypatch.setattr(data, "get_symbol_info", lambda s, e: fut)
+    monkeypatch.setattr(
+        data, "public_get", lambda *a, **k: (200, {"s": "error", "errmsg": "x"}, "")
+    )
+    with pytest.raises(data.CoinDCXError):
+        data.BrokerData().get_history("BTCUSDFUT", "CRYPTO", "D", "2026-12-01", "2026-12-16")
+
+
+def test_futures_history_is_read_in_windows_below_the_broker_cap(monkeypatch):
+    """One call returns the OLDEST 30,000 candles of a bigger range; the newest were lost."""
+    from broker.coindcx.api import data
+
+    fut = NS(
+        instrumenttype="PERPFUT", brsymbol="B-BTC_USDT", token="B-BTC_USDT", symbol="BTCUSDFUT"
+    )
+    monkeypatch.setattr(data, "get_symbol_info", lambda s, e: fut)
+    calls = []
+
+    def broker(url, params=None, host="api", timeout=20.0):
+        calls.append((params["from"], params["to"]))
+        times = range(params["from"] - params["from"] % 60 + 60, params["to"] + 1, 60)
+        rows = [
+            {"time": t * 1000, "open": 1, "high": 2, "low": 1, "close": 1.5, "volume": 1}
+            for t in times
+        ][:30_000]  # the broker's cap, keeping the oldest
+        return 200, {"s": "ok", "data": rows}, ""
+
+    monkeypatch.setattr(data, "public_get", broker)
+    df = data.BrokerData().get_history("BTCUSDFUT", "CRYPTO", "1m", "2026-10-17", "2026-12-16")
+    days = 61
+    assert len(calls) >= 3  # 60 days of 1m is more than one window
+    assert len(df) >= days * 1440 - 1500  # the whole range, not the oldest 30,000
+    assert df.timestamp.is_unique and df.timestamp.is_monotonic_increasing
+    assert df.timestamp.iloc[-1] > df.timestamp.iloc[0] + 59 * 86400  # reaches the newest end
