@@ -1921,7 +1921,9 @@ def _loopback(handler: type, **kept: Any) -> Iterator[Any]:
 
 
 def _scripted_provider(url: str) -> dict[str, Any]:
-    model = {"name": "Scripted", "limit": {"context": 32000, "output": 1000}}
+    # opencode 2.5.1 compacts a session whose prompt passes its window less the larger of
+    # 15 percent and 16000 tokens, and its own prompt and tools come near that on 32000.
+    model = {"name": "Scripted", "limit": {"context": 200_000, "output": 8000}}
     return {
         "enabled_providers": ["scripted"],
         "model": "scripted/scripted",
