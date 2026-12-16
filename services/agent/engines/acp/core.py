@@ -54,7 +54,7 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
 from services.agent.engines.acp import sessions
-from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
+from services.agent.engines.acp.launch import AcpLaunch, ErrorSentence, ModelFailure
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
@@ -384,6 +384,7 @@ class AcpStream:
         self._occupied: Path | None = None
         self._loading = False
         self._fresh = True
+        self._a_call_ended = False
         self._prompt_sent = False
         self._started = False
         self._ended = False
@@ -1053,12 +1054,18 @@ class AcpStream:
 
     def _said(self, error: Mapping[str, Any]) -> tuple[str, str] | None:
         model = self._model or self._request.model
-        fresh = self._launch.fresh_session_error if self._fresh else None
-        for hook in (fresh, self._launch.error_sentence):
+        for hook in self._error_sentences():
             said = hook(error, model) if hook is not None else None
             if said is not None:
                 return said
         return None
+
+    def _error_sentences(self) -> tuple[ErrorSentence | None, ...]:
+        launch = self._launch
+        if not self._fresh:
+            return (launch.error_sentence,)
+        after = launch.fresh_session_error_after_tools if self._a_call_ended else None
+        return (after, launch.fresh_session_error, launch.error_sentence)
 
     def _update(self, params: Mapping[str, Any]) -> Step:
         if self._session_id is not None and params.get("sessionId") != self._session_id:
@@ -1205,6 +1212,7 @@ class AcpStream:
         ok = call.status == "completed" and offered
         loaded = not ok and offered and is_details_answer(text)
         bridge = self._bridge
+        self._a_call_ended = True
         frames.append(
             ToolEnd(
                 id=call_id,

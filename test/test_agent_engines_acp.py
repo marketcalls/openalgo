@@ -791,6 +791,52 @@ class TestAnErrorOnASessionTheTurnOpened:
     def test_no_sentence_for_a_new_session_reads_the_usual_one(self):
         assert self.frame(True, None).message == "Said on any session."
 
+    @staticmethod
+    def stream(fresh: bool, after_a_call: tuple[str, str] | None, bridge: Any) -> AcpStream:
+        spec = get_spec(CLI)
+        launch = dataclasses.replace(
+            spec.launch,
+            error_sentence=lambda _error, _model: ("provider", "Said on any session."),
+            fresh_session_error=lambda _error, _model: ("provider", "Said on a new session."),
+            fresh_session_error_after_tools=lambda _error, _model: after_a_call,
+        )
+        turn = request(session_id="ses_1", bridge=bridge)
+        stream = AcpStream(dataclasses.replace(spec, launch=launch), turn)
+        stream._fresh = fresh
+        return stream
+
+    @staticmethod
+    def said(stream: AcpStream, bridge: Any, call_ended: bool) -> str:
+        if call_ended:
+            stream._calls["c1"] = acp_core._Call(
+                name=f"mcp__{bridge.name}__no_such_tool",
+                kind="other",
+                cls=acp_core.bridge_calls.CallClass.NOT_OFFERED,
+                bare=None,
+                began=0,
+            )
+            step = stream._tool({"toolCallId": "c1", "status": "failed", "content": []})
+            assert any(isinstance(frame, ToolEnd) for frame in step.frames), step.frames
+        return stream._error_frame({"code": -32603, "message": "Internal error"}).message
+
+    def test_once_a_call_of_the_bridges_tools_ended_a_new_session_reads_that_sentence(
+        self, mounted
+    ):
+        stream = self.stream(True, ("provider", "Said after a call."), mounted)
+        assert self.said(stream, mounted, call_ended=True) == "Said after a call."
+
+    def test_before_any_call_ended_a_new_session_reads_its_own_sentence(self, mounted):
+        stream = self.stream(True, ("provider", "Said after a call."), mounted)
+        assert self.said(stream, mounted, call_ended=False) == "Said on a new session."
+
+    def test_no_sentence_after_a_call_reads_the_new_sessions_one(self, mounted):
+        stream = self.stream(True, None, mounted)
+        assert self.said(stream, mounted, call_ended=True) == "Said on a new session."
+
+    def test_a_resumed_session_reads_the_usual_sentence_after_a_call_too(self, mounted):
+        stream = self.stream(False, ("provider", "Said after a call."), mounted)
+        assert self.said(stream, mounted, call_ended=True) == "Said on any session."
+
 
 def asked(lines: list[bytes]) -> list[tuple[int, str, dict]]:
     return [(m["id"], m["method"], m["params"]) for m in (json.loads(line) for line in lines)]
