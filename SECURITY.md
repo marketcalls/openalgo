@@ -156,6 +156,38 @@ orders without asking never runs commands. Read this before you turn it on.
   approval card at every command level. The risk above is a command that goes
   around them.
 
+### OpenCode 2 on your own OpenCode data (known open risk)
+
+OpenCode 2 runs on your own OpenCode data folder and database, so it offers
+every plan and provider you signed in to with `opencode auth login`. Each
+chat, model listing and safety Test starts its own OpenCode for that one job,
+with OpenAlgo's configuration: every action denied but OpenAlgo's tools,
+automations off, and none of your OpenCode configuration, plugins or MCP
+servers loaded. Two things OpenCode 2.5.1 does on a shared database remain,
+and OpenCode offers no setting that stops them yet (asked upstream in
+anomalyco/opencode#71484):
+
+- **Your automations can be postponed by an hour while your OpenCode service
+  is stopped.** Every OpenCode server, including the one a chat of OpenAlgo's
+  starts, runs OpenCode's automation scheduler, which takes a lease that
+  lasts 60 seconds. While your own OpenCode service runs, it holds the lease
+  and OpenAlgo's OpenCode never touches an automation (checked on 2.3.2 and
+  2.5.1). While it is stopped, OpenAlgo's OpenCode can take the lease, and
+  each of your automations due at that moment is marked `disabled` and
+  retried 60 minutes later. OpenAlgo's OpenCode lives only for one chat turn,
+  listing or Test.
+- **Your OpenCode service could continue a chat of OpenAlgo's with your own
+  tools.** When an OpenCode service starts on a database, it takes up every
+  session that is busy, and runs it with that service's own tools and
+  configuration. If your OpenCode service starts while one of OpenAlgo's
+  chat turns is waiting on the model, it can continue that session outside
+  OpenAlgo's limits. A session of OpenAlgo's is busy only while its prompt
+  runs, and is settled as soon as a turn ends otherwise. A tool that is not
+  OpenAlgo's, reported on a turn's session, ends the turn, turns OpenCode
+  off for chats until its Test passes again, and deletes the session. Avoid
+  starting or restarting your OpenCode service while a bot is answering on
+  OpenCode.
+
 ## Architecture Security
 
 | Component | Protection |

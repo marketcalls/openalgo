@@ -2,9 +2,9 @@
 
 OpenCode 2.x marks a session busy while a prompt runs in it, and a background
 service started on that database takes up every busy session, and any with
-work waiting, with the service's own tools. OpenAlgo runs it with a database of
-its own per install (``EngineSpec.private_home_per_instance``), and still leaves
-no session busy there. A turn of such an engine (``AcpLaunch.settles_sessions``)
+work waiting, with the service's own tools. OpenAlgo runs it on the trader's
+own database, where the trader's own service runs, and leaves no session busy
+there. A turn of such an engine (``AcpLaunch.settles_sessions``)
 marks its session in the engine's own folder while its prompt runs, and is
 settled from a short cleanup child, started as the turn's program was, when it
 ends any way but a finished prompt: the session is forked, the fork kept for
@@ -20,9 +20,10 @@ another while an earlier process's mark is left, for at most
 conversation starts one once its turn is over. One process of an install
 sweeps at a time. A turn holds its mark locked while it runs, and does not
 prompt a session whose mark another process holds.
-Security invariant: a sweep reads only the engine's own database, a session is
-OpenAlgo's only when its folder is a conversation, probe or safety Test folder
-of OpenAlgo's, and no other session is ever touched; nor is one in a folder a
+Security invariant: a sweep reads sessions only through the engine's own
+``session/list``, a session is OpenAlgo's only when its folder is a
+conversation, probe or safety Test folder of OpenAlgo's, and no other session,
+none of the trader's own, is ever touched; nor is one in a folder a
 turn of this process is running in, nor one whose mark a turn of any process
 holds.
 """

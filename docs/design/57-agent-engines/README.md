@@ -1109,6 +1109,51 @@ Known open risk: a `wellknown` sign-in made within those 30 seconds reaches
 the turns that start in them. The safety test reports any tool a source
 OpenAlgo does not know adds.
 
+**OpenCode 2** (`SPEC_2`, opencode 2.5.1 and later). One engine for every
+plan and provider: OpenCode Zen, OpenCode Go, OpenRouter, a provider key or a
+local model are models of the session, listed from the model option of a
+session OpenAlgo opens and deletes again. Every child runs on the trader's
+own data folder and database (`XDG_DATA_HOME`, else `~/.local/share`, and
+its `opencode/opencode.db`), where opencode 2.5.1 keeps its sign-ins, so the
+models are those the trader's own `opencode auth login` signed in to; Agent
+settings shows that command and `opencode auth logout` as they are. The home
+and the configuration (`OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`), cache and
+state folders are OpenAlgo's own in `home-opencode`, so none of the trader's
+configuration, plugins or MCP servers load. A turn's `OPENCODE_CONFIG_CONTENT`
+denies every action and allows `<bridge>_*` for the build agent, sets
+`"automations": false` and turns the title agent off. `opencode acp` runs a
+server of its own and never attaches to a background service, so that
+configuration applies with the trader's service running on the same
+database. The sign-in listing is `auth list --standalone --format json`, in
+the background only: without `--standalone` opencode 2.5.1 starts the
+trader's background service.
+
+Where the machine has no OpenCode, OpenAlgo can install one for its own use
+(`EngineSpec.release`, `standalone.py`): opencode 2.5.1, the release its
+confinement was checked on, from GitHub's release download for the platform,
+checked against the archive's pinned sha256 and size, with only the program
+taken out of it and checked against its own pinned sha256. Its folder,
+`<scratch root>/programs/opencode/2.5.1/bin` on Windows and
+`~/.local/state/openalgo/engines/programs/...` elsewhere, is added to the
+search path after every other folder, and only while its program still
+matches a pin, so a copy the trader installs always comes first.
+
+Known open risk: every server opencode 2.5.1 starts, an `acp` child's
+included, runs the automation scheduler on the database it opens whenever no
+other live server holds the `automation:leader` lease. The trader's own
+service holds it while it runs; then no child of OpenAlgo's touches an
+automation. Without it, a child that takes the lease postpones each
+automation due at that moment by 60 minutes (`"automations": false`; opencode
+2.3.2, whose switch is `experimental.automations`, does the same). A child
+lives for a turn, a listing or a Test.
+
+Known open risk: when a background service starts on a database, opencode
+2.5.1 takes up every busy session, and any with work waiting, with that
+service's own tools. A turn's session is busy only while its prompt runs, and
+is settled whenever the turn ends otherwise (`AcpLaunch.settles_sessions`,
+`acp/sessions.py`); a service the trader starts during that prompt can still
+continue it.
+
 - Tool names are `<server>_<tool>` (`Confinement.tool_prefix`), which the
   bridge, the prompt and the safety test use.
 - Sign-in: `opencode auth list`, which never prints a secret. No credential
@@ -1135,7 +1180,8 @@ OpenAlgo does not know adds.
 - Memory: opencode 1.19.0 on Windows grew past 2 GB, and once to 6.5 GB, while
   it retried a free model's usage limit without answering the prompt, so its
   turns are capped at 4 GB.
-- Platforms: Windows, macOS and Linux through npm (`opencode-ai`). In the
+- Platforms: Windows, macOS and Linux through npm (`@opencode/cli`, opencode 2;
+  `opencode-ai` is opencode 1). In the
   Docker image, OpenCode's own installer (`curl -fsSL
   https://opencode.ai/install | bash`, `Install.native`), which puts the
   program in `~/.opencode/bin` on the `openalgo_home` volume; its sign-in

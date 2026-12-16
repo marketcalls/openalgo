@@ -20,6 +20,7 @@ import { type EngineRowState, engineRowState } from './engineRowState'
 
 const api = vi.hoisted(() => ({
   getEngines: vi.fn(),
+  installEngine: vi.fn(),
   refreshEngines: vi.fn(),
   updateEngine: vi.fn(),
   startEngineSignIn: vi.fn(),
@@ -209,6 +210,69 @@ describe('EnginesPanel', () => {
 
     await user.click(within(codex).getByRole('button', { name: 'Check again' }))
     expect(api.refreshEngines).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to install OpenCode for OpenAlgo where the machine has none', async () => {
+    const missing = { installed: false, path: null, candidates: [], version: null }
+    const copy = { state: 'absent', version: '2.5.1', bytes: 135_743_753, done: 0, reason: null }
+    served = listing([opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'absent' } })])
+    api.installEngine.mockImplementation(async () => {
+      served = listing([
+        opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'installing', done: 40_000_000 } }),
+      ])
+    })
+    const user = userEvent.setup()
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(/Or let OpenAlgo install OpenCode 2.5.1/)).toHaveTextContent(
+      '(136 MB)'
+    )
+    expect(within(opencode).queryByText(/never installs it for you/)).not.toBeInTheDocument()
+    await user.click(within(opencode).getByRole('button', { name: 'Install OpenCode 2.5.1' }))
+
+    expect(api.installEngine).toHaveBeenCalledWith('opencode')
+    expect(await within(opencode).findByRole('status')).toHaveTextContent(
+      'Installing OpenCode 2.5.1 for OpenAlgo: 40 of 136 MB.'
+    )
+  })
+
+  it('says why its own install failed and offers it again', async () => {
+    served = listing([
+      opencodeSnapshot({
+        installed: false,
+        path: null,
+        candidates: [],
+        version: null,
+        own_copy: {
+          state: 'failed',
+          version: '2.5.1',
+          bytes: 135_743_753,
+          done: 1_000,
+          reason: 'The download did not match the release OpenAlgo checked.',
+        },
+      }),
+    ])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText('The download did not match the release OpenAlgo checked.')
+    ).toBeInTheDocument()
+    expect(
+      within(opencode).getByRole('button', { name: 'Try installing OpenCode 2.5.1 again' })
+    ).toBeEnabled()
+  })
+
+  it('keeps saying it never installs an engine it has no copy of its own for', async () => {
+    served = listing([
+      codexSnapshot({ installed: false, path: null, candidates: [], version: null }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText(/OpenAlgo never installs it for you/)).toBeInTheDocument()
+    expect(within(codex).queryByRole('button', { name: /^Install / })).not.toBeInTheDocument()
   })
 
   it('names the problem when a program was found but did not answer', async () => {

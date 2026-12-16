@@ -1,0 +1,264 @@
+"""The engine program OpenAlgo installs for itself from a pinned release."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import io
+import os
+import tarfile
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+from services.agent.engines import discovery, procs, standalone
+from services.agent.engines.acp import opencode
+from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, get_spec
+
+HOSTS = ("github.com", "release-assets.githubusercontent.com")
+PROGRAM = b"\x7fELF the pinned program"
+URL = "https://github.com/anomalyco/opencode/releases/download/v9.9.9/opencode"
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def zipped(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def tarred(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class Server:
+    """github.com redirects each archive to the asset host, which serves it."""
+
+    def __init__(
+        self, archive: bytes, *, redirect_to: str = "release-assets.githubusercontent.com"
+    ):
+        self.archive = archive
+        self.redirect_to = redirect_to
+        self.asked: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(request.url.host)
+        if request.url.host == "github.com":
+            return httpx.Response(302, headers={"location": f"https://{self.redirect_to}/a"})
+        return httpx.Response(200, content=self.archive)
+
+    def client(self) -> httpx.Client:
+        return httpx.Client(transport=httpx.MockTransport(self), follow_redirects=False)
+
+
+@pytest.fixture
+def place(monkeypatch, tmp_path):
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+    home = tmp_path / "home"
+    home.mkdir()
+    return {"HOME": str(home), "USERPROFILE": str(home)}
+
+
+def pinned(
+    archive: bytes,
+    *,
+    program: bytes = PROGRAM,
+    zip_form: bool = True,
+    size: int | None = None,
+    url: str | None = None,
+) -> tuple[EngineSpec, str]:
+    key = standalone.release_platform()
+    name = "opencode.exe" if key.startswith("win32") else "opencode"
+    asset = ReleaseAsset(
+        url=url or URL + (".zip" if zip_form else ".tar.gz"),
+        sha256=sha(archive),
+        size=len(archive) if size is None else size,
+        program=name,
+        program_sha256=sha(program),
+    )
+    release = Release(version="9.9.9", hosts=HOSTS, assets={key: asset})
+    return dataclasses.replace(get_spec("opencode"), release=release), name
+
+
+def release_of(spec: EngineSpec) -> Release:
+    assert spec.release is not None
+    return spec.release
+
+
+def files_under(folder: Path) -> list[str]:
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file())
+
+
+class TestPlatform:
+    @pytest.mark.parametrize(
+        ("system", "machine", "musl", "key"),
+        [
+            ("win32", "AMD64", None, "win32-x64"),
+            ("win32", "ARM64", None, "win32-arm64"),
+            ("darwin", "arm64", None, "darwin-arm64"),
+            ("darwin", "x86_64", None, "darwin-x64"),
+            ("linux", "x86_64", False, "linux-x64"),
+            ("linux", "aarch64", False, "linux-arm64"),
+            ("linux", "x86_64", True, "linux-x64-musl"),
+            ("linux", "aarch64", True, "linux-arm64-musl"),
+        ],
+    )
+    def test_each_machine_has_its_key(self, system, machine, musl, key):
+        assert standalone.release_platform(system, machine, musl) == key
+
+
+class TestInstall:
+    @pytest.mark.parametrize("zip_form", [True, False], ids=["zip", "tar.gz"])
+    def test_the_pinned_program_alone_is_put_in_place_and_found(self, place, zip_form):
+        key = standalone.release_platform()
+        name = "opencode.exe" if key.startswith("win32") else "opencode"
+        members = {name: PROGRAM, "../outside": b"x", "LICENSE": b"text"}
+        archive = zipped(members) if zip_form else tarred(members)
+        spec, _ = pinned(archive, zip_form=zip_form)
+        server = Server(archive)
+
+        program = standalone.install(spec, client=server.client(), source=place)
+
+        assert program.read_bytes() == PROGRAM
+        assert program == standalone.program_path(spec, "9.9.9", place)
+        assert standalone.verified_program(spec, place) == program
+        root = standalone.programs_root(place)
+        assert files_under(root / "opencode") == sorted(
+            [str(Path("9.9.9") / "bin" / name), str(Path("9.9.9") / standalone.RECORD)]
+        )
+        assert not (root.parent / "outside").exists()
+        assert server.asked == ["github.com", "release-assets.githubusercontent.com"]
+
+    def test_an_archive_that_is_not_the_pinned_one_is_refused_and_nothing_stays(self, place):
+        spec, name = pinned(zipped({"opencode": PROGRAM}))
+        other = zipped({name: b"another program"})
+        release = release_of(spec)
+        assets = {key: dataclasses.replace(a, size=len(other)) for key, a in release.assets.items()}
+        spec = dataclasses.replace(spec, release=dataclasses.replace(release, assets=assets))
+
+        with pytest.raises(standalone.InstallRefused, match="did not match"):
+            standalone.install(spec, client=Server(other).client(), source=place)
+
+        assert files_under(standalone.programs_root(place)) == []
+
+    def test_a_program_that_is_not_the_pinned_one_is_refused(self, place):
+        spec, name = pinned(b"")
+        archive = zipped({name: b"another program"})
+        spec, _ = pinned(archive)
+
+        with pytest.raises(standalone.InstallRefused, match="program in the download"):
+            standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert files_under(standalone.programs_root(place)) == []
+
+    def test_a_larger_download_is_cut_off(self, place):
+        spec, name = pinned(b"")
+        archive = zipped({name: PROGRAM})
+        spec, _ = pinned(archive, size=len(archive) - 1)
+
+        with pytest.raises(standalone.InstallRefused, match="larger"):
+            standalone.install(spec, client=Server(archive).client(), source=place)
+
+    def test_a_redirect_to_another_host_is_never_followed(self, place):
+        spec, name = pinned(b"")
+        archive = zipped({name: PROGRAM})
+        spec, _ = pinned(archive)
+        server = Server(archive, redirect_to="downloads.example.com")
+
+        with pytest.raises(standalone.InstallRefused, match="downloads.example.com"):
+            standalone.install(spec, client=server.client(), source=place)
+
+        assert server.asked == ["github.com"]
+
+    def test_a_plain_http_link_is_never_asked(self, place):
+        spec, name = pinned(b"")
+        archive = zipped({name: PROGRAM})
+        spec, _ = pinned(archive, url="http://github.com/a.zip")
+        server = Server(archive)
+
+        with pytest.raises(standalone.InstallRefused):
+            standalone.install(spec, client=server.client(), source=place)
+
+        assert server.asked == []
+
+
+class TestFound:
+    def install_one(self, place) -> tuple[EngineSpec, Path]:
+        key = standalone.release_platform()
+        name = "opencode.exe" if key.startswith("win32") else "opencode"
+        archive = zipped({name: PROGRAM})
+        spec, _ = pinned(archive)
+        return spec, standalone.install(spec, client=Server(archive).client(), source=place)
+
+    def test_a_changed_program_is_never_used(self, place):
+        spec, program = self.install_one(place)
+        program.write_bytes(b"changed")
+        os.utime(program, ns=(1, 1))
+
+        assert standalone.verified_program(spec, place) is None
+        assert standalone.verified_folders([spec], place) == []
+
+    def test_an_earlier_pinned_program_is_still_used(self, place):
+        spec, program = self.install_one(place)
+        key = standalone.release_platform()
+        release = release_of(spec)
+        newer = dataclasses.replace(
+            release,
+            assets={key: dataclasses.replace(release.assets[key], program_sha256=sha(b"new"))},
+            previous={key: (sha(PROGRAM),)},
+        )
+
+        assert (
+            standalone.verified_program(dataclasses.replace(spec, release=newer), place) == program
+        )
+
+    def test_its_folder_comes_after_every_other_folder(self, place, monkeypatch, tmp_path):
+        spec, program = self.install_one(place)
+        own = tmp_path / "traders-own"
+        own.mkdir()
+        monkeypatch.setattr(standalone, "all_specs", lambda: (spec,))
+        source = {**place, "PATH": str(own)}
+
+        built = discovery.build_search_path(source, login_shell=False)
+
+        assert built[0] == str(own)
+        assert built[-1] == str(program.parent)
+
+
+class TestPin:
+    def test_opencode_pins_the_release_its_confinement_was_checked_on(self):
+        release = get_spec("opencode").release
+
+        assert release is not None and release.version == opencode.MIN_VERSION_2
+        assert set(release.assets) == {
+            "win32-x64",
+            "win32-arm64",
+            "darwin-x64",
+            "darwin-arm64",
+            "linux-x64",
+            "linux-arm64",
+            "linux-x64-musl",
+            "linux-arm64-musl",
+        }
+        for key, asset in release.assets.items():
+            assert asset.url.startswith(
+                "https://github.com/anomalyco/opencode/releases/download/v2.5.1/opencode-"
+            ), key
+            assert standalone._allowed(asset.url, release.hosts), key
+            assert len(asset.sha256) == len(asset.program_sha256) == 64, key
+            assert Path(asset.program).name == (
+                "opencode.exe" if key.startswith("win32") else "opencode"
+            )

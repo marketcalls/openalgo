@@ -220,6 +220,12 @@ export interface EngineSnapshot {
   reason: string | null
   /** The vendor's install command, complete and copyable, or null when there is none. */
   install_command: string | null
+  /**
+   * The copy OpenAlgo can install for its own use from the release it pins,
+   * used only while the machine has no copy of its own; null when it offers
+   * none for this machine.
+   */
+  own_copy: EngineOwnCopy | null
   sign_in_kind: EngineSignInKind
   /** The account the CLI signs in to, as sentences name it ("ChatGPT", "Google"); null when the server does not say. */
   sign_in_account: string | null
@@ -283,6 +289,20 @@ export interface EngineSnapshot {
 }
 
 /** A safety test OpenAlgo ran by itself after the engine's program changed. */
+/** The copy of an engine OpenAlgo installs for its own use. */
+export interface EngineOwnCopy {
+  /** `absent`, `installing`, `failed` or `installed` (its program matches the pin). */
+  state: 'absent' | 'installing' | 'failed' | 'installed'
+  /** The pinned release. */
+  version: string
+  /** The download's size in bytes. */
+  bytes: number
+  /** Bytes downloaded so far while it installs. */
+  done: number
+  /** Why the last install failed, for the trader; null otherwise. */
+  reason: string | null
+}
+
 export interface EngineRetest {
   result: EngineTestResult
   /** The trader's sentence about it, shown as is. */
@@ -368,6 +388,26 @@ function engineUrl(kind: EngineKind, suffix = ''): string {
   return `${ENGINES_BASE}/${encodeURIComponent(kind)}${suffix}`
 }
 
+function readOwnCopy(value: unknown): EngineOwnCopy | null {
+  if (typeof value !== 'object' || value === null) return null
+  const copy = value as Record<string, unknown>
+  const state = copy.state
+  if (
+    (state !== 'absent' && state !== 'installing' && state !== 'failed' && state !== 'installed') ||
+    typeof copy.version !== 'string' ||
+    typeof copy.bytes !== 'number'
+  ) {
+    return null
+  }
+  return {
+    state,
+    version: copy.version,
+    bytes: copy.bytes,
+    done: typeof copy.done === 'number' ? copy.done : 0,
+    reason: typeof copy.reason === 'string' && copy.reason.trim() ? copy.reason : null,
+  }
+}
+
 function readRetest(retest: unknown): EngineRetest | null {
   if (typeof retest !== 'object' || retest === null) return null
   const { result, message, at } = retest as Partial<Record<keyof EngineRetest, unknown>>
@@ -403,6 +443,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     tripped_by: readNames(engine.tripped_by),
     sandbox_blocked: engine.sandbox_blocked === true,
     signs_in_own_home: engine.signs_in_own_home === true,
+    own_copy: readOwnCopy(engine.own_copy),
     sign_out_command:
       typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
         ? engine.sign_out_command
@@ -463,6 +504,10 @@ export async function testEngine(
     reached: outcome?.reached === true,
     snapshot: outcome?.snapshot ? readSnapshot(outcome.snapshot) : null,
   }
+}
+
+export async function installEngine(kind: EngineKind): Promise<void> {
+  await webClient.post(`${ENGINES_BASE}/${kind}/install`, {})
 }
 
 export async function refreshEngines(): Promise<void> {

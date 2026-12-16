@@ -1,0 +1,400 @@
+# Partly ported from OpenMausBot (server/engine-standalone.ts, server/engine-install.ts, server/drivers/acp/opencode-release.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python, one program per engine taken from a pinned archive, kept in OpenAlgo's engines folder.
+"""An engine program OpenAlgo installs for itself from a pinned release
+(``EngineSpec.release``), for a machine with no copy of its own.
+
+Security invariant: a program is downloaded over https from the release's
+hosts alone, each redirect included. Its archive must have the pinned size and
+sha256, and the one program taken from it the pinned sha256, before it is put
+in place. The folder never vouches for itself: discovery puts a program's
+folder on the search path, after every other folder, only while that program
+matches the pin of this release or of an earlier pinned one on this platform,
+so a copy the trader installs always comes first.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform as host
+import shutil
+import stat
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import zipfile
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass
+from glob import glob
+from pathlib import Path
+from typing import IO, Any
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+
+from services.agent.engines import procs
+from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, all_specs
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+CHUNK_BYTES = 1 << 20
+CONNECT_TIMEOUT_S = 30.0
+READ_TIMEOUT_S = 60.0
+MAX_REDIRECTS = 5
+RECORD = ".install.json"
+_REDIRECTS = frozenset({301, 302, 303, 307, 308})
+
+
+class InstallRefused(Exception):
+    """An install that did not finish, with the sentence for the trader."""
+
+    def __init__(self, sentence: str) -> None:
+        super().__init__(sentence)
+        self.sentence = sentence
+
+
+def release_platform(
+    system: str | None = None, machine: str | None = None, musl: bool | None = None
+) -> str:
+    """This machine's key in ``Release.assets``: ``win32-x64``, ``win32-arm64``,
+    ``darwin-x64``, ``darwin-arm64``, ``linux-x64``, ``linux-arm64``, and on a
+    musl Linux (Alpine) ``linux-x64-musl`` or ``linux-arm64-musl``."""
+    system = system or sys.platform
+    word = (machine or host.machine()).lower()
+    arch = "arm64" if word in ("arm64", "aarch64") else "x64"
+    if system.startswith("linux"):
+        if musl is None:
+            musl = bool(glob("/lib/ld-musl-*"))
+        return f"linux-{arch}-musl" if musl else f"linux-{arch}"
+    return f"{'win32' if system == 'win32' else system}-{arch}"
+
+
+def programs_root(source: Mapping[str, str] | None = None) -> Path:
+    """Where OpenAlgo keeps the programs it installs for itself: ``programs`` in
+    its engines folder on Windows, ``~/.local/state/openalgo/engines/programs``
+    elsewhere, which outlives a cleared /tmp."""
+    source = os.environ if source is None else source
+    if procs.IS_WINDOWS:
+        return procs.scratch_root_path(source) / "programs"
+    return procs.user_home(source) / ".local" / "state" / "openalgo" / "engines" / "programs"
+
+
+def program_name(spec: EngineSpec, platform_key: str) -> str:
+    return spec.cli_names[0] + (".exe" if platform_key.startswith("win32") else "")
+
+
+def program_path(spec: EngineSpec, version: str, source: Mapping[str, str] | None = None) -> Path:
+    """Where ``spec``'s own program of ``version`` sits, checked or not."""
+    folder = programs_root(source) / spec.kind / version / "bin"
+    return folder / program_name(spec, release_platform())
+
+
+def offered(spec: EngineSpec) -> ReleaseAsset | None:
+    """The archive of ``spec``'s pinned release for this machine, or None."""
+    release = spec.release
+    return None if release is None else release.assets.get(release_platform())
+
+
+_digests: dict[Path, tuple[tuple[int, int, int], str]] = {}
+_digests_lock = threading.Lock()
+
+
+def _digest_of(path: Path) -> str | None:
+    """The sha256 of the regular file at ``path``, read again only when its size,
+    change time or file id changes; None for a link, a folder or no file."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    key = (info.st_size, info.st_mtime_ns, info.st_ino)
+    with _digests_lock:
+        known = _digests.get(path)
+    if known is not None and known[0] == key:
+        return known[1]
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            while chunk := handle.read(CHUNK_BYTES):
+                digest.update(chunk)
+    except OSError:
+        return None
+    with _digests_lock:
+        _digests[path] = (key, digest.hexdigest())
+    return digest.hexdigest()
+
+
+def _pinned(release: Release, platform_key: str) -> set[str]:
+    asset = release.assets.get(platform_key)
+    pinned = {asset.program_sha256} if asset is not None else set()
+    return pinned | set(release.previous.get(platform_key, ()))
+
+
+def _versions(folder: Path) -> list[Path]:
+    def key(entry: Path) -> tuple[int, ...]:
+        return tuple(int(part) if part.isdigit() else -1 for part in entry.name.split("."))
+
+    try:
+        found = [entry for entry in folder.iterdir() if entry.is_dir()]
+    except OSError:
+        return []
+    return sorted(found, key=key, reverse=True)
+
+
+def verified_program(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path | None:
+    """``spec``'s own program, newest version first, that matches a pin of this
+    platform, or None."""
+    release = spec.release
+    if release is None:
+        return None
+    platform_key = release_platform()
+    pinned = _pinned(release, platform_key)
+    for version in _versions(programs_root(source) / spec.kind):
+        program = version / "bin" / program_name(spec, platform_key)
+        if _digest_of(program) in pinned:
+            return program
+    return None
+
+
+def verified_folders(
+    specs: Iterable[EngineSpec] | None = None, source: Mapping[str, str] | None = None
+) -> list[Path]:
+    """The folder of each program OpenAlgo installed for itself that matches a
+    pin, for the end of the search path."""
+    out = []
+    for spec in all_specs() if specs is None else specs:
+        program = verified_program(spec, source)
+        if program is not None:
+            out.append(program.parent)
+    return out
+
+
+def _allowed(url: str, hosts: Collection[str]) -> bool:
+    parts = urlsplit(url)
+    return parts.scheme == "https" and (parts.hostname or "").lower() in hosts
+
+
+Progress = Callable[[int], None]
+
+
+def _download(
+    asset: ReleaseAsset,
+    hosts: Collection[str],
+    into: IO[bytes],
+    progress: Progress,
+    client: httpx.Client,
+) -> None:
+    """Write ``asset``'s archive into ``into``, following redirects only to
+    ``hosts``, and refuse it unless its size and sha256 are the pinned ones."""
+    url = asset.url
+    for _hop in range(MAX_REDIRECTS + 1):
+        if not _allowed(url, hosts):
+            raise InstallRefused(
+                f"The download was sent to {urlsplit(url).hostname}, which OpenAlgo does not download from."
+            )
+        with client.stream("GET", url) as response:
+            if response.status_code in _REDIRECTS:
+                url = urljoin(url, response.headers.get("location", ""))
+                continue
+            if response.status_code != 200:
+                raise InstallRefused(f"The download failed with HTTP {response.status_code}.")
+            digest = hashlib.sha256()
+            size = 0
+            for chunk in response.iter_bytes(CHUNK_BYTES):
+                size += len(chunk)
+                if size > asset.size:
+                    raise InstallRefused(
+                        "The download was larger than the release OpenAlgo checked."
+                    )
+                digest.update(chunk)
+                into.write(chunk)
+                progress(size)
+        if size != asset.size or digest.hexdigest() != asset.sha256:
+            raise InstallRefused("The download did not match the release OpenAlgo checked.")
+        return
+    raise InstallRefused("The download was redirected too many times.")
+
+
+def _copy_checked(source: IO[bytes], target: Path, sha256: str) -> None:
+    digest = hashlib.sha256()
+    with open(target, "xb") as out:
+        while chunk := source.read(CHUNK_BYTES):
+            digest.update(chunk)
+            out.write(chunk)
+    if digest.hexdigest() != sha256:
+        raise InstallRefused("The program in the download did not match the one OpenAlgo checked.")
+
+
+def _take_program(archive: Path, asset: ReleaseAsset, target: Path) -> None:
+    """Copy the one member named ``asset.program`` out of ``archive`` into
+    ``target`` and check it. No other member is read or written."""
+    try:
+        if asset.url.endswith(".zip"):
+            with zipfile.ZipFile(archive) as zipped, zipped.open(asset.program) as member:
+                _copy_checked(member, target, asset.program_sha256)
+            return
+        with tarfile.open(archive, "r:gz") as tarred:
+            info = tarred.getmember(asset.program)
+            packed = tarred.extractfile(info) if info.isfile() else None
+            if packed is None:
+                raise InstallRefused("The download holds no program where OpenAlgo checked one.")
+            with packed:
+                _copy_checked(packed, target, asset.program_sha256)
+    except (KeyError, zipfile.BadZipFile, tarfile.TarError, EOFError):
+        raise InstallRefused("The download holds no program where OpenAlgo checked one.") from None
+
+
+def install(
+    spec: EngineSpec,
+    *,
+    progress: Progress = lambda _done: None,
+    client: httpx.Client | None = None,
+    source: Mapping[str, str] | None = None,
+) -> Path:
+    """Install ``spec``'s pinned program for this machine and return its path.
+
+    Raises:
+        InstallRefused: with the sentence for the trader.
+    """
+    release, asset = spec.release, offered(spec)
+    if release is None or asset is None:
+        raise InstallRefused(f"OpenAlgo has no {spec.title} of its own for this system.")
+    target = program_path(spec, release.version, source)
+    if _digest_of(target) == asset.program_sha256:
+        return target
+    kind_folder = programs_root(source) / spec.kind
+    try:
+        for folder in (programs_root(source).parent, programs_root(source), kind_folder):
+            procs.own_folder(folder, parents=True)
+    except procs.ScratchRootError as exc:
+        raise InstallRefused(
+            f"OpenAlgo could not make its folder for {spec.title}: {exc}"
+        ) from None
+    own = client or httpx.Client(
+        timeout=httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S), follow_redirects=False
+    )
+    try:
+        with tempfile.TemporaryDirectory(dir=kind_folder, prefix=".install-") as work:
+            archive = Path(work) / "archive"
+            staged = Path(work) / release.version
+            (staged / "bin").mkdir(parents=True)
+            with open(archive, "wb") as into:
+                _download(asset, release.hosts, into, progress, own)
+            program = staged / "bin" / target.name
+            _take_program(archive, asset, program)
+            if not procs.IS_WINDOWS:
+                os.chmod(program, 0o755)
+            (staged / RECORD).write_text(
+                json.dumps(
+                    {
+                        "version": release.version,
+                        "sha256": asset.program_sha256,
+                        "at": int(time.time()),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            final = target.parent.parent
+            if final.exists():
+                shutil.rmtree(final)
+            os.replace(staged, final)
+    except httpx.HTTPError as exc:
+        raise InstallRefused(
+            f"The download of {spec.title} failed: {type(exc).__name__}."
+        ) from None
+    except OSError as exc:
+        raise InstallRefused(
+            f"OpenAlgo could not put {spec.title} in place: {exc.strerror or exc}."
+        ) from None
+    finally:
+        if client is None:
+            own.close()
+    return target
+
+
+@dataclass
+class InstallState:
+    """An install's progress, as the Engines page shows it."""
+
+    state: str
+    version: str
+    total: int
+    done: int = 0
+    reason: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state,
+            "version": self.version,
+            "bytes": self.total,
+            "done": self.done,
+            "reason": self.reason,
+        }
+
+
+_states: dict[str, InstallState] = {}
+_states_lock = threading.Lock()
+
+
+def state_of(spec: EngineSpec) -> dict[str, Any] | None:
+    """What the Engines page shows of ``spec``'s own copy: None when there is no
+    pinned release for this machine, else its version, size and install state
+    (``absent``, ``installing``, ``failed`` or ``installed``)."""
+    release, asset = spec.release, offered(spec)
+    if release is None or asset is None:
+        return None
+    with _states_lock:
+        known = _states.get(spec.kind)
+    if known is not None and known.state in ("installing", "failed"):
+        return known.as_dict()
+    found = verified_program(spec) is not None
+    return InstallState("installed" if found else "absent", release.version, asset.size).as_dict()
+
+
+def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
+    """Start installing ``spec``'s own copy in the background, then call ``done``.
+    False when one is already installing or none is offered."""
+    release, asset = spec.release, offered(spec)
+    if release is None or asset is None:
+        return False
+    with _states_lock:
+        known = _states.get(spec.kind)
+        if known is not None and known.state == "installing":
+            return False
+        state = InstallState("installing", release.version, asset.size)
+        _states[spec.kind] = state
+
+    def advance(size: int) -> None:
+        state.done = size
+
+    def run() -> None:
+        try:
+            install(spec, progress=advance)
+        except InstallRefused as exc:
+            logger.warning(f"{spec.title} could not be installed for OpenAlgo: {exc.sentence}")
+            with _states_lock:
+                _states[spec.kind] = InstallState(
+                    "failed", release.version, asset.size, state.done, exc.sentence
+                )
+        except Exception:
+            logger.exception(f"{spec.title} could not be installed for OpenAlgo")
+            with _states_lock:
+                _states[spec.kind] = InstallState(
+                    "failed",
+                    release.version,
+                    asset.size,
+                    state.done,
+                    f"OpenAlgo could not install {spec.title}.",
+                )
+        else:
+            with _states_lock:
+                _states.pop(spec.kind, None)
+        finally:
+            done()
+
+    threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    return True

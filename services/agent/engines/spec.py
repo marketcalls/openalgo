@@ -665,6 +665,32 @@ class ModelList:
 
 
 @dataclass(frozen=True)
+class ReleaseAsset:
+    """One platform's archive of a :class:`Release`: its https link, its size and
+    sha256, the path of the program inside it and that program's sha256."""
+
+    url: str
+    sha256: str
+    size: int
+    program: str
+    program_sha256: str
+
+
+@dataclass(frozen=True)
+class Release:
+    """A release of an engine OpenAlgo may install for itself
+    (:mod:`services.agent.engines.standalone`): its version, the only hosts its
+    downloads and their redirects may reach, each platform's archive by
+    ``standalone.release_platform`` key, and per platform the program sha256 of
+    earlier pinned releases, still used until this one is installed."""
+
+    version: str
+    hosts: tuple[str, ...]
+    assets: Mapping[str, ReleaseAsset]
+    previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class EngineSpec:
     """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``.
 
@@ -711,6 +737,10 @@ class EngineSpec:
     ``by_version`` picks the spec for the program's version, for a CLI whose
     releases OpenAlgo must start, ask and confine differently (OpenCode 1 and
     2); every spec it gives has this one's kind. See :meth:`at_version`.
+
+    ``release`` is a pinned release OpenAlgo may install for itself, used only
+    where no copy of the trader's own is found
+    (:mod:`services.agent.engines.standalone`).
     """
 
     kind: str
@@ -749,6 +779,7 @@ class EngineSpec:
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None
     by_version: Callable[[str | None], EngineSpec] | None = None
+    release: Release | None = None
 
     def at_version(self, version: str | None) -> EngineSpec:
         """The spec for this engine's program at ``version``: :attr:`by_version`'s

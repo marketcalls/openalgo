@@ -4,13 +4,17 @@ import {
   type EngineCommandShell,
   type EngineDocker,
   type EngineModelList,
+  type EngineOwnCopy,
   type EngineRunAs,
   type EngineSnapshot,
   engineErrorMessage,
   engineQueryKeys,
   getEngines,
+  installEngine,
   refreshEngines,
 } from '@/api/agentEngines'
+
+const INSTALL_POLL_MS = 1500
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -300,6 +304,50 @@ function Reason({ text }: { text: string | undefined }) {
   return text ? <p className="text-sm text-muted-foreground">{text}</p> : null
 }
 
+function megabytes(bytes: number): number {
+  return Math.round(bytes / 1_000_000)
+}
+
+function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy }) {
+  const queryClient = useQueryClient()
+  const install = useMutation({
+    mutationFn: () => installEngine(engine.kind),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  const name = `${engine.title} ${copy.version}`
+  if (copy.state === 'installing') {
+    return (
+      <p className="text-sm text-muted-foreground" role="status">
+        Installing {name} for OpenAlgo: {megabytes(copy.done)} of {megabytes(copy.bytes)} MB.
+      </p>
+    )
+  }
+  const failed = install.error
+    ? engineErrorMessage(install.error, `OpenAlgo could not install ${engine.title}.`)
+    : copy.state === 'failed'
+      ? copy.reason
+      : null
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked
+        against the release OpenAlgo was tested on. A copy you install yourself always comes first.
+      </p>
+      {failed ? <p className="text-sm text-destructive">{failed}</p> : null}
+      <Button
+        type="button"
+        size="sm"
+        disabled={install.isPending}
+        onClick={() => install.mutate()}
+      >
+        {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
+      </Button>
+    </div>
+  )
+}
+
 function NotInstalled({
   engine,
   onRescan,
@@ -309,12 +357,13 @@ function NotInstalled({
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        {engine.title} is not installed on the machine running OpenAlgo, and OpenAlgo never installs
-        it for you. Run the vendor's command{' '}
+        {engine.title} is not installed on the machine running OpenAlgo.
+        {engine.own_copy ? '' : ' OpenAlgo never installs it for you.'} Run the vendor's command{' '}
         {whereToRun(commandShell, engine, engine.install_command)} on that machine, then check
         again.
       </p>
       <InstallHelp engine={engine} />
+      {engine.own_copy ? <OwnCopy engine={engine} copy={engine.own_copy} /> : null}
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
     </div>
   )
@@ -478,6 +527,10 @@ export function EngineRows() {
     queryKey: engineQueryKeys.list(),
     queryFn: getEngines,
     retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.engines.some((engine) => engine.own_copy?.state === 'installing')
+        ? INSTALL_POLL_MS
+        : false,
   })
 
   const rescan = useMutation({

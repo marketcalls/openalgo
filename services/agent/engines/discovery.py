@@ -82,7 +82,7 @@ from subprocess import list2cmdline
 from typing import Any
 
 from services.agent import events
-from services.agent.engines import procs
+from services.agent.engines import procs, standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.models import EngineModels, engine_models, outdated_models
 from services.agent.engines.models import forget as forget_models
@@ -281,7 +281,9 @@ def login_shell_path(source: Mapping[str, str] | None = None) -> list[str]:
 def build_search_path(
     source: Mapping[str, str] | None = None, *, login_shell: bool = True
 ) -> tuple[str, ...]:
-    """``PATH``, then the login shell's ``PATH``, then known folders that exist.
+    """``PATH``, then the login shell's ``PATH``, then known folders that exist,
+    then the folder of each engine program OpenAlgo installed for itself whose
+    program still matches its pin (:mod:`services.agent.engines.standalone`).
 
     Blocks for up to :data:`LOGIN_SHELL_TIMEOUT_S`; call from a real thread.
     """
@@ -290,6 +292,7 @@ def build_search_path(
     if login_shell:
         entries.extend(login_shell_path(source))
     entries.extend(str(folder) for folder in known_folders(source=source) if folder.is_dir())
+    entries.extend(str(folder) for folder in standalone.verified_folders(source=source))
     seen: set[str] = set()
     out: list[str] = []
     for entry in entries:
