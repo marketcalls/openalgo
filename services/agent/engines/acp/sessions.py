@@ -481,16 +481,19 @@ def _settle_left(
 ) -> _Outcome:
     """Delete a session left marked; when a conversation still goes on with it,
     first fork it into its folder and have the conversation go on with the fork.
-    Whether a turn runs in its folder is read again right before the fork and
-    right before the delete."""
+    Whether a turn of this process runs in its folder or holds the session is
+    read again right before the fork and right before the delete, and so is,
+    once it is forked, whether anything refers to it again."""
     goes_on = session in kept() and _CONVERSATION_FOLDER.fullmatch(Path(folder).name)
-    if _in_occupied(folder):
+    if _taken(spec, session, folder):
         return _Outcome.NOT_ASKED
     made = child.fork(session, cwd=folder) if goes_on else None
-    if _in_occupied(folder):
+    if _taken(spec, session, folder):
         return _Outcome.NOT_ASKED
     if made is not None:
         replaced(session, made)
+    if _taken(spec, session, folder) or (made is not None and session in kept()):
+        return _Outcome.NOT_ASKED
     if not child.delete(session):
         return _Outcome.REFUSED if child.answering() else _Outcome.NOT_ASKED
     mark_settled(spec, session)
@@ -662,6 +665,13 @@ def _in_occupied(folder: str) -> bool:
     key = _normal(Path(folder))
     with _lock:
         return key in _occupied
+
+
+def _taken(spec: EngineSpec, session: str, folder: str) -> bool:
+    """Whether a turn of this process runs in ``folder``, or holds ``session``."""
+    key = _normal(Path(folder))
+    with _lock:
+        return key in _occupied or (spec.kind, session) in _live
 
 
 def _root() -> Path | None:

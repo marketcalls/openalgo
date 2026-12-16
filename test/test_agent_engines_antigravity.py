@@ -33,6 +33,7 @@ from agent_engines_harness import (
     calls,
     confine,
     isolate,
+    its_default_row,
     let_in,
     my_sid,
     scratch_agent_db,
@@ -2207,9 +2208,7 @@ def enable(client) -> str:
     confine(KIND)
     status, body = ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/{KIND}/models", {"model": None})
-    assert status == 201, body
-    return body["data"]["id"]
+    return its_default_row(KIND)["id"]
 
 
 @requires_agno

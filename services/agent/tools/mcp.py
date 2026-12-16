@@ -90,10 +90,11 @@ from typing import TYPE_CHECKING, Any
 
 from agno.tools.function import get_entrypoint_docstring
 
+from services.agent.mcp import apps as mcp_apps
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp.registry import Connector, McpServerSpec, connectors_for_surface
 from services.agent.prompts import wrap_tool_result
-from services.agent.tools import mcp_media, mcp_query
+from services.agent.tools import mcp_media, mcp_query, mcp_views
 from services.agent.tools.base import OpenAlgoToolkit, strip_code_fence
 from services.agent.viz_sink import CONNECTOR_CARD, emit, sink_of
 from utils.logging import get_logger
@@ -447,11 +448,11 @@ class _Page:
 @dataclass(frozen=True)
 class _Fetched:
     """A server's whole answer, how long the call took, and what the model is told
-    about the media it carried."""
+    about the media and the view it carried."""
 
     text: str
     elapsed_ms: int
-    media_note: str = ""
+    answer_note: str = ""
 
 
 def _query_hint(records: _Records) -> str:
@@ -686,6 +687,14 @@ def _pages(text: str) -> tuple[list[_Page], bool]:
     return [_Page(chunk) for chunk in chunks], sum(map(len, chunks)) < len(text)
 
 
+def _listed(client: mcp_client.McpClient, name: str) -> Mapping[str, Any] | None:
+    """The tool as the server listed it, from the cached listing; None when it cannot be read."""
+    try:
+        return next((tool for tool in client.list_tools() if tool["name"] == name), None)
+    except mcp_client.McpError:
+        return None
+
+
 class McpToolkit(OpenAlgoToolkit):
     """Reach the enabled MCP connectors offered on this run's surface.
 
@@ -782,9 +791,10 @@ class McpToolkit(OpenAlgoToolkit):
         spec = connector.spec
         wanted = str(tool or "").strip()
         try:
-            tools = mcp_client.client_for(connector).list_tools()
+            listed = mcp_client.client_for(connector).list_tools()
         except mcp_client.McpError as exc:
             return self._failure("list_mcp_tools", spec, exc)
+        tools = [item for item in listed if mcp_apps.model_visible(item)]
 
         payload: dict[str, Any] = {"ok": True, "server": spec.key, "title": spec.title}
         if wanted:
@@ -909,7 +919,7 @@ class McpToolkit(OpenAlgoToolkit):
             fetched = self._fetch("call_mcp_tool", connector, name, args)
             if isinstance(fetched, str):
                 return fetched
-            return self._query_answer(spec, name, fetched.text, query, fetched.media_note)
+            return self._query_answer(spec, name, fetched.text, query, fetched.answer_note)
         return self._run("call_mcp_tool", connector, name, args, page_number)[0]
 
     def request_mcp_action(
@@ -993,8 +1003,15 @@ class McpToolkit(OpenAlgoToolkit):
             listed = mcp_client.client_for(connector).list_tools()
         except mcp_client.McpError as exc:
             return self._failure(label, spec, exc, mcp_tool=name)
-        names = sorted(item["name"] for item in listed)
-        if name not in names:
+        item = next((tool for tool in listed if tool["name"] == name), None)
+        if item is not None and not mcp_apps.model_visible(item):
+            self.invalid_argument(
+                "tool",
+                mcp_apps.APP_ONLY_REFUSAL.format(tool=name, server=spec.key),
+                "Call list_mcp_tools to see the tools you may call.",
+            )
+        if item is None:
+            names = sorted(tool["name"] for tool in listed if mcp_apps.model_visible(tool))
             self.invalid_argument(
                 "tool",
                 f"{spec.key} offers no tool named {name!r}.",
@@ -1012,7 +1029,8 @@ class McpToolkit(OpenAlgoToolkit):
         """
         spec = connector.spec
         try:
-            result = mcp_client.client_for(connector).call_tool(name, args)
+            client = mcp_client.client_for(connector)
+            result = client.call_tool(name, args)
         except mcp_client.McpToolError as exc:
             return self._tool_error(spec, name, exc, label)
         except mcp_client.McpError as exc:
@@ -1023,8 +1041,12 @@ class McpToolkit(OpenAlgoToolkit):
         if len(text) <= RESULT_CACHE_CHARS:
             _results[_result_key(spec, name, args)] = text
         chat = mcp_media.chat_of(self.context, self.conversation_id)
-        note = mcp_media.answer_media(chat, connector, args, result)
-        return _Fetched(text, result.elapsed_ms, note)
+        notes = [mcp_media.answer_media(chat, connector, args, result)]
+        listed = _listed(client, name)
+        if listed is not None:
+            call = mcp_views.FinishedCall(label, connector, client, listed, args, result)
+            notes.append(mcp_views.show(self.context, chat, call))
+        return _Fetched(text, result.elapsed_ms, " ".join(note for note in notes if note))
 
     def _run(
         self, label: str, connector: Connector, name: str, args: dict[str, Any], page_number: int
@@ -1044,12 +1066,12 @@ class McpToolkit(OpenAlgoToolkit):
             fetched.text,
             page_number,
             fetched.elapsed_ms,
-            media_note=fetched.media_note,
+            answer_note=fetched.answer_note,
         )
         return page, True
 
     def _query_answer(
-        self, spec: McpServerSpec, name: str, text: str, sql: str, media_note: str = ""
+        self, spec: McpServerSpec, name: str, text: str, sql: str, answer_note: str = ""
     ) -> str:
         """The rows one SELECT picks from the answer's list of records.
 
@@ -1085,8 +1107,8 @@ class McpToolkit(OpenAlgoToolkit):
                 "More rows matched than fit here. Narrow the query with WHERE, or add "
                 "ORDER BY and LIMIT for the ones that matter."
             )
-        if media_note:
-            notes.append(media_note)
+        if answer_note:
+            notes.append(answer_note)
         if notes:
             payload["note"] = " ".join(notes)
         logger.info(
@@ -1113,9 +1135,9 @@ class McpToolkit(OpenAlgoToolkit):
         text: str,
         page_number: int,
         elapsed_ms: int,
-        media_note: str = "",
+        answer_note: str = "",
     ) -> str:
-        """One page of an answer as third-party text; ``media_note`` joins its notes."""
+        """One page of an answer as third-party text; ``answer_note`` joins its notes."""
         pages, truncated = _pages(text)
         if page_number > len(pages):
             self.invalid_argument(
@@ -1148,8 +1170,8 @@ class McpToolkit(OpenAlgoToolkit):
             )
             if current.table is not None:
                 notes.append(_query_hint(current.table))
-        if media_note:
-            notes.append(media_note)
+        if answer_note:
+            notes.append(answer_note)
         if notes:
             payload["note"] = " ".join(notes)
         if truncated:

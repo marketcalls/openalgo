@@ -25,6 +25,7 @@ from agent_engines_harness import (
     calls,
     confine,
     isolate,
+    its_default_row,
     sample_env_names,
     scratch_agent_db,
     set_knobs,
@@ -159,10 +160,8 @@ def chat(monkeypatch: pytest.MonkeyPatch, engines: Path) -> Iterator[int]:
     confine()
     switched = client.put(f"{ENGINES}/claude_code", json={"enabled": True})
     assert switched.status_code == 200, switched.get_json()
-    added = client.post(f"{ENGINES}/claude_code/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
     opened, failure = agent_db.create_conversation(
-        USER, title="Open", model_id=added.get_json()["data"]["id"]
+        USER, title="Open", model_id=its_default_row()["id"]
     )
     assert opened is not None, failure
     with app.app_context():
@@ -343,11 +342,9 @@ def any_engine(
     confine(kind)
     switched = client.put(f"{ENGINES}/{kind}", json={"enabled": True})
     assert switched.status_code == 200, switched.get_json()
-    added = client.post(f"{ENGINES}/{kind}/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
     with app.app_context():
         yield SimpleNamespace(
-            home=isolated.home, fake=fake, model_id=int(added.get_json()["data"]["id"])
+            home=isolated.home, fake=fake, model_id=int(its_default_row(kind)["id"])
         )
     reset_turn_state()
     discovery.reset_state()

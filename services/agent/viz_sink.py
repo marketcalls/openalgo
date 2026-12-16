@@ -52,7 +52,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from services.agent.frames import Frame, Viz
+from services.agent.frames import Frame, McpApp, Viz
 from services.agent.tools import context_value
 from utils import real_threading
 from utils.logging import get_logger
@@ -63,6 +63,7 @@ __all__ = [
     "CONNECTOR_CARD",
     "DATA_VIEW_KIND",
     "MAX_SINK_ENTRIES",
+    "MAX_TURN_APPS",
     "MAX_TURN_CHARTS",
     "MAX_TURN_VIEWS",
     "SINK_KEY",
@@ -70,6 +71,7 @@ __all__ = [
     "UNCAPPED_KINDS",
     "VizEntry",
     "VizSink",
+    "app_room",
     "chart_room",
     "drain",
     "emit",
@@ -109,6 +111,8 @@ DATA_VIEW_KIND = "data_view"
 #: Most ``show_data`` views one turn draws. Counted apart from the charts, so
 #: the reads that gathered a comparison's series leave room for the comparison.
 MAX_TURN_VIEWS = 4
+#: Most connector views (MCP Apps) one turn shows, live and in the stored turn alike.
+MAX_TURN_APPS = 8
 #: The ``Viz`` kinds :data:`MAX_TURN_CHARTS` does not count.
 UNCAPPED_KINDS = frozenset({SNAPSHOT_KIND, CONNECTOR_CARD, DATA_VIEW_KIND})
 
@@ -161,12 +165,14 @@ class VizSink(list[VizEntry]):
     Attributes:
         charts: The charts queued so far this turn, drained or not.
         views: The ``show_data`` views queued so far this turn.
+        apps: The connector views queued so far this turn.
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.charts = 0
         self.views = 0
+        self.apps = 0
         self._charts_lock = real_threading.Lock()
 
     def claim_chart(self) -> bool:
@@ -187,6 +193,15 @@ class VizSink(list[VizEntry]):
             self.views += 1
             return True
 
+    def claim_app(self) -> bool:
+        """Count one more connector view for the turn, or refuse it once the
+        turn showed :data:`MAX_TURN_APPS`."""
+        with self._charts_lock:
+            if self.apps >= MAX_TURN_APPS:
+                return False
+            self.apps += 1
+            return True
+
 
 def new_sink() -> list[VizEntry]:
     """Create an empty sink for one run.
@@ -205,6 +220,19 @@ def _is_chart(frame: Frame) -> bool:
 
 def _is_view(frame: Frame) -> bool:
     return isinstance(frame, Viz) and frame.kind == DATA_VIEW_KIND
+
+
+def app_room(sink: list[VizEntry] | None) -> bool:
+    """Whether the turn may still show a connector view.
+
+    Args:
+        sink: The run's sink, or None.
+
+    Returns:
+        False once a sink from :func:`new_sink` holds :data:`MAX_TURN_APPS`
+        connector views; True otherwise.
+    """
+    return not isinstance(sink, VizSink) or sink.apps < MAX_TURN_APPS
 
 
 def view_not_drawn(sink: list[VizEntry] | None, subject: str) -> str:
@@ -331,6 +359,13 @@ def emit_frame(sink: list[VizEntry] | None, *, tool: str, frame: Frame) -> bool:
         return False
     if _is_view(frame) and isinstance(sink, VizSink) and not sink.claim_view():
         logger.info("Agent turn drew %d views already; left out one from %s", MAX_TURN_VIEWS, tool)
+        return False
+    if isinstance(frame, McpApp) and isinstance(sink, VizSink) and not sink.claim_app():
+        logger.info(
+            "Agent turn showed %d connector views already; left out one from %s",
+            MAX_TURN_APPS,
+            tool,
+        )
         return False
 
     while len(sink) >= MAX_SINK_ENTRIES:
