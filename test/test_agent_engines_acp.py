@@ -1060,6 +1060,7 @@ class TestEveryEnding:
         opened, fork = prompted(engines.home), hooks.sessions[-1].session_id
         assert acp_sessions.left_open(get_spec(CLI)) == {opened}
         assert {opened, fork} <= set(kept_sessions(engines.home))
+        assert {opened, fork} <= acp_sessions.made(get_spec(CLI))
 
         set_knobs(engines.home, CLI, version="2.5.1")
         replaced: list[tuple[str, str]] = []
@@ -1073,6 +1074,7 @@ class TestEveryEnding:
         assert gone == 1 and replaced == []
         assert set(kept_sessions(engines.home)) == {fork}
         assert acp_sessions.left_open(get_spec(CLI)) == set()
+        assert opened not in acp_sessions.made(get_spec(CLI))
 
     def test_opencode_1_starts_no_cleanup(self, engines):
         set_knobs(engines.home, CLI, turn="hang-deaf")
@@ -1100,11 +1102,19 @@ class GoingOn:
         self.sessions = (self.sessions - {original}) | {fork}
 
 
+#: Another OpenAlgo install under the same account, on the same OpenCode data.
+OTHER_INSTALL = "ffeeddccbbaa"
+
+
 class TestSweep:
-    def sessions(self, engines, folders: dict[str, Path]) -> None:
+    def sessions(self, engines, folders: dict[str, Path], *, made: bool = True) -> None:
+        """Sessions the fake OpenCode holds; with ``made``, each one this
+        install made, as its turns, listings and Tests record them."""
         stored = {session: {"reply": "", "cwd": str(folder)} for session, folder in folders.items()}
         path = engines.home / ".oa-fake" / f"{CLI}-sessions.json"
         path.write_text(json.dumps(stored), encoding="utf-8")
+        for session in folders if made else ():
+            acp_sessions.record_made(get_spec(CLI), session)
 
     @staticmethod
     def left_by_an_earlier_process(*sessions: str) -> None:
@@ -1158,6 +1168,56 @@ class TestSweep:
         assert len(sent(engines.home, "session/list")) == 4
         assert [m["sessionId"] for m in sent(engines.home, "session/fork")] == ["ses_left"]
         assert acp_sessions.left_open(get_spec(CLI)) == set()
+
+    def test_two_installs_on_one_database_delete_only_the_sessions_each_made(
+        self, engines, monkeypatch
+    ):
+        on_2x(engines.home)
+        spec = get_spec(CLI)
+        talk = procs.conversation_dir(5)
+        self.sessions(
+            engines,
+            {"ses_mine": talk, "ses_theirs": talk, "ses_theirs_left": talk},
+            made=False,
+        )
+        monkeypatch.setattr(instance, "_known", OTHER_INSTALL)
+        acp_sessions.record_made(spec, "ses_theirs")
+        acp_sessions.record_made(spec, "ses_theirs_left")
+        self.left_by_an_earlier_process("ses_theirs_left")
+        monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
+        acp_sessions.record_made(spec, "ses_mine")
+
+        gone = self.swept()
+
+        assert gone == 1
+        assert set(kept_sessions(engines.home)) == {"ses_theirs", "ses_theirs_left"}
+        assert sent(engines.home, "session/fork") == []
+        assert acp_sessions.left_open(spec) == set()
+        assert acp_sessions.made(spec) == set()
+        monkeypatch.setattr(instance, "_known", OTHER_INSTALL)
+        assert acp_sessions.left_open(spec) == {"ses_theirs_left"}
+        assert acp_sessions.made(spec) == {"ses_theirs", "ses_theirs_left"}
+
+    def test_a_model_listings_session_its_delete_left_is_the_next_sweeps(self, engines):
+        on_2x(engines.home, delete="fail")
+        left = set(kept_sessions(engines.home))
+        assert left and left <= acp_sessions.made(get_spec(CLI))
+
+        set_knobs(engines.home, CLI, version="2.5.1")
+        gone = self.swept()
+
+        assert gone == len(left) and kept_sessions(engines.home) == {}
+        assert acp_sessions.made(get_spec(CLI)) == set()
+
+    def test_a_session_this_install_did_not_make_is_never_deleted(self, engines):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_unknown": procs.conversation_dir(6)}, made=False)
+
+        gone = self.swept()
+
+        assert gone == 0
+        assert set(kept_sessions(engines.home)) == {"ses_unknown"}
+        assert sent(engines.home, "session/delete") == []
 
     def test_a_listing_cut_short_keeps_the_marks_it_never_reached(self, engines, monkeypatch):
         on_2x(engines.home, list_page=2)
