@@ -7,12 +7,11 @@
 
 import { CalendarClock, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
 import type { Ref } from 'react'
-import { useMatch } from 'react-router'
 import type { BotListing } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { automationsPath } from '@/lib/agent/automations'
-import { SEARCH_KEYS } from '@/lib/agent/searchShortcut'
+import { SEARCH_ARIA_KEYS, SEARCH_KEYS } from '@/lib/agent/searchShortcut'
 import { cn } from '@/lib/utils'
 import { InboxButton } from './Inbox'
 import { SidebarIconButton, SidebarIconLink } from './SidebarIconButton'
@@ -28,10 +27,10 @@ interface SearchPillProps {
 
 function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
   return (
-    <div className="relative min-w-0 flex-1">
+    <div className="@container relative min-w-0 flex-1">
       {!query && (
         <Search
-          className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground @max-[5.5rem]:hidden"
           aria-hidden
         />
       )}
@@ -41,17 +40,17 @@ function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
         value={query}
         onChange={(event) => onQuery(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== 'Escape') return
+          if (event.key !== 'Escape' || !query) return
           event.preventDefault()
-          onQuery('')
-          event.currentTarget.blur()
+          onClear()
         }}
         placeholder="Search"
         aria-label={SEARCH_LABEL}
+        aria-keyshortcuts={SEARCH_ARIA_KEYS}
         title={`${SEARCH_LABEL} (${SEARCH_KEYS})`}
         className={cn(
           'rounded-full [&::-webkit-search-cancel-button]:hidden',
-          query ? 'pe-8' : 'ps-9'
+          query ? 'pe-8' : 'ps-8 pe-2 @max-[5.5rem]:ps-3'
         )}
       />
       {query && (
@@ -81,11 +80,10 @@ interface PageIconsProps {
 
 /** Inbox, Automations and New chat, in that order, laid out by the caller. */
 function PageIcons({ bots, busy, onOpenChat, onNewChat }: PageIconsProps) {
-  const onAutomations = useMatch('/agent/automations/*') !== null
   return (
     <>
       <InboxButton bots={bots} busy={busy} onOpenChat={onOpenChat} />
-      <SidebarIconLink to={automationsPath('all')} label="Automations" active={onAutomations}>
+      <SidebarIconLink to={automationsPath('all')} label="Automations">
         <CalendarClock className="h-4 w-4" aria-hidden />
       </SidebarIconLink>
       <SidebarIconButton label="New chat" onClick={onNewChat} disabled={busy}>
@@ -134,7 +132,12 @@ export function SidebarTopRail({ onExpand, onSearch, ...icons }: SidebarTopRailP
       <SidebarIconButton label="Show conversations" onClick={onExpand}>
         <PanelLeftOpen className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
-      <SidebarIconButton label={SEARCH_LABEL} keys={SEARCH_KEYS} onClick={onSearch}>
+      <SidebarIconButton
+        label={SEARCH_LABEL}
+        keys={SEARCH_KEYS}
+        aria-keyshortcuts={SEARCH_ARIA_KEYS}
+        onClick={onSearch}
+      >
         <Search className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
       <PageIcons {...icons} />

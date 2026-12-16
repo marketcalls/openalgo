@@ -3775,8 +3775,12 @@ shows what `GET /conversations/search?q=` found in place of the bots: newest
 first, at most 40, each row naming its chat, who wrote the message (you, or
 the bot) and when, with the line around the match and the match marked.
 Choosing one opens the chat on that message, centred and outlined for a
-moment. Escape empties the pill and leaves it; its clear button empties it and
-keeps it focused; either brings the bots back.
+moment. Escape, like the pill's clear button, empties it and keeps it focused,
+and either brings the bots back; in an empty pill Escape is not handled, so
+it reaches the page. Ctrl+K is announced through `aria-keyshortcuts` on the
+pill and on the collapsed Search icon. The pill is a size container: under
+88 px wide (a phone's touch icons in the 256 px sidebar) it drops its
+magnifier, so its placeholder fits.
 
 - **A substring match that ignores case**, `ILIKE` with `%`, `_` and `\`
   escaped, so it reads the same on SQLite and PostgreSQL and needs no index

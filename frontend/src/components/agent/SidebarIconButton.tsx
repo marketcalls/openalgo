@@ -1,7 +1,7 @@
 /**
  * The round icons at the top of the agent sidebar. Each says its words in a
- * tooltip and to a screen reader, is 32 px square for a mouse and 36 px for a
- * finger, and is filled while what it opens is on screen.
+ * tooltip and to a screen reader and is 32 px square for a mouse and 36 px for
+ * a finger; a button is filled while what it opens is on screen.
  */
 
 import type { ComponentProps, ReactNode } from 'react'
@@ -63,17 +63,16 @@ export function SidebarIconButton({
   )
 }
 
-interface SidebarIconLinkProps extends IconLook {
+interface SidebarIconLinkProps {
   to: string
+  label: string
   children: ReactNode
 }
 
-export function SidebarIconLink({ to, label, active = false, children }: SidebarIconLinkProps) {
+export function SidebarIconLink({ to, label, children }: SidebarIconLinkProps) {
   return (
-    <Button asChild {...iconLook({ label, active })}>
-      <Link to={to} aria-current={active ? 'page' : undefined}>
-        {children}
-      </Link>
+    <Button asChild {...iconLook({ label })}>
+      <Link to={to}>{children}</Link>
     </Button>
   )
 }

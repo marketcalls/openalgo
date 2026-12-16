@@ -75,9 +75,9 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
+import { STEP_WORDS, useChatStep } from '@/lib/agent/liveStatus'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
-import { STEP_WORDS, useChatStep } from '@/lib/agent/liveStatus'
 import { useSearchShortcut } from '@/lib/agent/searchShortcut'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
@@ -411,7 +411,7 @@ export function ConversationSidebar({
 
   return (
     <aside
-      className={cn('flex w-68 shrink-0 flex-col border-r border-border', className)}
+      className={cn('flex w-64 shrink-0 flex-col border-r border-border', className)}
       aria-label="Conversations"
     >
       <SidebarTopRow

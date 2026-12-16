@@ -475,8 +475,32 @@ describe('ConversationSidebar search', () => {
     await user.keyboard('{Escape}')
 
     expect(box).toHaveValue('')
-    expect(box).not.toHaveFocus()
+    expect(box).toHaveFocus()
     expect(await screen.findByText('On GPT')).toBeInTheDocument()
+  })
+
+  it('passes Escape on from an empty pill, which keeps its focus', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    const box = await screen.findByRole('searchbox', { name: 'Search chats' })
+    const escapes: boolean[] = []
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') escapes.push(event.defaultPrevented)
+    }
+    window.addEventListener('keydown', onKey)
+
+    try {
+      await user.click(box)
+      await user.keyboard('{Escape}')
+      await user.type(box, 'nifty')
+      await user.keyboard('{Escape}')
+    } finally {
+      window.removeEventListener('keydown', onKey)
+    }
+
+    expect(escapes).toEqual([false, true])
+    expect(box).toHaveValue('')
+    expect(box).toHaveFocus()
   })
 
   it('opens another chat far enough back to show the message found', async () => {
@@ -507,11 +531,19 @@ describe('ConversationSidebar search', () => {
 const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING
 
 describe('ConversationSidebar top row', () => {
+  it('stays 256 px wide, as the sidebar was before the row', async () => {
+    renderSidebar()
+    await screen.findByText('On GPT')
+
+    expect(screen.getByRole('complementary', { name: 'Conversations' })).toHaveClass('w-64')
+  })
+
   it('holds the Search pill, then Inbox, Automations and New chat as icons, with no rows under them', async () => {
     renderSidebar()
     await screen.findByText('On GPT')
 
     const search = screen.getByRole('searchbox', { name: 'Search chats' })
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K')
     const inboxIcon = screen.getByRole('button', { name: 'Inbox' })
     const automations = screen.getByRole('link', { name: 'Automations' })
     const newChat = screen.getByRole('button', { name: 'New chat' })
@@ -575,20 +607,6 @@ describe('ConversationSidebar top row', () => {
     expect(icon).toHaveAttribute('data-variant', 'default')
   })
 
-  it('fills the Automations icon on the Automations page', async () => {
-    window.history.pushState({}, '', '/agent/automations/all')
-    renderSidebar()
-    await screen.findByText('On GPT')
-
-    const automations = screen.getByRole('link', { name: 'Automations' })
-    expect(automations).toHaveAttribute('aria-current', 'page')
-    expect(automations).toHaveAttribute('data-variant', 'default')
-    expect(screen.getByRole('button', { name: 'New chat' })).toHaveAttribute(
-      'data-variant',
-      'ghost'
-    )
-  })
-
   it('starts a new chat with the bot on screen from the New chat icon', async () => {
     const user = userEvent.setup()
     const handlers = renderSidebar({ activeBotId: OPTIONS_DESK.id })
@@ -599,7 +617,7 @@ describe('ConversationSidebar top row', () => {
     expect(handlers.onNewChat).toHaveBeenCalledWith(OPTIONS_DESK.id)
   })
 
-  it('focuses the search on Ctrl+K or Cmd+K, and Escape clears it and leaves', async () => {
+  it('focuses the search on Ctrl+K or Cmd+K, and Escape clears it', async () => {
     const user = userEvent.setup()
     renderSidebar()
     await screen.findByText('On GPT')
@@ -612,9 +630,10 @@ describe('ConversationSidebar top row', () => {
 
     await user.keyboard('{Escape}')
     expect(box).toHaveValue('')
-    expect(box).not.toHaveFocus()
+    expect(box).toHaveFocus()
     expect(await screen.findByText('On GPT')).toBeInTheDocument()
 
+    box.blur()
     await user.keyboard('{Meta>}k{/Meta}')
     expect(box).toHaveFocus()
   })
@@ -656,6 +675,7 @@ describe('ConversationSidebar top row', () => {
     expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument()
     const search = screen.getByRole('button', { name: 'Search chats' })
     expect(search).toHaveAttribute('title', 'Search chats (Ctrl+K)')
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K')
 
     await user.click(search)
 
