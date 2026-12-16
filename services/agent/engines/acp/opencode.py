@@ -330,8 +330,24 @@ def launch_config(
     if model:
         config |= {"model": model, "small_model": model}
     if declared:
-        config["provider"] = dict(declared)
+        config["provider"] = _with_declared(config.get("provider"), declared)
     return json.dumps(config)
+
+
+def _with_declared(carried: object, declared: Mapping[str, Any]) -> dict[str, Any]:
+    providers = dict(carried) if isinstance(carried, dict) else {}
+    for name, section in declared.items():
+        own = providers.get(name)
+        if not isinstance(own, dict):
+            providers[name] = section
+            continue
+        own_models = own.get("models")
+        models = {
+            **section.get("models", {}),
+            **(own_models if isinstance(own_models, dict) else {}),
+        }
+        providers[name] = {**own, "models": models}
+    return providers
 
 
 CONFIG_CONTENT = launch_config(None)

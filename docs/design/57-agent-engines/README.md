@@ -1186,7 +1186,9 @@ Models typed by hand (`ModelList.typed`): the menu's search offers a
 `provider/model` id opencode does not list, under a provider it lists a
 model of, as `opencode/typed::<provider>/<model>` ("(typed by hand)"). A turn
 on it declares that one model under its provider in the turn's
-`OPENCODE_CONFIG_CONTENT` (`provider.<provider>.models.<model>: {}`), which
+`OPENCODE_CONFIG_CONTENT` (`provider.<provider>.models.<model>: {}`; on
+1.19, beside the trader's own settings for that provider, which it carries
+and which win for a model both name), which
 opencode 1.19 and 2.5.1 add to that provider's catalog (checked on 2.5.1 with
 no sign-in and no prompt: the session's model option gained the declared
 ids), and sets the session's model to the plain id

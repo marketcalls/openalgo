@@ -3392,6 +3392,43 @@ class TestTypedModelRules:
         assert config["model"] == config["small_model"] == "openai/gpt-7"
         assert config["provider"] == {"openai": {"models": {"gpt-7": {}}}}
 
+    def test_opencode_1_adds_the_model_to_the_traders_own_provider_settings(self):
+        carried = {
+            "provider": {
+                "openai": {
+                    "options": {"baseURL": "https://proxy.example/v1"},
+                    "models": {"gpt-6": {"name": "GPT 6"}, "gpt-7": {"name": "Mine"}},
+                },
+                "scripted": {"models": {"scripted": {}}},
+            }
+        }
+
+        typed = json.loads(
+            opencode.launch_config(
+                "openai/gpt-7", json.dumps(carried), {"openai": {"models": {"gpt-7": {}}}}
+            )
+        )
+        new_one = json.loads(
+            opencode.launch_config(
+                "openai/gpt-8", json.dumps(carried), {"openai": {"models": {"gpt-8": {}}}}
+            )
+        )
+        unread = json.loads(
+            opencode.launch_config(
+                "openai/gpt-8",
+                json.dumps({"provider": ["not", "a", "map"]}),
+                {"openai": {"models": {"gpt-8": {}}}},
+            )
+        )
+
+        assert typed["provider"] == carried["provider"]
+        assert new_one["provider"]["scripted"] == carried["provider"]["scripted"]
+        assert new_one["provider"]["openai"] == {
+            "options": {"baseURL": "https://proxy.example/v1"},
+            "models": {"gpt-6": {"name": "GPT 6"}, "gpt-7": {"name": "Mine"}, "gpt-8": {}},
+        }
+        assert unread["provider"] == {"openai": {"models": {"gpt-8": {}}}}
+
     def test_its_row_says_it_was_typed_by_hand(self):
         saved = opencode.typed_saved_id(TYPED_GO)
 
