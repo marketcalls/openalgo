@@ -79,14 +79,15 @@ def _shown(provider: str, name: str, kind: str) -> str:
 def remember(rows: Iterable[tuple[str, str]]) -> None:
     """Keep the sign-ins one listing gave as ``(name, type)`` rows. A change of
     sign-ins forgets every failure, since a new key may have fixed it."""
+    remember_providers((provider_id(name), name, kind) for name, kind in rows)
+
+
+def remember_providers(rows: Iterable[tuple[str, str, str]]) -> None:
+    """:func:`remember` for a listing that names each provider's id, as
+    ``(provider, name, type)`` rows."""
     signins = tuple(
-        SignIn(
-            provider_id(name),
-            _shown(provider_id(name), name, kind),
-            OWN.get(provider_id(name), name),
-            kind,
-        )
-        for name, kind in rows
+        SignIn(provider, _shown(provider, name, kind), OWN.get(provider, name), kind)
+        for provider, name, kind in rows
     )
     with _STATE.lock:
         if signins != _STATE.signins:

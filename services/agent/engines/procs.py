@@ -209,23 +209,70 @@ def child_env(
         for name in TMP_ENV_NAMES:
             env[name] = str(tmp_dir)
     if spec is not None and purpose != "kill":
-        env.update(spec.env_switches_for(purpose))
         for name in spec.keep_out_env:
             env.pop(name, None)
         if spec.private_home:
-            env.update(_private_home_env(spec, source))
+            _make_private_home(spec, source)
+        if purpose == "version":
+            for name in spec.version_keeps_out:
+                env.pop(name, None)
+        env.update(set_for_child(spec, purpose, source))
     return {key: str(value) for key, value in env.items() if value is not None}
 
 
-def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
-    """The engine's own folder, ``home-<kind>``, without creating or checking it:
-    under the scratch root, or on POSIX for ``EngineSpec.private_home_kept`` under
-    ``<HOME>/.local/state/openalgo/engines``."""
+def set_for_child(
+    spec: EngineSpec, purpose: str, source: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Every variable :func:`child_env` sets for a child of ``spec`` and ``purpose``,
+    over what the child inherits: the spec's switches, and a ``private_home``
+    spec's homes. A command the trader runs as such a child sets exactly these.
+    Makes no folder.
+
+    Raises:
+        ScratchRootError: A ``private_home`` spec's folder could not be named.
+    """
     source = os.environ if source is None else source
+    values = {
+        name: value
+        for name, value in spec.env_switches_for(purpose).items()
+        if name not in spec.keep_out_env
+    }
+    if spec.private_home:
+        values.update(_private_home_values(spec, private_home_path(spec, source), source))
+    if purpose == "version":
+        for name in spec.version_keeps_out:
+            values.pop(name, None)
+    return values
+
+
+def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
+    """The engine's own folder, ``home-<kind>`` (``home-<kind>-<install>`` for
+    ``EngineSpec.private_home_per_instance``), without creating or checking it:
+    under the scratch root, or on POSIX for ``EngineSpec.private_home_kept`` under
+    ``<HOME>/.local/state/openalgo/engines``.
+
+    Raises:
+        ScratchRootError: This install's name could not be read.
+    """
+    source = os.environ if source is None else source
+    name = f"home-{spec.kind}"
+    if spec.private_home_per_instance:
+        from services.agent.engines.instance import InstanceUnknown, instance_id
+
+        try:
+            name = f"{name}-{instance_id()}"
+        except InstanceUnknown as exc:
+            raise ScratchRootError(
+                str(exc),
+                sentence=(
+                    f"OpenAlgo could not read its own settings to find {spec.title}'s folder. "
+                    "Choose Check again in Agent settings."
+                ),
+            ) from None
     if spec.private_home_kept and not IS_WINDOWS:
         kept = user_home(source) / ".local" / "state" / "openalgo" / "engines"
-        return kept / f"home-{spec.kind}"
-    return _default_scratch_root(source) / f"home-{spec.kind}"
+        return kept / name
+    return _default_scratch_root(source) / name
 
 
 def _engine_folder(spec: EngineSpec, path: Path, *, parents: bool = False) -> Path:
@@ -255,18 +302,39 @@ def _ensure_private_home(spec: EngineSpec, source: Mapping[str, str]) -> Path:
     return _engine_folder(spec, own)
 
 
-def _private_home_env(spec: EngineSpec, source: Mapping[str, str]) -> dict[str, str]:
-    """``EngineSpec.private_home``: ``home-<kind>/home`` and ``.../config``
-    (:func:`private_home_path`), the operator's own XDG data folder, and the
-    spec's ``private_paths``."""
+def private_home_folder(spec: EngineSpec, name: str | None = None) -> Path:
+    """The engine's own folder (:func:`private_home_path`), or the folder ``name``
+    in it, created or accepted as private.
+
+    Raises:
+        ScratchRootError: with a ``sentence`` for the trader.
+    """
+    own = _ensure_private_home(spec, os.environ)
+    return own if name is None else _engine_folder(spec, own / name)
+
+
+def _make_private_home(spec: EngineSpec, source: Mapping[str, str]) -> None:
+    """Make ``EngineSpec.private_home``'s folders private: ``home-<kind>``
+    (:func:`private_home_path`), its ``home`` and ``config``, and the folders
+    each of the spec's ``private_paths`` sits in."""
     own = _ensure_private_home(spec, source)
-    home = _engine_folder(spec, own / "home")
-    config = _engine_folder(spec, own / "config")
+    _engine_folder(spec, own / "home")
+    _engine_folder(spec, own / "config")
+    for path in spec.private_paths.values():
+        folder = own
+        for part in Path(path).parts[:-1]:
+            folder = _engine_folder(spec, folder / part)
+
+
+def _private_home_values(spec: EngineSpec, own: Path, source: Mapping[str, str]) -> dict[str, str]:
+    """``EngineSpec.private_home``'s variables: ``home`` and ``config`` in ``own``,
+    the operator's own XDG data folder, and the spec's ``private_paths``."""
+    home = str(own / "home")
     data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
     return {
-        "HOME": str(home),
-        "USERPROFILE": str(home),
-        "XDG_CONFIG_HOME": str(config),
+        "HOME": home,
+        "USERPROFILE": home,
+        "XDG_CONFIG_HOME": str(own / "config"),
         "XDG_DATA_HOME": data,
         **{name: str(own / path) for name, path in spec.private_paths.items()},
     }

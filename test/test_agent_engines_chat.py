@@ -43,6 +43,7 @@ from services.agent import settings as agent_settings
 from services.agent.engines import bridge_host, claude_stream, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.run import BUSY, breach_sentence
 from utils import stream_registry
 
@@ -763,6 +764,38 @@ def test_deleting_a_conversation_removes_its_engine_session(client, engines, rea
     assert agent_db.db_session.query(agent_db.AgEngineSession).count() == 0
 
 
+@pytest.fixture
+def tidied(monkeypatch) -> list[tuple[str | None, int]]:
+    calls: list[tuple[str | None, int]] = []
+    monkeypatch.setattr(
+        engine_sessions, "tidy", lambda kind, conversation: calls.append((kind, conversation))
+    )
+    return calls
+
+
+def test_a_deleted_conversation_has_its_engines_sessions_swept(client, engines, ready, tidied):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{conversation_id}")
+
+    assert status == 200
+    assert tidied == [("claude_code", conversation_id)]
+
+
+def test_an_edit_that_drops_the_engine_session_has_it_swept(client, engines, ready, tidied):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    (question,) = [m for m in agent_db.list_messages(conversation_id) if m["role"] == "user"]
+
+    path = f"{API}/conversations/{conversation_id}/messages/{question['id']}"
+    status, _body = ask(client, "delete", path)
+
+    assert status == 200
+    assert tidied == [("claude_code", conversation_id)]
+    assert agent_engines_db.conversation_engine(conversation_id).session_id is None
+
+
 # ---------------------------------------------------------------------------
 # Refusals before the stream opens
 # ---------------------------------------------------------------------------
@@ -1322,6 +1355,10 @@ def test_a_breach_that_cannot_be_saved_keeps_the_engine_off_until_it_is(
 # ---------------------------------------------------------------------------
 # Stop, then send at once
 # ---------------------------------------------------------------------------
+
+
+def test_a_message_right_after_stop_waits_out_the_stopped_turns_cleanup_child():
+    assert engine_chat.CLAIM_WAIT_S > engine_sessions.SETTLE_TIMEOUT_S
 
 
 def test_a_message_sent_right_after_stop_is_stored_after_the_stopped_answer(

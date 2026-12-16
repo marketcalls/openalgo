@@ -37,11 +37,13 @@ Knobs (``_fake_common``):
   that ran under a bridge tool's name, of kind ``other`` or ``think``),
   ``fs-request`` and ``terminal-request`` (ask the client for a file read or
   a terminal), ``hang`` (one chunk, then waits for ``session/cancel``),
-  ``hang-deaf`` (ignores it), ``own-open`` and ``own-open-deaf`` (its shell
+  ``hang-deaf`` (ignores it), ``flood`` (``flood_bytes`` of text, then as
+  ``hang``), ``own-open`` and ``own-open-deaf`` (its shell
   announced as running, then as ``hang`` and ``hang-deaf``), ``error-auth``,
   ``key-expired`` (opencode 1.19.0's words for an expired OpenCode key), ``usage-limit``,
   ``error-other``, ``error-said`` (answers the prompt with the ``message`` knob's
-  words), ``exit-early``, ``grow`` (one chunk, then waits), and the
+  words, and ``data.errorName`` the ``error_type`` knob's, as opencode 2.5.1
+  answers a failed model call it does not try again), ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
   As opencode 1.19.6 does while it waits to try a failed model call again,
@@ -49,7 +51,17 @@ Knobs (``_fake_common``):
   until cancelled; ``retry-busy`` logs an overloaded service (or the
   ``message`` knob's words) twice, 1.5 s apart, then waits; ``retry-recovers`` logs it once and answers 1.5 s later;
   ``silent`` sends nothing at all until cancelled. The ``extra`` knob's words
-  end each logged line.
+  end each logged line. As opencode 2.5.1 does, ``retry-info`` reports a try it
+  will make again as a ``session_info_update`` with ``_meta["opencode/retry"]``
+  (the ``error_type`` and ``message`` knobs), twice 1.5 s apart, then waits.
+- ``no_models``: true to offer no model at all.
+- ``stderr_first``: pieces written to stderr at the start, 0.3 s apart.
+- ``Shape.session_capabilities``: ``session/delete`` removes the session and
+  answers ``{}``, ``session/fork`` answers a new session id, and
+  ``session/list`` lists the sessions with their folders, ``list_page`` (100)
+  to a page, when they are offered. ``fork`` or ``delete`` set to ``fail``
+  answers that request with an error; ``delete`` set to ``exit`` exits
+  without answering it.
 
 Every answer of the client to a request the agent made is appended to
 ``$HOME/.oa-fake/<cli>-answers.jsonl``.
@@ -89,6 +101,7 @@ class Shape:
     session_gone: dict = field(
         default_factory=lambda: {"code": -32603, "message": "Internal error: Session not found"}
     )
+    session_capabilities: dict = field(default_factory=lambda: {"resume": {}, "close": {}})
 
 
 def send(message: dict) -> None:
@@ -135,11 +148,14 @@ class Agent:
                 return message
 
     def models(self) -> list[str]:
+        if self.settings.get("no_models"):
+            return []
         models = self.settings.get("models") or ["fake/default", "fake/other"]
         return [str(model) for model in models]
 
     def current_model(self) -> str:
-        return self.model or self.models()[0]
+        offered = self.models()
+        return self.model or (offered[0] if offered else "")
 
     def config_options(self) -> list[dict]:
         models = self.models()
@@ -171,12 +187,50 @@ class Agent:
             return {}
         return loaded if isinstance(loaded, dict) else {}
 
-    def remember(self, session_id: str, reply: str) -> None:
+    def remember(self, session_id: str, reply: str, cwd: object = None) -> None:
         sessions = self.sessions()
-        sessions[session_id] = {"reply": reply}
+        kept = sessions.get(session_id) or {}
+        sessions[session_id] = {**kept, "reply": reply}
+        if isinstance(cwd, str):
+            sessions[session_id]["cwd"] = cwd
+        self.store(sessions)
+
+    def store(self, sessions: dict) -> None:
         os.makedirs(fake.knob_dir(), exist_ok=True)
         with open(self.path("sessions.json"), "w", encoding="utf-8") as handle:
             json.dump(sessions, handle)
+
+    def fork(self, request_id: object, params: dict) -> None:
+        if self.settings.get("fork") == "fail":
+            self.error(request_id, -32603, "Internal error: fork failed")
+            return
+        forked = f"ses_fork{fake.count(self.shape.cli, 'sessions')}"
+        self.remember(forked, "", params.get("cwd"))
+        send({"jsonrpc": "2.0", "id": request_id, "result": {"sessionId": forked}})
+
+    def delete(self, request_id: object, params: dict) -> None:
+        if self.settings.get("delete") == "fail":
+            self.error(request_id, -32603, "Internal error: delete failed")
+            return
+        if self.settings.get("delete") == "exit":
+            os._exit(0)
+        sessions = self.sessions()
+        sessions.pop(str(params.get("sessionId")), None)
+        self.store(sessions)
+        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+
+    def list_sessions(self, request_id: object, params: dict) -> None:
+        listed = [
+            {"sessionId": session, "cwd": entry.get("cwd", ""), "updatedAt": "2026-12-15T00:00:00Z"}
+            for session, entry in self.sessions().items()
+            if isinstance(entry, dict)
+        ]
+        size = int(self.settings.get("list_page", 100))
+        start = int(params.get("cursor") or 0)
+        result: dict = {"sessions": listed[start : start + size]}
+        if start + size < len(listed):
+            result["nextCursor"] = str(start + size)
+        send({"jsonrpc": "2.0", "id": request_id, "result": result})
 
     def mount(self, servers: object) -> None:
         for server in servers if isinstance(servers, list) else []:
@@ -490,17 +544,62 @@ class Agent:
         self.chunk("Working")
         self.wait_cancel(deaf=deaf)
 
+    def flood(self) -> None:
+        """Knob: ``flood_bytes`` (1 MB) of reply text after "Working", in 64 KB chunks."""
+        self.chunk("Working")
+        left = int(self.settings.get("flood_bytes") or 1024 * 1024)
+        while left > 0:
+            self.chunk("x" * min(left, 64 * 1024))
+            left -= 64 * 1024
+        self.wait_cancel()
+
     def stream_error(self, words: str) -> None:
+        """Knobs: ``extra`` follows the line's fields, and ``body_bytes`` writes a
+        request body that long after them, or before ``error.error`` when
+        ``body_first``, the whole line in 4 KB writes."""
         provider, _, model = self.current_model().partition("/")
         line = STREAM_ERROR.format(
             provider=provider, model=model, session=self.session, words=words
         )
         extra = self.settings.get("extra")
-        sys.stderr.write(line + (f" {extra}" if extra else "") + "\n")
-        sys.stderr.flush()
+        line += f" {extra}" if extra else ""
+        size = int(self.settings.get("body_bytes") or 0)
+        if size:
+            said = '{\\"role\\":\\"user\\",\\"content\\":\\"sell INFY at 1500\\"},'
+            body = f'error.requestBodyValues="[{said * (size // len(said))}]"'
+            if self.settings.get("body_first"):
+                head, _, error = line.partition(" error.error=")
+                line = f"{head} {body} error.error={error}"
+            else:
+                line = f"{line} {body}"
+        data = (line + "\n").encode("utf-8")
+        for start in range(0, len(data), 4096):
+            sys.stderr.buffer.write(data[start : start + 4096])
+            sys.stderr.buffer.flush()
 
     def retry_free(self) -> None:
         self.stream_error(FREE_LIMIT)
+        self.wait_cancel()
+
+    def retry_info(self) -> None:
+        error = {
+            "type": str(self.settings.get("error_type") or "provider.internal"),
+            "message": str(self.settings.get("message") or OVERLOADED),
+        }
+        for attempt in (1, 2):
+            self.update(
+                {
+                    "sessionUpdate": "session_info_update",
+                    "_meta": {
+                        "opencode/retry": {
+                            "attempt": attempt,
+                            "nextRetryAt": "2026-12-15T10:00:00.000Z",
+                            "error": error,
+                        }
+                    },
+                }
+            )
+            time.sleep(1.5)
         self.wait_cancel()
 
     def retry_busy(self) -> None:
@@ -517,7 +616,8 @@ class Agent:
         self.result()
 
     def prompt_error(self, code: int, message: str) -> None:
-        data = None if code == -32000 else {"service": "session", "errorName": "APIError"}
+        name = str(self.settings.get("error_type", "APIError"))
+        data = None if code == -32000 else {"service": "session", "errorName": name}
         self.error(self.prompt_id, code, message, data)
 
     def exit_early(self) -> int:
@@ -530,7 +630,7 @@ class Agent:
             "promptCapabilities": {"image": True, "embeddedContext": True},
         }
         if self.settings.get("session") != "no-resume":
-            capabilities["sessionCapabilities"] = {"resume": {}, "close": {}}
+            capabilities["sessionCapabilities"] = dict(self.shape.session_capabilities)
         send(
             {
                 "jsonrpc": "2.0",
@@ -548,7 +648,7 @@ class Agent:
         mode = self.settings.get("session", "happy")
         if method == "session/new":
             self.session = f"ses_fake{fake.count(self.shape.cli, 'sessions')}"
-            self.remember(self.session, "")
+            self.remember(self.session, "", params.get("cwd"))
         else:
             wanted = str(params.get("sessionId") or "")
             if mode == "gone" or wanted not in self.sessions():
@@ -640,6 +740,7 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "hang": Agent.hang,
     "grow": Agent.hang,
     "hang-deaf": lambda agent: agent.hang(deaf=True),
+    "flood": Agent.flood,
     "own-open": Agent.own_open,
     "own-open-deaf": lambda agent: agent.own_open(deaf=True),
     "error-auth": lambda agent: agent.prompt_error(-32000, "Authentication required"),
@@ -652,6 +753,7 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     "exit-early": Agent.exit_early,
     "retry-free": Agent.retry_free,
     "retry-busy": Agent.retry_busy,
+    "retry-info": Agent.retry_info,
     "retry-recovers": Agent.retry_recovers,
     "silent": Agent.wait_cancel,
 }
@@ -659,6 +761,10 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
 
 def serve(shape: Shape, settings: dict, agent: Agent | None = None) -> int:
     agent = agent if agent is not None else Agent(shape, settings)
+    for piece in settings.get("stderr_first") or ():
+        sys.stderr.buffer.write(str(piece).encode("utf-8"))
+        sys.stderr.buffer.flush()
+        time.sleep(0.3)
     try:
         while True:
             message = agent.read()
@@ -674,6 +780,12 @@ def serve(shape: Shape, settings: dict, agent: Agent | None = None) -> int:
                 agent.open_session(request_id, method, params)
             elif method == "session/set_config_option":
                 agent.set_option(request_id, params)
+            elif method == "session/delete" and "delete" in shape.session_capabilities:
+                agent.delete(request_id, params)
+            elif method == "session/fork" and "fork" in shape.session_capabilities:
+                agent.fork(request_id, params)
+            elif method == "session/list" and "list" in shape.session_capabilities:
+                agent.list_sessions(request_id, params)
             elif method == "authenticate":
                 agent.authenticate(request_id, params)
             elif method == "session/prompt":
