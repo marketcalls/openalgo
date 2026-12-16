@@ -42,6 +42,7 @@ from services.agent.commands import prompt as command_prompt
 from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CLAUDE_CODE, CODEX
 from services.agent.engines import bridge_host, confinement, discovery, retest
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.approvals import RequestKind
@@ -324,7 +325,7 @@ def turn_refusal(spec: EngineSpec) -> str | None:
         return f"{spec.title} is switched off for chats. Turn it on in Agent settings."
     if switch.confinement != "confined":
         return confinement.untested_turn_sentence(spec.title)
-    return program_refusal(spec) or _changed(spec, switch)
+    return engine_keys.refusal(spec) or program_refusal(spec) or _changed(spec, switch)
 
 
 def later_update(spec: EngineSpec) -> str:

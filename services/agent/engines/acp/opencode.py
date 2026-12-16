@@ -67,6 +67,7 @@ from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.procs import ProbeOutput, user_home
 from services.agent.engines.spec import (
     Confinement,
+    EngineKey,
     EngineModel,
     EngineSpec,
     Install,
@@ -85,6 +86,22 @@ from services.agent.frames import ErrorKind
 
 TITLE = "OpenCode"
 MEMORY_CAP_MB = 4096
+#: The keys a trader may save for OpenCode, by the variable opencode reads each
+#: from: OpenCode Zen's and Go's (opencode 2.5.1 reads ``OPENCODE_API_KEY``
+#: for both), then each provider's, as models.dev names them.
+KEYS: tuple[EngineKey, ...] = (
+    EngineKey("OPENCODE_API_KEY", "OpenCode Zen and Go"),
+    EngineKey("ANTHROPIC_API_KEY", "Anthropic"),
+    EngineKey("OPENAI_API_KEY", "OpenAI"),
+    EngineKey("GEMINI_API_KEY", "Google Gemini"),
+    EngineKey("GOOGLE_API_KEY", "Google"),
+    EngineKey("DEEPSEEK_API_KEY", "DeepSeek"),
+    EngineKey("GROQ_API_KEY", "Groq"),
+    EngineKey("KIMI_API_KEY", "Kimi"),
+    EngineKey("MOONSHOT_API_KEY", "Moonshot AI"),
+    EngineKey("MINIMAX_API_KEY", "MiniMax"),
+    EngineKey("CLINE_API_KEY", "Cline"),
+)
 _PROGRAM_DATA = "C:\\ProgramData"
 _MANAGED_PLIST = "ai.opencode.managed.plist"
 MAX_MODELS = 500
@@ -1091,6 +1108,7 @@ SPEC = EngineSpec(
     hooks={"stderr_logged": logged_stderr},
     sign_ins=signins.snapshot,
     bridge_mount="acp_stdio",
+    keys=KEYS,
     confinement=Confinement(
         lever=(
             "OPENCODE_PERMISSION denies every permission by name and by *, and allows only "

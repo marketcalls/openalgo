@@ -138,6 +138,7 @@ from services.agent.commands import settings as command_settings
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
 from services.agent.engines import standalone as engine_standalone
@@ -2554,6 +2555,7 @@ def _engine_snapshot(
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
         "own_copy": engine_standalone.state_of(spec),
+        "keys": engine_keys.states(spec),
         "models": _engine_models(row["models"]),
         "models_note": (row["models"] or {}).get("note"),
         "test_model": test_model,
@@ -2764,6 +2766,74 @@ def install_engine(kind: str):
     if not started:
         return _error(f"OpenAlgo is installing {spec.title} already.", 409)
     return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/keys/<env>", methods=["PUT"])
+@check_session_validity
+@_api_limit
+def save_engine_key(kind: str, env: str):
+    """Seal an API key for the engine in OpenAlgo's vault. Its children get it
+    in their environment, never written to a file, and a check follows.
+
+    Body: ``{key}``.
+
+    Returns:
+        ``{data: {keys: [EngineKeyState]}, message}``; 404 for a key the engine
+        does not take; 400 for a value that is not one key; 500 when the vault
+        saved nothing.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body, refusal = _json_body()
+    if refusal:
+        return refusal
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    try:
+        key = engine_keys.save(spec, env, body.get("key"))
+    except engine_keys.KeyRefused as exc:
+        return _error(exc.sentence, exc.status)
+    logger.info("Engine %s key %s saved", kind, env)
+    engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings), rescan=False)
+    return _ok(
+        {
+            "data": {"keys": engine_keys.states(spec)},
+            "message": f"The {key.provider} key is saved for {spec.title}. OpenAlgo is checking "
+            f"{spec.title} again.",
+        }
+    )
+
+
+@agent_bp.route("/api/engines/<kind>/keys/<env>", methods=["DELETE"])
+@check_session_validity
+@_api_limit
+def remove_engine_key(kind: str, env: str):
+    """Remove an API key saved for the engine, and check it again.
+
+    Returns:
+        ``{data: {keys: [EngineKeyState]}, message}``; 404 for a key the engine
+        does not take; 500 when it stays.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    try:
+        key = engine_keys.remove(spec, env)
+    except engine_keys.KeyRefused as exc:
+        return _error(exc.sentence, exc.status)
+    logger.info("Engine %s key %s removed", kind, env)
+    engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings), rescan=False)
+    return _ok(
+        {
+            "data": {"keys": engine_keys.states(spec)},
+            "message": f"The {key.provider} key is removed from {spec.title}.",
+        }
+    )
 
 
 @agent_bp.route("/api/engines/<kind>", methods=["PUT"])

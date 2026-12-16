@@ -17,7 +17,6 @@ from typing import Any
 
 from flask import has_request_context
 
-from database import agent_db
 from database.agent_vault import SecretUnreadable
 from services.agent.engines.spec import EngineKey, EngineSpec
 from utils import real_threading
@@ -63,6 +62,8 @@ def key_of(spec: EngineSpec, env: str) -> EngineKey:
 
 
 def _read(spec: EngineSpec) -> _Held:
+    from database import agent_db
+
     values: dict[str, str] = {}
     unreadable: list[str] = []
     for key in spec.keys:
@@ -137,6 +138,8 @@ def refusal(spec: EngineSpec) -> str | None:
 def states(spec: EngineSpec) -> list[dict[str, Any]]:
     """``EngineKeyState`` for each key ``spec`` takes: whether one is saved and
     opens here, and its fingerprint, never the key."""
+    from database import agent_db
+
     names = [agent_db.engine_secret_name(spec.kind, key.env) for key in spec.keys]
     rows = agent_db.describe_secrets(names)
     out: list[dict[str, Any]] = []
@@ -149,7 +152,7 @@ def states(spec: EngineSpec) -> list[dict[str, Any]]:
                 "provider": key.provider,
                 "saved": row is not None,
                 "readable": readable if row is not None else None,
-                "fingerprint": row["fingerprint"] if readable and row else None,
+                "fingerprint": row["fingerprint"] if row is not None and readable else None,
             }
         )
     return out
@@ -162,6 +165,8 @@ def save(spec: EngineSpec, env: str, value: object) -> EngineKey:
         KeyRefused: 404 for a name ``spec`` does not take, 400 for a value that
             is not one key, 500 when the vault saved nothing.
     """
+    from database import agent_db
+
     key = key_of(spec, env)
     text = value.strip() if isinstance(value, str) else ""
     if not _KEY.fullmatch(text):
@@ -182,6 +187,8 @@ def remove(spec: EngineSpec, env: str) -> EngineKey:
     Raises:
         KeyRefused: 404 for a name ``spec`` does not take, 500 when it stays.
     """
+    from database import agent_db
+
     key = key_of(spec, env)
     name = agent_db.engine_secret_name(spec.kind, env)
     removed = agent_db.delete_secret(name)

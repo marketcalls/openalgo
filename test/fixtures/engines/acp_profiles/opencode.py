@@ -264,7 +264,9 @@ def handle(argv: list[str], settings: dict) -> int | None:
             "switches": {
                 name: value
                 for name, value in os.environ.items()
-                if name.startswith("OPENCODE_") and name != "OPENCODE_PERMISSION"
+                if name.startswith("OPENCODE_")
+                and name != "OPENCODE_PERMISSION"
+                and not name.endswith("_API_KEY")
             },
         }
         fake.append_line(os.path.join(fake.knob_dir(), f"{CLI}-config-calls.jsonl"), given)

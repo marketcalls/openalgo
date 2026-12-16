@@ -82,6 +82,7 @@ from subprocess import list2cmdline
 from typing import Any
 
 from services.agent import events
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import procs, standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.models import EngineModels, engine_models, outdated_models
@@ -846,7 +847,7 @@ def probe_engine(
     if isinstance(chosen, EngineState):
         return replace(chosen, candidates=found, cli_path=cli_path)
     spec = spec.at_version(chosen.version)
-    status_env = child_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
+    status_env = engine_env(spec, "status", search_path=search, tmp_dir=tmp, source=source)
 
     in_place = can_update_in_place(chosen.path)
     reason = None
@@ -863,7 +864,7 @@ def probe_engine(
             spec,
             chosen.argv,
             signed_in=sign_in.signed_in,
-            env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
+            env=engine_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
             cwd=cwd,
             fresh=fresh_models,
         )
@@ -1115,13 +1116,28 @@ def reset_state() -> None:
         _turn_passed.clear()
 
 
+def engine_env(
+    spec: EngineSpec,
+    purpose: str,
+    *,
+    search_path: str,
+    tmp_dir: Path | None,
+    source: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """``procs.child_env`` and the keys the trader saved for ``spec``
+    (:mod:`services.agent.engines.keys`), for every purpose but a version probe."""
+    env = child_env(spec, purpose, search_path=search_path, tmp_dir=tmp_dir, source=source)
+    env.update(engine_keys.for_child(spec, purpose))
+    return env
+
+
 def env_for(spec: EngineSpec, purpose: str, *, tmp_dir: Path | None) -> dict[str, str]:
-    """``procs.child_env`` with the cached search path as ``PATH``.
+    """:func:`engine_env` with the cached search path as ``PATH``.
 
     The first call builds the search path, which can take seconds: real
     threads only.
     """
-    return child_env(spec, purpose, search_path=os.pathsep.join(search_path()), tmp_dir=tmp_dir)
+    return engine_env(spec, purpose, search_path=os.pathsep.join(search_path()), tmp_dir=tmp_dir)
 
 
 def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str | None:
@@ -1137,6 +1153,9 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     Raises:
         ScratchRootError: The probe folder could not be made.
     """
+    unopened = engine_keys.refusal(spec)
+    if unopened is not None:
+        return unopened
     check = spec.status
     if check is None:
         return None
