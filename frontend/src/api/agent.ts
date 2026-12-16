@@ -1315,6 +1315,16 @@ export interface CatalogAi {
   /** The model the AI runs when none is chosen, by name. */
   default: string | null
   models: CatalogAiModel[]
+  /** How to name a model typed by hand, for an engine that runs models its list lacks; null otherwise. */
+  typed: CatalogTyped | null
+}
+
+/** Models an engine runs that its list lacks, typed by hand as `provider/model`. */
+export interface CatalogTyped {
+  /** A typed model's name is this prefix and its `provider/model` id. */
+  name_prefix: string
+  /** The providers it lists a model of now: a typed model runs only under one of them. */
+  providers: string[]
 }
 
 /** Every AI the trader can pick from, in menu order: sign-ins, API keys, this computer. */

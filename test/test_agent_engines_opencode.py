@@ -3290,9 +3290,9 @@ class TestTypedModelRules:
             "-openai/gpt-7",
             "open ai/gpt-7",
             "openai/gpt 7",
-            "openai/gpt-7\n",
+            "openai/gpt\n7",
             "openai/--model",
-            "openai/gpt_7",
+            "openai/gpt@7",
             "openai/gpt-7é",
             f"{'p' * 65}/gpt-7",
             f"openai/{'m' * 130}",
@@ -3444,3 +3444,15 @@ class TestTypedModels:
             frame.get("message") == model_not_offered("OpenCode", TYPED_GO) for frame in frames
         ), frames
         assert "session/prompt" not in [m.get("method") for m in sent_to_opencode(engines.home)]
+
+
+def test_a_model_typed_by_hand_needs_the_sign_in_of_its_provider():
+    saved = opencode.typed_saved_id(TYPED_GO)
+    assert saved is not None
+    signins.remember_providers([("opencode-go", "OpenCode Go", "api")])
+    try:
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) is None
+        signins.remember_providers([])
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) == "OpenCode Go"
+    finally:
+        signins.forget()

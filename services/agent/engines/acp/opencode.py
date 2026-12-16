@@ -290,6 +290,10 @@ def _declared(model: str | None, spec: EngineSpec) -> dict[str, Any]:
     return {provider: {"models": {name: {}}}}
 
 
+def missing_sign_in(model: str, listed: Collection[str]) -> str | None:
+    return signins.missing(option_value(model), listed)
+
+
 def typed_row_name(model: str | None) -> str:
     typed = typed_model(model)
     return f"{signins.row_name(typed)} (typed by hand)" if typed else signins.row_name(model)
@@ -1259,7 +1263,7 @@ SPEC = EngineSpec(
 SPEC_2 = replace(
     SPEC,
     min_version=MIN_VERSION_2,
-    sign_in=replace(SPEC.sign_in, missing=signins.missing),
+    sign_in=replace(SPEC.sign_in, missing=missing_sign_in),
     status=StatusCheck(
         args=("auth", "list", "--standalone", "--format", "json"),
         parse=parse_integrations,
