@@ -167,6 +167,24 @@ def test_the_backup_never_copies_appusers_home() -> None:
     assert HOME not in backup.group(1) and discovery.DOCKER_HOME_VOLUME not in backup.group(1)
 
 
+def test_a_rerun_keeps_the_opencode_already_in_the_container() -> None:
+    installs = re.search(r"^install_engines\(\) \{\n.*?^\}\n", _installer(), re.S | re.M)
+    command, _note = install_command(get_spec("opencode"), DOCKER)
+    assert installs is not None and command is not None
+    guarded = re.search(
+        r"\n\s*if sudo docker exec openalgo-web test -e "
+        + re.escape(PROGRAMS["opencode"])
+        + r"; then\n(?P<kept>.*?)\n\s*else\n(?P<installs>.*?)\n\s*fi\n",
+        installs.group(0),
+        re.S,
+    )
+
+    assert guarded is not None
+    assert f"sudo {command.replace(' -it ', ' ')}" in guarded["installs"]
+    assert "opencode.ai" not in guarded["kept"] and "log " in guarded["kept"]
+    assert installs.group(0).count("opencode.ai/install") == 1
+
+
 def test_opencode_installs_and_signs_in_inside_the_container() -> None:
     spec = get_spec("opencode")
     program = f"{HOME}/.opencode/bin/opencode"

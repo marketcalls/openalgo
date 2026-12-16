@@ -6,9 +6,11 @@ and for this install's own folder for the engine:
 
     python scripts/engine_sign_in_command.py opencode
 
-It runs only the engine's ``--version``, signs nothing in and prints only the
-command. Exit status 1: the engine is not installed or did not answer; 2: no
-such engine.
+It runs only the engine's ``--version`` and signs nothing in. For an engine
+whose folder is this install's own, it reads this install's engine name from
+the agent database, and stores one there when there is none yet. It prints
+only the command. Exit status 1: the engine is not installed or did not
+answer; 2: no such engine.
 """
 
 from __future__ import annotations

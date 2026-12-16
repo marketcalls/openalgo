@@ -93,8 +93,13 @@ install_engines() {
         || log "Codex did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
     sudo docker exec openalgo-web bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash' \
         || log "Grok Build did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
-    sudo docker exec openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash' \
-        || log "OpenCode did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    # OpenCode's default installer installs OpenCode 1, over an OpenCode 2 too.
+    if sudo docker exec openalgo-web test -e /home/appuser/.opencode/bin/opencode; then
+        log "OpenCode is already in the container and is kept as it is." "$GREEN"
+    else
+        sudo docker exec openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash' \
+            || log "OpenCode did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    fi
     sudo docker exec openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' \
         || log "Antigravity did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
 }
