@@ -31,6 +31,7 @@ from agent_engines_harness import (
     sample_env_names,
     scratch_agent_db,
     set_knobs,
+    settle_engine_checks,
     signed_in,
     wait_until,
 )
@@ -95,6 +96,7 @@ def engines(monkeypatch, tmp_path, store):
     engine_run.reset_state()
     engine_chat.reset_state()
     bridge_host.stop()
+    settle_engine_checks()
     discovery.reset_state()
     stream_registry._reset_for_tests()
 
