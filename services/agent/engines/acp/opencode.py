@@ -286,6 +286,10 @@ def unoffered_refused_2(text: str, name: str, _arguments: object) -> bool:
     ``name`` is the call's name as the turn shows it, cut to its length. The
     turn shows a call of a tool its bridge offers as ``mcp__<bridge>__<tool>``,
     never by OpenCode's name for it, so words that name that tool never match.
+    The cut makes two names longer than 64 characters that share their first
+    61 compare equal. That is harmless: a refused call ran nothing, and the
+    only call it could hide is an unoffered tool that did run, the breach
+    class the known open risk below names.
 
     Known open risk: a tool OpenCode did run, its shell or a tool of an
     operator's MCP server, can fail with these exact words as its whole output,
