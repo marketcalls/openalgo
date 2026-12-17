@@ -106,7 +106,8 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``exec_delay``: seconds ``command/exec`` takes.
 - ``escalation``: the command's approval asks to leave Codex's sandbox:
   ``retry`` (codex-cli 0.174.0's retry after its sandbox blocked the command)
-  or ``widen`` (more folders than the sandbox allows).
+  or ``widen`` (more folders than the sandbox allows); ``elsewhere`` asks to run
+  the command in the work folder's parent.
 
 ``stderr_first``: pieces ``app-server`` writes to stderr as it starts.
 
@@ -884,13 +885,14 @@ class Session:
                 leaving["reason"] = RETRY_UNSANDBOXED
             elif escalation == "widen":
                 leaving["additionalPermissions"] = {"fileSystem": {"write": [os.path.dirname(cwd)]}}
+            asked_cwd = os.path.dirname(cwd) if escalation == "elsewhere" else cwd
             asked = self.ask(
                 "item/commandExecution/requestApproval",
                 threadId=self.thread,
                 turnId=self.turn,
                 itemId="cmd-1",
                 command=command,
-                cwd=cwd,
+                cwd=asked_cwd,
                 startedAtMs=0,
                 **leaving,
             )

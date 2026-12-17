@@ -1017,8 +1017,8 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
     change them.
 
     Raises:
-        EngineRefusal: 500 when the bridge could not be opened; 400 when the last
-            check of Codex's sandbox on this program saw a command escape it.
+        EngineRefusal: 500 when the bridge could not be opened; 400 on Windows when a
+            Codex turn below Full access runs on a program never tested.
         SQLAlchemyError: The engine's saved switch could not be read.
     """
     proving = sandbox_to_prove(context, spec)

@@ -72,8 +72,9 @@ class EngineCommands:
         user_id: The trader.
         conversation_id: The chat, for the record.
         engine_kind: ``claude_code`` or ``codex``, which names a saved command's kind.
-        sandbox_fingerprint: The Codex program whose own sandbox the turn proves before
-            its thread starts (:mod:`.codex_canary`); None when already proved, or not asked.
+        sandbox_fingerprint: The Codex program whose own sandbox the turn proves, or finds
+            proved, before its thread starts (:mod:`.codex_canary`); None for a turn that
+            checks none: Full access, commands off, or a program never tested off Windows.
     """
 
     grant: CommandGrant

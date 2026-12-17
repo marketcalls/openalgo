@@ -1109,8 +1109,10 @@ class CodexStream:
             )
             return self._refuse(codex_turn.sandbox_off(title))
         subject = self._sandbox_subject(sandbox)
-        if subject is None or self._flight is not None:
+        if subject is None:
             return self._open_thread()
+        if self._flight is not None:
+            return self._sandbox_result(codex_canary.outcome(self._flight) or codex_canary.NOT_RUN)
         found = codex_canary.proof_for(self._spec.kind, subject)
         if found is not None:
             return self._sandbox_result(found)

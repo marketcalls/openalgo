@@ -89,7 +89,6 @@ ASKING_DECISIONS = frozenset({"prompt", "forbidden"})
 RULE_CALLS = frozenset({"prefix_rule", "network_rule"})
 MAX_RULES_BYTES = 1024 * 1024
 MAX_SHOWN_OUTPUT = 4000
-OUTSIDE_FOLDER = "Commands run only in the bot's work folder."
 
 
 def trusted_project(layers: object) -> str | None:

@@ -1037,9 +1037,16 @@ class TestCodexWindowsSandbox:
         assert "did not switch its own tools off" not in errors[0]
         assert cards(frames) == [] and ran(noted) == []
 
-    @pytest.mark.parametrize("escalation", ["retry", "widen"])
+    @pytest.mark.parametrize(
+        ("escalation", "said"),
+        [
+            ("retry", codex_commands.LEFT_SANDBOX),
+            ("widen", codex_commands.LEFT_SANDBOX),
+            ("elsewhere", codex_commands.OUTSIDE_FOLDER),
+        ],
+    )
     def test_codex_asking_to_run_a_command_outside_its_sandbox_is_declined_without_a_card(
-        self, app: Any, engines: Any, work: Path, tmp_path: Path, escalation: str
+        self, app: Any, engines: Any, work: Path, tmp_path: Path, escalation: str, said: str
     ) -> None:
         model = ready(app, "codex")
         commands_at("ask", work)
@@ -1052,7 +1059,8 @@ class TestCodexWindowsSandbox:
         assert frames[-1]["type"] == "done"
         ended = [f for f in frames if f["type"] == "tool_end" and f["name"] == "run_command"]
         assert ended and not ended[-1]["ok"]
-        assert ended[-1]["result"] == codex_commands.LEFT_SANDBOX
+        assert ended[-1]["result"] == said
+        assert said.startswith("OpenAlgo declined this command")
 
 
 def confined_fingerprint() -> str:
