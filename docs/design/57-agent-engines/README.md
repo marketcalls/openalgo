@@ -1081,8 +1081,12 @@ currently available. Please use a tool from the available tool list.'
 `bash` or `Bash` as one of `shell`, so a bash call's refusal names `shell`
 (`opencode.REPAIRED_2`). That counts as a refusal (`AcpLaunch.denied`,
 `opencode.unoffered_refused_2`) only as the whole text of a failed call
-whose tool it names, or the tool the repair runs that call as, and never
-for a name under OpenAlgo's bridge prefix `oa_`; anything else is a breach.
+whose tool it names, or the tool the repair runs that call as, compared at
+the 64 characters a call's name is shown in; anything else is a breach. A
+call of a tool this turn's bridge offers is shown as
+`mcp__<bridge>__<tool>`, never by OpenCode's name for it, so a refusal that
+names that tool stays a breach; a name under another chat's bridge prefix
+is a tool OpenCode does not have here, and its refusal counts.
 Known open risk: a tool OpenCode did run, its shell or a tool of an
 operator's MCP server, could fail with those words as its whole output; CI's
 real-program check configures such a server and requires that OpenCode
@@ -1254,9 +1258,15 @@ continue it.
   session for the chat) or a new chat. On a session the turn opened
   (`AcpLaunch.fresh_session_error`) the estimate is OpenCode's own
   instructions and tools with the message, so a new session would meet it
-  again, and the trader reads `opencode.WINDOW_TOO_SMALL`, which names a
-  model with a larger window. Words that name a cause with a sentence of
-  its own, such as a busy service, get that sentence.
+  again, and the trader reads `opencode.WINDOW_TOO_SMALL`, which names an
+  OpenCode model with a larger window or a new chat on another model, since
+  the chat stays on OpenCode. Once a call of a tool the turn's bridge
+  offers has reached the bridge and ended on that session
+  (`AcpLaunch.fresh_session_error_after_tools`), the
+  estimate counts the reply's own tool results too, and the trader reads
+  `opencode.RESULTS_FILLED_WINDOW`, which also says to ask for less in one
+  message. Words that name a cause with a sentence of its own, such as a
+  busy service, get that sentence.
 - Models: `opencode models`, one `provider/model` per line, at most 500.
 - Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
   resets, with no total limit. The bridge child sends
