@@ -7,14 +7,8 @@
  */
 
 import { lazy, Suspense, useState } from 'react'
-import {
-  type CardHead,
-  type ChosenView,
-  type DataTable,
-  dashboardMarkup,
-  readDataView,
-  tableMarkup,
-} from '@/lib/agent/dataView'
+import { type ChosenView, type DataTable, readDataView } from '@/lib/agent/dataView'
+import { cardHead, chartMarkup, invalidMarkup, tableMarkup } from '@/lib/agent/dataViewParts'
 import { cn } from '@/lib/utils'
 import { Unreadable } from './live'
 import { Note } from './snapshot/parts'
@@ -38,23 +32,6 @@ export function DataViewCard({ spec, title, source, className }: DataViewCardPro
   return <DataViewFrame view={view} title={title} source={source} className={className} />
 }
 
-/** The card's subtitle: what kind of view it is, and the period a view over time spans. */
-function subtitleOf(view: ChosenView): string | undefined {
-  const chart = view.chart
-  const kind = chart ? VIEW_NAMES[chart.view] : undefined
-  const period =
-    chart && (chart.view === 'lines' || chart.view === 'stacked_bars')
-      ? `${chart.labels[0]} to ${chart.labels[chart.labels.length - 1]}`
-      : undefined
-  const words = [kind, period].filter(Boolean).join(' · ')
-  return words || undefined
-}
-
-/** The library's empty Card, which it draws in its "could not be drawn" state. */
-function invalidMarkup(head: CardHead): string {
-  return `root = Dashboard([Section("", [Row([Card(${JSON.stringify(head.title)}, [], "full")])])])`
-}
-
 function DataViewFrame({
   view,
   title,
@@ -70,13 +47,13 @@ function DataViewFrame({
   const [segmented, setSegmented] = useState(false)
   const [failed, setFailed] = useState<Side | null>(null)
   const heading = title || 'Data'
-  const head: CardHead = { title: heading, subtitle: subtitleOf(view) }
+  const head = cardHead(view, heading)
   const charted = view.chart !== null && side === 'chart'
   const markup =
     failed === side
       ? invalidMarkup(head)
       : charted && view.chart
-        ? dashboardMarkup(view.chart, segmented, head)
+        ? chartMarkup(view.chart, segmented, head)
         : tableMarkup(view.table, head)
   const drawn = (
     <Suspense fallback={<CardSkeleton />}>
@@ -167,18 +144,6 @@ function leftOut(table: DataTable, reason: string | null): string[] {
     notes.push(`${table.dropped} more ${rows} read than this view holds.`)
   }
   return notes
-}
-
-const VIEW_NAMES: Record<string, string> = {
-  rank_bars: 'Ranking',
-  diverging_bars: 'Change',
-  donut: 'Parts of a whole',
-  stacked_bars: 'Parts over time',
-  lines: 'Over time',
-  dumbbell: 'Before and after',
-  meter: 'In its range',
-  compare: 'Side by side',
-  hero: 'Headline',
 }
 
 function Toggle({

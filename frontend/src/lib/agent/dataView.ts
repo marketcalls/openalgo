@@ -365,9 +365,11 @@ export function figureText(value: number, shown: FigureFormat): string {
   return columnFormatter({ format: shown }, [value])(value)
 }
 
-type Lang = string | number | boolean | null | Lang[] | { [key: string]: Lang } | Call
+/** A value written as OpenUI Lang: a component call, or plain data. */
+export type Lang = string | number | boolean | null | Lang[] | { [key: string]: Lang } | Call
 
-class Call {
+/** A component in OpenUI Lang, written `Name(arg, ...)`. */
+export class Call {
   readonly name: string
   readonly args: Lang[]
 
@@ -383,7 +385,7 @@ function plainNumber(value: number): string {
   return value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 })
 }
 
-function write(value: Lang): string {
+export function write(value: Lang): string {
   if (value instanceof Call) return `${value.name}(${value.args.map(write).join(', ')})`
   if (value === null) return 'null'
   if (typeof value === 'boolean') return String(value)
@@ -396,7 +398,7 @@ function write(value: Lang): string {
 }
 
 /** The library's format for one of ours: Indian digits come from the build's locale switch. */
-function libraryFormat(shown: FigureFormat, rebased = false): Lang {
+export function libraryFormat(shown: FigureFormat, rebased = false): Lang {
   if (rebased) return { type: 'number', decimals: 1 }
   switch (shown) {
     case 'percent':
@@ -411,16 +413,15 @@ function libraryFormat(shown: FigureFormat, rebased = false): Lang {
 /** The two words a diverging bar's sides are named by. */
 export const DIVERGING_SIDES = ['Up', 'Down'] as const
 
-/** The library Card's head: what is plotted, and its period or kind. */
+/** The library Card's head: what is plotted, and what kind of view or period. */
 export interface CardHead {
   title: string
   subtitle?: string
 }
 
-const NO_HEAD: CardHead = { title: '' }
-
 /**
- * The OpenUI Lang the dashboard library draws `chart` from.
+ * The OpenUI Lang the dashboard library draws `chart` from, or `null` for the
+ * views drawn from the library's figures (meter, compare, hero).
  *
  * The chart sits in a one-card dashboard: the library's styles are mounted by
  * its `Dashboard` root, so a chart drawn without it is unstyled.
@@ -432,8 +433,8 @@ const NO_HEAD: CardHead = { title: '' }
 export function dashboardMarkup(
   chart: DataChart,
   segmented = false,
-  head: CardHead = NO_HEAD
-): string {
+  head: CardHead = { title: '' }
+): string | null {
   let root: Call
   switch (chart.view) {
     case 'rank_bars':
@@ -480,105 +481,13 @@ export function dashboardMarkup(
       ])
       break
     default:
-      return figuresMarkup(chart, head)
+      return null
   }
-  return page([card(head, [root])])
-}
-
-function card(head: CardHead, content: Lang[]): Call {
-  return new Call('Card', [head.title, content, 'full', ...(head.subtitle ? [head.subtitle] : [])])
-}
-
-function page(cards: Call[]): string {
-  const rows = cards.map((one) => new Call('Row', [[one]]))
-  return `root = ${write(new Call('Dashboard', [[new Call('Section', ['', rows])]]))}`
-}
-
-/** A headline as a Stat, a reading in its range as a Stat over its low and high, a comparison as a Table. */
-function figuresMarkup(chart: Meter | Compare | Hero, head: CardHead): string {
-  switch (chart.view) {
-    case 'hero':
-      return page([
-        card(head, [
-          new Call('Stat', [
-            chart.value,
-            libraryFormat(chart.format),
-            null,
-            null,
-            chart.valueLabel,
-          ]),
-        ]),
-      ])
-    case 'meter': {
-      const shown = libraryFormat(chart.format)
-      return page([
-        card(head, [
-          new Call('Stat', [chart.value, shown, null, null, chart.valueLabel]),
-          new Call('KeyValues', [
-            [
-              new Call('KeyValue', [chart.lowLabel, chart.low, shown]),
-              new Call('KeyValue', [chart.highLabel, chart.high, shown]),
-            ],
-          ]),
-        ]),
-      ])
-    }
-    case 'compare':
-      return page([
-        card(head, [
-          new Call('Table', [
-            [
-              new Call('Column', ['Instrument', chart.labels, 'primary']),
-              ...chart.metrics.map(
-                (metric) =>
-                  new Call('Column', [
-                    metric.label,
-                    metric.values,
-                    'number',
-                    libraryFormat(metric.format),
-                  ])
-              ),
-            ],
-          ]),
-        ]),
-      ])
-  }
-}
-
-function cellText(value: Cell): Lang {
-  if (value === null || typeof value === 'number' || typeof value === 'string') return value
-  return String(value)
-}
-
-/**
- * The stored rows as the library's sortable, paged Table, a Card per result
- * when results have columns of their own. Times stay the text they were stored
- * as, on the Indian clock.
- */
-export function tableMarkup(table: DataTable, head: CardHead = NO_HEAD): string {
-  const tables = table.parts.length > 0 ? table.parts : [table]
-  return page(
-    tables.map((part, index) =>
-      card(tables.length > 1 ? { title: part.name ?? `Result ${index + 1}` } : head, [
-        new Call('Table', [
-          part.columns.map((column, at) => {
-            const values = part.rows.map((row) => row[at] ?? null)
-            if (column.kind === 'number') {
-              return new Call('Column', [
-                column.label,
-                values.map((value) => (typeof value === 'number' ? value : null)),
-                'number',
-                libraryFormat(column.format),
-              ])
-            }
-            return new Call('Column', [
-              column.label,
-              values.map(cellText),
-              at === 0 ? 'primary' : 'text',
-            ])
-          }),
-        ]),
-      ])
-    )
-  )
+  const card = new Call('Card', [
+    head.title,
+    [root],
+    'full',
+    ...(head.subtitle ? [head.subtitle] : []),
+  ])
+  return `root = ${write(new Call('Dashboard', [[new Call('Section', ['', [new Call('Row', [[card]])]])]]))}`
 }
