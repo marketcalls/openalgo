@@ -237,9 +237,7 @@ def get_order_book(auth):
         } - seen
         if today_ids:
             spot.extend(_spot_orders_by_ids(auth, sorted(today_ids)))
-        book = orders + spot
-        logger.info("CoinDCX order book response: %s", book)
-        return book
+        return orders + spot
     except BrokerBusyError:
         raise
     except Exception as e:
