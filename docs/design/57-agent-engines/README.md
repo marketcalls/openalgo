@@ -1143,9 +1143,14 @@ OpenAlgo does not know adds.
   session for the chat) or a new chat. On a session the turn opened
   (`AcpLaunch.fresh_session_error`) the estimate is OpenCode's own
   instructions and tools with the message, so a new session would meet it
-  again, and the trader reads `opencode.WINDOW_TOO_SMALL`, which names a
-  model with a larger window. Words that name a cause with a sentence of
-  its own, such as a busy service, get that sentence.
+  again, and the trader reads `opencode.WINDOW_TOO_SMALL`, which names an
+  OpenCode model with a larger window or a new chat on another model, since
+  the chat stays on OpenCode. Once a call of the turn's bridge tools has
+  ended on that session (`AcpLaunch.fresh_session_error_after_tools`), the
+  estimate counts the reply's own tool results too, and the trader reads
+  `opencode.RESULTS_FILLED_WINDOW`, which also says to ask for less in one
+  message. Words that name a cause with a sentence of its own, such as a
+  busy service, get that sentence.
 - Models: `opencode models`, one `provider/model` per line, at most 500.
 - Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
   resets, with no total limit. The bridge child sends

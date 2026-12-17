@@ -454,6 +454,23 @@ class TestTurns:
         (error,) = [frame for frame in frames if frame["type"] == "error"]
         assert (error["kind"], error["message"]) == ("provider", opencode.WINDOW_TOO_SMALL)
         assert "Start fresh" not in error["message"]
+        assert "Choose an OpenCode model with a larger context window" in error["message"]
+        assert "start a new chat on another model" in error["message"]
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    @pytest.mark.parametrize("said", COMPACTION_FAILURES)
+    def test_a_compaction_after_the_replys_own_tool_results_on_a_new_session_says_so(
+        self, engines, mounted, said
+    ):
+        on_2x(engines.home, turn="bridge-call-error-said", message=said)
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert [frame["name"] for frame in frames if frame["type"] == "tool_end"] == ["get_quote"]
+        (error,) = [frame for frame in frames if frame["type"] == "error"]
+        assert (error["kind"], error["message"]) == ("provider", opencode.RESULTS_FILLED_WINDOW)
+        assert "Start fresh" not in error["message"]
+        assert "start a new chat on another model" in error["message"]
         assert frames[-1] == {"type": "done", "reason": "incomplete"}
 
     def test_a_compaction_that_names_its_cause_gets_that_causes_sentence(self, engines):
