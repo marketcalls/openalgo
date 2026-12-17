@@ -1063,7 +1063,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         analyzer_mode=bool(context.analyzer_mode),
         paper=context.paper,
         web=web,
-        toolkits=context.toolkits,
+        toolkits=context.offered_toolkits,
         switches=told,
         surface=context.surface,
         tool_prefix=prefix.format(server=bridge.name),

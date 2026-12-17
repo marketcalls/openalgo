@@ -52,6 +52,7 @@ from services.agent import (
     web_sources,
 )
 from services.agent.engines import approvals, bridge_host, bridge_tools
+from services.agent.engines.spec import get_spec, tool_prefix_of
 from services.agent.frames import ChartCommand, Question, Ui, Viz
 from services.agent.skills import registry as skill_registry
 from services.agent.tools import (
@@ -68,7 +69,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "fixtures", "engines"
 from mcp_stdio_client import StdioMcpClient  # noqa: E402
 
 USER = "parity-trader"
-MODEL_KINDS = ("api", "claude_code", "codex")
+MODEL_KINDS = ("api", "claude_code", "codex", "opencode", "antigravity")
 SURFACES = ("chat", "chart")
 MARKUP = 'root = Col([title])\ntitle = Title("Funds", "lg")'
 
@@ -392,6 +393,8 @@ def _context(
 class ApiChat:
     """An API model's turn: the tools as sent, called as agno calls them."""
 
+    prefix = ""
+
     def __init__(self, chat: int, cards: bool = True, surface: str = "chat") -> None:
         self.chat = chat
         self.surface = surface
@@ -415,7 +418,9 @@ class ApiChat:
 
     def prompt(self) -> str:
         return prompts.build_system_prompt(
-            surface=self.surface, extra_sections=builder.tool_prompt_sections(self.context)
+            surface=self.surface,
+            extra_sections=builder.tool_prompt_sections(self.context),
+            toolkits=self.context.offered_toolkits,
         )
 
     def descriptions(self) -> dict[str, str]:
@@ -459,13 +464,20 @@ class ApiChat:
 
 
 class EngineChat:
-    """An engine's turn through the bridge; Claude Code defers by name, Codex does not."""
+    """An engine's turn through the bridge, its tools listed and named as its spec says:
+    Claude Code defers most by name, and Claude Code, OpenCode and Antigravity put a
+    prefix before each name."""
 
     def __init__(self, chat: int, kind: str, cards: bool = True, surface: str = "chat") -> None:
+        spec = get_spec(kind)
         self.context = _context(chat, viz_sink.new_sink(), cards, surface)
         self.session = bridge_host.open_session(
-            self.context, ask_trader=True, defer_tools=kind == "claude_code"
+            self.context,
+            ask_trader=True,
+            defer_tools=bool(spec.confinement.lookup_tools),
+            tool_prefix=tool_prefix_of(spec),
         )
+        self.prefix = tool_prefix_of(spec).format(server=self.session.name)
         self.session.attach("run-parity", kind)
         self.client = StdioMcpClient.from_entry(self.session.mcp_server)
         self.client.initialize()
@@ -485,6 +497,8 @@ class EngineChat:
             surface=self.context.surface,
             read_tools=True,
             extra_sections=builder.tool_prompt_sections(self.context),
+            toolkits=self.context.offered_toolkits,
+            tool_prefix=self.prefix,
         )
 
     def descriptions(self) -> dict[str, str]:
@@ -629,7 +643,7 @@ def test_every_model_reads_the_one_view_guide_and_none_has_it_in_its_prompt(mode
 
     guide = model.read(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
 
-    assert guide == prompts.UI_GUIDES["openui"]
+    assert guide == prompts.tools_in_full(prompts.UI_GUIDES["openui"], model.prefix)
     assert "## Component Signatures" not in prompts.build_system_prompt(surface="chat")
 
 
@@ -687,12 +701,49 @@ def test_no_model_is_told_web_or_typed_figures_are_never_drawn(model: Any) -> No
     for text in (prompt, *(" ".join(described[tool].split()) for tool in VIEW_TOOLS)):
         for wording in NEVER_DRAWN:
             assert wording not in text, wording
-    assert re.search(r"figures from a web page[^.;]* render_ui", prompt, re.IGNORECASE), (
+    assert re.search(r"figures from a web page[^.;]*render_ui", prompt, re.IGNORECASE), (
         "no route to render_ui"
     )
     assert "WebSources" in prompt
     assert "Numbers typed by the assistant" in prompt
-    assert "Never type a price, candle, open interest or Greek" in prompt
+
+
+#: What a figure is when it must be read, never typed into a view.
+NEVER_TYPED = (
+    "a price",
+    "a candle",
+    "change",
+    "52-week high or low",
+    "VWAP",
+    "volume",
+    "open interest",
+    "a Greek",
+    "P&L",
+    "funds, holdings, positions",
+)
+
+
+def test_every_model_is_told_market_and_account_figures_are_read_never_typed(model: Any) -> None:
+    prompt = " ".join(model.prompt().split())
+    ran, refused, _frames = model.said("show_data", {"shape": "auto", "source": "web-1"})
+
+    assert not ran
+    for text in (prompt, " ".join(refused.split())):
+        for figure in NEVER_TYPED:
+            assert figure in text, figure
+    assert "shareholding" in prompt
+
+
+def test_show_data_names_the_drawing_tools_as_each_model_calls_them(model: Any) -> None:
+    ran, refused, _frames = model.said("show_data", {"shape": "auto", "source": "web-1"})
+    described = model.descriptions()["show_data"]
+
+    assert not ran
+    for text in (refused, described):
+        assert f"{model.prefix}render_ui" in text
+        if model.prefix:
+            assert re.findall(r"(?<!\w)(?:render_ui|read_ui_guide)(?!\w)", text) == []
+    assert f"{model.prefix}read_ui_guide" in refused
 
 
 def test_every_model_sends_the_view_tools_whole_and_draws_web_figures_cited(model: Any) -> None:
@@ -711,7 +762,8 @@ def test_every_model_sends_the_view_tools_whole_and_draws_web_figures_cited(mode
 
 
 def test_the_chat_page_tells_every_model_the_same_when_to_draw(model: Any) -> None:
-    deliberate = " ".join(prompts.DRAW_DELIBERATELY_SECTION.body.split())
+    body = prompts.tools_in_full(prompts.DRAW_DELIBERATELY_SECTION.body, model.prefix)
+    deliberate = " ".join(body.split())
 
     assert (deliberate in " ".join(model.prompt().split())) is (model.context.surface == "chat")
 
@@ -766,18 +818,22 @@ def test_no_model_in_a_chat_app_turn_draws_a_card_or_is_told_of_one(
     assert card.line not in said
 
 
-def test_no_model_in_a_chat_app_turn_draws_a_view_and_each_is_told_it_is_read_as_text(
+def test_no_model_in_a_chat_app_turn_is_offered_a_view_or_taught_to_draw_one(
     app_model: Any,
 ) -> None:
-    ran, said, frames = app_model.said("render_ui", {"markup": SHAREHOLDING_DONUT})
-
-    assert ran, said
-    assert frames == []
-    assert "Telegram or WhatsApp" in said and "nothing was drawn" in said
-    assert "The operator can see it" not in said
+    """A chat app shows no view, so reading the guide and drawing one is work for nothing."""
     prompt = app_model.prompt()
+    flat = " ".join(prompt.split())
+
+    for tool in ("show_data", "render_ui"):
+        assert not app_model.reaches(tool), tool
+    if app_model.reaches(prompts.UI_GUIDE_TOOL):
+        ran, _said, _frames = app_model.said(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+        assert not ran
+    assert prompts.OPENUI_POINTER_SECTION.title not in prompt
+    assert "Visualizations are deliberate" not in flat
     assert prompts.CHAT_APP_SECTION.title in prompt
-    assert "never say one is shown" in " ".join(prompt.split())
+    assert "never say one is shown" in flat
 
 
 def test_a_turn_on_the_page_is_not_told_it_is_in_a_chat_app(model: Any) -> None:

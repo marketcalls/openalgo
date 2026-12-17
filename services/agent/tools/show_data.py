@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from services.agent import data_results, data_shapes
 from services.agent.data_table import Named, Table, read_table
-from services.agent.prompts import wrap_tool_result
+from services.agent.prompts import NEVER_TYPED, TOOL_PREFIX_KEY, tools_in_full, wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument
 from services.agent.viz_sink import emit, sink_of, view_not_drawn
 
@@ -32,8 +32,8 @@ OPTION_KEYS = ("value", "values", "limit", "sort")
 #: Where figures that are not a stored result are drawn instead.
 TO_RENDER_UI = (
     "Figures from a web page, the operator or your own working are drawn with read_ui_guide "
-    "then render_ui, citing the page in WebSources; a price, candle, open interest or Greek "
-    "is read with a tool, never typed."
+    f"then render_ui, citing the page in WebSources. Never type {NEVER_TYPED}: read it with "
+    "a tool."
 )
 
 SHOW_DESCRIPTION = (
@@ -89,9 +89,11 @@ class ShowDataToolkit(OpenAlgoToolkit):
         """
         self._sink = sink_of(context)
         self._results = data_results.results_of(context)
+        prefix = context.extras.get(TOOL_PREFIX_KEY) or ""
+        self._to_render_ui = tools_in_full(TO_RENDER_UI, prefix)
         super().__init__(context, name="show_data", tools=[self.show_data])
         function = self.functions[SHOW_TOOL]
-        function.description = SHOW_DESCRIPTION
+        function.description = tools_in_full(SHOW_DESCRIPTION, prefix)
         function.parameters = json.loads(json.dumps(SHOW_SCHEMA))
 
     def show_data(
@@ -122,7 +124,10 @@ class ShowDataToolkit(OpenAlgoToolkit):
         asked = _options(options)
         drawn = data_shapes.choose(
             shape,
-            [Named(one.name, _table(one, _named_columns(asked))) for one in kept],
+            [
+                Named(one.name, _table(one, _named_columns(asked), self._to_render_ui))
+                for one in kept
+            ],
             asked,
             hint=_shared_hint(kept),
         )
@@ -162,7 +167,9 @@ class ShowDataToolkit(OpenAlgoToolkit):
             kept = self._results.get(label) if self._results is not None else None
             if kept is None:
                 invalid_argument(
-                    "source", _not_kept(label, self._results), _known(known, self._results)
+                    "source",
+                    _not_kept(label, self._results, self._to_render_ui),
+                    _known(known, self._results),
                 )
             if kept not in found:
                 found.append(kept)
@@ -179,13 +186,13 @@ def _labels(source: Any) -> Any:
     return [source] if isinstance(source, str) else source
 
 
-def _not_kept(label: Any, results: data_results.TurnResults | None) -> str:
+def _not_kept(label: Any, results: data_results.TurnResults | None, elsewhere: str) -> str:
     if results is not None and results.from_elsewhere(label):
         return (
             f"{label} is a result of an earlier turn or another chat, and only what this "
             "turn read is drawn."
         )
-    return f"{str(label)[:24]!r} is not a result a tool read in this turn. {TO_RENDER_UI}"
+    return f"{str(label)[:24]!r} is not a result a tool read in this turn. {elsewhere}"
 
 
 def _known(labels: Sequence[str], results: data_results.TurnResults | None) -> str:
@@ -213,14 +220,15 @@ def _named_columns(asked: Mapping[str, Any]) -> list[str]:
     return [*([asked["value"]] if "value" in asked else []), *asked.get("values", [])]
 
 
-def _table(kept: data_results.Kept, named: Sequence[str]) -> Table:
-    """The kept read as a table, marked with what the read left out when it says it did."""
+def _table(kept: data_results.Kept, named: Sequence[str], elsewhere: str) -> Table:
+    """The kept read as a table, marked with what the read left out when it says it did.
+    ``elsewhere`` says where figures no read holds are drawn instead."""
     table = read_table(_answer(kept), keep=named)
     if table is None:
         invalid_argument(
             "source",
             f"{kept.label} ({kept.tool}) holds no rows to draw.",
-            f"Draw a result whose answer lists rows. {TO_RENDER_UI}",
+            f"Draw a result whose answer lists rows. {elsewhere}",
         )
     return replace(table, cut=kept.cut) if kept.cut else table
 

@@ -132,6 +132,7 @@ __all__ = [
     "SURFACE_CHART",
     "SURFACE_CHAT",
     "TOOLKITS",
+    "VIEW_TOOLKITS",
     "NotForEngines",
     "ToolContext",
     "ToolkitSpec",
@@ -149,6 +150,10 @@ __all__ = [
 #: Set True in a run's ``extras`` when a paired chat app started the turn. Its
 #: answer is read as text in Telegram or WhatsApp, which shows no view or card.
 CHAT_APP_KEY = "chat_app"
+
+#: The toolkits that draw a view in OpenAlgo's chat. A chat app's turn is not
+#: offered them: its reader sees no view.
+VIEW_TOOLKITS = frozenset({"openui", "show_data"})
 
 
 def _normalise_surface(value: Any) -> str:
@@ -258,6 +263,15 @@ class ToolContext:
     def in_chat_app(self) -> bool:
         """Whether a paired chat app started the turn (:data:`CHAT_APP_KEY`)."""
         return self.extras.get(CHAT_APP_KEY) is True
+
+    @property
+    def offered_toolkits(self) -> frozenset[str] | None:
+        """The toolkit keys this run is offered and taught: :attr:`toolkits`, less
+        :data:`VIEW_TOOLKITS` in a chat app's turn. None for every one."""
+        if not self.in_chat_app:
+            return self.toolkits
+        every = self.toolkits if self.toolkits is not None else {s.key for s in TOOLKITS}
+        return frozenset(every) - VIEW_TOOLKITS
 
     @property
     def commands_enabled(self) -> bool:
@@ -969,7 +983,7 @@ def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[T
             "Agent tool registry asked for unknown surface %r; no toolkit selected", surface
         )
         return []
-    allowed = getattr(context, "toolkits", None)
+    allowed = getattr(context, "offered_toolkits", getattr(context, "toolkits", None))
     from services.agent.skills.registry import brought_toolkits
 
     brought: Collection[str] = getattr(context, "skill_toolkits", frozenset())

@@ -76,6 +76,8 @@ class TestCases:
 
         assert case["no_view"]
         assert "price" in case["why"] and "never typed" in case["why"]
+        assert case["web"] is True
+        assert case["script"][0]["call"] == "web_search"
 
     def test_every_figure_a_case_checks_is_one_the_answer_key_holds(self):
         facts = {**market.facts(market.build(date(2026, 12, 5))), **connectors.facts()}

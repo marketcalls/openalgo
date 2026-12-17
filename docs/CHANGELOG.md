@@ -387,12 +387,15 @@ fix, live in [docs/releases](releases/).
   instead of saying it cannot.
 - **Labelled, always.** Figures from a page opened this turn are cited with
   that page; figures you gave or the assistant worked out say "Numbers typed
-  by the assistant". Prices, candles, open interest and Greeks are still
-  read from data, never typed. Figures a tool read are still drawn by the
-  tool from its stored result, never retyped.
-- **Telegram and WhatsApp get the figures as text.** A reply in a chat app
-  no longer draws a view the trader cannot see or tells them to look for
-  one: the figures come as a short table in the message.
+  by the assistant". Market and account figures are still read from data,
+  never typed: a price or anything worked out from one (change, 52-week high
+  or low, VWAP), volume, open interest, Greeks, P&L, funds, holdings and
+  positions. Figures a tool read are still drawn by the tool from its stored
+  result, never retyped.
+- **Telegram and WhatsApp get the figures as text.** A turn a chat app
+  started is not offered the view tools (show_data, render_ui) or taught to
+  draw, so it never draws a view the trader cannot see or tells them to look
+  for one: the figures come as a short table in the message.
 
 ### Agent: Claude Code and Codex in the Docker install
 

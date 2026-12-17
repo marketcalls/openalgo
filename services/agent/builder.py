@@ -1371,7 +1371,7 @@ def build_agent(
         override=settings.get_system_prompt_override(),
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,
-        toolkits=context.toolkits,
+        toolkits=context.offered_toolkits,
         switch_lines=told.lines,
         orders_named=told.orders_named,
     )

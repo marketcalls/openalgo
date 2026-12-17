@@ -32,6 +32,9 @@ EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
 ENGINE_PROMPT_CEILINGS = {"chat": 18_000, "chart": 20_500}
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 80_500, "voice": 82_500}
+#: The Claude Code listing measures 224 characters more on Python 3.12 and 3.13 than
+#: on 3.14 (the same tools, their schemas built by agno from each signature), so
+#: its ceilings are set from the larger size.
 CLAUDE_CODE_TOOLS_CEILING = 35_042
 CODEX_TOOLS_CEILING = 92_000
 CLAUDE_CODE_TOOLS_CEILINGS = {"chat": CLAUDE_CODE_TOOLS_CEILING, "chart": 31_964}

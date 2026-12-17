@@ -136,6 +136,23 @@ describe('the guide', () => {
     expect(guide).toContain('bound with Query, never copied')
   })
 
+  it('never lets a view type a market or account figure', () => {
+    const rule = guide.match(/^.*Never type a price.*$/m)?.[0] ?? ''
+    for (const figure of [
+      'a candle',
+      'change',
+      '52-week high or low',
+      'VWAP',
+      'volume',
+      'open interest',
+      'a Greek',
+      'P&L',
+      'funds, holdings, positions',
+    ]) {
+      expect(rule).toContain(figure)
+    }
+  })
+
   it('draws a price over time with Candlestick, never Chart, and a trend against its reference', () => {
     expect(guide).toContain('chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)')
     expect(guide).toContain('never with Chart')

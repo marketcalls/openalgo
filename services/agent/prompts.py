@@ -894,12 +894,19 @@ never read one off a chart: compute it and quote the number.
 """,
 )
 
+#: What a view never types: each is read with a tool or drawn by a market component.
+NEVER_TYPED = (
+    "a price, a candle or anything worked out from them (change, % change, 52-week high "
+    "or low, VWAP), volume, open interest, a Greek, P&L, or an account figure (funds, "
+    "holdings, positions)"
+)
+
 VISUALIZATION_SECTION = PromptSection(
     key="visualization",
     title="WHEN TO DRAW SOMETHING",
     order=55,
     toolkits=frozenset({"instrument", "market", "openui", "show_data", "viz"}),
-    body="""
+    body=f"""
 Pick the renderer by what the data is:
 
 - A price, a quote, or "how is X doing": show_instrument, not a bare number
@@ -910,10 +917,9 @@ Pick the renderer by what the data is:
 - Any other chart (a ranking, parts of a whole, figures from the web) or a view
   of several panels: show_data or render_ui, where offered, as their sections say.
 
-Never type a price, candle, open interest or Greek into a view: a chart of
-invented market figures reads as authoritative. Fundamentals (P/E, market cap,
-EPS, shareholding) are not broker data: take them from a page you cite, never
-state one as OpenAlgo's.
+Never type {NEVER_TYPED} into a view: an invented one reads as authoritative.
+Fundamentals (P/E, market cap, EPS, shareholding) are not broker data: cite
+their page, never state one as OpenAlgo's.
 """,
 )
 
@@ -1047,11 +1053,11 @@ OPENUI_POINTER_SECTION = replace(
     OPENUI_LANG_SECTION,
     title="DRAWING A VIEW",
     body=f"""
-Asked to chart or visualise, draw the view in your first answer, not only a
-table. Figures from a web page, the operator or your own working (shareholding,
+Asked to chart or visualise, draw it in your first answer, not only a table.
+Figures from a web page, the operator or your own working (shareholding,
 fundamentals, macro), or a view of several panels, are drawn with render_ui.
 Cite the pages in WebSources; figures with no page are labelled "Numbers typed
-by the assistant". A price, candle, open interest or Greek is read, never typed.
+by the assistant".
 
 Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
 conversation and write the markup the way it shows, never from memory.
@@ -1167,7 +1173,7 @@ a few lines.
   draw_zone and find_patterns marks what it found. Then say what it means. A
   question phrased as "what are the patterns" is still a request to see them on
   the chart; if they want it clean afterwards, clear_drawings takes yours off.
-- **You never supply a price.** No chart tool accepts one. Every level drawn is
+- **You never supply a price.** No drawing tool on the chart accepts one. Every level drawn is
   computed from real candles, so quote what a tool returned and never a level
   you worked out, read off the chart, or remember.
 - Your markup lives in the groups levels, trendline, zone and patterns; a draw

@@ -119,13 +119,6 @@ _NO_SINK = (
     "instead, and do not tell the operator a card was rendered."
 )
 
-#: What render_ui answers in a turn a chat app started: nothing is drawn there.
-IN_A_CHAT_APP = (
-    "This answer is read as text in Telegram or WhatsApp, which shows no view, so nothing "
-    "was drawn. Write the figures as a short markdown table, naming where they came from, "
-    "and never say a chart or view is shown."
-)
-
 _ALLOWED_ACTIONS = frozenset({"Set", "Reset", "Run", "ToAssistant"})
 
 #: The component a view cites web pages with, and how many pages one view cites.
@@ -442,7 +435,8 @@ class OpenUiToolkit(OpenAlgoToolkit):
 
         Bind what OpenAlgo or a connector set to Allow can read with Query;
         market components fetch their own prices. Never type a price, a
-        candle, open interest or a Greek. Literal numbers, such as a
+        candle or anything worked out from them, volume, open interest, a
+        Greek, P&L or an account figure. Literal numbers, such as a
         shareholding from the web, come from a page this turn's web steps
         returned, cited in WebSources, or from the operator or your own
         working, labelled as typed. Read the openui guide first.
@@ -457,8 +451,6 @@ class OpenUiToolkit(OpenAlgoToolkit):
         Returns:
             One line confirming what was rendered.
         """
-        if self.context.in_chat_app:
-            return wrap_tool_result(_TOOL, IN_A_CHAT_APP)
         if not isinstance(markup, str) or not markup.strip():
             invalid_argument(
                 "markup",

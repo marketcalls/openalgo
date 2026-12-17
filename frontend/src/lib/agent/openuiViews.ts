@@ -313,7 +313,7 @@ export function viewToolSpecs(registry: ViewRegistry): ToolSpec[] {
 
 /** The rules a view is written by, added to the Intelligent UI library's own. */
 export const AGENT_UI_RULES: readonly string[] = [
-  'A figure a Query can read is bound with Query, never copied into the view, and prices come from a market component. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.',
+  'A figure a Query can read is bound with Query, never copied into the view, and prices come from a market component. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working. Never type a price, a candle or anything worked out from them (change, % change, 52-week high or low, VWAP), volume, open interest, a Greek, P&L, or an account figure (funds, holdings, positions): read it with a Query or draw it with a market component.',
   'Query defaults are always empty: {} or [] or null. The card shows defaults as if they were read, so a default holding data is a typed number in disguise and is refused.',
   'No URLs, links or images anywhere but the page addresses in WebSources. Title a card with literal figures for what it is, e.g. "Example allocation".',
 ]
