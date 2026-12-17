@@ -932,9 +932,8 @@ shown only as a table that says so: to chart a year of history read weekly
 candles, for longer monthly.
 
 show_data draws only what a tool read this turn and never takes a figure.
-Figures from a web page, the operator or your own working are drawn with
-render_ui where offered, cited or labelled; with neither tool, write a markdown
-table. Never draw a chart out of characters or as an image. A drawing tool
+Figures from the web, the operator or your own working go to render_ui where
+offered; with neither tool, write a markdown table. Never draw a chart out of characters or as an image. A drawing tool
 answers with one line: say what it shows, never list its figures again.
 """,
 )
@@ -1820,7 +1819,14 @@ SKILL_REFERENCE_TOOL = "get_skill_reference"
 SKILL_SETTING_TOOL = "show_skill_setting"
 
 #: The tools a prompt tells the model to call by name.
-CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL, SKILL_INSTRUCTIONS_TOOL, SKILL_REFERENCE_TOOL)
+CALLED_BY_NAME = (
+    UI_GUIDE_TOOL,
+    "render_ui",
+    "show_data",
+    SDK_GUIDE_TOOL,
+    SKILL_INSTRUCTIONS_TOOL,
+    SKILL_REFERENCE_TOOL,
+)
 
 _CALLED_BY_NAME = re.compile(r"(?<!\w)(?:" + "|".join(CALLED_BY_NAME) + r")(?!\w)")
 
