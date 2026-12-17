@@ -40,13 +40,23 @@ def get_margin_data(auth_token):
         None,
     )
     if wallet is None:
+        # CoinDCX answered, and the account holds no USDT futures wallet (futures
+        # never activated or funded): that is a real zero, not a failed read. Raising
+        # here made the login's token check fail, so the session could never resume.
         # Currency names only: balances are account data and stay out of logs.
         found = sorted(str(w.get("currency_short_name")) for w in wallets if isinstance(w, dict))
-        raise CoinDCXError(
-            f"No {FUNDS_CURRENCY} futures wallet in the CoinDCX reply "
-            f"(futures wallets returned: {found or 'none'}). "
-            "Futures trading must be enabled on the CoinDCX account."
+        logger.info(
+            "CoinDCX shows no %s futures wallet for this account (wallets: %s)",
+            FUNDS_CURRENCY,
+            found or "none",
         )
+        return {
+            "availablecash": "0.00",
+            "collateral": "0.00",
+            "m2mrealized": "0.00",
+            "m2munrealized": "0.00",
+            "utiliseddebits": "0.00",
+        }
 
     balance = to_number(wallet.get("balance"))
     if balance is None:

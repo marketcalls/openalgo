@@ -680,3 +680,30 @@ def test_spot_range_inside_the_horizon_is_not_clamped(monkeypatch):
     data, calls = _spot_pages(monkeypatch)
     df = data.BrokerData().get_history("BTCINR", "CRYPTO", "5m", "2026-11-16", "2026-12-16")
     assert df.timestamp.iloc[-1] - df.timestamp.iloc[0] > 29 * 86400  # all 30 days
+
+
+# -- funds -------------------------------------------------------------------
+
+
+def _wallets_reply(monkeypatch, status, body):
+    from broker.coindcx.api import funds
+
+    monkeypatch.setattr(funds, "private_request", lambda *a, **k: (status, body, ""))
+    return funds
+
+
+@pytest.mark.parametrize("body", [[], [{"currency_short_name": "INR", "balance": "5"}]])
+def test_funds_are_zero_when_the_account_has_no_usdt_futures_wallet(monkeypatch, body):
+    funds = _wallets_reply(monkeypatch, 200, body)
+    margin = funds.get_margin_data("KEY:SECRET")
+    assert margin["availablecash"] == "0.00"
+    assert margin["utiliseddebits"] == "0.00"
+
+
+@pytest.mark.parametrize("status,body", [(500, None), (200, {"message": "x"}), (401, [])])
+def test_funds_still_fail_when_the_wallet_read_fails(monkeypatch, status, body):
+    from broker.coindcx.api.client import CoinDCXError
+
+    funds = _wallets_reply(monkeypatch, status, body)
+    with pytest.raises(CoinDCXError):
+        funds.get_margin_data("KEY:SECRET")
