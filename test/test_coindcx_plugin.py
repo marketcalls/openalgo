@@ -685,25 +685,64 @@ def test_spot_range_inside_the_horizon_is_not_clamped(monkeypatch):
 # -- funds -------------------------------------------------------------------
 
 
-def _wallets_reply(monkeypatch, status, body):
+def _funds(monkeypatch, wallets, spot, wallet_status=200):
     from broker.coindcx.api import funds
 
-    monkeypatch.setattr(funds, "private_request", lambda *a, **k: (status, body, ""))
+    monkeypatch.setattr(funds, "private_request", lambda *a, **k: (wallet_status, wallets, ""))
+    monkeypatch.setattr(funds, "_spot_balances", lambda auth: spot)
+    monkeypatch.setattr(funds, "_futures_positions", lambda auth: [])
     return funds
 
 
-@pytest.mark.parametrize("body", [[], [{"currency_short_name": "INR", "balance": "5"}]])
-def test_funds_are_zero_when_the_account_has_no_usdt_futures_wallet(monkeypatch, body):
-    funds = _wallets_reply(monkeypatch, 200, body)
-    margin = funds.get_margin_data("KEY:SECRET")
-    assert margin["availablecash"] == "0.00"
-    assert margin["utiliseddebits"] == "0.00"
+USDT_WALLET = {
+    "currency_short_name": "USDT",
+    "balance": "100",
+    "locked_balance": "10",
+    "cross_order_margin": "0",
+    "cross_user_margin": "5",
+}
+
+
+def test_funds_are_zero_when_the_account_holds_nothing(monkeypatch):
+    margin = _funds(monkeypatch, [], []).get_margin_data("K")
+    assert margin["availablecash"] == "0.00" and margin["utiliseddebits"] == "0.00"
+
+
+def test_funds_use_spot_usdt_when_there_is_no_futures_wallet(monkeypatch):
+    spot = [{"currency": "USDT", "balance": "42.5", "locked_balance": "7"}]
+    margin = _funds(monkeypatch, [{"currency_short_name": "INR"}], spot).get_margin_data("K")
+    assert margin["availablecash"] == "42.50"
+    assert margin["utiliseddebits"] == "7.00"
+
+
+def test_funds_add_spot_usdt_to_the_futures_wallet(monkeypatch):
+    spot = [{"currency": "USDT", "balance": "42.5", "locked_balance": "7"}]
+    margin = _funds(monkeypatch, [USDT_WALLET], spot).get_margin_data("K")
+    assert margin["availablecash"] == "142.50"
+    assert margin["utiliseddebits"] == "22.00"
+
+
+def test_funds_ignore_spot_coins_other_than_usdt(monkeypatch):
+    spot = [{"currency": "INR", "balance": "9000"}, {"currency": "BTC", "balance": "1"}]
+    assert _funds(monkeypatch, [], spot).get_margin_data("K")["availablecash"] == "0.00"
 
 
 @pytest.mark.parametrize("status,body", [(500, None), (200, {"message": "x"}), (401, [])])
-def test_funds_still_fail_when_the_wallet_read_fails(monkeypatch, status, body):
+def test_funds_fail_when_the_wallet_read_fails(monkeypatch, status, body):
     from broker.coindcx.api.client import CoinDCXError
 
-    funds = _wallets_reply(monkeypatch, status, body)
     with pytest.raises(CoinDCXError):
-        funds.get_margin_data("KEY:SECRET")
+        _funds(monkeypatch, body, [], wallet_status=status).get_margin_data("K")
+
+
+def test_funds_fail_when_the_spot_balances_cannot_be_read(monkeypatch):
+    from broker.coindcx.api.client import CoinDCXError
+
+    funds = _funds(monkeypatch, [], [])
+
+    def refuse(auth):
+        raise CoinDCXError("spot read refused")
+
+    monkeypatch.setattr(funds, "_spot_balances", refuse)
+    with pytest.raises(CoinDCXError):
+        funds.get_margin_data("K")
