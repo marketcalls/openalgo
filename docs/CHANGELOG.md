@@ -191,7 +191,9 @@ fix, live in [docs/releases](releases/).
   OpenCode 2.5.1 refuses a call of one of its own tools that OpenAlgo keeps
   out with words of its own, and nothing runs. OpenAlgo read that refusal as
   a tool that ran, ended the reply and switched OpenCode off; it now reads
-  it as the refusal it is, and the reply goes on.
+  it as the refusal it is, and the reply goes on. That holds too for a
+  made-up tool name longer than 64 characters, and for the name of a tool
+  an earlier reply offered.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)
