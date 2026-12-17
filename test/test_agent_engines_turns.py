@@ -1633,11 +1633,14 @@ class TestPrompt:
 
         assert text_.startswith(prompts.DATA_NOT_INSTRUCTIONS.title)
         assert "you have no tools at all" in text_
+        taught = (
+            *prompts.BASE_SECTIONS,
+            prompts.OPENUI_LANG_SECTION,
+            prompts.DRAW_DELIBERATELY_SECTION,
+        )
         for key in prompts.ENGINE_EXCLUDED_KEYS:
-            section = next(
-                s for s in (*prompts.BASE_SECTIONS, prompts.OPENUI_LANG_SECTION) if s.key == key
-            )
-            assert section.title not in text_, key
+            section = next(s for s in taught if s.key == key)
+            assert (section.title or section.body.strip()) not in text_, key
         assert prompts.CHAT_SURFACE_SECTION.body.strip() not in text_
         assert "RIGHT NOW" not in text_ and "Trading is" not in text_
         assert chr(0x2014) not in text_ and chr(0x2013) not in text_
