@@ -139,8 +139,7 @@ def positions(name: str, api_key: str, mode: str) -> dict[str, Any]:
             return _as_error(orders, "Could not read the positions")
         placed, _ = _rows_and_shape(_data_of(orders), "orders")
         traded = {
-            (_text(row.get("symbol")), _text(row.get("exchange")))
-            for row in _mine(placed, name)
+            (_text(row.get("symbol")), _text(row.get("exchange"))) for row in _mine(placed, name)
         }
 
         ok, response = _fetch("positions", mode, api_key)
@@ -151,9 +150,7 @@ def positions(name: str, api_key: str, mode: str) -> dict[str, Any]:
         data = _data_of(response)
         found, under = _rows_and_shape(data, "positions")
         kept = [
-            row
-            for row in found
-            if (_text(row.get("symbol")), _text(row.get("exchange"))) in traded
+            row for row in found if (_text(row.get("symbol")), _text(row.get("exchange"))) in traded
         ]
         _narrowed(payload, data, kept, under)
         _own_totals(payload, name, api_key, found)
@@ -347,7 +344,9 @@ def _envelope(response: Any) -> dict[str, Any]:
     return payload
 
 
-def _narrowed(payload: dict[str, Any], data: Any, rows: list[dict[str, Any]], under: str | None) -> None:
+def _narrowed(
+    payload: dict[str, Any], data: Any, rows: list[dict[str, Any]], under: str | None
+) -> None:
     """Write the kept rows back into the envelope in the shape they arrived in."""
     if under is None:
         payload["data"] = rows
@@ -359,7 +358,12 @@ def _narrowed(payload: dict[str, Any], data: Any, rows: list[dict[str, Any]], un
 
 def _statistics(orders: list[dict[str, Any]]) -> dict[str, int]:
     """Counted over what survived the filter, never carried over from the global."""
-    counted = {"total_orders": len(orders), "open_orders": 0, "completed_orders": 0, "rejected_orders": 0}
+    counted = {
+        "total_orders": len(orders),
+        "open_orders": 0,
+        "completed_orders": 0,
+        "rejected_orders": 0,
+    }
     for order in orders:
         status = _text(order.get("order_status") or order.get("status")).lower()
         if status in ("complete", "completed", "filled"):

@@ -15,7 +15,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from services.agent import data_results, data_shapes
-from services.agent.data_table import Named, Table, currency_of, read_table
+from services.agent.data_table import Named, Table, currency_of, exchange_of, read_table
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument
 from services.agent.viz_sink import emit, sink_of, view_not_drawn
@@ -34,7 +34,8 @@ SHOW_DESCRIPTION = (
     "Draw a result this turn already read, as a chart or card. Every read's tool_result "
     'carries a label such as result="r1-kqd": pass it as source, or a list of up to 5 for '
     "lines or a comparison. Figures from web search or a web page are never drawn. shape: ranking (top or bottom "
-    "by one figure), change (up and down), composition (parts of a whole, such as "
+    "by one figure), values (one figure across categories in the order read, such as PE "
+    "by sector, when the order matters more than who leads), change (up and down), composition (parts of a whole, such as "
     "shareholding), composition_over_time, range (before and after, or low and high), meter "
     "(one value within its range), series (lines over time: one instrument in its own "
     "units, two to five indexed to 100), compare (two to four instruments side by side), headline (one "
@@ -148,7 +149,7 @@ class ShowDataToolkit(OpenAlgoToolkit):
 
     def _kept(self, source: str | list[str]) -> list[data_results.Kept]:
         labels = _labels(source)
-        if not isinstance(labels, list) or not 1 <= len(labels) <= data_shapes.MAX_SERIES:
+        if not isinstance(labels, list) or not 1 <= len(labels) <= data_shapes.MAX_SOURCES:
             invalid_argument("source", "it takes one result label or a list of 1 to 5.")
         known = self._results.labels() if self._results is not None else []
         found: list[data_results.Kept] = []
@@ -211,10 +212,10 @@ def _named_columns(asked: Mapping[str, Any]) -> list[str]:
 
 
 def _named(kept: data_results.Kept, columns: Sequence[str]) -> Named:
-    """The kept read as a named table, with the currency its money is in."""
+    """The kept read as a named table, with the currency its money is in and its exchange."""
     table = _table(kept, columns)
-    platform = kept.tool != data_results.CONNECTOR_READ
-    return Named(kept.name, table, currency_of(table, _answer(kept), platform=platform))
+    currency = currency_of(table, _answer(kept), kept.tool)
+    return Named(kept.name, table, currency, exchange_of(table, kept.arguments))
 
 
 def _table(kept: data_results.Kept, named: Sequence[str]) -> Table:

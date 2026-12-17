@@ -181,9 +181,7 @@ def start_broker_keepalive():
     with _thread_lock:
         if _thread is not None and _thread.is_alive():
             return
-        _thread = threading.Thread(
-            target=_keepalive_loop, daemon=True, name="broker-keepalive"
-        )
+        _thread = threading.Thread(target=_keepalive_loop, daemon=True, name="broker-keepalive")
         _thread.start()
         logger.debug(
             f"Broker connection keep-warm started: every {_PING_INTERVAL}s, "

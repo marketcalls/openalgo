@@ -185,9 +185,7 @@ def resolve_option_exchanges(underlying: str, declared: str = "") -> tuple[str, 
     name = (underlying or "").strip().upper()
     if name in OPTION_UNDERLYING_EXCHANGES:
         return OPTION_UNDERLYING_EXCHANGES[name]
-    return DECLARED_OPTION_EXCHANGES.get(
-        (declared or "").strip().upper(), DEFAULT_OPTION_EXCHANGES
-    )
+    return DECLARED_OPTION_EXCHANGES.get((declared or "").strip().upper(), DEFAULT_OPTION_EXCHANGES)
 
 
 def symbol_prefix_filter(column, prefix: str):
@@ -202,6 +200,7 @@ def symbol_prefix_filter(column, prefix: str):
     """
     return and_(column >= prefix, column < prefix[:-1] + chr(ord(prefix[-1]) + 1))
 
+
 # Execution locks to prevent concurrent execution of the same workflow.
 #
 # WeakValueDictionary, not a plain dict: an entry disappears once no caller
@@ -214,9 +213,7 @@ def symbol_prefix_filter(column, prefix: str):
 # twice concurrently - placing every order in it twice. Weak references cannot
 # do that: while any caller holds the lock, it holds a strong reference, so the
 # entry is guaranteed to survive and every caller sees the same object.
-_workflow_locks: "weakref.WeakValueDictionary[int, threading.Lock]" = (
-    weakref.WeakValueDictionary()
-)
+_workflow_locks: "weakref.WeakValueDictionary[int, threading.Lock]" = weakref.WeakValueDictionary()
 _locks_mutex = threading.Lock()
 
 
@@ -239,8 +236,12 @@ _workflow_subscription_version = 0
 
 
 def record_workflow_subscription(
-    workflow_id: int | None, symbol: str, exchange: str, mode: str,
-    username: str | None = None, broker: str | None = None,
+    workflow_id: int | None,
+    symbol: str,
+    exchange: str,
+    mode: str,
+    username: str | None = None,
+    broker: str | None = None,
 ) -> None:
     """Remember a subscription so it can be released with the workflow."""
     if workflow_id is None:
@@ -255,7 +256,8 @@ def record_workflow_subscription(
         )
         if username:
             _workflow_subscription_owners.setdefault(workflow_id, {})[entry] = (
-                username, broker or "unknown"
+                username,
+                broker or "unknown",
             )
 
 
@@ -790,9 +792,13 @@ class NodeExecutor:
 
         _, embedded_expiry = parse_underlying_symbol(underlying)
         has_explicit_expiry = bool(expiry_date)
-        needs_expiry = node_type == "syntheticFuture" or has_explicit_expiry or embedded_expiry is None
+        needs_expiry = (
+            node_type == "syntheticFuture" or has_explicit_expiry or embedded_expiry is None
+        )
         if needs_expiry and not _EXPIRY_DATE_PATTERN.fullmatch(expiry_date.upper()):
-            message = f"{node_type} needs a resolved expiryDate in DDMMMYY format before it can run."
+            message = (
+                f"{node_type} needs a resolved expiryDate in DDMMMYY format before it can run."
+            )
             self.log(message, "error")
             return {"status": "error", "message": message}
         return None
@@ -884,9 +890,7 @@ class NodeExecutor:
         except ValueError as exc:
             return self.runtime_order_error("Place order", exc)
 
-        self.log(
-            f"Placing order: {order['symbol']} {order['action']} qty={order['quantity']}"
-        )
+        self.log(f"Placing order: {order['symbol']} {order['action']} qty={order['quantity']}")
         result = self.client.place_order(
             symbol=order["symbol"],
             exchange=order["exchange"],
@@ -907,9 +911,7 @@ class NodeExecutor:
     def execute_smart_order(self, node_data: dict) -> dict:
         """Execute Smart Order node"""
         try:
-            order = self.resolve_standard_order(
-                node_data, "Smart order", allow_zero_quantity=True
-            )
+            order = self.resolve_standard_order(node_data, "Smart order", allow_zero_quantity=True)
             values = RuntimeOrderResolver(self.context, node_data, "Smart order")
             position_size = values.integer("positionSize", default=0)
         except ValueError as exc:
@@ -1097,9 +1099,7 @@ class NodeExecutor:
             quantity = values.integer("quantity", default=1, minimum=1)
             offset = values.text("offset", default="ATM").upper()
             if not _OPTION_OFFSET_PATTERN.fullmatch(offset):
-                raise ValueError(
-                    f"offset must be ATM, ITM1-ITM50, or OTM1-OTM50, got {offset!r}"
-                )
+                raise ValueError(f"offset must be ATM, ITM1-ITM50, or OTM1-OTM50, got {offset!r}")
             option_type = values.enum("optionType", frozenset({"CE", "PE"}), default="CE")
             action = values.enum("action", VALID_ACTIONS, default="BUY")
             price_type = values.enum("priceType", VALID_PRICE_TYPES, default="MARKET")
@@ -1142,9 +1142,7 @@ class NodeExecutor:
             self.log(f"Options order failed: {error_result['message']}", "error")
             return error_result
 
-        self.log(
-            f"Resolved expiry: {expiry_date_input or expiry_type} -> {expiry_date}"
-        )
+        self.log(f"Resolved expiry: {expiry_date_input or expiry_type} -> {expiry_date}")
 
         result = self.client.options_order(
             underlying=underlying,
@@ -1211,12 +1209,9 @@ class NodeExecutor:
             strangle_width = values.text("strangleWidth", default="OTM2").upper()
             if not _OPTION_OFFSET_PATTERN.fullmatch(strangle_width):
                 raise ValueError(
-                    "strangleWidth must be ATM, ITM1-ITM50, or OTM1-OTM50, "
-                    f"got {strangle_width!r}"
+                    f"strangleWidth must be ATM, ITM1-ITM50, or OTM1-OTM50, got {strangle_width!r}"
                 )
-            multi_price_type = values.enum(
-                "priceType", VALID_PRICE_TYPES, default="MARKET"
-            )
+            multi_price_type = values.enum("priceType", VALID_PRICE_TYPES, default="MARKET")
             multi_price = values.number("price", default=0.0)
             multi_trigger_price = values.number("triggerPrice", default=0.0)
             if "exchange" in node_data:
@@ -1264,40 +1259,31 @@ class NodeExecutor:
                         if strike_mode == "STRIKE":
                             strike = leg_values.number("strike")
                             if strike <= 0:
-                                raise ValueError(
-                                    f"strike must be a positive number, got {strike}"
-                                )
+                                raise ValueError(f"strike must be a positive number, got {strike}")
                         else:
                             offset = leg_values.text("offset").upper()
                             if not _OPTION_OFFSET_PATTERN.fullmatch(offset):
                                 raise ValueError(
-                                    "offset must be ATM, ITM1-ITM50, or "
-                                    f"OTM1-OTM50, got {offset!r}"
+                                    f"offset must be ATM, ITM1-ITM50, or OTM1-OTM50, got {offset!r}"
                                 )
                         # A leg may override the node expiry, which is what
                         # makes a calendar or diagonal spread expressible.
                         # Either an explicit DDMMMYY date or a relative type;
                         # the date is resolved once the exchange is known.
                         leg_expiry_date = _optional_leg_text(leg_values, "expiry").upper()
-                        if leg_expiry_date and not _EXPIRY_DATE_PATTERN.fullmatch(
-                            leg_expiry_date
-                        ):
+                        if leg_expiry_date and not _EXPIRY_DATE_PATTERN.fullmatch(leg_expiry_date):
                             raise ValueError(
                                 "expiry must be in DDMMMYY format such as 28OCT25, "
                                 f"got {leg_expiry_date!r}"
                             )
-                        leg_expiry_type = _optional_leg_text(
-                            leg_values, "expiryType"
-                        ).lower()
+                        leg_expiry_type = _optional_leg_text(leg_values, "expiryType").lower()
                         if leg_expiry_type and leg_expiry_type not in VALID_EXPIRY_TYPES:
                             raise ValueError(
                                 "expiryType must be one of "
                                 f"{', '.join(sorted(VALID_EXPIRY_TYPES))}, "
                                 f"got {leg_expiry_type!r}"
                             )
-                        option_type = leg_values.enum(
-                            "optionType", frozenset({"CE", "PE"})
-                        )
+                        option_type = leg_values.enum("optionType", frozenset({"CE", "PE"}))
                         leg_action = leg_values.enum("action", VALID_ACTIONS)
                         leg_quantity = leg_values.integer("quantity", minimum=1)
                         leg_product = leg_values.enum(
@@ -1318,9 +1304,7 @@ class NodeExecutor:
                         leg_split_size = leg_values.integer(
                             "splitSize", default=0, aliases=("splitsize",), minimum=0
                         )
-                        invalid = self._invalid_price_reason(
-                            leg_price_type, leg_price, leg_trigger
-                        )
+                        invalid = self._invalid_price_reason(leg_price_type, leg_price, leg_trigger)
                         if invalid:
                             raise ValueError(invalid)
                     except ValueError as exc:
@@ -1379,9 +1363,7 @@ class NodeExecutor:
             self.log(f"Options multi-order failed: {error_result['message']}", "error")
             return error_result
 
-        self.log(
-            f"Resolved expiry: {expiry_date_input or expiry_type} -> {expiry_date}"
-        )
+        self.log(f"Resolved expiry: {expiry_date_input or expiry_type} -> {expiry_date}")
 
         # Generate legs based on strategy type if no custom legs provided
         legs = []
@@ -1400,8 +1382,7 @@ class NodeExecutor:
                         )
                         if not resolved:
                             message = (
-                                f"leg {index}: could not resolve expiry for "
-                                f"{expiry_type_override}"
+                                f"leg {index}: could not resolve expiry for {expiry_type_override}"
                             )
                             self.log(f"Options multi-order failed: {message}", "error")
                             return {"status": "error", "message": message}
@@ -1468,9 +1449,7 @@ class NodeExecutor:
         for i, leg in enumerate(legs):
             # A manually built leg carries a strike instead of an offset, and
             # may carry its own expiry.
-            selector = (
-                f"{leg['strike']:g}" if leg.get("strike") is not None else leg.get("offset")
-            )
+            selector = f"{leg['strike']:g}" if leg.get("strike") is not None else leg.get("offset")
             expiry_note = f" {leg['expiry_date']}" if leg.get("expiry_date") else ""
             self.log(
                 f"  Leg {i + 1}: {selector}{expiry_note} {leg['option_type']} "
@@ -1884,6 +1863,7 @@ class NodeExecutor:
 
         orders = []
         for index, raw_order, csv_row in raw_rows:
+
             def row_value(
                 key: str,
                 default: Any,
@@ -2643,8 +2623,7 @@ class NodeExecutor:
                 # estimate - and the panel never exposes those fields, so it
                 # was an empty symbol - while only logging a warning.
                 raise ValueError(
-                    f"Margin positions is not valid JSON after variable "
-                    f"interpolation: {exc}"
+                    f"Margin positions is not valid JSON after variable interpolation: {exc}"
                 ) from exc
         if isinstance(raw, dict):
             raw = [raw]
@@ -2656,8 +2635,7 @@ class NodeExecutor:
             # Dropping the bad entries would quietly price part of the basket
             # and report it as the whole estimate.
             raise ValueError(
-                "Margin positions must all be objects; the basket contains a "
-                "non-object entry."
+                "Margin positions must all be objects; the basket contains a non-object entry."
             )
 
         normalized: list[dict[str, Any]] = []
@@ -3044,7 +3022,11 @@ class NodeExecutor:
                 result = json.dumps(self._lookup_variable_source(node_data.get("sourceVariable")))
             elif operation == "append":
                 current = self.context.get_variable(var_name, "")
-                result = f"{current}{var_value}" if var_name in self.context.variables else str(var_value)
+                result = (
+                    f"{current}{var_value}"
+                    if var_name in self.context.variables
+                    else str(var_value)
+                )
             else:
                 raise ValueError(f"Unknown variable operation: {operation}")
         except (ValueError, TypeError, KeyError, IndexError, json.JSONDecodeError) as exc:
@@ -3099,7 +3081,9 @@ class NodeExecutor:
         )
         self.log(f"Sending {label} alert: {preview}")
         result = send(message=message)
-        self.log(f"{label} result: {result}", "info" if result.get("status") == "success" else "error")
+        self.log(
+            f"{label} result: {result}", "info" if result.get("status") == "success" else "error"
+        )
         return result
 
     # The editor's timeout box is labelled "Timeout (ms)" and its own fallback is
@@ -3316,7 +3300,7 @@ class NodeExecutor:
         self.log(f"Checking position for: {symbol}")
         result = self.client.get_open_position(
             symbol=symbol, exchange=exchange, product_type=product
-)
+        )
         # A failed read is not an answer. The client returns its failure under
         # "error" with no "data", so reading straight through gave 0 and the
         # node reported success: a broker session that had expired made
@@ -3441,8 +3425,7 @@ class NodeExecutor:
         operator = self.get_str(node_data, "operator", ">")
         if field not in self.PRICE_CONDITION_FIELDS:
             message = (
-                f"field {field!r} is not one of "
-                f"{', '.join(sorted(self.PRICE_CONDITION_FIELDS))}"
+                f"field {field!r} is not one of {', '.join(sorted(self.PRICE_CONDITION_FIELDS))}"
             )
             self.log(f"Price check aborted: {message}", "error")
             return {"status": "error", "condition": False, "message": message}
@@ -4659,9 +4642,7 @@ def execute_node_chain(
         # is what prevents double firing, so always delivering these edges does
         # not reintroduce the duplicate orders the wait was added to stop.
         gate_ids = {
-            n.get("id")
-            for n in nodes
-            if isinstance(n, dict) and n.get("type") in GATE_NODE_TYPES
+            n.get("id") for n in nodes if isinstance(n, dict) and n.get("type") in GATE_NODE_TYPES
         }
         filtered_edges = []
         for edge in edges_to_follow:
@@ -4995,9 +4976,7 @@ def _execute_workflow_locked(
     )
     if validation_errors:
         message = validation_errors[0]["message"]
-        logger.error(
-            f"Workflow {workflow_id} ({workflow.name}) is not runnable: {message}"
-        )
+        logger.error(f"Workflow {workflow_id} ({workflow.name}) is not runnable: {message}")
         return {
             "status": "error",
             "message": f"Workflow cannot be executed: {message}",
@@ -5064,9 +5043,7 @@ def _execute_workflow_locked(
             update_execution_status(execution.id, "failed", error=summary, logs=logs)
             return {
                 "status": "error",
-                "message": (
-                    f"{len(executor.errors)} node(s) failed: {summary}"
-                ),
+                "message": (f"{len(executor.errors)} node(s) failed: {summary}"),
                 "execution_id": execution.id,
                 "errors": executor.errors,
                 "logs": logs,

@@ -692,9 +692,7 @@ def _option_leg_strike_and_expiry_errors(base: str, leg: dict, strict: bool) -> 
         isinstance(leg.get("strike"), str) and not leg["strike"].strip()
     )
     offset = leg.get("offset")
-    names_offset = offset is not None and not (
-        isinstance(offset, str) and not offset.strip()
-    )
+    names_offset = offset is not None and not (isinstance(offset, str) and not offset.strip())
 
     if names_strike:
         strike = leg["strike"]
@@ -858,7 +856,7 @@ def _enum_and_range_errors(base: str, node_type: str, data: dict, strict: bool) 
                     f"{base}/data/params",
                     "invalid_params",
                     "params must be a JSON object written as a string, for "
-                    'example "{\"period\": 14}". An object here is accepted by '
+                    'example "{"period": 14}". An object here is accepted by '
                     "import and then fails when the node runs.",
                     "a JSON object string",
                     params,
@@ -921,7 +919,7 @@ def _enum_and_range_errors(base: str, node_type: str, data: dict, strict: bool) 
                         f"{base}/data/headers",
                         "invalid_headers",
                         "headers must be a JSON object written as a string, for "
-                        'example "{\"Authorization\": \"Bearer x\"}". An '
+                        'example "{"Authorization": "Bearer x"}". An '
                         "unparseable value is dropped and the request goes out "
                         "unauthenticated.",
                         "a JSON object string",

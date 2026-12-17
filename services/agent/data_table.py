@@ -19,6 +19,7 @@ from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo
 
 __all__ = [
+    "BROKER_READS",
     "MAX_ROWS",
     "NUMBER",
     "TEXT",
@@ -29,6 +30,7 @@ __all__ = [
     "axis_labels",
     "cell_kind",
     "currency_of",
+    "exchange_of",
     "figure_format",
     "is_change",
     "is_number",
@@ -67,6 +69,25 @@ _CURRENCY_CODE = re.compile(r"[A-Za-z]{3}")
 RUPEES = "INR"
 #: The exchange code of reads in another currency (Delta Exchange's crypto contracts).
 _NOT_RUPEES = frozenset({"CRYPTO"})
+#: The platform's reads of an Indian broker, whose money is in rupees unless they say otherwise.
+BROKER_READS = frozenset(
+    {
+        "get_funds",
+        "get_positions",
+        "get_holdings",
+        "get_orderbook",
+        "get_tradebook",
+        "get_open_position",
+        "get_order_status",
+        "get_quote",
+        "get_quotes",
+        "get_depth",
+        "get_history",
+        "get_option_chain",
+        "get_option_greeks",
+        "get_synthetic_future",
+    }
+)
 
 #: Whole words of a key that say what its figure is. A key's words are split at
 #: underscores, dots and camel case (``totalTradedVolume``); brokers also glue
@@ -196,6 +217,8 @@ class Named:
     table: Table
     #: The three-letter code its money figures are in, None when the read does not say.
     currency: str | None = None
+    #: The exchange its figures trade on, whose session says when a period is still running.
+    exchange: str | None = None
 
 
 def is_number(value: Any) -> bool:
@@ -351,13 +374,13 @@ def cell_kind(key: str, cells: Sequence[Any]) -> str:
     return TEXT
 
 
-def currency_of(table: Table, answer: Any, platform: bool) -> str | None:
-    """The currency a read's money is in: the one it states, else rupees for a platform read.
+def currency_of(table: Table, answer: Any, tool: str) -> str | None:
+    """The currency a read's money is in: the one it states, else rupees for a broker read.
 
     Args:
         table: The read as a table.
         answer: The read's answer, whose own ``currency`` field states it for every row.
-        platform: Whether the platform's broker read it; a connector's read
+        tool: The tool that read it; any read but one of :data:`BROKER_READS`
             that states no currency has none.
 
     Returns:
@@ -370,11 +393,20 @@ def currency_of(table: Table, answer: Any, platform: bool) -> str | None:
     if isinstance(answer, Mapping) and isinstance(answer.get("currency"), str):
         stated.add(answer["currency"])
     if not stated:
-        return RUPEES if platform else None
+        return RUPEES if tool in BROKER_READS else None
     if len(stated) != 1:
         return None
     code = stated.pop().strip()
     return code.upper() if _CURRENCY_CODE.fullmatch(code) else None
+
+
+def exchange_of(table: Table, arguments: Mapping[str, Any]) -> str | None:
+    """The one exchange a read is on: the one it was asked for, else the one all its rows name."""
+    asked = arguments.get("exchange")
+    if isinstance(asked, str) and asked.strip():
+        return asked.strip().upper()
+    named = {str(cell).strip().upper() for cell in table.values("exchange") if cell}
+    return named.pop() if len(named) == 1 else None
 
 
 def _scalar(value: Any) -> bool:

@@ -111,12 +111,18 @@ def get_vol_surface_data(
         # CRYPTO: look up the canonical perpetual symbol from cache (e.g. BTC → BTCUSDFUT)
         if exchange.upper() in CRYPTO_EXCHANGES:
             _perp = fno_search_symbols(
-                query=f"{base_symbol}USDFUT", exchange=exchange, instrumenttype=INSTRUMENT_PERPFUT, limit=1
+                query=f"{base_symbol}USDFUT",
+                exchange=exchange,
+                instrumenttype=INSTRUMENT_PERPFUT,
+                limit=1,
             )
             if not _perp:
                 return (
                     False,
-                    {"status": "error", "message": f"No perpetual futures found for {base_symbol} on {exchange}"},
+                    {
+                        "status": "error",
+                        "message": f"No perpetual futures found for {base_symbol} on {exchange}",
+                    },
                     404,
                 )
             references = dict.fromkeys(expiry_dates, (_perp[0]["symbol"], quote_exchange))
@@ -146,7 +152,11 @@ def get_vol_surface_data(
         else:
             references = dict.fromkeys(expiry_dates, (base_symbol, quote_exchange))
         # Symbol builder: CRYPTO canonical format vs Indian FNO suffix format
-        _build_sym = construct_crypto_option_symbol if exchange.upper() in CRYPTO_EXCHANGES else construct_option_symbol
+        _build_sym = (
+            construct_crypto_option_symbol
+            if exchange.upper() in CRYPTO_EXCHANGES
+            else construct_option_symbol
+        )
 
         # Step 1: Fetch the LTP of each reference once
         reference_ltp = {}
@@ -156,10 +166,16 @@ def get_vol_surface_data(
                 symbol=reference_symbol, exchange=reference_exchange, api_key=api_key
             )
             if not success:
-                unpriced.append((False, {
-                    "status": "error",
-                    "message": f"Failed to fetch LTP for {base_symbol}: {quote_response.get('message', '')}",
-                }, status_code))
+                unpriced.append(
+                    (
+                        False,
+                        {
+                            "status": "error",
+                            "message": f"Failed to fetch LTP for {base_symbol}: {quote_response.get('message', '')}",
+                        },
+                        status_code,
+                    )
+                )
                 continue
 
             ltp = quote_response.get("data", {}).get("ltp")
@@ -197,13 +213,15 @@ def get_vol_surface_data(
             end = min(len(strikes), atm_idx + strike_count + 1)
             selected = strikes[start:end]
 
-            expiry_strike_data.append({
-                "expiry": expiry,
-                "parity_strikes": _strikes_the_forward_reads(strikes, atm),
-                "strikes": selected,
-                "atm": atm,
-                "underlying_ltp": underlying_ltp,
-            })
+            expiry_strike_data.append(
+                {
+                    "expiry": expiry,
+                    "parity_strikes": _strikes_the_forward_reads(strikes, atm),
+                    "strikes": selected,
+                    "atm": atm,
+                    "underlying_ltp": underlying_ltp,
+                }
+            )
 
         if not expiry_strike_data:
             return False, {"status": "error", "message": "No valid expiry data found"}, 404
@@ -245,9 +263,7 @@ def get_vol_surface_data(
                         symbol_map[sym] = (strike, opt_type)
 
             # Batch fetch all LTPs
-            success_q, quotes_resp, _ = get_multiquotes(
-                symbols=symbols_to_fetch, api_key=api_key
-            )
+            success_q, quotes_resp, _ = get_multiquotes(symbols=symbols_to_fetch, api_key=api_key)
 
             quotes_map = {}
             if success_q and "results" in quotes_resp:
@@ -261,8 +277,12 @@ def get_vol_surface_data(
                 [
                     {
                         "strike": strike,
-                        "ce": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "CE"))},
-                        "pe": {"ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "PE"))},
+                        "ce": {
+                            "ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "CE"))
+                        },
+                        "pe": {
+                            "ltp": quotes_map.get(_build_sym(base_symbol, expiry, strike, "PE"))
+                        },
                     }
                     for strike in ed["parity_strikes"]
                 ],
@@ -304,15 +324,18 @@ def get_vol_surface_data(
                 test_sym = _build_sym(base_symbol, expiry, common_strikes[0], "CE")
                 _, expiry_dt, _, _ = parse_option_symbol(test_sym, options_exchange)
                 from datetime import datetime
+
                 dte = round(max(0, (expiry_dt - datetime.now()).total_seconds() / 86400), 1)
             except Exception:
                 dte = 0
-            expiry_info.append({
-                "date": expiry,
-                "dte": dte,
-                "forward_price": forward_price,
-                "forward_source": forward_source,
-            })
+            expiry_info.append(
+                {
+                    "date": expiry,
+                    "dte": dte,
+                    "forward_price": forward_price,
+                    "forward_source": forward_source,
+                }
+            )
 
         response = {
             "status": "success",

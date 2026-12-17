@@ -662,9 +662,7 @@ def reconcile_pending_stops() -> dict[str, int]:
             logger.exception("Periodic open-run acknowledgement repair failed")
 
         pending_runs = [
-            run.id
-            for run in store.list_open_runs()
-            if run.stop_requested_reason is not None
+            run.id for run in store.list_open_runs() if run.stop_requested_reason is not None
         ]
         from services.strategy_module import engine
 

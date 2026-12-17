@@ -298,6 +298,11 @@ class TestShowData:
         assert frame.spec["sources"] == [{"label": R1, "tool": "top_movers", "name": "top_movers"}]
         assert "4100" not in answer and "rank_bars" in answer
 
+    def test_the_description_says_when_values_are_drawn_rather_than_ranked(self) -> None:
+        from services.agent.tools.show_data import SHOW_DESCRIPTION
+
+        assert "values (one figure across categories in the order read" in SHOW_DESCRIPTION
+
     def test_a_platform_read_s_money_is_in_rupees(self) -> None:
         context, sink, results = turn()
         rows = [{"symbol": "SBIN", "pnl": 120.0}, {"symbol": "TCS", "pnl": 80.0}]

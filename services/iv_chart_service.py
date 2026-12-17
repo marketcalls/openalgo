@@ -195,12 +195,18 @@ def get_iv_chart_data(
         # CRYPTO: look up the canonical perpetual symbol from cache (e.g. BTC → BTCUSDFUT)
         if exchange.upper() in CRYPTO_EXCHANGES:
             _perp = fno_search_symbols(
-                query=f"{base_symbol}USDFUT", exchange=exchange, instrumenttype=INSTRUMENT_PERPFUT, limit=1
+                query=f"{base_symbol}USDFUT",
+                exchange=exchange,
+                instrumenttype=INSTRUMENT_PERPFUT,
+                limit=1,
             )
             if not _perp:
                 return (
                     False,
-                    {"status": "error", "message": f"No perpetual futures found for {base_symbol} on {exchange}"},
+                    {
+                        "status": "error",
+                        "message": f"No perpetual futures found for {base_symbol} on {exchange}",
+                    },
                     404,
                 )
             underlying_quote_symbol = _perp[0]["symbol"]
@@ -215,9 +221,7 @@ def get_iv_chart_data(
                     False,
                     {
                         "status": "error",
-                        "message": no_underlying_future_message(
-                            base_symbol, exchange, expiry_date
-                        ),
+                        "message": no_underlying_future_message(base_symbol, exchange, expiry_date),
                     },
                     404,
                 )
@@ -234,7 +238,10 @@ def get_iv_chart_data(
         if not success:
             return (
                 False,
-                {"status": "error", "message": f"Failed to fetch underlying quote: {quote_response.get('message', 'Unknown error')}"},
+                {
+                    "status": "error",
+                    "message": f"Failed to fetch underlying quote: {quote_response.get('message', 'Unknown error')}",
+                },
                 status_code,
             )
 
@@ -249,7 +256,10 @@ def get_iv_chart_data(
         if not available_strikes:
             return (
                 False,
-                {"status": "error", "message": f"No strikes found for {base_symbol} {expiry_date} on {options_exchange}"},
+                {
+                    "status": "error",
+                    "message": f"No strikes found for {base_symbol} {expiry_date} on {options_exchange}",
+                },
                 404,
             )
 
@@ -257,7 +267,11 @@ def get_iv_chart_data(
         if atm_strike is None:
             return False, {"status": "error", "message": "Could not determine ATM strike"}, 400
 
-        _build_sym = construct_crypto_option_symbol if exchange.upper() in CRYPTO_EXCHANGES else construct_option_symbol
+        _build_sym = (
+            construct_crypto_option_symbol
+            if exchange.upper() in CRYPTO_EXCHANGES
+            else construct_option_symbol
+        )
         ce_symbol = _build_sym(base_symbol, expiry_date.upper(), atm_strike, "CE")
         pe_symbol = _build_sym(base_symbol, expiry_date.upper(), atm_strike, "PE")
 
@@ -302,7 +316,10 @@ def get_iv_chart_data(
         if not success_u:
             return (
                 False,
-                {"status": "error", "message": f"Failed to fetch underlying history: {resp_u.get('message', 'Unknown error')}"},
+                {
+                    "status": "error",
+                    "message": f"Failed to fetch underlying history: {resp_u.get('message', 'Unknown error')}",
+                },
                 400,
             )
 
@@ -312,12 +329,20 @@ def get_iv_chart_data(
         df_pe = pd.DataFrame(resp_pe.get("data", [])) if success_pe else pd.DataFrame()
 
         if df_underlying.empty:
-            return False, {"status": "error", "message": "No underlying history data available for today"}, 404
+            return (
+                False,
+                {"status": "error", "message": "No underlying history data available for today"},
+                404,
+            )
 
         # Convert timestamps to IST
         df_underlying = _convert_timestamp_to_ist(df_underlying)
         if df_underlying is None:
-            return False, {"status": "error", "message": "Failed to parse underlying timestamps"}, 500
+            return (
+                False,
+                {"status": "error", "message": "Failed to parse underlying timestamps"},
+                500,
+            )
 
         series_results = []
 
@@ -328,20 +353,22 @@ def get_iv_chart_data(
         for option_type, symbol, df_option in (("CE", ce_symbol, df_ce), ("PE", pe_symbol, df_pe)):
             if df_option is None:
                 continue
-            series_results.append({
-                "symbol": symbol,
-                "option_type": option_type,
-                "strike": strike,
-                "iv_data": _calculate_iv_series(
-                    df_option=df_option,
-                    df_underlying=df_underlying,
-                    strike=strike,
-                    expiry_dt=expiry_dt,
-                    flag="c" if option_type == "CE" else "p",
-                    interest_rate=interest_rate_decimal,
-                    forwards=forwards,
-                ),
-            })
+            series_results.append(
+                {
+                    "symbol": symbol,
+                    "option_type": option_type,
+                    "strike": strike,
+                    "iv_data": _calculate_iv_series(
+                        df_option=df_option,
+                        df_underlying=df_underlying,
+                        strike=strike,
+                        expiry_dt=expiry_dt,
+                        flag="c" if option_type == "CE" else "p",
+                        interest_rate=interest_rate_decimal,
+                        forwards=forwards,
+                    ),
+                }
+            )
 
         if not series_results:
             return (
@@ -564,7 +591,9 @@ def _candle_iv_and_greeks(
         return solved
 
 
-def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, interest_rate, forwards):
+def _calculate_iv_series(
+    df_option, df_underlying, strike, expiry_dt, flag, interest_rate, forwards
+):
     """
     Calculate IV at each candle timestamp by aligning option and underlying data.
 
@@ -632,12 +661,18 @@ def get_default_symbols(underlying, exchange, expiry_date, api_key):
         options_exchange = get_option_exchange(quote_exchange)
         if exchange.upper() in CRYPTO_EXCHANGES:
             _perp = fno_search_symbols(
-                query=f"{base_symbol}USDFUT", exchange=exchange, instrumenttype=INSTRUMENT_PERPFUT, limit=1
+                query=f"{base_symbol}USDFUT",
+                exchange=exchange,
+                instrumenttype=INSTRUMENT_PERPFUT,
+                limit=1,
             )
             if not _perp:
                 return (
                     False,
-                    {"status": "error", "message": f"No perpetual futures found for {base_symbol} on {exchange}"},
+                    {
+                        "status": "error",
+                        "message": f"No perpetual futures found for {base_symbol} on {exchange}",
+                    },
                     404,
                 )
             underlying_quote_symbol = _perp[0]["symbol"]
@@ -652,16 +687,18 @@ def get_default_symbols(underlying, exchange, expiry_date, api_key):
                     False,
                     {
                         "status": "error",
-                        "message": no_underlying_future_message(
-                            base_symbol, exchange, expiry_date
-                        ),
+                        "message": no_underlying_future_message(base_symbol, exchange, expiry_date),
                     },
                     404,
                 )
             underlying_quote_symbol, quote_exchange = _resolved
         else:
             underlying_quote_symbol = base_symbol
-        _build_sym = construct_crypto_option_symbol if exchange.upper() in CRYPTO_EXCHANGES else construct_option_symbol
+        _build_sym = (
+            construct_crypto_option_symbol
+            if exchange.upper() in CRYPTO_EXCHANGES
+            else construct_option_symbol
+        )
 
         # Get underlying LTP
         success, quote_response, status_code = get_quotes(
@@ -670,7 +707,11 @@ def get_default_symbols(underlying, exchange, expiry_date, api_key):
             api_key=api_key,
         )
         if not success:
-            return False, {"status": "error", "message": "Failed to fetch underlying quote"}, status_code
+            return (
+                False,
+                {"status": "error", "message": "Failed to fetch underlying quote"},
+                status_code,
+            )
 
         underlying_ltp = quote_response.get("data", {}).get("ltp", 0)
         if not underlying_ltp:
@@ -681,7 +722,11 @@ def get_default_symbols(underlying, exchange, expiry_date, api_key):
             base_symbol, expiry_date.upper(), "CE", options_exchange
         )
         if not available_strikes:
-            return False, {"status": "error", "message": f"No strikes found for {base_symbol} {expiry_date}"}, 404
+            return (
+                False,
+                {"status": "error", "message": f"No strikes found for {base_symbol} {expiry_date}"},
+                404,
+            )
 
         atm_strike = find_atm_strike_from_actual(underlying_ltp, available_strikes)
         if atm_strike is None:

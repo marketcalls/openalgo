@@ -333,9 +333,7 @@ class WebSocketClient:
             raise box["error"]
         return box.get("value")
 
-    async def _send_and_await_ack(
-        self, message: dict, request_id: str, timeout: float
-    ) -> dict:
+    async def _send_and_await_ack(self, message: dict, request_id: str, timeout: float) -> dict:
         """Send a message and await the proxy's matching response.
 
         Runs inside the asyncio loop thread (called via run_coroutine_threadsafe).
@@ -396,8 +394,7 @@ class WebSocketClient:
             )
         except TimeoutError:
             logger.warning(
-                f"Subscribe timed out waiting for proxy ack (mode={mode}, "
-                f"symbols={len(symbols)})"
+                f"Subscribe timed out waiting for proxy ack (mode={mode}, symbols={len(symbols)})"
             )
             return {
                 "status": "error",
@@ -422,9 +419,7 @@ class WebSocketClient:
                 if key not in self.active_subscriptions:
                     self.active_subscriptions[key] = set()
                 try:
-                    accepted_mode = _canonical_mode(
-                        entry.get("mode", canonical_mode)
-                    )
+                    accepted_mode = _canonical_mode(entry.get("mode", canonical_mode))
                 except (TypeError, ValueError):
                     continue
                 self.active_subscriptions[key].add(accepted_mode)
@@ -501,9 +496,7 @@ class WebSocketClient:
             requested_modes: dict[tuple[str, str], set[str]] = {}
             for symbol_info in symbols:
                 item_mode = _canonical_mode(
-                    symbol_info["mode"]
-                    if "mode" in symbol_info
-                    else canonical_mode
+                    symbol_info["mode"] if "mode" in symbol_info else canonical_mode
                 )
                 wire_symbol = {**symbol_info, "mode": item_mode}
                 wire_symbols.append(wire_symbol)
@@ -528,8 +521,7 @@ class WebSocketClient:
             )
         except TimeoutError:
             logger.warning(
-                f"Unsubscribe timed out waiting for proxy ack (mode={mode}, "
-                f"symbols={len(symbols)})"
+                f"Unsubscribe timed out waiting for proxy ack (mode={mode}, symbols={len(symbols)})"
             )
             return {
                 "status": "error",
@@ -565,9 +557,7 @@ class WebSocketClient:
                 requested_modes: dict[tuple[str, str], set[str]] = {}
                 for symbol_key, modes in self.active_subscriptions.items():
                     exchange, symbol = symbol_key.split(":", 1)
-                    canonical_modes = {
-                        _canonical_mode(item_mode) for item_mode in modes
-                    }
+                    canonical_modes = {_canonical_mode(item_mode) for item_mode in modes}
                     requested_modes[(exchange, symbol)] = canonical_modes
 
             request_id = str(uuid.uuid4())

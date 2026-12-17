@@ -37,6 +37,7 @@ _WORKFLOW_POOL = ThreadPoolExecutor(
     thread_name_prefix="flow-order-update",
 )
 
+
 @dataclass
 class OrderUpdateWatch:
     """One workflow's subscription to order-update events."""

@@ -296,9 +296,7 @@ def start_order_update_adapters_on_boot(db_ready=None) -> None:
             except Exception:
                 logger.debug("Order-update boot scan: auth session cleanup skipped", exc_info=True)
 
-    threading.Thread(
-        target=_boot, daemon=True, name="order-update-adapter-boot"
-    ).start()
+    threading.Thread(target=_boot, daemon=True, name="order-update-adapter-boot").start()
 
 
 def get_order_update_status() -> dict:
