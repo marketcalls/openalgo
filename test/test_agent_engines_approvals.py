@@ -488,6 +488,22 @@ class TestGatedCalls:
         assert session.take_declined("place_order", ORDER) is True
         assert session.take_declined("place_order", ORDER) is False
 
+    def test_a_declined_order_reported_with_a_key_the_tool_does_not_take_is_declined(
+        self, mounted, placed, recorded
+    ):
+        session, client = mounted
+        for _ in range(2):
+            call = _send(client, "place_order", ORDER)
+            approvals.answer("run-1", _opened(session).request_id, user_id=USER, allow=False)
+            _result(client, call)
+            session.take_live_frames()
+        reported = {**ORDER, "toolSummary": "Buy SBIN"}
+
+        assert session.take_declined("place_order", {**reported, "quantity": 2}) is False
+        assert session.take_declined("place_order", reported) is True
+        assert session.take_declined("place_order", {**reported, "toolSummary": "Again"}) is True
+        assert session.take_declined("place_order", reported) is False
+
     def test_an_expired_order_is_declined_and_an_allowed_or_refused_one_is_not(
         self, mounted, placed, recorded, monkeypatch
     ):
