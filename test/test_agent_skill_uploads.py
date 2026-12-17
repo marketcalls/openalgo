@@ -447,6 +447,14 @@ class TestAStoredSkill:
         with pytest.raises(UploadRefused, match="not option-plan-uploaded"):
             switches.upload("p.zip", pack({"SKILL.md": other}), replacing="option-plan-uploaded")
 
+    def test_an_upload_named_with_the_suffix_is_not_replaced_by_a_pack_of_its_stem(self) -> None:
+        self.upload(SKILL_MD.replace("name: option-plan", "name: option-plan-uploaded"))
+
+        with pytest.raises(UploadRefused, match="not option-plan-uploaded"):
+            switches.upload("p.zip", pack({"SKILL.md": SKILL_MD}), replacing="option-plan-uploaded")
+
+        assert agent_db.get_uploaded_skill("option-plan") is None
+
     def test_a_delete_turns_it_off_everywhere(self) -> None:
         self.upload()
         desk = new_bot()

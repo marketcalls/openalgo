@@ -112,7 +112,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/timings \
 ## Notes
 
 - Date must be between **2020-01-01 and 2050-12-31**
-- Times are returned as **epoch milliseconds**
+- Times are returned as **epoch milliseconds**, counted from midnight IST whatever time zone the server runs in
 - Returns **empty array** for weekends and full holidays
 - For **special sessions** (e.g., Muhurat trading), returns only the special session timings
 - MCX has extended trading hours into the night
