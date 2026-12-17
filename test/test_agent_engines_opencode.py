@@ -2630,6 +2630,18 @@ class TestSecondRelease:
                 'No tool named "oa_1a2b3c4d_get_quote" is currently available. '
                 "Please use a tool from the available tool list.",
                 "oa_1a2b3c4d_get_quote",
+                True,
+            ),
+            (
+                f'No tool named "{"get_" + "quote_" * 12}" is currently available. '
+                "Please use a tool from the available tool list.",
+                ("get_" + "quote_" * 12)[:61] + "...",
+                True,
+            ),
+            (
+                f'No tool named "{"get_" + "price_" * 12}" is currently available. '
+                "Please use a tool from the available tool list.",
+                ("get_" + "quote_" * 12)[:61] + "...",
                 False,
             ),
             (

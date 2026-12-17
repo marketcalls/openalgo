@@ -178,14 +178,21 @@ fix, live in [docs/releases](releases/).
   same long session. When it meets this on a session the reply has just
   opened, Start fresh would not help: the model's context window cannot
   hold OpenCode 2's own instructions and tools, so the reply says "This
-  model's context window is too small for OpenCode 2 to answer in. Choose a
-  model with a larger context window for this chat, then send your message
-  again."
+  model's context window is too small for OpenCode 2 to answer in. Choose an
+  OpenCode model with a larger context window and send your message again,
+  or start a new chat on another model." When the reply's own tool results
+  filled the window of a session it opened, the reply says so: "This
+  reply's own tool results filled the model's context window, and OpenCode
+  2 could not make room to answer. Ask for less in one message, choose an
+  OpenCode model with a larger context window, or start a new chat on
+  another model."
 - **OpenCode 2 stays on when a model asks for a tool it does not have.**
   OpenCode 2.5.1 refuses a call of one of its own tools that OpenAlgo keeps
   out with words of its own, and nothing runs. OpenAlgo read that refusal as
   a tool that ran, ended the reply and switched OpenCode off; it now reads
-  it as the refusal it is, and the reply goes on.
+  it as the refusal it is, and the reply goes on. That holds too for a
+  made-up tool name longer than 64 characters, and for the name of a tool
+  an earlier reply offered.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)
