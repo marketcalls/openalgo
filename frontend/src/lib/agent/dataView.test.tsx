@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { library, ThemeProvider } from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
-import { render } from '@testing-library/react'
+import { render, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
   DASHBOARD_FORMAT_MODULE,
@@ -11,7 +11,13 @@ import {
   indianNumbers,
   US_NUMBERS,
 } from '../../../vite/dashboardNumbers'
-import { columnFormatter, type DataChart, dashboardMarkup, readDataView } from './dataView'
+import {
+  columnFormatter,
+  type DataChart,
+  dashboardMarkup,
+  readDataView,
+  tableMarkup,
+} from './dataView'
 
 const FORMAT_FILE = path.join(
   path.dirname(createRequire(import.meta.url).resolve('@openuidev/dashboard-library')),
@@ -49,7 +55,7 @@ describe('the dashboard library writes Indian figures', () => {
         values: [12345678.5, 800.25],
         valueLabel: 'Value',
         format: 'number',
-      }) ?? ''
+      })
     )
 
     expect(container.textContent).toContain('1,23,45,678.50')
@@ -121,7 +127,7 @@ describe('every library view draws without an error', () => {
       expect(markup).toMatch(/^root = Dashboard\(/)
       expect(markup).not.toMatch(/\de-\d/)
 
-      const { errors, unmount } = draw(markup ?? '')
+      const { errors, unmount } = draw(markup)
 
       expect(errors).toEqual([])
       unmount()
@@ -136,14 +142,107 @@ describe('every library view draws without an error', () => {
       valueLabel: '',
       format: 'number',
     })
-    const { errors, container } = draw(markup ?? '')
+    const { errors, container } = draw(markup)
 
     expect(errors).toEqual([])
     expect(container.textContent).toContain('") , Stat(1) //')
   })
+})
 
-  it('leaves the views it does not draw to the card', () => {
-    expect(dashboardMarkup({ view: 'hero', value: 1, valueLabel: '', format: 'number' })).toBeNull()
+const HEAD = { title: 'Funds', subtitle: 'Headline' }
+
+describe('a data view is drawn in the library Card, Stat, KeyValues and Table', () => {
+  it('titles and subtitles the Card, so the library draws its head', () => {
+    const markup = dashboardMarkup(CHARTS[0], false, {
+      title: 'P&L by position',
+      subtitle: 'Ranking',
+    })
+    const { container, errors } = draw(markup)
+
+    expect(errors).toEqual([])
+    expect(markup).toContain('Card("P&L by position", [Leaderboard(')
+    expect(markup).toContain('"full", "Ranking")')
+    expect(container.querySelector('.openui-dashboard-card-title')?.textContent).toBe(
+      'P&L by position'
+    )
+    expect(container.querySelector('.openui-dashboard-card-subtitle')?.textContent).toBe('Ranking')
+  })
+
+  it('draws a headline as a Stat', () => {
+    const markup = dashboardMarkup(
+      { view: 'hero', value: 250000, valueLabel: 'Available cash', format: 'money' },
+      false,
+      HEAD
+    )
+    const { container, errors } = draw(markup)
+
+    expect(errors).toEqual([])
+    expect(markup).toContain('[Stat(250000, ')
+    expect(container.querySelector('.openui-dashboard-stat')).not.toBeNull()
+    expect(container.textContent).toContain('2,50,000')
+    expect(container.textContent).toMatch(/available cash/i)
+  })
+
+  it('draws a reading in its range as a Stat over its low and high', () => {
+    const markup = dashboardMarkup(
+      {
+        view: 'meter',
+        value: 812.5,
+        low: 790,
+        high: 830.25,
+        valueLabel: 'LTP',
+        lowLabel: 'Day low',
+        highLabel: 'Day high',
+        format: 'number',
+      },
+      false,
+      HEAD
+    )
+    const { container, errors } = draw(markup)
+
+    expect(errors).toEqual([])
+    expect(markup).toMatch(/\[Stat\(812\.5, .*\), KeyValues\(\[KeyValue\("Day low", 790, /)
+    for (const text of ['812.5', 'Day low', '790', 'Day high', '830.25']) {
+      expect(container.textContent).toContain(text)
+    }
+  })
+
+  it('draws a comparison as a Table with a Column per measure', () => {
+    const markup = dashboardMarkup(
+      {
+        view: 'compare',
+        labels: ['SBIN', 'HDFCBANK'],
+        metrics: [
+          { key: 'ltp', label: 'LTP', format: 'number', values: [812.5, 1650] },
+          { key: 'chg', label: 'Change %', format: 'percent', values: [1.2, null] },
+        ],
+      },
+      false,
+      HEAD
+    )
+    const { container, errors } = draw(markup)
+
+    expect(errors).toEqual([])
+    expect(markup).toContain(
+      'Table([Column("Instrument", ["SBIN", "HDFCBANK"], "primary"), Column("LTP", [812.5, 1650], "number", '
+    )
+    expect(within(container).getByRole('table')).toBeInTheDocument()
+    expect(container.textContent).toContain('1,650.0')
+  })
+
+  it('draws the stored rows as the library Table, a Column per field, one precision each', () => {
+    const table = readDataView({ view: 'table', table: TABLE })?.table
+    if (!table) throw new Error('unread')
+    const markup = tableMarkup(table, { title: 'Positions' })
+    const { container, errors } = draw(markup)
+
+    expect(errors).toEqual([])
+    expect(markup).toContain(
+      'Table([Column("Symbol", ["SBIN", "TCS"], "primary"), Column("P&L", [1250.5, -300], "number", '
+    )
+    const grid = within(container).getByRole('table')
+    expect(within(grid).getByText('1,250.5')).toBeInTheDocument()
+    expect(within(grid).getByText('-300.0')).toBeInTheDocument()
   })
 })
 

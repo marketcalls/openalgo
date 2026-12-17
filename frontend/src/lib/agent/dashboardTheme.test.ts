@@ -48,13 +48,56 @@ describe('the dashboard theme', () => {
   })
 
   it.each([
+    false,
+    true,
+  ])('draws eight distinct series, none the grey of Other (dark %s)', (dark) => {
+    const theme = dashboardTheme(dark)
+    const series = [1, 2, 3, 4, 5, 6, 7, 8].map(
+      (step) => theme[`series${step}` as keyof typeof theme]
+    )
+
+    expect(new Set(series).size).toBe(8)
+    expect(series).not.toContain(theme.mutedMark)
+    expect(series.every(Boolean)).toBe(true)
+  })
+
+  it.each([
+    false,
+    true,
+  ])('keeps two ink levels and a grid lighter than the border (dark %s)', (dark) => {
+    const theme = dashboardTheme(dark)
+
+    expect(theme.inkSecondary).toBe('color-mix(in srgb, var(--foreground) 64%, transparent)')
+    expect(theme.inkMuted).toBe('color-mix(in srgb, var(--foreground) 52%, transparent)')
+    expect(theme.grid).not.toBe(theme.border)
+    expect(theme.grid).toContain('var(--border)')
+  })
+
+  it.each([
+    false,
+    true,
+  ])('maps the whole diverging ramp, down through grey to up (dark %s)', (dark) => {
+    const theme = dashboardTheme(dark)
+    const { up, down } = dark ? RETURN_COLORS.dark : RETURN_COLORS.light
+    const ramp = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
+      (step) => theme[`div${step}` as keyof typeof theme]
+    )
+
+    expect(ramp.every(Boolean)).toBe(true)
+    expect(new Set(ramp).size).toBe(9)
+    expect([ramp[0], ramp[4], ramp[8]]).toEqual([down, 'var(--muted)', up])
+    for (const step of ramp.slice(1, 4)) expect(step).toContain(down)
+    for (const step of ramp.slice(5, 8)) expect(step).toContain(up)
+  })
+
+  it.each([
     ':root',
     '.dark',
     '.analyzer',
-  ])('names only tokens that are a whole colour in %s', (selector) => {
+  ])('names only tokens that are a whole colour in %s, alone or mixed', (selector) => {
     const declared = block(selector)
-    const named = Object.values(dashboardTheme(selector !== ':root')).filter((value) =>
-      value?.includes('var(')
+    const named = Object.values(dashboardTheme(selector !== ':root')).flatMap((value) =>
+      [...(value ?? '').matchAll(/var\([^)]*\)/g)].map((match) => match[0])
     )
 
     expect(named.length).toBeGreaterThan(0)

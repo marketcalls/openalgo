@@ -1,26 +1,23 @@
 /**
- * A `data_view` frame: the view `show_data` chose for a stored tool result.
+ * A `data_view` frame: the view `show_data` chose for a stored tool result,
+ * drawn by the dashboard library in its own Card, titled and subtitled.
  *
- * Every view offers its table, the stored rows themselves, beside the chart.
- * A frame whose chart cannot be read or drawn shows that table, so a reader
- * always sees the figures the tool read.
+ * Every view offers its table, the stored rows themselves in the library's
+ * sortable Table, beside the chart. Under the card a line names the source.
  */
 
 import { lazy, Suspense, useState } from 'react'
 import {
+  type CardHead,
   type ChosenView,
-  type Compare,
-  columnFormatter,
   type DataTable,
   dashboardMarkup,
-  figureText,
-  type Hero,
-  type Meter,
   readDataView,
+  tableMarkup,
 } from '@/lib/agent/dataView'
 import { cn } from '@/lib/utils'
 import { Unreadable } from './live'
-import { MiniRange, Note, SnapshotFrame, Td, Th } from './snapshot/parts'
+import { Note } from './snapshot/parts'
 
 const DashboardChart = lazy(async () => ({
   default: (await import('./DashboardChart')).DashboardChart,
@@ -41,6 +38,23 @@ export function DataViewCard({ spec, title, source, className }: DataViewCardPro
   return <DataViewFrame view={view} title={title} source={source} className={className} />
 }
 
+/** The card's subtitle: what kind of view it is, and the period a view over time spans. */
+function subtitleOf(view: ChosenView): string | undefined {
+  const chart = view.chart
+  const kind = chart ? VIEW_NAMES[chart.view] : undefined
+  const period =
+    chart && (chart.view === 'lines' || chart.view === 'stacked_bars')
+      ? `${chart.labels[0]} to ${chart.labels[chart.labels.length - 1]}`
+      : undefined
+  const words = [kind, period].filter(Boolean).join(' · ')
+  return words || undefined
+}
+
+/** The library's empty Card, which it draws in its "could not be drawn" state. */
+function invalidMarkup(head: CardHead): string {
+  return `root = Dashboard([Section("", [Row([Card(${JSON.stringify(head.title)}, [], "full")])])])`
+}
+
 function DataViewFrame({
   view,
   title,
@@ -54,20 +68,25 @@ function DataViewFrame({
 }) {
   const [side, setSide] = useState<Side>(view.chart ? 'chart' : 'table')
   const [segmented, setSegmented] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const charted = view.chart !== null && !failed
+  const [failed, setFailed] = useState<Side | null>(null)
   const heading = title || 'Data'
+  const head: CardHead = { title: heading, subtitle: subtitleOf(view) }
+  const charted = view.chart !== null && side === 'chart'
+  const markup =
+    failed === side
+      ? invalidMarkup(head)
+      : charted && view.chart
+        ? dashboardMarkup(view.chart, segmented, head)
+        : tableMarkup(view.table, head)
+  const drawn = (
+    <Suspense fallback={<CardSkeleton />}>
+      <DashboardChart key={markup} markup={markup} onError={() => setFailed(side)} />
+    </Suspense>
+  )
   return (
-    <SnapshotFrame
-      label={heading}
-      heading={heading}
-      chips={view.view === 'table' ? [] : [VIEW_NAMES[view.view] ?? view.view]}
-      analyze={false}
-      source={source}
-      className={className}
-    >
-      {charted && (
-        <fieldset className="m-0 flex flex-wrap gap-1 border-0 px-3 pt-0 pb-2">
+    <figure className={cn('my-3 min-w-0', className)} aria-label={heading}>
+      {view.chart !== null && (
+        <fieldset className="m-0 mb-2 flex flex-wrap gap-1 border-0 p-0">
           <legend className="sr-only">Show as</legend>
           <Toggle pressed={side === 'chart'} onClick={() => setSide('chart')}>
             Chart
@@ -75,33 +94,49 @@ function DataViewFrame({
           <Toggle pressed={side === 'table'} onClick={() => setSide('table')}>
             Table
           </Toggle>
-          {view.chart?.view === 'donut' && side === 'chart' && (
+          {view.chart.view === 'donut' && side === 'chart' && (
             <Toggle pressed={segmented} onClick={() => setSegmented(!segmented)}>
               One bar
             </Toggle>
           )}
         </fieldset>
       )}
-      {charted && side === 'chart' ? (
-        <ChartSide view={view} segmented={segmented} onError={() => setFailed(true)} />
+      {charted && view.chart?.view === 'dumbbell' ? (
+        // @openuidev/dashboard-library 1.1.1 lays a dumbbell row out with fixed label
+        // and value columns, so on a phone its track shrinks to nothing.
+        <div className="overflow-x-auto" data-dumbbell-scroll>
+          <div className="min-w-md">{drawn}</div>
+        </div>
       ) : (
-        <TableSide table={view.table} />
+        drawn
       )}
-      <ViewNotes view={view} onChart={charted && side === 'chart'} failed={failed} />
-    </SnapshotFrame>
+      <ViewNotes view={view} onChart={charted} />
+      <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" data-view-source="">
+        {source ? `Snapshot. Source: ${source}` : 'Snapshot'}
+      </p>
+    </figure>
+  )
+}
+
+/**
+ * The library's loading card, drawn before its chunk arrives: a short line and
+ * a block under a slow shimmer that stops for reduced motion.
+ */
+function CardSkeleton() {
+  return (
+    <output
+      className="flex min-h-[200px] flex-col gap-3 rounded-2xl border border-border bg-card px-6 py-5"
+      aria-label="Loading the chart"
+      data-view-skeleton=""
+    >
+      <span className="data-view-skel block h-3 w-[38%] rounded-lg" />
+      <span className="data-view-skel block min-h-6 flex-1 rounded-lg" />
+    </output>
   )
 }
 
 /** The lines under a view: what its lines are indexed to, why it is a table, what it left out. */
-function ViewNotes({
-  view,
-  onChart,
-  failed,
-}: {
-  view: ChosenView
-  onChart: boolean
-  failed: boolean
-}) {
+function ViewNotes({ view, onChart }: { view: ChosenView; onChart: boolean }) {
   const indexedAt = onChart && view.chart?.view === 'lines' ? view.chart.indexedAt : null
   return (
     <>
@@ -110,7 +145,6 @@ function ViewNotes({
       {leftOut(view.table, view.reason).map((note) => (
         <Note key={note}>{note}</Note>
       ))}
-      {failed && <Note>The chart could not be drawn, so the stored rows are shown.</Note>}
     </>
   )
 }
@@ -171,175 +205,7 @@ function Toggle({
   )
 }
 
-function ChartSide({
-  view,
-  segmented,
-  onError,
-}: {
-  view: ChosenView
-  segmented: boolean
-  onError: () => void
-}) {
-  const chart = view.chart
-  if (chart === null) return null
-  if (chart.view === 'hero') return <HeroFigure chart={chart} />
-  if (chart.view === 'meter') return <MeterView chart={chart} />
-  if (chart.view === 'compare') return <CompareView chart={chart} />
-  const markup = dashboardMarkup(chart, segmented)
-  if (markup === null) return null
-  const drawn = (
-    <Suspense fallback={<div className="h-48" aria-hidden />}>
-      <DashboardChart markup={markup} onError={onError} />
-    </Suspense>
-  )
-  if (chart.view !== 'dumbbell') return drawn
-  // @openuidev/dashboard-library 1.1.1 lays a dumbbell row out with fixed label
-  // and value columns, so on a phone its track shrinks to nothing.
-  return (
-    <div className="overflow-x-auto" data-dumbbell-scroll>
-      <div className="min-w-md">{drawn}</div>
-    </div>
-  )
-}
-
-function HeroFigure({ chart }: { chart: Hero }) {
-  return (
-    <div className="px-3 pb-3">
-      <p className="font-mono text-[28px] leading-9 font-semibold tabular-nums text-foreground">
-        {figureText(chart.value, chart.format)}
-      </p>
-      {chart.valueLabel && <p className="text-[12px] text-muted-foreground">{chart.valueLabel}</p>}
-    </div>
-  )
-}
-
-function MeterView({ chart }: { chart: Meter }) {
-  const format = (value: number) => figureText(value, chart.format)
-  return (
-    <div className="space-y-1.5 px-3 pb-3">
-      <p className="text-[12px] text-muted-foreground">
-        {chart.valueLabel}{' '}
-        <span className="font-mono font-semibold tabular-nums text-foreground">
-          {format(chart.value)}
-        </span>
-      </p>
-      <MiniRange low={chart.low} high={chart.high} value={chart.value} format={format} />
-      <p className="flex justify-between text-[10px] text-muted-foreground">
-        <span>{chart.lowLabel}</span>
-        <span>{chart.highLabel}</span>
-      </p>
-    </div>
-  )
-}
-
-function CompareView({ chart }: { chart: Compare }) {
-  return (
-    <div className="overflow-x-auto px-3 pb-3">
-      <table className="w-full border-collapse">
-        <caption className="sr-only">Instruments side by side</caption>
-        <thead>
-          <tr>
-            <Th>Measure</Th>
-            {chart.labels.map((label) => (
-              <Th key={label} numeric>
-                {label}
-              </Th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {chart.metrics.map((metric) => {
-            const format = columnFormatter(metric, metric.values)
-            return (
-              <tr key={metric.key} className="border-t border-border">
-                <Td>{metric.label}</Td>
-                {metric.values.map((value, index) => (
-                  <Td key={chart.labels[index]} numeric>
-                    {value === null ? '' : format(value)}
-                  </Td>
-                ))}
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function TableSide({ table }: { table: DataTable }) {
-  const tables = table.parts.length > 0 ? table.parts : [table]
-  return (
-    <>
-      {tables.map((part, index) => (
-        <StoredRows key={part.columns.map((column) => column.key).join(',') + index} table={part} />
-      ))}
-    </>
-  )
-}
-
 /** A phrase from the server as a sentence: capital first, full stop last. */
 function sentence(phrase: string): string {
   return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}.`
-}
-
-function StoredRows({ table }: { table: DataTable }) {
-  const formats = table.columns.map((column, index) =>
-    column.kind === 'number'
-      ? columnFormatter(
-          column,
-          table.rows.map((row) => row[index])
-        )
-      : null
-  )
-  return (
-    <div className="max-h-96 overflow-auto px-3 pb-3">
-      <table className="w-full border-collapse">
-        {table.name ? (
-          <caption className="pb-1 text-left text-xs font-medium text-muted-foreground">
-            {table.name}
-          </caption>
-        ) : (
-          <caption className="sr-only">The rows the tool read</caption>
-        )}
-        <thead>
-          <tr>
-            {table.columns.map((column) => (
-              <Th key={column.key} numeric={column.kind === 'number'}>
-                {column.label}
-              </Th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {numbered(table.rows).map(({ id, row }) => (
-            <tr key={id} className="border-t border-border">
-              {row.map((cell, index) => {
-                const format = formats[index]
-                const shown =
-                  cell === null
-                    ? ''
-                    : typeof cell === 'number' && format
-                      ? format(cell)
-                      : String(cell)
-                return (
-                  <Td
-                    key={table.columns[index].key}
-                    numeric={table.columns[index].kind === 'number'}
-                  >
-                    {shown}
-                  </Td>
-                )
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-/** The stored rows in the order they were read, each with the place it holds. */
-function numbered(rows: DataTable['rows']): { id: string; row: DataTable['rows'][number] }[] {
-  return rows.map((row, place) => ({ id: `row-${place}`, row }))
 }
