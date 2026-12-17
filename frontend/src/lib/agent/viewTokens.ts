@@ -46,20 +46,19 @@ export const VIEW_SURFACE = {
 } as const
 
 /**
- * The library's six chart colours (intelligentChart1 to 6), in series order:
- * the variable its ThemeProvider writes, then its default.
- * @openuidev/intelligent-ui-library 0.0.6 does not export its themes, so the
- * defaults are written out; `OpenUiViz.test.tsx` checks them against the
- * colours its Chart draws.
+ * The library's six chart colours (intelligentChart1 to 6), the same in light
+ * and dark, in series order. @openuidev/intelligent-ui-library 0.0.6 does not
+ * export its themes, so they are written out; `OpenUiViz.test.tsx` checks them
+ * against the colours its Chart draws.
  */
-export const CHART_COLOURS: readonly string[] = [
+export const INTELLIGENT_CHART: readonly string[] = [
   '#0285ff',
   '#00a67d',
   '#8b5cf6',
   '#f4a340',
   '#e46d91',
   '#4b9ca6',
-].map((hex, index) => `var(--openui-intelligent-chart-${index + 1}, ${hex})`)
+]
 
 const shades = (family: string, steps: number[], value: string) =>
   Object.fromEntries(steps.map((step) => [`--color-${family}-${step}`, value]))
