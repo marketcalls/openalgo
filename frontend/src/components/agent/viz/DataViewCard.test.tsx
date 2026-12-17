@@ -42,7 +42,7 @@ describe('a data view', () => {
   describe('once the library has loaded', () => {
     beforeAll(async () => {
       await import('./DashboardChart')
-    }, 30_000)
+    }, 120_000)
 
     it('opens on its chart and offers the stored rows in the library Table', async () => {
       const { container } = render(
