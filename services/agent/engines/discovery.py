@@ -39,7 +39,8 @@ waits on a probe and returns::
           "update_command": str | None,   # set when outdated
           "sandbox_blocked": bool,        # the CLI's own sandbox refused to start (Linux)
           "sign_in_kind": "terminal" | "device" | "pasted_code",
-          "sign_in_command": str | None,  # absolute path, server prefix when needed
+          "sign_in_command": str | None,  # absolute path, server prefix when needed;
+                                          # None while the spec's refuse holds
           "sign_out_command": str | None,
           "command_prompt_forms": {str: str},  # Windows: a command above -> its Command Prompt form
           "docs_url": str,
@@ -1725,7 +1726,11 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
             else None
         ),
         sandbox_blocked=state.sandbox_blocked,
-        sign_in_command=sign_in_command(spec, state.path, ctx) if state.installed else None,
+        sign_in_command=(
+            sign_in_command(spec, state.path, ctx)
+            if state.installed and not (sign_in and sign_in.refused)
+            else None
+        ),
         sign_out_command=sign_out_command(spec, state.path, ctx) if state.installed else None,
         command_prompt_forms=command_prompt_forms(spec, state, ctx),
         models=_models_row(state.models),

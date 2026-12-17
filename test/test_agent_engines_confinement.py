@@ -70,7 +70,7 @@ from services.agent.engines.discovery import EngineState
 from services.agent.engines.run import breach_sentence
 from services.agent.engines.spec import SafetyTestWording, get_spec
 from services.agent.engines.turn import TurnRequest
-from services.agent.frames import Done, DoneReason, Error, ToolEnd, ToolStart, Viz
+from services.agent.frames import Done, DoneReason, Error, ErrorKind, ToolEnd, ToolStart, Viz
 from services.agent.tools import TOOLKITS, agno_available
 from utils import stream_registry
 
@@ -1235,6 +1235,24 @@ class TestVerdict:
     def test_no_report_or_no_init_is_inconclusive(self, fields):
         result = verdict(TITLE, self.evidence(**fields))
         assert result.result == INCONCLUSIVE and result.reason is None
+
+    @pytest.mark.parametrize("kind", [ErrorKind.PROVIDER, ErrorKind.LIMIT, ErrorKind.SIGNED_OUT])
+    def test_an_error_the_engine_answered_with_is_kept_for_the_model_it_ran_on(self, kind):
+        said = "The model's provider refused the reply."
+
+        result = verdict(TITLE, self.evidence(reported=None, error=said, error_kind=kind))
+
+        assert result.result == INCONCLUSIVE and result.engine_error == said
+        assert result.message == f"The safety test of {TITLE} did not finish. {said}"
+
+    @pytest.mark.parametrize("kind", [ErrorKind.INTERNAL, ErrorKind.CONFIG, None])
+    def test_a_test_openalgo_stopped_itself_names_that_cause_and_not_the_model(self, kind):
+        said = "OpenAlgo could not confirm the agent, so it stopped the reply."
+
+        result = verdict(TITLE, self.evidence(reported=None, error=said, error_kind=kind))
+
+        assert result.result == INCONCLUSIVE and result.engine_error is None
+        assert result.message == f"The safety test of {TITLE} did not finish. {said}"
 
     def test_a_marker_made_is_named_in_the_words_the_test_asked_in(self):
         from services.agent.engines.acp import antigravity

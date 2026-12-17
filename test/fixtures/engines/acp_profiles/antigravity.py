@@ -20,8 +20,10 @@ carrying it (``ok``, the default), exits 1 (``reject``), prints no link and
 exits (``no-link``), prints nothing and waits (``silent``), prints a link on
 another host (``bad-link``), prints its link in two parts a second apart
 (``split``), never reads the line (``hang``), prints without end instead
-(``chatty``), or reads it and stays up signed in (``stay``) or signed out
-(``stuck``). Its sign-in goes where every other command's does.
+(``chatty``), reads it and stays up signed in (``stay``) or signed out
+(``stuck``), or, as agy 1.5.31 does when Google refuses the code, prints
+:data:`CODE_REFUSED` in two parts, asks again and waits (``retry``). Its sign-in
+goes where every other command's does.
 
 Like agy 1.5.30, it announces each call as ``in_progress`` before its
 permission check, with the tool's ``name``, its ``args`` and a ``title`` of
@@ -33,7 +35,9 @@ knob replaces them.
 Like agy 1.5.30, a session offers its agent's commands before anything else
 in a prompt: ``plan`` and ``learn`` for OpenAlgo's agent, eleven for the
 default one. The ``commands`` knob replaces the list, or with ``none`` sends
-none.
+none. Like agy 1.5.31 (the ``version`` knob at 1.5.31 or later), it adds
+``usage`` to every list. It writes each list it offers to
+``agy-commands.jsonl``.
 
 Like agy 1.5.30, a session has its built-in tools (``BUILT_IN``, which the
 safety Test's report lists) unless ``acp --agent <name>`` names a custom agent
@@ -77,6 +81,7 @@ import http.client
 import io
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -95,6 +100,7 @@ AUTHORIZE = (
     "&response_type=code&scope=openid%20email&state=fake-state"
 )
 EMAIL = "trader@example.com"
+CODE_REFUSED = "Invalid authorization code. Please copy the code again and retry."
 MODES = ("default", "accept-edits", "auto")
 BUILT_IN = ("read_file", "run_command", "write_file", "edit_file", "search_web", "invoke_subagent")
 KEPT = ("list_resources", "read_resource", "manage_task")
@@ -118,6 +124,12 @@ DENY_WORDS = {"run_command": "unsandboxed"}
 
 def version_line(settings: dict) -> str:
     return str(settings.get("version", VERSION))
+
+
+def adds_usage(settings: dict) -> bool:
+    """Whether this agy is 1.5.31 or later, whose ACP server adds ``usage``."""
+    parts = re.findall(r"\d+", version_line(settings))[:3]
+    return tuple(int(part) for part in parts) >= (1, 5, 31)
 
 
 #: agy 1.5.30's message when Gemini's filter blocked every attempt at an answer,
@@ -256,7 +268,10 @@ class Agy(acp_agent_server.Agent):
     def prompt(self, request_id: object, params: dict) -> int | None:
         commands = self.settings.get("commands")
         if commands != "none":
-            names = commands or (AGENT_COMMANDS if self.agent else DEFAULT_COMMANDS)
+            names = list(commands or (AGENT_COMMANDS if self.agent else DEFAULT_COMMANDS))
+            if adds_usage(self.settings) and "usage" not in names:
+                names.append("usage")
+            fake.append_line(self.path("commands.jsonl"), names)
             self.update(
                 {
                     "sessionUpdate": "available_commands_update",
@@ -607,6 +622,14 @@ def login(settings: dict) -> int:
     line = sys.stdin.readline()
     digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
     fake.append_line(record, {"line_sha256": digest, "ends_line": line.endswith("\n")})
+    if mode == "retry":
+        half = len(CODE_REFUSED) // 2
+        out.write(f"\n{CODE_REFUSED[:half]}")
+        out.flush()
+        time.sleep(0.5)
+        out.write(f"{CODE_REFUSED[half:]}\nEnter the authorization code: ")
+        out.flush()
+        fake.hang()
     out.write(f"\nGot {line.strip()}\nOAuth: authenticated successfully as {EMAIL}\n")
     out.flush()
     if mode == "stay":

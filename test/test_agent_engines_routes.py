@@ -463,6 +463,8 @@ def test_an_engines_folder_windows_will_not_make_private_keeps_only_antigravity_
         in (after["antigravity"]["reason"])
     )
     assert "The other engines are not affected." in after["antigravity"]["reason"]
+    assert before["antigravity"]["sign_in_command"] is not None
+    assert after["antigravity"]["sign_in_command"] is None
     for kind in ("claude_code", "opencode"):
         assert {key: after[kind][key] for key in kept} == {key: before[kind][key] for key in kept}
     assert after["codex"]["installed"] is True and after["codex"]["available"] is True

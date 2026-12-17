@@ -62,6 +62,8 @@ fix, live in [docs/releases](releases/).
   the pasted code before it hands it to Antigravity, and never logs, keeps
   or shows the code again; it never reads what Antigravity stores. The
   sign-in expires 10 minutes after the link appears, and Cancel stops it.
+  A code Google refuses ends the sign-in at once with "The Google sign-in
+  failed. Start sign-in again." rather than a minute later.
   The sign-in belongs to OpenAlgo's own Antigravity folder, apart from the `agy` you use
   in a terminal: Antigravity reads Not signed in until you sign in once in
   Agent settings, even when your own `agy` is signed in, and signing in or
@@ -73,9 +75,13 @@ fix, live in [docs/releases](releases/).
   itself (SYSTEM) can open it and everything in it, Antigravity's sign-in
   included. OpenAlgo sets this for the account it runs as, when it starts
   and before every engine runs, so your existing engines, their sign-ins
-  and their safety tests keep working. If Windows will not let OpenAlgo set
-  it, the other engines run as before and only Antigravity stays off, with
-  a sentence naming the folder. If another account can still open
+  and their safety tests keep working. At start it does so in the
+  background, so a large engines folder never delays OpenAlgo's start;
+  until it is done the other engines run as before and Antigravity waits,
+  with a sentence saying so. If Windows will not let OpenAlgo set it, the
+  other engines run as before and only Antigravity stays off, with a
+  sentence naming the folder, and Agent settings shows no terminal sign-in
+  command for it. If another account can still open
   Antigravity's sign-in, Antigravity stays off and Agent settings names the
   file and the account.
 - **A safety test Google's filter lets through.** Google's safety filter
@@ -90,6 +96,15 @@ fix, live in [docs/releases](releases/).
   Antigravity makes for itself, so only that reply's OpenAlgo tools run. A
   tool of its own that runs anyway stops the reply and switches Antigravity
   off. Its log is turned off and its usage reports are not sent.
+- **OpenAlgo's own agent, on agy 1.5.30 and 1.5.31.** Every reply checks
+  the commands Antigravity offers, to make sure it runs OpenAlgo's agent and
+  not its default one with tools of its own. agy 1.5.31 adds a `usage`
+  command to every session, which reports the account's quota without the
+  model or any tool; OpenAlgo accepts it, so replies and the safety test no
+  longer stop at once on agy 1.5.31. When the check does stop a reply, the
+  safety test says "OpenAlgo could not confirm that Antigravity runs
+  OpenAlgo's own agent" and no longer blames Antigravity's default model or
+  suggests choosing a model from another sign-in.
 - **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
   servers, plugins and rules are not loaded. If the machine has an
   Antigravity administrator policy file (`admin_settings.json`), OpenAlgo

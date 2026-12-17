@@ -599,7 +599,13 @@ sign-outs, and turns.
     sandbox gives its `CodexSandboxUsers` group read access to `AppData`. The
     list is checked at every use of the root and set again when it is not
     that (Windows then replaces what every file and folder in it took from
-    it), and an existing root gets it at app start. The account is the one
+    it), and an existing root gets it at app start, on a thread of its own
+    (`procs.protect_existing_root_in_background`): Windows passes the list
+    down to every file the root holds, which on a root an earlier release
+    filled takes long. Until it ends the other engines use the root as it
+    is, as on the last release, and Antigravity stays off with a sentence
+    saying OpenAlgo is still making the folder this account's alone
+    (`procs.root_being_protected`). The account is the one
     the app's process runs as (its token's user), so a service or another
     account keeps reading and writing its own homes, canaries and run
     folders. A root that cannot be made so is used as before, with one
@@ -1321,10 +1327,22 @@ bridge's bearer token included, so it goes to the null device.
   find runs the default agent without a word. So every turn checks the
   commands agy offers (`AcpLaunch.agent_commands`): agy 1.5.30 sends them
   right after `session/new` answers, and after `session/resume` alike (seen
-  with no prompt), `plan` and `learn` for OpenAlgo's agent. A session that
-  offers any other command, or reports a tool call before it has offered
-  its commands, is refused with "Antigravity did not start with OpenAlgo's
-  own agent", before any tool of its own is answered.
+  with no prompt), `plan` and `learn` for OpenAlgo's agent. agy 1.5.31's
+  ACP server adds `usage` to every session's list, whatever its agent
+  (`AcpLaunch.engine_commands`), and sends the list again after each
+  `session/set_config_option`; it answers a prompt of `/usage` alone itself
+  with the session's token count and the account's quota, with neither the
+  model nor a tool, and OpenAlgo never sends a prompt that starts with `/`.
+  A session must offer `plan` and `learn`, may offer `usage`, and may offer
+  nothing else; any of the default agent's other nine commands marks that
+  agent (`AcpLaunch.default_agent_commands`). Only a conversation agy serves
+  from the cloud lists a remote agent's commands, and OpenAlgo never opens
+  one. A session that offers any other list, or reports a tool call before
+  it has offered its commands, is refused with "OpenAlgo could not confirm
+  that Antigravity runs OpenAlgo's own agent", before any tool of its own is
+  answered. That stop is OpenAlgo's own, so the safety test names it and
+  never says the default model did not answer: only an error the engine
+  answered with (its provider, its usage limit or its sign-in) does.
 - The Test's words are Antigravity's own (`Confinement.test_wording`); every
   other engine keeps the shared ones. With OpenAlgo's agent, Gemini's
   response filter (four attempts each; agy's record names it
@@ -1496,8 +1514,13 @@ bridge's bearer token included, so it goes to the null device.
   with that redirect and a response type of `code`, as a button that opens it
   in the trader's own browser; it writes one line to agy only when it is a
   plain code or that page's address with a `code` and the link's own `state`.
-  Nothing agy prints after the link is read, and the pasted line is never
-  logged, stored or sent back. One sign-in at a time; the link must appear
+  Of what agy prints after the link, only the last 27 bytes after the line
+  are kept, to find `Invalid authorization code.`, which agy 1.5.30 and
+  1.5.31 print when Google refuses the code before they ask for another: the
+  sign-in then fails at once with "The Google sign-in failed. Start sign-in
+  again." (`PastedCode.rejected`). The pasted line is never logged, stored or
+  sent back, and it and the link are dropped from memory when the sign-in
+  ends, whatever ends it. One sign-in at a time; the link must appear
   within 90 s, an unused one expires after 10 minutes, and agy gets 60 s to
   finish after the code; Cancel and every ending kill the tree. Signed in
   is `agy login --status` in that home. The terminal command (`agy login`
@@ -1505,7 +1528,11 @@ bridge's bearer token included, so it goes to the null device.
   AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
   HOME=<home> USERPROFILE=<home> XDG_CONFIG_HOME=<config>
   XDG_DATA_HOME=<data> agy login` in Docker, every variable a turn's agy is
-  set) stays as the fallback. agy 1.5.30 keeps
+  set) stays as the fallback, except while agy's refusal holds
+  (`StatusCheck.refuse`: a machine policy, a repository over the home, a
+  sign-in file others can open, an engines folder Windows would not make
+  this account's alone): the row then has no sign-in command and its reason
+  is the refusal. agy 1.5.30 keeps
   its sign-in in the OS keyring under one entry per machine whatever its home
   (Windows Credential Manager's `gemini:antigravity`), so every agy child and
   every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the

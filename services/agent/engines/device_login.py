@@ -16,8 +16,10 @@ rule; the trader opens it in their own browser, signs in, and pastes the code
 the vendor shows, or the address of the page it ends on, which
 :func:`send_code` checks with that rule before the sign-in's thread writes it
 as the CLI's one line. The CLI opens no browser and needs no listener, so a
-desktop, a remote server and a container all sign in the same way. Nothing
-the CLI prints after its link is read into memory that outlives a chunk.
+desktop, a remote server and a container all sign in the same way. Of what the
+CLI prints after its link, only the last few bytes after the line are kept, to
+find the words it prints when it refuses the line (``PastedCode.rejected``);
+the sign-in then fails at once rather than wait for the CLI to give up.
 
 **For the routes.** All of these are safe from a request: none waits on a
 child, and every wait polls a real Event with ``real_threading.wait_for``.
@@ -633,9 +635,11 @@ def _refresh_discovery(op: _Op) -> None:
 
 
 def _end(op: _Op, state: str, message: str) -> bool:
-    """Move a sign-in to a final state; the first one wins."""
+    """Move a sign-in to a final state; the first one wins. A pasted line not yet
+    written and the link it answers are dropped either way."""
     _refresh_discovery(op)
     with _lock:
+        op.answer = op.link = op.link_state = None
         current = op.status
         if current is not None and current.state not in LIVE_STATES:
             return False
@@ -949,14 +953,16 @@ def _watch_pasted(op: _Op, proc: Any, rule: PastedCode) -> str:
     """Read a pasted-code login until it exits or something ends it.
 
     Before its link, at most :data:`procs.LOGIN_OUTPUT_CAP` bytes are kept to find
-    it; after it, every chunk is dropped unread. Returns ``exited`` or ``late``
-    (its line written and no exit within :data:`PASTED_SUBMIT_S`, tree still
-    running), or after killing the tree one of ``cancelled``, ``deadline``,
-    ``no_link``, ``refused`` and ``overflow``; ``stuck`` when it could not be
-    stopped.
+    it; after it, every chunk is dropped, but for the last few bytes after its line,
+    kept to find the rule's refusal (:func:`_refused`). Returns ``exited`` or
+    ``late`` (its line written and no exit within :data:`PASTED_SUBMIT_S`, tree
+    still running), or after killing the tree one of ``cancelled``, ``deadline``,
+    ``no_link``, ``refused``, ``rejected`` (the CLI refused the line) and
+    ``overflow``; ``stuck`` when it could not be stopped.
     """
     output = procs.PipeReader(proc.stdout)
     head = bytearray()
+    since_line = bytearray()
     link_by = time.monotonic() + PASTED_LINK_TIMEOUT_S
     sent_by: float | None = None
     exited_at: float | None = None
@@ -967,6 +973,8 @@ def _watch_pasted(op: _Op, proc: Any, rule: PastedCode) -> str:
             ended = _find_link(op, proc, rule, head)
             if ended is not None:
                 return ended
+        elif chunk and sent_by is not None and _refused(rule, since_line, chunk):
+            return _stop(proc, "rejected")
         now = time.monotonic()
         if op.cancel.is_set():
             return _stop(proc, "cancelled")
@@ -1019,6 +1027,18 @@ def _find_link(op: _Op, proc: Any, rule: PastedCode, head: bytearray) -> str | N
     return None
 
 
+def _refused(rule: PastedCode, since_line: bytearray, chunk: bytes) -> bool:
+    """Whether what the CLI wrote after the line refuses it. Only as many bytes are
+    kept in ``since_line`` as the rule's longest refusal needs to span two reads."""
+    if not rule.rejected:
+        return False
+    since_line += chunk
+    found = rule.rejected_in(terminal_text(bytes(since_line).decode("utf-8", "replace")))
+    keep = max(len(words.encode("utf-8")) for words in rule.rejected)
+    del since_line[:-keep]
+    return found
+
+
 def _write_answer(op: _Op, proc: Any) -> bool:
     """Write the line :func:`send_code` left, once, from a thread of its own: a pipe
     write blocks until the CLI reads. True once it is on its way."""
@@ -1050,6 +1070,8 @@ def _pasted_outcome(spec: EngineSpec, outcome: str) -> tuple[str, str]:
     title, account = spec.title, _account(spec)
     if outcome == "deadline":
         return "expired", f"The {account} sign-in expired. Start sign-in again."
+    if outcome == "rejected":
+        return "failed", _pasted_failed(spec)
     if outcome == "no_link":
         return "failed", (
             f"{title} did not show a {account} sign-in link within "

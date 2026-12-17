@@ -226,7 +226,8 @@ class PastedCode:
     ``authorize_path``, exactly one ``redirect_uri`` equal to ``redirect``, exactly
     one ``response_type`` of ``code`` and at most one ``state`` of at most
     :data:`MAX_SIGN_IN_STATE_CHARS` characters with no white space. ``env`` is set
-    for the login alone.
+    for the login alone. ``rejected`` holds the words the CLI prints when it refuses
+    the line and asks for another (:meth:`rejected_in`); the sign-in then fails at once.
 
     Security invariant: what the trader pastes reaches the CLI only as the one line
     :meth:`line_for` returns: a code of URL-safe characters, or an https address on
@@ -238,6 +239,11 @@ class PastedCode:
     authorize_path: str
     redirect: str
     env: Mapping[str, str] = field(default_factory=dict)
+    rejected: tuple[str, ...] = ()
+
+    def rejected_in(self, printed: str) -> bool:
+        """Whether ``printed``, what the CLI wrote after the line, refuses it."""
+        return any(words in printed for words in self.rejected)
 
     def accept_link(self, url: object) -> str | None:
         """``url`` when it is this sign-in's authorization link, else None."""
