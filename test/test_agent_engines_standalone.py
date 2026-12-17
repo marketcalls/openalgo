@@ -6,6 +6,7 @@ import dataclasses
 import hashlib
 import io
 import os
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -381,22 +382,42 @@ class TestMacSigner:
 
         assert len(on_a_mac.calls) == asked + 1
 
-    def test_no_signer_is_asked_off_a_mac_or_without_a_team(self, place, monkeypatch):
+    @pytest.mark.parametrize(
+        ("platform_key", "team"),
+        [("linux-x64", TEAM), ("linux-arm64-musl", TEAM), ("darwin-arm64", None)],
+    )
+    def test_no_signer_is_asked_off_a_mac_or_without_a_team(
+        self, place, monkeypatch, platform_key, team
+    ):
+        monkeypatch.setattr(standalone, "release_platform", lambda *_args, **_kw: platform_key)
+        standalone.forget_signers()
         codesign = Codesign(code=1)
         monkeypatch.setattr(standalone, "run_codesign", codesign)
-        archive = zipped(
-            {
-                "opencode.exe"
-                if standalone.release_platform().startswith("win32")
-                else "opencode": PROGRAM
-            }
+        archive = zipped({"opencode": PROGRAM})
+        spec, _name = pinned(archive)
+        spec = dataclasses.replace(
+            spec, release=dataclasses.replace(release_of(spec), mac_team_id=team)
         )
-        spec = signed_release(archive)
 
         program = standalone.install(spec, client=Server(archive).client(), source=place)
 
         assert standalone.verified_program(spec, place) == program
         assert codesign.calls == []
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="codesign exists only on macOS")
+    def test_the_real_codesign_answers_for_a_signed_program(self, place):
+        assert standalone.run_codesign(["--verify", "--strict", "/usr/bin/true"]) == 0
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="codesign exists only on macOS")
+    def test_on_a_real_mac_a_copy_without_its_makers_signature_is_never_installed(self, place):
+        standalone.forget_signers()
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+
+        with pytest.raises(standalone.InstallRefused, match="not signed by its maker"):
+            standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert standalone.verified_program(spec, place) is None
 
     def test_opencode_names_its_makers_team(self):
         assert release_of(opencode.SPEC_2).mac_team_id == TEAM
