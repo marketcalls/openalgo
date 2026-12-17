@@ -283,18 +283,21 @@ def unoffered_refused_2(text: str, name: str, _arguments: object) -> bool:
     OpenAlgo does not offer: its permissions keep every other tool out of the
     request, and its session runner answers a call of one with words that name
     the tool asked for, or the tool its input repair runs that call as.
+    ``name`` is the call's name as the turn shows it, cut to its length. The
+    turn shows a call of a tool its bridge offers as ``mcp__<bridge>__<tool>``,
+    never by OpenCode's name for it, so words that name that tool never match.
 
     Known open risk: a tool OpenCode did run, its shell or a tool of an
     operator's MCP server, can fail with these exact words as its whole output,
     and its call then reads as refused. CI's real-program check configures such
     a server and requires that OpenCode offers the model only the bridge's tools.
     """
-    from services.agent.engines.bridge_host import BRIDGE_PREFIX
+    from services.agent.engines.acp import core
 
     match = UNOFFERED_2.fullmatch(text)
-    if match is None or name.startswith(BRIDGE_PREFIX):
+    if match is None:
         return False
-    return match["tool"] in (name, REPAIRED_2.get(name))
+    return core.bounded_text(match["tool"], core.MAX_NAME_CHARS) in (name, REPAIRED_2.get(name))
 
 
 def _error_text(error: Mapping[str, Any]) -> str:

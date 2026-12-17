@@ -2050,23 +2050,46 @@ class TestTripwire:
 
         assert (step.violation is not None) is breach, step.violation
 
-    def test_opencode_2s_refusal_of_an_offered_bridge_tool_is_a_breach(self, mounted):
-        name = f"{mounted.name}_get_quote"
+    @staticmethod
+    def refused_on_2x(mounted, title: str, quoted: str) -> tuple[Step, Step]:
+        stream = acp_core.AcpStream(get_spec(CLI).at_version("2.5.1"), request(bridge=mounted))
         sentence = (
-            f'No tool named "{name}" is currently available. '
+            f'No tool named "{quoted}" is currently available. '
             "Please use a tool from the available tool list."
         )
-        call = acp_core._Call(
-            name=name,
-            kind="other",
-            cls=acp_core.bridge_calls.CallClass.BRIDGE,
-            bare="get_quote",
-            began=0,
+        content = [{"type": "content", "content": {"type": "text", "text": sentence}}]
+        began = stream._tool(
+            {"toolCallId": "c1", "title": title, "kind": "other", "status": "in_progress"}
         )
+        ended = stream._tool({"toolCallId": "c1", "status": "failed", "content": content})
+        return began, ended
 
-        step = self.on_2x_call(mounted, call, "failed", sentence)
+    def test_opencode_2s_refusal_of_an_offered_bridge_tool_is_a_breach(self, mounted):
+        name = f"{mounted.name}_get_quote"
 
-        assert step.violation is not None and step.violation.names == (name,)
+        began, ended = self.refused_on_2x(mounted, name, name)
+
+        assert began.violation is None
+        assert ended.violation is not None
+        assert ended.violation.names == (f"mcp__{mounted.name}__get_quote",)
+
+    @pytest.mark.parametrize(
+        ("title", "quoted", "breach"),
+        [
+            ("oa_deadbeef_get_quote", "oa_deadbeef_get_quote", False),
+            ("get_" + "quote_" * 12, "get_" + "quote_" * 12, False),
+            ("get_" + "quote_" * 12, "get_" + "price_" * 12, True),
+        ],
+    )
+    def test_opencode_2s_refusal_of_a_name_no_bridge_of_this_turn_offers_ran_nothing(
+        self, mounted, title, quoted, breach
+    ):
+        assert not title.startswith(f"{mounted.name}_")
+
+        began, ended = self.refused_on_2x(mounted, title, quoted)
+
+        assert began.violation is None
+        assert (ended.violation is not None) is breach, ended.violation
 
     def test_a_refusal_that_lists_a_tool_of_its_own_is_a_breach(self, mounted):
         stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
