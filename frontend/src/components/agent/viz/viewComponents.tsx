@@ -20,7 +20,13 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
-import { readView, SourceBook, type SourceEntry, type ViewReadError } from '@/lib/agent/viewData'
+import {
+  passingFailure,
+  readView,
+  SourceBook,
+  type SourceEntry,
+  type ViewReadError,
+} from '@/lib/agent/viewData'
 import { useViewScope, useViewShown } from '@/lib/agent/viewScope'
 import { MARKET_SCOPE_STYLE, viewTokens } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, type WebPage, webPage } from '@/lib/agent/webSources'
@@ -248,9 +254,10 @@ export function ViewSources() {
   const problems = entries.filter((entry) => entry.problem)
   const failed = drawnQueries(sources).filter((id) => {
     const query = sources?.queries[id]
-    return query?.toolName
-      ? Boolean(scope.sources.get(SourceBook.key(query.toolName, query.args))?.problem)
-      : false
+    const entry = query?.toolName
+      ? scope.sources.get(SourceBook.key(query.toolName, query.args))
+      : undefined
+    return Boolean(entry?.problem) && passingFailure(entry?.state)
   })
   const pages = scope.sources.webPages()
   const typed = hasTypedNumbers(sources) ? typedLabel(pages) : ''

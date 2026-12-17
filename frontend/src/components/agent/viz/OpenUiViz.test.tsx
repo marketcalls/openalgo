@@ -672,6 +672,28 @@ describe('a view on real data', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull())
   })
 
+  it('offers no Retry for a read that was refused, since reading again cannot help', async () => {
+    client.post.mockImplementation(async () => {
+      throw Object.assign(new Error('refused'), {
+        isAxiosError: true,
+        response: {
+          status: 403,
+          data: { message: 'This bot may not read funds.', state: 'refused' },
+        },
+      })
+    })
+    view(
+      [
+        'root = Col([cash])',
+        'f = Query("funds", {}, {})',
+        'cash = Title(@Format(f.availablecash, "number", 2), "2xl")',
+      ].join('\n')
+    )
+
+    expect(await screen.findByText(/may not read funds/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
   it('leaves the implied volatility of a settled leg empty, and still shows its delta', async () => {
     answer({
       option_greeks: () => ({
