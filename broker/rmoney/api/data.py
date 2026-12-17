@@ -7,7 +7,8 @@ import pandas as pd
 import pytz
 from flask import session
 
-from broker.rmoney.api.auth_api import get_feed_token as refresh_feed_token
+from broker.rmoney.api.auth_api import current_feed_token
+from broker.rmoney.api.auth_api import shared_feed_token as refresh_feed_token
 from broker.rmoney.baseurl import MARKET_DATA_URL
 from broker.rmoney.database.master_contract_db import SymToken, db_session
 from database.auth_db import get_feed_token
@@ -154,7 +155,9 @@ class BrokerData:
     def __init__(self, auth_token, feed_token=None, user_id=None):
         """Initialize RMoney XTS data handler with authentication token"""
         self.auth_token = auth_token
-        self.feed_token = feed_token
+        # The shared market-data session wins over the token stored at login,
+        # which a later login has usually replaced.
+        self.feed_token = current_feed_token() or feed_token
         self.user_id = user_id
 
         # Map common timeframe format to RMoney XTS intervals
@@ -174,7 +177,7 @@ class BrokerData:
     def _refresh_feed_token(self):
         """Refresh the feed token when it expires"""
         try:
-            new_feed_token, user_id, error = refresh_feed_token()
+            new_feed_token, user_id, error = refresh_feed_token(stale=self.feed_token)
             if error:
                 logger.error(f"Failed to refresh feed token: {error}")
                 return False
@@ -1046,7 +1049,16 @@ class BrokerData:
             logger.debug("Using feed token" if feed_token else "No feed token available")
 
             # Exchange segment mapping
-            exchange_segment_map = {"NSE": 1, "NFO": 2, "CDS": 3, "BSE": 11, "BFO": 12, "MCX": 51}
+            exchange_segment_map = {
+                "NSE": 1,
+                "NSE_INDEX": 1,  # indices share the cash segment
+                "NFO": 2,
+                "CDS": 3,
+                "BSE": 11,
+                "BSE_INDEX": 11,
+                "BFO": 12,
+                "MCX": 51,
+            }
 
             # Convert symbol to broker format
             br_symbol = get_br_symbol(symbol, exchange)

@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 import requests
 import socketio
 
+from broker.rmoney.api.auth_api import shared_feed_token
 from broker.rmoney.baseurl import MARKET_DATA_BASE_URL
 from utils.logging import get_logger
 
@@ -111,6 +112,7 @@ class RMoneyWebSocketClient:
 
         # Authentication tokens
         self.market_data_token = None
+        self._login_failed = False
         self.feed_token = None
         self.actual_user_id = None
         self.app_version = None
@@ -239,71 +241,33 @@ class RMoneyWebSocketClient:
         except Exception as e:
             self.logger.warning(f"[SOCKET.IO] Failed to apply Engine.IO timeout floor: {e}")
 
-    def marketdata_login(self) -> bool:
+    def marketdata_login(self, force: bool = False) -> bool:
         """
-        Login to XTS market data API to get authentication tokens.
+        Get the market data token from the session this process shares.
 
-        API: POST /auth/login
-        Request: {"secretKey": "...", "appKey": "..."}
-        Response: {"type": "success", "result": {"token": "...", "userID": "..."}}
+        RMoney allows one market-data session per key, and a login makes the
+        previous token invalid. The REST calls (history, quotes) share this
+        token (broker/rmoney/api/auth_api.py::shared_feed_token), so this client
+        never logs in beside them and knocks them off, nor they it.
+
+        Args:
+            force: The token in use was refused (RMoney said Invalid Token or
+                the connection was rejected): ask for a new one, which logs in
+                only if no other caller has already renewed it.
 
         Returns:
-            bool: True if login successful, False otherwise
+            bool: True if a token and user ID are in place.
         """
         try:
-            # Prepare login payload as per XTS API docs
-            login_payload = {
-                "secretKey": self.api_secret,
-                "appKey": self.api_key,
-            }
-
-            headers = {"Content-Type": "application/json"}
-
-            self.logger.info(f"[MARKET DATA LOGIN] Attempting login to: {self.login_url}")
-
-            response = self._http_session.post(
-                self.login_url,
-                json=login_payload,
-                headers=headers,
-                timeout=30
-            )
-            try:
-                if response.status_code == 200:
-                    result = response.json()
-                    self.logger.debug(f"[MARKET DATA LOGIN] Response type: {result.get('type')}")
-
-                    if result.get("type") == "success":
-                        login_result = result.get("result", {})
-                        self.market_data_token = login_result.get("token")
-                        self.actual_user_id = login_result.get("userID")
-                        self.app_version = login_result.get("appVersion")
-                        self.expiry_date = login_result.get("application_expiry_date")
-
-                        if self.market_data_token and self.actual_user_id:
-                            self.logger.info(
-                                f"[MARKET DATA LOGIN] Success! UserID: {self.actual_user_id}"
-                            )
-                            return True
-                        else:
-                            self.logger.error("[MARKET DATA LOGIN] Missing token or userID in response")
-                            return False
-                    else:
-                        self.logger.error(f"[MARKET DATA LOGIN] API returned error: {result}")
-                        return False
-                else:
-                    self.logger.error(
-                        f"[MARKET DATA LOGIN] HTTP Error: {response.status_code}, Response: {response.text}"
-                    )
-                    return False
-            finally:
-                response.close()
-
-        except requests.exceptions.Timeout:
-            self.logger.error("[MARKET DATA LOGIN] Request timeout")
-            return False
-        except requests.exceptions.ConnectionError as e:
-            self.logger.error(f"[MARKET DATA LOGIN] Connection error: {e}")
-            return False
+            stale = self.market_data_token if force else None
+            token, user_id, error = shared_feed_token(stale=stale)
+            if error or not token or not user_id:
+                self.logger.error(f"[MARKET DATA LOGIN] Failed: {error or 'no token or userID'}")
+                return False
+            self.market_data_token = token
+            self.actual_user_id = user_id
+            self.logger.info(f"[MARKET DATA LOGIN] Success! UserID: {self.actual_user_id}")
+            return True
         except Exception as e:
             self.logger.error(f"[MARKET DATA LOGIN] Exception: {e}")
             return False
@@ -340,8 +304,11 @@ class RMoneyWebSocketClient:
             self.subscriptions = saved_subscriptions
 
             # Login to get authentication tokens
-            if not self.marketdata_login():
+            # A reconnect after a failure asks for a fresh token: the old one may
+            # have been replaced by a login elsewhere (RMoney web, another client).
+            if not self.marketdata_login(force=self._login_failed):
                 raise Exception("Market data login failed - check API credentials")
+            self._login_failed = False
 
             # Build connection URL with authentication parameters
             connection_params = {
@@ -372,6 +339,7 @@ class RMoneyWebSocketClient:
 
         except Exception as e:
             self.logger.error(f"[SOCKET.IO] Connection failed: {e}")
+            self._login_failed = True
             if self.on_error:
                 self.on_error(self, e)
             raise
@@ -515,7 +483,7 @@ class RMoneyWebSocketClient:
                         self.logger.warning(
                             "[SUBSCRIBE] Token invalidated (likely by feed token refresh). Re-authenticating..."
                         )
-                        if self.marketdata_login():
+                        if self.marketdata_login(force=True):
                             # Retry with new token
                             retry_headers = {
                                 "authorization": self.market_data_token,
@@ -715,6 +683,10 @@ class RMoneyWebSocketClient:
         """Handle Socket.IO disconnect event."""
         self.connected = False
         self.logger.info("[SOCKET.IO EVENT] Disconnected from server")
+        if self.running:
+            # Not a close we asked for: the token may have been replaced, so the
+            # reconnect asks for a current one (see marketdata_login).
+            self._login_failed = True
 
         if self.on_close:
             self.on_close(self)
@@ -722,6 +694,7 @@ class RMoneyWebSocketClient:
     def _on_connect_error(self, data):
         """Handle Socket.IO connection error."""
         self.logger.error(f"[SOCKET.IO EVENT] Connection error: {data}")
+        self._login_failed = True
 
         if self.on_error:
             self.on_error(self, data)
