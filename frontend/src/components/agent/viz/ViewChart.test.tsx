@@ -255,7 +255,7 @@ describe('the marks and the legend of a view chart', () => {
     }
   })
 
-  it('keeps the largest slices and folds the smallest into Other, in any row order', () => {
+  it('draws every slice in the order given and folds none into Other, as the reference Chart does', () => {
     const holders = rowsLiteral([
       { holder: 'DIIs', p: 10.2 },
       { holder: 'FIIs', p: 15.4 },
@@ -271,17 +271,18 @@ describe('the marks and the legend of a view chart', () => {
 
     const slices = [...container.querySelectorAll('path[data-slice]')]
     expect(slices.map((slice) => slice.getAttribute('data-slice'))).toEqual([
-      'Promoters',
-      'FIIs',
-      'Public',
       'DIIs',
+      'FIIs',
+      'Govt',
       'MFs',
-      'Other',
+      'Others',
+      'Promoters',
+      'Public',
     ])
-    expect(legendOf(container)?.at(-1)).toBe('Other3.5%')
+    expect(legendOf(container)?.at(-1)).toBe('Public12.5%')
   })
 
-  it('folds slices past the sixth into Other, so no colour repeats', () => {
+  it('repeats the six chart colours past the sixth slice, as the reference Chart does', () => {
     const sectors = rowsLiteral(
       ['Banks', 'IT', 'Energy', 'Autos', 'FMCG', 'Pharma', 'Metals', 'Realty'].map(
         (sector, index) => ({ sector, w: 30 - index * 3 })
@@ -290,16 +291,12 @@ describe('the marks and the legend of a view chart', () => {
     const { container } = draw(`root = Col([c])\nc = Chart("pie", ${sectors}, "sector", ["w"])`)
 
     const slices = [...container.querySelectorAll('path[data-slice]')]
-    expect(slices.map((slice) => slice.getAttribute('data-slice'))).toEqual([
-      'Banks',
-      'IT',
-      'Energy',
-      'Autos',
-      'FMCG',
-      'Other',
+    expect(slices).toHaveLength(8)
+    expect(slices.map((slice) => slice.getAttribute('fill'))).toEqual([
+      ...CHART_COLOURS,
+      ...CHART_COLOURS.slice(0, 2),
     ])
-    expect(new Set(slices.map((slice) => slice.getAttribute('fill'))).size).toBe(6)
-    expect(legendOf(container)?.at(-1)).toBe('Other36')
+    expect(legendOf(container)?.at(-1)).toBe('Realty9')
   })
 
   it("names series by the view's labels, or else by their fields in words", () => {

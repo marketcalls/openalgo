@@ -103,6 +103,38 @@ const CHARTS: DataChart[] = [
     indexedAt: 'Jan',
     format: 'number',
   },
+  { view: 'bars', labels: ['A', 'B'], values: [2, -1], valueLabel: 'PE', format: 'number' },
+  {
+    view: 'lines',
+    labels: ['2026-12-16', '2026-12-17'],
+    series: [{ name: 'Volume', values: [10, 4] }],
+    rebased: false,
+    indexedAt: null,
+    format: 'money',
+    currency: 'INR',
+    type: 'area',
+    forecastFrom: '2026-12-17',
+  },
+  {
+    view: 'stacked_bars',
+    labels: ['2026-11', '2026-12'],
+    series: [
+      { name: 'FII', values: [40, 42] },
+      { name: 'DII', values: [60, 58] },
+    ],
+    format: 'percent',
+    stacked: 'percent',
+  },
+  {
+    view: 'small_multiples',
+    labels: ['2026-12-01', '2026-12-02'],
+    series: [
+      { name: 'A', values: [1, 2] },
+      { name: 'B', values: [2, 3] },
+    ],
+    format: 'number',
+    type: 'area',
+  },
   {
     view: 'dumbbell',
     labels: ['A'],
@@ -220,5 +252,212 @@ describe('figures in a column', () => {
   it('writes money with two decimals and a percentage with its sign', () => {
     expect(columnFormatter({ format: 'money' }, [1250])(1250)).toBe('1,250.00')
     expect(columnFormatter({ format: 'percent' }, [1.5])(1.5)).toBe('1.50%')
+  })
+})
+
+const EIGHT = ['P0', 'P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7']
+const listed = (items: (string | number)[]) =>
+  `[${items.map((item) => (typeof item === 'string' ? JSON.stringify(item) : item)).join(', ')}]`
+
+describe("the view is written by the dashboard library's own rules", () => {
+  it('passes eight parts in the order they were read', () => {
+    const values = [3, 8, 1, 6, 2, 7, 4, 5]
+    const markup = dashboardMarkup({
+      view: 'donut',
+      labels: EIGHT,
+      values,
+      total: 36,
+      valueLabel: 'Value',
+      format: 'number',
+    })
+
+    expect(markup).toContain(`Donut(${listed(EIGHT)}, ${listed(values)}, `)
+  })
+
+  it('draws a volume over time as an area', () => {
+    const markup = dashboardMarkup({
+      view: 'lines',
+      labels: ['2026-12-01', '2026-12-02'],
+      series: [{ name: 'Volume', values: [10, 12] }],
+      rebased: false,
+      indexedAt: null,
+      format: 'count',
+      type: 'area',
+    })
+
+    expect(markup).toContain('[Series("Volume", [10, 12])], "area", ')
+  })
+
+  it('stacks shares over time to percent', () => {
+    const markup = dashboardMarkup({
+      view: 'stacked_bars',
+      labels: ['2026-01', '2026-02'],
+      series: [
+        { name: 'FII', values: [40, 42] },
+        { name: 'DII', values: [60, 58] },
+      ],
+      format: 'percent',
+      type: 'bar',
+      stacked: 'percent',
+    })
+
+    expect(markup).toContain('"bar", {"type": "percent", "decimals": 2}, "percent")')
+  })
+
+  it('marks a period still in progress for the library to draw dashed', () => {
+    const markup = dashboardMarkup({
+      view: 'lines',
+      labels: ['2026-12-16', '2026-12-17'],
+      series: [{ name: 'Volume', values: [10, 4] }],
+      rebased: false,
+      indexedAt: null,
+      format: 'count',
+      type: 'area',
+      forecastFrom: '2026-12-17',
+    })
+
+    expect(markup).toContain('"area", {"type": "number", "decimals": 0}, false, null, null, null, null, "2026-12-17")')
+  })
+
+  it('passes a ranking whole with the top N as the Leaderboard limit', () => {
+    const markup = dashboardMarkup({
+      view: 'rank_bars',
+      labels: EIGHT,
+      values: [8, 7, 6, 5, 4, 3, 2, 1],
+      valueLabel: 'Volume',
+      format: 'count',
+      limit: 5,
+    })
+
+    expect(markup).toContain(`Leaderboard(${listed(EIGHT)}, [8, 7, 6, 5, 4, 3, 2, 1], {"type": "number", "decimals": 0}, null, null, 5)`)
+  })
+
+  it('draws values across categories as plain horizontal bars', () => {
+    const markup = dashboardMarkup({
+      view: 'bars',
+      labels: ['Banks', 'IT'],
+      values: [14.2, 27.9],
+      valueLabel: 'PE',
+      format: 'number',
+    })
+
+    expect(markup).toContain('Bars(["Banks", "IT"], [Series("PE", [14.2, 27.9])], {"type": "number", "decimals": 2}, "horizontal")')
+  })
+
+  it('draws more series than one chart tells apart as small multiples', () => {
+    const markup = dashboardMarkup({
+      view: 'small_multiples',
+      labels: ['2026-12-01', '2026-12-02'],
+      series: EIGHT.concat('P8').map((name) => ({ name, values: [1, 2] })),
+      format: 'number',
+      type: 'line',
+    })
+
+    expect(markup).toContain('SmallMultiples(["2026-12-01", "2026-12-02"], [Series("P0", [1, 2]), ')
+    expect(markup).toContain('], "line", {"type": "number", "decimals": 2})')
+  })
+
+  it('writes rupees with their sign, and money of no known currency as a plain number', () => {
+    const chart = {
+      view: 'rank_bars',
+      labels: ['SBIN', 'TCS'],
+      values: [1234567.5, 800.25],
+      valueLabel: 'P&L',
+      format: 'money',
+    } as const
+    const rupees = dashboardMarkup({ ...chart, currency: 'INR' }) ?? ''
+    const unknown = dashboardMarkup({ ...chart, currency: null }) ?? ''
+
+    expect(rupees).toContain('{"type": "currency", "currency": "INR", "decimals": 2}')
+    expect(unknown).toContain('{"type": "number", "decimals": 2}')
+    expect(draw(rupees).container.textContent).toContain('₹12,34,567.50')
+    expect(draw(unknown).container.textContent).not.toContain('₹')
+  })
+
+  it('leaves a part at or below zero for the library to name', () => {
+    const { container, errors } = draw(
+      dashboardMarkup({
+        view: 'donut',
+        labels: ['Equity', 'Hedge', 'Cash'],
+        values: [60, -5, 40],
+        total: 100,
+        valueLabel: 'Value',
+        format: 'number',
+      }) ?? ''
+    )
+
+    expect(errors).toEqual([])
+    expect(container.textContent).toContain('1 part not drawn, zero or below: Hedge')
+  })
+
+  it.each([
+    ['a month', ['2025-10', '2025-11'], 'Nov 2025'],
+    ['a day', ['2026-12-07', '2026-12-08'], 'Dec 7'],
+  ])('writes %s on the time axis as the library reads dates', (_what, labels, shown) => {
+    const { container } = draw(
+      dashboardMarkup({
+        view: 'lines',
+        labels,
+        series: [{ name: 'Close', values: [1, 2] }],
+        rebased: false,
+        indexedAt: null,
+        format: 'number',
+        type: 'line',
+      }) ?? ''
+    )
+
+    expect(container.textContent).toContain(shown)
+  })
+})
+
+describe('reading what the chooser sends', () => {
+  it('reads the currency, limit, mark, stack, period in progress and notes', () => {
+    const view = readDataView({
+      view: 'stacked_bars',
+      chart: {
+        labels: ['2026-11', '2026-12'],
+        series: [{ name: 'FII', values: [40, 42] }],
+        format: 'percent',
+        type: 'area',
+        stacked: 'percent',
+        forecast_from: '2026-12',
+        currency: null,
+        notes: ['Dec 2026 to date, so it is drawn dashed.'],
+      },
+      table: TABLE,
+    })
+
+    expect(view?.chart).toMatchObject({ type: 'area', stacked: 'percent', forecastFrom: '2026-12' })
+    expect(view?.notes).toEqual(['Dec 2026 to date, so it is drawn dashed.'])
+  })
+
+  it('reads a ranking limit and a money currency, and refuses a currency that is no code', () => {
+    const chart = { labels: ['A', 'B'], values: [2, 1], format: 'money', limit: 1 }
+    const rupees = readDataView({ view: 'rank_bars', chart: { ...chart, currency: 'INR' }, table: TABLE })
+    const words = readDataView({ view: 'rank_bars', chart: { ...chart, currency: 'rupees' }, table: TABLE })
+
+    expect(rupees?.chart).toMatchObject({ limit: 1, currency: 'INR' })
+    expect(words?.chart).toMatchObject({ currency: null })
+  })
+
+  it('reads plain bars and small multiples', () => {
+    const bars = readDataView({
+      view: 'bars',
+      chart: { labels: ['A', 'B'], values: [2, 1], format: 'number', value_label: 'PE' },
+      table: TABLE,
+    })
+    const panels = readDataView({
+      view: 'small_multiples',
+      chart: {
+        labels: ['2026-12-01', '2026-12-02'],
+        series: [{ name: 'A', values: [1, 2] }],
+        format: 'number',
+        type: 'line',
+      },
+      table: TABLE,
+    })
+
+    expect(bars?.view).toBe('bars')
+    expect(panels?.view).toBe('small_multiples')
   })
 })

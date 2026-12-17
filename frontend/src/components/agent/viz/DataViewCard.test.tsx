@@ -45,6 +45,30 @@ describe('a data view', () => {
     expect(within(table).getByText('-300.00')).toBeInTheDocument()
   })
 
+  it("shows the chooser's notes under its chart", () => {
+    const note = 'The 2 lowest by P&L, highest first: the arrow turns them lowest first.'
+    render(
+      <DataViewCard
+        spec={{ ...RANKED, chart: { ...RANKED.chart, notes: [note] } }}
+        title="Lowest P&L"
+      />
+    )
+
+    expect(screen.getByText(note)).toBeInTheDocument()
+  })
+
+  it('names plain bars and small multiples on their chip', () => {
+    const bars = {
+      ...RANKED,
+      view: 'bars',
+      shape: 'values',
+      chart: { ...RANKED.chart, values: [3, 1] },
+    }
+    render(<DataViewCard spec={bars} title="PE by sector" />)
+
+    expect(screen.getByText('Values')).toBeInTheDocument()
+  })
+
   it('goes back to its chart from the table', () => {
     render(<DataViewCard spec={RANKED} title="P&L by position" />)
 
