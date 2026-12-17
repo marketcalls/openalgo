@@ -6,11 +6,17 @@
  * sortable Table, beside the chart. Under the card a line names the source.
  */
 
-import { lazy, type ReactNode, Suspense, useState } from 'react'
-import { type ChosenView, type DataTable, readDataView } from '@/lib/agent/dataView'
+import { Component, lazy, type ReactNode, Suspense, useState } from 'react'
+import {
+  type ChosenView,
+  columnFormatter,
+  type DataTable,
+  readDataView,
+} from '@/lib/agent/dataView'
 import { cardHead, chartMarkup, invalidMarkup, tableMarkup } from '@/lib/agent/dataViewParts'
 import { cn } from '@/lib/utils'
 import { Unreadable } from './live'
+import { Td, Th } from './snapshot/parts'
 
 const DashboardChart = lazy(async () => ({
   default: (await import('./DashboardChart')).DashboardChart,
@@ -44,21 +50,30 @@ function DataViewFrame({
 }) {
   const [side, setSide] = useState<Side>(view.chart ? 'chart' : 'table')
   const [segmented, setSegmented] = useState(false)
-  const [failed, setFailed] = useState<Side | null>(null)
+  const [failed, setFailed] = useState<Partial<Record<Side, true>>>({})
   const heading = title || 'Data'
   const head = cardHead(view, heading)
   const charted = view.chart !== null && side === 'chart'
   const markup =
-    failed === side
-      ? invalidMarkup(head)
-      : charted && view.chart
-        ? chartMarkup(view.chart, segmented, head)
-        : tableMarkup(view.table, head)
-  const drawn = (
-    <Suspense fallback={<CardSkeleton />}>
-      <DashboardChart key={markup} markup={markup} onError={() => setFailed(side)} />
-    </Suspense>
-  )
+    charted && view.chart
+      ? failed.chart
+        ? invalidMarkup(head)
+        : chartMarkup(view.chart, segmented, head)
+      : tableMarkup(view.table, head)
+  const rows = <PlainRows table={view.table} />
+  const drawn =
+    !charted && failed.table ? (
+      rows
+    ) : (
+      <RowsBoundary key={markup} rows={rows}>
+        <Suspense fallback={<CardSkeleton />}>
+          <DashboardChart
+            markup={markup}
+            onError={() => setFailed((was) => ({ ...was, [side]: true }))}
+          />
+        </Suspense>
+      </RowsBoundary>
+    )
   return (
     <figure className={cn('my-3 min-w-0', className)} aria-label={heading}>
       {view.chart !== null && (
@@ -89,6 +104,96 @@ function DataViewFrame({
       <ViewNotes view={view} onChart={charted} />
       <Under>{source ? `Snapshot. Source: ${source}` : 'Snapshot'}</Under>
     </figure>
+  )
+}
+
+interface RowsBoundaryProps {
+  rows: ReactNode
+  children: ReactNode
+}
+
+/**
+ * Shows the stored rows in place of a view the library threw on, or whose
+ * chunk failed to load (a tab left open across an upgrade asks for a chunk
+ * the server no longer has), so a data view never takes the page down.
+ */
+class RowsBoundary extends Component<RowsBoundaryProps, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    return this.state.failed ? this.props.rows : this.props.children
+  }
+}
+
+/** The stored rows as a plain table, a table per result, for when the library cannot draw them. */
+function PlainRows({ table }: { table: DataTable }) {
+  const tables = table.parts.length > 0 ? table.parts : [table]
+  return (
+    <div className="rounded-2xl border border-border bg-card py-3" data-plain-rows="">
+      <p className="px-3 pb-2 text-[12px] text-muted-foreground">
+        The view could not be drawn, so the stored rows are shown.
+      </p>
+      {tables.map((part) => (
+        <StoredRows
+          key={part.name ?? part.columns.map((column) => column.key).join(',')}
+          table={part}
+        />
+      ))}
+    </div>
+  )
+}
+
+function StoredRows({ table }: { table: DataTable }) {
+  const formats = table.columns.map((column, index) =>
+    column.kind === 'number'
+      ? columnFormatter(
+          column,
+          table.rows.map((row) => row[index])
+        )
+      : null
+  )
+  return (
+    <div className="max-h-96 overflow-auto px-3">
+      <table className="w-full border-collapse">
+        <caption className="pb-1 text-left text-xs font-medium text-muted-foreground">
+          {table.name ?? 'The rows the tool read'}
+        </caption>
+        <thead>
+          <tr>
+            {table.columns.map((column) => (
+              <Th key={column.key} numeric={column.kind === 'number'}>
+                {column.label}
+              </Th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row, place) => (
+            <tr key={`row-${place}`} className="border-t border-border">
+              {row.map((cell, index) => {
+                const format = formats[index]
+                return (
+                  <Td
+                    key={table.columns[index].key}
+                    numeric={table.columns[index].kind === 'number'}
+                  >
+                    {cell === null
+                      ? ''
+                      : typeof cell === 'number' && format
+                        ? format(cell)
+                        : String(cell)}
+                  </Td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 

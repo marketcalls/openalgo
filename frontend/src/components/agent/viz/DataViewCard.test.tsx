@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as dataView from '@/lib/agent/dataView'
+import * as dataViewParts from '@/lib/agent/dataViewParts'
 import { DataViewCard } from './DataViewCard'
 import { VizBlock } from './VizBlock'
 
@@ -116,6 +117,20 @@ describe('a data view', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Table' }))
 
       expect(await screen.findByRole('table')).toBeInTheDocument()
+      broken.mockRestore()
+    })
+
+    it('shows the stored rows when the library cannot draw a table-only view', async () => {
+      const broken = vi
+        .spyOn(dataViewParts, 'tableMarkup')
+        .mockReturnValue('root = Dashboard([Section("", [Row([Card("P&L", [Nope(1)], "full")])])])')
+      render(<DataViewCard spec={{ ...RANKED, view: 'table', chart: null }} title="Positions" />)
+
+      const rows = await screen.findByRole('table', { name: 'The rows the tool read' })
+      expect(within(rows).getByText('12,34,567.50')).toBeInTheDocument()
+      expect(
+        screen.getByText(/could not be drawn, so the stored rows are shown/)
+      ).toBeInTheDocument()
       broken.mockRestore()
     })
 
