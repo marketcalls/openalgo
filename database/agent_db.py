@@ -17,6 +17,7 @@ want.
 - ``ag_skill``           one row per skill a bot learned: how to do one kind of task
 - ``ag_skill_change``    one row per write to a bot's skills, before and after, for Undo
 - ``ag_conversation``    what the UI lists
+- ``ag_conversation_id_floor``  the highest id a conversation was given, so none is reused
 - ``ag_message``         what the UI renders
 - ``ag_queued_message``  a message sent while its chat answered: steered in, or sent next
 - ``ag_check_back``      a time a bot set to come back to a chat, and what to check
@@ -67,9 +68,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
@@ -86,15 +89,20 @@ from sqlalchemy import (
     UniqueConstraint,
     and_,
     cast,
+    event,
     false,
     func,
     not_,
     or_,
+    select,
     true,
+    update,
 )
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Mapped, Query, mapped_column, scoped_session, sessionmaker
+from sqlalchemy.orm import Mapped, Query, Session, mapped_column, scoped_session, sessionmaker
+from sqlalchemy.orm.exc import ObjectDeletedError
 
 from database import agent_vault
 from database.agent_vault import SecretUnreadable, VaultUnavailable
@@ -141,6 +149,8 @@ PROVIDER_KINDS = ("openai", "anthropic", "ollama", "openai_compatible", "litellm
 #: A model row that runs on a coding-agent CLI engine rather than through LiteLLM.
 #: Only the Engines section creates one; ``model_name`` is ``<kind>/<model id>``.
 ENGINE_PROVIDER_KIND = "engine"
+#: An engine row's ``model_name`` is ``<engine kind>/<model id or this>``.
+DEFAULT_MODEL = "default"
 
 # Kinds that address a private endpoint and therefore cannot work without one.
 PROVIDER_KINDS_REQUIRING_BASE_URL = ("ollama", "openai_compatible")
@@ -232,6 +242,10 @@ SETTING_SKILLS_OFFER = "skills_offer"
 #: "Pause all": no routine of any bot starts a run while it is true; absent is false.
 SETTING_AUTOMATIONS_PAUSED = "automations_paused"
 SETTING_LAST_PICKED_MODEL = "last_picked_model"
+#: This install's name for itself among OpenAlgo installs that share an account's
+#: engine folders: written once (:func:`setting_once`) and never changed, since an
+#: engine's own data for this install is kept under it.
+SETTING_ENGINE_INSTANCE = "engine_instance"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
@@ -689,6 +703,102 @@ class AgConversation(Base):
     )
 
     __table_args__ = (Index("ix_ag_conversation_user_updated", "user_id", "updated_at"),)
+
+
+class AgConversationIdFloor(Base):
+    """The highest id a conversation was given; a new one is numbered above it.
+
+    SQLite numbers a new row one above the highest id still in its table, so
+    deleting the newest conversation would give its id to the next one, with
+    whatever is still written under that id: the answer a stopped turn stores,
+    an engine session, audit and usage rows. ``AUTOINCREMENT`` keeps such a
+    floor too, but SQLite adds it only by rebuilding the table.
+    """
+
+    __tablename__ = "ag_conversation_id_floor"
+
+    id = Column(Integer, primary_key=True)
+    highest = Column(Integer, nullable=False)
+
+
+_FLOOR_ROW = 1
+
+
+def _newest_id() -> Any:
+    return func.coalesce(select(func.max(AgConversation.id)).scalar_subquery(), 0)
+
+
+def _highest_given() -> Any:
+    floor = (
+        select(AgConversationIdFloor.highest)
+        .where(AgConversationIdFloor.id == _FLOOR_ROW)
+        .scalar_subquery()
+    )
+    return func.max(func.coalesce(floor, 0), _newest_id())
+
+
+def _raise_floor(connection: Any, given: Any) -> None:
+    raised = sqlite_insert(AgConversationIdFloor).values(id=_FLOOR_ROW, highest=given)
+    connection.execute(
+        raised.on_conflict_do_update(
+            index_elements=[AgConversationIdFloor.id],
+            set_={"highest": raised.excluded.highest},
+            where=raised.excluded.highest > AgConversationIdFloor.highest,
+        )
+    )
+
+
+@event.listens_for(AgConversation, "before_insert")
+def _number_above_the_floor(_mapper: Any, connection: Any, target: AgConversation) -> None:
+    if target.id is None and connection.dialect.name == "sqlite":
+        target.id = select(_highest_given() + 1).scalar_subquery()
+
+
+@event.listens_for(AgConversation, "after_insert")
+def _keep_the_floor(_mapper: Any, connection: Any, target: AgConversation) -> None:
+    if connection.dialect.name == "sqlite":
+        _raise_floor(connection, target.id)
+
+
+_CHAT_FOLDER = re.compile(r"[0-9]{1,15}")
+
+
+def _highest_numbered(folder: Path) -> int:
+    try:
+        return max(
+            (int(entry.name) for entry in folder.iterdir() if _CHAT_FOLDER.fullmatch(entry.name)),
+            default=0,
+        )
+    except OSError:
+        return 0
+
+
+def settle_conversation_id_floor() -> None:
+    """Raise the floor above every id a conversation was given, for a store from before it.
+
+    A chat deleted before the floor existed can still be named by rows in other
+    tables (an answer stored after the delete, an engine pin, audit and usage
+    rows) and by its media and view folders, so the floor counts them all.
+
+    Raises:
+        SQLAlchemyError: The floor could not be written; it is rolled back.
+    """
+    if engine.dialect.name != "sqlite":
+        return
+    from services.agent import mcp_app_store, media_store
+
+    named = [
+        _highest_numbered(media_store.MEDIA_ROOT),
+        _highest_numbered(mcp_app_store.APPS_ROOT),
+    ]
+    columns = [AgConversation.id] + [
+        table.c.conversation_id
+        for table in Base.metadata.sorted_tables
+        if "conversation_id" in table.c
+    ]
+    with engine.begin() as connection:
+        named += [connection.scalar(select(func.max(column))) or 0 for column in columns]
+        _raise_floor(connection, max(named))
 
 
 class AgMessage(Base):
@@ -1299,7 +1409,8 @@ class AgMcpServer(Base):
     ``server_info`` is what a custom connector's server said about itself in
     its last passing test, already cleaned for display. ``auth_method`` is how
     a custom connector proves who it is (``oauth``, ``header`` or ``none``);
-    null on a row saved before the choice existed.
+    null on a row saved before the choice existed. ``show_views`` is false when
+    the trader switched off the views its tools ship (MCP Apps); null is on.
     """
 
     __tablename__ = "ag_mcp_server"
@@ -1321,6 +1432,7 @@ class AgMcpServer(Base):
     default_permission: Mapped[str | None] = mapped_column(String(8), nullable=True)
     server_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     auth_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    show_views: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
     config_rev: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tested_rev: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -1418,6 +1530,10 @@ def init_db() -> None:
         db_session.rollback()
         db_session.remove()
         return
+    try:
+        settle_conversation_id_floor()
+    except SQLAlchemyError:
+        logger.exception("Agent DB: could not keep the highest conversation id")
     try:
         from services.agent.mcp.store import seed_connector_rows
 
@@ -1557,6 +1673,20 @@ def _secret_index(names: list[str]) -> dict[str, AgSecret]:
 # ---------------------------------------------------------------------------
 
 
+def shown_name(row: AgProviderModel) -> str:
+    """The row's name wherever OpenAlgo shows it: an OpenCode row still named as
+    it was when it was added is named by its sign-in, its stored name and model
+    kept."""
+    kind, _, model = str(row.model_name or "").partition("/")
+    if row.provider_kind != ENGINE_PROVIDER_KIND or kind != "opencode" or not model:
+        return row.display_name
+    from services.agent.engines.acp import opencode_signins
+
+    return opencode_signins.shown_row_name(
+        row.display_name, None if model == DEFAULT_MODEL else model
+    )
+
+
 def provider_model_to_dict(
     row: AgProviderModel, secret_index: dict[str, AgSecret] | None = None
 ) -> dict:
@@ -1585,7 +1715,7 @@ def provider_model_to_dict(
         "id": row.id,
         "provider_kind": row.provider_kind,
         "model_name": row.model_name,
-        "display_name": row.display_name,
+        "display_name": shown_name(row),
         "base_url": row.base_url,
         "enabled": bool(row.enabled),
         "is_default": bool(row.is_default),
@@ -1733,6 +1863,19 @@ def _validate_model_config(
     return None
 
 
+_model_identities = threading.Lock()
+
+
+def _identity_ids(provider_kind: str, model_name: str, base_url: str | None) -> Query:
+    query = db_session.query(AgProviderModel.id).filter(
+        AgProviderModel.provider_kind == provider_kind,
+        AgProviderModel.model_name == model_name,
+    )
+    if base_url is None:
+        return query.filter(AgProviderModel.base_url.is_(None))
+    return query.filter(AgProviderModel.base_url == base_url)
+
+
 def _duplicate_model_exists(
     provider_kind: str, model_name: str, base_url: str | None, exclude_id: int | None = None
 ) -> bool:
@@ -1742,17 +1885,20 @@ def _duplicate_model_exists(
     treats NULLs as distinct, so the constraint does not fire for the common
     case of a provider that needs no base URL.
     """
-    query = db_session.query(AgProviderModel.id).filter(
-        AgProviderModel.provider_kind == provider_kind,
-        AgProviderModel.model_name == model_name,
-    )
-    if base_url is None:
-        query = query.filter(AgProviderModel.base_url.is_(None))
-    else:
-        query = query.filter(AgProviderModel.base_url == base_url)
+    query = _identity_ids(provider_kind, model_name, base_url)
     if exclude_id is not None:
         query = query.filter(AgProviderModel.id != exclude_id)
     return query.first() is not None
+
+
+def enabled_model_id(provider_kind: str, model_name: str, base_url: str | None) -> int | None:
+    """The enabled row that stores (kind, model_name, base_url), or None."""
+    found = (
+        _identity_ids(provider_kind, model_name, _normalize_base_url(base_url))
+        .filter(AgProviderModel.enabled.is_(True))
+        .first()
+    )
+    return int(found[0]) if found is not None else None
 
 
 def _clear_other_defaults(model_id: int | None) -> None:
@@ -1806,6 +1952,9 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
     model that has just been created has not been. ``set_default_model`` or a
     successful ``record_model_test`` promotes it.
 
+    Two calls for one model at once add one row: the other is refused as
+    already registered.
+
     Args:
         config: ``provider_kind``, ``model_name`` and ``display_name`` are
             required. ``base_url``, ``enabled``, ``supports_reasoning``,
@@ -1826,23 +1975,24 @@ def create_model(config: dict) -> tuple[dict | None, str | None]:
         if error:
             return None, error
 
-        if _duplicate_model_exists(provider_kind, model_name, base_url):
-            return None, f"{display_name} is already registered for this provider"
+        with _model_identities:
+            if _duplicate_model_exists(provider_kind, model_name, base_url):
+                return None, f"{display_name} is already registered for this provider"
 
-        row = AgProviderModel(
-            provider_kind=provider_kind,
-            model_name=model_name,
-            display_name=display_name,
-            base_url=base_url,
-            enabled=bool(config.get("enabled", True)),
-            is_default=False,
-            supports_reasoning=bool(config.get("supports_reasoning", False)),
-            default_reasoning_effort=effort,
-            supports_vision=bool(config.get("supports_vision", False)),
-            tools_unreliable=bool(config.get("tools_unreliable", False)),
-        )
-        db_session.add(row)
-        db_session.commit()
+            row = AgProviderModel(
+                provider_kind=provider_kind,
+                model_name=model_name,
+                display_name=display_name,
+                base_url=base_url,
+                enabled=bool(config.get("enabled", True)),
+                is_default=False,
+                supports_reasoning=bool(config.get("supports_reasoning", False)),
+                default_reasoning_effort=effort,
+                supports_vision=bool(config.get("supports_vision", False)),
+                tools_unreliable=bool(config.get("tools_unreliable", False)),
+            )
+            db_session.add(row)
+            db_session.commit()
         return provider_model_to_dict(row), None
     except Exception:
         db_session.rollback()
@@ -2043,6 +2193,26 @@ def get_default_model() -> AgProviderModel | None:
     except Exception:
         logger.exception("Could not read the default agent model")
         return None
+
+
+def enabled_model_names(provider_kind: str) -> list[str]:
+    """The ``model_name`` of each switched-on model row of ``provider_kind``,
+    oldest first; empty when the table cannot be read."""
+    try:
+        rows = (
+            db_session.query(AgProviderModel.model_name)
+            .filter(
+                AgProviderModel.provider_kind == provider_kind,
+                AgProviderModel.enabled.is_(True),
+            )
+            .order_by(AgProviderModel.id.asc())
+            .all()
+        )
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not read the agent model names")
+        return []
+    return [str(row.model_name or "") for row in rows]
 
 
 def list_models(enabled_only: bool = False) -> list[dict]:
@@ -2733,6 +2903,33 @@ def set_setting(key: str, value: str | None) -> bool:
         _settings_cache.pop(key, None)
         logger.exception("Could not write agent setting %s", key)
         return False
+
+
+def setting_once(key: str, value: str) -> str | None:
+    """The setting's stored value, first writing ``value`` only when the key has no
+    row. A stored value is never changed: of two processes writing at once, the
+    first write is what both read back. Runs in a session of its own, closed before
+    it returns, so a caller on any thread is left with no transaction open.
+
+    Returns:
+        The stored value, or None when it could not be read or written.
+    """
+    try:
+        with Session(engine) as session:
+            row = session.get(AgSetting, key)
+            if row is None:
+                session.add(AgSetting(key=key, value=value))
+                try:
+                    session.commit()
+                except IntegrityError:
+                    session.rollback()
+                row = session.get(AgSetting, key)
+            stored = row.value if row is not None else None
+    except SQLAlchemyError:
+        logger.exception("Could not keep agent setting %s", key)
+        return None
+    _settings_cache.invalidate(key)
+    return stored or None
 
 
 def forget_cached_settings(keys: Iterable[str]) -> None:
@@ -4040,6 +4237,46 @@ def delete_conversation(conversation_id: int, user_id: str) -> tuple[bool, str |
 # Messages
 # ---------------------------------------------------------------------------
 
+#: The error of a write into a chat deleted before it landed.
+CONVERSATION_GONE = "This chat was deleted"
+
+
+def _chat_held(conversation_id: int, *, to_top: bool = False) -> bool:
+    """Whether a write's chat still exists, held from here to the write's commit.
+
+    The update takes SQLite's write lock, so a delete either committed first and
+    the chat reads as gone, or waits for the commit and takes the write's rows
+    with the chat. It runs on the session's connection, so the caller's other
+    unsaved rows are not flushed by it; with ``to_top`` the chat moves to the
+    top of the list.
+    """
+    held = db_session.connection().execute(
+        update(AgConversation)
+        .where(AgConversation.id == conversation_id)
+        .values(updated_at=utcnow() if to_top else AgConversation.updated_at)
+    )
+    return bool(held.rowcount)
+
+
+def _committed[Shaped](
+    row: Any, shape: Callable[[Any], Shaped], conversation_id: int | None
+) -> tuple[Shaped | None, str | None]:
+    """Commit ``row`` and read it back, or :data:`CONVERSATION_GONE` when its chat's delete
+    landed in between and took it."""
+    db_session.commit()
+    try:
+        return shape(row), None
+    except ObjectDeletedError:
+        logger.info("Conversation %s was deleted as its write landed", conversation_id)
+        return None, CONVERSATION_GONE
+
+
+def _gone(conversation_id: int, what: str) -> None:
+    """End a write whose chat was deleted, committing like a stored one so the
+    caller's other rows are kept."""
+    db_session.commit()
+    logger.info("Conversation %s was deleted; its %s is not stored", conversation_id, what)
+
 
 def add_message(
     conversation_id: int,
@@ -4054,7 +4291,8 @@ def add_message(
     """Append one turn, and move its conversation to the top of the list.
 
     Both writes share one transaction, so a listed conversation can never sort
-    above a message it does not have or below one it does.
+    above a message it does not have or below one it does, and a chat deleted
+    while its answer ran never gets that answer.
 
     Args:
         conversation_id: The conversation this turn belongs to.
@@ -4066,13 +4304,17 @@ def add_message(
         sent_mid_turn: Whether the running answer took this ``user`` row in.
 
     Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
+        ``(payload, error)``. Exactly one of the two is not None; the error is
+        :data:`CONVERSATION_GONE` when the chat was deleted.
     """
     if role not in MESSAGE_ROLES:
         return None, f"Unknown message role '{role}'"
     if origin is not None and origin not in MESSAGE_ORIGINS:
         return None, f"Unknown message origin '{origin}'"
     try:
+        if not _chat_held(conversation_id, to_top=True):
+            _gone(conversation_id, "message")
+            return None, CONVERSATION_GONE
         row = AgMessage(
             conversation_id=conversation_id,
             role=role,
@@ -4083,11 +4325,7 @@ def add_message(
             sent_mid_turn=sent_mid_turn,
         )
         db_session.add(row)
-        db_session.query(AgConversation).filter(AgConversation.id == conversation_id).update(
-            {"updated_at": utcnow()}, synchronize_session=False
-        )
-        db_session.commit()
-        return message_to_dict(row), None
+        return _committed(row, message_to_dict, conversation_id)
     except Exception:
         db_session.rollback()
         logger.exception("Could not add a message to agent conversation %s", conversation_id)
@@ -4134,6 +4372,28 @@ def list_messages(conversation_id: int, limit: int = 500, through: int | None = 
 
 
 _view_state_writers = KeyedLocks(name="agent view state")
+
+
+def code_run_opening(conversation_id: int) -> dict | None:
+    """The message a Code routine's run opened the chat with; None in any other chat.
+
+    Raises:
+        Exception: The read failed.
+    """
+    try:
+        row = (
+            db_session.query(AgMessage)
+            .filter(
+                AgMessage.conversation_id == conversation_id,
+                AgMessage.origin == CODE_RUN_ORIGIN,
+            )
+            .order_by(AgMessage.id)
+            .first()
+        )
+    except Exception:
+        db_session.rollback()
+        raise
+    return message_to_dict(row) if row is not None else None
 
 
 def save_view_state(conversation_id: int, view: str, state: dict[str, Any]) -> bool:
@@ -4606,6 +4866,9 @@ def queue_message(
         )
         if waiting >= MAX_QUEUED_PER_CONVERSATION:
             return None, QUEUE_FULL
+        if not _chat_held(conversation_id):
+            _gone(conversation_id, "waiting message")
+            return None, CONVERSATION_GONE
         row = AgQueuedMessage(
             conversation_id=conversation_id,
             user_id=user_id,
@@ -4614,8 +4877,7 @@ def queue_message(
             held=held,
         )
         db_session.add(row)
-        db_session.commit()
-        return queued_to_dict(row), None
+        return _committed(row, queued_to_dict, conversation_id)
     except Exception:
         db_session.rollback()
         logger.exception("Could not queue a message in conversation %s", conversation_id)
@@ -4684,7 +4946,8 @@ def add_check_back(
     """Store a check-back unless its chat or its bot already waits on as many as they may.
 
     Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
+        ``(payload, error)``. Exactly one of the two is not None; the error is
+        :data:`CONVERSATION_GONE` when the chat was deleted.
     """
     try:
         waiting = db_session.query(AgCheckBack).filter(
@@ -4697,6 +4960,9 @@ def add_check_back(
         same_bot = AgCheckBack.bot_id.is_(None) if bot_id is None else AgCheckBack.bot_id == bot_id
         if waiting.filter(same_bot).count() >= CHECK_BACKS_PER_BOT:
             return None, f"This bot already has {CHECK_BACKS_PER_BOT} check-backs waiting."
+        if not _chat_held(conversation_id):
+            _gone(conversation_id, "check-back")
+            return None, CONVERSATION_GONE
         row = AgCheckBack(
             user_id=user_id,
             bot_id=bot_id,
@@ -4706,8 +4972,7 @@ def add_check_back(
             options=dict(options) if options else None,
         )
         db_session.add(row)
-        db_session.commit()
-        return check_back_to_dict(row), None
+        return _committed(row, check_back_to_dict, conversation_id)
     except Exception:
         db_session.rollback()
         logger.exception("Could not store a check-back in conversation %s", conversation_id)
@@ -5074,7 +5339,8 @@ def add_watch(
     """Store a watch unless its chat, its bot or its trader already has as many as they may.
 
     Returns:
-        ``(payload, error)``. Exactly one of the two is not None.
+        ``(payload, error)``. Exactly one of the two is not None; the error is
+        :data:`CONVERSATION_GONE` when the chat was deleted.
     """
     if watch.condition not in WATCH_CONDITIONS:
         raise ValueError(f"Unknown watch condition {watch.condition!r}")
@@ -5108,9 +5374,11 @@ def add_watch(
             expires_at=watch.expires_at,
             options=dict(watch.options) or None,
         )
+        if not _chat_held(conversation_id):
+            _gone(conversation_id, "watch")
+            return None, CONVERSATION_GONE
         db_session.add(row)
-        db_session.commit()
-        return watch_to_dict(row), None
+        return _committed(row, watch_to_dict, conversation_id)
     except Exception:
         db_session.rollback()
         logger.exception("Could not store a watch in conversation %s", conversation_id)
@@ -5513,7 +5781,7 @@ def open_inbox_item(
     settled: str | None = None,
 ) -> int | None:
     """Store an open item, or with ``settled`` one already settled with that outcome; its id,
-    or None when it could not be stored.
+    or None when it could not be stored or its chat was deleted.
 
     An item of a run's own chat carries the run's routine, so deleting the
     routine settles it.
@@ -5521,11 +5789,12 @@ def open_inbox_item(
     _known_kind(item)
     try:
         row = _inbox_row(user_id, bot_id, conversation_id, item, settled)
+        if conversation_id is not None and not _chat_held(conversation_id):
+            _gone(conversation_id, "inbox item")
+            return None
         db_session.add(row)
-        db_session.flush()
         _prune_settled(user_id)
-        db_session.commit()
-        return int(row.id)
+        return _committed(row, lambda added: int(added.id), conversation_id)[0]
     except Exception:
         db_session.rollback()
         logger.exception("Could not store an inbox item")
@@ -7989,8 +8258,12 @@ def restore_queued_group(taken: Sequence[Mapping[str, Any]]) -> None:
 
 
 def restore_queued(taken: Mapping[str, Any]) -> None:
-    """Put back a question :func:`take_queued` gave out that could not be sent, in its place."""
+    """Put back a question :func:`take_queued` gave out that could not be sent, in its place,
+    unless its chat was deleted meanwhile."""
     try:
+        if not _chat_held(taken["conversation_id"]):
+            _gone(taken["conversation_id"], "waiting message")
+            return
         db_session.add(
             AgQueuedMessage(
                 conversation_id=taken["conversation_id"],
@@ -8597,7 +8870,40 @@ def _skill_text(skill: LearnedSkill | None) -> tuple[str, str] | None:
     return None if skill is None else (skill.description, skill.body)
 
 
-def _bot_deleted_it_off(user_id: str, bot_id: int, name: str) -> bool:
+def _bot_deleted_it_off(user_id: str, bot_id: int, written: LearnedSkill) -> bool:
+    """Whether ``written`` is a skill the bot deleted while the trader had it off, made again:
+    under its name, a near form of it (trade-plans for trade-plan), or its description."""
+    deletes = (
+        db_session.query(AgSkillChange.name, AgSkillChange.before)
+        .filter_by(user_id=user_id, bot_id=bot_id, actor="bot")
+        .filter(AgSkillChange.after.is_(None))
+        .all()
+    )
+    named = {
+        name
+        for name, before in deletes
+        if (deleted := _from_json(name, before)) is not None and _same_skill(written, deleted)
+    }
+    return any(_last_change_deleted_it_off(user_id, bot_id, name) for name in named)
+
+
+def _same_skill(made: LearnedSkill, deleted: LearnedSkill) -> bool:
+    return _folded_name(made.name) == _folded_name(deleted.name) or _folded_words(
+        made.description
+    ) == _folded_words(deleted.description)
+
+
+def _folded_name(name: str) -> str:
+    """``name`` without its hyphens or each part's one plural s: trade-plans and tradeplan read
+    alike."""
+    return "".join(part.removesuffix("s") for part in name.split("-"))
+
+
+def _folded_words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _last_change_deleted_it_off(user_id: str, bot_id: int, name: str) -> bool:
     """Whether skill ``name``'s latest change is the bot deleting it while the trader had it off."""
     last = (
         db_session.query(AgSkillChange)
@@ -8741,7 +9047,7 @@ def write_learned_skill(
             row is None
             and written is not None
             and actor == "bot"
-            and _bot_deleted_it_off(user_id, bot_id, name)
+            and _bot_deleted_it_off(user_id, bot_id, written)
         ):
             written = replace(written, enabled=False)
         before = _skill_json(_learned(row))

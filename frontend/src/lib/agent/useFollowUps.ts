@@ -6,7 +6,7 @@
  * the bot works behaves the same on each.
  */
 
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { ConversationDetail, QueuedMessage, ReasoningEffort } from '@/api/agent'
 import type { ComposerTurn } from '@/components/agent/Composer'
 import { prefillComposer } from './composer'
@@ -97,29 +97,76 @@ export function useFollowUps({
   }
 }
 
+type From = 'card' | 'view'
+
+interface Held {
+  text: string
+  conversationId: number | null
+  from: From
+}
+
+/** The two ways a chat sends the trader's next turn for them. */
+export interface NextTurns {
+  /** A question card's answer; it replaces a card answer still waiting in this chat. */
+  answer: (text: string) => void
+  /** A connector view's message (`ui/message`); false while another waits in this chat. */
+  fromView: (text: string) => boolean
+}
+
 /**
- * Send the answer to a question card, once the turn that asked has ended.
+ * The trader's next turns from question cards and connector views.
  *
- * A card can be answered while the turn that asked is still ending; sent then,
- * the answer would wait in the queue behind the card it answers. It is held
- * here and sent as the next turn as soon as the turn ends.
+ * A card can be answered, or a view can send a message, while a turn is still
+ * running; sent then, the chat would refuse it. Each is held here for the chat
+ * it came from and sent as its own turn once that chat is open and idle, oldest
+ * first. It is never sent into another chat.
  */
-export function useAnswerAfterTurn(
+export function useNextTurns(
   running: boolean,
+  conversationId: number | null,
   send: (text: string) => void
-): (text: string) => void {
-  const held = useRef<string | null>(null)
+): NextTurns {
+  const held = useRef<Held[]>([])
   useEffect(() => {
-    const text = held.current
-    if (running || text === null) return
-    held.current = null
-    send(text)
-  }, [running, send])
-  return useCallback(
-    (text: string) => {
-      if (running) held.current = text
-      else send(text)
+    if (running) return
+    const next = held.current.findIndex((item) => item.conversationId === conversationId)
+    if (next < 0) return
+    const [due] = held.current.splice(next, 1)
+    send(due.text)
+  }, [running, conversationId, send])
+
+  const hold = useCallback(
+    (text: string, from: From) => {
+      const queue = [
+        ...held.current.filter(
+          (item) => !(item.conversationId === conversationId && item.from === from)
+        ),
+        { text, conversationId, from },
+      ]
+      if (running) {
+        held.current = queue
+        return
+      }
+      const [due] = queue.splice(
+        queue.findIndex((item) => item.conversationId === conversationId),
+        1
+      )
+      held.current = queue
+      send(due.text)
     },
-    [running, send]
+    [running, conversationId, send]
   )
+  const answer = useCallback((text: string) => hold(text, 'card'), [hold])
+  const fromView = useCallback(
+    (text: string) => {
+      const waiting = held.current.some(
+        (item) => item.from === 'view' && item.conversationId === conversationId
+      )
+      if (waiting) return false
+      hold(text, 'view')
+      return true
+    },
+    [hold, conversationId]
+  )
+  return useMemo(() => ({ answer, fromView }), [answer, fromView])
 }

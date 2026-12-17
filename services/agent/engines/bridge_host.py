@@ -34,6 +34,12 @@ frame of at most :data:`HELLO_MAX_BYTES`; at most :data:`MAX_UNPROVEN` such
 connections are kept (the oldest goes first) and :data:`MAX_CONNECTIONS` in
 all, which keeps ``select.select`` on Windows well below its 512 sockets.
 
+A session opened with ``http=True`` also listens on a loopback port of its
+own for an engine that takes MCP servers only by URL (``bridge_http``): every
+request must name that address in ``Host`` and carry the session's bearer
+token, and the port closes with the session. An unproven request may send one
+head of at most ``bridge_http.HEAD_MAX_BYTES`` and no body.
+
 No greenlet ever waits here: opening and closing a session hold the real lock
 for bookkeeping only, and a closed session's connections are closed by the
 ``engine-bridge`` thread.
@@ -50,7 +56,7 @@ import struct
 import sys
 import time
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -58,7 +64,7 @@ from typing import Any
 
 from services.agent import prompts, routine_trading, viz_sink, web_sources
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
-from services.agent.engines import approvals
+from services.agent.engines import approvals, bridge_http
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
     ALWAYS_LOAD_META,
@@ -92,6 +98,8 @@ BRIDGE_PREFIX = "oa_"
 LONGEST_CALL_S = 180.0
 MCP_TOOL_TIMEOUT_MS = int((LONGEST_CALL_S + 60.0) * 1000)
 MAX_FRAME_BYTES = 4 * 1024 * 1024
+#: The most an HTTP connection may have sent and not yet been served: one request.
+MAX_HTTP_INBOX_BYTES = bridge_http.HEAD_MAX_BYTES + MAX_FRAME_BYTES
 #: The largest frame a connection may send before it proves a token; a hello is
 #: about 90 bytes.
 HELLO_MAX_BYTES = 256
@@ -129,6 +137,10 @@ ONE_AT_A_TIME_TEXT = {
     RequestKind.CONFIRMATION: "Wait for the trader to answer the request already waiting.",
 }
 NO_TRADER_TEXT = "OpenAlgo cannot ask the trader here, so {name} was not run."
+NO_PROGRESS_TEXT = (
+    "{name} needs the trader's answer, and this call would stop waiting before it came, so "
+    "{name} was not run and the trader was not asked."
+)
 ASKED_TEXT = (
     "You asked the trader, so {name} was not run: this turn ends with your questions. "
     "End your turn now; their answer arrives as their next message."
@@ -159,6 +171,13 @@ def can_ask_trader(mcp_call_timeout: float | None) -> bool:
         mcp_call_timeout is not None
         and mcp_call_timeout >= approvals.ENGINE_REQUEST_TIMEOUT_S + LONGEST_CALL_S
     )
+
+
+def waits_only_with_progress(mcp_call_timeout: float | None) -> bool:
+    """Whether a CLI waits on an MCP call without limit only while progress comes
+    (``mcp_call_timeout`` is ``math.inf``), so a gated call that asked for no progress
+    cannot wait for the trader."""
+    return mcp_call_timeout == math.inf
 
 
 def bridge_name(key: int | str) -> str:
@@ -246,6 +265,16 @@ def _arguments_key(arguments: object) -> str:
     return json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"), default=str)
 
 
+def _declared(listing: Iterable[Mapping[str, Any]]) -> dict[str, frozenset[str]]:
+    """Each listed tool's declared argument names, for a tool whose schema names them."""
+    declared = {}
+    for tool in listing:
+        properties = (tool.get("inputSchema") or {}).get("properties")
+        if isinstance(properties, Mapping):
+            declared[str(tool["name"])] = frozenset(str(name) for name in properties)
+    return declared
+
+
 @dataclass(frozen=True, eq=False)
 class _CallFrames:
     """The frames one finished call produced, waiting for the engine to report its result."""
@@ -256,6 +285,16 @@ class _CallFrames:
 
 
 @dataclass(eq=False)
+class _Endpoint:
+    """A session's own HTTP listener and the connections it accepted."""
+
+    session: BridgeSession
+    sock: Any
+    port: int
+    conns: set[_Conn] = field(default_factory=set)
+
+
+@dataclass(eq=False)
 class _Conn:
     sock: Any
     deadline: float
@@ -263,6 +302,10 @@ class _Conn:
     outbox: bytearray = field(default_factory=bytearray)
     session: BridgeSession | None = None
     closed: bool = False
+    endpoint: _Endpoint | None = None
+    request_id: Any = None
+    answering: bool = False
+    close_after: bool = False
 
 
 class BridgeSession:
@@ -285,14 +328,19 @@ class BridgeSession:
         context: ToolContext,
         defer_tools: bool = False,
         engine_defers: bool = False,
+        needs_progress: bool = False,
     ) -> None:
         self.id = uuid.uuid4().hex
+        self._endpoint: _Endpoint | None = None
+        self._http_token = secrets.token_urlsafe(32)
         self.name = name
         self.port = port
         self.call_limit = call_limit
+        self.needs_progress = needs_progress
         self.tool_names = tools.names
         self.listing = tools.listing(defer=defer_tools, surface=context.surface)
         self._unsent = _unsent(self.listing, engine_defers=engine_defers)
+        self._declared = _declared(self.listing)
         self._detailed: set[str] = set()
         self.user_id = str(context.user_id or "")
         self.conversation_id = context.conversation_id
@@ -314,6 +362,9 @@ class BridgeSession:
         self._parked: dict[str, _Job] = {}
         self._live: deque[Frame] = deque()
         self._asked = False
+        self._listed = False
+        self._cancelled: set[tuple[_Conn, int]] = set()
+        self._received: Counter[str] = Counter()
 
     @property
     def allowed_tools(self) -> tuple[str, ...]:
@@ -335,9 +386,40 @@ class BridgeSession:
         }
 
     @property
+    def mcp_http(self) -> dict[str, Any]:
+        """The HTTP endpoint to mount under :attr:`name`, for a session opened with ``http``.
+
+        Raises:
+            ValueError: The session has no HTTP endpoint.
+        """
+        if self._endpoint is None:
+            raise ValueError("this bridge session has no HTTP endpoint")
+        return {
+            "url": f"http://{LOOPBACK}:{self._endpoint.port}{bridge_http.PATH}",
+            "headers": {"Authorization": f"Bearer {self._http_token}"},
+        }
+
+    @property
     def closed(self) -> bool:
         with _lock:
             return self._closed
+
+    @property
+    def listed(self) -> bool:
+        """Whether the engine has asked for the tool list. Recorded before the
+        list goes out, so an engine that waits for it before it answers sees it set."""
+        with _lock:
+            return self._listed
+
+    def note_listed(self) -> None:
+        with _lock:
+            self._listed = True
+
+    def received(self, tool: str) -> int:
+        """How many calls of ``tool`` reached the host, refused ones included. Counted
+        before the call is answered, so an engine reports its end only after this saw it."""
+        with _lock:
+            return self._received[tool]
 
     @property
     def calls_made(self) -> int:
@@ -353,15 +435,32 @@ class BridgeSession:
         tool = qualified[len(prefix) :]
         return tool if tool in self.tool_names else None
 
+    def call_key(self, tool: str, arguments: object) -> str:
+        """``arguments`` as ``tool`` takes them: the key a finished call is filed
+        under and an engine's report of it is looked up by.
+
+        Only the names ``tool``'s input schema declares count, on both sides.
+        An engine may add names of its own to the call it reports (agy 1.5.30
+        and 1.5.31 add ``toolSummary`` to every call's ``args`` and
+        ``rawInput`` and call the tool without it), and a toolkit tool refuses
+        a call with a name it does not declare, so such a name never tells two
+        calls that ran apart.
+        """
+        declared = self._declared.get(tool)
+        if declared is not None and isinstance(arguments, Mapping):
+            arguments = {name: value for name, value in arguments.items() if name in declared}
+        return _arguments_key(arguments)
+
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
         """The viz, ui and media frames of one finished call. Never blocks.
 
         The engine names a call by its own id, which the bridge never sees, so
         the call is found by what both sides see: the oldest finished call of
-        ``tool`` with these ``arguments``. Every other call's frames stay until
-        its own result is taken.
+        ``tool`` with the same :meth:`call_key`. Every other call's frames stay
+        until its own result is taken; the frames no result took are dropped
+        when the session closes.
         """
-        key = _arguments_key(arguments)
+        key = self.call_key(tool, arguments)
         with _lock:
             found = next(
                 (call for call in self._frames if call.tool == tool and call.arguments == key),
@@ -376,7 +475,7 @@ class BridgeSession:
         """Whether the finished call of ``tool`` with ``arguments`` ran nothing
         because its request was declined, expired or ended unanswered. Found like
         :meth:`take_frames`, and answered once. Never blocks."""
-        key = (tool, _arguments_key(arguments))
+        key = (tool, self.call_key(tool, arguments))
         with _lock:
             if key not in self._declined:
                 return False
@@ -386,7 +485,7 @@ class BridgeSession:
     def note_declined(self, call: BridgeCall) -> None:
         """Remember that ``call``'s request ended without the trader's yes."""
         with _lock:
-            self._declined.append((call.tool, _arguments_key(call.arguments)))
+            self._declined.append((call.tool, self.call_key(call.tool, call.arguments)))
 
     def attach(self, run_id: str, engine_kind: str) -> None:
         """Name the turn this session serves, so its gated calls can ask the trader
@@ -486,11 +585,16 @@ class BridgeSession:
             outcome = self._tools.details(call.tool, outcome.text) or outcome
         asked = any(isinstance(frame, Question) for frame in frames)
         if frames and not outcome.is_error:
-            finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
+            key = self.call_key(call.tool, call.arguments)
+            finished = _CallFrames(call.tool, key, tuple(frames))
             with _lock:
-                self._frames.append(finished)
+                late = self._closed
+                if not late:
+                    self._frames.append(finished)
                 if asked:
                     self._asked = True
+            if late:
+                _untaken_warning(Counter((call.tool,)))
             if asked:
                 approvals.end_session(self.id, Source.ASKED)
         _call_hook(self._hooks.on_call_end, call, outcome)
@@ -640,6 +744,9 @@ class _Host:
     conns: set[_Conn] = field(default_factory=set)
     dirty: set[_Conn] = field(default_factory=set)
     to_close: set[_Conn] = field(default_factory=set)
+    listen: set[_Endpoint] = field(default_factory=set)
+    unlisten: set[_Endpoint] = field(default_factory=set)
+    endpoints: set[_Endpoint] = field(default_factory=set)
     warned_at: float = -math.inf
 
 
@@ -651,6 +758,7 @@ class _Job:
     session: BridgeSession
     seq: int
     call: BridgeCall
+    progress: bool = False
 
 
 @dataclass(frozen=True)
@@ -691,6 +799,8 @@ def open_session(
     defer_tools: bool = False,
     engine_defers: bool = False,
     tool_prefix: str = "",
+    needs_progress: bool = False,
+    http: bool = False,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -715,6 +825,11 @@ def open_session(
         tool_prefix: What the engine's tool list puts before each tool's name,
             ``{server}`` standing for the bridge's name (``MissingTools.prefix``).
             A tool's result that names a tool names it the same way.
+        needs_progress: Refuse a gated call that asked for no progress, unasked,
+            for a CLI that waits only while progress comes
+            (:func:`waits_only_with_progress`).
+        http: Also listen for the engine's MCP client over HTTP on a loopback
+            port of the session's own (:attr:`BridgeSession.mcp_http`).
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -754,9 +869,26 @@ def open_session(
             context=tool_context,
             defer_tools=defer_tools,
             engine_defers=engine_defers,
+            needs_progress=needs_progress,
         )
+        if http:
+            session._endpoint = _listen_for(host, session)
         _sessions[session.id] = session
+    if http:
+        _wake(host)
     return session
+
+
+def _listen_for(host: _Host, session: BridgeSession) -> _Endpoint:
+    """A loopback listener of ``session``'s own, for the host thread to register. Under ``_lock``."""
+    try:
+        sock, port = _bind_listener()
+    except OSError:
+        logger.exception("The engine bridge could not listen for a session on %s", LOOPBACK)
+        raise BridgeUnavailable(TOOLS_UNAVAILABLE) from None
+    endpoint = _Endpoint(session=session, sock=sock, port=port)
+    host.listen.add(endpoint)
+    return endpoint
 
 
 def _revoke(session: BridgeSession, source: Source = Source.TURN_END) -> None:
@@ -766,14 +898,33 @@ def _revoke(session: BridgeSession, source: Source = Source.TURN_END) -> None:
         session._closed = True
         _sessions.pop(session.id, None)
         session._waiting.clear()
+        untaken = Counter(call.tool for call in session._frames)
+        session._frames.clear()
+        session._declined.clear()
         doomed = list(session._connections)
         session._connections.clear()
         host = _host
+        endpoint = session._endpoint
         if host is not None:
             host.to_close.update(doomed)
+            if endpoint is not None:
+                host.unlisten.add(endpoint)
+        elif endpoint is not None:
+            endpoint.sock.close()
     approvals.end_session(session.id, source)
     if host is not None:
         _wake(host)
+    if untaken:
+        _untaken_warning(untaken)
+
+
+def _untaken_warning(untaken: Counter[str]) -> None:
+    """Log the tools whose cards no reported call took, never their arguments."""
+    lost = ", ".join(f"{tool} ({count})" for tool, count in sorted(untaken.items()))
+    logger.warning(
+        "The engine reported no call that drew these cards, so the chat did not show them: %s",
+        lost,
+    )
 
 
 def _bind(conn: _Conn, token: bytes) -> BridgeSession | None:
@@ -959,7 +1110,9 @@ def _forget(host: _Host) -> None:
 
 
 def _on_event(host: _Host, key: Any, mask: int) -> None:
-    if key.data == "listener":
+    if isinstance(key.data, _Endpoint):
+        _accept(host, key.data)
+    elif key.data == "listener":
         _accept(host)
     elif key.data == "wake":
         _drain_wake(host)
@@ -977,10 +1130,11 @@ def _on_event(host: _Host, key: Any, mask: int) -> None:
             _close(host, conn)
 
 
-def _accept(host: _Host) -> None:
+def _accept(host: _Host, endpoint: _Endpoint | None = None) -> None:
+    listener = endpoint.sock if endpoint is not None else host.listener
     while True:
         try:
-            sock, _address = host.listener.accept()
+            sock, _address = listener.accept()
         except (BlockingIOError, InterruptedError):
             return
         except OSError:
@@ -995,8 +1149,10 @@ def _accept(host: _Host) -> None:
             _warn_peer(host, "The engine bridge dropped connections that had not proved a token")
             _close(host, min(unproven, key=lambda conn: conn.deadline))
         sock.setblocking(False)
-        conn = _Conn(sock=sock, deadline=time.monotonic() + HANDSHAKE_LIMIT_S)
+        conn = _Conn(sock=sock, deadline=time.monotonic() + HANDSHAKE_LIMIT_S, endpoint=endpoint)
         host.conns.add(conn)
+        if endpoint is not None:
+            endpoint.conns.add(conn)
         host.selector.register(sock, EVENT_READ, conn)
 
 
@@ -1017,6 +1173,13 @@ def _read(host: _Host, conn: _Conn) -> None:
         _close(host, conn)
         return
     conn.inbox += data
+    if conn.endpoint is not None:
+        if len(conn.inbox) > MAX_HTTP_INBOX_BYTES:
+            _warn_peer(host, "The engine bridge closed an HTTP connection that sent past a request")
+            _close(host, conn)
+            return
+        _read_requests(host, conn, conn.endpoint)
+        return
     while not conn.closed and len(conn.inbox) >= _HEADER.size:
         (size,) = _HEADER.unpack_from(conn.inbox)
         if size > (MAX_FRAME_BYTES if conn.session is not None else HELLO_MAX_BYTES):
@@ -1033,6 +1196,65 @@ def _read(host: _Host, conn: _Conn) -> None:
         _on_message(host, conn, message)
 
 
+def _read_requests(host: _Host, conn: _Conn, endpoint: _Endpoint) -> None:
+    """Serve the complete HTTP requests in ``conn``'s inbox, one at a time."""
+    session = endpoint.session
+    while not conn.closed and not conn.answering and not conn.close_after:
+        try:
+            head = bridge_http.parse_head(conn.inbox)
+            if head is None:
+                return
+            bridge_http.check(head, endpoint.port, session._http_token)
+            length = head.body_length
+            if length > MAX_FRAME_BYTES:
+                raise bridge_http.Refused(413)
+        except bridge_http.Refused as refused:
+            _warn_peer(host, "The engine bridge refused an HTTP request it does not serve")
+            _answer_http(host, conn, bridge_http.refusal(refused.status), close=True)
+            return
+        if len(conn.inbox) < head.size + length:
+            return
+        body = bytes(conn.inbox[head.size : head.size + length])
+        del conn.inbox[: head.size + length]
+        if conn.session is None and not _bind_http(conn, session):
+            _close(host, conn)
+            return
+        _on_request(host, conn, session, body)
+
+
+def _bind_http(conn: _Conn, session: BridgeSession) -> bool:
+    with _lock:
+        if session._closed or conn.closed:
+            return False
+        session._connections.add(conn)
+        conn.session = session
+        return True
+
+
+def _on_request(host: _Host, conn: _Conn, session: BridgeSession, body: bytes) -> None:
+    routed = bridge_http.route(body)
+    if isinstance(routed, bytes):
+        _answer_http(host, conn, routed)
+        return
+    with _lock:
+        conn.request_id = routed.request_id
+        conn.answering = True
+    if routed.kind == "list":
+        _on_message(host, conn, {"type": "list", "id": 0})
+    else:
+        message = {"type": "call", "id": 0, "name": routed.name, "arguments": routed.arguments}
+        _on_call(host, conn, session, message)
+
+
+def _answer_http(host: _Host, conn: _Conn, data: bytes, *, close: bool = False) -> None:
+    with _lock:
+        if conn.closed:
+            return
+        conn.outbox += data
+        conn.close_after = conn.close_after or close
+        host.dirty.add(conn)
+
+
 def _on_message(host: _Host, conn: _Conn, message: dict[str, Any]) -> None:
     session = conn.session
     if session is None:
@@ -1042,9 +1264,12 @@ def _on_message(host: _Host, conn: _Conn, message: dict[str, Any]) -> None:
     if not isinstance(seq, int):
         _close(host, conn)
     elif kind == "list":
+        session.note_listed()
         _send(host, conn, {"type": "tools", "id": seq, "tools": session.listing})
     elif kind == "call":
         _on_call(host, conn, session, message)
+    elif kind == "cancel":
+        _on_cancel(conn, session, seq)
     else:
         _close(host, conn)
 
@@ -1069,12 +1294,36 @@ def _on_call(host: _Host, conn: _Conn, session: BridgeSession, message: dict[str
     if not isinstance(name, str) or not isinstance(arguments, dict):
         _close(host, conn)
         return
+    with _lock:
+        session._received[name] += 1
     accepted, refusal = session.claim_call()
     if refusal is not None:
         text = refusal.format(name=name[:80], limit=session.call_limit)
         _send(host, conn, _result_frame(seq, ToolOutcome(text, is_error=True)))
         return
-    _admit(host, _Job(conn, session, seq, BridgeCall(seq=accepted, tool=name, arguments=arguments)))
+    call = BridgeCall(seq=accepted, tool=name, arguments=arguments)
+    _admit(host, _Job(conn, session, seq, call, progress=message.get("progress") is True))
+
+
+def _on_cancel(conn: _Conn, session: BridgeSession, seq: int) -> None:
+    """The engine gave up on call ``seq``: drop it while it waits for a worker, or
+    withdraw its request while it waits for the trader. A call already running runs on;
+    one being parked is withdrawn as it parks."""
+    with _lock:
+        waiting = next(
+            (job for job in session._waiting if job.conn is conn and job.seq == seq), None
+        )
+        if waiting is not None:
+            session._waiting.remove(waiting)
+            return
+        request_id = next(
+            (rid for rid, job in session._parked.items() if job.conn is conn and job.seq == seq),
+            None,
+        )
+        if request_id is None:
+            session._cancelled.add((conn, seq))
+            return
+    approvals.withdraw(request_id)
 
 
 def _admit(host: _Host, job: _Job) -> None:
@@ -1104,12 +1353,18 @@ def _result_frame(seq: int, outcome: ToolOutcome) -> dict[str, Any]:
 
 
 def _send(host: _Host, conn: _Conn, message: dict[str, Any]) -> None:
-    """Queue a frame for ``conn``; the ``engine-bridge`` thread writes it. Any thread."""
+    """Queue a frame for ``conn``, or the HTTP response to its open request; the
+    ``engine-bridge`` thread writes it. Any thread."""
     body = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     with _lock:
         if conn.closed:
             return
-        conn.outbox += _HEADER.pack(len(body)) + body
+        if conn.endpoint is not None:
+            conn.outbox += bridge_http.answer(conn.request_id, message)
+            conn.request_id = None
+            conn.answering = False
+        else:
+            conn.outbox += _HEADER.pack(len(body)) + body
         host.dirty.add(conn)
     _wake(host)
 
@@ -1124,19 +1379,41 @@ def _flush(host: _Host, conn: _Conn) -> None:
     with _lock:
         del conn.outbox[:sent]
         idle = not conn.outbox
-    if idle:
+    if idle and conn.close_after:
+        _close(host, conn)
+    elif idle:
         host.selector.modify(conn.sock, EVENT_READ, conn)
+        if conn.endpoint is not None and conn.inbox:
+            _read_requests(host, conn, conn.endpoint)
 
 
 def _apply_requests(host: _Host) -> None:
     with _lock:
         dirty, host.dirty = host.dirty, set()
         doomed, host.to_close = host.to_close, set()
+        listen, host.listen = host.listen, set()
+        unlisten, host.unlisten = host.unlisten, set()
+    for endpoint in listen - unlisten:
+        host.selector.register(endpoint.sock, EVENT_READ, endpoint)
+        host.endpoints.add(endpoint)
+    for endpoint in unlisten:
+        _unlisten(host, endpoint)
     for conn in doomed:
         _close(host, conn)
     for conn in dirty - doomed:
         if not conn.closed:
             host.selector.modify(conn.sock, EVENT_READ | EVENT_WRITE, conn)
+
+
+def _unlisten(host: _Host, endpoint: _Endpoint) -> None:
+    host.endpoints.discard(endpoint)
+    try:
+        host.selector.unregister(endpoint.sock)
+    except (KeyError, ValueError, OSError):
+        pass
+    endpoint.sock.close()
+    for conn in list(endpoint.conns):
+        _close(host, conn)
 
 
 def _expire_handshakes(host: _Host) -> None:
@@ -1155,6 +1432,8 @@ def _close(host: _Host, conn: _Conn) -> None:
         if conn.session is not None:
             conn.session._connections.discard(conn)
     host.conns.discard(conn)
+    if conn.endpoint is not None:
+        conn.endpoint.conns.discard(conn)
     try:
         host.selector.unregister(conn.sock)
     except (KeyError, ValueError, OSError):
@@ -1179,7 +1458,14 @@ def _work(host: _Host) -> None:
             outcome = job.session.refusal_after_asking(call.tool)
             if outcome is None:
                 kind = job.session.gate(call.tool)
-                outcome = job.session.run_call(call) if kind is None else _park(host, job, kind)
+                if kind is None:
+                    outcome = job.session.run_call(call)
+                elif job.session.needs_progress and not job.progress:
+                    outcome = ToolOutcome(
+                        NO_PROGRESS_TEXT.format(name=call.tool[:80]), is_error=True
+                    )
+                else:
+                    outcome = _park(host, job, kind)
         except Exception:
             logger.exception("Engine bridge call %s failed", call.tool)
             outcome = ToolOutcome(TOOL_FAILED.format(name=call.tool[:80]), is_error=True)
@@ -1259,8 +1545,12 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         session._live.append(frame)
         if early is not None:
             session._live.append(early.frame())
+        given_up = (job.conn, job.seq) in session._cancelled
+        session._cancelled.discard((job.conn, job.seq))
     if early is not None:
         host.calls.put(_Decided(session=session, decision=early, parked=job))
+    elif given_up:
+        approvals.withdraw(request.request_id)
     if closed:
         approvals.end_session(session.id, Source.TURN_END)
     if allowance is not None and early is None:
@@ -1338,6 +1628,11 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
 
 
 def _shut(host: _Host) -> None:
+    with _lock:
+        pending = host.listen | host.unlisten
+        host.listen, host.unlisten = set(), set()
+    for endpoint in host.endpoints | pending:
+        _unlisten(host, endpoint)
     for conn in list(host.conns):
         _close(host, conn)
     for sock in (host.listener, host.wake_reader, host.wake_writer):

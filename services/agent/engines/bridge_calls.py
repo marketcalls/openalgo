@@ -23,7 +23,9 @@ WEB_FETCH = "web_fetch"
 #: The name every command is shown under, whichever model kind runs it.
 RUN_COMMAND = "run_command"
 #: ACP tool kinds that are never a bridge call, whatever the tool's name.
-NOT_BRIDGE_KINDS = frozenset({"read", "edit", "delete", "move", "search", "execute", "fetch"})
+NOT_BRIDGE_KINDS = frozenset(
+    {"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode"}
+)
 #: A tool name an MCP server may list.
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 

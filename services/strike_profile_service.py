@@ -183,14 +183,15 @@ def find_gamma_flip(
         totals[i] = float(np.dot(gammas, weights)) * price * price
 
     best = None
-    for i in range(points - 1):
-        a, b = totals[i], totals[i + 1]
-        if a == 0:
-            crossing = float(grid[i])
-        elif (a < 0) != (b < 0) and b != 0:
-            crossing = float(grid[i] + (grid[i + 1] - grid[i]) * (-a) / (b - a))
-        else:
+    signed = [i for i in range(points) if totals[i] != 0]
+    for i, j in zip(signed, signed[1:], strict=False):
+        a, b = totals[i], totals[j]
+        if (a < 0) == (b < 0):
             continue
+        if j == i + 1:
+            crossing = float(grid[i] + (grid[j] - grid[i]) * (-a) / (b - a))
+        else:
+            crossing = float((grid[i + 1] + grid[j - 1]) / 2)
         if best is None or abs(crossing - spot) < abs(best - spot):
             best = crossing
     return best

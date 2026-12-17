@@ -9,7 +9,7 @@ export const CONFIG_SECTIONS = [
     hint: 'Add models, set the default and reasoning',
     wide: true,
   },
-  { slug: 'engines', title: 'Engines', hint: 'Claude Code, Codex and a backup', wide: false },
+  { slug: 'engines', title: 'Engines', hint: 'Coding agents and a backup', wide: false },
   {
     slug: 'behaviour',
     title: 'Behaviour and limits',

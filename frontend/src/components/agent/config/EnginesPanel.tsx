@@ -2,14 +2,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import {
   type EngineCommandShell,
+  type EngineDocker,
   type EngineModelList,
+  type EngineOwnCopy,
   type EngineRunAs,
   type EngineSnapshot,
   engineErrorMessage,
   engineQueryKeys,
   getEngines,
+  installEngine,
   refreshEngines,
 } from '@/api/agentEngines'
+
+const INSTALL_POLL_MS = 1500
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -22,6 +27,9 @@ import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
 
 function signedInText(engine: EngineSnapshot): string {
+  if (onFreeModels(engine)) {
+    return `No sign-in stored: ${engine.title}'s free models only`
+  }
   if (engine.signed_in === true) {
     const how = engine.sign_in_method === 'api_key' ? 'Yes, with an API key' : 'Yes'
     return engine.account ? `${how}, as ${engine.account}` : how
@@ -30,20 +38,37 @@ function signedInText(engine: EngineSnapshot): string {
   return 'Unknown'
 }
 
+function startsSignIn(engine: EngineSnapshot): boolean {
+  return engine.sign_in_kind === 'device' || engine.sign_in_kind === 'pasted_code'
+}
+
 function onApiKey(engine: EngineSnapshot): boolean {
   return engine.signed_in === true && engine.sign_in_method === 'api_key'
 }
 
+function onFreeModels(engine: EngineSnapshot): boolean {
+  return engine.signed_in === true && engine.sign_in_method === 'free'
+}
+
 function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
   if (!onApiKey(engine)) return null
-  const next =
-    engine.sign_in_kind === 'device'
-      ? ' Choose Sign in again to replace it with a subscription sign-in.'
-      : ' Run the sign-in command below to replace it with a subscription sign-in.'
+  const next = startsSignIn(engine)
+    ? ' Choose Sign in again to replace it with a subscription sign-in.'
+    : ' Run the sign-in command below to replace it with a subscription sign-in.'
   return (
     <p className="text-sm text-muted-foreground">
       {engine.title} is signed in with an API key, so whatever it runs is billed to that API
       account, not to a subscription.{next}
+    </p>
+  )
+}
+
+function FreeModelsNote({ engine }: { engine: EngineSnapshot }) {
+  if (!onFreeModels(engine)) return null
+  return (
+    <p className="text-sm text-muted-foreground">
+      {engine.title} has no sign-in stored, so it runs only its free models, which have a usage
+      limit. Run the sign-in command below to use a provider you have an account with.
     </p>
   )
 }
@@ -69,6 +94,20 @@ function CommandLine({ command }: { command: string }) {
   )
 }
 
+function EngineCommand({ engine, command }: { engine: EngineSnapshot; command: string }) {
+  const forms = engine.command_prompt_forms
+  const prompt = Object.hasOwn(forms, command) ? forms[command] : undefined
+  if (!prompt) return <CommandLine command={command} />
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs text-muted-foreground">In PowerShell:</p>
+      <CommandLine command={command} />
+      <p className="text-xs text-muted-foreground">In Command Prompt:</p>
+      <CommandLine command={prompt} />
+    </div>
+  )
+}
+
 interface RescanProps {
   onRescan: () => void
   rescanBusy: boolean
@@ -77,8 +116,17 @@ interface RescanProps {
 
 type RescanButtonProps = Pick<RescanProps, 'onRescan' | 'rescanBusy'>
 
-function whereToRun(shell: EngineCommandShell): string {
-  return shell === 'powershell' ? 'in PowerShell' : 'in a terminal'
+/** PowerShell alone for a command written only for it: its call operator form
+ * with no Command Prompt form beside it. */
+function whereToRun(
+  shell: EngineCommandShell,
+  engine: EngineSnapshot,
+  command: string | null | undefined
+): string {
+  if (shell !== 'powershell') return 'in a terminal'
+  const onlyPowerShell =
+    command?.startsWith('& ') === true && !Object.hasOwn(engine.command_prompt_forms, command)
+  return onlyPowerShell ? 'in PowerShell' : 'in PowerShell or Command Prompt'
 }
 
 function CheckAgain({ onRescan, rescanBusy }: RescanButtonProps) {
@@ -93,7 +141,9 @@ function InstallHelp({ engine }: { engine: EngineSnapshot }) {
   const docs = httpsUrl(engine.docs_url)
   return (
     <>
-      {engine.install_command ? <CommandLine command={engine.install_command} /> : null}
+      {engine.install_command ? (
+        <EngineCommand engine={engine} command={engine.install_command} />
+      ) : null}
       {docs ? (
         <p className="text-xs">
           <a
@@ -167,27 +217,130 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
   )
 }
 
+function PerProviderSignIn({
+  engine,
+  signIn,
+  onRescan,
+  rescanBusy,
+  commandShell,
+}: { engine: EngineSnapshot; signIn: string } & RescanProps) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        {engine.title} keeps a sign-in for each provider. To add one or replace a key, run this{' '}
+        {whereToRun(commandShell, engine, signIn)} on the machine running OpenAlgo, then check
+        again. OpenAlgo never signs in to {engine.title} for you.
+      </p>
+      <EngineCommand engine={engine} command={signIn} />
+      {engine.sign_out_command && engine.sign_in_method !== 'free' ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            To remove one, run this {whereToRun(commandShell, engine, engine.sign_out_command)} and
+            choose it:
+          </p>
+          <EngineCommand engine={engine} command={engine.sign_out_command} />
+        </>
+      ) : null}
+      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+    </div>
+  )
+}
+
 function TerminalSignIn({
   engine,
   onRescan,
   rescanBusy,
   commandShell,
 }: { engine: EngineSnapshot } & RescanProps) {
-  if ((engine.signed_in === true && !onApiKey(engine)) || !engine.sign_in_command) return null
+  if (engine.sign_in_per_provider && engine.sign_in_command) {
+    return (
+      <PerProviderSignIn
+        engine={engine}
+        signIn={engine.sign_in_command}
+        onRescan={onRescan}
+        rescanBusy={rescanBusy}
+        commandShell={commandShell}
+      />
+    )
+  }
+  const another = onApiKey(engine) || onFreeModels(engine)
+  if ((engine.signed_in === true && !another) || !engine.sign_in_command) return null
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        Sign in to {engine.title} yourself, {whereToRun(commandShell)} on the machine running
-        OpenAlgo, then check again. OpenAlgo never signs in to {engine.title} for you.
+        Sign in to {engine.title} yourself,{' '}
+        {whereToRun(commandShell, engine, engine.sign_in_command)} on the machine running OpenAlgo,
+        then check again. OpenAlgo never signs in to {engine.title} for you.
       </p>
-      <CommandLine command={engine.sign_in_command} />
+      <EngineCommand engine={engine} command={engine.sign_in_command} />
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
     </div>
   )
 }
 
+function OwnSignInNote({ engine }: { engine: EngineSnapshot }) {
+  if (!engine.signs_in_own_home) return null
+  const { title } = engine
+  if (engine.sign_in_per_provider) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        OpenAlgo's sign-ins to {title} are its own, apart from your own {title}: it has none until
+        you add one with the command below, even where {title} is signed in on the machine running
+        OpenAlgo. Signing in or out with these commands never changes your own.
+      </p>
+    )
+  }
+  if (engine.signed_in === true) return null
+  return (
+    <p className="text-sm text-muted-foreground">
+      OpenAlgo's sign-in to {title} is its own, apart from your own {title}: it reads Not signed in
+      until you sign in here once, even where {title} is signed in on the machine running OpenAlgo,
+      and signing in or out here never changes your own.
+    </p>
+  )
+}
+
 function Reason({ text }: { text: string | undefined }) {
   return text ? <p className="text-sm text-muted-foreground">{text}</p> : null
+}
+
+function megabytes(bytes: number): number {
+  return Math.round(bytes / 1_000_000)
+}
+
+function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy }) {
+  const queryClient = useQueryClient()
+  const install = useMutation({
+    mutationFn: () => installEngine(engine.kind),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  const name = `${engine.title} ${copy.version}`
+  if (copy.state === 'installing') {
+    return (
+      <output className="block text-sm text-muted-foreground">
+        Installing {name} for OpenAlgo: {megabytes(copy.done)} of {megabytes(copy.bytes)} MB.
+      </output>
+    )
+  }
+  const failed = install.error
+    ? engineErrorMessage(install.error, `OpenAlgo could not install ${engine.title}.`)
+    : copy.state === 'failed'
+      ? copy.reason
+      : null
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked against
+        the release OpenAlgo was tested on. A copy you install yourself always comes first.
+      </p>
+      {failed ? <p className="text-sm text-destructive">{failed}</p> : null}
+      <Button type="button" size="sm" disabled={install.isPending} onClick={() => install.mutate()}>
+        {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
+      </Button>
+    </div>
+  )
 }
 
 function NotInstalled({
@@ -199,11 +352,13 @@ function NotInstalled({
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        {engine.title} is not installed on the machine running OpenAlgo, and OpenAlgo never installs
-        it for you. Run the vendor's command {whereToRun(commandShell)} on that machine, then check
+        {engine.title} is not installed on the machine running OpenAlgo.
+        {engine.own_copy ? '' : ' OpenAlgo never installs it for you.'} Run the vendor's command{' '}
+        {whereToRun(commandShell, engine, engine.install_command)} on that machine, then check
         again.
       </p>
       <InstallHelp engine={engine} />
+      {engine.own_copy ? <OwnCopy engine={engine} copy={engine.own_copy} /> : null}
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
     </div>
   )
@@ -288,7 +443,9 @@ function RowBody({
           <EngineModels engine={engine} />
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
-          {engine.sign_in_kind === 'device' ? (
+          <FreeModelsNote engine={engine} />
+          <OwnSignInNote engine={engine} />
+          {startsSignIn(engine) ? (
             <EngineDeviceSignIn engine={engine} />
           ) : (
             <TerminalSignIn
@@ -315,11 +472,23 @@ function RunAsNote({ runAs }: { runAs: EngineRunAs }) {
   )
 }
 
+function DockerNote({ docker }: { docker: EngineDocker }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      OpenAlgo runs in the Docker container <span className="font-mono">{docker.container}</span>.
+      Run the commands below on the machine that runs Docker, with sudo if your Docker needs it:
+      they install and sign in the program inside the container, where it and your sign-in stay on
+      the <span className="font-mono">{docker.volume}</span> volume when the image is updated.
+    </p>
+  )
+}
+
 function EngineRow({
   engine,
   runAs,
+  docker,
   ...rescan
-}: RowProps & { runAs: EngineRunAs | null | undefined }) {
+}: RowProps & { runAs: EngineRunAs | null | undefined; docker: EngineDocker | null | undefined }) {
   const [open, setOpen] = useState(false)
   const state = engineRowState(engine)
   const { status, action } = engineStatus(engine)
@@ -334,6 +503,7 @@ function EngineRow({
       onToggle={() => setOpen(!open)}
     >
       {runAs && commands ? <RunAsNote runAs={runAs} /> : null}
+      {docker && commands ? <DockerNote docker={docker} /> : null}
       <RowBody state={state} engine={engine} {...rescan} />
     </SettingsItem>
   )
@@ -352,6 +522,10 @@ export function EngineRows() {
     queryKey: engineQueryKeys.list(),
     queryFn: getEngines,
     retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.engines.some((engine) => engine.own_copy?.state === 'installing')
+        ? INSTALL_POLL_MS
+        : false,
   })
 
   const rescan = useMutation({
@@ -374,6 +548,7 @@ export function EngineRows() {
       key={engine.kind}
       engine={engine}
       runAs={data?.run_as}
+      docker={data?.docker}
       onRescan={() => rescan.mutate()}
       rescanBusy={rescan.isPending || refreshing}
       commandShell={data?.command_shell ?? 'sh'}

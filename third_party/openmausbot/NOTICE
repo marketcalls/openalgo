@@ -72,5 +72,43 @@ The ported parts are:
   to Python with trading and order words added and no effort or variant
   handling.
 
+- Google Antigravity as an engine: its launch flags, private home and
+  settings lever, the session's system prompt and MCP servers, the sign-in
+  with Google's link and a pasted code and its failure lines, and the search
+  for a user-installed agy (services/agent/engines/acp/antigravity.py, the
+  pasted-code sign-in in services/agent/engines/device_login.py and the
+  link and pasted-line checks in services/agent/engines/spec.py, from
+  server/drivers/antigravity-acp.ts, server/drivers/antigravity.ts,
+  server/drivers/antigravity-native-login.ts and
+  server/drivers/antigravity-found-cli.ts). The sign-in link's and the
+  sign-in page's checks and the sign-in failure lines adapt T3 Code
+  (apps/server/src/provider/antigravityAuthSupport.ts,
+  apps/server/src/provider/antigravityCallback.ts and
+  apps/server/src/provider/AntigravityAuth.ts), Copyright (c) 2026 T3 Tools
+  Inc., used under the MIT License (third_party/t3-code/LICENSE).
+
+- A connector tool's own view in the chat (MCP Apps): which tools a view and
+  the model may call, the view's page and its declared hosts, and the input
+  and result a view is given (services/agent/mcp/apps.py, from
+  server/mcp-app-observer.ts, server/chat-apps-mcp.ts and
+  packages/phone-protocol/src/app.ts), changed to Python and OpenAlgo's
+  connector client; the host side of its bridge
+  (frontend/src/lib/agent/mcpApps/bridge.ts and bridge.test.ts, from
+  shared/app-frame/bridge.ts, shared/app-frame/bridge.test.ts and
+  packages/phone-protocol/src/app-rpc.ts); the page's policy from its declared
+  hosts (frontend/src/lib/agent/mcpApps/csp.ts and csp.test.ts, from
+  shared/app-frame/csp.ts, shared/app-frame/document.ts and their tests); the
+  view's frame (frontend/src/lib/agent/mcpApps/frameHost.ts, from
+  src/components/app/app-frame-host.ts) and the host context it is given
+  (frontend/src/lib/agent/mcpApps/hostContext.ts, from
+  src/components/app/app-host-context.ts); the card that shows it
+  (frontend/src/components/agent/mcpApps/McpAppCard.tsx, from
+  src/components/app/AppFrame.tsx, src/components/app/AppMessage.tsx and
+  src/components/app/AppChrome.tsx); and the switch that turns a connector's
+  views on or off (frontend/src/components/agent/config/McpViewsSwitch.tsx,
+  from src/components/McpAppsSwitch.tsx). The TypeScript parts stay
+  TypeScript, changed to OpenAlgo's chat, theme, connector settings and
+  Ask first rules.
+
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

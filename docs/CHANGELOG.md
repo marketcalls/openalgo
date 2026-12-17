@@ -8,6 +8,316 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Agent: a connector's own view in the chat (MCP Apps)
+
+- **A connector that draws shows its drawing.** When a connector's tool comes
+  with its own view (the MCP Apps extension, as the public Excalidraw
+  connector's Draw Diagram does), the view shows in the chat in place of that
+  tool step, with the connector's earlier steps on one line above it ("Used
+  Excalidraw: Read me"). It shows in bot chats and in the /trading Assistant
+  panel, follows the light, dark and Analyzer themes, opens full screen with
+  the expand button, and comes back when you reload the chat. The model still
+  reads the tool's text answer.
+- **Used in this session.** A button in the chat header, and in the /trading
+  panel's header, lists what the chat used: its connectors, skills and web
+  search. It shows only once the chat used something.
+- **Show its views in chat.** A switch on each connector's Configuration tab,
+  shown for a connector whose tools have views, on by default. Off, the tool
+  still runs and the bot answers in words. Telegram and WhatsApp replies, and
+  routine results sent as text to Telegram, WhatsApp, Slack or Discord, never
+  show a view either, and the bot is told so, so it never says a diagram
+  appeared.
+- **A view is locked in.** It runs in a sandboxed frame with no origin of its
+  own: it never sees OpenAlgo's cookies, pages or API, loads only from the
+  hosts its connector declared, and cannot open a page or a popup unless you
+  agree. It can call only its own connector's tools, through that
+  connector's Allow, Ask first and Blocked settings, never OpenAlgo's
+  trading or account tools. An Ask first call from a view runs once, on the
+  approval its dialog opened, and is written to the audit trail like the
+  bot's own, marked as coming from the view. A view whose connector now
+  points to another server reaches nothing. A message a view sends shows in
+  the chat as "From <connector>: ...", and a view goes full screen on its own
+  only after you clicked in it. A tool only its view may call is never
+  offered to the bot or read by its live views. The flag button on a view shows what it may reach, copies the
+  details to report it, and switches off views from that connector.
+- **Upgrade from 2.0.4.2.** One nullable column, `show_views` on the
+  connectors table, is added on start; existing rows read as on and no row
+  is rewritten. Existing connectors, chats and their stored steps work as
+  before.
+
+### Agent: Antigravity as an engine
+
+- **Google Antigravity answers chats.** Install Google's Antigravity CLI
+  (`agy`, 1.5.30 or newer) on the machine running OpenAlgo, find it in Agent
+  settings under Engines, sign in with Google, run its safety test and turn
+  it on for chats, then pick it in a chat's model menu. It answers in the
+  Agent chat, bots, routines and the /trading Assistant panel with the same
+  tool steps, usage lines and Stop as the other engines.
+- **Sign in from Agent settings, wherever OpenAlgo runs.** Sign in with
+  Google starts Antigravity's own sign-in and shows Open Google sign-in,
+  which opens Google's page in your browser. Sign in there, then paste the
+  code Google shows, or the full address of the page you end on, into the
+  field and choose Send code. The same works on your desktop, a remote server
+  and Docker. OpenAlgo checks the link is Google's before it shows it and
+  the pasted code before it hands it to Antigravity, and never logs, keeps
+  or shows the code again; it never reads what Antigravity stores. The
+  sign-in expires 10 minutes after the link appears, and Cancel stops it.
+  A code Google refuses ends the sign-in at once with "The Google sign-in
+  failed. Start sign-in again." rather than a minute later.
+  The sign-in belongs to OpenAlgo's own Antigravity folder, apart from the `agy` you use
+  in a terminal: Antigravity reads Not signed in until you sign in once in
+  Agent settings, even when your own `agy` is signed in, and signing in or
+  out there never changes your own. Sign out runs `agy logout` there.
+- **Engine files are yours alone on Windows.** OpenAlgo's engines folder,
+  `%LOCALAPPDATA%\OpenAlgo\engines`, no longer takes the access list of
+  your Windows profile, which another program can open to other accounts of
+  the machine (Codex's Windows sandbox does). Only your account and Windows
+  itself (SYSTEM) can open it and everything in it, Antigravity's sign-in
+  included. OpenAlgo sets this for the account it runs as, when it starts
+  and before every engine runs, so your existing engines, their sign-ins
+  and their safety tests keep working. At start it does so in the
+  background, so a large engines folder never delays OpenAlgo's start;
+  until it is done the other engines run as before and Antigravity waits,
+  with a sentence saying so. If Windows will not let OpenAlgo set it, the
+  other engines run as before and only Antigravity stays off, with a
+  sentence naming the folder, and Agent settings shows no terminal sign-in
+  command for it. If another account can still open
+  Antigravity's sign-in, Antigravity stays off and Agent settings names the
+  file and the account.
+- **A safety test Google's filter lets through.** Google's safety filter
+  sometimes blocked Antigravity's answer to the safety test, whose check
+  files had random names; they now have plain ones. When the filter still
+  blocks the answer, the test says so: it is not a failure, and pressing
+  Test again runs it again.
+- **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites
+  Antigravity's settings in its own folder: every action of Antigravity's own
+  must ask first, and its shell, file and web actions are denied. It removes
+  the plugins Antigravity unpacks there. OpenAlgo refuses each request
+  Antigravity makes for itself, so only that reply's OpenAlgo tools run. A
+  tool of its own that runs anyway stops the reply and switches Antigravity
+  off. Its log is turned off and its usage reports are not sent.
+- **OpenAlgo's own agent, on agy 1.5.30 and 1.5.31.** Every reply checks
+  the commands Antigravity offers, to make sure it runs OpenAlgo's agent and
+  not its default one with tools of its own. agy 1.5.31 adds a `usage`
+  command to every session, which reports the account's quota without the
+  model or any tool; OpenAlgo accepts it, so replies and the safety test no
+  longer stop at once on agy 1.5.31. When the check does stop a reply, the
+  safety test says "OpenAlgo could not confirm that Antigravity runs
+  OpenAlgo's own agent" and no longer blames Antigravity's default model or
+  suggests choosing a model from another sign-in.
+- **Pick an Antigravity model.** The chat's model menu lists the models
+  your Google account offers in Antigravity, by their names, under
+  Antigravity after Its default model, which stays as it was, and the
+  Engines page lists them in Model to test on. A model picked from the menu
+  answers in the chat and in bots, and the safety test on it says "It ran
+  on" that model. For a model with thinking levels the menu offers
+  Thinking, and the chat's Thinking picks the model's level, or the level it
+  offers nearest, which the chat then names.
+  OpenAlgo learns the list by starting Antigravity as for a reply and asking
+  it for a session, never sending a prompt, and then removes the
+  conversation Antigravity kept of that session. It asks again only when
+  you sign in, even as another Google account from a terminal, choose Check
+  again or Antigravity is updated, forgets the list when you sign out, and
+  never asks while
+  a reply needs Antigravity: a chat that starts while the list is being read
+  stops the reading and goes first. A reply stops before your message is
+  sent if Antigravity changes the model, the mode or the thinking level
+  OpenAlgo set.
+- **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
+  servers, plugins and rules are not loaded. If the machine has an
+  Antigravity administrator policy file (`admin_settings.json`), OpenAlgo
+  does not run Antigravity and Agent settings names the file.
+- **Cards and charts with every answer.** A quote card, a chart or a view
+  that a tool draws during an Antigravity reply shows with the answer and
+  stays when the chat is reloaded. Antigravity adds a summary of its own to
+  each tool call it reports, and OpenAlgo now matches a call to its card by
+  the arguments the tool takes alone, the same way for every engine. A card
+  that no reported call takes is written to the log with the tool's name.
+- **Orders are not offered.** Antigravity's wait for a tool call is unknown,
+  so it gets no tools that need your approval: no orders, and no connector
+  tools set to Ask first.
+- **Held to 4 GB.** A reply whose Antigravity grows past 4 GB of memory is
+  stopped, with a sentence saying why.
+- **Windows, macOS, Linux and Docker.** In OpenAlgo's Docker install,
+  install Antigravity inside the container and sign in with the command
+  Agent settings shows; `install-docker.sh` offers to install it with Claude
+  Code, Codex, Grok Build and OpenCode. The program and the sign-in stay on the
+  `openalgo_home` volume, so an image update or a recreated container keeps
+  them. On Linux and macOS
+  Antigravity's own home is under `~/.local/state/openalgo/engines`, so the
+  sign-in also survives a restart.
+
+### Agent: OpenCode as an engine
+
+- **OpenCode answers chats.** Install OpenCode (`npm install -g opencode-ai`)
+  on the machine running OpenAlgo, find it in Agent settings under Engines,
+  run its safety test and turn it on for chats, then pick it in a chat's
+  model menu. It answers in the Agent chat, bots, routines and the /trading
+  Assistant panel as Claude Code and Codex do: the same tool steps, order
+  approvals as cards in the chat and the Inbox, usage lines and Stop.
+- **Its free models need no sign-in.** With no sign-in stored, OpenCode runs
+  its free models, and Agent settings says so. To use a provider you have an
+  account with, run `opencode auth login` on that machine. OpenAlgo never sees
+  the password or key, and learns the sign-in only from `opencode auth list`.
+- **Only OpenAlgo's tools.** Each reply runs OpenCode with every permission of
+  its own denied and only that reply's OpenAlgo tools allowed, so its shell,
+  file, web and task tools are not offered. It runs no commands, even for a
+  bot whose commands are on. Anything else that runs stops the reply and
+  switches OpenCode off. Web search uses OpenAlgo's own web tools.
+- **Your own OpenCode settings stay out.** OpenCode runs with a home and a
+  settings folder of OpenAlgo's own, so your `~/.config/opencode` and
+  `~/.opencode` settings, rules, agents, plugins, MCP servers and AGENTS.md,
+  and a folder's OpenCode settings, are not loaded. Your sign-in still
+  works: OpenCode keeps reading it from its usual data folder. Its sessions
+  and its folder for machine-wide settings are OpenAlgo's own too, so an
+  OpenCode console account's organisation settings do not load.
+- **OpenCode waits while other settings could reach it.** While the machine
+  has OpenCode settings an administrator manages, or OpenCode has a sign-in
+  that loads settings from a server (a `wellknown` sign-in), OpenAlgo does
+  not run OpenCode, and Agent settings says why and how to remove it. Each
+  reply checks again before it starts.
+- **OpenCode's default is your recent model.** OpenAlgo runs OpenCode with
+  homes of its own, so OpenCode could not see the model you last used in it
+  and fell back to an OpenCode Zen model, which fails while a Zen key that
+  has expired is stored. OpenAlgo now reads your recent-model list
+  (`~/.local/state/opencode/model.json`, never your keys) and uses the newest
+  model OpenCode lists as its default, for chats and the safety test.
+- **The safety test runs on the model you choose.** The Engines row has a
+  "Model to test on" choice: one of the models OpenCode lists, or its
+  default. OpenAlgo keeps it for later tests once a test runs on it, and the
+  choice shows it even when OpenCode no longer lists it. With none chosen it
+  uses the first model you added for OpenCode and kept switched on. The
+  result says which model it ran on. If a test on the default does not
+  answer, the row says so, names the model the default was, and asks for a
+  model from another sign-in.
+- **An expired key names its sign-in.** When a key has expired or is
+  refused, the reply and the safety test say which sign-in it is (the
+  OpenCode Zen key, sign-in "OpenCode"; OpenCode Go; or the provider's own)
+  and how to fix it: `opencode auth logout` and choose that sign-in to drop
+  only that key (Zen's free models then need no key, your other sign-ins
+  stay), or a new key from OpenCode Console added with `opencode auth login`
+  (the `docker exec` form in a container), or a model from another sign-in.
+  OpenCode Go with no active plan or a bad key says to check the plan and
+  the key. The key and your workspace are never shown.
+- **In OpenAlgo's Docker install.** `install-docker.sh` offers to install
+  OpenCode in the container with Claude Code, Codex, Grok Build and
+  Antigravity, with OpenCode's default installer, which installs OpenCode 1.
+  To choose OpenCode 2, run `opencode upgrade --major` in the container, or
+  OpenCode's installer for it (`https://opencode.ai/v2/install`) with a
+  pinned `--version`; OpenAlgo then runs it on the container's own OpenCode
+  data and sign-ins. The installer prints the sign-in for the OpenCode in the
+  container (`opencode auth login`, on 1.x and 2.x alike), the command Agent
+  settings shows.
+- **A long OpenCode 2 chat it cannot shorten.** OpenCode 2 shortens a long
+  chat's session itself before it goes on. When it cannot, the reply now
+  says "OpenCode could not shorten this long chat to go on with it. Choose
+  Start fresh in the context ring beside Send, or press Ctrl+Shift+K in the
+  message box, then send your message again. Or start a new chat." in place
+  of a general provider error that said to try again, which would meet the
+  same long session. When it meets this on a session the reply has just
+  opened, Start fresh would not help: the model's context window cannot
+  hold OpenCode 2's own instructions and tools, so the reply says "This
+  model's context window is too small for OpenCode 2 to answer in. Choose an
+  OpenCode model with a larger context window and send your message again,
+  or start a new chat on another model." When the reply's own tool results
+  filled the window of a session it opened, the reply says so: "This
+  reply's own tool results filled the model's context window, and OpenCode
+  2 could not make room to answer. Ask for less in one message, choose an
+  OpenCode model with a larger context window, or start a new chat on
+  another model."
+- **OpenCode 2 stays on when a model asks for a tool it does not have.**
+  OpenCode 2.5.1 refuses a call of one of its own tools that OpenAlgo keeps
+  out with words of its own, and nothing runs. OpenAlgo read that refusal as
+  a tool that ran, ended the reply and switched OpenCode off; it now reads
+  it as the refusal it is, and the reply goes on. That holds too for a
+  made-up tool name longer than 64 characters, and for the name of a tool
+  an earlier reply offered.
+- **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
+  for each provider, so its Engines row shows `opencode auth login` (to add
+  a provider or replace a key) and `opencode auth logout` (to remove one)
+  whenever OpenCode is installed, also once a provider is signed in, in the
+  `docker exec` form in a container.
+- **A busy service says so.** When the model's service is overloaded, rate
+  limited or down (OpenCode Go's "The inference service is overloaded"),
+  the reply and the safety test say the service is busy and to try again in
+  a minute, instead of blaming your plan or key. The plan or key sentence is
+  only for errors that say so, and an error about your plan or subscription
+  reads as one even when it also says to try again later.
+- **OpenCode starts on your model.** A chat on "OpenCode: its default
+  model" could start on an OpenCode Zen model and fail on an expired Zen key
+  when OpenCode's model list was slow to read. OpenAlgo now settles the model
+  before OpenCode starts, in the safety test's order (the model you chose,
+  else the first one you added and kept switched on, else your recent model,
+  checked against the last list OpenCode gave when it cannot list its models
+  now), and starts OpenCode on it, as both its model and its small model. A
+  model OpenCode does not offer stops the reply with a sentence saying so. A
+  chat right after OpenAlgo starts waits briefly for its first check of
+  OpenCode, so it starts on that model too. OpenCode's extra call that names
+  each session is off, so a reply calls only that model.
+- **The log says what OpenCode said.** A safety test that does not pass now
+  logs OpenCode's own words for the failure next to the result. Those words,
+  and those of any error the reply shows in other words, are logged with
+  keys and account ids hidden.
+- **A message that begins with "/" reaches the model.** OpenCode runs such a
+  message as one of its own commands; OpenAlgo now sends it as the trader's
+  message instead.
+- **A folder OpenAlgo cannot use is named.** If OpenCode's own folder is open
+  to other accounts or is not a folder, Agent settings names it and says to
+  make it yours or remove it.
+- **Any model OpenCode lists.** The model picker shows what `opencode models`
+  prints, up to the 128 characters a model id may have.
+- **Held to 4 GB.** A reply whose OpenCode grows past 4 GB of memory is
+  stopped, with a sentence saying why.
+- **Engines wait through an approval.** While a tool call waits for your
+  answer, OpenAlgo now tells the engine the call is still going, so an engine
+  that gives up on a quiet call waits instead. An order an engine gives up on
+  anyway leaves the Inbox as declined, and OpenCode is never asked about an
+  order it could not wait for.
+- **No answer without OpenAlgo's tools.** If OpenAlgo's tools did not start
+  for an OpenCode reply, the reply stops and says so instead of answering
+  without them.
+- **A stricter tripwire.** A tool of the engine's own still running when a
+  reply is stopped, or a call that looks like one of OpenAlgo's tools but
+  never reached them, now switches the engine off like any other tool of its
+  own. A reply whose engine's memory cannot be read is stopped.
+- **A chat OpenCode no longer has starts afresh.** When OpenCode no longer
+  has a chat's earlier messages, the reply says so and goes on, instead of
+  failing.
+- **OpenCode in the Docker install too.** Install it in the container with
+  OpenCode's own installer, which needs no Node.js, and sign in there, or use
+  its free models; Agent settings shows the `docker exec` commands. The
+  program, your sign-in and OpenCode's record of each chat stay on the
+  `openalgo_home` volume, so a chat goes on after the container is recreated.
+  CI installs the real OpenCode in the image on every pull request and checks
+  that it is offered only OpenAlgo's tools and runs nothing else.
+- OpenCode runs on Windows, macOS and Linux, and in the Docker install. On
+  macOS and Linux its record of each chat is kept in your home folder, so a
+  chat goes on after a restart.
+
+### Agent: one model menu for every AI
+
+- **AI, then Model, then Thinking.** The chat's model menu lists every AI
+  you have connected: each engine that is on for chats and passed its safety
+  test, the ChatGPT plan once you sign in, OpenAI and Anthropic with a stored
+  key, the provider a LiteLLM key serves, and your local servers. Pick an
+  AI, then one of its models, then how hard it thinks (Auto, Low, Medium or
+  High). A model you have not added yet is added when you pick it, so you no
+  longer leave the chat to add one in Agent settings. The same menu is in
+  the chat header, a bot's default model and the /trading Assistant panel.
+- **An engine opens the chat by itself.** When an engine that passed its
+  safety test is switched on for chats, or passes the test while it is on,
+  and it has no model yet, OpenAlgo adds its default model, which the menu
+  lists first as Its default model. An install with only an engine then
+  reaches the Agent chat. An engine that already has a model, on or switched
+  off, gets no other, and the test OpenAlgo runs by itself after an update
+  adds none.
+- **The Engines page installs, signs in, tests and switches.** Its Model to
+  add list and Add as model button are gone: an engine's models are in the
+  chat's model menu. Your saved models keep their ids, so bots, routines and
+  conversations stay on the model they had.
+- **A model you switched off stays out of the menu.** If it was your only
+  one, the chat says to switch it back on in Agent settings > Models.
+
 ### Agent: describe a strategy and the agent backtests it on your data
 
 - **Backtest in plain words.** Ask "backtest a supertrend long only strategy
@@ -43,7 +353,254 @@ fix, live in [docs/releases](releases/).
   Python that asks for more memory than its cap in one go now gets a
   `MemoryError` straight away, instead of using it until the next check.
 
+### Agent: the figures a tool read show as the chart their shape calls for
+
+- **The right chart, from the numbers the tool read.** Ask "compare SBIN and
+  HDFCBANK over a year", "who holds RELIANCE", "top gainers today" or "my P&L
+  by position" and the answer carries a card drawn from the stored result: a
+  ranking as bars, a change up or down as bars either side of zero, parts of
+  a whole as a donut (or one segmented bar), parts over time as stacked bars,
+  a before and after as a dumbbell, a value within its range as a meter, one
+  instrument's price over time as a line in rupees, two to five instruments
+  as lines indexed to 100 at a date the card names, two to four instruments
+  side by side, and one headline figure as a large number.
+- **The model never types a figure into it.** Every read is labelled in the
+  turn, and the model asks for a view by that label and a shape. The view is
+  chosen and checked in code; a result that does not fit the shape asked for,
+  or fits none plainly, is a styled table with a line saying why.
+- **Your own figures, read as they come.** P&L and funds a broker sends as
+  text, a day's move worked out from the previous close, shareholding by
+  quarter, both sides of an option chain, and order book times in the
+  broker's own format are all read right. An order book, positions or a
+  results calendar stay a table: their rows are separate entries, never one
+  line over time.
+- **Chart or table, always.** Every chart has a Table side with the stored
+  rows, and a view of several results says which result each row came from.
+  Figures use Indian grouping (1,23,45,678.50, 1.2Cr), gains and losses keep
+  the price charts' green and red, and series take their own palette,
+  checked for colour vision in light, dark and the Analyzer.
+- **Connectors and custom MCP servers too.** A connector's `connector.json`
+  may name the shape of a read tool's answer, and an MCP answer that sends
+  structured data beside prose is read and drawn. Reads follow the existing
+  connector permissions.
+- **Every model and surface.** API models, Claude Code and Codex, the chat,
+  the /trading Assistant panel and voice, whose view lands on the screen
+  while the answer is spoken. Telegram and WhatsApp get the view's table as
+  text, and a routine's report and a check-back's answer carry it after their
+  text.
+- **What is not drawn.** Figures from a web search or a web page, and a
+  result from an earlier turn or another chat. A read that left rows out (a
+  long history, a page of a connector's answer, a query that matched more)
+  is shown as a table that says what it left out, never ranked or totalled.
+  A before and after whose two marks would overlap, such as five stocks' day
+  lows and highs at very different prices, is a table that says so. A saved
+  view or page is not a source yet.
+
+### Agent: Claude Code and Codex in the Docker install
+
+- **Engines run in the container.** OpenAlgo in Docker no longer turns the
+  engines off. Install Claude Code or Codex inside the container with the
+  vendor's own installer, which needs no Node.js, then sign in once yourself:
+  `docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login`
+  shows a link and takes the code back; Codex signs in with a code from Agent
+  settings. Agent settings, Engines, shows each command already prefixed with
+  `docker exec -it openalgo-web`.
+- **Kept across updates.** The container's home is now the `openalgo_home`
+  volume, in `docker-compose.yaml` and in what `install-docker.sh` writes, so
+  an image update keeps the engines and your sign-in. `install-docker.sh` can
+  install both for you (it asks, default No) and prints the sign-in commands;
+  it never signs in, and `openalgo-backup` never copies that home. As on a
+  direct install, whatever runs as the container's user, an uploaded strategy
+  included, can read that home, and what is written there now outlives an
+  update; `docker compose down -v` deletes it.
+- **Tested in the image.** CI runs the engines' safety Test inside the built
+  image on amd64 and arm64, on pull requests and on the images it publishes,
+  and checks there, with the real Codex signed out, that its own sandbox does
+  not start and that Agent settings says so.
+- **Codex's own sandbox in Docker.** Docker's default settings stop Codex's
+  own sandbox from starting, as do Linux systems that restrict user
+  namespaces, such as Ubuntu 23.10 and later. Codex runs no command unless a
+  bot's commands allow it, and in a container they run only at Full access.
+  Agent settings now says so on Codex's row wherever that sandbox cannot
+  start (Codex 0.174.0 and later).
+- **Commands in a container run only at Full access.** OpenAlgo cannot box a
+  command in a container (Docker, Podman or Kubernetes), and Docker's default
+  settings stop Codex's own sandbox too, so at Ask for approval and Approve
+  for me a bot runs no command there, on any model. Asked for one, it names
+  Full access and opens the bot's Commands page, which says why, or, for a
+  chat with its own level, names that chat's command menu under the message
+  box. Choosing Full access, for a bot or for one chat, first asks you to
+  confirm that commands then run without a sandbox and without approval
+  cards, can read OpenAlgo's own files, `.env` and the broker keys in it, and
+  could place an order without the order approval card. OpenAlgo refuses Full
+  access in a container without that confirmation, and the bot's history
+  records it. With bubblewrap installed in the container, an API model runs
+  no command at all, Full access included, and the Commands page says so.
+- **A replaced engine is noticed by its content.** The safety Test's record of
+  the program now holds what its files contain, not only their size and time:
+  the program, the script its command runs and, for Codex installed with npm,
+  the native Codex that script starts. A program swapped for another of the
+  same size and date still has to pass the Test again. After this update each
+  engine runs its Test once more, by itself when "Re-test engines
+  automatically" is on.
+
+### Agent: Grok Build in the Docker install
+
+- **Install and sign in inside the container.** Install Grok Build in the
+  container with xAI's own installer, `docker exec -it openalgo-web bash -c
+  'curl -fsSL https://x.ai/cli/install.sh | bash'`, then sign in with a code
+  from Agent settings, or with `docker exec -it openalgo-web
+  /home/appuser/.grok/bin/grok login --device-auth`. The program and your
+  sign-in stay on the `openalgo_home` volume across image updates.
+  `install-docker.sh` now offers to install it with Claude Code and Codex
+  (it asks, default No) and prints its sign-in command.
+- **Tested in the image.** CI installs the real Grok Build, signed out, in the
+  built image on amd64 and arm64, checks that OpenAlgo finds it and reads it
+  as signed out, and starts its ACP server the way a turn starts an engine,
+  asking it only to initialize. OpenAlgo does not run Grok Build replies yet.
+- **Grok Build on Windows.** xAI now publishes a Windows installer. OpenAlgo
+  has not been checked against Grok Build on Windows, so Agent settings now
+  says "OpenAlgo does not support Grok Build on Windows yet." and names the engines
+  it does offer there, in place of saying Grok Build is not available there.
+
+### Agent: a chat's own command level from every surface
+
+- **The card opens the chat.** In a container, when a chat's own level is
+  below Full access, the settings card now opens that chat on the Agent page,
+  where its command menu is: from the /trading Assistant panel the card's
+  button does, and Telegram and WhatsApp get the chat's link. On that chat
+  itself the card names the menu under the message box and shows no button.
+- **No Full access by a race.** In a container, a request that does not
+  confirm Full access can no longer put a bot or a chat back at Full access
+  after another request lowered it: the save is one conditional write, and
+  such a request is asked to confirm instead.
+
+### Agent: Search, Inbox, Automations and New chat as one row of icons
+
+- **One row at the top of the chat sidebar.** A Search pill, then round icons
+  for the Inbox, Automations and New chat, after the button that collapses
+  the sidebar. The wide New chat button, the Inbox and Automations rows and
+  the Search chats field are gone, with no setting to bring them back.
+- **The Inbox icon carries the count** of what waits on you as a small badge
+  (9+ above nine), and its tooltip and screen reader label say the number. It
+  is filled while the Inbox is open.
+- **Ctrl+K (Cmd+K on a Mac) goes to Search** from anywhere on the Agent page,
+  expanding a collapsed sidebar first. Search finds messages in your chats as
+  the Search chats field did, in the same place. Escape clears it and keeps
+  it focused; in an empty pill, Escape is left to the page. On a narrow
+  touch screen the pill drops its magnifier so the word Search fits; the
+  sidebar keeps its 256 px.
+- **A collapsed sidebar keeps every icon** in a column: Show conversations,
+  Search, Inbox, Automations and New chat. Before, it held only the first and
+  the last, and the Inbox did not open there from its link.
+
+### Agent: commands run in a sandbox OpenAlgo checks, and never name its secrets
+
+- **Codex runs commands below Full access in its Windows sandbox.** Codex
+  0.174.0 on Windows has no sandbox unless its Windows sandbox is set, yet it
+  reports a read-only one, so OpenAlgo stopped every Codex command turn at Ask
+  for approval and Approve for me with a message saying Codex did not switch
+  its own tools off. OpenAlgo now starts Codex with that sandbox on for those
+  turns, without changing your Codex settings: the elevated one when your
+  own Codex settings choose it, the unelevated one otherwise. It keeps what
+  a command writes in its work folder, not what it reads. OpenAlgo reads back
+  from Codex that it is on, and a Codex that does not turn it on runs no
+  command, and the chat says why.
+- **OpenAlgo checks Codex's sandbox after each Codex update.** Before Codex's
+  first command turn below Full access after an update, on every computer,
+  OpenAlgo runs a check command in Codex's sandbox, which asks no model. If
+  it writes outside its folder, Ask for approval and Approve for me run no
+  command until Codex is updated again. If it cannot run, or Codex does not
+  answer it in time, Windows runs no command for that turn; macOS and Linux
+  keep the other checks and log it. A result counts only for the Codex
+  version, the Windows sandbox (elevated or unelevated) and the sandbox
+  OpenAlgo gave it, so changing any of them checks again. The Codex row on
+  the Engines page says in one line what the last check found for the
+  version installed: that the sandbox held, or why commands below Full
+  access are refused.
+- **A folder with a short Windows name works.** Codex 0.174.0's Windows
+  sandbox refused every command in a folder spelled with an 8.3 short name,
+  such as the temporary folder of an account whose name is longer than 8
+  characters. OpenAlgo now gives Codex each folder spelled out.
+- **Each refusal names its cause.** A turn Codex's sandbox stops says that
+  the sandbox is not on, did not hold, or could not be checked, and what to
+  choose instead.
+- **Codex may not take a command outside its sandbox.** When Codex asks to
+  run a command again outside its sandbox, or with more folders than it
+  allows, OpenAlgo declines without a card, even for a saved command, and
+  the step says why.
+- **A floor under every level.** A command whose words name a `.env` file,
+  OpenAlgo's database, its key vault, the folders it keeps its AI engines in
+  or an AI engine's sign-in folder is refused without a card, even when
+  saved: for an API model at every level, Full access included, and for
+  every command Claude Code or Codex asks OpenAlgo about. It also reads a
+  word as a shell does once its quotes and escapes are gone, leaves out an
+  NTFS stream suffix, follows links and short names, and finds a hard link
+  to a secret file. It reads words only, so it is not a boundary; the
+  run-commands setting and SECURITY.md say what it cannot see.
+- **What isolates a command is one table.** SECURITY.md shows, for each
+  model kind, level and computer, what isolates a command, "none on this
+  computer" included, and what each layer adds. The run-commands switch says
+  that a command can read the sign-ins of your AI engines, and the Ask for
+  approval hint says that when Codex's sandbox blocks a command you
+  approved, Codex may run it again outside its sandbox without asking. The
+  Approve for me hint says that Codex's own reviewer answers when the model
+  asks to run a command outside the sandbox.
+- **Upgrade from 2.0.4.2.** On Windows, Codex at Ask for approval and
+  Approve for me used to stop every command turn with that message unless
+  your Codex settings turned its Windows sandbox on; those turns now run in
+  Codex's sandbox. Nothing that ran before now writes less. The first such
+  turn after the update, on every computer, runs the check command first,
+  once per Codex version and sandbox; its result is kept as a setting, and
+  no stored data changes. A command that names one of OpenAlgo's secrets, which ran
+  before, is now refused.
+
 ## [Unreleased]
+
+### Telegram: the bot comes back after a restart even when Telegram is unreachable at boot
+
+A bot you left running was already started again at boot, when Telegram
+answered at once. It tried once, though: Telegram out of reach for about
+two and a half minutes after boot (a host reboot, a network that comes up
+late), a 502 or a 429 to the token check, or Telegram asking the bot to wait
+left it stopped until you pressed Start Bot.
+
+- **It keeps trying while you have it started.** No connection, a timeout,
+  a Telegram server error, a 400 or a 429 that names no wait is tried again
+  after 10 seconds, then 20, 40 and so on up to five minutes between attempts. When Telegram
+  asks the bot to wait (flood control), it waits exactly as long as Telegram
+  names. Start Bot during a wait after a network error tries at once without
+  starting a second bot; during Telegram's own wait it answers how long is
+  left instead, since Telegram sets that wait.
+- **What ends the attempts.** Stop Bot, at once. A token Telegram refuses
+  (401 or 404): the log says so plainly (never with the token in it), the bot
+  stays set to start, and /telegram says why. Telegram answering 403 Forbidden
+  or 409 Conflict, or a fault in OpenAlgo itself, logged with its cause.
+- **Start Bot no longer stops at the token check.** Only a refused token (401
+  or 404) is refused there. A server error or a 429 to that check starts the
+  bot, which then keeps trying as above, or tells a bot waiting after a
+  network error to try now.
+- **The boot no longer waits for Telegram**, and a start that takes longer
+  than five seconds is no longer logged as an error. The log reads "Telegram
+  bot @name resumed after restart." when it is back, and a warning per failed
+  attempt names the attempt and the next try. A boot that cannot read the
+  bot's settings says so in a warning instead of leaving the bot stopped
+  without a word.
+- **The running and stopped states are checked when saved.** A running state
+  that was not saved would leave the bot stopped after the next restart, and
+  a stopped state that was not saved would start it again. Either is warned
+  about and saved again 30 seconds later, unless the bot was started or
+  stopped again in the meantime.
+- **A 409 Conflict no longer marks a polling bot stopped.** The log says
+  another copy of the bot is running with the same token, and the bot's
+  status stays as it is.
+- **/telegram shows the bot reconnecting.** A page opened while the bot is
+  connecting, waiting to try again or stopping says which, with the next
+  attempt ("Start Bot tries now" only where it does), and reads the status
+  again every two seconds until the bot runs, stops or Telegram refuses the
+  token. The bot status (`/telegram/bot/status` and the page data) gains a
+  `connection` field with the state, the failed attempts and the seconds to
+  the next one.
 
 ### Agent: bots run commands, when you turn it on
 
@@ -118,6 +675,69 @@ fix, live in [docs/releases](releases/).
 - **Migration.** `upgrade/migrate_agent_commands.py` adds the bot, built-in
   bot and chat columns and the saved-command and record tables; it runs from
   `migrate_all.py` and is safe to run twice.
+
+### Fixes: times on India's clock, and what the agent carries between turns
+
+- **Market timings on India's clock on any server.** On a server whose clock
+  is not set to IST, such as a cloud machine in UTC, `/api/v1/market/timings`
+  gave a regular day's sessions 5 hours 30 minutes late (NSE at 14:45 instead
+  of 09:15). Every session now counts from midnight IST, as the holiday and
+  special sessions already did. The holidays list with no year asked for gives
+  the year it is in India, and the admin Market Timings page shows today's
+  sessions and a checked date's in IST, for the day it is in India.
+- **A currency option expires at 12:30 everywhere.** The Strategy Builder
+  counted a currency leg without the server's expiry time to 15:30, three
+  hours late, and the straddle chart counted every exchange's days to 15:30.
+  Both now use the contract's own cut-off: 12:30 for currency on NSE (CDS)
+  and on BSE (BCD), which the Greeks now give BCD too.
+- **An approval from the Inbox resumes the turn it paused.** An approval or
+  an answer given in the Inbox after a later question in the same chat ran
+  with that later question's settings: beside the chart instead of in the
+  chat, or the other way round, with its trading and web search switches.
+  The Inbox item now keeps the question its turn was asked with, and the run
+  resumes with that question's settings.
+- **Claude Code and Codex read what the backup model answered, past a
+  report.** When a backup model answered while the engine could not, the
+  engine's next turn is handed those answers. A routine's report written into
+  the chat after them hid them all; the engine now reads past reports, which
+  reach every turn on their own, to its own last answer.
+- **A reply in a Code routine's run chat sees what the code printed.** The run's
+  chat opens with the code's output, but no model turn had read it, so asking
+  the bot about it there found nothing. Every turn in that chat now reads the
+  output as outside text, on API models, Claude Code and Codex.
+- **Run now of a check keeps the scheduled run's findings.** When a scheduled
+  check had found something and was waiting for a free slot, pressing Run now
+  dropped the waiting run's findings, so the check ran again later. The
+  waiting run now keeps its place and starts with what it found.
+- **Quieter logs for premium charts.** A combined premium or straddle chart
+  wrote two INFO lines for every bar, about 3,000 lines a view. Finding the
+  ATM strike and building an option symbol now log at DEBUG.
+- **No false gamma flip.** Where every option's gamma rounds to zero, as for
+  strikes far from spot just before expiry, the strike profile reported a
+  gamma flip at the price nearest spot. A flip is now reported only where the
+  total really changes sign.
+- **Crypto and global index prices without stray decimals.** A price with no
+  tick that float arithmetic left long, such as 0.30000000000000004, showed
+  eight decimals. It is now read to twelve significant digits first, so it
+  shows 0.3000.
+- **The /trading Assistant follows the built-in bot's model.** The panel sent
+  the bot's model as the chat's own pick, so a chat opened before the bot's
+  model changed kept the old model for good. It now sends a model only when
+  one is picked in the panel, as the Agent page does, and the server reads the
+  bot's model at each turn.
+- **A skill you switched off stays off under a near name.** A bot that deleted
+  a skill you had switched off and made it again started it off only under the
+  same name. A skill it makes under a near form of that name (trade-plans for
+  trade-plan) or with the same description now starts off too.
+- **Replacing an uploaded skill takes only its own pack.** An upload you named
+  with the -uploaded ending, such as notes-uploaded, could be replaced by a pack
+  named notes. Only an upload OpenAlgo renamed because its name ships with
+  OpenAlgo takes a pack under the name it had.
+- **The agent offers the closest thing when it cannot do what was asked.** Its
+  rule against asking you to run a script read as a free choice between using
+  a tool and saying what is missing; it now says what is missing only when no
+  tool can do it. When a switch keeps a request off, it names the switch and
+  its page and offers the closest thing it can do.
 
 ### Agent: see what the bot is doing, and when
 

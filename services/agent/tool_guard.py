@@ -302,7 +302,7 @@ def _asks_beside(function_name: str, messages: Sequence[Any]) -> bool:
     return False
 
 
-def _changes_something(function_name: str, toolkits: Sequence[Any]) -> bool:
+def changes_something(function_name: str, toolkits: Sequence[Any]) -> bool:
     """Whether a tool changes state: every such tool asks for confirmation (``tools.base``)."""
     return any(
         function_name in (getattr(toolkit, "requires_confirmation_tools", None) or ())
@@ -333,7 +333,7 @@ def asking_guard(
     """
     messages = getattr(run_context, "messages", None) or ()
     toolkits = getattr(run_context, "tools", None) or ()
-    if _changes_something(function_name, toolkits) and _asks_beside(function_name, messages):
+    if changes_something(function_name, toolkits) and _asks_beside(function_name, messages):
         logger.info("Agent tool %s was refused: its message also asked the trader", function_name)
         return ASKED_ALONGSIDE.format(name=function_name[:80])
     return function_call(**arguments)

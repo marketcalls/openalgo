@@ -333,6 +333,19 @@ def end_session(session_id: str, source: Source) -> list[Decision]:
     return decisions
 
 
+def withdraw(request_id: str) -> Decision | None:
+    """Deny one request still waiting because its engine gave up on the call
+    (``Source.DISCONNECT``); None when it already ended."""
+    with _lock:
+        request = _pending.get(request_id)
+        if request is None:
+            return None
+        _take_locked(request)
+    decision = Decision(request, False, Source.DISCONNECT)
+    _deliver(decision)
+    return decision
+
+
 def pending() -> list[PendingRequest]:
     """Every request still waiting, oldest first."""
     with _lock:

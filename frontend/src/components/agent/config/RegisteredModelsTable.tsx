@@ -44,6 +44,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, ChevronDown, ChevronRight, Cpu, Loader2, Pencil, Trash2 } from 'lucide-react'
 import { Fragment, useState } from 'react'
+import { Link } from 'react-router'
 import {
   type AgentModel,
   type ApiKeyScope,
@@ -61,6 +62,7 @@ import {
   type UpdateModelPayload,
   updateModel,
 } from '@/api/agent'
+import { sectionPath } from '@/components/agent/config/sections'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -416,6 +418,9 @@ export function RegisteredModelsTable() {
                           </Badge>
                         ) : null}
                       </div>
+                      {model.sign_in_needed ? (
+                        <SignInNeeded sentence={model.sign_in_needed} />
+                      ) : null}
                     </TableCell>
 
                     <TableCell className="text-sm text-muted-foreground">
@@ -785,6 +790,17 @@ export function RegisteredModelsTable() {
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+function SignInNeeded({ sentence }: { sentence: string }) {
+  return (
+    <Link
+      to={sectionPath('engines')}
+      className="mt-0.5 block text-xs text-amber-700 underline-offset-2 hover:underline dark:text-amber-400"
+    >
+      {sentence}
+    </Link>
   )
 }
 

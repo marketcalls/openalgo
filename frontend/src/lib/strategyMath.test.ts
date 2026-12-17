@@ -93,6 +93,20 @@ describe('expiry cut-off without a server timestamp', () => {
     expect(daysToExpiry('29DEC26', new Date('2026-12-29T15:30:00+05:30'))).toBe(0)
     expect(daysToExpiry('29DEC26', new Date('2026-12-29T15:35:00+05:30'))).toBe(0)
   })
+
+  it.each(['CDS', 'BCD'])('is 12:30 IST for a currency option on %s', (exchange) => {
+    expect(parseExpiryDate('29DEC26', exchange)?.toISOString()).toBe('2026-12-29T07:00:00.000Z')
+    expect(daysToExpiry('29DEC26', new Date('2026-12-29T12:40:00+05:30'), exchange)).toBe(0)
+  })
+
+  it('counts a currency leg with no server timestamp to 12:30, and an index leg to 15:30', () => {
+    const noon = new Date('2026-12-29T12:00:00+05:30')
+    const currency = { ...optionLeg('usd', 'BUY', 'CE', 90, 0.1, 1, '29DEC26'), exchange: 'CDS' }
+    const index = { ...optionLeg('nifty', 'BUY', 'CE', 24_000, 50, 1, '29DEC26'), exchange: 'NFO' }
+
+    expect(nearestLegDays([currency], noon)).toBeCloseTo(30 / 1440, 12)
+    expect(nearestLegDays([index], noon)).toBeCloseTo(210 / 1440, 12)
+  })
 })
 
 describe('per-leg market valuation', () => {

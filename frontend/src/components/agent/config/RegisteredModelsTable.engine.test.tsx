@@ -104,6 +104,34 @@ describe('RegisteredModelsTable and engine rows', () => {
     ).toBeDisabled()
   })
 
+  it("links a row whose sign-in OpenAlgo's OpenCode lacks to the Engines page, and keeps the row", async () => {
+    const goSignIn =
+      'Sign in to OpenCode Go on the machine running OpenAlgo, as the Engines page shows.'
+    models = [
+      claudeRow({
+        id: 4,
+        model_name: 'opencode/opencode-go/deepseek-v4.1-flash',
+        display_name: 'OpenCode Go: deepseek-v4.1-flash',
+        sign_in_needed: goSignIn,
+      }),
+      claudeRow({
+        id: 5,
+        model_name: 'opencode/opencode/big-pickle',
+        display_name: 'OpenCode Zen: big-pickle',
+        sign_in_needed: null,
+      }),
+    ]
+    wrap(<RegisteredModelsTable />)
+
+    const link = await screen.findByRole('link', { name: goSignIn })
+    expect(link).toHaveAttribute('href', '/agent/config/engines')
+    expect(link.closest('tr')).toHaveTextContent('OpenCode Go: deepseek-v4.1-flash')
+    expect(screen.getAllByRole('link', { name: /^Sign in to/ })).toHaveLength(1)
+    expect(screen.getByText('OpenCode Zen: big-pickle').closest('tr')).not.toHaveTextContent(
+      'Sign in to'
+    )
+  })
+
   it('says under the table that an engine can be the default, and where it answers', async () => {
     models = [claudeRow()]
     wrap(<RegisteredModelsTable />)

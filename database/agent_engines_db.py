@@ -126,6 +126,43 @@ def pin_conversation(conversation_id: int, engine_kind: str) -> EngineSession | 
     return EngineSession(engine_kind=engine_kind, session_id=None)
 
 
+def session_ids() -> set[str]:
+    """Every engine session a conversation goes on with.
+
+    Raises:
+        SQLAlchemyError: The rows could not be read.
+    """
+    rows = (
+        agent_db.db_session.query(AgEngineSession.engine_session_id)
+        .filter(AgEngineSession.engine_session_id.isnot(None))
+        .all()
+    )
+    return {row[0] for row in rows if row[0]}
+
+
+def replace_session_id(original: str, fork: str) -> int:
+    """Point every conversation that goes on with ``original`` at ``fork``.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    session = agent_db.db_session
+    try:
+        updated = (
+            session.query(AgEngineSession)
+            .filter(AgEngineSession.engine_session_id == original)
+            .update(
+                {"engine_session_id": fork, "updated_at": agent_db.utcnow()},
+                synchronize_session=False,
+            )
+        )
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    return int(updated)
+
+
 def store_session_id(conversation_id: int, generation: int, session_id: str) -> bool:
     """Record the session the engine reported, unless messages were removed since
     the turn read ``generation``.

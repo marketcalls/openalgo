@@ -64,10 +64,10 @@ import { isMcpActionRequirement } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
+import { failedActions } from '@/lib/agent/failedActions'
 import { istTime } from '@/lib/agent/istTime'
 import { BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { turnMedia } from '@/lib/agent/media'
-import { failedActions } from '@/lib/agent/failedActions'
 import { CODE_OUTPUT, openingParts } from '@/lib/agent/openings'
 import type { AgentReport } from '@/lib/agent/reports'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
@@ -90,10 +90,10 @@ import { CompactionDivider, EngineCompactionNote } from './CompactionNote'
 import { EngineRequestCard } from './EngineRequestCard'
 import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
-import { ExactTimeLine, useExactTime } from './MessageTime'
 import { MessageEditor } from './MessageEditor'
+import { ExactTimeLine, useExactTime } from './MessageTime'
 import { QuestionCard } from './QuestionCard'
-import { ToolTimeline } from './ToolTimeline'
+import { McpAppCards, ToolTimeline } from './ToolTimeline'
 import { TurnStatusLine } from './TurnStatusLine'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -692,6 +692,7 @@ export const Message = memo(function Message({
       {showToolCalls && message.tools.length > 0 && (
         <ToolTimeline tools={message.tools} live={message.streaming} />
       )}
+      {!showToolCalls && <McpAppCards tools={message.tools} />}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
           so a div per part would move every gap one level down. */}
       {parts.map((part) => (

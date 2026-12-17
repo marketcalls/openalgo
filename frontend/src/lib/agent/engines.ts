@@ -105,7 +105,12 @@ export function pinRefusal(
 }
 
 /** The engines the chat route lets answer in this release; the others' chats come later. */
-export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>(['claude_code', 'codex'])
+export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>([
+  'claude_code',
+  'codex',
+  'opencode',
+  'antigravity',
+])
 
 /**
  * Each engine as the listing last saw it; null until it answers, so no row is
@@ -202,7 +207,7 @@ export function turnRefusal(
   const kind = engineKindOf(model)
   const engine = kind === null ? undefined : readiness.engines.get(kind)
   if (!engine) {
-    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.`
+    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list, then pick the engine again in a chat's model menu.`
   }
   const { title } = engine
   if (!CHAT_ENGINES.has(engine.kind)) return laterUpdateSentence(title)

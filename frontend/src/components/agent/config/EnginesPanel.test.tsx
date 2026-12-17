@@ -1,12 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { agentQueryKeys } from '@/api/agent'
 import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
 import { AgentEvents } from '@/components/agent/AgentEvents'
 import {
+  antigravitySnapshot,
   claudeSnapshot,
   codexSnapshot,
   grokSnapshot,
   listing,
+  opencodeSnapshot,
   signInFlow,
   testOutcome,
 } from '@/test/engineFixtures'
@@ -17,14 +20,15 @@ import { type EngineRowState, engineRowState } from './engineRowState'
 
 const api = vi.hoisted(() => ({
   getEngines: vi.fn(),
+  installEngine: vi.fn(),
   refreshEngines: vi.fn(),
   updateEngine: vi.fn(),
   startEngineSignIn: vi.fn(),
   getEngineSignIn: vi.fn(),
   cancelEngineSignIn: vi.fn(),
+  sendEngineSignInCode: vi.fn(),
   signOutEngine: vi.fn(),
   setEngineEnabled: vi.fn(),
-  addEngineModel: vi.fn(),
   testEngine: vi.fn(),
 }))
 
@@ -53,12 +57,13 @@ function idleFlow(kind: EngineSignInFlow['kind'] = 'codex'): EngineSignInFlow {
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const rendered = render(
     <QueryClientProvider client={client}>
       <AgentEvents />
       <EngineRows />
     </QueryClientProvider>
   )
+  return { ...rendered, client }
 }
 
 /** The start route answers `flow`, and the poll answers it from then on. */
@@ -100,6 +105,9 @@ beforeEach(() => {
   api.refreshEngines.mockResolvedValue(undefined)
   api.getEngineSignIn.mockImplementation(async (kind: EngineSignInFlow['kind']) => idleFlow(kind))
 })
+
+const OPENCODE_SIGN_IN = "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth login"
+const OPENCODE_SIGN_OUT = "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout"
 
 describe('engineRowState', () => {
   const vectors: Array<[string, Partial<EngineSnapshot>, EngineRowState]> = [
@@ -152,11 +160,12 @@ describe('EnginesPanel', () => {
     expect(within(codex).getByText(/Checking whether Codex is installed/)).toBeInTheDocument()
   })
 
-  it('shows Grok Build as not available on Windows, with nothing to install or sign in', async () => {
+  it('shows Grok Build as not supported on Windows, with nothing to install or sign in', async () => {
     served = listing([
       grokSnapshot({
         available: false,
-        unavailable_reason: 'Grok Build is not available on Windows.',
+        unavailable_reason:
+          'OpenAlgo does not support Grok Build on Windows yet. On this system OpenAlgo offers Claude Code and Codex.',
         installed: false,
         path: null,
         version: null,
@@ -166,7 +175,11 @@ describe('EnginesPanel', () => {
     renderPanel()
 
     const grok = await row('Grok Build')
-    expect(within(grok).getByText('Grok Build is not available on Windows.')).toBeInTheDocument()
+    expect(
+      within(grok).getByText(
+        'OpenAlgo does not support Grok Build on Windows yet. On this system OpenAlgo offers Claude Code and Codex.'
+      )
+    ).toBeInTheDocument()
     expect(within(grok).getByText('Not available here')).toBeInTheDocument()
     expect(
       within(grok)
@@ -197,6 +210,72 @@ describe('EnginesPanel', () => {
 
     await user.click(within(codex).getByRole('button', { name: 'Check again' }))
     expect(api.refreshEngines).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to install OpenCode for OpenAlgo where the machine has none', async () => {
+    const missing = { installed: false, path: null, candidates: [], version: null }
+    const copy = { state: 'absent', version: '2.5.1', bytes: 135_743_753, done: 0, reason: null }
+    served = listing([opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'absent' } })])
+    api.installEngine.mockImplementation(async () => {
+      served = listing([
+        opencodeSnapshot({
+          ...missing,
+          own_copy: { ...copy, state: 'installing', done: 40_000_000 },
+        }),
+      ])
+    })
+    const user = userEvent.setup()
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(/Or let OpenAlgo install OpenCode 2.5.1/)).toHaveTextContent(
+      '(136 MB)'
+    )
+    expect(within(opencode).queryByText(/never installs it for you/)).not.toBeInTheDocument()
+    await user.click(within(opencode).getByRole('button', { name: 'Install OpenCode 2.5.1' }))
+
+    expect(api.installEngine).toHaveBeenCalledWith('opencode')
+    expect(await within(opencode).findByRole('status')).toHaveTextContent(
+      'Installing OpenCode 2.5.1 for OpenAlgo: 40 of 136 MB.'
+    )
+  })
+
+  it('says why its own install failed and offers it again', async () => {
+    served = listing([
+      opencodeSnapshot({
+        installed: false,
+        path: null,
+        candidates: [],
+        version: null,
+        own_copy: {
+          state: 'failed',
+          version: '2.5.1',
+          bytes: 135_743_753,
+          done: 1_000,
+          reason: 'The download did not match the release OpenAlgo checked.',
+        },
+      }),
+    ])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText('The download did not match the release OpenAlgo checked.')
+    ).toBeInTheDocument()
+    expect(
+      within(opencode).getByRole('button', { name: 'Try installing OpenCode 2.5.1 again' })
+    ).toBeEnabled()
+  })
+
+  it('keeps saying it never installs an engine it has no copy of its own for', async () => {
+    served = listing([
+      codexSnapshot({ installed: false, path: null, candidates: [], version: null }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText(/OpenAlgo never installs it for you/)).toBeInTheDocument()
+    expect(within(codex).queryByRole('button', { name: /^Install / })).not.toBeInTheDocument()
   })
 
   it('names the problem when a program was found but did not answer', async () => {
@@ -255,6 +334,32 @@ describe('EnginesPanel', () => {
     expect(api.startEngineSignIn).not.toHaveBeenCalled()
   })
 
+  it('says the commands run on the machine that runs Docker, into the container', async () => {
+    const install =
+      "docker exec -it openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash'"
+    served = listing(
+      [
+        claudeSnapshot({
+          installed: false,
+          path: null,
+          candidates: [],
+          version: null,
+          install_command: install,
+        }),
+      ],
+      { docker: { container: 'openalgo-web', volume: 'openalgo_home' } }
+    )
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText(install)).toBeInTheDocument()
+    const note = within(claude).getByText(/OpenAlgo runs in the Docker container/)
+    expect(note).toHaveTextContent('openalgo-web')
+    expect(note).toHaveTextContent('the machine that runs Docker')
+    expect(note).toHaveTextContent('openalgo_home volume')
+    expect(screen.queryByText(/OpenAlgo runs as the user/)).not.toBeInTheDocument()
+  })
+
   it('starts the vendor device login for Codex and shows its code and link', async () => {
     served = listing([codexSnapshot({ signed_in: false })])
     startsWith(signInFlow())
@@ -289,6 +394,95 @@ describe('EnginesPanel', () => {
     expect(await within(grok).findByText('QWER-TYUI')).toBeInTheDocument()
     expect(api.startEngineSignIn).toHaveBeenCalledWith('grok', false)
     expect(within(grok).getByRole('link', { name: 'accounts.x.ai/device' })).toBeInTheDocument()
+  })
+
+  it('signs Antigravity in with the code Google shows, pasted back here', async () => {
+    const link =
+      'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=s1'
+    const waiting = signInFlow({
+      kind: 'antigravity',
+      verification_url: link,
+      user_code: null,
+      expires_at: Date.now() / 1000 + 600,
+    })
+    served = listing([antigravitySnapshot()])
+    startsWith(waiting)
+    api.sendEngineSignInCode.mockImplementation(async () => {
+      const verifying = { ...waiting, state: 'verifying' as const, verification_url: null }
+      api.getEngineSignIn.mockResolvedValue(verifying)
+      return verifying
+    })
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    expect(within(agy).getByText(/paste back the code it shows/)).toBeInTheDocument()
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+    const open = await within(agy).findByRole('link', { name: 'Open Google sign-in' })
+    expect(open).toHaveAttribute('href', link)
+    expect(open).toHaveAttribute('target', '_blank')
+    expect(open).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(agy).getByText(/Sign-in expires at/)).toBeInTheDocument()
+    const field = within(agy).getByRole('textbox', { name: 'Sign-in code or page address' })
+    await userEvent.type(field, '  4/fake-secret-code ')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Send code' }))
+
+    expect(api.sendEngineSignInCode).toHaveBeenCalledWith(
+      'antigravity',
+      'flow-1',
+      '4/fake-secret-code'
+    )
+    expect(await within(agy).findByText(/Checking the code with Google/)).toBeInTheDocument()
+    expect(within(agy).queryByRole('textbox', { name: 'Sign-in code or page address' })).toBeNull()
+    expect(agy.textContent).not.toContain('4/fake-secret-code')
+  })
+
+  it('shows the sentence for a refused code and keeps the sign-in waiting', async () => {
+    const link =
+      'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code'
+    served = listing([antigravitySnapshot()])
+    startsWith(signInFlow({ kind: 'antigravity', verification_url: link, user_code: null }))
+    api.sendEngineSignInCode.mockRejectedValue({
+      response: {
+        data: {
+          message:
+            "That address is not the page Google ends on after sign-in. Paste the code Google shows, or that page's full address.",
+        },
+      },
+    })
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+    const field = await within(agy).findByRole('textbox', { name: 'Sign-in code or page address' })
+    await userEvent.type(field, 'https://evil.example/?code=x')
+    await userEvent.click(within(agy).getByRole('button', { name: 'Send code' }))
+
+    expect(await within(agy).findByRole('alert')).toHaveTextContent(
+      'That address is not the page Google ends on after sign-in.'
+    )
+    expect(within(agy).getByRole('link', { name: 'Open Google sign-in' })).toBeInTheDocument()
+    expect(field).toHaveValue('')
+  })
+
+  it('never shows a link off Google, and offers the same sign-in wherever OpenAlgo runs', async () => {
+    served = listing([antigravitySnapshot()])
+    startsWith(
+      signInFlow({
+        kind: 'antigravity',
+        verification_url: 'https://accounts.google.com.evil.example/o/oauth2/v2/auth',
+        user_code: null,
+      })
+    )
+    renderPanel()
+
+    const agy = await row('Antigravity')
+    expect(within(agy).queryByText(antigravitySnapshot().sign_in_command as string)).toBeNull()
+    await userEvent.click(within(agy).getByRole('button', { name: 'Sign in with Google' }))
+
+    expect(await within(agy).findByText(/not on Google's own site/)).toBeInTheDocument()
+    expect(within(agy).queryByRole('link', { name: 'Open Google sign-in' })).toBeNull()
+    expect(within(agy).queryByRole('textbox', { name: 'Sign-in code or page address' })).toBeNull()
+    expect(agy.textContent).not.toContain('evil')
   })
 
   it('shows a sign-in that is already running when the page opens', async () => {
@@ -381,7 +575,6 @@ describe('EnginesPanel', () => {
     expect(within(claude).getByText(/Before Claude Code answers any chat/)).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeEnabled()
     expect(within(claude).queryByRole('switch')).not.toBeInTheDocument()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
     expect(within(claude).queryByText('/home/trader/.local/bin/claude auth login')).toBeNull()
   })
 
@@ -403,6 +596,48 @@ describe('EnginesPanel', () => {
       'Run the sign-in command below'
     )
     expect(within(claude).getByText('/home/trader/.local/bin/claude auth login')).toBeVisible()
+  })
+
+  it('says OpenCode runs its free models when no sign-in is stored, and shows its sign-in command', async () => {
+    served = listing([opencodeSnapshot()])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText("No sign-in stored: OpenCode's free models only")
+    ).toBeInTheDocument()
+    expect(within(opencode).queryByText(/billed to that API account/)).toBeNull()
+    expect(within(opencode).getByText(/runs only its free models/)).toHaveTextContent(
+      'Run the sign-in command below'
+    )
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).queryByText(OPENCODE_SIGN_OUT)).toBeNull()
+    expect(within(opencode).queryByText(/To remove one/)).toBeNull()
+  })
+
+  it('shows signed-out OpenCode both its sign-in and its sign-out command', async () => {
+    served = listing([opencodeSnapshot({ signed_in: false, sign_in_method: null })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_OUT)).toBeVisible()
+    expect(within(opencode).getByText(/To remove one/)).toBeVisible()
+  })
+
+  it.each([
+    ['a subscription', 'subscription' as const],
+    ['API keys', null],
+  ])("keeps both of OpenCode's sign-in commands once it is signed in with %s", async (_name, method) => {
+    served = listing([opencodeSnapshot({ sign_in_method: method })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
+    expect(within(opencode).getByText(OPENCODE_SIGN_OUT)).toBeVisible()
+    expect(within(opencode).getByText(/keeps a sign-in for each provider/)).toHaveTextContent(
+      'To add one or replace a key, run this'
+    )
   })
 
   it('lists the models Codex reported for its account, marking its default', async () => {
@@ -487,7 +722,7 @@ describe('EnginesPanel', () => {
     expect(screen.queryByText(/with an API key/)).not.toBeInTheDocument()
   })
 
-  it('names PowerShell where the commands are written for it', async () => {
+  it('names PowerShell alone for a command only it runs, and both shells otherwise', async () => {
     const command = String.raw`& 'C:\Users\a b\npm\claude.cmd' auth login`
     served = listing(
       [
@@ -500,10 +735,55 @@ describe('EnginesPanel', () => {
 
     const claude = await row('Claude Code')
     expect(within(claude).getByText(/yourself, in PowerShell on the machine/)).toBeVisible()
+    expect(within(claude).queryByText(/Command Prompt/)).not.toBeInTheDocument()
     expect(within(claude).getByText(command)).toBeInTheDocument()
     const codex = await row('Codex')
-    expect(within(codex).getByText(/command in PowerShell on that machine/)).toBeVisible()
+    expect(
+      within(codex).getByText(/command in PowerShell or Command Prompt on that machine/)
+    ).toBeVisible()
     expect(screen.queryByText(/in a terminal/)).not.toBeInTheDocument()
+  })
+
+  it('labels each shell when a Windows command has a Command Prompt form', async () => {
+    const powershell = String.raw`& 'C:\Users\trader\AppData\Roaming\npm\opencode.cmd' auth login`
+    const prompt = String.raw`"C:\Users\trader\AppData\Roaming\npm\opencode.cmd" auth login`
+    const logout = String.raw`& 'C:\Users\trader\AppData\Roaming\npm\opencode.cmd' auth logout`
+    const promptLogout = String.raw`"C:\Users\trader\AppData\Roaming\npm\opencode.cmd" auth logout`
+    served = listing(
+      [
+        opencodeSnapshot({
+          signed_in: false,
+          sign_in_method: null,
+          sign_in_command: powershell,
+          sign_out_command: logout,
+          command_prompt_forms: { [powershell]: prompt, [logout]: promptLogout },
+        }),
+      ],
+      { command_shell: 'powershell' }
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText(/replace a key, run this in PowerShell or Command Prompt on/)
+    ).toBeVisible()
+    expect(within(opencode).getAllByText('In PowerShell:')).toHaveLength(2)
+    expect(within(opencode).getAllByText('In Command Prompt:')).toHaveLength(2)
+    for (const command of [powershell, prompt, logout, promptLogout]) {
+      expect(within(opencode).getByText(command)).toBeInTheDocument()
+    }
+  })
+
+  it('shows a command both Windows shells run by name once, with no shell label', async () => {
+    served = listing([claudeSnapshot({ signed_in: false, sign_in_command: 'claude auth login' })], {
+      command_shell: 'powershell',
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText('claude auth login')).toBeInTheDocument()
+    expect(within(claude).queryByText('In PowerShell:')).not.toBeInTheDocument()
+    expect(within(claude).queryByText('In Command Prompt:')).not.toBeInTheDocument()
   })
 
   it('says why an engine cannot be confined, offers the test again and no Enable', async () => {
@@ -524,7 +804,6 @@ describe('EnginesPanel', () => {
     expect(within(claude).getByText(reason)).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
     expect(within(claude).queryByRole('switch')).not.toBeInTheDocument()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
   it('marks a confined engine ready with its version, path, Test again and Enable', async () => {
@@ -542,7 +821,6 @@ describe('EnginesPanel', () => {
     const enable = within(claude).getByRole('switch', { name: 'Use for chats' })
     expect(enable).not.toBeChecked()
     expect(enable).toBeEnabled()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
   it('offers no Test to an engine that is signed out, outdated or not installed', async () => {
@@ -578,6 +856,63 @@ describe('EnginesPanel', () => {
     expect(
       await within(codex).findByText('Not signed in', { selector: '[data-settings-status]' })
     ).toBeInTheDocument()
+  })
+
+  it("says an own-home sign-out signs out OpenAlgo's sign-in alone", async () => {
+    served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
+    renderPanel()
+
+    const antigravity = await row('Antigravity')
+    await userEvent.click(within(antigravity).getByRole('button', { name: 'Sign out' }))
+
+    expect(await screen.findByText('Sign Antigravity out')).toBeInTheDocument()
+    const said = screen.getByText(/sign-out in OpenAlgo's home for Antigravity/)
+    expect(said.textContent).toContain(
+      "That sign-in is OpenAlgo's own: your own Antigravity, a terminal included, stays signed in."
+    )
+    expect(screen.queryByText(/keyring/)).toBeNull()
+    expect(screen.queryByText(/everywhere it runs/)).toBeNull()
+    expect(api.signOutEngine).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'pasted_code',
+    'terminal',
+  ] as const)('says an own-home engine reads signed out until it is signed in here once (%s)', async (kind) => {
+    served = listing([
+      antigravitySnapshot({ sign_in_kind: kind }),
+      codexSnapshot({ signed_in: false }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Antigravity')).getByText(
+        "OpenAlgo's sign-in to Antigravity is its own, apart from your own Antigravity: it reads Not signed in until you sign in here once, even where Antigravity is signed in on the machine running OpenAlgo, and signing in or out here never changes your own."
+      )
+    ).toBeInTheDocument()
+    expect(within(await row('Codex')).queryByText(/is its own, apart from/)).toBeNull()
+  })
+
+  it("says an own-home engine's sign-ins per provider are OpenAlgo's own, whatever it has", async () => {
+    served = listing([
+      opencodeSnapshot({ signs_in_own_home: true }),
+      codexSnapshot({ signed_in: false }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('OpenCode')).getByText(
+        "OpenAlgo's sign-ins to OpenCode are its own, apart from your own OpenCode: it has none until you add one with the command below, even where OpenCode is signed in on the machine running OpenAlgo. Signing in or out with these commands never changes your own."
+      )
+    ).toBeInTheDocument()
+    expect(within(await row('Codex')).queryByText(/are its own, apart from/)).toBeNull()
+  })
+
+  it('says nothing of a separate sign-in once an own-home engine is signed in', async () => {
+    served = listing([antigravitySnapshot({ signed_in: true, sign_in_method: 'subscription' })])
+    renderPanel()
+
+    expect(within(await row('Antigravity')).queryByText(/is its own, apart from/)).toBeNull()
   })
 
   it('starts over only when asked, with force', async () => {
@@ -738,6 +1073,212 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('switch', { name: 'Use for chats' })).not.toBeChecked()
   })
 
+  it("shows what the last check of Codex's own command sandbox found, when there is one", async () => {
+    const held =
+      "Codex's sandbox held on this computer for version 0.174.0: OpenAlgo's check command could not write outside its folder."
+    served = listing([
+      codexSnapshot({ confinement: 'confined', command_sandbox: { held: true, message: held } }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText(held)).toBeVisible()
+    expect(within(codex).queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a sandbox that did not hold as a refusal', async () => {
+    const escaped =
+      "Codex's sandbox did not hold on this computer: OpenAlgo's check command wrote outside its folder, so commands at Ask for approval and Approve for me cannot run."
+    served = listing([
+      codexSnapshot({
+        confinement: 'confined',
+        command_sandbox: { held: false, message: escaped },
+      }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByRole('alert')).toHaveTextContent(escaped)
+  })
+
+  it('tests on the model the trader chooses, starting from the one the server keeps', async () => {
+    const models = {
+      source: 'cli' as const,
+      default: null,
+      options: [
+        { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+        { id: 'baseten/deepseek-v4.1-flash', label: 'baseten/deepseek-v4.1-flash' },
+      ],
+    }
+    const note =
+      "The last safety test ran on OpenCode's own default model, which did not answer. Choose a model from another sign-in below, then test again."
+    served = listing([opencodeSnapshot({ models, test_model: null, test_note: note })])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        message: 'OpenCode passed the safety test. You can turn it on for chats.',
+        model: 'baseten/deepseek-v4.1-flash',
+        snapshot: opencodeSnapshot({ models }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(note)).toBeVisible()
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    expect(picker).toHaveTextContent('Its default model')
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'baseten/deepseek-v4.1-flash' }))
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode', 'baseten/deepseek-v4.1-flash')
+    expect(
+      await within(opencode).findByText(
+        'OpenCode passed the safety test. You can turn it on for chats. It ran on baseten/deepseek-v4.1-flash.'
+      )
+    ).toBeVisible()
+  })
+
+  const SIGNED_IN_MODELS = {
+    source: 'cli' as const,
+    default: null,
+    options: [
+      { id: 'opencode/gpt-6.2-astra', label: 'gpt-6.2-astra', group: 'OpenCode Zen' },
+      { id: 'opencode-go/deepseek-v4.1-flash', label: 'deepseek-v4.1-flash', group: 'OpenCode Go' },
+    ],
+  }
+  const SIGN_INS = [
+    {
+      provider: 'opencode',
+      name: 'OpenCode Zen',
+      type: 'api',
+      failure: { reason: 'free_limit', words: 'free usage limit reached', at: 1_800_000_000 },
+    },
+    { provider: 'opencode-go', name: 'OpenCode Go', type: 'api', failure: null },
+  ]
+
+  it('groups OpenCode models by sign-in and says why a failing one may not answer', async () => {
+    served = listing([opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS })])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    const listbox = await screen.findByRole('listbox')
+    expect(within(listbox).getByText('OpenCode Zen (free usage limit reached)')).toBeInTheDocument()
+    expect(within(listbox).getByText('OpenCode Go')).toBeInTheDocument()
+    expect(within(listbox).queryByText(/opencode/)).toBeNull()
+    fireEvent.click(within(listbox).getByRole('option', { name: 'gpt-6.2-astra' }))
+
+    expect(picker).toHaveTextContent('OpenCode Zen: gpt-6.2-astra')
+    expect(
+      within(opencode).getByText(
+        'OpenCode Zen: free usage limit reached on its last chat. Choose a model from another sign-in, or check that sign-in first.'
+      )
+    ).toBeVisible()
+  })
+
+  it('says which sign-in the safety test ran on', async () => {
+    served = listing([opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS })])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        message: 'OpenCode passed the safety test. You can turn it on for chats.',
+        model: 'opencode-go/deepseek-v4.1-flash',
+        snapshot: opencodeSnapshot({ models: SIGNED_IN_MODELS, sign_ins: SIGN_INS }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(
+      await within(opencode).findByText(
+        'OpenCode passed the safety test. You can turn it on for chats. It ran on OpenCode Go: deepseek-v4.1-flash.'
+      )
+    ).toBeVisible()
+  })
+
+  const TEST_MODELS = {
+    source: 'cli' as const,
+    default: null,
+    options: [
+      { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+      { id: 'baseten/deepseek-v4.1-flash', label: 'baseten/deepseek-v4.1-flash' },
+    ],
+  }
+
+  it('sends no model when the trader leaves the picker on the one the server keeps', async () => {
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: null })])
+    api.testEngine.mockResolvedValue(testOutcome({ snapshot: null }))
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode')
+  })
+
+  it('shows a kept model the engine no longer lists, and tests on it as kept', async () => {
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: 'ollama/llama3' })])
+    api.testEngine.mockResolvedValue(testOutcome({ snapshot: null }))
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByRole('combobox', { name: 'Model to test on' })).toHaveTextContent(
+      'ollama/llama3 (not listed now)'
+    )
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    expect(api.testEngine).toHaveBeenCalledWith('opencode')
+  })
+
+  it('follows the model the server keeps when it changes after the picker was shown', async () => {
+    const running = deferred<ReturnType<typeof testOutcome>>()
+    served = listing([opencodeSnapshot({ models: TEST_MODELS, test_model: 'opencode/big-pickle' })])
+    api.testEngine.mockReturnValue(running.promise)
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    expect(picker).toHaveTextContent('opencode/big-pickle')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'baseten/deepseek-v4.1-flash' }),
+    ])
+    running.resolve(testOutcome({ snapshot: null }))
+
+    await waitFor(() =>
+      expect(
+        within(opencode).getByRole('combobox', { name: 'Model to test on' })
+      ).toHaveTextContent('baseten/deepseek-v4.1-flash')
+    )
+  })
+
+  it('names no model when the test stopped before the engine started its session', async () => {
+    const stopped =
+      'The safety test of OpenCode did not finish. OpenCode took longer than 8 seconds to report its sign-in. The machine may be busy; check again.'
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'baseten/deepseek-v4.1-flash' }),
+    ])
+    api.testEngine.mockResolvedValue(
+      testOutcome({
+        result: 'inconclusive',
+        message: stopped,
+        model: 'baseten/deepseek-v4.1-flash',
+        reached: false,
+        snapshot: opencodeSnapshot({ models: TEST_MODELS }),
+      })
+    )
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Test' }))
+
+    const alert = await within(opencode).findByRole('alert')
+    expect(alert).toHaveTextContent(stopped)
+    expect(alert).not.toHaveTextContent('It ran on')
+  })
+
   it('leaves the engine untested with the sentence when the test is inconclusive', async () => {
     api.testEngine.mockResolvedValue(
       testOutcome({ result: 'inconclusive', message: '', snapshot: claudeSnapshot() })
@@ -779,7 +1320,7 @@ describe('EnginesPanel safety test', () => {
   })
 
   it('reads a result it does not know as a failure, never as a pass', async () => {
-    api.testEngine.mockResolvedValue({ result: 'fail', message: '', snapshot: null })
+    api.testEngine.mockResolvedValue({ result: 'fail', message: '', model: null, snapshot: null })
     renderPanel()
 
     const claude = await row('Claude Code')
@@ -892,6 +1433,36 @@ describe('EnginesPanel safety test', () => {
     ).toBeVisible()
     expect(within(await row('Codex')).queryByText(/personal instructions/)).toBeNull()
   })
+
+  it('names the tools of its own that switch an engine off when its model calls one', async () => {
+    served = listing([
+      antigravitySnapshot({ confinement: 'confined', signed_in: true }),
+      codexSnapshot({ confinement: 'confined' }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Antigravity')).getByText(
+        "If Antigravity's model calls list_resources, read_resource or manage_task, OpenAlgo switches it off until you run the Test again."
+      )
+    ).toBeVisible()
+    expect(within(await row('Codex')).queryByText(/switches it off/)).toBeNull()
+  })
+
+  it("says when Codex's own sandbox cannot start on this server", async () => {
+    served = listing([
+      claudeSnapshot({ confinement: 'confined' }),
+      codexSnapshot({ confinement: 'confined', sandbox_blocked: true }),
+    ])
+    renderPanel()
+
+    expect(
+      within(await row('Codex')).getByText(
+        "Codex's own sandbox cannot start on this server, as is usual inside Docker and on Linux systems that restrict user namespaces, such as Ubuntu 23.10 and later. Codex runs no command unless a bot's commands allow it, and in a container they run only at Full access."
+      )
+    ).toBeVisible()
+    expect(within(await row('Claude Code')).queryByText(/own sandbox/)).toBeNull()
+  })
 })
 
 describe('EnginesPanel chats', () => {
@@ -929,7 +1500,6 @@ describe('EnginesPanel chats', () => {
     const claude = await row('Claude Code')
     expect(chatSwitch(claude)).toBeNull()
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeVisible()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
 
     for (const name of ['Codex', 'Grok Build']) {
       const engine = await row(name)
@@ -958,10 +1528,9 @@ describe('EnginesPanel chats', () => {
     const grok = await row('Grok Build')
     expect(chatSwitch(grok)).toBeChecked()
     expect(chatSwitch(grok)).toBeEnabled()
-    expect(within(grok).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
-  it('turns a ready engine on, shows the server sentence and offers Add as model', async () => {
+  it('turns a ready engine on, shows the server sentence and says where its models are', async () => {
     served = listing([claudeSnapshot({ confinement: 'confined', models: claudeModels })])
     api.setEngineEnabled.mockImplementation(async () => {
       served = listing([
@@ -979,7 +1548,31 @@ describe('EnginesPanel chats', () => {
       'Claude Code answers in the Agent chat now.'
     )
     expect(chatSwitch(claude)).toBeChecked()
-    expect(within(claude).getByRole('button', { name: 'Add as model' })).toBeVisible()
+    expect(
+      within(claude).getByText(
+        "Claude Code's models are in a chat's model menu: choose AI, then Claude Code."
+      )
+    ).toBeVisible()
+  })
+
+  it('reads the model lists again once an engine is on, since that can add its default model', async () => {
+    served = listing([claudeSnapshot({ confinement: 'confined', models: claudeModels })])
+    api.setEngineEnabled.mockImplementation(async () => {
+      served = listing([
+        claudeSnapshot({ confinement: 'confined', models: claudeModels, enabled: true }),
+      ])
+      return { data: served.engines[0], message: 'Claude Code is on for chats.' }
+    })
+    const { client } = renderPanel()
+    client.setQueryData(agentQueryKeys.models(), [])
+    client.setQueryData(agentQueryKeys.modelCatalog(), [])
+
+    await userEvent.click(chatSwitch(await row('Claude Code')) as HTMLElement)
+
+    await waitFor(() =>
+      expect(client.getQueryState(agentQueryKeys.models())?.isInvalidated).toBe(true)
+    )
+    expect(client.getQueryState(agentQueryKeys.modelCatalog())?.isInvalidated).toBe(true)
   })
 
   it.each([
@@ -1013,7 +1606,6 @@ describe('EnginesPanel chats', () => {
       )
     ).toBeVisible()
     expect(chatSwitch(claude)).toBeChecked()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
     await userEvent.click(chatSwitch(claude) as HTMLElement)
 
     expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
@@ -1051,7 +1643,6 @@ describe('EnginesPanel chats', () => {
 
     expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
     await waitFor(() => expect(chatSwitch(claude)).toBeNull())
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
   const offStates: Array<[string, Partial<EngineSnapshot>]> = [
@@ -1060,8 +1651,7 @@ describe('EnginesPanel chats', () => {
       'not available on this server',
       {
         available: false,
-        unavailable_reason:
-          "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them.",
+        unavailable_reason: 'Claude Code is not available on this server.',
       },
     ],
     ['not installed', { installed: false, path: null, candidates: [], version: null }],
@@ -1082,59 +1672,15 @@ describe('EnginesPanel chats', () => {
     expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
   })
 
-  it("adds the engine's own default model", async () => {
+  it('offers no model to add on an engine that is on, and keeps the model to test on', async () => {
     served = listing([
       claudeSnapshot({ confinement: 'confined', enabled: true, models: claudeModels }),
     ])
-    api.addEngineModel.mockResolvedValue({
-      data: { id: 9, display_name: 'Claude Code: its default model' },
-      message: 'Added Claude Code: its default model. Pick it in the Agent chat.',
-    })
     renderPanel()
 
     const claude = await row('Claude Code')
-    expect(within(claude).getByRole('combobox', { name: 'Model to add' })).toHaveTextContent(
-      'Its default model'
-    )
-    await userEvent.click(within(claude).getByRole('button', { name: 'Add as model' }))
-
-    expect(api.addEngineModel).toHaveBeenCalledWith('claude_code', null)
-    expect(await within(claude).findByRole('status')).toHaveTextContent(
-      'Added Claude Code: its default model. Pick it in the Agent chat.'
-    )
-  })
-
-  it('adds a listed model, marks the default, and shows a refusal for one already added', async () => {
-    served = listing([
-      claudeSnapshot({ confinement: 'confined', enabled: true, models: claudeModels }),
-    ])
-    api.addEngineModel.mockRejectedValue(
-      Object.assign(new Error('Request failed with status code 409'), {
-        response: {
-          status: 409,
-          data: { status: 'error', message: 'Claude Code: Claude Sonnet 5.5 is already added.' },
-        },
-      })
-    )
-    renderPanel()
-
-    const claude = await row('Claude Code')
-    fireEvent.keyDown(within(claude).getByRole('combobox', { name: 'Model to add' }), {
-      key: 'ArrowDown',
-    })
-    const options = await screen.findAllByRole('option')
-    expect(options.map((option) => option.textContent)).toEqual([
-      'Its default model',
-      'Claude Opus 5.5 (default)',
-      'Claude Sonnet 5.5',
-    ])
-    fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 5.5' }))
-    await userEvent.click(within(claude).getByRole('button', { name: 'Add as model' }))
-
-    expect(api.addEngineModel).toHaveBeenCalledWith('claude_code', 'claude-sonnet-5-5')
-    expect(
-      await within(claude).findByText('Claude Code: Claude Sonnet 5.5 is already added.')
-    ).toBeVisible()
-    expect(claude.textContent).not.toContain('409')
+    expect(within(claude).getByRole('combobox', { name: 'Model to test on' })).toBeVisible()
+    expect(within(claude).queryByRole('combobox', { name: 'Model to add' })).toBeNull()
+    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 })

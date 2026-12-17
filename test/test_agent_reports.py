@@ -575,6 +575,59 @@ class TestTheBotReadsReportsAsOutsideText:
         assert compaction._paused(rows) is True
 
 
+VIEW = {
+    "type": "viz",
+    "kind": "data_view",
+    "title": "Top movers",
+    "spec": {
+        "view": "rank_bars",
+        "reason": None,
+        "table": {
+            "columns": [{"key": "symbol", "label": "Symbol"}, {"key": "ltp", "label": "Ltp"}],
+            "rows": [["SBIN", 812.5], ["RELIANCE", 1234567.25]],
+            "dropped": 0,
+        },
+    },
+}
+VIEW_TABLE = (
+    "**Top movers**\n\n| Symbol | Ltp |\n|---|---|\n| SBIN | 812.5 |\n| RELIANCE | 12,34,567.25 |"
+)
+
+
+@pytest.mark.usefixtures("every_day")
+class TestViewsInAReport:
+    @pytest.mark.parametrize(
+        ("answer", "report", "text"),
+        [
+            ("SBIN led.", "report", "SBIN led.\n\nT"),
+            ("", "report", "T"),
+            ("SBIN led.\nNEEDS INPUT: Buy it?", "question", "SBIN led.\n\nT"),
+            ("All calm.\nNOTHING NEW", "quiet", ""),
+        ],
+    )
+    def test_the_tables_of_the_turn_s_views_follow_its_text(
+        self, answer: str, report: str, text: str
+    ) -> None:
+        reading = reports.with_tables(reports.read(answer), ["T"])
+
+        assert (reading.report, reading.text) == (report, text)
+
+    def test_a_routine_turn_that_drew_a_view_reports_its_table(
+        self, turns: Any, sent: list[tuple[Any, ...]]
+    ) -> None:
+        turns.frames[0] = frame({"type": "token", "delta": "SBIN led the movers."})
+        turns.frames.insert(1, frame(VIEW))
+        routine_tests.made()
+
+        routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
+
+        chat = main_chat()
+        assert wait_until(lambda: bool(written(chat)))
+        assert [row["content"] for row in written(chat)] == [
+            f"SBIN led the movers.\n\n{VIEW_TABLE}"
+        ]
+
+
 @pytest.mark.usefixtures("every_day")
 class TestEndToEnd:
     def test_a_routine_turn_reports_into_the_main_chat_and_the_inbox_stays_empty(

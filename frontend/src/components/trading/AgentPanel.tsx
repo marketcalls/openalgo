@@ -54,6 +54,7 @@ import {
   listConversations,
   type ReasoningEffort,
   setConversationModel,
+  type ToolCall,
 } from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { BotAvatar } from '@/components/agent/BotAvatar'
@@ -65,6 +66,7 @@ import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -77,9 +79,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { builtinOf } from '@/lib/agent/builtinBot'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
-import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { prefillComposer } from '@/lib/agent/composer'
 import { conversationPin, useEngineSetupReason } from '@/lib/agent/engines'
 import type { FollowUp } from '@/lib/agent/followUp'
@@ -87,16 +89,16 @@ import { hydrateMessages } from '@/lib/agent/hydrate'
 import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
-import { useStampedIds } from '@/lib/agent/timeStamps'
-import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
 import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
-import { useFollowUps } from '@/lib/agent/useFollowUps'
+import { useFollowUps, useNextTurns } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import { ViewHostContext } from '@/lib/agent/viewScope'
@@ -266,6 +268,7 @@ function PanelHeader({
   running,
   blocked,
   waiting,
+  turnTools,
   conversationId,
   canStartChat,
   onOpen,
@@ -277,6 +280,7 @@ function PanelHeader({
   running: boolean
   blocked: boolean
   waiting: number
+  turnTools: ReadonlyArray<readonly ToolCall[]>
   conversationId: number | null
   canStartChat: boolean
   onOpen: (id: number) => void
@@ -317,6 +321,7 @@ function PanelHeader({
           ) : null}
         </Link>
       </Button>
+      <UsedInSession turns={turnTools} />
       {!blocked && (
         <RecentChats
           conversationId={conversationId}
@@ -534,7 +539,8 @@ export function AgentPanel({
     removeCompaction,
   } = useAgentStream({
     surface: 'chart',
-    modelId,
+    // Null follows the built-in bot's model, which the server reads at the turn.
+    modelId: chatModel ?? pick,
     reasoningEffort: effort === 'off' ? null : effort,
     // The server ANDs this with the operator's own trading setting, and every
     // order tool pauses the run for the approval card before reaching a broker.
@@ -565,7 +571,6 @@ export function AgentPanel({
   }, [conversationId])
 
   usePinNewestQuestion(threadRef, messages)
-  const viewHost = useMemo(() => ({ conversationId }), [conversationId])
   const pin = conversationPin(threadEngine, conversationId !== null && messages.length > 0)
   const checkBacks = useCheckBacks(conversationId)
   const watches = useWatches(conversationId)
@@ -605,6 +610,12 @@ export function AgentPanel({
     (text: string) => void send(text, { webSearch: lastWebSearch.current, attachments: [] }),
     [send]
   )
+  const { fromView: sendFromView } = useNextTurns(running, conversationId, handleAnswer)
+  const viewHost = useMemo(
+    () => ({ conversationId, sendMessage: sendFromView }),
+    [conversationId, sendFromView]
+  )
+  const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
   const handleStop = useCallback(() => void stop(), [stop])
   const handleConfirm = useCallback(
     (decisions: Record<string, boolean>) => {
@@ -762,6 +773,7 @@ export function AgentPanel({
         running={running}
         blocked={blocked}
         waiting={waiting}
+        turnTools={turnTools}
         conversationId={conversationId}
         canStartChat={messages.length > 0 || conversationId !== null}
         onOpen={openChat}

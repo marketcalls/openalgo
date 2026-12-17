@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  antigravitySnapshot,
   claudeSnapshot,
   codexSnapshot,
   engineModelRow,
   listing,
+  opencodeSnapshot,
   signInFlow,
   testOutcome,
 } from '@/test/engineFixtures'
@@ -54,7 +56,26 @@ describe('engine routes', () => {
       refreshing: false,
       run_as: null,
       command_shell: 'sh',
+      docker: null,
     })
+  })
+
+  it('reads the container and its home volume, and a malformed one as no Docker', async () => {
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { engines: [], docker: { container: 'openalgo-web', volume: 'openalgo_home' } },
+      },
+    })
+    expect((await getEngines()).docker).toEqual({
+      container: 'openalgo-web',
+      volume: 'openalgo_home',
+    })
+
+    client.get.mockResolvedValue({
+      data: { status: 'success', data: { engines: [], docker: { container: 7 } } },
+    })
+    expect((await getEngines()).docker).toBeNull()
   })
 
   it('carries no preview switch, even from a server that still sends one', async () => {
@@ -71,6 +92,8 @@ describe('engine routes', () => {
       changed_since_test: _changed,
       confinement_reason: _reason,
       loads_personal_instructions: _instructions,
+      sandbox_blocked: _sandbox,
+      signs_in_own_home: _ownHome,
       ...older
     } = codexSnapshot()
     client.get.mockResolvedValue({
@@ -84,6 +107,8 @@ describe('engine routes', () => {
               confinement: 'cannot_confine',
               confinement_reason: 'Claude Code ran a shell command during the test.',
               loads_personal_instructions: true,
+              sandbox_blocked: true,
+              signs_in_own_home: true,
             }),
             older,
             codexSnapshot({ kind: 'grok', confinement_reason: '   ' }),
@@ -104,7 +129,94 @@ describe('engine routes', () => {
       false,
       false,
     ])
+    expect(read.engines.map((engine) => engine.sandbox_blocked)).toEqual([true, false, false])
+    expect(read.engines.map((engine) => engine.signs_in_own_home)).toEqual([true, false, false])
     expect(read.engines.map((engine) => engine.changed_since_test)).toEqual([true, false, false])
+  })
+
+  it('reads the tools that switch an engine off, and anything odd as none', async () => {
+    const { tripped_by: _tripped, ...older } = antigravitySnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [
+            antigravitySnapshot(),
+            older,
+            codexSnapshot({ kind: 'grok', tripped_by: 'read_resource' as unknown as string[] }),
+            codexSnapshot({
+              kind: 'opencode',
+              tripped_by: ['list_resources', 7, ' ', null] as unknown as string[],
+            }),
+          ],
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.engines.map((engine) => engine.tripped_by)).toEqual([
+      ['list_resources', 'read_resource', 'manage_task'],
+      [],
+      [],
+      ['list_resources'],
+    ])
+  })
+
+  it('reads the sign-out command and a per-provider sign-in, and anything odd as none', async () => {
+    const {
+      sign_out_command: _signOut,
+      sign_in_per_provider: _perProvider,
+      sign_ins: _signIns,
+      ...older
+    } = opencodeSnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [
+            opencodeSnapshot(),
+            older,
+            claudeSnapshot({ sign_out_command: '  ', sign_in_per_provider: 'yes' as never }),
+          ],
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.engines.map((engine) => engine.sign_out_command)).toEqual([
+      "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout",
+      null,
+      null,
+    ])
+    expect(read.engines.map((engine) => engine.sign_in_per_provider)).toEqual([true, false, false])
+    expect(read.engines.map((engine) => engine.sign_ins)).toEqual([[], [], []])
+  })
+
+  it('reads the Command Prompt forms, and anything that is not a string as none', async () => {
+    const command = "& 'C:\\npm\\opencode.cmd' auth login"
+    const prompt = '"C:\\npm\\opencode.cmd" auth login'
+    const { command_prompt_forms: _forms, ...older } = opencodeSnapshot()
+    client.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: {
+          engines: [
+            opencodeSnapshot({
+              command_prompt_forms: { [command]: prompt, other: 7, blank: ' ' } as never,
+            }),
+            older,
+            claudeSnapshot({ command_prompt_forms: ['x'] as never }),
+          ],
+        },
+      },
+    })
+
+    const read = await getEngines()
+    expect(read.engines.map((engine) => engine.command_prompt_forms)).toEqual([
+      { [command]: prompt },
+      {},
+      {},
+    ])
   })
 
   it('reads an automatic re-test while it runs, and how the last one ended', async () => {
@@ -140,12 +252,32 @@ describe('engine routes', () => {
     expect(client.post).toHaveBeenCalledWith('/agent/api/engines/claude_code/test', {})
   })
 
+  it('names the model to test on, or null for its default, only when one is chosen', async () => {
+    client.post.mockResolvedValue({ data: { status: 'success', data: testOutcome() } })
+
+    await testEngine('opencode', 'baseten/deepseek-v4.1-flash')
+    await testEngine('opencode', null)
+
+    expect(client.post).toHaveBeenNthCalledWith(1, '/agent/api/engines/opencode/test', {
+      model: 'baseten/deepseek-v4.1-flash',
+    })
+    expect(client.post).toHaveBeenNthCalledWith(2, '/agent/api/engines/opencode/test', {
+      model: null,
+    })
+  })
+
   it('reads an unknown test result as a failure and a missing snapshot as null', async () => {
     client.post.mockResolvedValue({
       data: { status: 'success', data: { result: 'passed', message: 42 } },
     })
 
-    expect(await testEngine('claude_code')).toEqual({ result: 'fail', message: '', snapshot: null })
+    expect(await testEngine('claude_code')).toEqual({
+      result: 'fail',
+      message: '',
+      model: null,
+      reached: false,
+      snapshot: null,
+    })
 
     client.post.mockResolvedValue({
       data: {

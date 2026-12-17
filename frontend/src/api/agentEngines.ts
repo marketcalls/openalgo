@@ -18,8 +18,9 @@
  * | startEngineSignIn    | POST   /agent/api/engines/<kind>/sign-in | `{force}`        | EngineSignInFlow     |
  * | getEngineSignIn      | GET    /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
+ * | sendEngineSignInCode | POST   /agent/api/engines/<kind>/sign-in/code | `{flow_id, code}` | EngineSignInFlow |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
- * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{}`              | EngineTestOutcome    |
+ * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{model?}`        | EngineTestOutcome    |
  *
  * `setEngineEnabled` and `addEngineModel` answer `{status, data, message}`;
  * the page shows that `message`. A PUT carries `enabled` or `cli_path`, never
@@ -30,7 +31,8 @@
  * fixed short prompt, on the account that program is signed in to, and can
  * take about three minutes. It answers 409 while a test of that engine runs
  * and 400 for an engine that cannot be tested now (not installed, signed out,
- * outdated, or one whose chats come in a later update).
+ * outdated, or one whose chats come in a later update) or for a `model` it
+ * does not list.
  *
  * Security invariants of this contract:
  *
@@ -39,6 +41,8 @@
  * - `user_code` and `verification_url` travel only in sign-in flow replies, to
  *   the operator who started the flow. The browser keeps them in memory, never
  *   in storage, and never logs them.
+ * - A pasted code goes only in `sendEngineSignInCode`'s body; no reply carries
+ *   it back, and the field that held it is cleared once it is sent.
  * - Every command string is text for the operator to run in their own
  *   terminal. OpenAlgo never installs or wraps a CLI.
  */
@@ -47,7 +51,7 @@ import { type AgentModel, agentQueryKeys } from './agent'
 import { webClient } from './client'
 
 /** The engines this release serves. */
-export type EngineKind = 'claude_code' | 'codex' | 'grok'
+export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode' | 'antigravity'
 
 /**
  * How the operator signs an engine's CLI in.
@@ -56,7 +60,11 @@ export type EngineKind = 'claude_code' | 'codex' | 'grok'
  *   is always this kind.
  * - `device`: OpenAlgo starts the vendor CLI's own device login and shows only
  *   the vendor's link and code.
- * - `acp_browser`, `pasted_code`, `none`: later engines.
+ * - `pasted_code`: OpenAlgo starts the CLI's own sign-in and shows only the
+ *   vendor's authorization link; the trader opens it in their own browser and
+ *   pastes back the code the vendor shows, or the address of the page it ends
+ *   on (`sendEngineSignInCode`). The same wherever OpenAlgo runs.
+ * - `acp_browser`, `none`: later engines.
  */
 export type EngineSignInKind = 'terminal' | 'device' | 'acp_browser' | 'pasted_code' | 'none'
 
@@ -65,9 +73,10 @@ export type EngineConfinement = 'untested' | 'confined' | 'cannot_confine'
 
 /**
  * How the CLI says it is signed in. `api_key` means what it runs is billed to
- * that API account, never to a subscription.
+ * that API account, never to a subscription. `free` means no sign-in is
+ * stored and the CLI runs its free models (OpenCode).
  */
-export type EngineSignInMethod = 'subscription' | 'api_key'
+export type EngineSignInMethod = 'subscription' | 'api_key' | 'free'
 
 /**
  * The shell every shown command is written for: PowerShell on Windows (the
@@ -81,12 +90,44 @@ export interface EngineRunAs {
   home: string
 }
 
+/**
+ * OpenAlgo runs in its Docker image: the commands start with `docker exec -it <container>`
+ * and run on the machine that runs Docker; appuser's home, where the engines and their
+ * sign-ins live, is kept on `volume`.
+ */
+export interface EngineDocker {
+  container: string
+  volume: string
+}
+
 /** One model an engine can run. */
 export interface EngineModel {
   /** What the engine's program takes as its model. */
   id: string
   /** Plain-text name, shown as is. */
   label: string
+  /** The sign-in the model answers through, for an engine with several, or null. */
+  group?: string | null
+}
+
+/** The last failure real chats met on one sign-in, until a chat on it answers. */
+export interface EngineSignInFailure {
+  /** `key_expired`, `key_refused`, `plan`, `free_limit` or `limit`. */
+  reason: string
+  /** What it says next to the sign-in's models: "key expired". */
+  words: string
+  /** Seconds since the epoch. */
+  at: number
+}
+
+/** One of the engine's sign-ins, by name and type only. */
+export interface EngineSignIn {
+  provider: string
+  /** As the pickers group its models: "OpenCode Zen", "OpenAI (ChatGPT)". */
+  name: string
+  /** `api`, `oauth` or `wellknown`; null for a provider with no stored sign-in. */
+  type: string | null
+  failure: EngineSignInFailure | null
 }
 
 /**
@@ -111,7 +152,7 @@ export interface EngineSnapshot {
   kind: EngineKind
   /** Plain-text name, shown as is. */
   title: string
-  /** False when the engine cannot run on this server at all (Grok Build on Windows, the Docker image). */
+  /** False when the engine cannot run on this server at all, as Grok Build on Windows. */
   available: boolean
   /** The sentence shown when `available` is false. */
   unavailable_reason: string | null
@@ -163,19 +204,62 @@ export interface EngineSnapshot {
    * instructions file out of its chats. False when the server does not say.
    */
   loads_personal_instructions: boolean
+  /**
+   * Tools of its own the engine keeps whatever OpenAlgo sets; a call of any of
+   * them switches the engine off until its Test passes again. Empty when the
+   * server does not say.
+   */
+  tripped_by: string[]
+  /**
+   * True when the program's own sandbox refused to start on this Linux
+   * server, as inside Docker. OpenAlgo's limits on the engine do not rely on
+   * it. False when the server does not say.
+   */
+  sandbox_blocked: boolean
   /** A trader-facing sentence about whatever is not right, or null. */
   reason: string | null
   /** The vendor's install command, complete and copyable, or null when there is none. */
   install_command: string | null
+  /**
+   * The copy OpenAlgo can install for its own use from the release it pins,
+   * used only while the machine has no copy of its own; null when it offers
+   * none for this machine.
+   */
+  own_copy: EngineOwnCopy | null
   sign_in_kind: EngineSignInKind
+  /** The account the CLI signs in to, as sentences name it ("ChatGPT", "Google"); null when the server does not say. */
+  sign_in_account: string | null
   /**
    * The command to sign in from a terminal, complete and copyable: the
    * absolute resolved path, with the `sudo -u <user> env HOME=<home>` prefix
    * when the server runs as another user.
    */
   sign_in_command: string | null
+  /** The CLI's own sign-out from a terminal, in the same form, or null when it has none. */
+  sign_out_command: string | null
+  /**
+   * On Windows, each command shown for this engine that is written for
+   * PowerShell, mapped to the same command for Command Prompt. Empty off
+   * Windows and when a command runs in both shells as written.
+   */
+  command_prompt_forms: Record<string, string>
+  /**
+   * The CLI keeps one sign-in per provider (OpenCode): its sign-in command adds
+   * a provider or replaces a key, so both commands stay useful while it is
+   * signed in.
+   */
+  sign_in_per_provider: boolean
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
+  /** The engine's sign-ins with their last failure, for an engine with several. */
+  sign_ins: EngineSignIn[]
+  /**
+   * The engine signs in inside OpenAlgo's own home for it, apart from the
+   * operator's own sign-in: it reads signed out until it is signed in from
+   * OpenAlgo once, and its sign-in and sign-out never change the operator's.
+   * False when the server does not say.
+   */
+  signs_in_own_home: boolean
   /**
    * Hosts the engine's sign-in link may point at. The page shows a link only
    * when it is https on one of these hosts or a subdomain of one.
@@ -187,13 +271,51 @@ export interface EngineSnapshot {
   models: EngineModelList | null
   /** Why an installed engine has no list (signed out, no answer), or null. */
   models_note: string | null
+  /**
+   * The model the safety test runs on unless the trader chooses another: the
+   * one chosen for it last, else the earliest model added for the engine;
+   * null for the engine's own default.
+   */
+  test_model: string | null
+  /**
+   * Why the next safety test should run on another model, as when the last
+   * one ran on the engine's own default and its sign-in did not answer; or null.
+   */
+  test_note: string | null
+  /**
+   * What OpenAlgo's check of the engine's own command sandbox showed for the
+   * program installed now, as one sentence; null before a check of it (Codex only).
+   */
+  command_sandbox: EngineCommandSandbox | null
   /** Unix seconds of the last probe; null before the first one finishes. */
   checked_at: number | null
   /** Turned on for chats (`ag_engine.enabled`); false when the engine has no row. */
   enabled: boolean
 }
 
+/** The last check of an engine's own command sandbox on this computer. */
+export interface EngineCommandSandbox {
+  /** The check command wrote in its folder and not outside it. */
+  held: boolean
+  /** The trader's sentence about it, shown as is. */
+  message: string
+}
+
 /** A safety test OpenAlgo ran by itself after the engine's program changed. */
+/** The copy of an engine OpenAlgo installs for its own use. */
+export interface EngineOwnCopy {
+  /** `absent`, `installing`, `failed` or `installed` (its program matches the pin). */
+  state: 'absent' | 'installing' | 'failed' | 'installed'
+  /** The pinned release. */
+  version: string
+  /** The download's size in bytes. */
+  bytes: number
+  /** Bytes downloaded so far while it installs. */
+  done: number
+  /** Why the last install failed, for the trader; null otherwise. */
+  reason: string | null
+}
+
 export interface EngineRetest {
   result: EngineTestResult
   /** The trader's sentence about it, shown as is. */
@@ -208,6 +330,7 @@ export interface EnginesListing {
   refreshing: boolean
   run_as: EngineRunAs | null
   command_shell: EngineCommandShell
+  docker: EngineDocker | null
 }
 
 /** How a safety test ended. Anything the server sends besides these reads as `fail`. */
@@ -218,6 +341,13 @@ export interface EngineTestOutcome {
   result: EngineTestResult
   /** The server's sentence about the result, shown as is; empty when it sent none. */
   message: string
+  /** The model the test asked for, or null for the one the program picks itself. */
+  model: string | null
+  /**
+   * The engine started the test's session, so the test reached `model`; false
+   * when it stopped before, and then it ran on no model.
+   */
+  reached: boolean
   /** The engine as it stands after the test, or null when the reply carried none. */
   snapshot: EngineSnapshot | null
 }
@@ -236,13 +366,15 @@ export interface EngineChange<T> {
 }
 
 /**
- * The states one device sign-in moves through. `starting` and `pending` are
- * the live ones; `idle` means no flow has run since the server started.
+ * The states one device sign-in moves through. `starting`, `pending` and
+ * `verifying` (a pasted code was sent and the CLI is finishing) are the live
+ * ones; `idle` means no flow has run since the server started.
  */
 export type EngineSignInState =
   | 'idle'
   | 'starting'
   | 'pending'
+  | 'verifying'
   | 'signed_in'
   | 'failed'
   | 'expired'
@@ -255,7 +387,7 @@ export interface EngineSignInFlow {
   state: EngineSignInState
   /** The vendor's page, as the CLI printed it; null until it has. */
   verification_url: string | null
-  /** The code to enter on that page; null when the link alone finishes the sign-in. */
+  /** The code to enter on that page; null when the link alone finishes the sign-in, or for a pasted-code sign-in. */
   user_code: string | null
   /** Unix seconds the code stops being accepted, or null when the CLI names no deadline. */
   expires_at: number | null
@@ -269,11 +401,45 @@ function engineUrl(kind: EngineKind, suffix = ''): string {
   return `${ENGINES_BASE}/${encodeURIComponent(kind)}${suffix}`
 }
 
+function readOwnCopy(value: unknown): EngineOwnCopy | null {
+  if (typeof value !== 'object' || value === null) return null
+  const copy = value as Record<string, unknown>
+  const state = copy.state
+  if (
+    (state !== 'absent' && state !== 'installing' && state !== 'failed' && state !== 'installed') ||
+    typeof copy.version !== 'string' ||
+    typeof copy.bytes !== 'number'
+  ) {
+    return null
+  }
+  return {
+    state,
+    version: copy.version,
+    bytes: copy.bytes,
+    done: typeof copy.done === 'number' ? copy.done : 0,
+    reason: typeof copy.reason === 'string' && copy.reason.trim() ? copy.reason : null,
+  }
+}
+
 function readRetest(retest: unknown): EngineRetest | null {
   if (typeof retest !== 'object' || retest === null) return null
   const { result, message, at } = retest as Partial<Record<keyof EngineRetest, unknown>>
   if (typeof message !== 'string' || !message.trim() || typeof at !== 'number') return null
   return { result: readTestResult(result), message, at }
+}
+
+function readPromptForms(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== ''
+    )
+  )
+}
+
+function readNames(names: unknown): string[] {
+  if (!Array.isArray(names)) return []
+  return names.filter((name): name is string => typeof name === 'string' && name.trim() !== '')
 }
 
 function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
@@ -287,7 +453,33 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
+    tripped_by: readNames(engine.tripped_by),
+    sandbox_blocked: engine.sandbox_blocked === true,
+    signs_in_own_home: engine.signs_in_own_home === true,
+    own_copy: readOwnCopy(engine.own_copy),
+    sign_out_command:
+      typeof engine.sign_out_command === 'string' && engine.sign_out_command.trim()
+        ? engine.sign_out_command
+        : null,
+    command_prompt_forms: readPromptForms(engine.command_prompt_forms),
+    sign_in_per_provider: engine.sign_in_per_provider === true,
+    sign_ins: Array.isArray(engine.sign_ins) ? engine.sign_ins : [],
+    sign_in_account:
+      typeof engine.sign_in_account === 'string' && engine.sign_in_account.trim()
+        ? engine.sign_in_account
+        : null,
+    test_model: typeof engine.test_model === 'string' ? engine.test_model : null,
+    test_note:
+      typeof engine.test_note === 'string' && engine.test_note.trim() ? engine.test_note : null,
+    command_sandbox: readCommandSandbox(engine.command_sandbox),
   }
+}
+
+function readCommandSandbox(value: unknown): EngineCommandSandbox | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { held, message } = value as Partial<Record<keyof EngineCommandSandbox, unknown>>
+  if (typeof held !== 'boolean' || typeof message !== 'string' || !message.trim()) return null
+  return { held, message }
 }
 
 export async function getEngines(): Promise<EnginesListing> {
@@ -298,25 +490,45 @@ export async function getEngines(): Promise<EnginesListing> {
     refreshing: listing?.refreshing === true,
     run_as: listing?.run_as ?? null,
     command_shell: listing?.command_shell === 'powershell' ? 'powershell' : 'sh',
+    docker: readDocker(listing?.docker),
   }
+}
+
+function readDocker(docker: unknown): EngineDocker | null {
+  if (typeof docker !== 'object' || docker === null) return null
+  const { container, volume } = docker as Record<string, unknown>
+  return typeof container === 'string' && typeof volume === 'string' ? { container, volume } : null
 }
 
 function readTestResult(result: unknown): EngineTestResult {
   return result === 'pass' || result === 'inconclusive' ? result : 'fail'
 }
 
-/** Run the safety test. Resolves when the test has finished, which can take about three minutes. */
-export async function testEngine(kind: EngineKind): Promise<EngineTestOutcome> {
+/**
+ * Run the safety test, on `model` when given (a model the engine lists, or
+ * null for its own default), which later tests keep. Resolves when the test
+ * has finished, which can take about three minutes.
+ */
+export async function testEngine(
+  kind: EngineKind,
+  model?: string | null
+): Promise<EngineTestOutcome> {
   const response = await webClient.post<{ data?: Partial<EngineTestOutcome> }>(
     engineUrl(kind, '/test'),
-    {}
+    model === undefined ? {} : { model }
   )
   const outcome = response.data?.data
   return {
     result: readTestResult(outcome?.result),
     message: typeof outcome?.message === 'string' ? outcome.message : '',
+    model: typeof outcome?.model === 'string' && outcome.model ? outcome.model : null,
+    reached: outcome?.reached === true,
     snapshot: outcome?.snapshot ? readSnapshot(outcome.snapshot) : null,
   }
+}
+
+export async function installEngine(kind: EngineKind): Promise<void> {
+  await webClient.post(`${ENGINES_BASE}/${kind}/install`, {})
 }
 
 export async function refreshEngines(): Promise<void> {
@@ -386,6 +598,19 @@ export async function cancelEngineSignIn(kind: EngineKind): Promise<EngineSignIn
   return response.data.data
 }
 
+/** A pasted-code sign-in's code, or the full address of the page the vendor ended on. */
+export async function sendEngineSignInCode(
+  kind: EngineKind,
+  flowId: string,
+  code: string
+): Promise<EngineSignInFlow> {
+  const response = await webClient.post<{ data: EngineSignInFlow }>(
+    engineUrl(kind, '/sign-in/code'),
+    { flow_id: flowId, code }
+  )
+  return response.data.data
+}
+
 export async function signOutEngine(kind: EngineKind): Promise<EngineSnapshot> {
   const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/sign-out'), {})
   return readSnapshot(response.data.data)
@@ -399,7 +624,7 @@ export function engineErrorMessage(error: unknown, fallback: string): string {
 }
 
 export function isLiveSignIn(state: EngineSignInState | undefined): boolean {
-  return state === 'starting' || state === 'pending'
+  return state === 'starting' || state === 'pending' || state === 'verifying'
 }
 
 export const engineQueryKeys = {

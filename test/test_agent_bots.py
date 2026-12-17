@@ -418,7 +418,7 @@ class TestScope:
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(asked, bot))}
 
         offered = {"market", "symbols", bots.ORDERS_TOOLKIT, bots.SETTING_TOOLKIT}
-        offered |= {bots.SKILL_CARD_TOOLKIT}
+        offered |= {bots.SHOW_DATA_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
         assert keys == offered | ({bots.COMMANDS_TOOLKIT} if commands_on else set())
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:
@@ -533,7 +533,9 @@ class TestPromptTies:
         assert prompts.OPENALGO_SDK_SECTION.title in text
 
     def test_every_toolkit_keeps_the_prompt_as_it_was(self) -> None:
-        every = prompts.build_system_prompt(toolkits=frozenset(bots.toolkit_choices()))
+        every = prompts.build_system_prompt(
+            toolkits=frozenset(bots.toolkit_choices()) | bots.ALWAYS_OFFERED
+        )
 
         assert every == prompts.build_system_prompt()
 

@@ -199,3 +199,21 @@ def test_window_widens_the_strike_count_from_the_probe(monkeypatch):
 def test_empty_expiry_list_is_refused():
     ok, body, status = sps.get_strike_profile("NIFTY", "NFO", [], "key")
     assert not ok and status == 400
+
+
+def test_no_flip_is_reported_where_every_gamma_underflows_to_zero():
+    """A strike far from spot a minute before expiry has a gamma of 0.0 at every grid price."""
+    legs = [(1_000.0, 24_000.0, 1e-6, 0.10, 1_000.0, 1.0)]
+
+    assert sps.find_gamma_flip(legs, 24_000.0, 20_000.0, 28_000.0) is None
+
+
+def test_a_flip_between_long_and_short_gamma_is_still_found():
+    legs = [
+        (23_000.0, 24_000.0, 0.05, 0.15, 1_000.0, 1.0),
+        (25_000.0, 24_000.0, 0.05, 0.15, 1_000.0, -1.0),
+    ]
+
+    flip = sps.find_gamma_flip(legs, 24_000.0, 20_000.0, 28_000.0)
+
+    assert flip is not None and 23_000.0 < flip < 25_000.0

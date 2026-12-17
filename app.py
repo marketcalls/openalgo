@@ -52,6 +52,7 @@ from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.agent_backtests import agent_backtests_bp  # The agent's backtest files
 from blueprints.agent_commands import agent_commands_bp  # Bots run commands
+from blueprints.agent_apps import agent_apps_bp  # Connector views (MCP Apps) in the Agent chat
 from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
 from blueprints.agent_transfer import agent_transfer_bp
 from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
@@ -150,7 +151,6 @@ from database.scalping_db import init_db as ensure_scalping_tables_exists
 from database.settings_db import init_db as ensure_settings_tables_exists
 from database.strategy_module_db import init_db as ensure_strategy_module_tables_exists
 from database.symbol import init_db as ensure_master_contract_tables_exists
-from database.telegram_db import get_bot_config
 from database.traffic_db import init_logs_db as ensure_traffic_logs_exists
 from database.user_db import init_db as ensure_user_tables_exists
 from database.watchlist_db import init_db as ensure_watchlist_tables_exists
@@ -379,6 +379,7 @@ def create_app():
     app.register_blueprint(flow_bp)  # Register Flow blueprint
     app.register_blueprint(agent_bp)  # Register Agent blueprint
     app.register_blueprint(agent_commands_bp)  # Bots run commands
+    app.register_blueprint(agent_apps_bp)  # Connector views (MCP Apps) in the Agent chat
     app.register_blueprint(agent_media_bp)  # Connector media in the Agent chat
     app.register_blueprint(agent_transfer_bp)
     app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
@@ -1023,6 +1024,13 @@ def setup_environment(app):
             except Exception:
                 logger.exception("Could not start the agent clock")
 
+            try:
+                from services.agent.engines import procs as engine_procs
+
+                engine_procs.protect_existing_root_in_background()
+            except Exception:
+                logger.exception("Could not make the engines' folder this account's alone")
+
             # Auto-start analyzer mode services (depends on DB being ready)
             try:
                 from database.agent_db import any_paper_bot
@@ -1080,28 +1088,13 @@ def setup_environment(app):
             except Exception as e:
                 logger.error(f"Error checking analyzer mode on startup: {e}")
 
-            # Auto-start Telegram bot if it was active (after DB tables exist).
-            # initialize_bot_sync is the one entry point: which validation path
-            # it takes for this runtime is the service's decision, so this
-            # block no longer inspects the runtime or builds an event loop.
+            # Bring the Telegram bot back if the trader left it running (after
+            # the DB tables exist). Returns at once; the bot's own thread keeps
+            # trying until Telegram answers.
             try:
-                bot_config = get_bot_config()
-                if bot_config.get("is_active") and bot_config.get("bot_token"):
-                    logger.debug("Auto-starting Telegram bot (background)...")
-
-                    success, message = telegram_bot_service.initialize_bot_sync(
-                        token=bot_config["bot_token"]
-                    )
-                    if success:
-                        success, message = telegram_bot_service.start_bot()
-                        if success:
-                            logger.debug(f"Telegram bot auto-started successfully: {message}")
-                        else:
-                            logger.error(f"Failed to auto-start Telegram bot: {message}")
-                    else:
-                        logger.error(f"Failed to initialize Telegram bot: {message}")
-            except Exception as e:
-                logger.error(f"Error auto-starting Telegram bot: {e}")
+                telegram_bot_service.resume_after_restart()
+            except Exception:
+                logger.exception("Could not resume the Telegram bot after the restart")
 
             try:
                 from services.update_check import checker as update_checker

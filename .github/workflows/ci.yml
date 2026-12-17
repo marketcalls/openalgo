@@ -34,6 +34,10 @@ jobs:
       # waiting for its code path, and the tree has none.
       - name: No undefined names
         run: uv run ruff check . --select F821
+      # Blocking: the test jobs name their files one by one, so a new test
+      # file would otherwise run nowhere without anything saying so.
+      - name: Every test file runs in CI or is listed as not run
+        run: uv run python scripts/check_ci_test_files.py
       - name: Ruff lint check
         run: uv run ruff check .
         continue-on-error: true  # Pre-existing warnings in broker modules
@@ -97,6 +101,7 @@ jobs:
           uv run pytest test/test_log_location.py test/test_navigation_update.py \
             test/test_lint_changed.py \
             test/test_ci_part.py \
+            test/test_check_ci_test_files.py \
             test/test_ci_runner_retry.py \
             test/test_ci_security_scan.py \
             test/test_manual_scripts_not_collected.py \
@@ -110,6 +115,7 @@ jobs:
             test/sandbox/test_execution_backlog.py test/test_event_bus_bounded.py \
             test/test_telegram_api_contract.py test/test_cors_config.py \
             test/test_market_calendar_validation.py \
+            test/test_market_timings_ist.py \
             test/test_admin_client_error_url.py \
             test/test_core_credential_logging.py \
             test/test_multi_option_greeks_regression.py \
@@ -134,6 +140,7 @@ jobs:
             test/test_mcp_oauth_totp_consent.py \
             test/test_mcp_oauth_secure_defaults.py \
             test/test_install_remote_mcp_orders.py \
+            test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_flow_scheduler_resilience.py \
@@ -156,18 +163,28 @@ jobs:
             test/test_agent_engine_retest.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
+            test/test_agent_engines_acp.py \
+            test/test_agent_engines_acp_hooks.py \
+            test/test_agent_engines_bridge_http.py \
+            test/test_agent_engines_opencode.py \
+            test/test_agent_engines_standalone.py \
+            test/test_agent_engines_antigravity.py \
+            test/test_agent_engines_first_run.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
             test/test_agent_backup_model.py \
             test/test_agent_engine_default.py \
+            test/test_agent_engine_toolkits.py \
             test/test_gthread_agent_engine_pins.py \
             test/test_agent_engines_eventlet.py \
             test/test_migrate_agent_engines.py \
             test/test_agent_chatgpt_models.py \
             test/test_agent_chatgpt_oauth.py \
             test/test_agent_chatgpt_wiring.py \
+            test/test_agent_model_catalog.py \
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_trading.py \
+            test/test_eval_views.py \
             test/test_eval_math.py \
             test/test_evals_framework.py \
             test/test_chatgpt_sign_in_tool.py \
@@ -183,12 +200,14 @@ jobs:
             test/test_agent_mcp_oauth_connectors.py \
             test/test_agent_mcp_oauth_sign_in_methods.py \
             test/test_agent_inline_media.py \
+            test/test_agent_mcp_apps.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
             test/test_migrate_agent_mcp_connectors.py \
             test/test_attribution_names.py \
             test/test_agent_vault.py \
             test/test_agent_compaction.py \
+            test/test_agent_chat_deleted_mid_turn.py \
             test/test_agent_turn_route.py \
             test/test_agent_bots.py \
             test/test_agent_paper.py \
@@ -222,6 +241,8 @@ jobs:
             test/test_agent_openscript_tool.py \
             test/test_agent_openui_tool.py \
             test/test_agent_view_reads.py \
+            test/test_agent_data_shapes.py \
+            test/test_agent_show_data.py \
             test/test_agent_order_limits.py \
             test/test_agent_order_tool_arguments.py \
             test/test_agent_prompt_cache.py \
@@ -273,6 +294,7 @@ jobs:
             test/test_migrate_agent_commands.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
+            test/test_agent_commands_floor.py \
             test/test_agent_commands_engines.py \
             test/test_agent_commands_apps.py \
             test/test_agent_backtest_check.py \
@@ -285,6 +307,13 @@ jobs:
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
+            -v --timeout=60
+      - name: Run the Nubra broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
+            test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
+            test/test_nubra_margin.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -516,6 +545,7 @@ jobs:
           test/test_gthread_memory_order_updates.py
           test/test_gthread_memory_streaming.py
           test/test_gthread_memory_flow.py
+          test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
@@ -539,10 +569,18 @@ jobs:
           test/test_agent_engine_retest.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
+          test/test_agent_engines_acp.py
+          test/test_agent_engines_acp_hooks.py
+          test/test_agent_engines_bridge_http.py
+          test/test_agent_engines_opencode.py
+          test/test_agent_engines_standalone.py
+          test/test_agent_engines_antigravity.py
+          test/test_agent_engines_first_run.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
           test/test_agent_backup_model.py
           test/test_agent_engine_default.py
+          test/test_agent_engine_toolkits.py
           test/test_agent_engines_eventlet.py
           test/test_migrate_agent_engines.py
           test/test_agent_chatgpt_models.py
@@ -550,18 +588,21 @@ jobs:
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
           test/test_eval_trading.py
+          test/test_eval_views.py
           test/test_eval_math.py
           test/test_evals_framework.py
           test/test_chatgpt_sign_in_tool.py
           test/test_migrate_chatgpt_plan_sign_in.py
           test/test_agent_mcp_connectors.py
           test/test_agent_inline_media.py
+          test/test_agent_mcp_apps.py
           test/test_agent_mcp_query.py
           test/test_agent_mcp_tool_names.py
           test/test_agent_connector_modules.py
           test/test_migrate_agent_mcp_connectors.py
           test/test_agent_vault.py
           test/test_agent_compaction.py
+          test/test_agent_chat_deleted_mid_turn.py
           test/test_agent_turn_route.py
           test/test_agent_tool_directory.py
           test/test_agent_bots.py
@@ -592,6 +633,8 @@ jobs:
           test/test_agent_openscript_tool.py
           test/test_agent_openui_tool.py
           test/test_agent_view_reads.py
+          test/test_agent_data_shapes.py
+          test/test_agent_show_data.py
           test/test_agent_order_limits.py
           test/test_agent_order_tool_arguments.py
           test/test_agent_prompt_cache.py
@@ -644,6 +687,7 @@ jobs:
           test/test_migrate_agent_commands.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
+          test/test_agent_commands_floor.py
           test/test_agent_commands_engines.py
           test/test_agent_commands_apps.py
           test/test_agent_backtest_check.py
@@ -654,6 +698,22 @@ jobs:
           test/test_agent_backtest_routes.py
           test/test_agent_backtest_wiring.py
           -o addopts="" --timeout=120 -rs
+      # The real Codex, signed out, runs one command under a turn's sandbox at
+      # Ask for approval through command/exec, which asks no model. On Windows
+      # codex-cli 0.174.0 has no sandbox unless windows.sandbox is set.
+      - name: Codex keeps a command at Ask for approval in its folder (real program, signed out)
+        if: matrix.part == '1/3' && runner.os != 'Linux'
+        shell: pwsh
+        env:
+          CODEX_VERSION: "0.174.0"
+        run: |
+          npm install -g "@openai/codex@$env:CODEX_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "the Codex install failed" }
+          $env:OA_REAL_CODEX = if ($IsWindows) { (Get-Command codex.cmd).Source } else { (Get-Command codex).Source }
+          & $env:OA_REAL_CODEX --version
+          uv run --no-sync python -m pytest test/test_agent_commands_codex_sandbox.py -q -s -o addopts= -p no:cacheprovider --timeout 300 -rfEs | Tee-Object -Variable said
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (@($said) -match "CI installs the real Codex") { throw "the real Codex check was skipped" }
 
   # Frontend linting
   frontend-lint:
@@ -981,6 +1041,294 @@ jobs:
           print(f"Kaleido smoke test OK: {len(img)} bytes")
           '
           echo "[smoke] $SUFFIX OK"
+
+      # The engines' safety Test inside the image, natively on each leg:
+      # Claude Code's confinement and canaries, the egress and process
+      # checks, and Codex's Test, with the fake Claude Code CLI and fake Codex
+      # app server from test/fixtures/engines. The first command fails unless
+      # OpenAlgo sees itself inside Docker (/.dockerenv), so the tests below
+      # run with engines on as a Docker install has them. On a push to main it
+      # runs against the image just pushed by digest, before the digest is
+      # exported, so a failure leaves that image untagged.
+      - name: Engine safety tests inside the image
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DIGEST: ${{ steps.build-main.outputs.digest }}
+        run: |
+          if [ -n "$DIGEST" ]; then
+            IMAGE="$REGISTRY_USER/openalgo@$DIGEST"
+          else
+            IMAGE="openalgo-ci:${{ matrix.suffix }}"
+          fi
+          docker run --rm --entrypoint /app/.venv/bin/python "$IMAGE" -c '
+          from utils.install_kind import in_docker
+          assert in_docker(), "OpenAlgo does not see itself inside Docker"
+          print("in_docker() is true")
+          '
+          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
+            test/test_agent_engines_confinement.py \
+            test/test_agent_engines_egress.py \
+            test/test_agent_engines_procs.py \
+            test/test_agent_engines_codex.py::test_the_safety_test_runs_codex_through_the_same_runner \
+            test/test_agent_engines_chat.py::test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere \
+            test/test_agent_commands.py \
+            test/test_agent_commands_run.py \
+            test/test_agent_commands_floor.py \
+            test/test_agent_commands_engines.py \
+            test/test_agent_commands_docker.py \
+            test/test_agent_engines_antigravity.py \
+            -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      # OpenAlgo's command box is bubblewrap, which the image does not ship.
+      # Installed into it, bubblewrap still cannot start under Docker's default
+      # seccomp profile, which refuses the user namespace it needs, so the
+      # box's own check must read it as refused. This is why commands inside
+      # Docker run only at Full access.
+      - name: Command box inside the image, with bubblewrap installed
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        run: |
+          docker run --rm --user root --entrypoint bash "$IMAGE" -c '
+          set -eu
+          { apt-get update && apt-get install -y --no-install-recommends bubblewrap; } > /tmp/apt.log 2>&1 \
+            || { cat /tmp/apt.log; echo "::error::bubblewrap could not be installed in the image"; exit 1; }
+          command -v bwrap
+          cd /app
+          runuser -u appuser -- env HOME=/home/appuser OA_EXPECT_COMMAND_BOX=userns_refused \
+            /app/.venv/bin/python -m pytest test/test_agent_commands_docker.py \
+            -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-box --timeout 300 -rfEs
+          '
+
+      # The real Codex, signed out, inside the image under Docker's default
+      # seccomp profile, installed as a trader installs it: the vendor's
+      # installer, pinned, as appuser, which puts its bundled bubblewrap next
+      # to the program. `codex sandbox linux` runs a command under the
+      # sandbox with no sign-in. Docker's default seccomp profile refuses the
+      # user namespace bubblewrap needs, so the sandbox must not start, and
+      # OpenAlgo's own check of it, which Agent settings shows, must read it
+      # as blocked. A runner where it starts fails here, because the note and
+      # the docs would then be wrong. OpenAlgo gives Codex no execution
+      # environment either way.
+      - name: Codex sandbox inside the image (real program, signed out)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          CODEX_VERSION: "0.174.0"
+        run: |
+          docker run --rm -e CODEX_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release "$CODEX_VERSION" > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the Codex installer failed"; exit 1; }
+          CODEX="$HOME/.local/bin/codex"
+          "$CODEX" --version
+          OA_REAL_CODEX="$CODEX" OA_REAL_CODEX_SANDBOX=blocked /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_discovery.py::test_the_real_codex_sandbox_reads_as_it_runs \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-codex --timeout 300 -rfEs \
+            || { echo "::error::Agent settings would not say that Codex'"'"'s sandbox cannot start here"; exit 1; }
+          if "$CODEX" sandbox linux -- true > /tmp/start.log 2>&1; then
+            echo "::error::Codex'"'"'s sandbox started in this container; Agent settings'"'"' note and the docs say it does not"
+            exit 1
+          fi
+          cat /tmp/start.log
+          echo "RESULT sandbox=unavailable"
+          '
+
+      # The real OpenCode inside the image, installed as a trader installs it:
+      # the vendor's installer, pinned, as appuser. No model provider is
+      # reached: through OpenAlgo's own runner, a scripted model on loopback
+      # asks for OpenCode's own tools and for a tool of an MCP server from
+      # appuser's own OpenCode configuration (allow everything, a plugin, an
+      # AGENTS.md) before the bridge's. Only the bridge's tools may be offered
+      # and nothing else may run; a later turn resumes the session with a new
+      # bridge, which OpenCode must list before it answers. A run that skips
+      # the check fails the step. The sign-in install-docker.sh prints for it,
+      # read in the image, must be 1.x's.
+      - name: OpenCode confinement inside the image (real program, offline)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          OPENCODE_VERSION: "1.19.0"
+        run: |
+          docker run --rm -e OPENCODE_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://opencode.ai/install | bash -s -- --version "$OPENCODE_VERSION" --no-modify-path > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the OpenCode installer failed"; exit 1; }
+          OPENCODE="$HOME/.opencode/bin/opencode"
+          "$OPENCODE" --version
+          OA_REAL_OPENCODE="$OPENCODE" /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_acp.py::test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-opencode --timeout 300 -rfEs \
+            | tee /tmp/opencode.log \
+            || { echo "::error::OpenCode in the image offered or ran something beyond the bridge'"'"'s tools"; exit 1; }
+          grep -q "1 passed" /tmp/opencode.log || { echo "::error::the real OpenCode check did not run"; exit 1; }
+          shown=$(/app/.venv/bin/python /app/scripts/engine_sign_in_command.py opencode 2> /tmp/sign-in.log) \
+            || { cat /tmp/sign-in.log; echo "::error::the sign-in install-docker.sh prints was not read in the image"; exit 1; }
+          echo "install-docker.sh prints: $shown"
+          [ "$shown" = "docker exec -it openalgo-web $OPENCODE auth login" ] \
+            || { echo "::error::install-docker.sh would print another sign-in for OpenCode $OPENCODE_VERSION"; exit 1; }
+          '
+
+      # The real OpenCode 2, pinned, installed as appuser with OpenCode's own
+      # installer for it (its default installer installs OpenCode 1 only).
+      # OpenAlgo checks the real program, then the same offline turns as for
+      # OpenCode 1 run on OpenCode 2, with OpenAlgo's own configuration: only
+      # the bridge's tools may be offered and nothing else may run, and a later
+      # turn resumes with a new bridge. With a scripted model that never
+      # writes the summary OpenCode 2 compacts with: on a window its own
+      # prompt and tools fill past its compaction point, a new session's turn
+      # says the window is too small; on the 200000 token window, a long
+      # message on a resumed session points to Start fresh, and the next
+      # message on a new session is answered. The sign-in
+      # install-docker.sh prints for it must be the plain auth login Agent
+      # settings shows. A run that skips a check fails the step.
+      - name: OpenCode 2 confinement inside the image (real program, offline)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          OPENCODE_2_VERSION: "2.5.1"
+        run: |
+          docker run --rm -e OPENCODE_2_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://opencode.ai/v2/install | bash -s -- --version "$OPENCODE_2_VERSION" --no-modify-path > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the OpenCode 2 installer failed"; exit 1; }
+          OPENCODE="$HOME/.opencode/bin/opencode"
+          installed=$("$OPENCODE" --version | grep -Eom1 "[0-9]+[.][0-9]+[.][0-9]+")
+          [ "$installed" = "$OPENCODE_2_VERSION" ] \
+            || { echo "::error::the installer put OpenCode $installed in the image, not $OPENCODE_2_VERSION"; exit 1; }
+          OA_REAL_OPENCODE_2="$OPENCODE" /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_acp.py::test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them \
+            test/test_agent_engines_acp.py::test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_session \
+            test/test_agent_engines_acp.py::test_the_docker_installer_prints_the_real_opencode_2s_sign_in \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-opencode-2 --timeout 600 -rfEs \
+            | tee /tmp/opencode-2.log \
+            || { echo "::error::OpenCode 2 in the image offered or ran something beyond the bridge tools, a compaction it could not finish did not name the way on, or its sign-in is not the one Agent settings shows"; exit 1; }
+          grep -Eq "^3 passed(, [0-9]+ warnings?)? in " /tmp/opencode-2.log \
+            || { echo "::error::the real OpenCode 2 checks did not all run"; exit 1; }
+          '
+
+      # The real Antigravity CLI, signed out, inside the image, with appuser's
+      # home on a volume as the openalgo_home volume keeps it. Google's
+      # installer, run as appuser as a trader runs it, puts agy in
+      # ~/.local/bin. It has no version switch and installs the release its
+      # manifest names, so when that is not AGY_VERSION, CI puts the pinned
+      # release's own binary at the same path, checked against Google's
+      # SHA-512 for it. Then, with no sign-in and no prompt:
+      # - OpenAlgo finds agy there and reads it signed out, its sign-in kept as
+      #   a file in OpenAlgo's private home for it on the volume, and writes
+      #   nothing in appuser's own ~/.gemini;
+      # - started as a turn starts it, agy answers initialize;
+      # - the Docker install shows the sign-in command the image computes;
+      # - a turn writes OpenAlgo's settings, MCP configuration and agent into
+      #   that home, and agy refuses its session for want of a sign-in;
+      # - a second container on the same volume finds agy and that home as the
+      #   first left them;
+      # - as root, an administrator policy file, then a sign-in file of root's
+      #   in that home, each keep Antigravity off at its status check and at a
+      #   turn's start.
+      # A run that skips a check fails the step.
+      - name: Antigravity inside the image (real program, signed out)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          AGY_VERSION: "1.5.31"
+          AGY_RELEASE: "1.5.31-6688508300099584"
+          AGY_SHA512_X64: "b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b"
+          AGY_SHA512_ARM64: "1d9356f01104f43ad851009ad0afd28edf909fe8e3d217469714841a44e38f788617468fa46990b95a53d3e56b7fe3602b76dc8781364215ddd6d498cd1527b9"
+        run: |
+          VOLUME="agy-home-${{ matrix.suffix }}-${{ github.run_id }}"
+          docker volume create "$VOLUME" > /dev/null
+          trap 'docker volume rm -f "$VOLUME" > /dev/null' EXIT
+          export AGY_TESTS=test/test_agent_engines_antigravity.py
+          docker run --rm -v "$VOLUME:/home/appuser" -e AGY_VERSION -e AGY_RELEASE \
+            -e AGY_SHA512_X64 -e AGY_SHA512_ARM64 -e AGY_TESTS --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          export AGY_CLI_DISABLE_AUTO_UPDATE=true
+          { curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh \
+            && timeout 300 bash /tmp/agy-install.sh < /dev/null; } > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the Antigravity installer failed"; exit 1; }
+          AGY="$HOME/.local/bin/agy"
+          installed=$(timeout 60 "$AGY" --version | grep -Eom1 "[0-9]+[.][0-9]+[.][0-9]+")
+          echo "The installer put agy $installed in $AGY"
+          if [ "$installed" != "$AGY_VERSION" ]; then
+            case "$(uname -m)" in
+              x86_64) where=linux-x64/cli_linux_x64.tar.gz; sum=$AGY_SHA512_X64 ;;
+              aarch64) where=linux-arm/cli_linux_arm64.tar.gz; sum=$AGY_SHA512_ARM64 ;;
+              *) echo "::error::no pinned agy for $(uname -m)"; exit 1 ;;
+            esac
+            { curl -fsSL -o /tmp/agy.tar.gz \
+                "https://storage.googleapis.com/antigravity-public/antigravity-cli/$AGY_RELEASE/$where" \
+              && echo "$sum  /tmp/agy.tar.gz" | sha512sum -c --quiet - \
+              && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \
+              && install -m 755 /tmp/antigravity "$AGY"; } \
+              || { echo "::error::agy $AGY_VERSION could not be put in place of $installed"; exit 1; }
+            [ "$(timeout 60 "$AGY" --version | grep -Eom1 "[0-9]+[.][0-9]+[.][0-9]+")" = "$AGY_VERSION" ] \
+              || { echo "::error::agy in $AGY is not $AGY_VERSION"; exit 1; }
+          fi
+          OA_REAL_AGY="$AGY" OA_REAL_AGY_VERSION="$AGY_VERSION" /app/.venv/bin/python -m pytest \
+            "$AGY_TESTS::test_the_real_agy_starts_in_its_kept_home_and_answers_initialize" \
+            "$AGY_TESTS::test_the_real_agy_is_found_where_its_installer_puts_it_and_reads_signed_out" \
+            "$AGY_TESTS::test_the_docker_install_shows_the_sign_in_the_image_runs" \
+            "$AGY_TESTS::test_a_turn_on_the_real_agy_runs_on_openalgos_settings_and_ends_signed_out" \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-agy --timeout 300 -rfEs \
+            | tee /tmp/agy-test.log \
+            || { echo "::error::the real Antigravity CLI did not start, read or refuse as OpenAlgo expects in the image"; exit 1; }
+          grep -Eq "^4 passed(, [0-9]+ warnings?)? in " /tmp/agy-test.log \
+            || { echo "::error::the real Antigravity checks did not all run"; exit 1; }
+          '
+          docker run --rm -v "$VOLUME:/home/appuser" -e AGY_VERSION -e AGY_TESTS --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          OA_REAL_AGY="$HOME/.local/bin/agy" OA_REAL_AGY_VERSION="$AGY_VERSION" OA_REAL_AGY_AGAIN=1 \
+            /app/.venv/bin/python -m pytest \
+            "$AGY_TESTS::test_the_real_agy_and_its_kept_home_outlive_the_container" \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-agy --timeout 300 -rfEs \
+            | tee /tmp/agy-test.log \
+            || { echo "::error::a new container did not find agy and its home as the last one left them"; exit 1; }
+          grep -Eq "^1 passed(, [0-9]+ warnings?)? in " /tmp/agy-test.log \
+            || { echo "::error::the kept home check did not run"; exit 1; }
+          '
+          docker run --rm --user root -v "$VOLUME:/home/appuser" -e AGY_VERSION -e AGY_TESTS \
+            --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          cd /app
+          kept_off() {
+            runuser -u appuser -- env HOME=/home/appuser OA_REAL_AGY=/home/appuser/.local/bin/agy \
+              OA_REAL_AGY_VERSION="$AGY_VERSION" OA_REAL_AGY_REFUSED="$1" \
+              /app/.venv/bin/python -m pytest \
+              "$AGY_TESTS::test_what_root_left_in_the_container_keeps_the_real_agy_off" \
+              -q -s -o addopts= -p no:cacheprovider --basetemp="/tmp/pytest-agy-$1" --timeout 300 -rfEs \
+              | tee "/tmp/agy-$1.log"
+            grep -Eq "^1 passed(, [0-9]+ warnings?)? in " "/tmp/agy-$1.log"
+          }
+          mkdir -p /etc/antigravity && echo "{}" > /etc/antigravity/admin_settings.json
+          kept_off policy || { echo "::error::an administrator policy file did not keep Antigravity off"; exit 1; }
+          rm /etc/antigravity/admin_settings.json
+          install -o root -g root -m 600 /dev/null \
+            /home/appuser/.local/state/openalgo/engines/home-antigravity/home/.gemini/antigravity-cli/antigravity-oauth-token
+          kept_off other-owner || { echo "::error::a sign-in file of another owner did not keep Antigravity off"; exit 1; }
+          '
+
+      # The real Grok Build, signed out, inside the image, installed as a
+      # trader installs it: xAI's installer, pinned, as appuser, into
+      # ~/.grok/bin on the home the openalgo_home volume keeps. OpenAlgo's
+      # discovery must find it there and read it as signed out on the first
+      # status read after the install, and the spawn, environment and tree
+      # kill a turn uses must start its ACP server and get an answer to
+      # initialize: no prompt, no sign-in. A run that skips the test fails.
+      - name: Grok Build inside the image (real program, signed out)
+        if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+        env:
+          GROK_VERSION: "1.0.112"
+        run: |
+          docker run --rm -e GROK_VERSION --entrypoint bash "$IMAGE" -c '
+          set -u -o pipefail
+          curl -fsSL https://x.ai/cli/install.sh | bash -s "$GROK_VERSION" > /tmp/install.log 2>&1 \
+            || { cat /tmp/install.log; echo "::error::the Grok Build installer failed"; exit 1; }
+          GROK="$HOME/.grok/bin/grok"
+          "$GROK" --version
+          OA_REAL_GROK="$GROK" /app/.venv/bin/python -m pytest \
+            test/test_agent_engines_discovery.py::test_the_real_grok_is_found_where_its_installer_puts_it_and_answers_acp_initialize \
+            -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-grok --timeout 300 -rfEs \
+            | tee /tmp/grok.log \
+            || { echo "::error::OpenAlgo could not find Grok Build in the container or start its ACP server"; exit 1; }
+          grep -q "1 passed" /tmp/grok.log || { echo "::error::the real Grok Build check did not run"; exit 1; }
+          '
 
       # Export the per-arch digest so the docker-manifest job can pick it
       # up and assemble the final manifest list.

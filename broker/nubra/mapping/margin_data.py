@@ -118,7 +118,7 @@ def parse_margin_response(response_data):
     """
     Parse the Nubra V3 funds_required response into the OpenAlgo standard format.
 
-    V3 response:
+    V3 response (amounts in paise; this function returns rupees):
     {
       "code": 1,
       "marginInfo": {"totalMargin": 0, "message": null},
@@ -154,9 +154,12 @@ def parse_margin_response(response_data):
             )
             return {"status": "error", "message": str(message)}
 
-        total_margin = float(margin_info.get("totalMargin", 0) or 0)
-        total_funds_required = float(response_data.get("totalFundsRequired", 0) or 0)
-        total_charges = float(brokerage_info.get("totalChargesFloat", 0) or 0)
+        # Nubra states money in paise, as it does for prices: a 65 lot NIFTY future
+        # (notional Rs 16.9 lakh) came back as totalMargin 19157814, which is Rs 1.92
+        # lakh (11% of notional) once divided, and charges of 8421.68 are Rs 84.22.
+        total_margin = float(margin_info.get("totalMargin", 0) or 0) / 100
+        total_funds_required = float(response_data.get("totalFundsRequired", 0) or 0) / 100
+        total_charges = float(brokerage_info.get("totalChargesFloat", 0) or 0) / 100
 
         # Return standardized format matching the OpenAlgo API specification.
         # V3 gives no span/exposure split; report the blocked margin as span and

@@ -9,7 +9,7 @@ registry around it.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, MutableMapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -19,8 +19,17 @@ from services.agent.frames import Frame
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from services.agent.commands.engine import EngineCommands
 
-_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,127}")
+#: The longest model id a turn takes, whole: an engine's listing offers no
+#: longer one (``model_id_ok``).
+MAX_MODEL_ID_CHARS = 128
+_MODEL_ID = re.compile(rf"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{{0,{MAX_MODEL_ID_CHARS - 1}}}")
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def model_id_ok(model: str) -> bool:
+    """Whether a turn takes ``model``: no flag lookalike, at most
+    :data:`MAX_MODEL_ID_CHARS` characters."""
+    return _MODEL_ID.fullmatch(model) is not None
 
 
 class BridgeMount(Protocol):
@@ -42,8 +51,24 @@ class BridgeMount(Protocol):
         """The stdio server entry mounted under :attr:`name`."""
         ...
 
+    @property
+    def mcp_http(self) -> dict[str, Any]:
+        """The HTTP endpoint mounted under :attr:`name` for an ``acp_http`` engine:
+        ``url`` and ``headers``, its bearer among them."""
+        ...
+
     def bare_name(self, qualified: str) -> str | None:
         """The bridge tool ``qualified`` names, or None for anything else."""
+        ...
+
+    @property
+    def listed(self) -> bool:
+        """Whether the engine has asked this session for its tool list. Never blocks."""
+        ...
+
+    def received(self, tool: str) -> int:
+        """How many calls of ``tool`` reached the bridge this turn, refused ones
+        included. Never blocks."""
         ...
 
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
@@ -168,7 +193,7 @@ class TurnRequest:
     commands: EngineCommands | None = None
 
     def __post_init__(self) -> None:
-        if self.model is not None and not _MODEL_ID.fullmatch(self.model):
+        if self.model is not None and not model_id_ok(self.model):
             raise ValueError("bad engine model id")
         if self.session_id is not None and not _SESSION_ID.fullmatch(self.session_id):
             raise ValueError("bad engine session id")
@@ -206,6 +231,9 @@ class Step:
             order before stdin closes.
         relaunch: Stop this process and start the CLI again with what
             :meth:`TurnProtocol.launch` returns next; the frames are dropped.
+        engine_said: The engine's own words for the failure an error frame in
+            ``frames`` explains, keys and account ids masked: for the log,
+            never for the trader.
     """
 
     frames: list[Frame] = field(default_factory=list)
@@ -215,16 +243,43 @@ class Step:
     kill: bool = False
     send: list[bytes] = field(default_factory=list)
     relaunch: bool = False
+    engine_said: str | None = None
+
+
+#: How long a stopped turn usually gets to end itself before its tree is killed.
+INTERRUPT_GRACE_S = 0.75
+
+
+def never() -> bool:
+    """A Stop that never comes, for a launch outside a runner."""
+    return False
+
+
+@dataclass(frozen=True)
+class Launched:
+    """How a turn's program was started: its argv, environment and folder."""
+
+    argv: tuple[str, ...]
+    env: Mapping[str, str]
+    cwd: Path
 
 
 class TurnProtocol(Protocol):
     """One engine's wire protocol for one turn. Called only on the turn's ``-out`` thread."""
 
-    def launch(self, run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
+    def launch(
+        self,
+        run_folder: Path,
+        env: MutableMapping[str, str],
+        cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
         """Write the run files into ``run_folder`` and return the arguments after the program.
 
         Called again for a relaunch. ``env`` is the child's environment, to
-        which a protocol may add the values its arguments name.
+        which a protocol may add the values its arguments name. ``cancelled``
+        says whether the turn was stopped; a protocol that waits before it can
+        launch stops waiting once it is true, and the runner then ends the turn
+        without starting the program.
         """
         ...
 
@@ -240,10 +295,19 @@ class TurnProtocol(Protocol):
         """Called on every pass of the read loop, with ``time.monotonic()``."""
         ...
 
+    def on_stderr(self, line: bytes) -> Step:
+        """One stderr line, without its newline. The line is logged either way."""
+        ...
+
     def interrupt(self) -> list[bytes]:
         """The stdin lines that ask the CLI to stop its turn, sent on Stop before the
         kill; empty when it has no such request."""
         ...
+
+    #: How long a stopped turn may take to end itself after :meth:`interrupt`
+    #: before its tree is killed. Read at every check, so it may grow while the
+    #: protocol ends the turn.
+    interrupt_grace_s: float
 
     #: Whether :meth:`steer` passes pictures on; one that does not is never given any.
     steers_images: bool
@@ -256,6 +320,32 @@ class TurnProtocol(Protocol):
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
         """The terminal frames for a child that exited before its turn finished."""
+        ...
+
+    def unfinished(self) -> Violation | None:
+        """The breach of a tool of the CLI's own still running when the turn ended
+        (Stop, a limit, an exit), or None. A protocol that judges each such call when
+        it starts has none."""
+        ...
+
+    def settle(self, launched: Launched, breached: bool) -> str | None:
+        """Called once the turn's tree is gone and before its conversation is
+        released, with how the program was started.
+
+        Security invariant: an engine that keeps its sessions where another
+        program may take up one left unfinished (OpenCode 2.x, whose background
+        service takes up a busy session) must leave none such behind. After a
+        breach the session goes without a copy.
+
+        Returns:
+            The session the conversation goes on with, "" for none, or None
+            when nothing changed.
+        """
+        ...
+
+    def close(self) -> None:
+        """Called once the turn is over, however it ended, even when the program never
+        started: frees what :meth:`launch` took for the turn."""
         ...
 
 

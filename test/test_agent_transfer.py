@@ -43,6 +43,7 @@ B64_TOKEN = "OTc4ZGM2YjEtNzQ4Ny00YzBkLWE1YWYtNDM5ZjQw"
 BETA = f"https://tools.example.com/api/mcp/s/{B64_TOKEN}/mcp?ws={CONNECTOR_TOKEN}"
 BETA_AS_HELD = "https://tools.example.com"
 IMPORTED = 'imported from "OpenAlgo export of'
+ACCOUNT_NUMBER = "planted-account-4411"
 
 LIVE_NOTES = [
     '- 2026-12-01 · from chat "Morning" · prefers weekly expiries',
@@ -52,7 +53,7 @@ LIVE_NOTES = [
 GONE_NOTES = [
     "- 2026-11-01 · trades BANKNIFTY on Thursdays · until 2026-11-02",
     "- ~~2026-11-03 · risks 2% a trade~~ · superseded 2026-11-04",
-    "- 2026-12-03 · my account number ends 4411",
+    f"- 2026-12-03 · my account number ends {ACCOUNT_NUMBER}",
 ]
 ARCHIVE = "- 2026-10-01 · liked FINNIFTY once · moved 2026-11-01"
 
@@ -376,7 +377,7 @@ class TestExport:
 
         for planted in PLANTED:
             assert planted not in text, planted
-        for gone in ("BANKNIFTY", "risks 2%", "account number", "4411"):
+        for gone in ("BANKNIFTY", "risks 2%", "account number", ACCOUNT_NUMBER):
             assert gone not in text, gone
         connector = entries(download(client))["connectors.json"]["connectors"][0]
         assert connector["url"] == "https://mcp.example.com"

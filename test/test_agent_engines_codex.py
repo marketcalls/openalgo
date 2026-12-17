@@ -516,6 +516,20 @@ class TestTurns:
         assert "thread/inject_items" not in methods
         assert len(hooks.sessions) == 1, "the thread id is the same after a compaction"
 
+    def test_a_command_in_a_compactions_turn_kills_the_tree(self, engines):
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+        set_knobs(engines.home, "codex", compact="command")
+
+        frames, run = play(request(session_id=first.session_id, compact=True), hooks.hooks())
+
+        (breach,) = hooks.breaches
+        assert breach.reason == "tool" and breach.engine_kind == "codex"
+        assert error_of(frames) == BREACH
+        assert "compaction" not in kinds(frames)
+        assert process_gone(run.pid)
+
     def test_a_compaction_that_fails_says_so(self, engines):
         hooks = Recorder()
         play(request(), hooks.hooks())
@@ -776,6 +790,17 @@ class TestLiveStatus:
 
 
 class TestBridge:
+    def test_a_bare_bridge_token_codex_prints_is_logged_hidden(self, engines, mounted, tmp_path):
+        token = mounted.mcp_server["env"][bridge_host.TOKEN_ENV]
+        set_knobs(engines.home, "codex", stderr_first=[f"mcp server oa env {token}\n"])
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert text(frames) == ANSWER
+        logged = b"".join(path.read_bytes() for path in (tmp_path / "log" / "engines").iterdir())
+        assert b"mcp server oa env [hidden]" in logged
+        assert token.encode() not in logged
+
     def test_a_bridge_call_is_tool_start_then_tool_end(self, engines, mounted):
         set_knobs(
             engines.home, "codex", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
