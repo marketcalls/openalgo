@@ -687,7 +687,9 @@ def test_no_model_is_told_web_or_typed_figures_are_never_drawn(model: Any) -> No
     for text in (prompt, *(" ".join(described[tool].split()) for tool in VIEW_TOOLS)):
         for wording in NEVER_DRAWN:
             assert wording not in text, wording
-    assert re.search(r"figures from a web page[^.;]*: render_ui", prompt), "no route to render_ui"
+    assert re.search(r"figures from a web page[^.;]* render_ui", prompt, re.IGNORECASE), (
+        "no route to render_ui"
+    )
     assert "WebSources" in prompt
     assert "Numbers typed by the assistant" in prompt
     assert "Never type a price, candle, open interest or Greek" in prompt

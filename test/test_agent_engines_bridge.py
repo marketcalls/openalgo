@@ -12,6 +12,7 @@ import ast
 import dataclasses
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -788,6 +789,23 @@ def test_the_guide_tool_answers_the_openui_reference_and_the_live_guidance(bridg
     assert live["content"][0]["text"] == prompts.UI_GUIDES["live"]
     assert prompts.LIVE_SECTION.body.strip() in prompts.UI_GUIDES["live"]
     assert unknown["isError"] is True and "openui, live" in unknown["content"][0]["text"]
+
+
+def test_the_guide_names_the_drawing_tools_as_an_engine_that_prefixes_them_calls_them(bridge):
+    """Claude Code read a bare render_ui in the guide, called it bare and was refused."""
+    with bridge.open_session(_context(), tool_prefix="mcp__{server}__") as session:
+        prefix = f"mcp__{session.name}__"
+        client = _client(session)
+        try:
+            client.initialize()
+            openui = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+        finally:
+            client.close()
+
+    text = openui["content"][0]["text"]
+    assert f"{prefix}render_ui" in text
+    assert re.findall(r"(?<!\w)(?:render_ui|show_data|read_ui_guide)(?!\w)", text) == []
+    assert "root = " in text
 
 
 def test_a_bot_without_the_live_toolkit_is_offered_only_the_openui_guide(bridge):

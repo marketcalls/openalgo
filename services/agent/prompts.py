@@ -898,7 +898,7 @@ VISUALIZATION_SECTION = PromptSection(
     key="visualization",
     title="WHEN TO DRAW SOMETHING",
     order=55,
-    toolkits=frozenset({"instrument", "market", "openui", "viz"}),
+    toolkits=frozenset({"instrument", "market", "openui", "show_data", "viz"}),
     body="""
 Pick the renderer by what the data is:
 
@@ -932,9 +932,10 @@ shown only as a table that says so: to chart a year of history read weekly
 candles, for longer monthly.
 
 show_data draws only what a tool read this turn and never takes a figure.
-Figures from the web, the operator or your own working go to render_ui where
-offered; with neither tool, write a markdown table. Never draw a chart out of characters or as an image. A drawing tool
-answers with one line: say what it shows, never list its figures again.
+Figures from the web, the operator or your own working are drawn as a view
+where one is offered, else written as a markdown table. Never draw a chart out
+of characters or as an image. A drawing tool answers with one line: say what it
+shows, never list its figures again.
 """,
 )
 
@@ -1046,13 +1047,11 @@ OPENUI_POINTER_SECTION = replace(
     OPENUI_LANG_SECTION,
     title="DRAWING A VIEW",
     body=f"""
-Asked to chart or visualise, draw the view in your first answer, not only a table:
-
-- what a tool read this turn: show_data, by its result label, where offered;
-- figures from a web page, the operator or your own working (shareholding,
-  fundamentals, macro), or a view of several panels: render_ui. Cite the pages
-  in WebSources; figures with no page are labelled "Numbers typed by the
-  assistant". A price, candle, open interest or Greek is read, never typed.
+Asked to chart or visualise, draw the view in your first answer, not only a
+table. Figures from a web page, the operator or your own working (shareholding,
+fundamentals, macro), or a view of several panels, are drawn with render_ui.
+Cite the pages in WebSources; figures with no page are labelled "Numbers typed
+by the assistant". A price, candle, open interest or Greek is read, never typed.
 
 Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
 conversation and write the markup the way it shows, never from memory.
@@ -1141,9 +1140,9 @@ DRAW_DELIBERATELY_SECTION = PromptSection(
     order=70,
     toolkits=frozenset({"openui", "show_data"}),
     body="""
-Visualizations are deliberate: draw one when a chart, a table of positions or a
-set of cards genuinely reads better than prose. An ordinary answer stays
-markdown.
+Visualizations are deliberate: draw one with show_data or render_ui when a
+chart, a table of positions or a set of cards genuinely reads better than prose.
+An ordinary answer stays markdown.
 """,
 )
 
@@ -1831,10 +1830,15 @@ CALLED_BY_NAME = (
 _CALLED_BY_NAME = re.compile(r"(?<!\w)(?:" + "|".join(CALLED_BY_NAME) + r")(?!\w)")
 
 
-def called_in_full(section: PromptSection, prefix: str) -> PromptSection:
-    """``section`` with each mention of a tool of :data:`CALLED_BY_NAME` written ``prefix``
+def tools_in_full(text: str, prefix: str) -> str:
+    """``text`` with each mention of a tool of :data:`CALLED_BY_NAME` written ``prefix``
     and its name."""
-    body = _CALLED_BY_NAME.sub(lambda found: prefix + found.group(0), section.body)
+    return _CALLED_BY_NAME.sub(lambda found: prefix + found.group(0), text) if prefix else text
+
+
+def called_in_full(section: PromptSection, prefix: str) -> PromptSection:
+    """``section`` with its tools named as :func:`tools_in_full` names them."""
+    body = tools_in_full(section.body, prefix)
     return section if body == section.body else replace(section, body=body)
 
 
