@@ -58,6 +58,7 @@ import {
 } from './engineRequests'
 import { failureOf } from './failedActions'
 import { putTurnStatus } from './liveStatus'
+import { readMcpApp } from './mcpApps/app'
 import { mergeMedia, readMedia } from './media'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import type { AgentReport } from './reports'
@@ -682,6 +683,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           const call = draft.tools.find((tool) => tool.id === frame.tool_id)
           if (call) {
             call.media = mergeMedia(call.media ?? [], readMedia(frame.items))
+            scheduleFlush()
+          }
+          break
+        }
+        case 'mcp_app': {
+          const call = draft.tools.find((tool) => tool.id === frame.tool_id)
+          const app = readMcpApp(frame)
+          if (call && app && !call.app) {
+            call.app = app
             scheduleFlush()
           }
           break

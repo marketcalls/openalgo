@@ -8,14 +8,51 @@ fix, live in [docs/releases](releases/).
 
 ## [2.0.4.3] - not yet released
 
+### Agent: a connector's own view in the chat (MCP Apps)
+
+- **A connector that draws shows its drawing.** When a connector's tool comes
+  with its own view (the MCP Apps extension, as the public Excalidraw
+  connector's Draw Diagram does), the view shows in the chat in place of that
+  tool step, with the connector's earlier steps on one line above it ("Used
+  Excalidraw: Read me"). It shows in bot chats and in the /trading Assistant
+  panel, follows the light, dark and Analyzer themes, opens full screen with
+  the expand button, and comes back when you reload the chat. The model still
+  reads the tool's text answer.
+- **Used in this session.** A button in the chat header, and in the /trading
+  panel's header, lists what the chat used: its connectors, skills and web
+  search. It shows only once the chat used something.
+- **Show its views in chat.** A switch on each connector's Configuration tab,
+  shown for a connector whose tools have views, on by default. Off, the tool
+  still runs and the bot answers in words. Telegram and WhatsApp replies, and
+  routine results sent as text to Telegram, WhatsApp, Slack or Discord, never
+  show a view either, and the bot is told so, so it never says a diagram
+  appeared.
+- **A view is locked in.** It runs in a sandboxed frame with no origin of its
+  own: it never sees OpenAlgo's cookies, pages or API, loads only from the
+  hosts its connector declared, and cannot open a page or a popup unless you
+  agree. It can call only its own connector's tools, through that
+  connector's Allow, Ask first and Blocked settings, never OpenAlgo's
+  trading or account tools. An Ask first call from a view runs once, on the
+  approval its dialog opened, and is written to the audit trail like the
+  bot's own, marked as coming from the view. A view whose connector now
+  points to another server reaches nothing. A message a view sends shows in
+  the chat as "From <connector>: ...", and a view goes full screen on its own
+  only after you clicked in it. A tool only its view may call is never
+  offered to the bot or read by its live views. The flag button on a view shows what it may reach, copies the
+  details to report it, and switches off views from that connector.
+- **Upgrade from 2.0.4.2.** One nullable column, `show_views` on the
+  connectors table, is added on start; existing rows read as on and no row
+  is rewritten. Existing connectors, chats and their stored steps work as
+  before.
+
 ### Agent: Antigravity as an engine
 
 - **Google Antigravity answers chats.** Install Google's Antigravity CLI
   (`agy`, 1.5.30 or newer) on the machine running OpenAlgo, find it in Agent
-  settings under Engines, sign in with Google, run its safety test, turn it
-  on and add it as a model. It answers in the Agent chat, bots, routines and
-  the /trading Assistant panel with the same tool steps, usage lines and Stop
-  as the other engines.
+  settings under Engines, sign in with Google, run its safety test and turn
+  it on for chats, then pick it in a chat's model menu. It answers in the
+  Agent chat, bots, routines and the /trading Assistant panel with the same
+  tool steps, usage lines and Stop as the other engines.
 - **Sign in from Agent settings, wherever OpenAlgo runs.** Sign in with
   Google starts Antigravity's own sign-in and shows Open Google sign-in,
   which opens Google's page in your browser. Sign in there, then paste the
@@ -64,8 +101,10 @@ fix, live in [docs/releases](releases/).
   stopped, with a sentence saying why.
 - **Windows, macOS, Linux and Docker.** In OpenAlgo's Docker install,
   install Antigravity inside the container and sign in with the command
-  Agent settings shows; the program and the sign-in stay on the
-  `openalgo_home` volume, so an image update keeps them. On Linux and macOS
+  Agent settings shows; `install-docker.sh` offers to install it with Claude
+  Code, Codex, Grok Build and OpenCode. The program and the sign-in stay on the
+  `openalgo_home` volume, so an image update or a recreated container keeps
+  them. On Linux and macOS
   Antigravity's own home is under `~/.local/state/openalgo/engines`, so the
   sign-in also survives a restart.
 
@@ -73,10 +112,10 @@ fix, live in [docs/releases](releases/).
 
 - **OpenCode answers chats.** Install OpenCode (`npm install -g opencode-ai`)
   on the machine running OpenAlgo, find it in Agent settings under Engines,
-  run its safety test, turn it on and add it as a model. It answers in the
-  Agent chat, bots, routines and the /trading Assistant panel as Claude Code
-  and Codex do: the same tool steps, order approvals as cards in the chat and
-  the Inbox, usage lines and Stop.
+  run its safety test and turn it on for chats, then pick it in a chat's
+  model menu. It answers in the Agent chat, bots, routines and the /trading
+  Assistant panel as Claude Code and Codex do: the same tool steps, order
+  approvals as cards in the chat and the Inbox, usage lines and Stop.
 - **Its free models need no sign-in.** With no sign-in stored, OpenCode runs
   its free models, and Agent settings says so. To use a provider you have an
   account with, run `opencode auth login` on that machine. OpenAlgo never sees
@@ -121,6 +160,40 @@ fix, live in [docs/releases](releases/).
   (the `docker exec` form in a container), or a model from another sign-in.
   OpenCode Go with no active plan or a bad key says to check the plan and
   the key. The key and your workspace are never shown.
+- **In OpenAlgo's Docker install.** `install-docker.sh` offers to install
+  OpenCode in the container with Claude Code, Codex, Grok Build and
+  Antigravity, with OpenCode's default installer, which installs OpenCode 1.
+  To choose OpenCode 2, run `opencode upgrade --major` in the container, or
+  OpenCode's installer for it (`https://opencode.ai/v2/install`) with a
+  pinned `--version`; OpenAlgo then runs it in its own OpenCode 2 profile,
+  with its own sign-in. The installer prints the sign-in for the release in
+  the container (`opencode auth login` on 1.x, `auth login --standalone` in
+  OpenAlgo's own profile for this install on 2.x), the command Agent
+  settings shows.
+- **A long OpenCode 2 chat it cannot shorten.** OpenCode 2 shortens a long
+  chat's session itself before it goes on. When it cannot, the reply now
+  says "OpenCode could not shorten this long chat to go on with it. Choose
+  Start fresh in the context ring beside Send, or press Ctrl+Shift+K in the
+  message box, then send your message again. Or start a new chat." in place
+  of a general provider error that said to try again, which would meet the
+  same long session. When it meets this on a session the reply has just
+  opened, Start fresh would not help: the model's context window cannot
+  hold OpenCode 2's own instructions and tools, so the reply says "This
+  model's context window is too small for OpenCode 2 to answer in. Choose an
+  OpenCode model with a larger context window and send your message again,
+  or start a new chat on another model." When the reply's own tool results
+  filled the window of a session it opened, the reply says so: "This
+  reply's own tool results filled the model's context window, and OpenCode
+  2 could not make room to answer. Ask for less in one message, choose an
+  OpenCode model with a larger context window, or start a new chat on
+  another model."
+- **OpenCode 2 stays on when a model asks for a tool it does not have.**
+  OpenCode 2.5.1 refuses a call of one of its own tools that OpenAlgo keeps
+  out with words of its own, and nothing runs. OpenAlgo read that refusal as
+  a tool that ran, ended the reply and switched OpenCode off; it now reads
+  it as the refusal it is, and the reply goes on. That holds too for a
+  made-up tool name longer than 64 characters, and for the name of a tool
+  an earlier reply offered.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)
@@ -182,6 +255,30 @@ fix, live in [docs/releases](releases/).
 - OpenCode runs on Windows, macOS and Linux, and in the Docker install. On
   macOS and Linux its record of each chat is kept in your home folder, so a
   chat goes on after a restart.
+
+### Agent: one model menu for every AI
+
+- **AI, then Model, then Thinking.** The chat's model menu lists every AI
+  you have connected: each engine that is on for chats and passed its safety
+  test, the ChatGPT plan once you sign in, OpenAI and Anthropic with a stored
+  key, the provider a LiteLLM key serves, and your local servers. Pick an
+  AI, then one of its models, then how hard it thinks (Auto, Low, Medium or
+  High). A model you have not added yet is added when you pick it, so you no
+  longer leave the chat to add one in Agent settings. The same menu is in
+  the chat header, a bot's default model and the /trading Assistant panel.
+- **An engine opens the chat by itself.** When an engine that passed its
+  safety test is switched on for chats, or passes the test while it is on,
+  and it has no model yet, OpenAlgo adds its default model, which the menu
+  lists first as Its default model. An install with only an engine then
+  reaches the Agent chat. An engine that already has a model, on or switched
+  off, gets no other, and the test OpenAlgo runs by itself after an update
+  adds none.
+- **The Engines page installs, signs in, tests and switches.** Its Model to
+  add list and Add as model button are gone: an engine's models are in the
+  chat's model menu. Your saved models keep their ids, so bots, routines and
+  conversations stay on the model they had.
+- **A model you switched off stays out of the menu.** If it was your only
+  one, the chat says to switch it back on in Agent settings > Models.
 
 ### Agent: describe a strategy and the agent backtests it on your data
 
@@ -339,6 +436,25 @@ fix, live in [docs/releases](releases/).
   confirm Full access can no longer put a bot or a chat back at Full access
   after another request lowered it: the save is one conditional write, and
   such a request is asked to confirm instead.
+
+### Agent: Search, Inbox, Automations and New chat as one row of icons
+
+- **One row at the top of the chat sidebar.** A Search pill, then round icons
+  for the Inbox, Automations and New chat, after the button that collapses
+  the sidebar. The wide New chat button, the Inbox and Automations rows and
+  the Search chats field are gone, with no setting to bring them back.
+- **The Inbox icon carries the count** of what waits on you as a small badge
+  (9+ above nine), and its tooltip and screen reader label say the number. It
+  is filled while the Inbox is open.
+- **Ctrl+K (Cmd+K on a Mac) goes to Search** from anywhere on the Agent page,
+  expanding a collapsed sidebar first. Search finds messages in your chats as
+  the Search chats field did, in the same place. Escape clears it and keeps
+  it focused; in an empty pill, Escape is left to the page. On a narrow
+  touch screen the pill drops its magnifier so the word Search fits; the
+  sidebar keeps its 256 px.
+- **A collapsed sidebar keeps every icon** in a column: Show conversations,
+  Search, Inbox, Automations and New chat. Before, it held only the first and
+  the last, and the Inbox did not open there from its link.
 
 ## [Unreleased]
 

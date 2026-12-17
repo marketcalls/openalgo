@@ -174,7 +174,7 @@ export function modelRow(overrides: Partial<AgentModel> = {}): AgentModel {
   }
 }
 
-/** The row "Add as model" makes for an engine: `<kind>/<model id>`, or `<kind>/default`. */
+/** An engine's model row: `<kind>/<model id>`, or `<kind>/default` for the model it picks itself. */
 export function engineModelRow(
   kind: EngineSnapshot['kind'],
   title: string,

@@ -23,6 +23,7 @@ from agent_engines_harness import (
     calls,
     confine,
     isolate,
+    its_default_row,
     scratch_agent_db,
     set_knobs,
     signed_in,
@@ -110,14 +111,12 @@ def work(tmp_path: Path) -> Path:
 
 
 def ready(app: Any, kind: str) -> int:
-    """``kind`` tested, on for chats, and added as a model; its model id."""
+    """``kind`` tested and on for chats, which adds its default model's row; that row's id."""
     client = signed_in(app, USER)
     confine(kind)
     switched = client.put(f"{ENGINES}/{kind}", json={"enabled": True})
     assert switched.status_code == 200, switched.get_json()
-    added = client.post(f"{ENGINES}/{kind}/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
-    return int(added.get_json()["data"]["id"])
+    return int(its_default_row(kind)["id"])
 
 
 def commands_at(level: str | None, work: Path) -> None:

@@ -208,6 +208,10 @@ export interface McpConnector {
   auth_method: McpAuthMethod | null
   /** Custom rows: what its server said about itself. Null for builtin and module rows. */
   server_info: McpServerInfo | null
+  /** A tool its last test listed ships its own view (MCP Apps). */
+  has_views: boolean
+  /** "Show its views in chat": on unless the trader switched it off. */
+  show_views: boolean
 }
 
 export interface McpModuleHighlight {
@@ -336,6 +340,8 @@ export interface McpConnectorPatch {
   default_permission?: McpPermission
   /** Module rows with header auth: the trader's value, which runs the test; null removes it and switches the row off. */
   header_value?: string | null
+  /** "Show its views in chat". */
+  show_views?: boolean
 }
 
 /** The outcome of one connection test. A failure is `ok: false`, not an HTTP error. */
@@ -594,6 +600,8 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     oauth: normalizeOAuth(raw.oauth),
     auth_method: source === 'custom' ? normalizeAuthMethod(raw.auth_method) : null,
     server_info: source === 'custom' ? normalizeServerInfo(raw.server_info) : null,
+    has_views: raw.has_views === true,
+    show_views: raw.show_views !== false,
   }
 }
 

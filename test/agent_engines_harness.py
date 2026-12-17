@@ -23,6 +23,7 @@ import sys
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
 BIN = FIXTURES / "bin"
@@ -127,6 +128,18 @@ PROVIDER_KEYS = (
     "XAI_API_KEY",
     "AWS_SECRET_ACCESS_KEY",
 )
+
+
+def engine_sign_in_script() -> ModuleType:
+    """``scripts/engine_sign_in_command.py``, which ``install-docker.sh`` runs in the container."""
+    import importlib.util
+
+    path = FIXTURES.parents[2] / "scripts" / "engine_sign_in_command.py"
+    loaded = importlib.util.spec_from_file_location("engine_sign_in_command_under_test", path)
+    assert loaded is not None and loaded.loader is not None
+    module = importlib.util.module_from_spec(loaded)
+    loaded.loader.exec_module(module)
+    return module
 
 
 #: This install's engine name in a test (``services.agent.engines.instance``).
@@ -421,6 +434,20 @@ def confine(kind: str = "claude_code") -> str:
     assert fingerprint is not None, f"{kind} has no program to fingerprint"
     assert agent_engines_db.record_confined(kind, fingerprint)
     return fingerprint
+
+
+def its_default_row(kind: str = "claude_code") -> dict:
+    """The model row of ``kind``'s own default, which switching it on for chats adds."""
+    from database import agent_db
+    from services.agent.engines import chat as engine_chat
+
+    name = engine_chat.EngineModelName(kind, None).model_name
+    (row,) = [
+        found
+        for found in agent_db.list_models()
+        if found["provider_kind"] == agent_db.ENGINE_PROVIDER_KIND and found["model_name"] == name
+    ]
+    return row
 
 
 def statuses_of(frames) -> list[tuple[str, str]]:

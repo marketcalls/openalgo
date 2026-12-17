@@ -1596,6 +1596,26 @@ def own_sign_in(spec: EngineSpec, *, out: bool = False) -> str:
     return f"the sign-{'out' if out else 'in'} command Agent settings shows for {spec.title}"
 
 
+def installed_sign_in(spec: EngineSpec, ctx: CommandContext, *, dirs: Iterable[str]) -> str | None:
+    """The terminal sign-in Agent settings shows in ``ctx`` for ``spec``'s program
+    found in ``dirs``, for the release it reports (:meth:`EngineSpec.at_version`),
+    or None when none is found or answers. Runs only ``--version``, so no sign-in
+    or server of the program's own starts. Real threads only."""
+    dirs = list(dirs)
+    found = find_candidates(spec, dirs, source=os.environ)
+    if not found:
+        return None
+    try:
+        cwd, tmp = probe_dirs()
+        env = child_env(spec, "version", search_path=os.pathsep.join(dirs), tmp_dir=tmp)
+    except ScratchRootError:
+        return None
+    chosen = _choose_copy(spec, found, dirs=dirs, source=os.environ, env=env, cwd=cwd)
+    if isinstance(chosen, EngineState):
+        return None
+    return sign_in_command(spec.at_version(chosen.version), str(chosen.path), ctx)
+
+
 def sign_out_command(
     spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
 ) -> str | None:

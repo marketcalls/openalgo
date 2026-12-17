@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { agentQueryKeys } from '@/api/agent'
 import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
 import { AgentEvents } from '@/components/agent/AgentEvents'
 import {
@@ -27,7 +28,6 @@ const api = vi.hoisted(() => ({
   sendEngineSignInCode: vi.fn(),
   signOutEngine: vi.fn(),
   setEngineEnabled: vi.fn(),
-  addEngineModel: vi.fn(),
   testEngine: vi.fn(),
 }))
 
@@ -56,12 +56,13 @@ function idleFlow(kind: EngineSignInFlow['kind'] = 'codex'): EngineSignInFlow {
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const rendered = render(
     <QueryClientProvider client={client}>
       <AgentEvents />
       <EngineRows />
     </QueryClientProvider>
   )
+  return { ...rendered, client }
 }
 
 /** The start route answers `flow`, and the poll answers it from then on. */
@@ -507,7 +508,6 @@ describe('EnginesPanel', () => {
     expect(within(claude).getByText(/Before Claude Code answers any chat/)).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeEnabled()
     expect(within(claude).queryByRole('switch')).not.toBeInTheDocument()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
     expect(within(claude).queryByText('/home/trader/.local/bin/claude auth login')).toBeNull()
   })
 
@@ -737,7 +737,6 @@ describe('EnginesPanel', () => {
     expect(within(claude).getByText(reason)).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
     expect(within(claude).queryByRole('switch')).not.toBeInTheDocument()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
   it('marks a confined engine ready with its version, path, Test again and Enable', async () => {
@@ -755,7 +754,6 @@ describe('EnginesPanel', () => {
     const enable = within(claude).getByRole('switch', { name: 'Use for chats' })
     expect(enable).not.toBeChecked()
     expect(enable).toBeEnabled()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
   it('offers no Test to an engine that is signed out, outdated or not installed', async () => {
@@ -1407,7 +1405,6 @@ describe('EnginesPanel chats', () => {
     const claude = await row('Claude Code')
     expect(chatSwitch(claude)).toBeNull()
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeVisible()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
 
     for (const name of ['Codex', 'Grok Build']) {
       const engine = await row(name)
@@ -1436,10 +1433,9 @@ describe('EnginesPanel chats', () => {
     const grok = await row('Grok Build')
     expect(chatSwitch(grok)).toBeChecked()
     expect(chatSwitch(grok)).toBeEnabled()
-    expect(within(grok).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
-  it('turns a ready engine on, shows the server sentence and offers Add as model', async () => {
+  it('turns a ready engine on, shows the server sentence and says where its models are', async () => {
     served = listing([claudeSnapshot({ confinement: 'confined', models: claudeModels })])
     api.setEngineEnabled.mockImplementation(async () => {
       served = listing([
@@ -1457,7 +1453,31 @@ describe('EnginesPanel chats', () => {
       'Claude Code answers in the Agent chat now.'
     )
     expect(chatSwitch(claude)).toBeChecked()
-    expect(within(claude).getByRole('button', { name: 'Add as model' })).toBeVisible()
+    expect(
+      within(claude).getByText(
+        "Claude Code's models are in a chat's model menu: choose AI, then Claude Code."
+      )
+    ).toBeVisible()
+  })
+
+  it('reads the model lists again once an engine is on, since that can add its default model', async () => {
+    served = listing([claudeSnapshot({ confinement: 'confined', models: claudeModels })])
+    api.setEngineEnabled.mockImplementation(async () => {
+      served = listing([
+        claudeSnapshot({ confinement: 'confined', models: claudeModels, enabled: true }),
+      ])
+      return { data: served.engines[0], message: 'Claude Code is on for chats.' }
+    })
+    const { client } = renderPanel()
+    client.setQueryData(agentQueryKeys.models(), [])
+    client.setQueryData(agentQueryKeys.modelCatalog(), [])
+
+    await userEvent.click(chatSwitch(await row('Claude Code')) as HTMLElement)
+
+    await waitFor(() =>
+      expect(client.getQueryState(agentQueryKeys.models())?.isInvalidated).toBe(true)
+    )
+    expect(client.getQueryState(agentQueryKeys.modelCatalog())?.isInvalidated).toBe(true)
   })
 
   it.each([
@@ -1491,7 +1511,6 @@ describe('EnginesPanel chats', () => {
       )
     ).toBeVisible()
     expect(chatSwitch(claude)).toBeChecked()
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
     await userEvent.click(chatSwitch(claude) as HTMLElement)
 
     expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
@@ -1529,7 +1548,6 @@ describe('EnginesPanel chats', () => {
 
     expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
     await waitFor(() => expect(chatSwitch(claude)).toBeNull())
-    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 
   const offStates: Array<[string, Partial<EngineSnapshot>]> = [
@@ -1559,59 +1577,15 @@ describe('EnginesPanel chats', () => {
     expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', false)
   })
 
-  it("adds the engine's own default model", async () => {
+  it('offers no model to add on an engine that is on, and keeps the model to test on', async () => {
     served = listing([
       claudeSnapshot({ confinement: 'confined', enabled: true, models: claudeModels }),
     ])
-    api.addEngineModel.mockResolvedValue({
-      data: { id: 9, display_name: 'Claude Code: its default model' },
-      message: 'Added Claude Code: its default model. Pick it in the Agent chat.',
-    })
     renderPanel()
 
     const claude = await row('Claude Code')
-    expect(within(claude).getByRole('combobox', { name: 'Model to add' })).toHaveTextContent(
-      'Its default model'
-    )
-    await userEvent.click(within(claude).getByRole('button', { name: 'Add as model' }))
-
-    expect(api.addEngineModel).toHaveBeenCalledWith('claude_code', null)
-    expect(await within(claude).findByRole('status')).toHaveTextContent(
-      'Added Claude Code: its default model. Pick it in the Agent chat.'
-    )
-  })
-
-  it('adds a listed model, marks the default, and shows a refusal for one already added', async () => {
-    served = listing([
-      claudeSnapshot({ confinement: 'confined', enabled: true, models: claudeModels }),
-    ])
-    api.addEngineModel.mockRejectedValue(
-      Object.assign(new Error('Request failed with status code 409'), {
-        response: {
-          status: 409,
-          data: { status: 'error', message: 'Claude Code: Claude Sonnet 5.5 is already added.' },
-        },
-      })
-    )
-    renderPanel()
-
-    const claude = await row('Claude Code')
-    fireEvent.keyDown(within(claude).getByRole('combobox', { name: 'Model to add' }), {
-      key: 'ArrowDown',
-    })
-    const options = await screen.findAllByRole('option')
-    expect(options.map((option) => option.textContent)).toEqual([
-      'Its default model',
-      'Claude Opus 5.5 (default)',
-      'Claude Sonnet 5.5',
-    ])
-    fireEvent.click(screen.getByRole('option', { name: 'Claude Sonnet 5.5' }))
-    await userEvent.click(within(claude).getByRole('button', { name: 'Add as model' }))
-
-    expect(api.addEngineModel).toHaveBeenCalledWith('claude_code', 'claude-sonnet-5-5')
-    expect(
-      await within(claude).findByText('Claude Code: Claude Sonnet 5.5 is already added.')
-    ).toBeVisible()
-    expect(claude.textContent).not.toContain('409')
+    expect(within(claude).getByRole('combobox', { name: 'Model to test on' })).toBeVisible()
+    expect(within(claude).queryByRole('combobox', { name: 'Model to add' })).toBeNull()
+    expect(within(claude).queryByRole('button', { name: 'Add as model' })).toBeNull()
   })
 })

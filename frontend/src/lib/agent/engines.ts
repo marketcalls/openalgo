@@ -207,7 +207,7 @@ export function turnRefusal(
   const kind = engineKindOf(model)
   const engine = kind === null ? undefined : readiness.engines.get(kind)
   if (!engine) {
-    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.`
+    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list, then pick the engine again in a chat's model menu.`
   }
   const { title } = engine
   if (!CHAT_ENGINES.has(engine.kind)) return laterUpdateSentence(title)

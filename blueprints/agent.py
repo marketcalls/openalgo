@@ -100,9 +100,11 @@ from services.agent import (
     live_frames,
     live_status,
     live_turns,
+    mcp_app_store,
     media_store,
     memory,
     memory_notice,
+    model_catalog,
     prompts,
     providers,
     quick_model,
@@ -146,6 +148,7 @@ from services.agent.frames import (
     BackupModel,
     Compaction,
     ErrorKind,
+    McpApp,
     Media,
     Notice,
     NoticeLevel,
@@ -160,7 +163,7 @@ from services.agent.skills import offer as skills_offer
 from services.agent.skills import switches as skill_switches
 from services.agent.skills import uploads as skill_uploads
 from services.agent.switches import Switch
-from services.agent.tools import ToolContext, snapshot_cards
+from services.agent.tools import ToolContext, mcp_views, snapshot_cards
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
 from utils import stream_registry
 from utils.logging import get_logger
@@ -316,6 +319,11 @@ MAX_STORED_SNAPSHOTS = 8
 #: Set in the body of a turn a chat app started: its data tools draw no card,
 #: because the app cannot show one.
 CHAT_APP_FIELD = "chat_app"
+
+#: How many connector views one stored turn keeps: as many as a turn shows. Each
+#: holds the digests of its page and of its call's input and result, kept in the
+#: chat's folder.
+MAX_STORED_APPS = viz_sink_module.MAX_TURN_APPS
 
 #: How many media items one stored turn keeps across its calls. Each is a short
 #: description and a path on this server; the bytes are in the chat's folder.
@@ -790,6 +798,47 @@ def list_models():
     returns a key value, masked or otherwise.
     """
     return _ok({"data": _with_resolved_capabilities(agent_db.list_models())})
+
+
+@agent_bp.route("/api/model-catalog", methods=["GET"])
+@check_session_validity
+@_api_limit
+def list_model_catalog():
+    """Every AI the trader can pick from, each with all its models and the rows already added."""
+    return _ok({"data": [ai.as_dict() for ai in model_catalog.connected_ais()]})
+
+
+@agent_bp.route("/api/model-catalog/pick", methods=["POST"])
+@check_session_validity
+@_api_limit
+def pick_catalog_model():
+    """The model row for a model an AI lists, added when it has none yet.
+
+    The body is ``{ai, model}``: an AI key and a model name from
+    ``GET /model-catalog``.
+
+    Returns:
+        200 ``{data: model row as GET /models lists it}``; 400 for an AI that
+        is not connected or a model it does not list; 409 when the row was
+        added meanwhile under another pick.
+    """
+    body, error = _json_body()
+    if error:
+        return error
+    ai, model = body.get("ai"), body.get("model")
+    if set(body) != {"ai", "model"} or not isinstance(ai, str) or not isinstance(model, str):
+        return _error("Name the AI and the model to pick.", 400)
+    try:
+        row_id = model_catalog.pick(ai, model)
+    except model_catalog.CatalogRefusal as exc:
+        return _error(exc.sentence, exc.status)
+    return _ok(
+        {
+            "data": _with_resolved_capabilities(
+                agent_db.provider_model_to_dict(agent_db.get_model(row_id))
+            )
+        }
+    )
 
 
 @agent_bp.route("/api/models", methods=["POST"])
@@ -2777,7 +2826,7 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
         return _error(f"OpenAlgo could not switch {spec.title}. Try again.", 500)
     logger.info("Engine %s %s for chats", spec.kind, "on" if enabled else "off")
     try:
-        engine_chat.record_engine_rows(spec)
+        engine_chat.record_engine_rows(spec, by_trader=True)
     except Exception:
         logger.exception("Could not record engine %s on its model rows", spec.kind)
 
@@ -2789,11 +2838,7 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     except Exception:
         logger.exception("Could not read engine %s after switching it", spec.kind)
         return _error(ENGINE_SETTINGS_UNREADABLE, 500)
-    message = (
-        f"{spec.title} is on for chats. Add it as a model to pick it in the Agent chat."
-        if enabled
-        else f"{spec.title} is off for chats."
-    )
+    message = f"{spec.title} is on for chats." if enabled else f"{spec.title} is off for chats."
     return _ok({"data": snapshot, "message": message})
 
 
@@ -5901,6 +5946,7 @@ def delete_conversation(conversation_id: int):
     engine_chat.forget_conversation(conversation_id)
     engine_sessions.tidy(engine, conversation_id)
     media_store.forget_conversation(conversation_id)
+    mcp_app_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()
     return _ok({"message": "Conversation deleted"})
 
@@ -5950,7 +5996,8 @@ class _TurnRecorder:
         text: The assistant's prose, concatenated from ``token`` deltas.
         tools: One entry per tool call, keyed by call id while it is open. A
             call whose answer carried media keeps its items under ``media``,
-            from the ``media`` frame addressed to it, and ``at`` is how much
+            from the ``media`` frame addressed to it, a call whose tool showed
+            its own view keeps it under ``app``, and ``at`` is how much
             of the prose came before it, where a reloaded answer splits.
         notices: The turn's non-prose frames, each keeping its own ``type``
             discriminator: ``notice``, ``usage``, ``error``, ``confirm``,
@@ -6046,6 +6093,8 @@ class _TurnRecorder:
                     entry["reason"] = payload["reason"]
         elif kind == Media.FRAME_TYPE:
             self._keep_media(payload)
+        elif kind == McpApp.FRAME_TYPE:
+            self._keep_app(payload)
         elif kind == "viz":
             # Kept so a reloaded conversation still shows its charts. Capped
             # because a chart spec is a data series rather than a sentence, and
@@ -6088,6 +6137,18 @@ class _TurnRecorder:
         new = [item for item in items if isinstance(item, dict)][:room]
         if new:
             entry.setdefault("media", []).extend(new)
+
+    def _keep_app(self, payload: dict[str, Any]) -> None:
+        """Put an ``mcp_app`` frame's view on the call it names, up to the turn's cap."""
+        entry = self._calls.get(str(payload.get("tool_id")))
+        if entry is None or "app" in entry:
+            return
+        if sum(1 for call in self._calls.values() if "app" in call) >= MAX_STORED_APPS:
+            return
+        entry["app"] = {
+            name: payload.get(name)
+            for name in ("server", "server_title", "tool", "tool_title", "page", "call")
+        }
 
     def content(self) -> str:
         """The assistant's prose for this turn."""
@@ -6649,6 +6710,9 @@ def _start_server_turn(
         "web_search": options.get("web_search", True) is not False,
         "trading_enabled": bool(options.get("trading_enabled", False)),
         CHAT_APP_FIELD: options.get(CHAT_APP_FIELD) is True,
+        report_delivery.SENT_AS_TEXT: (
+            also is not None or options.get(report_delivery.SENT_AS_TEXT) is True
+        ),
     }
 
     def start(ticket: stream_registry.StreamTicket):
@@ -6883,8 +6947,9 @@ def _engine_chat_ready() -> bool:
 
 def _not_configured():
     return _error(
-        "No model is configured for the agent. Add a model, test its "
-        "credentials and set it as the default before chatting.",
+        "No model is configured for the agent. Add a model, test its credentials and set it "
+        "as the default before chatting, or switch your model back on in Agent settings > "
+        "Models.",
         409,
         {"kind": "config", "configured": False},
     )
@@ -7079,7 +7144,8 @@ def _build_context(
 
     A turn whose body sets :data:`CHAT_APP_FIELD` gets no data tool cards: its
     answer goes to a chat app, which cannot show one, so the data tools neither
-    draw a card nor tell the model one is on screen.
+    draw a card nor tell the model one is on screen. Neither that turn nor one
+    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view.
 
     ``operator_message`` is the turn's own message from the person, and it is
     the surface's job to supply it. The web search taint boundary builds every
@@ -7114,6 +7180,8 @@ def _build_context(
     extras[data_results.KEY] = data_results.TurnResults()
     if body.get(CHAT_APP_FIELD) is not True:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
+        if body.get(report_delivery.SENT_AS_TEXT) is not True:
+            extras[mcp_views.KEY] = True
     return ToolContext(
         api_key=api_key,
         conversation_id=conversation_id,
@@ -7444,7 +7512,9 @@ def _with_resolved_capabilities(payload: Any) -> Any:
     Returns:
         The same shape, with ``supports_reasoning`` resolved, and
         ``supports_pdf`` and ``context_window`` (the catalogue's input window,
-        or None), which have no column, added.
+        or None), which have no column, added. An engine row instead gets
+        ``sign_in_needed``: the sentence a turn on it is refused with while
+        OpenAlgo's own sign-ins lack its model's provider, else None.
     """
     if isinstance(payload, list):
         return [_with_resolved_capabilities(item) for item in payload]
@@ -7453,7 +7523,9 @@ def _with_resolved_capabilities(payload: Any) -> Any:
 
     kind = str(payload.get("provider_kind") or "")
     name = str(payload.get("model_name") or "")
-    if not kind or not name or kind == ENGINE_PROVIDER_KIND:
+    if kind == ENGINE_PROVIDER_KIND:
+        return {**payload, "sign_in_needed": engine_chat.row_sign_in(name)}
+    if not kind or not name:
         return payload
 
     try:
