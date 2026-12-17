@@ -1457,6 +1457,26 @@
   animation: status-phrase-in 320ms ease-out both;
 }
 
+/* The dashboard library's loading skeleton, for a data view whose chunk has not arrived. */
+@keyframes data-view-shimmer {
+  from {
+    background-position: 110% 0;
+  }
+  to {
+    background-position: -110% 0;
+  }
+}
+.data-view-skel {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 0%,
+    color-mix(in srgb, var(--foreground) 7%, transparent) 40%,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 80%
+  );
+  background-size: 220% 100%;
+  animation: data-view-shimmer 1.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mascot-in,
   .icon-swap-in,
@@ -1467,7 +1487,8 @@
   .side-panel[data-leaving],
   .status-mascot-out,
   .status-dots-in,
-  .status-phrase-in {
+  .status-phrase-in,
+  .data-view-skel {
     animation: none;
   }
 
@@ -1489,30 +1510,5 @@
 
   .chevron-turn {
     transition: none;
-  }
-}
-
-/* The dashboard library's loading skeleton, for a data view whose chunk has not arrived. */
-@keyframes data-view-shimmer {
-  from {
-    background-position: 110% 0;
-  }
-  to {
-    background-position: -110% 0;
-  }
-}
-.data-view-skel {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--foreground) 4%, transparent) 0%,
-    color-mix(in srgb, var(--foreground) 7%, transparent) 40%,
-    color-mix(in srgb, var(--foreground) 4%, transparent) 80%
-  );
-  background-size: 220% 100%;
-  animation: data-view-shimmer 1.6s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .data-view-skel {
-    animation: none;
   }
 }
