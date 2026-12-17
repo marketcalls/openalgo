@@ -20,7 +20,7 @@ from typing import Any
 
 from database import agent_commands_db
 from database.agent_commands_db import CommandRun
-from services.agent.commands import asking, rules
+from services.agent.commands import asking, floor, rules
 from services.agent.commands.levels import ASK, AUTO, CLAUDE_CODE, CODEX, CommandGrant
 from services.agent.engines import approvals, discovery
 from services.agent.engines.approvals import Decision, Source
@@ -72,12 +72,16 @@ class EngineCommands:
         user_id: The trader.
         conversation_id: The chat, for the record.
         engine_kind: ``claude_code`` or ``codex``, which names a saved command's kind.
+        sandbox_fingerprint: The Codex program whose own sandbox the turn proves, or finds
+            proved, before its thread starts (:mod:`.codex_canary`); None for a turn that
+            checks none: Full access, commands off, or a program never tested off Windows.
     """
 
     grant: CommandGrant
     user_id: str
     conversation_id: int | str | None
     engine_kind: str
+    sandbox_fingerprint: str | None = None
     _run_id: str = ""
     _lock: Any = field(default_factory=real_threading.Lock, repr=False)
     _frames: list[Frame] = field(default_factory=list, repr=False)
@@ -167,10 +171,13 @@ class EngineCommands:
             duration_ms=int((time.monotonic() - running.started) * 1000),
         )
 
-    def unfit(self, key: str, command: str) -> str | None:
-        """Why the CLI may not run ``command`` at all, as an API model's command would be
-        refused, recorded as refused; None when it may be asked for."""
-        refusal = rules.command_refusal(command)
+    def unfit(self, key: str, command: str, folder: str | None = None) -> str | None:
+        """Why the CLI may not run ``command`` from ``folder`` (the grant's folder by
+        default) at all, as an API model's command would be refused, recorded as
+        refused; None when it may be asked for, a saved command included."""
+        refusal = rules.command_refusal(command) or floor.refusal(
+            command, folder or self.grant.folder
+        )
         if refusal is not None:
             self.refused(command, key)
         return refusal

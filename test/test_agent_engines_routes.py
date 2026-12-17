@@ -94,6 +94,7 @@ SNAPSHOT_KEYS = {
     "sign_ins",
     "can_sign_out",
     "signs_in_own_home",
+    "own_copy",
     "link_hosts",
     "docs_url",
     "models",
@@ -101,6 +102,7 @@ SNAPSHOT_KEYS = {
     "test_model",
     "test_note",
     "checked_at",
+    "command_sandbox",
 }
 FLOW_KEYS = {"kind", "flow_id", "state", "verification_url", "user_code", "expires_at", "message"}
 
@@ -317,6 +319,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]
         assert row["confinement"] == "untested" and row["changed_since_test"] is False
+        assert row["command_sandbox"] is None
         assert row["cli_path"] is None
         assert row["enabled"] is False
         assert isinstance(row["checked_at"], int) and row["checked_at"] >= int(started) - 1
@@ -461,6 +464,8 @@ def test_an_engines_folder_windows_will_not_make_private_keeps_only_antigravity_
         in (after["antigravity"]["reason"])
     )
     assert "The other engines are not affected." in after["antigravity"]["reason"]
+    assert before["antigravity"]["sign_in_command"] is not None
+    assert after["antigravity"]["sign_in_command"] is None
     for kind in ("claude_code", "opencode"):
         assert {key: after[kind][key] for key in kept} == {key: before[kind][key] for key in kept}
     assert after["codex"]["installed"] is True and after["codex"]["available"] is True

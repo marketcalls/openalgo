@@ -2,9 +2,9 @@
 
 OpenCode 2.x marks a session busy while a prompt runs in it, and a background
 service started on that database takes up every busy session, and any with
-work waiting, with the service's own tools. OpenAlgo runs it with a database of
-its own per install (``EngineSpec.private_home_per_instance``), and still leaves
-no session busy there. A turn of such an engine (``AcpLaunch.settles_sessions``)
+work waiting, with the service's own tools. OpenAlgo runs it on the trader's
+own database, where the trader's own service runs, and leaves no session busy
+there. A turn of such an engine (``AcpLaunch.settles_sessions``)
 marks its session in the engine's own folder while its prompt runs, and is
 settled from a short cleanup child, started as the turn's program was, when it
 ends any way but a finished prompt: the session is forked, the fork kept for
@@ -20,11 +20,16 @@ another while an earlier process's mark is left, for at most
 conversation starts one once its turn is over. One process of an install
 sweeps at a time. A turn holds its mark locked while it runs, and does not
 prompt a session whose mark another process holds.
-Security invariant: a sweep reads only the engine's own database, a session is
-OpenAlgo's only when its folder is a conversation, probe or safety Test folder
-of OpenAlgo's, and no other session is ever touched; nor is one in a folder a
-turn of this process is running in, nor one whose mark a turn of any process
-holds.
+
+Every install under the account shares the engine's data, and the same
+conversation folders, so each install records the sessions it makes (a turn's,
+a fork, a model listing's) in a ledger of its own, and keeps its marks apart.
+Security invariant: a sweep reads sessions only through the engine's own
+``session/list``, a session is OpenAlgo's only when its folder is a
+conversation, probe or safety Test folder of OpenAlgo's and this install's
+ledger records it, and no other session, none of the trader's own nor another
+install's, is ever touched; nor is one in a folder a turn of this process is
+running in, nor one whose mark a turn of any process holds.
 """
 
 from __future__ import annotations
@@ -63,7 +68,8 @@ OUTPUT_CAP = 8 * 1024 * 1024
 #: The longest a sweep after a conversation was deleted waits for its turn to end.
 RELEASE_WAIT_S = 120.0
 MARKS_FOLDER = "open-sessions"
-SWEEP_LOCK = "sweep.lock"
+MADE_FOLDER = "made-sessions"
+SWEEP_LOCK = "sweep"
 #: How many sweeps of a process may be refused a left session before it leaves the mark be.
 SETTLE_TRIES = 3
 #: How long a turn waits for its mark while another process holds it.
@@ -142,10 +148,66 @@ def vacate(folder: Path) -> None:
             _occupied.pop(key, None)
 
 
+def _install_name(name: str) -> str:
+    """``name`` for this install alone, in the engine folder every install shares.
+
+    Raises:
+        ScratchRootError: This install's name could not be read.
+    """
+    from services.agent.engines.instance import InstanceUnknown, instance_id
+
+    try:
+        return f"{name}-{instance_id()}"
+    except InstanceUnknown as exc:
+        raise procs.ScratchRootError(str(exc)) from None
+
+
+def _install_folder(spec: EngineSpec, name: str) -> Path:
+    return procs.private_home_folder(spec, _install_name(name))
+
+
 def _mark_path(spec: EngineSpec, session: str) -> Path | None:
     if not usable(session):
         return None
-    return procs.private_home_folder(spec, MARKS_FOLDER) / session
+    return _install_folder(spec, MARKS_FOLDER) / session
+
+
+def records_made(spec: EngineSpec) -> bool:
+    """Whether ``spec``'s sessions are recorded as made: an engine that settles them."""
+    launch = spec.launch
+    return isinstance(launch, AcpLaunch) and launch.settles_sessions
+
+
+def record_made(spec: EngineSpec, session: object) -> None:
+    """Record that this install made ``session``, so its sweep may delete it."""
+    if not records_made(spec) or not usable(session):
+        return
+    try:
+        (_install_folder(spec, MADE_FOLDER) / session).touch()
+    except (OSError, procs.ScratchRootError):
+        logger.warning(f"Could not record the {spec.title} session {session}; it is never swept")
+
+
+def forget_made(spec: EngineSpec, session: str) -> None:
+    """``session`` is gone: this install made it, and deleted it."""
+    if not records_made(spec) or not usable(session):
+        return
+    try:
+        (_install_folder(spec, MADE_FOLDER) / session).unlink(missing_ok=True)
+    except (OSError, procs.ScratchRootError):
+        logger.warning(f"Could not clear the record of the {spec.title} session {session}")
+
+
+def made(spec: EngineSpec) -> set[str]:
+    """The sessions this install made and has not deleted."""
+    try:
+        name = _install_name(MADE_FOLDER)
+        if not (procs.private_home_path(spec) / name).is_dir():
+            return set()
+        entries = list(procs.private_home_folder(spec, name).iterdir())
+    except (OSError, procs.ScratchRootError):
+        return set()
+    return {entry.name for entry in entries if entry.is_file() and usable(entry.name)}
 
 
 def mark_open(spec: EngineSpec, session: str) -> bool:
@@ -255,11 +317,12 @@ def _held_by_sweep(spec: EngineSpec, sessions: Iterable[str]) -> set[str]:
 def left_open(spec: EngineSpec) -> set[str]:
     """The sessions marked open and not settled yet, by any process of this install."""
     try:
-        if not (procs.private_home_path(spec) / MARKS_FOLDER).is_dir():
+        name = _install_name(MARKS_FOLDER)
+        if not (procs.private_home_path(spec) / name).is_dir():
             return set()
         names = [
             entry.name
-            for entry in procs.private_home_folder(spec, MARKS_FOLDER).iterdir()
+            for entry in procs.private_home_folder(spec, name).iterdir()
             if entry.is_file()
         ]
     except (OSError, procs.ScratchRootError):
@@ -281,21 +344,21 @@ def left_behind(spec: EngineSpec) -> set[str]:
 
 
 def settle(
-    title: str, launched: Launched, delete: Iterable[str], *, fork: str | None = None
+    spec: EngineSpec, launched: Launched, delete: Iterable[str], *, fork: str | None = None
 ) -> Settled:
     """From a short child started as ``launched`` was: fork ``fork`` first when
     given, into the same folder, then delete each of ``delete``."""
-    made: str | None = None
+    forked: str | None = None
     deleted: list[str] = []
-    with _Child(title, launched, SETTLE_TIMEOUT_S) as child:
+    with _Child(spec, launched, SETTLE_TIMEOUT_S) as child:
         if not child.started():
             return Settled(None, ())
         if fork is not None:
-            made = child.fork(fork)
+            forked = child.fork(fork)
         for session in delete:
             if child.delete(session):
                 deleted.append(session)
-    return Settled(made, tuple(deleted))
+    return Settled(forked, tuple(deleted))
 
 
 def sweep(
@@ -321,7 +384,7 @@ def sweep(
     with _sweep_lock(spec) as held:
         if not held:
             return 0
-        with _Child(spec.title, launched, SWEEP_TIMEOUT_S) as child:
+        with _Child(spec, launched, SWEEP_TIMEOUT_S) as child:
             if not child.started() or not child.offers("list"):
                 return 0
             listing = child.list_sessions()
@@ -348,7 +411,10 @@ def _sweep_listed(
     gone = 0
     try:
         keep = kept()
+        ours = made(spec) | unsettled
         for session, folder in listing.sessions:
+            if session not in ours:
+                continue
             if not _ours(folder, root):
                 if session in unsettled:
                     logger.info(
@@ -422,12 +488,12 @@ def _sweep_lock(spec: EngineSpec) -> Iterator[bool]:
         OSError: The lock file could not be opened.
     """
     try:
-        folder = procs.private_home_folder(spec)
+        lock = procs.private_home_folder(spec) / f"{_install_name(SWEEP_LOCK)}.lock"
     except (OSError, procs.ScratchRootError):
         logger.warning(f"Could not open {spec.title}'s sweep lock")
         yield False
         return
-    with open(folder / SWEEP_LOCK, "a+b") as handle:
+    with open(lock, "a+b") as handle:
         held = _try_lock(handle.fileno())
         try:
             yield held
@@ -487,12 +553,12 @@ def _settle_left(
     goes_on = session in kept() and _CONVERSATION_FOLDER.fullmatch(Path(folder).name)
     if _taken(spec, session, folder):
         return _Outcome.NOT_ASKED
-    made = child.fork(session, cwd=folder) if goes_on else None
+    fork = child.fork(session, cwd=folder) if goes_on else None
     if _taken(spec, session, folder):
         return _Outcome.NOT_ASKED
-    if made is not None:
-        replaced(session, made)
-    if _taken(spec, session, folder) or (made is not None and session in kept()):
+    if fork is not None:
+        replaced(session, fork)
+    if _taken(spec, session, folder) or (fork is not None and session in kept()):
         return _Outcome.NOT_ASKED
     if not child.delete(session):
         return _Outcome.REFUSED if child.answering() else _Outcome.NOT_ASKED
@@ -698,8 +764,9 @@ def _ours(folder: str, root: Path) -> bool:
 class _Child:
     """A short ACP child started as a turn's program was, killed on leaving."""
 
-    def __init__(self, title: str, launched: Launched, limit_s: float) -> None:
-        self._title = title
+    def __init__(self, spec: EngineSpec, launched: Launched, limit_s: float) -> None:
+        self._spec = spec
+        self._title = spec.title
         self._launched = launched
         self._deadline = time.monotonic() + limit_s
         self._proc: Any = None
@@ -754,11 +821,17 @@ class _Child:
             return None
         params = {"sessionId": session, "cwd": cwd or str(self._launched.cwd), "mcpServers": []}
         forked = self._ask("session/fork", params)
-        made = forked.get("sessionId") if isinstance(forked, dict) else None
-        return made if usable(made) else None
+        fork = forked.get("sessionId") if isinstance(forked, dict) else None
+        if not usable(fork):
+            return None
+        record_made(self._spec, fork)
+        return fork
 
     def delete(self, session: str) -> bool:
-        return self._ask("session/delete", {"sessionId": session}) is not None
+        if self._ask("session/delete", {"sessionId": session}) is None:
+            return False
+        forget_made(self._spec, session)
+        return True
 
     def answering(self) -> bool:
         """Whether the child started and answered every request so far, if only

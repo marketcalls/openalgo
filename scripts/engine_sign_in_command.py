@@ -1,16 +1,13 @@
 """Print the terminal sign-in Agent settings shows for an engine installed here.
 
 ``install-docker.sh`` runs it in OpenAlgo's container after the engines are
-installed, so its closing steps show the sign-in for the release installed
-and for this install's own folder for the engine:
+installed, so its closing steps show the sign-in for the program installed:
 
     python scripts/engine_sign_in_command.py opencode
 
-It runs only the engine's ``--version`` and signs nothing in. For an engine
-whose folder is this install's own, it reads this install's engine name from
-the agent database, and stores one there when there is none yet. It prints
-only the command. Exit status 1: the engine is not installed or did not
-answer; 2: no such engine.
+It runs only the engine's ``--version`` and signs nothing in. It prints only
+the command. Exit status 1: the engine is not installed or did not answer;
+2: no such engine.
 """
 
 from __future__ import annotations

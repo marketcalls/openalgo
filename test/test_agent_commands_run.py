@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +17,10 @@ import psutil
 import pytest
 from agent_engines_harness import scratch_agent_db
 
-from database import agent_commands_db
+from database import agent_commands_db, agent_db, agent_vault
 from services.agent import inbox
 from services.agent.commands import asking, levels, rules, runner, sandbox, settings, shell
-from services.agent.engines import approvals
+from services.agent.engines import approvals, procs
 from services.agent.frames import EngineRequest, EngineRequestResolved, ToolOutput
 from services.agent.live_frames import LIVE_KEY, LiveFrames
 from services.agent.tools import ToolContext
@@ -30,6 +30,14 @@ from utils import install_kind, real_threading
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 USER = "run-tests"
+#: A command naming each of OpenAlgo's secrets (:mod:`services.agent.commands.floor`).
+SECRET_COMMANDS: dict[str, Callable[[], str]] = {
+    "env": lambda: "cat .env",
+    "database": lambda: "sqlite3 openalgo.db .dump",
+    "vault": lambda: f"dir db/{agent_vault.FOLDER_NAME}",
+    "engines": lambda: f"dir {procs.scratch_root_path()}",
+    "sign-in": lambda: "cat ~/.codex/auth.json",
+}
 SECRETS = {
     "API_KEY_PEPPER": "pepper-0123456789abcdef",
     "DATABASE_URL": "sqlite:///secret.db",
@@ -342,9 +350,14 @@ class _Live(LiveFrames):
         return self._stopped
 
 
+CHAT = 1
+
+
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    chat, failure = agent_db.create_conversation(USER)
+    assert chat is not None and chat["id"] == CHAT, failure
     approvals.reset_state()
     yield
     approvals.reset_state()
@@ -357,7 +370,7 @@ def toolkit(level: str, folder: Path, live: LiveFrames | None) -> CommandsToolki
     context = ToolContext(
         api_key="oa-test",
         user_id=USER,
-        conversation_id=7,
+        conversation_id=CHAT,
         run_id="run-1",
         commands=grant,
         extras=extras,
@@ -524,6 +537,26 @@ class TestTheApiTool:
         said = toolkit("ask", folder, _Live(stop_instead)).run_command(say("x"))
 
         assert "did not allow" in said
+
+    @pytest.mark.parametrize("saved", [False, True], ids=["asked", "saved"])
+    @pytest.mark.parametrize("level", ["full", "ask", "auto"])
+    @pytest.mark.parametrize("secret", sorted(SECRET_COMMANDS))
+    def test_a_command_naming_one_of_openalgo_s_secrets_never_runs(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch, secret: str, level: str, saved: bool
+    ) -> None:
+        monkeypatch.setattr(asking, "saved", lambda _user, _call: saved)
+        marker = "New-Item -ItemType File ran.txt" if WINDOWS else "touch ran.txt"
+        seen = _Answerer("allow")
+
+        said = toolkit(level, folder, _Live(seen)).run_command(
+            f"{marker}; {SECRET_COMMANDS[secret]()}"
+        )
+
+        assert "OpenAlgo never runs a command that names" in said
+        assert not (folder / "ran.txt").exists()
+        assert not any(isinstance(frame, EngineRequest) for frame in seen.frames)
+        (row,) = agent_commands_db.list_runs(USER, None, 5)
+        assert (row["approved_by"], row["outcome"]) == ("denied", "refused")
 
 
 def test_the_live_line_says_a_command_runs_without_showing_it() -> None:

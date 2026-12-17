@@ -113,12 +113,13 @@ export function writtenDecimals(n: number): number {
  * one. With no tick the reference price gives the decimals it is written with,
  * at least two, so XRPUSD at 2.1234 does not read 2.12, and a price under one
  * keeps at least four significant digits, so 0.00001234 does not read 0.00.
- * Never more than eight.
+ * A price float arithmetic left long, such as 0.30000000000000004, is read to
+ * twelve significant digits first. Never more than eight.
  */
 export function shownDecimals(tick: number | undefined, reference: number): number {
   const step = Number(tick)
   if (step > 0) return Math.max(2, decimalsOf(step))
-  const size = Math.abs(reference)
+  const size = Number(Math.abs(reference).toPrecision(12))
   if (!(size > 0) || !Number.isFinite(size)) return 2
   const significant = size < 1 ? SIGNIFICANT_DIGITS - 1 - Math.floor(Math.log10(size)) : 0
   return Math.min(MAX_DECIMALS, Math.max(2, significant, writtenDecimals(size)))

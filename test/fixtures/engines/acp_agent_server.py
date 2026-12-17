@@ -43,7 +43,8 @@ Knobs (``_fake_common``):
   ``key-expired`` (opencode 1.19.0's words for an expired OpenCode key), ``usage-limit``,
   ``error-other``, ``error-said`` (answers the prompt with the ``message`` knob's
   words, and ``data.errorName`` the ``error_type`` knob's, as opencode 2.5.1
-  answers a failed model call it does not try again), ``exit-early``, ``grow`` (one chunk, then waits), and the
+  answers a failed model call it does not try again), ``bridge-call-error-said``
+  (as ``bridge-call``, then as ``error-said``), ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
   As opencode 1.19.6 does while it waits to try a failed model call again,
@@ -460,6 +461,10 @@ class Agent:
         for _ in range(int(self.settings.get("calls", 1))):
             self.call_bridge(self.settings.get("tool", "get_quote"), arguments)
 
+    def bridge_call_error(self) -> None:
+        self.bridge_calls()
+        self.prompt_error(-32603, str(self.settings.get("message")))
+
     def bridge_script(self) -> None:
         result: dict = {}
         for call in fake.script_of(self.settings):
@@ -677,6 +682,9 @@ class Agent:
     def authenticate(self, request_id: object, _params: dict) -> None:
         self.error(request_id, -32601, "Method not found")
 
+    def close_session(self, request_id: object, _params: dict) -> None:
+        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+
     def set_option(self, request_id: object, params: dict) -> None:
         if params.get("configId") != "model" or params.get("value") not in self.models():
             self.error(request_id, -32602, "Invalid params")
@@ -750,6 +758,7 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     ),
     "error-other": lambda agent: agent.prompt_error(-32603, "Internal error: upstream overloaded"),
     "error-said": lambda agent: agent.prompt_error(-32603, str(agent.settings.get("message"))),
+    "bridge-call-error-said": Agent.bridge_call_error,
     "exit-early": Agent.exit_early,
     "retry-free": Agent.retry_free,
     "retry-busy": Agent.retry_busy,
@@ -780,6 +789,8 @@ def serve(shape: Shape, settings: dict, agent: Agent | None = None) -> int:
                 agent.open_session(request_id, method, params)
             elif method == "session/set_config_option":
                 agent.set_option(request_id, params)
+            elif method == "session/close":
+                agent.close_session(request_id, params)
             elif method == "session/delete" and "delete" in shape.session_capabilities:
                 agent.delete(request_id, params)
             elif method == "session/fork" and "fork" in shape.session_capabilities:

@@ -424,5 +424,5 @@ def test_the_bot_thread_and_its_lock_are_real_threading():
     svc = tg.TelegramBotService()
     assert isinstance(svc._lifecycle_lock, type(real_threading.Lock()))
     assert isinstance(svc._gen_stop, real_threading.Event)
-    source = _function_source("start_bot")
+    source = _function_source("_register_generation")
     assert "real_threading.Thread(" in source

@@ -531,6 +531,51 @@ class TestCodeRoutines:
         assert "NIFTY closed above 24000" in said
         assert ai_runs(routine_id) == 0
 
+    def test_a_turn_in_the_run_s_chat_reads_what_the_code_printed(self) -> None:
+        from blueprints import agent as agent_routes
+
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        routines.run_due(Starter(), NOW)
+        [run] = runs(routine_id)
+        turn_bot = agent_routes._TurnBot(bots.builtin(), None, username=routine_tests.USER)
+
+        sections = turn_bot.sections(run["conversation_id"], trades_alone=False)
+
+        [printed] = [s for s in sections if s.key == reports.CODE_OUTPUT_SECTION_KEY]
+        assert '<outside_event source="code" trust="outside" routine="Desk">' in printed.body
+        assert "NIFTY closed above 24000" in printed.body
+        assert reports.code_output_section(bot_tests.conversation()) is None
+
+    def test_the_output_is_read_from_its_one_row_not_from_the_chat_s_messages(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def every_message(*_args: Any, **_kwargs: Any) -> list[dict]:
+            raise AssertionError("read the whole chat")
+
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        routines.run_due(Starter(), NOW)
+        [run] = runs(routine_id)
+        monkeypatch.setattr(agent_db, "list_messages", every_message)
+
+        printed = reports.code_output_section(run["conversation_id"])
+
+        assert printed is not None and "NIFTY closed above 24000" in printed.body
+        assert reports.code_output_section(bot_tests.conversation()) is None
+
+    def test_a_fresh_start_leaves_the_output_behind(self) -> None:
+        from services.agent import compaction
+
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        routines.run_due(Starter(), NOW)
+        [run] = runs(routine_id)
+        chat = run["conversation_id"]
+        agent_db.add_message(chat, "assistant", "Noted.")
+
+        row, reason = compaction.start_fresh(chat)
+
+        assert row is not None, reason
+        assert reports.code_output_section(chat) is None
+
     def test_a_code_routine_that_prints_nothing_says_nothing(self) -> None:
         routine_id = made("code", code="x = 1\n")
 

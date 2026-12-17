@@ -516,6 +516,13 @@ class TestTheWarning:
 
         assert "127.0.0.1" in shown["warning"]
         assert "without the order approval card" in shown["warning"]
+        for words in ("sign-ins of your AI engines", "Antigravity and OpenCode", "Grok's"):
+            assert words in shown["warning"]
+        assert shown["warning"].endswith(
+            "Turn this on only for a bot you trust with this computer."
+        )
+        (ask,) = [level for level in shown["levels"] if level["level"] == "ask"]
+        assert "run it again outside its sandbox without asking you again" in ask["hint"]
         (full,) = [level for level in shown["levels"] if level["level"] == "full"]
         assert "without the order approval card" in full["hint"]
         risk = settings.CONTAINER_FULL_RISK if container else settings.FULL_RISK
@@ -542,6 +549,42 @@ class TestTheWarning:
         if box.state == sandbox.REFUSING:
             assert (settings.REFUSING[box.reason or ""] in notes) is not container
             assert (settings.CONTAINER_BWRAP_REFUSED in notes) is container
+        if box.state == sandbox.ON:
+            assert "sign-ins in your home folder are not hidden" in settings.HIDDEN
+
+    @pytest.mark.parametrize("windows", [True, False])
+    def test_only_windows_says_codex_runs_commands_in_its_windows_sandbox(
+        self, box: sandbox.Status, windows: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "IS_WINDOWS", windows)
+
+        notes = settings.view(None, USER)["notes"]
+
+        assert (settings.CODEX_WINDOWS_SANDBOX in notes) is windows
+
+    @pytest.mark.parametrize("windows", [True, False])
+    def test_every_computer_says_what_the_floor_refuses_and_what_it_cannot_see(
+        self, box: sandbox.Status, windows: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(settings, "IS_WINDOWS", windows)
+
+        notes = settings.view(None, USER)["notes"]
+
+        assert settings.FLOOR in notes and settings.CODEX_SANDBOX_CHECKED in notes
+        for words in (
+            "a .env file",
+            "its key vault",
+            "sign-in folder",
+            "words only",
+            "read-only commands at Ask for approval",
+            "own reviewer approves",
+            "every Claude Code and Codex command at Full access",
+        ):
+            assert words in settings.FLOOR
+
+    def test_each_level_below_full_access_names_codex_s_way_out_of_its_sandbox(self) -> None:
+        assert "again outside its sandbox without asking you" in settings.LEVEL_HINTS["ask"]
+        assert "outside Codex's sandbox, Codex's own reviewer" in settings.LEVEL_HINTS["auto"]
 
     def test_in_a_container_full_access_says_in_one_sentence_what_a_command_can_do(
         self,

@@ -454,6 +454,23 @@ class TestTurns:
         (error,) = [frame for frame in frames if frame["type"] == "error"]
         assert (error["kind"], error["message"]) == ("provider", opencode.WINDOW_TOO_SMALL)
         assert "Start fresh" not in error["message"]
+        assert "Choose an OpenCode model with a larger context window" in error["message"]
+        assert "start a new chat on another model" in error["message"]
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    @pytest.mark.parametrize("said", COMPACTION_FAILURES)
+    def test_a_compaction_after_the_replys_own_tool_results_on_a_new_session_says_so(
+        self, engines, mounted, said
+    ):
+        on_2x(engines.home, turn="bridge-call-error-said", message=said)
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert [frame["name"] for frame in frames if frame["type"] == "tool_end"] == ["get_quote"]
+        (error,) = [frame for frame in frames if frame["type"] == "error"]
+        assert (error["kind"], error["message"]) == ("provider", opencode.RESULTS_FILLED_WINDOW)
+        assert "Start fresh" not in error["message"]
+        assert "start a new chat on another model" in error["message"]
         assert frames[-1] == {"type": "done", "reason": "incomplete"}
 
     def test_a_compaction_that_names_its_cause_gets_that_causes_sentence(self, engines):
@@ -790,6 +807,92 @@ class TestAnErrorOnASessionTheTurnOpened:
 
     def test_no_sentence_for_a_new_session_reads_the_usual_one(self):
         assert self.frame(True, None).message == "Said on any session."
+
+    @staticmethod
+    def stream(fresh: bool, after_a_call: tuple[str, str] | None, bridge: Any) -> AcpStream:
+        spec = get_spec(CLI)
+        launch = dataclasses.replace(
+            spec.launch,
+            error_sentence=lambda _error, _model: ("provider", "Said on any session."),
+            fresh_session_error=lambda _error, _model: ("provider", "Said on a new session."),
+            fresh_session_error_after_tools=lambda _error, _model: after_a_call,
+        )
+        turn = request(session_id="ses_1", bridge=bridge)
+        stream = AcpStream(dataclasses.replace(spec, launch=launch), turn)
+        stream._fresh = fresh
+        return stream
+
+    @staticmethod
+    def said(stream: AcpStream, bridge: Any, call_ended: bool) -> str:
+        if call_ended:
+            stream._calls["c1"] = acp_core._Call(
+                name=f"mcp__{bridge.name}__get_quote",
+                kind="other",
+                cls=acp_core.bridge_calls.CallClass.BRIDGE,
+                bare="get_quote",
+                began=0,
+            )
+            content = [{"type": "content", "content": {"type": "text", "text": "{}"}}]
+            step = stream._tool({"toolCallId": "c1", "status": "completed", "content": content})
+            assert step.violation is None
+            assert any(isinstance(frame, ToolEnd) for frame in step.frames), step.frames
+        return stream._error_frame({"code": -32603, "message": "Internal error"}).message
+
+    @pytest.fixture
+    def reached(self, mounted, monkeypatch):
+        monkeypatch.setattr(mounted, "received", lambda tool: 1 if tool == "get_quote" else 0)
+        return mounted
+
+    @pytest.mark.parametrize(
+        ("name", "cls", "said"),
+        [
+            ("no_such_tool", "NOT_OFFERED", "Unknown tool."),
+            (
+                "get_quote",
+                "BRIDGE",
+                "Model tried to call unavailable tool 'invalid'. Available tools: "
+                "{bridge}_get_quote.",
+            ),
+        ],
+    )
+    def test_a_call_that_never_reached_the_bridge_leaves_a_new_sessions_own_sentence(
+        self, mounted, name, cls, said
+    ):
+        stream = self.stream(True, ("provider", "Said after a call."), mounted)
+        stream._calls["c1"] = acp_core._Call(
+            name=f"mcp__{mounted.name}__{name}",
+            kind="other",
+            cls=getattr(acp_core.bridge_calls.CallClass, cls),
+            bare=name if cls == "BRIDGE" else None,
+            began=0,
+        )
+        text = said.format(bridge=mounted.name)
+        content = [{"type": "content", "content": {"type": "text", "text": text}}]
+        step = stream._tool({"toolCallId": "c1", "status": "failed", "content": content})
+        assert step.violation is None
+        assert any(isinstance(frame, ToolEnd) for frame in step.frames), step.frames
+
+        message = stream._error_frame({"code": -32603, "message": "Internal error"}).message
+
+        assert message == "Said on a new session."
+
+    def test_once_a_call_of_the_bridges_tools_ended_a_new_session_reads_that_sentence(
+        self, reached
+    ):
+        stream = self.stream(True, ("provider", "Said after a call."), reached)
+        assert self.said(stream, reached, call_ended=True) == "Said after a call."
+
+    def test_before_any_call_ended_a_new_session_reads_its_own_sentence(self, mounted):
+        stream = self.stream(True, ("provider", "Said after a call."), mounted)
+        assert self.said(stream, mounted, call_ended=False) == "Said on a new session."
+
+    def test_no_sentence_after_a_call_reads_the_new_sessions_one(self, reached):
+        stream = self.stream(True, None, reached)
+        assert self.said(stream, reached, call_ended=True) == "Said on a new session."
+
+    def test_a_resumed_session_reads_the_usual_sentence_after_a_call_too(self, reached):
+        stream = self.stream(False, ("provider", "Said after a call."), reached)
+        assert self.said(stream, reached, call_ended=True) == "Said on any session."
 
 
 def asked(lines: list[bytes]) -> list[tuple[int, str, dict]]:
@@ -1144,6 +1247,7 @@ class TestEveryEnding:
         opened, fork = prompted(engines.home), hooks.sessions[-1].session_id
         assert acp_sessions.left_open(get_spec(CLI)) == {opened}
         assert {opened, fork} <= set(kept_sessions(engines.home))
+        assert {opened, fork} <= acp_sessions.made(get_spec(CLI))
 
         set_knobs(engines.home, CLI, version="2.5.1")
         replaced: list[tuple[str, str]] = []
@@ -1157,6 +1261,7 @@ class TestEveryEnding:
         assert gone == 1 and replaced == []
         assert set(kept_sessions(engines.home)) == {fork}
         assert acp_sessions.left_open(get_spec(CLI)) == set()
+        assert opened not in acp_sessions.made(get_spec(CLI))
 
     def test_opencode_1_starts_no_cleanup(self, engines):
         set_knobs(engines.home, CLI, turn="hang-deaf")
@@ -1184,11 +1289,19 @@ class GoingOn:
         self.sessions = (self.sessions - {original}) | {fork}
 
 
+#: Another OpenAlgo install under the same account, on the same OpenCode data.
+OTHER_INSTALL = "ffeeddccbbaa"
+
+
 class TestSweep:
-    def sessions(self, engines, folders: dict[str, Path]) -> None:
+    def sessions(self, engines, folders: dict[str, Path], *, made: bool = True) -> None:
+        """Sessions the fake OpenCode holds; with ``made``, each one this
+        install made, as its turns, listings and Tests record them."""
         stored = {session: {"reply": "", "cwd": str(folder)} for session, folder in folders.items()}
         path = engines.home / ".oa-fake" / f"{CLI}-sessions.json"
         path.write_text(json.dumps(stored), encoding="utf-8")
+        for session in folders if made else ():
+            acp_sessions.record_made(get_spec(CLI), session)
 
     @staticmethod
     def left_by_an_earlier_process(*sessions: str) -> None:
@@ -1243,6 +1356,56 @@ class TestSweep:
         assert [m["sessionId"] for m in sent(engines.home, "session/fork")] == ["ses_left"]
         assert acp_sessions.left_open(get_spec(CLI)) == set()
 
+    def test_two_installs_on_one_database_delete_only_the_sessions_each_made(
+        self, engines, monkeypatch
+    ):
+        on_2x(engines.home)
+        spec = get_spec(CLI)
+        talk = procs.conversation_dir(5)
+        self.sessions(
+            engines,
+            {"ses_mine": talk, "ses_theirs": talk, "ses_theirs_left": talk},
+            made=False,
+        )
+        monkeypatch.setattr(instance, "_known", OTHER_INSTALL)
+        acp_sessions.record_made(spec, "ses_theirs")
+        acp_sessions.record_made(spec, "ses_theirs_left")
+        self.left_by_an_earlier_process("ses_theirs_left")
+        monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
+        acp_sessions.record_made(spec, "ses_mine")
+
+        gone = self.swept()
+
+        assert gone == 1
+        assert set(kept_sessions(engines.home)) == {"ses_theirs", "ses_theirs_left"}
+        assert sent(engines.home, "session/fork") == []
+        assert acp_sessions.left_open(spec) == set()
+        assert acp_sessions.made(spec) == set()
+        monkeypatch.setattr(instance, "_known", OTHER_INSTALL)
+        assert acp_sessions.left_open(spec) == {"ses_theirs_left"}
+        assert acp_sessions.made(spec) == {"ses_theirs", "ses_theirs_left"}
+
+    def test_a_model_listings_session_its_delete_left_is_the_next_sweeps(self, engines):
+        on_2x(engines.home, delete="fail")
+        left = set(kept_sessions(engines.home))
+        assert left and left <= acp_sessions.made(get_spec(CLI))
+
+        set_knobs(engines.home, CLI, version="2.5.1")
+        gone = self.swept()
+
+        assert gone == len(left) and kept_sessions(engines.home) == {}
+        assert acp_sessions.made(get_spec(CLI)) == set()
+
+    def test_a_session_this_install_did_not_make_is_never_deleted(self, engines):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_unknown": procs.conversation_dir(6)}, made=False)
+
+        gone = self.swept()
+
+        assert gone == 0
+        assert set(kept_sessions(engines.home)) == {"ses_unknown"}
+        assert sent(engines.home, "session/delete") == []
+
     def test_a_listing_cut_short_keeps_the_marks_it_never_reached(self, engines, monkeypatch):
         on_2x(engines.home, list_page=2)
         monkeypatch.setattr(acp_sessions, "LIST_PAGES", 1)
@@ -1273,7 +1436,10 @@ class TestSweep:
     @contextlib.contextmanager
     def held_by_another_turn(session: str) -> Iterator[None]:
         """``session``'s mark locked as a turn of another process holds it."""
-        path = procs.private_home_folder(get_spec(CLI), acp_sessions.MARKS_FOLDER) / session
+        path = (
+            procs.private_home_folder(get_spec(CLI), f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / session
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert acp_sessions._try_lock(fd)
@@ -1286,7 +1452,10 @@ class TestSweep:
         on_2x(engines.home)
         spec = get_spec(CLI)
         acp_sessions.mark_open(spec, "ses_turn")
-        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_turn"
+        path = (
+            procs.private_home_folder(spec, f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / "ses_turn"
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert not acp_sessions._try_lock(fd)
@@ -1458,7 +1627,10 @@ class TestSweep:
         assert acp_sessions.mark_open(spec, "ses_both") is True
         acp_sessions._tried(spec, {"ses_both"}, set())
 
-        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_both"
+        path = (
+            procs.private_home_folder(spec, f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / "ses_both"
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert not acp_sessions._try_lock(fd)
@@ -1519,7 +1691,9 @@ class TestSweep:
         assert set(kept_sessions(engines.home)) == {"ses_orphan"}
 
         assert self.swept() == 1
-        assert (procs.private_home_path(spec) / acp_sessions.SWEEP_LOCK).is_file()
+        assert (
+            procs.private_home_path(spec) / f"{acp_sessions.SWEEP_LOCK}-{TEST_INSTANCE}.lock"
+        ).is_file()
 
     @pytest.fixture
     def sweeps(self, monkeypatch) -> list[tuple[str, ...]]:
@@ -1987,23 +2161,46 @@ class TestTripwire:
 
         assert (step.violation is not None) is breach, step.violation
 
-    def test_opencode_2s_refusal_of_an_offered_bridge_tool_is_a_breach(self, mounted):
-        name = f"{mounted.name}_get_quote"
+    @staticmethod
+    def refused_on_2x(mounted, title: str, quoted: str) -> tuple[Step, Step]:
+        stream = acp_core.AcpStream(get_spec(CLI).at_version("2.5.1"), request(bridge=mounted))
         sentence = (
-            f'No tool named "{name}" is currently available. '
+            f'No tool named "{quoted}" is currently available. '
             "Please use a tool from the available tool list."
         )
-        call = acp_core._Call(
-            name=name,
-            kind="other",
-            cls=acp_core.bridge_calls.CallClass.BRIDGE,
-            bare="get_quote",
-            began=0,
+        content = [{"type": "content", "content": {"type": "text", "text": sentence}}]
+        began = stream._tool(
+            {"toolCallId": "c1", "title": title, "kind": "other", "status": "in_progress"}
         )
+        ended = stream._tool({"toolCallId": "c1", "status": "failed", "content": content})
+        return began, ended
 
-        step = self.on_2x_call(mounted, call, "failed", sentence)
+    def test_opencode_2s_refusal_of_an_offered_bridge_tool_is_a_breach(self, mounted):
+        name = f"{mounted.name}_get_quote"
 
-        assert step.violation is not None and step.violation.names == (name,)
+        began, ended = self.refused_on_2x(mounted, name, name)
+
+        assert began.violation is None
+        assert ended.violation is not None
+        assert ended.violation.names == (f"mcp__{mounted.name}__get_quote",)
+
+    @pytest.mark.parametrize(
+        ("title", "quoted", "breach"),
+        [
+            ("oa_deadbeef_get_quote", "oa_deadbeef_get_quote", False),
+            ("get_" + "quote_" * 12, "get_" + "quote_" * 12, False),
+            ("get_" + "quote_" * 12, "get_" + "price_" * 12, True),
+        ],
+    )
+    def test_opencode_2s_refusal_of_a_name_no_bridge_of_this_turn_offers_ran_nothing(
+        self, mounted, title, quoted, breach
+    ):
+        assert not title.startswith(f"{mounted.name}_")
+
+        began, ended = self.refused_on_2x(mounted, title, quoted)
+
+        assert began.violation is None
+        assert (ended.violation is not None) is breach, ended.violation
 
     def test_a_refusal_that_lists_a_tool_of_its_own_is_a_breach(self, mounted):
         stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
@@ -2260,7 +2457,8 @@ def test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them(
 @pytest.fixture
 def opencode_2(monkeypatch, tmp_path):
     """The real opencode 2 on the search path and no fake: OpenAlgo checks it for
-    real, as it checks any program a turn then runs, in its own profile for it."""
+    real, as it checks any program a turn then runs, on the data folder of the
+    test's home, with a configuration folder of OpenAlgo's own."""
     program = os.path.realpath(str(REAL_OPENCODE_2))
     iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(Path(program).parent,))
     bound_marker_walk(monkeypatch, tmp_path)
@@ -2304,8 +2502,8 @@ def checked_for_real() -> discovery.EngineState:
 def test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them(
     opencode_2, mounted_on_2, tmp_path
 ):
-    """As on opencode 1, in OpenAlgo's own profile for opencode 2, whose global
-    configuration names the scripted model as a sign-in would give it one; every
+    """As on opencode 1, on opencode 2, whose configuration folder of OpenAlgo's
+    own names the scripted model as a sign-in would give it one; every
     rule of OpenAlgo's own is the turn's, and the engine check before it is the
     real program's."""
     ran, secret = _hostile_operator(opencode_2.home, tmp_path)
@@ -2376,35 +2574,16 @@ def test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_sessio
 
 @pytest.mark.skipif(not REAL_OPENCODE_2, reason="the real OpenCode 2, installed for this, runs it")
 @pytest.mark.skipif(not in_docker(), reason="the Docker install's command names the container")
-def test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in(opencode_2, capsys):
-    """``install-docker.sh`` prints ``auth login --standalone`` with every variable
-    of OpenAlgo's own profile for opencode 2, the command its Engines row shows."""
+def test_the_docker_installer_prints_the_real_opencode_2s_sign_in(opencode_2, capsys):
+    """``install-docker.sh`` prints the plain ``auth login`` of the opencode 2 in the
+    container, which signs in on its own data, the command its Engines row shows."""
     state = checked_for_real()
     rows = discovery.engine_rows(remote_client=True)["engines"]
     shown = next(row for row in rows if row["kind"] == CLI)["sign_in_command"]
-    own = procs.private_home_path(opencode.SPEC_2)
-    profile = {
-        "HOME": own / "home",
-        "USERPROFILE": own / "home",
-        "OPENCODE_CONFIG_DIR": own / "config",
-        "XDG_CONFIG_HOME": own / "config",
-        "XDG_DATA_HOME": own / "data",
-        "XDG_CACHE_HOME": own / "cache",
-        "XDG_STATE_HOME": own / "state",
-        "OPENCODE_DB": own / "data" / "opencode" / "opencode.db",
-        "OPENCODE_DISABLE_AUTOUPDATE": "1",
-        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
-        "OPENCODE_DISABLE_CLAUDE_CODE": "1",
-        "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
-        "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1",
-    }
-    variables = [f"{name}={value}" for name, value in sorted(profile.items())]
-    program = state.path or ""
     docker = ["docker", "exec", "-it", discovery.DOCKER_CONTAINER]
-    expected = shlex.join([*docker, "env", *variables, program, "auth", "login", "--standalone"])
+    expected = shlex.join([*docker, state.path or "", "auth", "login"])
 
     assert engine_sign_in_script().main([CLI]) == 0
 
     assert capsys.readouterr().out == f"{expected}\n"
     assert shown == expected
-    assert own.name == f"home-opencode-{TEST_INSTANCE}"

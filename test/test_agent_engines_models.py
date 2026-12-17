@@ -19,7 +19,7 @@ from agent_engines_harness import calls, isolate, set_knobs, wait_until
 
 from services.agent.engines import discovery, models, procs
 from services.agent.engines.jsonrpc import Channel, ChannelClosed, RpcError
-from services.agent.engines.models import parse_codex_models
+from services.agent.engines.models import parse_codex_models, parse_session_models
 from services.agent.engines.spec import EngineModel, ModelList, get_spec
 
 CODEX_MODELS = (
@@ -317,3 +317,114 @@ def test_a_silent_child_times_out(tmp_path):
     finally:
         procs.kill_tree(proc)
         procs.close_pipes(proc)
+
+
+AGY_SELECT = [
+    {"value": "gemini-3-flash", "name": "Gemini 3 Flash", "description": "Fast answers"},
+    {"value": "gemini-3-pro", "name": "Gemini 3 Pro"},
+    {"value": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6 (Thinking)"},
+]
+
+
+def agy_options(current: str, entries: object, levels: tuple[str, ...] = ()) -> list[dict]:
+    """``configOptions`` shaped as agy 1.5.31 answers ``session/new``: the model, the
+    current model's thinking levels when it has some, then the mode."""
+    options: list[dict] = [
+        {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": current,
+            "options": entries,
+        }
+    ]
+    if levels:
+        options.append(
+            {
+                "id": "thought_level",
+                "name": "Thinking Level",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": levels[-1],
+                "options": [
+                    {"value": level, "name": level.title(), "description": ""} for level in levels
+                ],
+            }
+        )
+    options.append(
+        {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": "default",
+            "options": [{"value": "default", "name": "Default"}],
+        }
+    )
+    return options
+
+
+class TestSessionModels:
+    """An ACP session's ``configOptions`` read as its engine's models."""
+
+    def test_a_flat_select_lists_each_model_by_its_name_in_order(self):
+        options = agy_options("gemini-3-pro", AGY_SELECT, ("low", "high"))
+
+        listed, default = parse_session_models(options, "model", "thought_level")
+
+        assert listed == (
+            EngineModel("gemini-3-flash", "Gemini 3 Flash"),
+            EngineModel("gemini-3-pro", "Gemini 3 Pro", levels=("low", "high")),
+            EngineModel("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
+        )
+        assert default == "gemini-3-pro"
+
+    def test_a_grouped_select_is_read_through_its_groups(self):
+        grouped = [
+            {"group": "google", "name": "Google", "options": AGY_SELECT[:2]},
+            {"group": "anthropic", "name": "Anthropic", "options": AGY_SELECT[2:]},
+        ]
+
+        listed, default = parse_session_models(
+            agy_options("claude-sonnet-4-6", grouped, ("none", "high")), "model", "thought_level"
+        )
+
+        assert [(model.id, model.label) for model in listed] == [
+            (entry["value"], entry["name"]) for entry in AGY_SELECT
+        ]
+        assert [model.levels for model in listed] == [(), (), ("none", "high")]
+        assert default == "claude-sonnet-4-6"
+
+    def test_an_unusable_entry_is_skipped_and_a_nameless_one_shown_by_its_id(self):
+        entries = [
+            {"value": "gemini-3-flash"},
+            {"value": "gemini-3-flash", "name": "Again"},
+            {"value": " spaced", "name": "Bad"},
+            {"value": 7, "name": "Seven"},
+            "gemini-3-ultra",
+            {"value": "gemini-3-pro", "name": "   "},
+        ]
+
+        listed, default = parse_session_models(agy_options("gone", entries), "model")
+
+        assert listed == (
+            EngineModel("gemini-3-flash", "gemini-3-flash"),
+            EngineModel("gemini-3-pro", "gemini-3-pro"),
+        )
+        assert default is None
+
+    @pytest.mark.parametrize(
+        "options",
+        [None, [], "configOptions", agy_options("default", AGY_SELECT)[1:]],
+        ids=["none", "empty", "not a list", "no model select"],
+    )
+    def test_a_session_without_its_model_select_lists_nothing(self, options):
+        assert parse_session_models(options, "model", "thought_level") == ((), None)
+
+    def test_an_engine_that_names_no_level_option_lists_no_levels(self):
+        options = agy_options("gemini-3-pro", AGY_SELECT, ("low", "high"))
+
+        listed, _default = parse_session_models(options, "model")
+
+        assert all(model.levels == () for model in listed)
