@@ -366,6 +366,15 @@ def scratch_root_path(source: Mapping[str, str] | None = None) -> Path:
     return _default_scratch_root(os.environ if source is None else source)
 
 
+def own_folder(path: Path, *, parents: bool = False) -> Path:
+    """``path`` made, or accepted, as a folder only this account can open.
+
+    Raises:
+        ScratchRootError: It is a link, another user's, or cannot be made.
+    """
+    return _ensure_private_dir(path, parents=parents)
+
+
 def _ensure_private_dir(path: Path, *, parents: bool = False) -> Path:
     """Create ``path`` 0700, or accept it only if it is ours and private."""
     if IS_WINDOWS:

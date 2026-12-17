@@ -504,7 +504,7 @@ def construct_option_symbol(
         strike_str = str(strike)
 
     option_symbol = f"{base_symbol}{expiry_date}{strike_str}{option_type.upper()}"
-    logger.info(f"Constructed option symbol: {option_symbol}")
+    logger.debug(f"Constructed option symbol: {option_symbol}")
     return option_symbol
 
 
@@ -714,7 +714,7 @@ def find_atm_strike_from_actual(ltp: float, available_strikes: list) -> float | 
     # Find the strike closest to LTP
     atm_strike = min(available_strikes, key=lambda x: abs(x - ltp))
 
-    logger.info(f"Found ATM strike: {atm_strike} (LTP: {ltp})")
+    logger.debug(f"Found ATM strike: {atm_strike} (LTP: {ltp})")
     return atm_strike
 
 

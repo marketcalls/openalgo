@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from services.agent.engines import procs
+from services.agent.engines.acp import sessions as acp_sessions
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.jsonrpc import Channel, ChannelClosed, RpcError
 from services.agent.engines.procs import (
@@ -204,6 +205,7 @@ def _acp_models(
     opened = channel.request("session/new", {"cwd": str(cwd), "mcpServers": []}, deadline=deadline)
     opened = opened if isinstance(opened, dict) else {}
     session_id = opened.get("sessionId")
+    acp_sessions.record_made(spec, session_id)
     try:
         option = acp_model_option(opened.get("configOptions"))
         if option is None:
@@ -224,6 +226,8 @@ def _delete_session(spec: EngineSpec, channel: Channel, session_id: str) -> None
         )
     except (TimeoutError, ChannelClosed, RpcError) as exc:
         logger.warning(f"{spec.title} kept the session OpenAlgo listed its models in: {exc}")
+        return
+    acp_sessions.forget_made(spec, session_id)
 
 
 def _codex_reader(

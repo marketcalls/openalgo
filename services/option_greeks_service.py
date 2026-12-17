@@ -92,9 +92,11 @@ MONTH_MAP = {
 # clock time.
 EXCHANGE_EXPIRY_TIMES = {
     # A currency contract is settled on the RBI reference rate of its expiry
-    # date and stops trading at 12:30 that day: SEBI Master Circular for Stock
-    # Exchanges and Clearing Corporations, chapter 5, clauses 5.1.8 and 7.1.7.
+    # date and stops trading at 12:30 that day, on NSE and BSE alike: SEBI
+    # Master Circular for Stock Exchanges and Clearing Corporations, chapter 5,
+    # clauses 5.1.8 and 7.1.7.
     "CDS": (12, 30),
+    "BCD": (12, 30),
     # Delta Exchange India is the one broker on CRYPTO. Its options guide
     # (guides.delta.exchange/delta-exchange-india-user-guide/derivatives-guide/options-guide)
     # says "All options contract settle at 5:30 PM IST".

@@ -227,7 +227,7 @@ def program_refusal(spec: EngineSpec) -> str | None:
 
 
 def model_sign_in(spec: EngineSpec, model: str | None) -> str | None:
-    """Why ``model`` cannot answer until OpenAlgo's own sign-ins include its
+    """Why ``model`` cannot answer until the engine's sign-ins include its
     provider (``SignIn.missing``), or None. Read from the engine's last check,
     and only once that check found the engine signed in and listed its models."""
     missing = spec.sign_in.missing

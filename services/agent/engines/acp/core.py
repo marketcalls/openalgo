@@ -756,7 +756,7 @@ class AcpStream:
         saved = self._fork
         doomed = [session, saved] if breached and saved is not None else [session]
         copy = None if breached or saved is not None else session
-        settled = sessions.settle(title, launched, doomed, fork=copy)
+        settled = sessions.settle(self._spec, launched, doomed, fork=copy)
         if session in settled.deleted:
             sessions.mark_settled(self._spec, session)
         else:
@@ -916,6 +916,7 @@ class AcpStream:
             logger.warning(f"{self._spec.title} forked a stopped session without a usable id")
             return self._cancelled()
         self._fork = fork
+        sessions.record_made(self._spec, fork)
         _copy_given(original, fork)
         self._session_id = self._reported = fork
         params = {"sessionId": original}
@@ -923,6 +924,8 @@ class AcpStream:
 
     def _deleted(self) -> Step:
         self._original_gone = True
+        if self._prompted is not None:
+            sessions.forget_made(self._spec, self._prompted)
         return self._cancelled()
 
     def _fork_failed(self, method: str, text: object) -> Step:
@@ -1006,6 +1009,8 @@ class AcpStream:
             )
         self._session_id = session_id
         self._fresh = session_id != self._request.session_id
+        if self._fresh:
+            sessions.record_made(self._spec, session_id)
         step = Step(list(self._notices))
         self._notices = []
         if not _SESSION_ID.fullmatch(session_id):

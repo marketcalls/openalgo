@@ -351,10 +351,10 @@ class SignIn:
     (OpenCode): its sign-in adds a provider or replaces a key, so the panel
     shows its sign-in and sign-out commands whatever sign-ins it has.
 
-    ``missing`` is set for per-provider sign-ins that are OpenAlgo's own
-    (``terminal_in_own_home``): given a model id and the ids the engine lists
-    now, the name of the sign-in that model needs and OpenAlgo's sign-ins lack,
-    or None when it has that sign-in or the listing offers the model anyway.
+    ``missing`` is set for per-provider sign-ins: given a model id and the ids
+    the engine lists now, the name of the sign-in that model needs and the
+    engine's sign-ins lack, or None when it has that sign-in or the listing
+    offers the model anyway.
     """
 
     kind: str
@@ -380,11 +380,12 @@ class SignIn:
             f"{then}"
         )
 
-    @staticmethod
-    def missing_sentence(provider: str) -> str:
-        """The sentence for a model whose ``provider`` OpenAlgo's own sign-ins lack,
+    def missing_sentence(self, provider: str) -> str:
+        """The sentence for a model whose ``provider`` the engine's sign-ins lack,
         both where the model is listed and when a turn on it is refused."""
-        return f"Sign in to {provider} for OpenAlgo on the Engines page."
+        if self.terminal_in_own_home:
+            return f"Sign in to {provider} for OpenAlgo on the Engines page."
+        return f"Sign in to {provider} on the machine running OpenAlgo, as the Engines page shows."
 
     @property
     def started_by_openalgo(self) -> bool:
@@ -673,6 +674,32 @@ class ModelList:
 
 
 @dataclass(frozen=True)
+class ReleaseAsset:
+    """One platform's archive of a :class:`Release`: its https link, its size and
+    sha256, the path of the program inside it and that program's sha256."""
+
+    url: str
+    sha256: str
+    size: int
+    program: str
+    program_sha256: str
+
+
+@dataclass(frozen=True)
+class Release:
+    """A release of an engine OpenAlgo may install for itself
+    (:mod:`services.agent.engines.standalone`): its version, the only hosts its
+    downloads and their redirects may reach, each platform's archive by
+    ``standalone.release_platform`` key, and per platform the program sha256 of
+    earlier pinned releases, still used until this one is installed."""
+
+    version: str
+    hosts: tuple[str, ...]
+    assets: Mapping[str, ReleaseAsset]
+    previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class EngineSpec:
     """One coding-agent CLI. See ``docs/design/57-agent-engines/README.md``.
 
@@ -719,6 +746,10 @@ class EngineSpec:
     ``by_version`` picks the spec for the program's version, for a CLI whose
     releases OpenAlgo must start, ask and confine differently (OpenCode 1 and
     2); every spec it gives has this one's kind. See :meth:`at_version`.
+
+    ``release`` is a pinned release OpenAlgo may install for itself, used only
+    where no copy of the trader's own is found
+    (:mod:`services.agent.engines.standalone`).
     """
 
     kind: str
@@ -757,6 +788,7 @@ class EngineSpec:
     linux_sandbox_probe: tuple[str, ...] = ()
     linux_sandbox_probe_since: str | None = None
     by_version: Callable[[str | None], EngineSpec] | None = None
+    release: Release | None = None
 
     def at_version(self, version: str | None) -> EngineSpec:
         """The spec for this engine's program at ``version``: :attr:`by_version`'s
@@ -785,8 +817,6 @@ class EngineSpec:
             raise ValueError(f"{self.kind} has a kept private home but no private home")
         if self.private_home_per_instance and not self.private_home:
             raise ValueError(f"{self.kind} has a private home per install but no private home")
-        if self.sign_in.missing is not None and not self.sign_in.terminal_in_own_home:
-            raise ValueError(f"{self.kind} names missing sign-ins that are not OpenAlgo's own")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""

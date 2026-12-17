@@ -909,7 +909,7 @@ class TestSwitchOff:
 
         assert not ORDER_TOOLS & asked.offered
         assert '"Let the agent place orders" [trading] in Agent settings, Trading' in asked.prompt
-        assert "never turn one on or say it was done." in asked.prompt
+        assert "and offer the closest thing; never turn one on or say it was done." in asked.prompt
         assert "cannot be done here" not in asked.prompt
         assert asked.card is not None
         assert asked.card["kind"] == switches.SETTING_CARD
@@ -1115,8 +1115,8 @@ class TestTheToolFactoryKeepsTheTurn:
 class TestNeverHandBack:
     RULE = (
         "Never ask the trader to run a script, open a terminal or install anything: use a tool "
-        "(live card, routine, connector, chart), or say what is missing and offer the closest "
-        "thing."
+        "(live card, routine, connector, chart); if none can, say what is missing and offer the "
+        "closest thing."
     )
 
     def test_the_rule_is_in_every_api_surface_and_the_engine_prompt(self, chat: int) -> None:
