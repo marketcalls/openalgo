@@ -105,10 +105,34 @@ fix, live in [docs/releases](releases/).
   safety test says "OpenAlgo could not confirm that Antigravity runs
   OpenAlgo's own agent" and no longer blames Antigravity's default model or
   suggests choosing a model from another sign-in.
+- **Pick an Antigravity model.** The chat's model menu lists the models
+  your Google account offers in Antigravity, by their names, under
+  Antigravity after Its default model, which stays as it was, and the
+  Engines page lists them in Model to test on. A model picked from the menu
+  answers in the chat and in bots, and the safety test on it says "It ran
+  on" that model. For a model with thinking levels the menu offers
+  Thinking, and the chat's Thinking picks the model's level, or the level it
+  offers nearest, which the chat then names.
+  OpenAlgo learns the list by starting Antigravity as for a reply and asking
+  it for a session, never sending a prompt, and then removes the
+  conversation Antigravity kept of that session. It asks again only when
+  you sign in, even as another Google account from a terminal, choose Check
+  again or Antigravity is updated, forgets the list when you sign out, and
+  never asks while
+  a reply needs Antigravity: a chat that starts while the list is being read
+  stops the reading and goes first. A reply stops before your message is
+  sent if Antigravity changes the model, the mode or the thinking level
+  OpenAlgo set.
 - **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
   servers, plugins and rules are not loaded. If the machine has an
   Antigravity administrator policy file (`admin_settings.json`), OpenAlgo
   does not run Antigravity and Agent settings names the file.
+- **Cards and charts with every answer.** A quote card, a chart or a view
+  that a tool draws during an Antigravity reply shows with the answer and
+  stays when the chat is reloaded. Antigravity adds a summary of its own to
+  each tool call it reports, and OpenAlgo now matches a call to its card by
+  the arguments the tool takes alone, the same way for every engine. A card
+  that no reported call takes is written to the log with the tool's name.
 - **Orders are not offered.** Antigravity's wait for a tool call is unknown,
   so it gets no tools that need your approval: no orders, and no connector
   tools set to Ask first.
@@ -389,13 +413,14 @@ fix, live in [docs/releases](releases/).
   that page; figures you gave or the assistant worked out say "Numbers typed
   by the assistant". Market and account figures are still read from data,
   never typed: a price or anything worked out from one (change, 52-week high
-  or low, VWAP), volume, open interest, Greeks, P&L, funds, holdings and
-  positions. Figures a tool read are still drawn by the tool from its stored
+  or low, VWAP), traded volume, open interest, Greeks, and account figures
+  (your P&L, funds, holdings, positions). Figures a tool read are still drawn by the tool from its stored
   result, never retyped.
 - **Telegram and WhatsApp get the figures as text.** A turn a chat app
-  started is not offered the view tools (show_data, render_ui) or taught to
-  draw, so it never draws a view the trader cannot see or tells them to look
-  for one: the figures come as a short table in the message.
+  started is not offered render_ui or its guide, so it never writes a view the
+  trader cannot see. A show_data view of figures a tool read goes out as a
+  table of the stored figures, and the assistant is told it is sent, so it
+  types no second one.
 
 ### Agent: Claude Code and Codex in the Docker install
 

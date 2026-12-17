@@ -897,8 +897,8 @@ never read one off a chart: compute it and quote the number.
 #: What a view never types: each is read with a tool or drawn by a market component.
 NEVER_TYPED = (
     "a price, a candle or anything worked out from them (change, % change, 52-week high "
-    "or low, VWAP), volume, open interest, a Greek, P&L, or an account figure (funds, "
-    "holdings, positions)"
+    "or low, VWAP), traded volume, open interest, a Greek, or an account figure (your "
+    "P&L, funds, holdings, positions)"
 )
 
 VISUALIZATION_SECTION = PromptSection(
@@ -914,8 +914,8 @@ Pick the renderer by what the data is:
 - Price over time, a trend, a level or a pattern: plot_price_chart.
 - OI walls, gamma, the IV surface: plot_open_interest, plot_gamma_exposure,
   plot_volatility_surface.
-- Any other chart (a ranking, parts of a whole, figures from the web) or a view
-  of several panels: show_data or render_ui, where offered, as their sections say.
+- Any other chart (a ranking, parts of a whole, web figures) or a view of
+  several panels: show_data or render_ui, where offered.
 
 Never type {NEVER_TYPED} into a view: an invented one reads as authoritative.
 Fundamentals (P/E, market cap, EPS, shareholding) are not broker data: cite
@@ -938,8 +938,6 @@ shown only as a table that says so: to chart a year of history read weekly
 candles, for longer monthly.
 
 show_data draws only what a tool read this turn and never takes a figure.
-Figures from the web, the operator or your own working are drawn as a view
-where one is offered, else written as a markdown table.
 Never draw a chart out of characters or as an image. A drawing tool answers
 with one line: say what it shows, never list its figures again.
 """,
@@ -1055,12 +1053,11 @@ OPENUI_POINTER_SECTION = replace(
     body=f"""
 Asked to chart or visualise, draw it in your first answer, not only a table.
 Figures from a web page, the operator or your own working (shareholding,
-fundamentals, macro), or a view of several panels, are drawn with render_ui.
-Cite the pages in WebSources; figures with no page are labelled "Numbers typed
-by the assistant".
+fundamentals, macro) are drawn with render_ui, citing the pages in WebSources;
+figures with no page are labelled "Numbers typed by the assistant".
 
 Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
-conversation and write the markup the way it shows, never from memory.
+conversation; write the markup as it shows, never from memory.
 """,
 )
 
@@ -1133,8 +1130,10 @@ CHAT_APP_SECTION = PromptSection(
     order=71,
     body="""
 The trader sent this from Telegram or WhatsApp and reads your answer there, as
-text. No chart, card or view reaches them: write figures as a short markdown
-table or list, and never say one is shown.
+text. A view of what a tool read reaches them as a table of its stored figures,
+sent for you: never type that table again. No other chart or view reaches
+them: write other figures as a short markdown table or list, and never say a
+chart is shown.
 """,
 )
 

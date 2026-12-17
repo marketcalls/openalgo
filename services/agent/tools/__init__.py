@@ -132,7 +132,7 @@ __all__ = [
     "SURFACE_CHART",
     "SURFACE_CHAT",
     "TOOLKITS",
-    "VIEW_TOOLKITS",
+    "NOT_IN_CHAT_APPS",
     "NotForEngines",
     "ToolContext",
     "ToolkitSpec",
@@ -151,9 +151,9 @@ __all__ = [
 #: answer is read as text in Telegram or WhatsApp, which shows no view or card.
 CHAT_APP_KEY = "chat_app"
 
-#: The toolkits that draw a view in OpenAlgo's chat. A chat app's turn is not
-#: offered them: its reader sees no view.
-VIEW_TOOLKITS = frozenset({"openui", "show_data"})
+#: The toolkits a chat app's turn is not offered: a view the model writes shows
+#: only in OpenAlgo's chat. show_data stays, its table sent as text.
+NOT_IN_CHAT_APPS = frozenset({"openui"})
 
 
 def _normalise_surface(value: Any) -> str:
@@ -267,11 +267,11 @@ class ToolContext:
     @property
     def offered_toolkits(self) -> frozenset[str] | None:
         """The toolkit keys this run is offered and taught: :attr:`toolkits`, less
-        :data:`VIEW_TOOLKITS` in a chat app's turn. None for every one."""
+        :data:`NOT_IN_CHAT_APPS` in a chat app's turn. None for every one."""
         if not self.in_chat_app:
             return self.toolkits
         every = self.toolkits if self.toolkits is not None else {s.key for s in TOOLKITS}
-        return frozenset(every) - VIEW_TOOLKITS
+        return frozenset(every) - NOT_IN_CHAT_APPS
 
     @property
     def commands_enabled(self) -> bool:

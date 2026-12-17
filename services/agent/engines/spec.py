@@ -613,11 +613,13 @@ class Confinement:
 class EngineModel:
     """One model an engine can run: ``id`` is what its CLI takes, ``label`` its
     plain-text name, ``group`` the sign-in it answers through, if the engine
-    has several."""
+    has several, and ``levels`` the thinking levels the engine offers for it,
+    by the values it takes; empty when it offers none or did not say."""
 
     id: str
     label: str
     group: str | None = None
+    levels: tuple[str, ...] = ()
 
 
 #: Reads the models a CLI printed: its models in order, and the default it names, if any.
