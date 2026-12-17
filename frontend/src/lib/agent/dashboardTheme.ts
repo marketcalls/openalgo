@@ -1,14 +1,11 @@
 /**
- * The dashboard library's theme for a data view: OpenAlgo's surfaces and text,
- * and the Intelligent UI library's chart colours, so a data view and a view's
- * Chart in one answer draw their series alike.
+ * The dashboard library's theme for a data view, written in OpenAlgo's tokens.
  *
  * Every token named here is one complete colour in each theme, so it is used
  * as it is, never wrapped in another colour function.
  */
 
 import type { ThemeProviderProps } from '@openuidev/dashboard-library'
-import { INTELLIGENT_CHART } from '@/lib/agent/viewTokens'
 import { returnColors } from '@/lib/trading/returnTone'
 
 type DashboardTheme = NonNullable<ThemeProviderProps['lightTheme']>
@@ -32,12 +29,12 @@ export function dashboardTheme(dark: boolean): DashboardTheme {
     ink: token('foreground'),
     inkSecondary: MUTED,
     inkMuted: MUTED,
-    series1: INTELLIGENT_CHART[0],
-    series2: INTELLIGENT_CHART[1],
-    series3: INTELLIGENT_CHART[2],
-    series4: INTELLIGENT_CHART[3],
-    series5: INTELLIGENT_CHART[4],
-    series6: INTELLIGENT_CHART[5],
+    series1: token('series-1'),
+    series2: token('series-2'),
+    series3: token('series-3'),
+    series4: token('series-4'),
+    series5: token('series-5'),
+    series6: MUTED,
     series7: MUTED,
     series8: MUTED,
     mutedMark: MUTED,
