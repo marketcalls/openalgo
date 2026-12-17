@@ -53,7 +53,7 @@ import re
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -624,12 +624,13 @@ class AcpStream:
             kind, sentence = failure.final
             return self._give_up(kind, sentence, words)
         now = time.monotonic()
+        told = self._due_notice(now)
         self._failure = failure
         self._failures += 1
         self._failed_at = now
         if self._failing_since is None:
             self._failing_since = now
-        return Step()
+        return Step(told)
 
     def on_tick(self, now: float) -> Step:
         return self._settled(self._on_tick(now))
@@ -681,22 +682,39 @@ class AcpStream:
         silent; tell the trader about each try. None while the turn is fine."""
         failure = self._failure
         if failure is not None and self._failing_since is not None:
-            if now - self._failing_since >= RETRY_LIMIT_S:
+            ends_at = self._failing_since + RETRY_LIMIT_S
+            if now >= ends_at:
+                told = self._due_notice(ends_at)
                 kind, sentence = failure.gave_up
-                return self._give_up(kind, sentence, masked(failure.words))
-            if self._told < self._failures and now - self._failed_at >= RETRY_NOTICE_WAIT_S:
-                self._told = self._failures
-                notice = f"{failure.retrying} (attempt {self._failures})."
-                return Step([Notice(level=NoticeLevel.WARNING, message=notice)])
+                ended = self._give_up(kind, sentence, masked(failure.words))
+                return replace(ended, frames=[*told, *ended.frames])
+            told = self._due_notice(now)
+            if told:
+                return Step(told)
         heard = self._heard_at
         if heard is not None and not self._calls and now - heard >= NO_PROGRESS_S:
             logger.warning(f"{self._spec.title} sent nothing for {NO_PROGRESS_S:.0f} s")
             return self._give_up(ErrorKind.PROVIDER, self._silent_sentence(), self._last_said)
         return None
 
-    def _model_answered(self) -> None:
+    def _due_notice(self, now: float) -> list[Frame]:
+        """The notice of the try under way once it has failed for
+        :data:`RETRY_NOTICE_WAIT_S`, told once."""
+        failure = self._failure
+        if failure is None or self._told >= self._failures:
+            return []
+        if now - self._failed_at < RETRY_NOTICE_WAIT_S:
+            return []
+        self._told = self._failures
+        notice = f"{failure.retrying} (attempt {self._failures})."
+        return [Notice(level=NoticeLevel.WARNING, message=notice)]
+
+    def _model_answered(self) -> list[Frame]:
+        """Clear the failure a working call ends; the notice that fell due before it."""
+        told = self._due_notice(time.monotonic())
         self._failure = self._failing_since = None
         self._failures = self._told = 0
+        return told
 
     def _silent_sentence(self) -> str:
         span = (
@@ -1253,11 +1271,12 @@ class AcpStream:
         if self._loading:
             return Step()
         if kind in ("tool_call", "tool_call_update"):
-            self._model_answered()
+            told = self._model_answered()
             title = update.get("title")
             if kind == "tool_call" and isinstance(title, str) and title:
                 self._last_said = f"The last thing it did was call {bounded_text(title, 64)}"
-            return self._tool(update) if self._agent_named() else self._call_before_commands(update)
+            step = self._tool(update) if self._agent_named() else self._call_before_commands(update)
+            return replace(step, frames=[*told, *step.frames])
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             return self._chunk(kind, update.get("content"))
         if kind == "session_info_update":
@@ -1275,14 +1294,14 @@ class AcpStream:
         text = content.get("text") if isinstance(content, dict) else None
         if not isinstance(text, str) or not text:
             return Step()
-        self._model_answered()
+        told = self._model_answered()
         if kind == "agent_thought_chunk":
-            return Step([Reasoning(delta=text)])
+            return Step([*told, Reasoning(delta=text)])
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()
         self._reply_tail = (self._reply_tail + text)[-LAST_WORDS_CHARS:]
         self._last_said = f'The last thing it said was "{masked(self._reply_tail.strip())}"'
-        return Step([Token(delta=text)])
+        return Step([*told, Token(delta=text)])
 
     def _agent_named(self) -> bool:
         return self._launch.agent_commands is None or self._commands is not None
