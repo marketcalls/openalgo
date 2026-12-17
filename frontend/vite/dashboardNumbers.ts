@@ -1,4 +1,5 @@
 import type { Plugin } from 'vite'
+import { istDates } from './dashboardDates'
 
 /** The one module of @openuidev/dashboard-library 1.1.1 that formats the figures it draws. */
 export const DASHBOARD_FORMAT_MODULE =
@@ -31,14 +32,15 @@ export function indianNumbers(code: string, id: string): string | null {
   return code.replace(US_NUMBERS, INDIAN_NUMBERS)
 }
 
-/** Vite and Vitest plugin applying {@link indianNumbers}. */
+/** Vite and Vitest plugin applying {@link indianNumbers} and {@link istDates}. */
 export function dashboardNumbersInIndia(): Plugin {
   return {
     name: 'dashboard-numbers-in-india',
     enforce: 'pre',
     transform(code, id) {
-      const changed = indianNumbers(code, id.split('?')[0])
-      return changed === null ? null : { code: changed, map: null }
+      const module = id.split('?')[0]
+      const numbers = indianNumbers(code, module)
+      return numbers === null ? null : { code: istDates(numbers, module) ?? numbers, map: null }
     },
   }
 }

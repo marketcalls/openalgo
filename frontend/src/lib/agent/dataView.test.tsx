@@ -5,6 +5,7 @@ import { library, ThemeProvider } from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
 import { render } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { IST_DATE_PATCHES, istDates, LOCAL_ZONE_READS } from '../../../vite/dashboardDates'
 import {
   DASHBOARD_FORMAT_MODULE,
   INDIAN_NUMBERS,
@@ -401,21 +402,90 @@ describe("the view is written by the dashboard library's own rules", () => {
     ['a month', ['2025-10', '2025-11'], ['Oct 2025', 'Nov 2025']],
     ['a day', [`${year}-12-07`, `${year}-12-08`], ['Dec 7', 'Dec 8']],
   ])('writes %s on the time axis as the library reads dates', (_what, labels, shown) => {
-    const box = { width: 640, height: 320, top: 0, left: 0, right: 640, bottom: 320, x: 0, y: 0 }
-    const sized = [
-      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-        ...box,
-        toJSON: () => box,
-      }),
-      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(box.width),
-      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(box.height),
-      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(box.width),
-      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(box.height),
-    ]
-    onTestFinished(() => {
-      for (const spy of sized) spy.mockRestore()
-    })
-    const { container } = draw(
+    const read = axisTicks(labels)
+
+    expect(read).toContain(shown[1])
+    expect(read.filter((tick) => labels.includes(tick))).toEqual([])
+  })
+})
+
+describe('the dashboard library shows dates and times in IST in every zone', () => {
+  it('reads every date of the installed format module in IST', () => {
+    const code = readFileSync(FORMAT_FILE, 'utf-8')
+
+    const changed = istDates(code, FORMAT_FILE) ?? ''
+
+    for (const read of LOCAL_ZONE_READS) expect(changed).not.toMatch(read)
+    expect(changed.split('timeZone: IST_ZONE')).toHaveLength(5)
+  })
+
+  it.each(
+    IST_DATE_PATCHES.map((patch) => [patch.find])
+  )('refuses a format module without %s', (find) => {
+    const code = readFileSync(FORMAT_FILE, 'utf-8').split(find).join('changed()')
+
+    expect(() => istDates(code, FORMAT_FILE)).toThrow(/check its dates/)
+  })
+
+  it('refuses a format module that still reads the local zone', () => {
+    const code = `${readFileSync(FORMAT_FILE, 'utf-8')}\nconst hour = now.getHours();`
+
+    expect(() => istDates(code, FORMAT_FILE)).toThrow(/local zone/)
+  })
+
+  it('leaves every other module alone', () => {
+    expect(istDates('day.getHours()', '/x/node_modules/other/format.mjs')).toBeNull()
+  })
+
+  const year = new Date().getFullYear()
+  it.each([
+    'UTC',
+    'America/Los_Angeles',
+    'Pacific/Kiritimati',
+  ])('reads 09:20 IST as 9:20 AM in %s', (zone) => {
+    inZone(zone)
+
+    const read = axisTicks([`${year}-12-16T09:15:00+05:30`, `${year}-12-16T09:20:00+05:30`])
+
+    expect(read).toContain('Dec 16, 9:20 AM')
+  })
+
+  it.each([
+    'UTC',
+    'America/Los_Angeles',
+    'Pacific/Kiritimati',
+  ])('reads a day and a month as they are written in %s', (zone) => {
+    inZone(zone)
+
+    expect(axisTicks([`${year}-12-07`, `${year}-12-08`])).toContain('Dec 8')
+    expect(axisTicks(['2025-10', '2025-11'])).toContain('Nov 2025')
+  })
+})
+
+function inZone(zone: string) {
+  const before = process.env.TZ
+  process.env.TZ = zone
+  onTestFinished(() => {
+    if (before === undefined) delete process.env.TZ
+    else process.env.TZ = before
+  })
+}
+
+/** The x-axis ticks a TimeSeries of `labels` draws, at a size jsdom does not lay out itself. */
+function axisTicks(labels: string[]): string[] {
+  const box = { width: 640, height: 320, top: 0, left: 0, right: 640, bottom: 320, x: 0, y: 0 }
+  const sized = [
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      ...box,
+      toJSON: () => box,
+    }),
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(box.width),
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(box.height),
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(box.width),
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(box.height),
+  ]
+  try {
+    const { container, unmount } = draw(
       dashboardMarkup({
         view: 'lines',
         labels,
@@ -426,14 +496,15 @@ describe("the view is written by the dashboard library's own rules", () => {
         type: 'line',
       }) ?? ''
     )
-
     const read = [...container.querySelectorAll('svg text')].map((tick) =>
       [...tick.querySelectorAll('tspan')].map((line) => line.textContent).join(' ')
     )
-    expect(read).toContain(shown[1])
-    expect(read.filter((tick) => labels.includes(tick))).toEqual([])
-  })
-})
+    unmount()
+    return read
+  } finally {
+    for (const spy of sized) spy.mockRestore()
+  }
+}
 
 describe('reading what the chooser sends', () => {
   it('reads the currency, limit, mark, stack, period in progress and notes', () => {
