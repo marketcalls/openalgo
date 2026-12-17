@@ -15,7 +15,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from services.agent import data_results, data_shapes
-from services.agent.data_table import Named, Table, read_table
+from services.agent.data_table import Named, Table, currency_of, read_table
 from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument
 from services.agent.viz_sink import emit, sink_of, view_not_drawn
@@ -116,7 +116,7 @@ class ShowDataToolkit(OpenAlgoToolkit):
         asked = _options(options)
         drawn = data_shapes.choose(
             shape,
-            [Named(one.name, _table(one, _named_columns(asked))) for one in kept],
+            [_named(one, _named_columns(asked)) for one in kept],
             asked,
             hint=_shared_hint(kept),
         )
@@ -208,6 +208,13 @@ def _shared_hint(kept: Sequence[data_results.Kept]) -> str | None:
 def _named_columns(asked: Mapping[str, Any]) -> list[str]:
     """The columns the options name, which a table reads however wide the result is."""
     return [*([asked["value"]] if "value" in asked else []), *asked.get("values", [])]
+
+
+def _named(kept: data_results.Kept, columns: Sequence[str]) -> Named:
+    """The kept read as a named table, with the currency its money is in."""
+    table = _table(kept, columns)
+    platform = kept.tool != data_results.CONNECTOR_READ
+    return Named(kept.name, table, currency_of(table, _answer(kept), platform=platform))
 
 
 def _table(kept: data_results.Kept, named: Sequence[str]) -> Table:

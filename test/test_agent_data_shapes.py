@@ -283,25 +283,14 @@ class TestChoosing:
         assert drawn.spec["chart"]["values"] == [120.0, -40.0]
         assert [column["key"] for column in drawn.spec["table"]["columns"]][-1] == "pnl"
 
-    def test_parts_of_a_whole_are_a_donut_and_shares_off_100_are_a_table(self) -> None:
+    def test_parts_of_a_whole_are_a_donut_and_shares_off_100_say_so(self) -> None:
         drawn = choose("composition", [named(HOLDERS)])
         off = choose("composition", [named({"data": HOLDERS["data"][:3]})])
 
         assert drawn.view == "donut" and drawn.spec["chart"]["values"] == [50.3, 22.1, 16.9, 10.7]
-        assert off.view == "table"
-        assert (
-            off.reason
-            == "it does not fit parts of a whole: the shares add up to 89.30 percent, not 100"
-        )
-
-    def test_more_parts_than_slices_fold_into_other(self) -> None:
-        rows = [{"name": f"P{i}", "value": float(20 - i)} for i in range(15)]
-
-        chart = choose("composition", [named(rows)]).spec["chart"]
-
-        assert len(chart["labels"]) == shapes.MAX_PARTS + 1 and chart["labels"][-1] == "Other"
-        assert chart["values"][-1] == sum(float(20 - i) for i in range(shapes.MAX_PARTS, 15))
-        assert chart["total"] == sum(float(20 - i) for i in range(15))
+        assert drawn.spec["chart"]["notes"] == []
+        assert off.view == "donut"
+        assert off.spec["chart"]["notes"] == ["The shares add up to 89.30 percent, not 100."]
 
     def test_two_instruments_over_time_are_lines_rebased_to_100_with_their_own_closes(self) -> None:
         sbin = named(candles([800.0, 820.0, 840.0]), "SBIN")
@@ -322,15 +311,15 @@ class TestChoosing:
 
         assert chart["rebased"] is False and chart["series"][0]["values"] == [5.0, 6.0]
 
-    def test_six_series_are_more_than_lines_take(self) -> None:
-        sources = [named(candles([1.0, 2.0]), f"S{i}") for i in range(6)]
+    def test_more_series_than_small_multiples_take_are_a_table(self) -> None:
+        sources = [named(candles([1.0, 2.0]), f"S{i}") for i in range(shapes.MAX_PANELS + 1)]
 
         drawn = choose("series", sources)
 
         assert drawn.view == "table"
-        assert "one to five series, and this has 6" in (drawn.reason or "")
+        assert "one to 24 series, and this has 25" in (drawn.reason or "")
 
-    def test_parts_over_time_are_stacked_bars_and_six_parts_are_a_table(self) -> None:
+    def test_parts_over_time_are_stacked_bars_and_too_many_parts_are_a_table(self) -> None:
         def rows(parts: int) -> dict[str, Any]:
             return {
                 "data": [
@@ -340,7 +329,7 @@ class TestChoosing:
             }
 
         drawn = choose("composition_over_time", [named(rows(3))])
-        crowded = choose("composition_over_time", [named(rows(6))])
+        crowded = choose("composition_over_time", [named(rows(shapes.MAX_PANELS + 1))])
 
         assert drawn.view == "stacked_bars"
         assert [part["values"] for part in drawn.spec["chart"]["series"]] == [
@@ -349,7 +338,7 @@ class TestChoosing:
             [12.0, 12.0, 12.0],
         ]
         assert crowded.view == "table"
-        assert "two to 5 figures for each time, and this has 6" in (crowded.reason or "")
+        assert "two to 24 figures for each time, and this has 25" in (crowded.reason or "")
 
     def test_a_low_and_high_are_a_dumbbell(self) -> None:
         rows = [
@@ -400,6 +389,8 @@ class TestChoosing:
             "value": 1250.5,
             "value_label": "Total P&L",
             "format": "money",
+            "currency": None,
+            "notes": [],
         }
 
     def test_an_unknown_shape_is_a_table_that_says_so(self) -> None:
@@ -978,11 +969,7 @@ def parts(count: int, key: str = "value") -> list[dict[str, Any]]:
 
 def days(key: str, values: list[float], start: str = "2026-12-01") -> dict[str, Any]:
     first = data_table.time_value(start) or 0.0
-    return {
-        "data": [
-            {"date": first + i * DAY, key: value} for i, value in enumerate(values)
-        ]
-    }
+    return {"data": [{"date": first + i * DAY, key: value} for i, value in enumerate(values)]}
 
 
 IST_NOON = 1_797_489_000.0
@@ -1024,7 +1011,7 @@ class TestTheLibrarysCompositionRules:
         assert chart["labels"] == ["Equity", "Hedge", "Cash"]
         assert chart["values"] == [60.0, -5.0, 40.0]
         assert chart["total"] == 100.0
-        assert chart["notes"] == ["1 part not drawn, zero or below: Hedge"]
+        assert chart["notes"] == []
 
     def test_shares_off_100_are_drawn_as_given_with_a_note(self) -> None:
         rows = [
@@ -1130,7 +1117,10 @@ class TestTheLibrarysTimeSeriesRules:
     def test_more_than_eight_series_of_one_measure_are_small_multiples(self) -> None:
         rows = {
             "data": [
-                {"date": f"2026-12-0{day}", **{f"sector{i}_close": 100.0 + i + day for i in range(10)}}
+                {
+                    "date": f"2026-12-0{day}",
+                    **{f"sector{i}_close": 100.0 + i + day for i in range(10)},
+                }
                 for day in (1, 2, 3)
             ]
         }
@@ -1164,9 +1154,7 @@ class TestTheLibrarysRankingRules:
         assert len(chart["labels"]) == 40 and chart["limit"] is None
 
     def test_a_top_n_passes_every_row_and_the_library_s_limit(self) -> None:
-        chart = choose("ranking", [named(self.ROWS)], {"value": "volume", "limit": 5}).spec[
-            "chart"
-        ]
+        chart = choose("ranking", [named(self.ROWS)], {"value": "volume", "limit": 5}).spec["chart"]
 
         assert len(chart["labels"]) == 40 and chart["limit"] == 5
         assert chart["notes"] == []
@@ -1237,7 +1225,8 @@ class TestMoneyCarriesItsCurrency:
 
     def test_results_in_different_currencies_carry_none(self) -> None:
         rupees = Named("a", named(self.ROWS).table, currency="INR")
-        dollars = Named("b", named(self.ROWS).table, currency="USD")
+        other = [{"symbol": "AAPL", "pnl": 40.0}, {"symbol": "MSFT", "pnl": 20.0}]
+        dollars = Named("b", named(other).table, currency="USD")
 
         assert choose("ranking", [rupees, dollars]).spec["chart"]["currency"] is None
 

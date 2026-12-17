@@ -298,6 +298,26 @@ class TestShowData:
         assert frame.spec["sources"] == [{"label": R1, "tool": "top_movers", "name": "top_movers"}]
         assert "4100" not in answer and "rank_bars" in answer
 
+    def test_a_platform_read_s_money_is_in_rupees(self) -> None:
+        context, sink, results = turn()
+        rows = [{"symbol": "SBIN", "pnl": 120.0}, {"symbol": "TCS", "pnl": 80.0}]
+        results.stamp("get_holdings", block({"data": rows}, tool="get_holdings"))
+
+        show(context, "ranking", R1, {"value": "pnl"})
+
+        spec = drawn(sink).spec
+        assert spec["chart"]["currency"] == "INR"
+        assert spec["table"]["columns"][1]["currency"] == "INR"
+
+    def test_a_connector_s_money_that_names_no_currency_carries_none(self) -> None:
+        context, sink, results = turn()
+        rows = [{"symbol": "AAPL", "pnl": 120.0}, {"symbol": "MSFT", "pnl": 80.0}]
+        results.stamp("call_mcp_tool", connector_block({"data": rows}), {"tool": "pnl"})
+
+        show(context, "ranking", R1, {"value": "pnl"})
+
+        assert drawn(sink).spec["chart"]["currency"] is None
+
     def test_a_result_that_does_not_fit_is_a_table_that_says_why(self) -> None:
         context, sink, results = turn()
         results.stamp("top_movers", block(GAINERS))

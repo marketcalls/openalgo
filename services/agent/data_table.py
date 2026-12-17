@@ -26,7 +26,9 @@ __all__ = [
     "Column",
     "Named",
     "Table",
+    "axis_labels",
     "cell_kind",
+    "currency_of",
     "figure_format",
     "is_change",
     "is_number",
@@ -60,6 +62,11 @@ _NAMES_A_THING = re.compile(
     r"(?:^|_)(?:id|orderid|tradeid|token|code|isin|symbol|tradingsymbol|scrip)$", re.I
 )
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_CURRENCY_CODE = re.compile(r"[A-Za-z]{3}")
+#: What an Indian broker's read is in, unless it says otherwise.
+RUPEES = "INR"
+#: The exchange code of reads in another currency (Delta Exchange's crypto contracts).
+_NOT_RUPEES = frozenset({"CRYPTO"})
 
 #: Whole words of a key that say what its figure is. A key's words are split at
 #: underscores, dots and camel case (``totalTradedVolume``); brokers also glue
@@ -183,10 +190,12 @@ class Table:
 
 @dataclass(frozen=True)
 class Named:
-    """One source's table and the name its series or row is shown under."""
+    """One source's table, the name its series or row is shown under, and its money's currency."""
 
     name: str
     table: Table
+    #: The three-letter code its money figures are in, None when the read does not say.
+    currency: str | None = None
 
 
 def is_number(value: Any) -> bool:
@@ -278,19 +287,49 @@ def time_value(value: Any) -> float | None:
     return None
 
 
-def time_labels(seconds: Sequence[float]) -> list[str]:
-    """Times as the labels a time axis reads: a month, a date, or a date and an IST clock."""
+MONTHLY = "month"
+DAILY = "day"
+INTRADAY = "moment"
+
+
+def time_step(seconds: Sequence[float]) -> str:
+    """Whether times are whole months, whole days or moments within a day, all read in IST."""
     moments = [datetime.fromtimestamp(second, IST) for second in seconds]
     if len(moments) > 1 and all(
         (moment.day, moment.hour, moment.minute) == (1, 0, 0) for moment in moments
     ):
-        return [moment.strftime("%b %Y") for moment in moments]
+        return MONTHLY
     daily = len({(moment.hour, moment.minute) for moment in moments}) <= 1 and (
         len(moments) < 2 or (seconds[-1] - seconds[0]) / max(1, len(moments) - 1) >= 20 * 3600
     )
-    if daily:
+    return DAILY if daily else INTRADAY
+
+
+def time_labels(seconds: Sequence[float]) -> list[str]:
+    """Times as text reads them: a month, a date, or a date and an IST clock."""
+    moments = [datetime.fromtimestamp(second, IST) for second in seconds]
+    step = time_step(seconds)
+    if step == MONTHLY:
+        return [moment.strftime("%b %Y") for moment in moments]
+    if step == DAILY:
         return [moment.strftime("%Y-%m-%d") for moment in moments]
     return [moment.strftime("%Y-%m-%d %H:%M") for moment in moments]
+
+
+def axis_labels(seconds: Sequence[float]) -> list[str]:
+    """Times as the dashboard library reads them as dates: ``2025-11``, ``2026-12-07``, or an ISO moment in IST.
+
+    @openuidev/dashboard-library 1.1.1 reads a year and month only as ``YYYY-MM``
+    and a moment only as ISO text; a moment without its offset is read in the
+    browser's own zone.
+    """
+    moments = [datetime.fromtimestamp(second, IST) for second in seconds]
+    step = time_step(seconds)
+    if step == MONTHLY:
+        return [moment.strftime("%Y-%m") for moment in moments]
+    if step == DAILY:
+        return [moment.strftime("%Y-%m-%d") for moment in moments]
+    return [moment.isoformat(timespec="seconds") for moment in moments]
 
 
 def cell_kind(key: str, cells: Sequence[Any]) -> str:
@@ -310,6 +349,32 @@ def cell_kind(key: str, cells: Sequence[Any]) -> str:
     if all(isinstance(cell, str) and _ISO_DATE.match(cell) for cell in present):
         return TIME
     return TEXT
+
+
+def currency_of(table: Table, answer: Any, platform: bool) -> str | None:
+    """The currency a read's money is in: the one it states, else rupees for a platform read.
+
+    Args:
+        table: The read as a table.
+        answer: The read's answer, whose own ``currency`` field states it for every row.
+        platform: Whether the platform's broker read it; a connector's read
+            that states no currency has none.
+
+    Returns:
+        A three-letter code, or None when the read states none or several, or
+        holds a crypto contract.
+    """
+    if any(str(cell).upper() in _NOT_RUPEES for cell in table.values("exchange")):
+        return None
+    stated = {cell for cell in table.values("currency") if isinstance(cell, str) and cell}
+    if isinstance(answer, Mapping) and isinstance(answer.get("currency"), str):
+        stated.add(answer["currency"])
+    if not stated:
+        return RUPEES if platform else None
+    if len(stated) != 1:
+        return None
+    code = stated.pop().strip()
+    return code.upper() if _CURRENCY_CODE.fullmatch(code) else None
 
 
 def _scalar(value: Any) -> bool:

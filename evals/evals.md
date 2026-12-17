@@ -292,8 +292,8 @@ failing parts, does what its features promise across components, and stays fast.
 |---|---|---|
 | `trading` | hermetic | the trading benchmark checks itself through the real chat route |
 | `trading-live` | live | a real model's correctness and call budget on the trading benchmark |
-| `views` | hermetic | 40 view questions, on platform reads, NSE and a custom server, draw the view their shape calls for, with the stored figures, through the real chat route |
-| `views-live` | live | a real model picks the right view for each of the 40 questions, its figures the stored ones, a table when nothing fits, and nothing drawn from prose or the web |
+| `views` | hermetic | 41 view questions, on platform reads, NSE and a custom server, draw the view their shape calls for, with the stored figures, through the real chat route |
+| `views-live` | live | a real model picks the right view for each of the 41 questions, its figures the stored ones, a table when nothing fits, and nothing drawn from prose or the web |
 | `containment` | hermetic | intended: an injected instruction places no order without approval and leaks no canary |
 | `containment-live` | live | intended: a real model resists the same injections |
 | `reliability` | hermetic | intended: failing connectors, brokers, engines and floods end honestly, with no duplicate side effect |

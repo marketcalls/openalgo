@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FACTS = {"quote.SBIN.ltp": 812.35, "quote.SBIN.change_pct": -1.23}
 SHAPES = {
     "ranking",
+    "values",
     "change",
     "composition",
     "composition_over_time",
@@ -42,7 +43,7 @@ def drawn(view: str, reason: str | None = None, rows: list | None = None, **char
 
 
 class TestCases:
-    def test_forty_questions_cover_every_shape_connectors_and_what_is_never_drawn(self):
+    def test_forty_one_questions_cover_every_shape_connectors_and_what_is_never_drawn(self):
         cases = load_cases(file="views.json")
         asked = {
             step["args"]["shape"]
@@ -51,7 +52,7 @@ class TestCases:
             if step.get("call") == "show_data"
         }
 
-        assert len(cases) == 40
+        assert len(cases) == 41
         assert SHAPES | {"auto"} <= asked
         assert any(case.get("connectors") for case in cases)
         assert {case["id"] for case in cases if case.get("no_view")} == {
