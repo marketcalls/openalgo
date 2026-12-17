@@ -45,7 +45,8 @@ import hmac
 import re
 import secrets
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -152,7 +153,7 @@ MAX_CHALLENGE_CHARS = 4096
 CLIENT_NAME = "OpenAlgo"
 
 _TOKEN_CHARS = re.compile(r"[\x21-\x7e]{1,16384}")
-_ERROR_CODE = re.compile(r"[a-z0-9_.-]{1,64}", re.IGNORECASE)
+_ERROR_CODE = re.compile(r"[a-z_]{1,64}")
 _CLIENT_ID_CHARS = re.compile(r"[\x21-\x7e]{1,1024}")
 _BASIC = "client_secret_basic"
 _POST = "client_secret_post"
@@ -460,10 +461,8 @@ def _token_auth_method(methods: tuple[str, ...] | None, secret: str | None) -> s
 def _registration_auth_method(methods: tuple[str, ...] | None) -> str:
     """RFC 7591 section 2: a server whose list leaves out ``none`` cannot sign in a public client.
 
-    The secret is asked for in the form wherever the server takes it there:
-    servers built on the MCP Python SDK (``mcp.server.auth`` 1.x) refuse a
-    token request without ``client_id`` in its form, which a Basic request
-    leaves out.
+    The secret is asked for in the form wherever the server takes it there,
+    as the MCP Python SDK's own client does.
     """
     if methods is None or _NONE in methods:
         return _NONE
@@ -473,16 +472,20 @@ def _registration_auth_method(methods: tuple[str, ...] | None) -> str:
 def _post_token(
     url: str, fields: Mapping[str, str], client: _Client, connector_url: str
 ) -> oauth_http.Answer:
-    form = dict(fields)
+    """POST to a token, revocation or other client-authenticated endpoint.
+
+    ``client_id`` is in the form under every method: servers built on the MCP
+    Python SDK (``mcp.server.auth`` 1.x) read it only from there, and RFC 6749
+    section 3.2.1 lets a client authenticated by Basic send it too.
+    """
+    form = {**fields, "client_id": client.id}
     authorization = None
     if client.method == _BASIC and client.secret:
         # RFC 6749 section 2.3.1: the id and secret are form-encoded before Basic encoding.
         pair = f"{quote_plus(client.id, safe='*')}:{quote_plus(client.secret, safe='*')}"
         authorization = "Basic " + base64.b64encode(pair.encode("utf-8")).decode("ascii")
-    else:
-        form["client_id"] = client.id
-        if client.method == _POST and client.secret:
-            form["client_secret"] = client.secret
+    elif client.method == _POST and client.secret:
+        form["client_secret"] = client.secret
     return oauth_http.post_form(url, form, connector_url=connector_url, authorization=authorization)
 
 
@@ -542,6 +545,26 @@ def _error_code(value: Any) -> str:
     return value if isinstance(value, str) and _ERROR_CODE.fullmatch(value) else ""
 
 
+_STATUS_HINTS = {
+    400: "the request was not valid",
+    401: "OpenAlgo's client was not accepted",
+    403: "it was forbidden",
+    404: "the token endpoint was not found",
+    429: "too many requests",
+}
+
+
+def _refusal_said(answer: oauth_http.Answer) -> str:
+    """The refusal for the trader: its status, and its OAuth code or else what the status means."""
+    code = _error_code(answer.body.get("error"))
+    hint = (
+        code
+        or _STATUS_HINTS.get(answer.status)
+        or ("a server error" if answer.status >= 500 else "")
+    )
+    return f"HTTP {answer.status}, {hint}" if hint else f"HTTP {answer.status}"
+
+
 def _answer_detail(answer: oauth_http.Answer) -> str:
     code = _error_code(answer.body.get("error"))
     return f"HTTP {answer.status}, error {code}" if code else f"HTTP {answer.status}"
@@ -549,6 +572,17 @@ def _answer_detail(answer: oauth_http.Answer) -> str:
 
 def _log_failure(key: str, step: str, detail: str = "") -> None:
     logger.info("MCP sign-in for %s failed at %s%s", key, step, f": {detail}" if detail else "")
+
+
+@contextmanager
+def _failures_logged(name: str) -> Iterator[None]:
+    """Log the step of a :class:`SignInError` a server caused, as it leaves."""
+    try:
+        yield
+    except SignInError as exc:
+        if exc.step is not None:
+            _log_failure(name, exc.step, exc.detail)
+        raise
 
 
 def _registration_refusal(answer: oauth_http.Answer) -> str:
@@ -576,6 +610,7 @@ def _register(meta: AuthMetadata, redirect_uri: str) -> _Client:
             step=_STEP_REGISTRATION,
             detail="no registration endpoint",
         )
+    asked = _registration_auth_method(meta.token_endpoint_auth_methods)
     try:
         answer = oauth_http.post_json(
             meta.registration_endpoint,
@@ -584,9 +619,7 @@ def _register(meta: AuthMetadata, redirect_uri: str) -> _Client:
                 "redirect_uris": [redirect_uri],
                 "grant_types": ["authorization_code", "refresh_token"],
                 "response_types": ["code"],
-                "token_endpoint_auth_method": _registration_auth_method(
-                    meta.token_endpoint_auth_methods
-                ),
+                "token_endpoint_auth_method": asked,
             },
             connector_url=meta.resource,
         )
@@ -601,13 +634,24 @@ def _register(meta: AuthMetadata, redirect_uri: str) -> _Client:
     secret = answer.body.get("client_secret")
     if not isinstance(secret, str) or not _TOKEN_CHARS.fullmatch(secret):
         return _Client(id=client_id)
-    issued = answer.body.get("token_endpoint_auth_method")
-    method = (
-        issued
-        if issued in (_BASIC, _POST)
-        else _token_auth_method(meta.token_endpoint_auth_methods, secret)
+    return _Client(
+        id=client_id,
+        method=_issued_auth_method(answer.body.get("token_endpoint_auth_method"), asked, meta),
+        secret=secret,
+        registered=True,
     )
-    return _Client(id=client_id, method=str(method), secret=secret, registered=True)
+
+
+def _issued_auth_method(issued: Any, asked: str, meta: AuthMetadata) -> str:
+    """How a registered client with a secret proves it: as the server said, else as OpenAlgo asked.
+
+    RFC 7591 section 3.2.1: a registration answer holds the metadata the
+    server registered, and one that leaves a field out registered it as asked.
+    """
+    for method in (issued, asked):
+        if method in (_BASIC, _POST):
+            return str(method)
+    return _token_auth_method(meta.token_endpoint_auth_methods, "issued")
 
 
 def _challenge(url: str) -> str | None:
@@ -719,11 +763,8 @@ def start(
             _finish_locked(current, CANCELLED, "Sign-in cancelled.")
     saved = None if client is not None or client_document else _saved_own_client(key, url)
     try:
-        return _begin(key, url, starting, origin, client, saved, client_document, title or key)
-    except SignInError as exc:
-        if exc.step is not None:
-            _log_failure(key, exc.step, exc.detail)
-        raise
+        with _failures_logged(key):
+            return _begin(key, url, starting, origin, client, saved, client_document, title or key)
     finally:
         with _lock:
             if _starting.get(key) is starting:
@@ -1059,8 +1100,7 @@ def _complete(flow: _Flow, args: Mapping[str, Sequence[str]]) -> tuple[str | Non
         return f"Could not reach {flow.title} for the token request. Start again.", False
     if not answer.ok:
         _log_failure(flow.key, _STEP_TOKEN, _answer_detail(answer))
-        refused = _error_code(answer.body.get("error"))
-        said = f"HTTP {answer.status}, {refused}" if refused else f"HTTP {answer.status}"
+        said = _refusal_said(answer)
         return f"{flow.title} refused the token request ({said}). Start again.", False
     requested = " ".join(flow.meta.scopes) or None
     tokens = _tokens_from(answer.body, requested=requested)
@@ -1626,7 +1666,8 @@ def fetch_client_access(url: str, client: OwnClient) -> ClientAccess:
         SignInError: The client has no secret (400), the server does not say
             where to get access, or it refused the client.
     """
-    return _fetch_client_access(url, client, None)
+    with _failures_logged(_host_of(url)):
+        return _fetch_client_access(url, client, None)
 
 
 def _fetch_client_access(url: str, client: OwnClient, saved: _SavedClient | None) -> ClientAccess:
@@ -1634,7 +1675,7 @@ def _fetch_client_access(url: str, client: OwnClient, saved: _SavedClient | None
         raise SignInError(NEEDS_SECRET, 400)
     meta = oauth_discovery.discover(url, _challenge(url))
     if meta is None:
-        raise SignInError(NOT_OAUTH_AUTO)
+        raise SignInError(NOT_OAUTH_AUTO, step=_STEP_DISCOVERY)
     if saved is not None:
         _refuse_moved_client(saved, meta, then="press Reconnect")
     own = _own(client, meta)
@@ -1643,11 +1684,18 @@ def _fetch_client_access(url: str, client: OwnClient, saved: _SavedClient | None
         answer = _grant_client_credentials(
             meta.token_endpoint, own, meta.issuer, meta.resource, scope, url
         )
-    except (NotSent, NoAnswer):
-        raise SignInError(UNREACHABLE_START, 502) from None
+    except (NotSent, NoAnswer) as exc:
+        raise SignInError(
+            UNREACHABLE_START, 502, step=_STEP_TOKEN, detail=type(exc).__name__
+        ) from None
     tokens = _tokens_from(answer.body, requested=scope) if answer.ok else None
     if tokens is None:
-        raise SignInError(_client_credentials_refusal(answer), 422)
+        step, detail = (
+            (_STEP_TOKEN, _answer_detail(answer))
+            if not answer.ok
+            else (_STEP_TOKEN_CHECK, f"HTTP {answer.status}, no usable access token")
+        )
+        raise SignInError(_client_credentials_refusal(answer), 422, step=step, detail=detail)
     return ClientAccess(url=url, meta=meta, client=own, tokens=replace(tokens, refresh=None))
 
 
@@ -1706,7 +1754,8 @@ def reconnect_client(key: str, url: str) -> None:
     ):
         raise SignInError(NO_SAVED_CLIENT)
     client = OwnClient(id=record.client_id, secret=record.client_secret)
-    access = _fetch_client_access(url, client, _SavedClient(client, record.issuer))
+    with _failures_logged(key):
+        access = _fetch_client_access(url, client, _SavedClient(client, record.issuer))
     fresh = _client_record(access)
     with _write_locks.hold(key, timeout=LOCK_WAIT_S):
         if not _current_is(key, record):

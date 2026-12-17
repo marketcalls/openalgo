@@ -109,6 +109,8 @@ class FakeOAuthServer:
     - ``token_status``: answer every code exchange with this status and
       ``token_error``.
     - ``token_body``: answer every code exchange with 200 and this body.
+    - ``registration_names_method``: the registration answer names the
+      client's ``token_endpoint_auth_method`` (default True).
     """
 
     def __init__(self, **knobs: Any) -> None:
@@ -145,6 +147,7 @@ class FakeOAuthServer:
         self.token_status: int | None = knobs.pop("token_status", None)
         self.token_error: dict[str, Any] = knobs.pop("token_error", {"error": "invalid_grant"})
         self.token_body: dict[str, Any] | None = knobs.pop("token_body", None)
+        self.registration_names_method: bool = knobs.pop("registration_names_method", True)
         if self.sdk_server and self.token_auth_methods is None:
             self.token_auth_methods = ["client_secret_post", "client_secret_basic"]
         if knobs:
@@ -431,7 +434,10 @@ class FakeOAuthServer:
             client["client_secret"] = secrets.token_urlsafe(24)
         with self._lock:
             self._clients[client_id] = client
-        return _reply(201, dict(client))
+        answer = dict(client)
+        if not self.registration_names_method:
+            answer.pop("token_endpoint_auth_method")
+        return _reply(201, answer)
 
     def _authorize(self, query: dict[str, list[str]]) -> Reply:
         params = {k: v[0] for k, v in query.items()}

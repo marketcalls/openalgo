@@ -182,6 +182,45 @@ def test_renews_at_an_sdk_server_with_its_client_id_in_the_form(db, monkeypatch)
         assert fake.token_forms[-1]["client_id"] == first.client_id
 
 
+def test_signs_in_to_an_sdk_server_that_takes_only_basic(db) -> None:
+    methods = ["client_secret_basic"]
+    with fakes.FakeOAuthServer(sdk_server=True, token_auth_methods=methods, expires_in=60) as fake:
+        harness.add_connector(fake.url)
+        assert finish(fake, start(fake)) == (200, oauth.SIGNED_IN_PAGE)
+        record = oauth_store.load(KEY, fake.url)
+        assert record is not None and record.token_auth == "client_secret_basic"
+
+        token = oauth.access_token(KEY, fake.url)
+
+        assert token in fake.live_access_tokens()
+        assert fake.client_auths == ["client_secret_basic"] * 2
+        for form in fake.token_forms:
+            assert form["client_id"] == record.client_id
+            assert "client_secret" not in form
+
+
+def test_proves_a_client_saved_for_basic_before_this_fix_with_its_client_id(db) -> None:
+    methods = ["client_secret_basic"]
+    with fakes.FakeOAuthServer(sdk_server=True, token_auth_methods=methods, expires_in=60) as fake:
+        harness.add_connector(fake.url)
+        assert finish(fake, start(fake)) == (200, oauth.SIGNED_IN_PAGE)
+        fake.token_auth_methods = ["client_secret_post", "client_secret_basic"]
+
+        assert oauth.access_token(KEY, fake.url) in fake.live_access_tokens()
+        assert fake.token_forms[-1]["grant_type"] == "refresh_token"
+        assert fake.client_auths[-1] == "client_secret_basic"
+
+
+def test_uses_the_method_it_asked_for_when_registration_does_not_name_one(db) -> None:
+    with fakes.FakeOAuthServer(sdk_server=True, registration_names_method=False) as fake:
+        harness.add_connector(fake.url)
+        assert finish(fake, start(fake)) == (200, oauth.SIGNED_IN_PAGE)
+
+        record = oauth_store.load(KEY, fake.url)
+        assert record is not None and record.token_auth == "client_secret_post"
+        assert fake.client_auths == ["client_secret_post"]
+
+
 @pytest.mark.parametrize(
     ("methods", "asked"),
     [
@@ -234,10 +273,46 @@ def test_an_error_code_that_is_not_a_plain_code_is_left_out(db, logged) -> None:
 
         assert (status, text) == (
             400,
-            "Fal refused the token request (HTTP 400). Start again. You can close this tab.",
+            "Fal refused the token request (HTTP 400, the request was not valid). Start again. "
+            "You can close this tab.",
         )
         assert "sk-live" not in logged.text
         assert f"MCP sign-in for {KEY} failed at the token exchange: HTTP 400" in logged.text
+
+
+@pytest.mark.parametrize(
+    ("status", "hint"),
+    [
+        (401, "OpenAlgo's client was not accepted"),
+        (403, "it was forbidden"),
+        (404, "the token endpoint was not found"),
+        (429, "too many requests"),
+        (503, "a server error"),
+        (418, None),
+    ],
+)
+def test_a_refusal_without_a_code_is_explained_in_plain_words(
+    db, status: int, hint: str | None
+) -> None:
+    refusal = {"error": "Invalid_Client"}
+    with fakes.FakeOAuthServer(sdk_server=True, token_status=status, token_error=refusal) as fake:
+        harness.add_connector(fake.url)
+        _, text = finish(fake, start(fake))
+
+        said = f"HTTP {status}, {hint}" if hint else f"HTTP {status}"
+        assert text.startswith(f"Fal refused the token request ({said}). Start again.")
+
+
+def test_auto_connect_logs_the_step_that_refused_it(db, logged) -> None:
+    with fakes.FakeOAuthServer(client_credentials=True, client_credentials_status=401) as fake:
+        with pytest.raises(oauth.SignInError):
+            oauth.fetch_client_access(fake.url, oauth.OwnClient(id="own", secret=SECRET_WORDS))
+
+        assert (
+            "MCP sign-in for 127.0.0.1 failed at the token exchange: HTTP 401, error "
+            "invalid_client" in logged.text
+        )
+        assert SECRET_WORDS not in logged.text
 
 
 @pytest.mark.parametrize(
