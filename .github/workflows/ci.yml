@@ -511,9 +511,20 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Parts per runner keep each near 15 minutes of tests by the seconds in
+      # scripts/ci_part_durations.json, under the 30-minute timeout.
       matrix:
-        runner: [windows-latest, macos-latest, ubuntu-24.04-arm]
-        part: ["1/3", "2/3", "3/3"]
+        include:
+          - { runner: windows-latest, part: "1/4" }
+          - { runner: windows-latest, part: "2/4" }
+          - { runner: windows-latest, part: "3/4" }
+          - { runner: windows-latest, part: "4/4" }
+          - { runner: macos-latest, part: "1/4" }
+          - { runner: macos-latest, part: "2/4" }
+          - { runner: macos-latest, part: "3/4" }
+          - { runner: macos-latest, part: "4/4" }
+          - { runner: ubuntu-24.04-arm, part: "1/2" }
+          - { runner: ubuntu-24.04-arm, part: "2/2" }
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
@@ -702,7 +713,7 @@ jobs:
       # Ask for approval through command/exec, which asks no model. On Windows
       # codex-cli 0.174.0 has no sandbox unless windows.sandbox is set.
       - name: Codex keeps a command at Ask for approval in its folder (real program, signed out)
-        if: matrix.part == '1/3' && runner.os != 'Linux'
+        if: startsWith(matrix.part, '1/') && runner.os != 'Linux'
         shell: pwsh
         env:
           CODEX_VERSION: "0.174.0"

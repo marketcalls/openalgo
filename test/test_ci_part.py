@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 import subprocess
 import sys
@@ -23,8 +24,18 @@ SECONDS = {
 }
 
 
-def _split_jobs() -> dict[str, tuple[list[str], list[str]]]:
-    """Each CI job that runs a part: its matrix parts and the test files its command names."""
+def _parts_by_runner(matrix: dict) -> dict[str, list[str]]:
+    """The parts each runner of a matrix runs, from its ``part`` list or its ``include``."""
+    if "include" not in matrix:
+        return {str(runner): list(matrix["part"]) for runner in matrix.get("runner", ["any"])}
+    parts: dict[str, list[str]] = {}
+    for cell in matrix["include"]:
+        parts.setdefault(str(cell.get("runner", "any")), []).append(cell["part"])
+    return parts
+
+
+def _split_jobs() -> dict[str, tuple[dict[str, list[str]], list[str]]]:
+    """Each CI job that runs a part: the parts of each runner and the test files its command names."""
     jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
     found = {}
     for name, job in jobs.items():
@@ -40,7 +51,7 @@ def _split_jobs() -> dict[str, tuple[list[str], list[str]]]:
                     files.extend(
                         sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob(arg)) or [arg]
                     )
-            found[name] = (job["strategy"]["matrix"]["part"], files)
+            found[name] = (_parts_by_runner(job["strategy"]["matrix"]), files)
     return found
 
 
@@ -160,17 +171,16 @@ def test_a_command_without_test_files_or_a_part_is_refused(monkeypatch):
 def test_every_split_job_runs_every_part_of_its_list():
     jobs = _split_jobs()
     assert {"backend-test", "gthread-migration", "gthread-platforms"} <= set(jobs)
-    for name, (parts, files) in jobs.items():
-        n = len(parts)
-        assert parts == [f"{k}/{n}" for k in range(1, n + 1)], name
+    for name, (by_runner, files) in jobs.items():
         assert files, name
-        for platform in ("linux", "darwin", "win32"):
-            split = ci_part.split(files, ci_part.platform_seconds(platform), n)
-            assert sorted(path for part in split for path in part) == sorted(set(files)), (
-                name,
-                platform,
-            )
-            assert all(split), (name, platform)
+        for runner, parts in by_runner.items():
+            n = len(parts)
+            assert parts == [f"{k}/{n}" for k in range(1, n + 1)], (name, runner)
+            for platform in ("linux", "darwin", "win32"):
+                split = ci_part.split(files, ci_part.platform_seconds(platform), n)
+                placed = [path for part in split for path in part]
+                assert sorted(placed) == sorted(set(files)), (name, runner, platform)
+                assert all(split), (name, runner, platform)
 
 
 def test_the_recorded_durations_are_seconds_per_test_file():
@@ -233,3 +243,28 @@ def test_a_log_without_a_pytest_session_gives_nothing():
 )
 def test_a_runner_label_names_its_platform(labels, platform):
     assert ci_part.platform_of(labels) == platform
+
+
+def test_a_job_that_keeps_no_log_is_left_out_of_the_refresh(monkeypatch, tmp_path):
+    durations = tmp_path / "ci_part_durations.json"
+    monkeypatch.setattr(ci_part, "DURATIONS", durations)
+
+    def gh_api(*args):
+        if "--jq" in args:
+            return "11 windows-latest\n12 windows-latest\n"
+        if args[0].endswith("/jobs/12/logs"):
+            raise subprocess.CalledProcessError(1, ["gh", "api", *args])
+        return LOG_VERBOSE
+
+    monkeypatch.setattr(ci_part, "_gh_api", gh_api)
+
+    assert ci_part.main(["--refresh", "7"]) == 0
+    assert json.loads(durations.read_text(encoding="utf-8")) == {
+        "win32": {"test/test_a.py": 5.0, "test/test_b.py": 10.5}
+    }
+
+
+def test_a_split_job_names_each_test_file_once():
+    for name, (_, files) in _split_jobs().items():
+        named_twice = sorted(path for path in set(files) if files.count(path) > 1)
+        assert not named_twice, (name, named_twice)
