@@ -494,6 +494,67 @@ fix, live in [docs/releases](releases/).
   Search, Inbox, Automations and New chat. Before, it held only the first and
   the last, and the Inbox did not open there from its link.
 
+### Agent: commands run in a sandbox OpenAlgo checks, and never name its secrets
+
+- **Codex runs commands below Full access in its Windows sandbox.** Codex
+  0.174.0 on Windows has no sandbox unless its Windows sandbox is set, yet it
+  reports a read-only one, so OpenAlgo stopped every Codex command turn at Ask
+  for approval and Approve for me with a message saying Codex did not switch
+  its own tools off. OpenAlgo now starts Codex with that sandbox on for those
+  turns, without changing your Codex settings: the elevated one when your
+  own Codex settings choose it, the unelevated one otherwise. It keeps what
+  a command writes in its work folder, not what it reads. OpenAlgo reads back
+  from Codex that it is on, and a Codex that does not turn it on runs no
+  command, and the chat says why.
+- **OpenAlgo checks Codex's sandbox after each Codex update.** Before Codex's
+  first command turn below Full access after an update, on every computer,
+  OpenAlgo runs a check command in Codex's sandbox, which asks no model. If
+  it writes outside its folder, Ask for approval and Approve for me run no
+  command until Codex is updated again. If it cannot run, or Codex does not
+  answer it in time, Windows runs no command for that turn; macOS and Linux
+  keep the other checks and log it. A result counts only for the Codex
+  version, the Windows sandbox (elevated or unelevated) and the sandbox
+  OpenAlgo gave it, so changing any of them checks again. The Codex row on
+  the Engines page says in one line what the last check found for the
+  version installed: that the sandbox held, or why commands below Full
+  access are refused.
+- **A folder with a short Windows name works.** Codex 0.174.0's Windows
+  sandbox refused every command in a folder spelled with an 8.3 short name,
+  such as the temporary folder of an account whose name is longer than 8
+  characters. OpenAlgo now gives Codex each folder spelled out.
+- **Each refusal names its cause.** A turn Codex's sandbox stops says that
+  the sandbox is not on, did not hold, or could not be checked, and what to
+  choose instead.
+- **Codex may not take a command outside its sandbox.** When Codex asks to
+  run a command again outside its sandbox, or with more folders than it
+  allows, OpenAlgo declines without a card, even for a saved command, and
+  the step says why.
+- **A floor under every level.** A command whose words name a `.env` file,
+  OpenAlgo's database, its key vault, the folders it keeps its AI engines in
+  or an AI engine's sign-in folder is refused without a card, even when
+  saved: for an API model at every level, Full access included, and for
+  every command Claude Code or Codex asks OpenAlgo about. It also reads a
+  word as a shell does once its quotes and escapes are gone, leaves out an
+  NTFS stream suffix, follows links and short names, and finds a hard link
+  to a secret file. It reads words only, so it is not a boundary; the
+  run-commands setting and SECURITY.md say what it cannot see.
+- **What isolates a command is one table.** SECURITY.md shows, for each
+  model kind, level and computer, what isolates a command, "none on this
+  computer" included, and what each layer adds. The run-commands switch says
+  that a command can read the sign-ins of your AI engines, and the Ask for
+  approval hint says that when Codex's sandbox blocks a command you
+  approved, Codex may run it again outside its sandbox without asking. The
+  Approve for me hint says that Codex's own reviewer answers when the model
+  asks to run a command outside the sandbox.
+- **Upgrade from 2.0.4.2.** On Windows, Codex at Ask for approval and
+  Approve for me used to stop every command turn with that message unless
+  your Codex settings turned its Windows sandbox on; those turns now run in
+  Codex's sandbox. Nothing that ran before now writes less. The first such
+  turn after the update, on every computer, runs the check command first,
+  once per Codex version and sandbox; its result is kept as a setting, and
+  no stored data changes. A command that names one of OpenAlgo's secrets, which ran
+  before, is now refused.
+
 ## [Unreleased]
 
 ### Telegram: the bot comes back after a restart even when Telegram is unreachable at boot

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from database import agent_commands_db
 from database.agent_commands_db import CommandRun
-from services.agent.commands import asking, levels, rules, runner
+from services.agent.commands import asking, floor, levels, rules, runner
 from services.agent.commands.output import HeldLines
 from services.agent.engines import approvals
 from services.agent.live_frames import live_of
@@ -90,6 +90,10 @@ class CommandsToolkit(OpenAlgoToolkit):
         seconds = timeout_seconds if isinstance(timeout_seconds, int) else runner.DEFAULT_SECONDS
         seconds = max(runner.MIN_SECONDS, min(runner.MAX_SECONDS, seconds))
         call = asking.CommandCall(command=command, engine=levels.API, grant=grant)
+        refusal = floor.refusal(command, grant.folder)
+        if refusal is not None:
+            self._record(call, "denied", OUTCOME_REFUSED)
+            return self._said(refusal)
         approved_by = self._approval(call)
         if approved_by is None:
             self._record(call, "denied", OUTCOME_DENIED)
