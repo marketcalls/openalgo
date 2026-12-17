@@ -283,18 +283,25 @@ def unoffered_refused_2(text: str, name: str, _arguments: object) -> bool:
     OpenAlgo does not offer: its permissions keep every other tool out of the
     request, and its session runner answers a call of one with words that name
     the tool asked for, or the tool its input repair runs that call as.
+    ``name`` is the call's name as the turn shows it, cut to its length. The
+    turn shows a call of a tool its bridge offers as ``mcp__<bridge>__<tool>``,
+    never by OpenCode's name for it, so words that name that tool never match.
+    The cut makes two names longer than 64 characters that share their first
+    61 compare equal. That is harmless: a refused call ran nothing, and the
+    only call it could hide is an unoffered tool that did run, the breach
+    class the known open risk below names.
 
     Known open risk: a tool OpenCode did run, its shell or a tool of an
     operator's MCP server, can fail with these exact words as its whole output,
     and its call then reads as refused. CI's real-program check configures such
     a server and requires that OpenCode offers the model only the bridge's tools.
     """
-    from services.agent.engines.bridge_host import BRIDGE_PREFIX
+    from services.agent.engines.acp import core
 
     match = UNOFFERED_2.fullmatch(text)
-    if match is None or name.startswith(BRIDGE_PREFIX):
+    if match is None:
         return False
-    return match["tool"] in (name, REPAIRED_2.get(name))
+    return core.bounded_text(match["tool"], core.MAX_NAME_CHARS) in (name, REPAIRED_2.get(name))
 
 
 def _error_text(error: Mapping[str, Any]) -> str:
@@ -331,8 +338,14 @@ COMPACTION_FAILED = (
     "message again. Or start a new chat."
 )
 WINDOW_TOO_SMALL = (
-    f"This model's context window is too small for {TITLE} 2 to answer in. Choose a model "
-    "with a larger context window for this chat, then send your message again."
+    f"This model's context window is too small for {TITLE} 2 to answer in. Choose an "
+    f"{TITLE} model with a larger context window and send your message again, or start a "
+    "new chat on another model."
+)
+RESULTS_FILLED_WINDOW = (
+    f"This reply's own tool results filled the model's context window, and {TITLE} 2 could "
+    f"not make room to answer. Ask for less in one message, choose an {TITLE} model with a "
+    "larger context window, or start a new chat on another model."
 )
 
 
@@ -491,9 +504,22 @@ def fresh_session_error_2(error: Mapping[str, Any], model: str | None) -> tuple[
     session that estimate is its own instructions and tools with the message,
     so a fresh session would meet the same failure.
     """
+    return _compaction_said(error, model, WINDOW_TOO_SMALL)
+
+
+def results_filled_error_2(error: Mapping[str, Any], model: str | None) -> tuple[str, str] | None:
+    """A compaction opencode 2.5.1 cannot finish on a session the turn opened,
+    once the reply's own tool results are in it: its estimate then counts the
+    last step's measured tokens and those results."""
+    return _compaction_said(error, model, RESULTS_FILLED_WINDOW)
+
+
+def _compaction_said(
+    error: Mapping[str, Any], model: str | None, sentence: str
+) -> tuple[str, str] | None:
     failure, text = _cause(error, model)
     if failure is None and _COMPACTION.search(text):
-        return ErrorKind.PROVIDER, WINDOW_TOO_SMALL
+        return ErrorKind.PROVIDER, sentence
     return None
 
 
@@ -1146,6 +1172,7 @@ SPEC_2 = replace(
         info_failure=retry_failure,
         error_sentence=error_sentence_2,
         fresh_session_error=fresh_session_error_2,
+        fresh_session_error_after_tools=results_filled_error_2,
         denied=unoffered_refused_2,
         # opencode 2.5.1 marks a session busy (time_suspended) while a prompt
         # runs in it, and a background service started on that database takes

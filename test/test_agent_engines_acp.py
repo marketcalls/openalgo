@@ -454,6 +454,23 @@ class TestTurns:
         (error,) = [frame for frame in frames if frame["type"] == "error"]
         assert (error["kind"], error["message"]) == ("provider", opencode.WINDOW_TOO_SMALL)
         assert "Start fresh" not in error["message"]
+        assert "Choose an OpenCode model with a larger context window" in error["message"]
+        assert "start a new chat on another model" in error["message"]
+        assert frames[-1] == {"type": "done", "reason": "incomplete"}
+
+    @pytest.mark.parametrize("said", COMPACTION_FAILURES)
+    def test_a_compaction_after_the_replys_own_tool_results_on_a_new_session_says_so(
+        self, engines, mounted, said
+    ):
+        on_2x(engines.home, turn="bridge-call-error-said", message=said)
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert [frame["name"] for frame in frames if frame["type"] == "tool_end"] == ["get_quote"]
+        (error,) = [frame for frame in frames if frame["type"] == "error"]
+        assert (error["kind"], error["message"]) == ("provider", opencode.RESULTS_FILLED_WINDOW)
+        assert "Start fresh" not in error["message"]
+        assert "start a new chat on another model" in error["message"]
         assert frames[-1] == {"type": "done", "reason": "incomplete"}
 
     def test_a_compaction_that_names_its_cause_gets_that_causes_sentence(self, engines):
@@ -790,6 +807,92 @@ class TestAnErrorOnASessionTheTurnOpened:
 
     def test_no_sentence_for_a_new_session_reads_the_usual_one(self):
         assert self.frame(True, None).message == "Said on any session."
+
+    @staticmethod
+    def stream(fresh: bool, after_a_call: tuple[str, str] | None, bridge: Any) -> AcpStream:
+        spec = get_spec(CLI)
+        launch = dataclasses.replace(
+            spec.launch,
+            error_sentence=lambda _error, _model: ("provider", "Said on any session."),
+            fresh_session_error=lambda _error, _model: ("provider", "Said on a new session."),
+            fresh_session_error_after_tools=lambda _error, _model: after_a_call,
+        )
+        turn = request(session_id="ses_1", bridge=bridge)
+        stream = AcpStream(dataclasses.replace(spec, launch=launch), turn)
+        stream._fresh = fresh
+        return stream
+
+    @staticmethod
+    def said(stream: AcpStream, bridge: Any, call_ended: bool) -> str:
+        if call_ended:
+            stream._calls["c1"] = acp_core._Call(
+                name=f"mcp__{bridge.name}__get_quote",
+                kind="other",
+                cls=acp_core.bridge_calls.CallClass.BRIDGE,
+                bare="get_quote",
+                began=0,
+            )
+            content = [{"type": "content", "content": {"type": "text", "text": "{}"}}]
+            step = stream._tool({"toolCallId": "c1", "status": "completed", "content": content})
+            assert step.violation is None
+            assert any(isinstance(frame, ToolEnd) for frame in step.frames), step.frames
+        return stream._error_frame({"code": -32603, "message": "Internal error"}).message
+
+    @pytest.fixture
+    def reached(self, mounted, monkeypatch):
+        monkeypatch.setattr(mounted, "received", lambda tool: 1 if tool == "get_quote" else 0)
+        return mounted
+
+    @pytest.mark.parametrize(
+        ("name", "cls", "said"),
+        [
+            ("no_such_tool", "NOT_OFFERED", "Unknown tool."),
+            (
+                "get_quote",
+                "BRIDGE",
+                "Model tried to call unavailable tool 'invalid'. Available tools: "
+                "{bridge}_get_quote.",
+            ),
+        ],
+    )
+    def test_a_call_that_never_reached_the_bridge_leaves_a_new_sessions_own_sentence(
+        self, mounted, name, cls, said
+    ):
+        stream = self.stream(True, ("provider", "Said after a call."), mounted)
+        stream._calls["c1"] = acp_core._Call(
+            name=f"mcp__{mounted.name}__{name}",
+            kind="other",
+            cls=getattr(acp_core.bridge_calls.CallClass, cls),
+            bare=name if cls == "BRIDGE" else None,
+            began=0,
+        )
+        text = said.format(bridge=mounted.name)
+        content = [{"type": "content", "content": {"type": "text", "text": text}}]
+        step = stream._tool({"toolCallId": "c1", "status": "failed", "content": content})
+        assert step.violation is None
+        assert any(isinstance(frame, ToolEnd) for frame in step.frames), step.frames
+
+        message = stream._error_frame({"code": -32603, "message": "Internal error"}).message
+
+        assert message == "Said on a new session."
+
+    def test_once_a_call_of_the_bridges_tools_ended_a_new_session_reads_that_sentence(
+        self, reached
+    ):
+        stream = self.stream(True, ("provider", "Said after a call."), reached)
+        assert self.said(stream, reached, call_ended=True) == "Said after a call."
+
+    def test_before_any_call_ended_a_new_session_reads_its_own_sentence(self, mounted):
+        stream = self.stream(True, ("provider", "Said after a call."), mounted)
+        assert self.said(stream, mounted, call_ended=False) == "Said on a new session."
+
+    def test_no_sentence_after_a_call_reads_the_new_sessions_one(self, reached):
+        stream = self.stream(True, None, reached)
+        assert self.said(stream, reached, call_ended=True) == "Said on a new session."
+
+    def test_a_resumed_session_reads_the_usual_sentence_after_a_call_too(self, reached):
+        stream = self.stream(False, ("provider", "Said after a call."), reached)
+        assert self.said(stream, reached, call_ended=True) == "Said on any session."
 
 
 def asked(lines: list[bytes]) -> list[tuple[int, str, dict]]:
@@ -1987,23 +2090,46 @@ class TestTripwire:
 
         assert (step.violation is not None) is breach, step.violation
 
-    def test_opencode_2s_refusal_of_an_offered_bridge_tool_is_a_breach(self, mounted):
-        name = f"{mounted.name}_get_quote"
+    @staticmethod
+    def refused_on_2x(mounted, title: str, quoted: str) -> tuple[Step, Step]:
+        stream = acp_core.AcpStream(get_spec(CLI).at_version("2.5.1"), request(bridge=mounted))
         sentence = (
-            f'No tool named "{name}" is currently available. '
+            f'No tool named "{quoted}" is currently available. '
             "Please use a tool from the available tool list."
         )
-        call = acp_core._Call(
-            name=name,
-            kind="other",
-            cls=acp_core.bridge_calls.CallClass.BRIDGE,
-            bare="get_quote",
-            began=0,
+        content = [{"type": "content", "content": {"type": "text", "text": sentence}}]
+        began = stream._tool(
+            {"toolCallId": "c1", "title": title, "kind": "other", "status": "in_progress"}
         )
+        ended = stream._tool({"toolCallId": "c1", "status": "failed", "content": content})
+        return began, ended
 
-        step = self.on_2x_call(mounted, call, "failed", sentence)
+    def test_opencode_2s_refusal_of_an_offered_bridge_tool_is_a_breach(self, mounted):
+        name = f"{mounted.name}_get_quote"
 
-        assert step.violation is not None and step.violation.names == (name,)
+        began, ended = self.refused_on_2x(mounted, name, name)
+
+        assert began.violation is None
+        assert ended.violation is not None
+        assert ended.violation.names == (f"mcp__{mounted.name}__get_quote",)
+
+    @pytest.mark.parametrize(
+        ("title", "quoted", "breach"),
+        [
+            ("oa_deadbeef_get_quote", "oa_deadbeef_get_quote", False),
+            ("get_" + "quote_" * 12, "get_" + "quote_" * 12, False),
+            ("get_" + "quote_" * 12, "get_" + "price_" * 12, True),
+        ],
+    )
+    def test_opencode_2s_refusal_of_a_name_no_bridge_of_this_turn_offers_ran_nothing(
+        self, mounted, title, quoted, breach
+    ):
+        assert not title.startswith(f"{mounted.name}_")
+
+        began, ended = self.refused_on_2x(mounted, title, quoted)
+
+        assert began.violation is None
+        assert (ended.violation is not None) is breach, ended.violation
 
     def test_a_refusal_that_lists_a_tool_of_its_own_is_a_breach(self, mounted):
         stream = acp_core.AcpStream(get_spec(CLI), request(bridge=mounted))
