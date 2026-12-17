@@ -976,6 +976,9 @@ class TestAViewsCalls:
 
 
 ENGINE_KINDS = ("claude_code", "codex", "opencode", "grok", "antigravity")
+#: agy 1.5.30 and 1.5.31 report every call with a ``toolSummary`` of their own
+#: added to the arguments the MCP call carried.
+ADDED_WHEN_REPORTED = {"antigravity": {"toolSummary": "Show the diagram"}}
 DRAW_ARGS = {"server": "draw", "tool": "create_view", "arguments": {"elements": "[1, 2]"}}
 
 
@@ -1061,7 +1064,8 @@ def _engine_call(kind: str, context: ToolContext, tool: str, args: dict) -> tupl
         assert tool in session.tool_names
         result = client.call_tool(tool, args)
         text = "".join(str(part.get("text", "")) for part in result["content"])
-        return text, for_call(session.take_frames(tool, args), "call-1")
+        reported = {**args, **ADDED_WHEN_REPORTED.get(kind, {})}
+        return text, for_call(session.take_frames(tool, reported), "call-1")
     finally:
         client.close()
         session.close()

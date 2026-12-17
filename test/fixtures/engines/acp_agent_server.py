@@ -682,6 +682,9 @@ class Agent:
     def authenticate(self, request_id: object, _params: dict) -> None:
         self.error(request_id, -32601, "Method not found")
 
+    def close_session(self, request_id: object, _params: dict) -> None:
+        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+
     def set_option(self, request_id: object, params: dict) -> None:
         if params.get("configId") != "model" or params.get("value") not in self.models():
             self.error(request_id, -32602, "Invalid params")
@@ -786,6 +789,8 @@ def serve(shape: Shape, settings: dict, agent: Agent | None = None) -> int:
                 agent.open_session(request_id, method, params)
             elif method == "session/set_config_option":
                 agent.set_option(request_id, params)
+            elif method == "session/close":
+                agent.close_session(request_id, params)
             elif method == "session/delete" and "delete" in shape.session_capabilities:
                 agent.delete(request_id, params)
             elif method == "session/fork" and "fork" in shape.session_capabilities:

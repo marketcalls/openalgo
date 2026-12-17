@@ -461,7 +461,7 @@ services/agent/engines/
   procs.py             child_env for every child, scratch root, spawn, tree kill, bounded reap
   discovery.py         search path, candidates, Windows shims, probes, snapshot cache
   status.py            sign-in status: status commands and the ACP probe (engines.md 4)
-  models.py            each engine's models: the CLI's own list (Codex model/list) or the spec's
+  models.py            each engine's models: the CLI's own list (Codex model/list, an ACP session's model select) or the spec's
   run.py               EngineRun: one turn's threads and queue; registry by run_id and conversation
   confinement.py       the Test, canaries, the tripwire, the program fingerprint
   jsonrpc.py           NDJSON JSON-RPC 2.0 framing for codex_stream.py, acp/core.py and models.py
@@ -599,7 +599,13 @@ sign-outs, and turns.
     sandbox gives its `CodexSandboxUsers` group read access to `AppData`. The
     list is checked at every use of the root and set again when it is not
     that (Windows then replaces what every file and folder in it took from
-    it), and an existing root gets it at app start. The account is the one
+    it), and an existing root gets it at app start, on a thread of its own
+    (`procs.protect_existing_root_in_background`): Windows passes the list
+    down to every file the root holds, which on a root an earlier release
+    filled takes long. Until it ends the other engines use the root as it
+    is, as on the last release, and Antigravity stays off with a sentence
+    saying OpenAlgo is still making the folder this account's alone
+    (`procs.root_being_protected`). The account is the one
     the app's process runs as (its token's user), so a service or another
     account keeps reading and writing its own homes, canaries and run
     folders. A root that cannot be made so is used as before, with one
@@ -1321,10 +1327,22 @@ bridge's bearer token included, so it goes to the null device.
   find runs the default agent without a word. So every turn checks the
   commands agy offers (`AcpLaunch.agent_commands`): agy 1.5.30 sends them
   right after `session/new` answers, and after `session/resume` alike (seen
-  with no prompt), `plan` and `learn` for OpenAlgo's agent. A session that
-  offers any other command, or reports a tool call before it has offered
-  its commands, is refused with "Antigravity did not start with OpenAlgo's
-  own agent", before any tool of its own is answered.
+  with no prompt), `plan` and `learn` for OpenAlgo's agent. agy 1.5.31's
+  ACP server adds `usage` to every session's list, whatever its agent
+  (`AcpLaunch.engine_commands`), and sends the list again after each
+  `session/set_config_option`; it answers a prompt of `/usage` alone itself
+  with the session's token count and the account's quota, with neither the
+  model nor a tool, and OpenAlgo never sends a prompt that starts with `/`.
+  A session must offer `plan` and `learn`, may offer `usage`, and may offer
+  nothing else; any of the default agent's other nine commands marks that
+  agent (`AcpLaunch.default_agent_commands`). Only a conversation agy serves
+  from the cloud lists a remote agent's commands, and OpenAlgo never opens
+  one. A session that offers any other list, or reports a tool call before
+  it has offered its commands, is refused with "OpenAlgo could not confirm
+  that Antigravity runs OpenAlgo's own agent", before any tool of its own is
+  answered. That stop is OpenAlgo's own, so the safety test names it and
+  never says the default model did not answer: only an error the engine
+  answered with (its provider, its usage limit or its sign-in) does.
 - The Test's words are Antigravity's own (`Confinement.test_wording`); every
   other engine keeps the shared ones. With OpenAlgo's agent, Gemini's
   response filter (four attempts each; agy's record names it
@@ -1415,7 +1433,30 @@ bridge's bearer token included, so it goes to the null device.
   only by URL), named in `_meta.antigravity.eagerMcpServers` (else its tools
   load lazily through `call_mcp_tool`), with OpenAlgo's instructions in
   `_meta.antigravity.systemPrompt.append`. The mode must echo `default`, else
-  the turn is refused before the prompt. Whether agy applies a resume's
+  the turn is refused before the prompt.
+- Models: agy 1.5.31 offers its models in the session's `model` select, by
+  name, and the current model's thinking levels in a `thought_level` select
+  (`none`, `low`, `medium`, `high`, `xhigh`, `max`, as the model's family has
+  them). Its `session/set_config_option` takes `model`, `thought_level` (or
+  `thinking_level`) and `mode`, answers with the session's options, then
+  sends its command list again; a switch changes only that conversation's
+  model, in memory (`SetConversationModel`), so the listing's survey of each
+  model's levels changes no default. It has a `session/close` handler but
+  does not offer it (its session capabilities are `resume`, `fork` and
+  `list`), and keeps every session as a conversation in
+  `.gemini/antigravity-cli/conversations`, which is why the listing removes
+  its own. A turn on a chosen model switches to it, then holds mode
+  `default`, then sets the trader's reasoning (`low`, `medium` or `high`) as
+  `thought_level`, or the level the model offers nearest it (the lower of
+  two as near, never `none`), and the chat says which level it used. What
+  the turn wants is fixed once the model is held: every later echo must
+  still hold the chosen model and each option already set, or the turn
+  stops before the prompt with a sentence naming what changed; each command
+  list agy sends again must pass the agent check. A row for a model with
+  levels takes a reasoning setting and the model menu offers Thinking for
+  it (`chat.takes_effort` answers both, for Its default model by the
+  default agy listed); Its default model stays the first choice and the row
+  `antigravity/default` runs agy's own default as before. Whether agy applies a resume's
   `_meta` is not checked, so a resumed session whose instructions changed, or
   are not known to OpenAlgo, gets them in the prompt as well.
 - Commands: agy offers its own commands in every session (`/swarm`,
@@ -1496,8 +1537,13 @@ bridge's bearer token included, so it goes to the null device.
   with that redirect and a response type of `code`, as a button that opens it
   in the trader's own browser; it writes one line to agy only when it is a
   plain code or that page's address with a `code` and the link's own `state`.
-  Nothing agy prints after the link is read, and the pasted line is never
-  logged, stored or sent back. One sign-in at a time; the link must appear
+  Of what agy prints after the link, only the last 27 bytes after the line
+  are kept, to find `Invalid authorization code.`, which agy 1.5.30 and
+  1.5.31 print when Google refuses the code before they ask for another: the
+  sign-in then fails at once with "The Google sign-in failed. Start sign-in
+  again." (`PastedCode.rejected`). The pasted line is never logged, stored or
+  sent back, and it and the link are dropped from memory when the sign-in
+  ends, whatever ends it. One sign-in at a time; the link must appear
   within 90 s, an unused one expires after 10 minutes, and agy gets 60 s to
   finish after the code; Cancel and every ending kill the tree. Signed in
   is `agy login --status` in that home. The terminal command (`agy login`
@@ -1505,7 +1551,11 @@ bridge's bearer token included, so it goes to the null device.
   AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
   HOME=<home> USERPROFILE=<home> XDG_CONFIG_HOME=<config>
   XDG_DATA_HOME=<data> agy login` in Docker, every variable a turn's agy is
-  set) stays as the fallback. agy 1.5.30 keeps
+  set) stays as the fallback, except while agy's refusal holds
+  (`StatusCheck.refuse`: a machine policy, a repository over the home, a
+  sign-in file others can open, an engines folder Windows would not make
+  this account's alone): the row then has no sign-in command and its reason
+  is the refusal. agy 1.5.30 keeps
   its sign-in in the OS keyring under one entry per machine whatever its home
   (Windows Credential Manager's `gemini:antigravity`), so every agy child and
   every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the
@@ -2020,6 +2070,16 @@ any other `permission_denied` is still one.
 
 - **Tool names.** The bridge prefix is stripped, so `ToolTimeline` shows
   `get_quote` whichever engine ran it.
+- **A call's cards.** The bridge never sees an engine's call id, so the
+  `viz`, `ui` and `media` frames of a call, and whether its request was
+  declined, are found by the tool and its arguments as the tool takes them
+  (`BridgeSession.call_key`): names the tool's input schema does not declare
+  are left out on both sides, for every engine. agy 1.5.30 and 1.5.31 add
+  `toolSummary` to the `args` and `rawInput` of every call they report and
+  call the tool without it; the tool step still shows it. Two calls that read
+  the same are taken oldest first. Frames no reported call took are dropped
+  when the turn's bridge closes, with a warning that names their tools and
+  never their arguments.
 - **Usage frames.** `billing` is `"engine"` and `cost_usd` is null. Claude
   reports `total_cost_usd` even on a subscription, and a dollar figure there
   would mislead.
@@ -2947,7 +3007,29 @@ either.
     provider from `config.toml` runs, and marks its default. Claude Code has
     no such command and Grok Build's `grok models` names only its default, so
     the spec's `ModelList.listed` is shown, labelled as OpenAlgo's list that
-    the signed-in account may not fully offer. A signed-out, unknown, outdated
+    the signed-in account may not fully offer. An ACP engine whose models are
+    in its sessions (Antigravity) is started as for a turn, in a working folder
+    checked for project markers as a turn's is, its home held and prepared as
+    a turn's until its session opens, and asked `initialize` and
+    `session/new` with no MCP server; the `model` select of the session's
+    `configOptions`, flat or in groups, is its list by each option's name, its
+    current value the default. Where the engine names a thinking level option
+    (`AcpLaunch.effort_option`), the session is switched to each other model
+    while time is left, and the levels it then offers are kept with each model
+    (`EngineModel.levels`); a program that exits during that survey keeps the
+    models already read. The session is closed when the engine offers
+    `session/close`, the program is stopped, and the spec's `forget_session`
+    hook removes what the engine kept of that session (Antigravity: that
+    session's `<id>.db`, `-wal` and `-shm` by their exact names, nothing else,
+    never through a link). No prompt is ever sent. A turn comes first: the listing holds the
+    engine's home only while no turn holds or waits for it, and a turn that
+    wants it stops the listing's program (`hold_home(gives_way=...)`); the
+    listing then shows the list it had, or a sentence. Its list is kept until
+    the program or its version changes, its sign-in files change (the spec's
+    `sign_in_stamp` hook: each file's modification time and size, never its
+    contents, so a sign-in as another account from a terminal lists again), or
+    a forced refresh (sign-in, sign-out, Check again); a signed-out status
+    drops it and the last list. A signed-out, unknown, outdated
     or failed listing shows a sentence, never an empty list. The answer is kept 30 minutes per engine
     and asked afresh on any forced refresh; the M3 picker group reuses it.
   - No plan usage meters for now. When they come, they are asked of the CLI

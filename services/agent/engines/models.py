@@ -2,29 +2,51 @@
 """The models each engine can run, as Agent settings shows them.
 
 A CLI that can list its models is asked: Codex's app-server answers
-``model/list`` for the signed-in account. For the others OpenAlgo shows the
-list in the engine's spec. Asking starts the CLI and takes a second or two, so
-an answer is kept for :data:`MODELS_TTL_S` per program, and a forced refresh
-("Check again", a sign-in, a sign-out) asks afresh. Nothing is read from a
-CLI's own files.
+``model/list`` for the signed-in account, and an ACP engine opens a session of
+its own whose ``configOptions`` offer them, read by the spec's
+``ModelList.acp_models`` (the session deleted again when the agent offers that)
+or, held and prepared as a turn's, by :func:`parse_session_models`. For
+the others OpenAlgo shows the list in the engine's spec. Asking starts the CLI
+and takes a second or two, so an answer is kept for :data:`MODELS_TTL_S` per
+program, and a forced refresh ("Check again", a sign-in, a sign-out) asks
+afresh. Nothing is read from a CLI's own files.
+
+An ACP engine without ``acp_models`` starts as a turn starts it: the same
+program, arguments and environment, in a working folder checked for project
+markers as a turn's is, its home held and prepared as a turn's
+(``AcpLaunch.prepare``) until the session opens. It is asked ``initialize``
+and ``session/new`` with no MCP server. Where it offers thinking levels
+(``AcpLaunch.effort_option``), the session is switched to each other model in
+turn while time is left, and
+the levels it then offers are kept. The session is closed when the engine
+offers ``session/close``, and the program is stopped. No prompt is ever sent,
+so no model runs and no tool can. The spec's ``forget_session`` hook then
+removes what the engine kept of that session. A turn comes first: the
+listing does not start while one holds or wants the home, and stops the
+program when one wants it before the session opened. Its answer is kept until
+the program, its version or its sign-in changes.
 """
 
 from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
 from services.agent.engines import procs
+from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.jsonrpc import Channel, ChannelClosed, RpcError
 from services.agent.engines.procs import (
     DEVNULL,
     PIPE,
     ArgvRefused,
     ProbeCapture,
+    ScratchRootError,
     Stdio,
     close_pipes,
     kill_tree,
@@ -44,7 +66,15 @@ MODELS_OUTPUT_CAP = 8 * 1024 * 1024
 MAX_PAGES = 20
 PAGE_SIZE = 100
 MAX_LABEL_CHARS = 80
+#: Models read from one ACP session at most, and the levels of one model.
+MAX_SESSION_MODELS = 200
+MAX_LEVELS = 16
+#: Groups within groups an ACP select is read through.
+MAX_GROUP_DEPTH = 4
+#: Seconds the survey of each model's levels leaves for closing the session.
+CLOSE_RESERVE_S = 2.0
 _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+\[\]-]{0,127}")
+_LEVEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
 
 ModelSource = Literal["cli", "openalgo"]
 
@@ -202,6 +232,169 @@ def _codex_reader(
     return _codex_models(channel, deadline)
 
 
+def _config_option(options: object, option_id: str | None) -> Mapping[str, Any] | None:
+    for option in options if isinstance(options, list) else ():
+        if isinstance(option, dict) and option_id and option.get("id") == option_id:
+            return option
+    return None
+
+
+def _select_values(entries: object, depth: int = 0) -> Iterator[tuple[str, object]]:
+    """Each ``(value, name)`` of a select's options, those of its groups included."""
+    if depth > MAX_GROUP_DEPTH or not isinstance(entries, list):
+        return
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        value = entry.get("value")
+        if isinstance(value, str):
+            yield value, entry.get("name")
+        else:
+            yield from _select_values(entry.get("options"), depth + 1)
+
+
+def session_levels(options: object, effort_option: str | None) -> tuple[str, ...]:
+    """The thinking levels a session's ``configOptions`` offer under ``effort_option``."""
+    found = _config_option(options, effort_option)
+    levels: list[str] = []
+    for value, _name in _select_values(found.get("options") if found else None):
+        if _LEVEL.fullmatch(value) and value not in levels and len(levels) < MAX_LEVELS:
+            levels.append(value)
+    return tuple(levels)
+
+
+def parse_session_models(
+    options: object, model_option: str | None, effort_option: str | None = None
+) -> tuple[tuple[EngineModel, ...], str | None]:
+    """The models an ACP session's ``configOptions`` offer under ``model_option``,
+    flat or in groups, in its order, named by each option's name, and the current
+    one, which carries the levels ``effort_option`` offers."""
+    found = _config_option(options, model_option)
+    if found is None:
+        return (), None
+    current = found.get("currentValue")
+    levels = session_levels(options, effort_option)
+    models: list[EngineModel] = []
+    seen: set[str] = set()
+    for value, name in _select_values(found.get("options")):
+        if value in seen or not _MODEL_ID.fullmatch(value):
+            continue
+        seen.add(value)
+        label = bounded_text(name, MAX_LABEL_CHARS) or value
+        models.append(EngineModel(value, label, levels=levels if value == current else ()))
+        if len(models) >= MAX_SESSION_MODELS:
+            break
+    return tuple(models), current if isinstance(current, str) and current in seen else None
+
+
+def _surveyed(
+    channel: Channel,
+    launch: AcpLaunch,
+    session_id: str,
+    models: tuple[EngineModel, ...],
+    current: str | None,
+    until: float,
+) -> tuple[EngineModel, ...]:
+    """``models``, each the session switches to before ``until`` with the levels it
+    then offers. A model the engine refuses, or does not echo, keeps none, as do
+    those after the engine stopped answering."""
+    if launch.effort_option is None:
+        return models
+    surveyed: list[EngineModel] = []
+    for index, model in enumerate(models):
+        if model.id == current or time.monotonic() >= until:
+            surveyed.append(model)
+            continue
+        params = {"sessionId": session_id, "configId": launch.model_option, "value": model.id}
+        try:
+            answer = channel.request("session/set_config_option", params, deadline=until)
+        except (RpcError, TimeoutError):
+            answer = None
+        except ChannelClosed:
+            return (*surveyed, *models[index:])
+        options = answer.get("configOptions") if isinstance(answer, dict) else None
+        echoed = _config_option(options, launch.model_option)
+        if echoed is not None and echoed.get("currentValue") == model.id:
+            model = replace(model, levels=session_levels(options, launch.effort_option))
+        surveyed.append(model)
+    return tuple(surveyed)
+
+
+def _closes(initialized: Mapping[str, Any]) -> bool:
+    capabilities = initialized.get("agentCapabilities")
+    sessions = capabilities.get("sessionCapabilities") if isinstance(capabilities, dict) else None
+    return isinstance(sessions, dict) and isinstance(sessions.get("close"), dict)
+
+
+class _Listing:
+    """One ACP model listing: its hold on the engine's home, given up when a turn
+    wants the home, and the session it opened."""
+
+    def __init__(self) -> None:
+        self.session_id: str | None = None
+        self.gave_way = False
+        self._lock = real_threading.Lock()
+        self._proc: Any = None
+
+    def give_way(self) -> None:
+        """Stop the engine, or keep it from starting: a turn wants the home."""
+        with self._lock:
+            self.gave_way = True
+            proc = self._proc
+        if proc is not None:
+            kill_tree(proc)
+
+    def started(self, proc: Any) -> bool:
+        """Whether the engine just started may run: no turn wanted the home first."""
+        with self._lock:
+            if not self.gave_way:
+                self._proc = proc
+            return not self.gave_way
+
+
+class HomeWanted(Exception):
+    """A turn wanted the engine's home, so the listing did not finish."""
+
+
+def _session_models(
+    launch: AcpLaunch,
+    hello: Mapping[str, Any],
+    cwd: str,
+    opened: Callable[[], None],
+    listing: _Listing,
+    channel: Channel,
+    deadline: float,
+) -> tuple[tuple[EngineModel, ...], str | None]:
+    """Open a session of the engine's own, after ``initialize`` with ``hello``, and
+    read the models it offers; ``opened`` is called once ``session/new`` is
+    answered, and ``listing`` keeps the session's id. Never a prompt."""
+    try:
+        initialized = channel.request("initialize", hello, deadline=deadline)
+        if not isinstance(initialized, dict) or (
+            initialized.get("protocolVersion") != hello["protocolVersion"]
+        ):
+            return (), None
+        session = channel.request("session/new", {"cwd": cwd, "mcpServers": []}, deadline=deadline)
+    finally:
+        opened()
+    if not isinstance(session, dict):
+        return (), None
+    models, current = parse_session_models(
+        session.get("configOptions"), launch.model_option, launch.effort_option
+    )
+    session_id = session.get("sessionId")
+    if not isinstance(session_id, str) or not session_id:
+        return models, current
+    listing.session_id = session_id
+    models = _surveyed(channel, launch, session_id, models, current, deadline - CLOSE_RESERVE_S)
+    if _closes(initialized):
+        with suppress(RpcError, TimeoutError, ChannelClosed):
+            channel.request("session/close", {"sessionId": session_id}, deadline=deadline)
+    return models, current
+
+
+#: Reads the models of a program started for the listing, over its channel, by a deadline.
+ChannelReader = Callable[[Channel, float], tuple[tuple[EngineModel, ...], str | None]]
 LiveReader = Callable[
     [EngineSpec, Channel, float, Path], tuple[tuple[EngineModel, ...], str | None]
 ]
@@ -269,8 +462,133 @@ def _read_live(
     """Start the CLI with the spec's ``live_args`` and ask it. Call from a real thread."""
     if spec.models.parse is not None:
         return _read_printed(spec, spec.models.parse, argv, env=env, cwd=cwd)
-    reader = LIVE_READERS[spec.protocol]
     deadline = time.monotonic() + MODELS_TIMEOUT_S
+    if lists_from_session(spec) and isinstance(spec.launch, AcpLaunch):
+        return _read_session(spec, spec.launch, argv, env=env, deadline=deadline)
+    live = LIVE_READERS[spec.protocol]
+
+    def reader(channel: Channel, until: float) -> tuple[tuple[EngineModel, ...], str | None]:
+        return live(spec, channel, until, cwd)
+
+    return _ask(spec, reader, argv, env=env, cwd=cwd, deadline=deadline)
+
+
+def _read_session(
+    spec: EngineSpec,
+    launch: AcpLaunch,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    deadline: float,
+) -> EngineModels:
+    """Ask an ACP engine for a session of its own, in a working folder of a turn's
+    kind, its home held and prepared as a turn's until that session opens.
+
+    Raises:
+        HomeWanted: A turn held or wanted the home first.
+    """
+    from services.agent.engines.acp import core as acp_core
+
+    try:
+        cwd = procs.conversation_dir(f"models-{spec.kind}")
+    except ScratchRootError as exc:
+        return EngineModels(None, note=exc.sentence)
+    listing = _Listing()
+    if launch.prepare is not None and not acp_core.hold_home(
+        spec.kind, listing, lambda: False, gives_way=listing.give_way
+    ):
+        raise HomeWanted
+    own_env = dict(env)
+    try:
+        if launch.prepare is not None:
+            try:
+                launch.prepare(own_env)
+            except OSError:
+                logger.exception(f"Could not prepare {spec.title}'s home to list its models")
+                return _not_listed(spec)
+        if launch.turn_env is not None:
+            own_env.update(launch.turn_env(own_env, None, False, None))
+        opened = partial(acp_core.free_home, spec.kind, listing)
+        hello = acp_core.initialize_params()
+        reader = partial(_session_models, launch, hello, str(cwd), opened, listing)
+        found = _ask(
+            spec, reader, argv, env=own_env, cwd=cwd, deadline=deadline, started=listing.started
+        )
+    finally:
+        acp_core.free_home(spec.kind, listing)
+    if listing.session_id is not None:
+        _forget_session(spec, own_env, listing.session_id)
+    if listing.gave_way:
+        raise HomeWanted
+    return found
+
+
+#: The spec hook that removes what an engine kept of the session its model listing
+#: opened, called with the child's environment and the session's id once the
+#: engine has stopped.
+FORGET_SESSION = "forget_session"
+
+
+def _forget_session(spec: EngineSpec, env: Mapping[str, str], session_id: str) -> None:
+    forget = spec.hooks.get(FORGET_SESSION)
+    if forget is None:
+        return
+    try:
+        forget(env, session_id)
+    except OSError as exc:
+        logger.warning(
+            f"Could not remove the session {spec.title} kept of its model listing: {exc}"
+        )
+
+
+#: The spec hook that describes, without opening them, the files an engine keeps
+#: its sign-in in, called with no arguments. A list is kept for one description,
+#: so signing in again, even to another account, lists the models again.
+SIGN_IN_STAMP = "sign_in_stamp"
+
+
+def _sign_in_stamp(spec: EngineSpec) -> object:
+    """What :data:`SIGN_IN_STAMP` says of ``spec``'s sign-in files; an object equal
+    to no other when they cannot be looked at."""
+    stamp = spec.hooks.get(SIGN_IN_STAMP)
+    if stamp is None:
+        return None
+    try:
+        return stamp()
+    except (OSError, procs.ScratchRootError) as exc:
+        logger.warning(f"Could not look at {spec.title}'s sign-in files: {exc}")
+        return object()
+
+
+def lists_from_session(spec: EngineSpec) -> bool:
+    """Whether ``spec`` lists its models in a session of its own, held and prepared
+    as a turn's (an ACP engine with ``live_args``, no printed list and no
+    ``ModelList.acp_models``)."""
+    return (
+        isinstance(spec.launch, AcpLaunch)
+        and bool(spec.models.live_args)
+        and spec.models.parse is None
+        and spec.models.acp_models is None
+    )
+
+
+def _busy(spec: EngineSpec) -> EngineModels:
+    return EngineModels(
+        None,
+        note=f"{spec.title} is starting a chat. Choose Check again in a moment to see its models.",
+    )
+
+
+def _ask(
+    spec: EngineSpec,
+    reader: ChannelReader,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+    deadline: float,
+    started: Callable[[Any], bool] | None = None,
+) -> EngineModels:
     try:
         proc = procs.spawn(
             [*argv, *spec.models.live_args],
@@ -282,8 +600,12 @@ def _read_live(
     except (ArgvRefused, OSError):
         logger.exception(f"Could not start {spec.title} to list its models")
         return _not_listed(spec)
+    if started is not None and not started(proc):
+        kill_tree(proc)
+        close_pipes(proc)
+        return _not_listed(spec)
     try:
-        options, default = reader(spec, Channel(proc, output_cap=MODELS_OUTPUT_CAP), deadline, cwd)
+        options, default = reader(Channel(proc, output_cap=MODELS_OUTPUT_CAP), deadline)
     except TimeoutError:
         return _too_slow(spec)
     except (ChannelClosed, RpcError) as exc:
@@ -299,8 +621,11 @@ def _read_live(
 class _Kept:
     spec: EngineSpec
     argv: tuple[str, ...]
+    version: str | None
+    sign_in: object
     models: EngineModels
     kept_at: float
+    lasting: bool
 
 
 _kept_lock = real_threading.Lock()
@@ -311,21 +636,55 @@ _kept: dict[str, _Kept] = {}
 _listed_last: dict[str, tuple[EngineSpec, tuple[EngineModel, ...]]] = {}
 
 
-def _kept_answer(spec: EngineSpec, argv: tuple[str, ...]) -> EngineModels | None:
+def _kept_answer(
+    spec: EngineSpec,
+    argv: tuple[str, ...],
+    version: str | None,
+    sign_in: object,
+    *,
+    any_age: bool = False,
+) -> EngineModels | None:
+    """The answer kept for this program at this version and sign-in; one older than
+    :data:`MODELS_TTL_S` only when it lasts (a session listing's list) or for
+    ``any_age``."""
     with _kept_lock:
         kept = _kept.get(spec.kind)
-    if kept is None or kept.spec != spec or kept.argv != argv:
+    if kept is None or kept.spec != spec:
         return None
-    if time.monotonic() - kept.kept_at > MODELS_TTL_S:
+    if (kept.argv, kept.version, kept.sign_in) != (argv, version, sign_in):
         return None
-    return kept.models
+    fresh = time.monotonic() - kept.kept_at <= MODELS_TTL_S
+    return kept.models if fresh or kept.lasting or any_age else None
 
 
-def _keep(spec: EngineSpec, argv: tuple[str, ...], models: EngineModels) -> None:
+def _keep(
+    spec: EngineSpec,
+    argv: tuple[str, ...],
+    version: str | None,
+    sign_in: object,
+    models: EngineModels,
+    lasting: bool,
+) -> None:
     with _kept_lock:
-        _kept[spec.kind] = _Kept(spec, argv, models, time.monotonic())
+        _kept[spec.kind] = _Kept(spec, argv, version, sign_in, models, time.monotonic(), lasting)
         if models.source == "cli":
             _listed_last[spec.kind] = (spec, models.options)
+
+
+def _forget_kind(kind: str) -> None:
+    """Drop the answer and the last list kept for ``kind``."""
+    with _kept_lock:
+        _kept.pop(kind, None)
+        _listed_last.pop(kind, None)
+
+
+def _forget_other_sign_in(kind: str, sign_in: object) -> None:
+    """Drop the answer and the last list kept for ``kind`` under another sign-in."""
+    with _kept_lock:
+        kept = _kept.get(kind)
+        if kept is not None and kept.sign_in != sign_in:
+            del _kept[kind]
+            _listed_last.pop(kind, None)
 
 
 def known_models(spec: EngineSpec) -> tuple[EngineModel, ...]:
@@ -369,6 +728,7 @@ def engine_models(
     env: Mapping[str, str],
     cwd: Path,
     fresh: bool = False,
+    version: str | None = None,
 ) -> EngineModels:
     """The models ``spec`` can run, for an installed program. Call from a real thread.
 
@@ -380,10 +740,12 @@ def engine_models(
         env: ``child_env(spec, "models", ...)``: what a turn would get.
         cwd: The probe folder.
         fresh: Ask the program even when an answer is kept.
+        version: The program's version; an answer is kept for one version.
     """
     if not spec.models.live_args:
         return _listed(spec)
     if signed_in is False:
+        _forget_kind(spec.kind)
         return EngineModels(None, note=f"Sign in to {spec.title} to see its models.")
     if signed_in is None:
         return EngineModels(
@@ -391,10 +753,16 @@ def engine_models(
             note=f"OpenAlgo lists {spec.title}'s models once {spec.title} reports its sign-in.",
         )
     program = tuple(argv)
+    sign_in = _sign_in_stamp(spec)
+    _forget_other_sign_in(spec.kind, sign_in)
     if not fresh:
-        kept = _kept_answer(spec, program)
+        kept = _kept_answer(spec, program, version, sign_in)
         if kept is not None:
             return kept
-    found = _read_live(spec, argv, env=env, cwd=cwd)
-    _keep(spec, program, found)
+    try:
+        found = _read_live(spec, argv, env=env, cwd=cwd)
+    except HomeWanted:
+        return _kept_answer(spec, program, version, sign_in, any_age=True) or _busy(spec)
+    lasting = lists_from_session(spec) and found.source == "cli"
+    _keep(spec, program, version, sign_in, found, lasting)
     return found
