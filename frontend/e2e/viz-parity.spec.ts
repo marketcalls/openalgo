@@ -1,5 +1,6 @@
 import { expect, type Locator, test } from '@playwright/test'
 import { CHART_CASES } from './viz-parity/cases'
+import { DASHBOARD_CASES } from './viz-parity/dashboardCases'
 
 /**
  * A view's Chart against the OpenUI reference, in a browser.
@@ -75,6 +76,69 @@ for (const mode of ['light', 'dark'] as const) {
           expected.map(({ kind, colour }) => ({ kind, colour }))
         )
       }
+      if (process.env.PARITY_SHOTS) {
+        await pair.screenshot({ path: `${process.env.PARITY_SHOTS}/${item.name}-${mode}.png` })
+      }
+    }
+  })
+}
+
+/**
+ * A data view against the dashboard library, in a browser: the same Card,
+ * with its title, subtitle, padding, corner, border and shadow, holding the
+ * same number of marks or rows. Series colours are left out: a data view
+ * draws in the Intelligent UI library's chart colours, not the dashboard
+ * library's default ones.
+ */
+interface Chrome {
+  title: string
+  subtitle: string
+  card: string[]
+  titleFont: string
+  marks: number
+  rows: number
+  stat: string
+}
+
+async function chromeOf(side: Locator): Promise<Chrome> {
+  return side.evaluate((node) => {
+    const card = node.querySelector('.openui-dashboard-card')
+    if (!card) throw new Error('no library Card')
+    const style = getComputedStyle(card)
+    const title = card.querySelector('.openui-dashboard-card-title')
+    return {
+      title: title?.textContent ?? '',
+      subtitle: card.querySelector('.openui-dashboard-card-subtitle')?.textContent ?? '',
+      card: [
+        style.paddingTop,
+        style.paddingLeft,
+        style.borderTopLeftRadius,
+        style.borderTopWidth,
+        style.borderTopStyle,
+        style.boxShadow === 'none' ? 'flat' : 'raised',
+      ],
+      titleFont: title ? `${getComputedStyle(title).fontSize} ${getComputedStyle(title).fontWeight}` : '',
+      marks: card.querySelectorAll('svg path, svg rect, svg circle').length,
+      rows: card.querySelectorAll('tbody tr').length,
+      stat: card.querySelector('.openui-dashboard-stat')?.textContent ?? '',
+    }
+  })
+}
+
+for (const mode of ['light', 'dark'] as const) {
+  test(`every data view is the dashboard library's own Card in ${mode}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1250, height: 900 })
+    await page.goto(`/e2e/viz-parity/index.html?set=dashboard&mode=${mode}`)
+    for (const item of DASHBOARD_CASES) {
+      const pair = page.locator(`[data-case="${item.name}"]`)
+      const reference = pair.locator('[data-side="reference"]')
+      const openalgo = pair.locator('[data-side="openalgo"]')
+      await expect(reference.locator('.openui-dashboard-card')).toBeVisible()
+      await expect(openalgo.locator('.openui-dashboard-card')).toBeVisible()
+
+      const expected = await chromeOf(reference)
+      expect(expected.title, item.name).toBe(item.title)
+      expect(await chromeOf(openalgo), item.name).toEqual(expected)
       if (process.env.PARITY_SHOTS) {
         await pair.screenshot({ path: `${process.env.PARITY_SHOTS}/${item.name}-${mode}.png` })
       }

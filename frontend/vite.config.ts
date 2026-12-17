@@ -28,9 +28,12 @@ export default defineConfig({
   },
   // Vite 8 pre-bundles dependencies for its dev server without running plugin
   // transforms on them, so the dashboard library would skip its locale switch,
-  // and react-components' charts get theirs from the pre-bundling plugins.
+  // and react-components' charts get theirs from the pre-bundling plugins. An
+  // excluded package's own dependencies are not discovered, so recharts is
+  // named, else react-redux inside it loads a CommonJS shim the browser cannot.
   optimizeDeps: {
     exclude: ['@openuidev/dashboard-library'],
+    include: ['@openuidev/dashboard-library > recharts'],
     rolldownOptions: {
       plugins: [chartNumbersInIndia()],
     },

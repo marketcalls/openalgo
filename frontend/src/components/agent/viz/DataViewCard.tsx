@@ -6,12 +6,11 @@
  * sortable Table, beside the chart. Under the card a line names the source.
  */
 
-import { lazy, Suspense, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { type ChosenView, type DataTable, readDataView } from '@/lib/agent/dataView'
 import { cardHead, chartMarkup, invalidMarkup, tableMarkup } from '@/lib/agent/dataViewParts'
 import { cn } from '@/lib/utils'
 import { Unreadable } from './live'
-import { Note } from './snapshot/parts'
 
 const DashboardChart = lazy(async () => ({
   default: (await import('./DashboardChart')).DashboardChart,
@@ -88,9 +87,7 @@ function DataViewFrame({
         drawn
       )}
       <ViewNotes view={view} onChart={charted} />
-      <p className="mt-1.5 px-1 text-[11px] text-muted-foreground" data-view-source="">
-        {source ? `Snapshot. Source: ${source}` : 'Snapshot'}
-      </p>
+      <Under>{source ? `Snapshot. Source: ${source}` : 'Snapshot'}</Under>
     </figure>
   )
 }
@@ -112,15 +109,20 @@ function CardSkeleton() {
   )
 }
 
+/** A line under the library's Card. */
+function Under({ children }: { children: ReactNode }) {
+  return <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{children}</p>
+}
+
 /** The lines under a view: what its lines are indexed to, why it is a table, what it left out. */
 function ViewNotes({ view, onChart }: { view: ChosenView; onChart: boolean }) {
   const indexedAt = onChart && view.chart?.view === 'lines' ? view.chart.indexedAt : null
   return (
     <>
-      {indexedAt && <Note>Indexed to 100 at {indexedAt}</Note>}
-      {view.reason && <Note>Shown as a table: {view.reason}</Note>}
+      {indexedAt && <Under>Indexed to 100 at {indexedAt}</Under>}
+      {view.reason && <Under>Shown as a table: {view.reason}</Under>}
       {leftOut(view.table, view.reason).map((note) => (
-        <Note key={note}>{note}</Note>
+        <Under key={note}>{note}</Under>
       ))}
     </>
   )
