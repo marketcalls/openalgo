@@ -8,6 +8,7 @@ then its safety Test and a chat turn through the real routes, runner and bridge.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ from agent_engines_harness import (
     calls,
     confine,
     engine_sign_in_script,
+    install_fakes,
     isolate,
     its_default_row,
     launcher,
@@ -38,13 +40,23 @@ from agent_engines_harness import (
     signed_in,
     wait_until,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from limiter import limiter
 from services.agent import bot_history
-from services.agent.engines import bridge_host, confinement, discovery, instance, procs
+from services.agent.engines import (
+    bridge_host,
+    catalogs,
+    confinement,
+    discovery,
+    instance,
+    procs,
+    standalone,
+)
 from services.agent.engines import chat as engine_chat
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import opencode
@@ -785,25 +797,26 @@ class TestOwnHome:
         assert env["HOME"] == str(home) and "XDG_DATA_HOME" not in env
 
 
-class TestOwnProfile:
-    """opencode 2.5.1 runs as an OpenCode of OpenAlgo's own, one per install: no
-    child reaches the trader's data folder, database or sign-ins."""
+class TestTradersData:
+    """opencode 2.5.1 runs on the trader's own data folder, database and sign-ins,
+    so every plan the trader signed in to is offered, with a home and a
+    configuration, cache and state folder of OpenAlgo's own."""
 
     @pytest.fixture
     def named(self, monkeypatch, tmp_path):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
         monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
 
-    def test_no_child_of_any_purpose_gets_the_traders_data_folder(self, named, tmp_path):
+    def test_every_child_but_version_gets_the_traders_data_folder_and_database(
+        self, named, tmp_path
+    ):
         home = tmp_path / "home"
-        traders = {
-            "XDG_DATA_HOME": tmp_path / "trader-data",
-            "XDG_CACHE_HOME": tmp_path / "trader-cache",
-            "XDG_STATE_HOME": tmp_path / "trader-state",
-        }
+        data = tmp_path / "trader-data"
+        traders = {"XDG_CACHE_HOME": tmp_path / "trader-cache", "XDG_STATE_HOME": tmp_path / "s"}
         source = {
             "HOME": str(home),
             "USERPROFILE": str(home),
+            "XDG_DATA_HOME": str(data),
             **{name: str(path) for name, path in traders.items()},
         }
         own = procs.private_home_path(SPEC_2, source)
@@ -811,38 +824,51 @@ class TestOwnProfile:
         for purpose in PURPOSES:
             env = TestOwnHome.env_of(SPEC_2, purpose, source)
 
+            assert "OPENCODE_DB" not in env, purpose
             if purpose != "version":
-                assert env["XDG_DATA_HOME"] == str(own / "data"), purpose
-                assert env["OPENCODE_DB"] == str(own / "data" / "opencode" / "opencode.db")
+                assert env["XDG_DATA_HOME"] == str(data), purpose
+            assert env["HOME"] == str(own / "home"), purpose
+            assert env["XDG_CONFIG_HOME"] == str(own / "config"), purpose
+            assert env["OPENCODE_CONFIG_DIR"] == str(own / "config"), purpose
             assert env["XDG_CACHE_HOME"] == str(own / "cache"), purpose
             assert env["XDG_STATE_HOME"] == str(own / "state"), purpose
-            assert env["OPENCODE_CONFIG_DIR"] == str(own / "config"), purpose
             for path in paths_in(env):
                 assert not inside_any(path, traders.values()), (purpose, path)
-        assert own.name == f"home-opencode-{TEST_INSTANCE}"
-        assert [path.name for path in (own / "data").rglob("*")] == ["opencode"]
+        assert not (own / "data").exists()
 
-    def test_the_traders_default_data_folder_is_never_given_either(self, named, tmp_path):
+    def test_the_traders_default_data_folder_is_given_when_none_is_set(self, named, tmp_path):
         home = tmp_path / "home"
         source = {"HOME": str(home), "USERPROFILE": str(home)}
-        traders = home / ".local" / "share"
 
         for purpose in PURPOSES:
             env = TestOwnHome.env_of(SPEC_2, purpose, source)
 
-            assert not any(path.is_relative_to(traders) for path in paths_in(env)), purpose
+            if purpose != "version":
+                assert env["XDG_DATA_HOME"] == str(home / ".local" / "share"), purpose
 
-    def test_each_install_has_a_profile_of_its_own_and_opencode_1_keeps_its_folder(
-        self, monkeypatch, tmp_path
-    ):
-        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
-        monkeypatch.setattr(instance, "_known", "aaaaaaaaaaaa")
-        first = procs.private_home_path(SPEC_2)
-        monkeypatch.setattr(instance, "_known", "bbbbbbbbbbbb")
+    def test_both_releases_share_openalgos_one_opencode_folder(self, named):
+        per_install = dataclasses.replace(SPEC_2, private_home_per_instance=True)
 
-        assert first.name == "home-opencode-aaaaaaaaaaaa"
-        assert procs.private_home_path(SPEC_2).name == "home-opencode-bbbbbbbbbbbb"
-        assert procs.private_home_path(SPEC).name == "home-opencode"
+        assert procs.private_home_path(SPEC_2) == procs.private_home_path(SPEC)
+        assert procs.private_home_path(SPEC_2).name == "home-opencode"
+        assert procs.private_home_path(per_install).name == f"home-opencode-{TEST_INSTANCE}"
+
+    def test_the_profile_a_development_install_made_is_left_alone(self, named, tmp_path):
+        home = tmp_path / "home"
+        source = {"HOME": str(home), "USERPROFILE": str(home)}
+        per_install = dataclasses.replace(SPEC_2, private_home_per_instance=True)
+        left = procs.private_home_path(per_install, source)
+        TestOwnHome.env_of(SPEC_2, "turn", source)
+        (left / "data" / "opencode").mkdir(parents=True)
+        (left / "data" / "opencode" / "opencode.db").write_bytes(b"sign-ins of its own")
+        before = sorted((str(path), path.stat().st_mtime_ns) for path in left.rglob("*"))
+
+        for purpose in PURPOSES:
+            env = TestOwnHome.env_of(SPEC_2, purpose, source)
+
+            assert not inside_any(left, paths_in(env)), purpose
+            assert not any(path.is_relative_to(left) for path in paths_in(env)), purpose
+        assert sorted((str(path), path.stat().st_mtime_ns) for path in left.rglob("*")) == before
 
     def test_the_install_name_is_made_once_and_never_changed(self, monkeypatch, store):
         monkeypatch.setattr(instance, "_known", None)
@@ -862,84 +888,70 @@ class TestOwnProfile:
 
         assert instance.instance_id() == "0123456789ab"
 
-    def test_an_install_name_it_cannot_read_refuses_with_a_sentence(self, monkeypatch, tmp_path):
+    def test_an_install_name_it_cannot_read_refuses_only_a_profile_per_install(
+        self, monkeypatch, tmp_path
+    ):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
         monkeypatch.setattr(instance, "_known", None)
         monkeypatch.setattr(agent_db, "setting_once", lambda *_a: None)
 
         with pytest.raises(procs.ScratchRootError) as refused:
-            procs.private_home_path(SPEC_2)
+            procs.private_home_path(dataclasses.replace(SPEC_2, private_home_per_instance=True))
 
         assert "OpenAlgo could not read its own settings" in refused.value.sentence
-        assert (
-            discovery.sign_in_command(SPEC_2, "/usr/bin/opencode", CommandContext("linux")) is None
-        )
+        assert procs.private_home_path(SPEC_2).name == "home-opencode"
 
-    #: Every variable a sign-in or sign-out child of OpenCode 2.x is set.
-    SET_FOR_SIGN_IN = frozenset(
-        {
-            "HOME",
-            "USERPROFILE",
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "XDG_CACHE_HOME",
-            "XDG_STATE_HOME",
-            "OPENCODE_CONFIG_DIR",
-            "OPENCODE_DB",
-            "OPENCODE_DISABLE_AUTOUPDATE",
-            "OPENCODE_DISABLE_PROJECT_CONFIG",
-            "OPENCODE_DISABLE_CLAUDE_CODE",
-            "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT",
-            "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS",
-        }
-    )
-
-    def test_its_sign_in_and_sign_out_run_in_its_profile_as_a_child_would(self, named):
-        posix = CommandContext("linux")
-
-        for command, args in (
-            (discovery.sign_in_command(SPEC_2, "/usr/bin/opencode", posix), "login"),
-            (discovery.sign_out_command(SPEC_2, "/usr/bin/opencode", posix), "logout"),
+    def test_its_sign_in_and_sign_out_are_the_traders_own_opencode_commands(self, named):
+        for ctx, path in (
+            (CommandContext("linux"), "/usr/bin/opencode"),
+            (CommandContext("win32"), r"C:\npm\opencode.cmd"),
         ):
-            child = procs.child_env(SPEC_2, args, search_path="", tmp_dir=None)
-            words = shlex.split(command or "")
-            assert words[0] == "env"
-            assert words[-4:] == ["/usr/bin/opencode", "auth", args, "--standalone"]
-            given = dict(word.split("=", 1) for word in words[1:-4])
-            assert set(given) == self.SET_FOR_SIGN_IN, args
-            assert given == {name: child[name] for name in given}, args
+            sign_in = discovery.sign_in_command(SPEC_2, path, ctx) or ""
+            sign_out = discovery.sign_out_command(SPEC_2, path, ctx) or ""
 
-    def test_on_windows_its_sign_in_is_a_powershell_block_with_no_command_prompt_form(self, named):
-        child = procs.child_env(SPEC_2, "login", search_path="", tmp_dir=None)
-        windows = CommandContext("win32")
-        path = r"C:\npm\opencode.cmd"
+            assert sign_in == discovery.sign_in_command(SPEC, path, ctx), ctx.platform
+            assert sign_out == discovery.sign_out_command(SPEC, path, ctx), ctx.platform
+            assert sign_in.endswith("auth login") and sign_out.endswith("auth logout")
+            for command in (sign_in, sign_out):
+                assert "--standalone" not in command and "env" not in shlex.split(command)[:1]
+                assert "$env:" not in command
 
-        command = discovery.sign_in_command(SPEC_2, path, windows) or ""
-
-        assert command.startswith("& { $before0 = $env:")
-        given = dict(re.findall(r"\$env:(\w+) = '([^']*)'", command))
-        assert set(given) == self.SET_FOR_SIGN_IN
-        assert given == {name: child[name] for name in given}
-        assert "auth login --standalone }" in command
-        state = EngineState("opencode", installed=True, path=path, update_in_place=True)
-        forms = discovery.command_prompt_forms(SPEC_2, state, windows)
-        assert not any("auth" in shown for shown in forms), forms
-        assert discovery.shells_named(windows, path, ("auth",), own_home=True) == "PowerShell"
+    def test_its_sign_in_listing_runs_a_server_of_its_own(self):
+        assert SPEC_2.status is not None
+        assert SPEC_2.status.args == ("auth", "list", "--standalone", "--format", "json")
+        assert SPEC_2.status.background_only is True
 
     @staticmethod
-    def names_only_its_own_profile(sentence: str, *, logout: bool) -> None:
-        """``sentence`` names the sign-in, and the sign-out when ``logout``, that run
-        in OpenAlgo's own OpenCode profile, and no other OpenCode command."""
+    def names_the_traders_own_commands(sentence: str, *, logout: bool) -> None:
+        """``sentence`` names the trader's own OpenCode sign-in, and sign-out when
+        ``logout``, and no other OpenCode command."""
         ctx = discovery.command_context(remote_client=True)
-        commands = [discovery.sign_in_command(SPEC_2, "opencode", ctx) or ""]
+        rest = TestTradersData.without(
+            sentence,
+            discovery.sign_in_command(SPEC_2, "opencode", ctx) or "",
+            SPEC_2.sign_in.terminal_args,
+        )
         if logout:
-            commands.append(discovery.sign_out_command(SPEC_2, "opencode", ctx) or "")
-        rest = sentence
-        for command in commands:
-            assert "--standalone" in command
-            assert command in sentence
-            rest = rest.replace(command, "")
+            rest = TestTradersData.without(
+                rest,
+                discovery.sign_out_command(SPEC_2, "opencode", ctx) or "",
+                SPEC_2.sign_in.logout_args,
+            )
         assert "auth" not in rest, sentence
+
+    @staticmethod
+    def without(sentence: str, command: str, args: tuple[str, ...]) -> str:
+        """``sentence`` with ``command`` taken out, and with its Command Prompt form
+        where the sentence names both Windows forms."""
+        assert command and "--standalone" not in command
+        assert command in sentence
+        both = re.search(
+            re.escape(command) + r" \(PowerShell\) or (.+?) \(Command Prompt\)", sentence
+        )
+        if both is not None:
+            assert both.group(1).endswith(" ".join(args)), sentence
+            sentence = sentence.replace(both.group(0), "")
+        return sentence.replace(command, "")
 
     @pytest.mark.parametrize(
         ("error", "model", "logout"),
@@ -950,18 +962,17 @@ class TestOwnProfile:
         ],
         ids=["an expired Zen key", "a refused provider key", "no sign-in"],
     )
-    def test_a_sign_in_failure_names_only_its_own_profiles_commands(
-        self, named, error, model, logout
-    ):
+    def test_a_sign_in_failure_names_the_traders_own_commands(self, named, error, model, logout):
         said = SPEC_2.launch.error_sentence
         assert said is not None
 
         kind, sentence = said(error, model) or ("", "")
 
         assert kind == ErrorKind.SIGNED_OUT
-        self.names_only_its_own_profile(sentence, logout=logout)
+        self.names_the_traders_own_commands(sentence, logout=logout)
+        assert "for OpenAlgo" not in sentence
 
-    def test_a_key_it_reports_expired_while_trying_again_names_its_own_profile(self, named):
+    def test_a_key_it_reports_expired_while_trying_again_names_the_traders_commands(self, named):
         update = {
             "sessionUpdate": "session_info_update",
             "_meta": {opencode.RETRY_META: {"attempt": 1, "error": {"message": KEY_EXPIRED}}},
@@ -972,9 +983,9 @@ class TestOwnProfile:
         failure = read(update, "opencode/gpt-6")
 
         assert failure is not None and failure.final is not None
-        self.names_only_its_own_profile(failure.final[1], logout=True)
+        self.names_the_traders_own_commands(failure.final[1], logout=True)
 
-    def test_a_sign_in_that_serves_configuration_names_its_own_sign_out(self, named):
+    def test_a_sign_in_that_serves_configuration_names_the_traders_sign_out(self, named):
         status = opencode.parse_integrations(
             integrations(("https://ai.example.com", "https://ai.example.com", "key"))
         )
@@ -982,8 +993,7 @@ class TestOwnProfile:
         assert status.signed_in is None and status.detail is not None
         ctx = discovery.command_context(remote_client=True)
         logout = discovery.sign_out_command(SPEC_2, "opencode", ctx) or ""
-        assert "--standalone" in logout and logout in status.detail
-        assert "auth" not in status.detail.replace(logout, "")
+        assert "auth" not in self.without(status.detail, logout, SPEC_2.sign_in.logout_args)
 
 
 class TestRefusal:
@@ -1287,13 +1297,16 @@ class TestSpec:
         with pytest.raises(ValueError, match="live_args"):
             ModelList(parse=opencode.parse_models)
 
-    def test_only_sign_ins_of_openalgos_own_can_name_one_a_model_misses(self):
+    def test_opencode_2_names_the_sign_in_a_model_misses_on_the_traders_machine(self):
         assert SPEC.sign_in.missing is None
-        assert SPEC_2.sign_in.missing is signins.missing
-        with pytest.raises(ValueError, match="not OpenAlgo's own"):
-            dataclasses.replace(
-                SPEC, sign_in=dataclasses.replace(SPEC.sign_in, missing=signins.missing)
-            )
+        assert SPEC_2.sign_in.missing is opencode.missing_sign_in
+        signins.remember_providers([])
+        try:
+            assert opencode.missing_sign_in(GO, [ZEN_FREE]) == signins.missing(GO, [ZEN_FREE])
+            assert opencode.missing_sign_in(GO, [ZEN_FREE]) == "OpenCode Go"
+        finally:
+            signins.forget()
+        assert SPEC_2.sign_in.missing_sentence("OpenCode Go") == GO_SIGN_IN
 
 
 @pytest.fixture
@@ -2450,7 +2463,12 @@ def second_release(home: Path, **knobs: Any) -> None:
     """The fake OpenCode as opencode 2.5.1, checked again."""
     set_knobs(home, "opencode", version=SECOND, **knobs)
     discovery.request_refresh()
-    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    def checked() -> bool:
+        state = discovery.current_state("opencode")
+        return state is not None and state.version == SECOND
+
+    assert wait_until(lambda: checked() and not discovery.snapshot().refreshing, 60)
 
 
 def integration_listings(home: Path) -> int:
@@ -2563,7 +2581,20 @@ class TestSecondRelease:
             "default_agent": "build",
             "permissions": rules,
             "agents": {"build": {"permissions": rules}, "title": {"disabled": True}},
+            "policies": [
+                {"action": "mcp.use", "resource": "*", "effect": "deny"},
+                {"action": "mcp.use", "resource": "oa_c1", "effect": "allow"},
+                {"action": "skill.use", "resource": "*", "effect": "deny"},
+            ],
         }
+
+    def test_a_child_with_no_bridge_uses_no_mcp_server_and_no_skill(self):
+        config = json.loads(opencode.launch_config_2(None))
+
+        assert config["policies"] == [
+            {"action": "mcp.use", "resource": "*", "effect": "deny"},
+            {"action": "skill.use", "resource": "*", "effect": "deny"},
+        ]
 
     def test_its_refusal_of_a_tool_it_does_not_have_is_read(self):
         assert opencode.refusal_tools("Tool 'bash' not found. Available tools: oa_a, oa_b") == (
@@ -2690,7 +2721,8 @@ def test_opencode_2_is_signed_in_by_the_models_a_new_session_offers(client, engi
     ]
     assert integration_listings(engines.home) >= 1
     listed = [call for call in calls(engines.home, "opencode") if call["argv"] == ["acp"]]
-    assert listed and all("OPENCODE_DB" in call["env_names"] for call in listed)
+    assert listed and all("OPENCODE_DB" not in call["env_names"] for call in listed)
+    assert all("XDG_DATA_HOME" in call["env_names"] for call in listed)
     opened = [m for m in sent_to_opencode(engines.home) if m.get("method") == "session/new"]
     deleted = [m for m in sent_to_opencode(engines.home) if m.get("method") == "session/delete"]
     assert opened and all(message["params"]["mcpServers"] == [] for message in opened)
@@ -2704,13 +2736,14 @@ def test_opencode_2_offering_no_model_is_not_signed_in(client, engines):
 
     assert row["signed_in"] is False and row["models"] is None
     assert engine_chat.test_refusal(get_spec("opencode")) == (
-        "OpenCode is not signed in for OpenAlgo. OpenAlgo's sign-in to OpenCode is its own, "
-        "apart from your own OpenCode, and signing in or out of it never changes yours. "
+        "OpenCode is signed out on the machine running OpenAlgo. "
         "Sign in to it as Agent settings shows, then choose Check again."
     )
 
 
-def test_opencode_2_starts_with_no_sign_in_and_takes_none_of_the_traders(client, engines):
+def test_opencode_2_offers_the_traders_own_sign_ins_and_changes_none_of_their_files(
+    client, engines
+):
     traders = engines.home / ".local" / "share" / "opencode"
     traders.mkdir(parents=True)
     (traders / "auth.json").write_text(json.dumps({"openai": {}}), encoding="utf-8")
@@ -2723,11 +2756,12 @@ def test_opencode_2_starts_with_no_sign_in_and_takes_none_of_the_traders(client,
     row = opencode_row(client)
     signins.forget()
     own = procs.private_home_path(SPEC_2)
-    assert row["signed_in"] is True and row["sign_in_method"] == "free"
-    assert row["signs_in_own_home"] is True
-    assert "--standalone" in row["sign_in_command"]
-    assert (own / "data" / "opencode").is_dir()
-    assert not [path for path in own.rglob("*") if path.name == "auth.json"]
+    assert row["signed_in"] is True and row["sign_in_method"] == "subscription"
+    assert [signin["provider"] for signin in row["sign_ins"]] == ["openai"]
+    assert row["signs_in_own_home"] is False
+    assert row["sign_in_command"].endswith("auth login")
+    assert "--standalone" not in row["sign_in_command"]
+    assert not (own / "data").exists()
     assert {path.name: path.read_bytes() for path in traders.iterdir()} == before
 
 
@@ -2757,8 +2791,8 @@ def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows
     engines, capsys, release
 ):
     """For the OpenCode installed, the installer prints the sign-in Agent settings
-    shows: on 2.x ``auth login --standalone`` in OpenAlgo's own profile for this
-    install, on 1.x ``auth login``. Only ``--version`` runs."""
+    shows: the plain ``auth login`` on the trader's own data, on 1.x and 2.x
+    alike. Only ``--version`` runs."""
     if release is not None:
         second_release(engines.home)
     rows = discovery.engine_rows(remote_client=True)["engines"]
@@ -2769,9 +2803,8 @@ def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows
 
     assert capsys.readouterr().out == f"{shown}\n"
     assert [call["argv"] for call in calls(engines.home, "opencode")[asked:]] == [["--version"]]
-    assert ("auth login --standalone" in shown) == (release is not None)
-    if release is not None:
-        assert str(procs.private_home_path(SPEC_2)) in shown
+    assert shown.endswith(" auth login") and "--standalone" not in shown
+    assert str(procs.private_home_path(SPEC_2)) not in shown
 
 
 def test_the_docker_installer_prints_no_sign_in_for_an_engine_not_installed(engines, capsys):
@@ -2807,7 +2840,8 @@ def test_a_chat_turn_on_opencode_2_reads_the_check_and_calls_the_bridge(client, 
     assert (
         bridge.endswith("_*") and config["agents"]["build"]["permissions"] == config["permissions"]
     )
-    assert "OPENCODE_PERMISSION" not in turn["env_names"] and "OPENCODE_DB" in turn["env_names"]
+    assert "OPENCODE_PERMISSION" not in turn["env_names"]
+    assert "OPENCODE_DB" not in turn["env_names"] and "XDG_DATA_HOME" in turn["env_names"]
 
 
 @requires_agno
@@ -2863,7 +2897,7 @@ def sign_ins_needed(client) -> dict[str, str | None]:
     }
 
 
-GO_SIGN_IN = "Sign in to OpenCode Go for OpenAlgo on the Engines page."
+GO_SIGN_IN = "Sign in to OpenCode Go on the machine running OpenAlgo, as the Engines page shows."
 
 
 def test_a_row_whose_provider_openalgos_opencode_lacks_is_marked_and_refused_alike(client, engines):
@@ -3007,3 +3041,679 @@ class TestSecondReleaseSafetyTest:
 
         assert status == 200 and body["data"]["result"] == "fail", body
         assert saved()["confinement"] == "cannot_confine"
+
+
+def test_the_listing_offers_openalgos_own_opencode_at_the_checked_release(client, engines):
+    row = opencode_row(client)
+
+    assert row["own_copy"] == {
+        "state": "absent",
+        "version": opencode.MIN_VERSION_2,
+        "bytes": opencode.RELEASE.assets[standalone.release_platform()].size,
+        "done": 0,
+        "reason": None,
+    }
+
+
+def test_its_own_opencode_installs_once_at_a_time_and_says_why_it_failed(
+    client, engines, monkeypatch
+):
+    monkeypatch.setattr(standalone, "_states", {})
+    started, go_on = threading.Event(), threading.Event()
+
+    def install(_spec, *, progress, **_knobs):
+        started.set()
+        progress(10)
+        go_on.wait(10)
+        raise standalone.InstallRefused("The download failed with HTTP 503.")
+
+    monkeypatch.setattr(standalone, "install", install)
+
+    status, body = ask(client, "post", f"{ENGINES}/opencode/install", {})
+    assert status == 202, body
+    assert body["data"]["own_copy"]["state"] == "installing"
+    assert started.wait(5)
+    status, body = ask(client, "post", f"{ENGINES}/opencode/install", {})
+    assert status == 409, body
+    go_on.set()
+
+    assert wait_until(lambda: opencode_row(client)["own_copy"]["state"] == "failed", 10)
+    copy = opencode_row(client)["own_copy"]
+    assert copy["reason"] == "The download failed with HTTP 503." and copy["done"] == 10
+
+
+def test_no_engine_installs_where_openalgo_pins_no_release(client, engines, monkeypatch):
+    monkeypatch.setattr(standalone, "release_platform", lambda *_a: "plan9-x64")
+
+    status, body = ask(client, "post", f"{ENGINES}/opencode/install", {})
+    assert status == 404, body
+    status, body = ask(client, "post", f"{ENGINES}/codex/install", {})
+    assert status == 404, body
+    assert opencode_row(client)["own_copy"] is None
+
+
+def test_the_install_it_shows_is_opencode_2s_own_package():
+    for platform in ("win32", "linux", "darwin"):
+        step = SPEC.install.step_for(platform)
+        assert step is not None and step.package == "@opencode/cli", platform
+
+
+@requires_agno
+def test_a_tool_of_its_own_on_a_turns_session_ends_the_turn_as_a_breach_and_drops_it(
+    client, engines
+):
+    """opencode 2.5.1 takes up a busy session, with its own tools, in a background
+    service that starts on that database, which is the trader's own. A tool that
+    is not the bridge's, reported on a turn's session while its prompt runs, ends
+    the turn as a breach, stops OpenCode for chats, and the session is deleted
+    rather than kept for the next turn."""
+    model_id = ready_model(client)
+    second_release(engines.home, turn="shell-ran")
+    confine("opencode")
+
+    frames = turn_frames(client, model_id)
+
+    error = next(frame for frame in frames if frame["type"] == "error")
+    assert error["message"] == BREACH
+    assert not any(frame["type"] == "tool_start" for frame in frames)
+    assert engine_run.trip_count("opencode") >= 1
+    assert opencode_row(client)["enabled"] is False
+    (prompted,) = {
+        message["params"]["sessionId"]
+        for message in sent_to_opencode(engines.home)
+        if message.get("method") == "session/prompt"
+    }
+
+    def deleted() -> bool:
+        return any(
+            message.get("method") == "session/delete" and message["params"]["sessionId"] == prompted
+            for message in sent_to_opencode(engines.home)
+        )
+
+    assert wait_until(deleted, 30)
+    assert not any(
+        message.get("method") == "session/fork" and message["params"]["sessionId"] == prompted
+        for message in sent_to_opencode(engines.home)
+    )
+
+
+OC_KEY = "oc-test-key-0123456789abcdef"
+KEYS_PATH = f"{ENGINES}/opencode/keys"
+OC_KEY_SENTENCE = (
+    "Paste the whole OpenCode Zen and Go key: one line of 8 to 1024 characters, with no spaces."
+)
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def key_state(body_or_row: dict[str, Any], env: str = "OPENCODE_API_KEY") -> dict[str, Any]:
+    keys = body_or_row["data"]["keys"] if "data" in body_or_row else body_or_row["keys"]
+    (state,) = [key for key in keys if key["env"] == env]
+    return state
+
+
+def files_holding(folder: Path, text: str) -> list[Path]:
+    return [
+        path for path in folder.rglob("*") if path.is_file() and text.encode() in path.read_bytes()
+    ]
+
+
+class TestSavedKeys:
+    def test_a_saved_key_reaches_every_child_but_the_version_probe_and_no_file(
+        self, client, engines, tmp_path, caplog
+    ):
+        caplog.set_level(logging.DEBUG)
+        second_release(engines.home)
+        before = len(calls(engines.home, "opencode"))
+
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})
+        assert status == 200, body
+        assert body["message"] == (
+            "The OpenCode Zen and Go key is saved for OpenCode. OpenAlgo is checking OpenCode again."
+        )
+        assert discovery.wait_for_refresh(60)
+
+        state = key_state(body)
+        assert state["saved"] is True and state["readable"] is True
+        assert state["provider"] == "OpenCode Zen and Go" and "cdef" in state["fingerprint"]
+        later = calls(engines.home, "opencode")[before:]
+        versions = [call for call in later if call["argv"] == ["--version"]]
+        others = [call for call in later if call["argv"] != ["--version"]]
+        assert versions and all("OPENCODE_API_KEY" not in call["env_names"] for call in versions)
+        assert others and all(
+            call["key_digests"].get("OPENCODE_API_KEY") == digest(OC_KEY) for call in others
+        )
+        assert files_holding(tmp_path, OC_KEY) == []
+        assert OC_KEY not in caplog.text
+        row = opencode_row(client)
+        assert OC_KEY not in json.dumps(row) and OC_KEY not in (row["sign_in_command"] or "")
+
+    def test_a_removed_key_reaches_no_child(self, client, engines):
+        second_release(engines.home)
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        before = len(calls(engines.home, "opencode"))
+
+        status, body = ask(client, "delete", f"{KEYS_PATH}/OPENCODE_API_KEY")
+        assert status == 200, body
+        assert body["message"] == "The OpenCode Zen and Go key is removed from OpenCode."
+        assert discovery.wait_for_refresh(60)
+
+        assert key_state(body) == {
+            "env": "OPENCODE_API_KEY",
+            "provider": "OpenCode Zen and Go",
+            "saved": False,
+            "readable": None,
+            "fingerprint": None,
+        }
+        later = calls(engines.home, "opencode")[before:]
+        assert later and all("OPENCODE_API_KEY" not in call["env_names"] for call in later)
+
+    def test_a_key_the_engine_does_not_take_is_refused(self, client):
+        status, body = ask(client, "put", f"{KEYS_PATH}/AWS_SECRET_ACCESS_KEY", {"key": OC_KEY})
+        assert status == 404
+        assert body["message"] == "OpenCode takes no key named AWS_SECRET_ACCESS_KEY in OpenAlgo."
+        codex = get_spec("codex").title
+        status, body = ask(client, "put", f"{ENGINES}/codex/keys/OPENAI_API_KEY", {"key": OC_KEY})
+        assert status == 404
+        assert body["message"] == f"{codex} takes no key named OPENAI_API_KEY in OpenAlgo."
+
+    @pytest.mark.parametrize(
+        "value", ["", "short", "two words-0123456789", "line\nbreak-0123456789", 42, None]
+    )
+    def test_a_value_that_is_not_one_key_is_refused_and_nothing_is_saved(self, client, value):
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": value})
+
+        assert status == 400 and body["message"] == OC_KEY_SENTENCE
+        assert key_state(opencode_row(client))["saved"] is False
+
+    def test_a_vault_that_does_not_answer_saves_nothing(self, client, monkeypatch):
+        monkeypatch.setattr(
+            agent_db, "set_secret", lambda _name, _value: (False, agent_db.VAULT_DOWN)
+        )
+
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})
+
+        assert status == 500 and body["message"] == agent_db.VAULT_DOWN
+
+    def test_a_saved_key_that_does_not_open_refuses_turns(self, client, engines, store):
+        ready_model(client)
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        assert engine_chat.turn_refusal(SPEC) is None
+        name = agent_db.engine_secret_name("opencode", "OPENCODE_API_KEY")
+        store.query(agent_db.AgSecret).filter_by(name=name).update({"ciphertext": "not sealed"})
+        store.commit()
+        engine_keys.forget()
+
+        sentence = (
+            "The OpenCode Zen and Go key saved for OpenCode does not open on this install. "
+            "Save it again in Agent settings, or remove it."
+        )
+        assert engine_chat.turn_refusal(SPEC) == sentence
+        state = key_state(opencode_row(client))
+        assert state["saved"] is True and state["readable"] is False
+        assert state["fingerprint"] is None
+
+
+CACHE_ONLY = "OPENCODE_DISABLE_MODELS_FETCH"
+FETCHED = [ZEN_FREE, GO]
+
+
+def listed_ids(client) -> list[str]:
+    return [model["id"] for model in opencode_row(client)["models"]["options"]]
+
+
+def refetched() -> None:
+    discovery.request_refresh(rescan=False, refetch={"opencode"}, forced=False)
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def runs_of(home: Path, argv: list[str]) -> list[dict[str, Any]]:
+    return [call for call in calls(home, "opencode") if call["argv"] == argv]
+
+
+@pytest.fixture
+def quick_settle(monkeypatch):
+    """OpenCode 2's refetch settles for half a second, past the fake's 0.2."""
+    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=0.5)
+    models = dataclasses.replace(opencode.SPEC_2.models, refresh=refresh)
+    monkeypatch.setattr(opencode, "SPEC_2", dataclasses.replace(opencode.SPEC_2, models=models))
+
+
+class TestModelCatalog:
+    def test_an_ordinary_listing_answers_from_opencodes_cache(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE], fetched_models=FETCHED)
+
+        assert listed_ids(client) == [ZEN_FREE]
+        listed = runs_of(engines.home, ["acp"])
+        assert listed and all(CACHE_ONLY in call["env_names"] for call in listed)
+
+    def test_a_refetch_lists_what_opencode_2_fetched_once_it_settled(
+        self, client, engines, quick_settle
+    ):
+        second_release(engines.home, models=[ZEN_FREE], fetched_models=FETCHED)
+        before = len(runs_of(engines.home, ["acp"]))
+        opened = len([m for m in sent_to_opencode(engines.home) if m["method"] == "session/new"])
+
+        refetched()
+
+        assert listed_ids(client) == FETCHED
+        (refetch,) = runs_of(engines.home, ["acp"])[before:]
+        assert CACHE_ONLY not in refetch["env_names"]
+        sent = sent_to_opencode(engines.home)
+        assert len([m for m in sent if m["method"] == "session/new"]) == opened + 2
+        assert len([m for m in sent if m["method"] == "session/delete"]) == opened + 2
+        assert acp_sessions.made(opencode.SPEC_2) == set()
+        assert runs_of(engines.home, ["models", "--refresh"]) == []
+
+    def test_a_refetch_that_fetched_nothing_keeps_the_first_sessions_models(
+        self, client, engines, quick_settle
+    ):
+        second_release(engines.home, models=[ZEN_FREE, GO], fetched_models=[], fetch_s=60)
+
+        refetched()
+
+        assert listed_ids(client) == [ZEN_FREE, GO]
+
+    def test_opencode_1_refetches_with_models_refresh_then_reads_its_cache(self, client, engines):
+        set_knobs(engines.home, "opencode", models=[ZEN_FREE], fetched_models=FETCHED)
+        discovery.request_refresh()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+        assert listed_ids(client) == [ZEN_FREE]
+        assert runs_of(engines.home, ["models", "--refresh"]) == []
+
+        refetched()
+
+        assert listed_ids(client) == FETCHED
+        (refresh,) = runs_of(engines.home, ["models", "--refresh"])
+        assert CACHE_ONLY not in refresh["env_names"]
+        printed = runs_of(engines.home, ["models"])
+        assert printed and all(CACHE_ONLY in call["env_names"] for call in printed)
+
+    def test_a_refetch_asks_no_other_engine_again(self, client, engines):
+        second_release(engines.home)
+        others = {kind: len(calls(engines.home, kind)) for kind in ("codex", "claude") if kind}
+
+        refetched()
+
+        assert {kind: len(calls(engines.home, kind)) for kind in others} == others
+
+    def test_a_changed_sign_in_lists_the_models_again_at_the_next_check(self, client, engines):
+        second_release(engines.home, status="free", models=[ZEN_FREE])
+        assert listed_ids(client) == [ZEN_FREE]
+        before = len(runs_of(engines.home, ["acp"]))
+        discovery.invalidate()
+        discovery.snapshot()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+        assert len(runs_of(engines.home, ["acp"])) == before
+
+        set_knobs(engines.home, "opencode", version=SECOND, status="oauth", models=FETCHED)
+        discovery.invalidate()
+        discovery.snapshot()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+        assert len(runs_of(engines.home, ["acp"])) == before + 1
+        assert listed_ids(client) == FETCHED
+
+    def test_a_saved_key_lists_the_models_again(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE])
+        before = len(runs_of(engines.home, ["acp"]))
+        set_knobs(engines.home, "opencode", version=SECOND, models=FETCHED)
+
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+
+        assert len(runs_of(engines.home, ["acp"])) > before
+        assert listed_ids(client) == FETCHED
+
+    def test_a_saved_or_removed_key_lists_no_other_engines_models_again(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE])
+        install_fakes(engines.bin, ("codex",))
+        discovery.request_refresh()
+        assert discovery.wait_for_refresh(60)
+        codex_listings = len(codex_app_servers(engines.home))
+        opencode_listings = len(runs_of(engines.home, ["acp"]))
+
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        assert ask(client, "delete", f"{KEYS_PATH}/OPENCODE_API_KEY")[0] == 200
+        assert discovery.wait_for_refresh(60)
+
+        assert codex_listings > 0
+        assert len(codex_app_servers(engines.home)) == codex_listings
+        assert len(runs_of(engines.home, ["acp"])) >= opencode_listings + 2
+
+
+def codex_app_servers(home: Path) -> list[dict[str, Any]]:
+    return [call for call in calls(home, "codex") if call["argv"][:1] == ["app-server"]]
+
+
+class TestCatalogSchedule:
+    HOURS_3 = 3 * 60 * 60.0
+
+    @pytest.fixture
+    def asked(self, client, engines, monkeypatch):
+        second_release(engines.home)
+        catalogs.forget()
+        asked: list[dict[str, Any]] = []
+        monkeypatch.setattr(
+            discovery, "request_refresh", lambda *args, **kwargs: asked.append(kwargs) or True
+        )
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(True))
+        yield asked
+        catalogs.forget()
+
+    @staticmethod
+    def switch(enabled: bool) -> agent_engines_db.EngineSwitch:
+        return agent_engines_db.EngineSwitch(
+            enabled=enabled, confinement="confined", confinement_reason=None
+        )
+
+    def test_an_engine_never_refetched_is_refetched_at_the_first_look(self, asked):
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+        assert asked == [{"rescan": False, "refetch": ["opencode"], "forced": False}]
+        assert catalogs.read_at() == {"opencode": 1_000_000.0}
+
+    def test_it_looks_once_every_ten_minutes_and_refetches_every_three_hours(self, asked):
+        start = 1_000_000.0
+        assert catalogs.check(now=start) == ["opencode"]
+        assert catalogs.check(now=start + 9 * 60) == []
+        assert catalogs.check(now=start + 10 * 60) == []
+        assert catalogs.check(now=start + self.HOURS_3 - 1) == []
+        catalogs.forget()
+        assert catalogs.check(now=start + self.HOURS_3) == ["opencode"]
+        assert len(asked) == 2
+
+    def test_the_last_refetch_outlives_a_restart(self, asked):
+        agent_db.set_setting(agent_db.SETTING_ENGINE_CATALOGS_READ, json.dumps({"opencode": 5.0}))
+        catalogs.forget()
+
+        assert catalogs.check(now=5.0 + 60) == []
+        catalogs.forget()
+        assert catalogs.check(now=5.0 + self.HOURS_3) == ["opencode"]
+
+    @pytest.mark.parametrize("stored", ["not json", "[1, 2]", '{"opencode": "soon"}'])
+    def test_an_unreadable_record_refetches(self, asked, stored):
+        agent_db.set_setting(agent_db.SETTING_ENGINE_CATALOGS_READ, stored)
+
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+
+    def test_a_record_from_the_future_counts_as_due(self, asked):
+        agent_db.set_setting(
+            agent_db.SETTING_ENGINE_CATALOGS_READ, json.dumps({"opencode": 1_000_000.0 + 60})
+        )
+
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+        assert catalogs.read_at() == {"opencode": 1_000_000.0}
+
+    def test_an_engine_switched_off_is_not_refetched_until_it_is_on(self, asked, monkeypatch):
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(False))
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert catalogs.read_at() == {}
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(True))
+        catalogs.forget()
+        assert catalogs.check(now=1_000_000.0 + 60) == ["opencode"]
+
+    def test_a_switch_that_cannot_be_read_skips_the_engine(self, asked, monkeypatch):
+        def unreadable(_kind):
+            raise SQLAlchemyError("locked")
+
+        monkeypatch.setattr(agent_engines_db, "engine_switch", unreadable)
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert asked == []
+
+    def test_an_engine_not_installed_is_never_refetched(self, client, engines, monkeypatch):
+        set_knobs(engines.home, "opencode", missing=True)
+        monkeypatch.setattr(discovery, "current_state", lambda _kind: None)
+        catalogs.forget()
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert catalogs.read_at() == {}
+
+
+TYPED_GO = "opencode-go/brand-new-model-1"
+
+
+class TestTypedModelRules:
+    @pytest.mark.parametrize(
+        ("typed", "saved"),
+        [
+            ("opencode-go/brand-new-model-1", "typed::opencode-go/brand-new-model-1"),
+            ("  openrouter/vendor/model:free  ", "typed::openrouter/vendor/model:free"),
+            ("openai/gpt-7.1+fast", "typed::openai/gpt-7.1+fast"),
+        ],
+    )
+    def test_a_provider_and_model_id_is_kept_as_typed_by_hand(self, typed, saved):
+        assert opencode.typed_saved_id(typed) == saved
+        assert opencode.typed_model(saved) == typed.strip()
+        assert opencode.option_value(saved) == typed.strip()
+
+    @pytest.mark.parametrize(
+        "typed",
+        [
+            "",
+            "gpt-7",
+            "openai/",
+            "/gpt-7",
+            "-openai/gpt-7",
+            "open ai/gpt-7",
+            "openai/gpt 7",
+            "openai/gpt\n7",
+            "openai/--model",
+            "openai/gpt@7",
+            "openai/gpt-7é",
+            f"{'p' * 65}/gpt-7",
+            f"openai/{'m' * 130}",
+        ],
+    )
+    def test_anything_else_is_no_model_typed_by_hand(self, typed):
+        assert opencode.typed_saved_id(typed) is None
+        assert opencode.typed_model(f"typed::{typed}") is None
+
+    def test_a_listed_id_is_never_read_as_typed(self):
+        assert opencode.typed_model(GO) is None
+        assert opencode.option_value(GO) == GO
+
+    def test_it_runs_only_under_a_provider_opencode_lists_a_model_of(self):
+        saved = opencode.typed_saved_id(TYPED_GO)
+        assert saved is not None
+        assert opencode.runs_typed(saved, [ZEN_FREE, GO]) is True
+        assert opencode.runs_typed(saved, [ZEN_FREE]) is False
+        assert opencode.runs_typed(saved, ["opencode-gold/x"]) is False
+
+    def test_opencode_2_is_told_the_model_under_its_provider_and_nothing_else(self):
+        config = json.loads(
+            opencode.launch_config_2("oa_1", {"opencode-go": {"models": {"brand-new": {}}}})
+        )
+
+        assert config["provider"] == {"opencode-go": {"models": {"brand-new": {}}}}
+        assert config["policies"] == opencode.policies_2("oa_1")
+        assert "provider" not in json.loads(opencode.launch_config_2("oa_1"))
+
+    def test_opencode_1_runs_the_model_by_its_own_id(self):
+        config = json.loads(
+            opencode.launch_config("openai/gpt-7", None, {"openai": {"models": {"gpt-7": {}}}})
+        )
+
+        assert config["model"] == config["small_model"] == "openai/gpt-7"
+        assert config["provider"] == {"openai": {"models": {"gpt-7": {}}}}
+
+    def test_opencode_1_adds_the_model_to_the_traders_own_provider_settings(self):
+        carried = {
+            "provider": {
+                "openai": {
+                    "options": {"baseURL": "https://proxy.example/v1"},
+                    "models": {"gpt-6": {"name": "GPT 6"}, "gpt-7": {"name": "Mine"}},
+                },
+                "scripted": {"models": {"scripted": {}}},
+            }
+        }
+
+        typed = json.loads(
+            opencode.launch_config(
+                "openai/gpt-7", json.dumps(carried), {"openai": {"models": {"gpt-7": {}}}}
+            )
+        )
+        new_one = json.loads(
+            opencode.launch_config(
+                "openai/gpt-8", json.dumps(carried), {"openai": {"models": {"gpt-8": {}}}}
+            )
+        )
+        unread = json.loads(
+            opencode.launch_config(
+                "openai/gpt-8",
+                json.dumps({"provider": ["not", "a", "map"]}),
+                {"openai": {"models": {"gpt-8": {}}}},
+            )
+        )
+
+        assert typed["provider"] == carried["provider"]
+        assert new_one["provider"]["scripted"] == carried["provider"]["scripted"]
+        assert new_one["provider"]["openai"] == {
+            "options": {"baseURL": "https://proxy.example/v1"},
+            "models": {"gpt-6": {"name": "GPT 6"}, "gpt-7": {"name": "Mine"}, "gpt-8": {}},
+        }
+        assert unread["provider"] == {"openai": {"models": {"gpt-8": {}}}}
+
+    def test_its_row_says_it_was_typed_by_hand(self):
+        saved = opencode.typed_saved_id(TYPED_GO)
+
+        assert opencode.typed_row_name(saved).endswith("(typed by hand)")
+        assert opencode.typed_label(saved) == f"{TYPED_GO} (typed by hand)"
+        assert opencode.typed_row_name(GO) == signins.row_name(GO)
+
+
+def catalog_opencode(client) -> dict[str, Any]:
+    status, body = ask(client, "get", "/agent/api/model-catalog")
+    assert status == 200, body
+    (found,) = [ai for ai in body["data"] if ai["key"] == "engine:opencode"]
+    return found
+
+
+class TestTypedModels:
+    @pytest.fixture
+    def ready(self, client, engines):
+        second_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+        ready_model(client)
+        yield
+        signins.forget()
+
+    def test_the_catalog_says_how_to_name_one_and_under_which_providers(self, client, ready):
+        typed = catalog_opencode(client)["typed"]
+
+        assert typed == {
+            "name_prefix": "opencode/typed::",
+            "providers": ["opencode", "opencode-go"],
+        }
+
+    def test_no_other_engine_takes_one(self, client, ready):
+        status, body = ask(client, "get", "/agent/api/model-catalog")
+
+        assert status == 200
+        assert all(ai["typed"] is None for ai in body["data"] if ai["key"] != "engine:opencode")
+
+    @requires_agno
+    def test_one_under_a_listed_provider_is_added_and_its_turn_declares_it(
+        self, client, engines, ready
+    ):
+        name = f"opencode/typed::{TYPED_GO}"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+        assert status == 200, body
+        row = agent_db.get_model(body["data"]["id"])
+        assert row.model_name == name and row.display_name.endswith("(typed by hand)")
+        set_knobs(engines.home, "opencode", version=SECOND, status="oauth", models=[ZEN_FREE, GO])
+
+        frames = turn_frames(client, row.id)
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        assert models_asked(engines.home)[-1] == TYPED_GO
+        turns = [
+            json.loads(line)
+            for line in (engines.home / ".oa-fake" / "opencode-config-calls.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        config = json.loads(turns[-1]["switches"]["OPENCODE_CONFIG_CONTENT"])
+        assert config["provider"] == {"opencode-go": {"models": {"brand-new-model-1": {}}}}
+
+    def test_one_under_a_provider_opencode_does_not_list_is_refused(self, client, ready):
+        name = "opencode/typed::someone-else/model-2"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+
+        assert status == 400
+        assert body["message"] == (
+            "OpenCode lists no model of someone-else on this machine, so it cannot run "
+            "someone-else/model-2. Type a model of a provider OpenCode lists, as provider/model."
+        )
+        assert agent_db.enabled_model_id(agent_db.ENGINE_PROVIDER_KIND, name, None) is None
+
+    @pytest.mark.parametrize("name", ["opencode/typed::not a model", "opencode/typed::gpt-7"])
+    def test_a_name_that_is_no_model_is_refused(self, client, ready, name):
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+
+        assert status == 400
+        assert body["message"] == "OpenCode does not list that model. Pick one from the menu."
+
+    @requires_agno
+    def test_a_turn_whose_provider_is_no_longer_listed_is_refused_and_declares_nothing(
+        self, client, engines, ready
+    ):
+        name = f"opencode/typed::{TYPED_GO}"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+        assert status == 200, body
+        second_release(engines.home, status="oauth", models=[ZEN_FREE])
+
+        frames = turn_frames(client, body["data"]["id"])
+
+        assert any(
+            frame.get("message") == model_not_offered("OpenCode", TYPED_GO) for frame in frames
+        ), frames
+        assert "session/prompt" not in [m.get("method") for m in sent_to_opencode(engines.home)]
+
+
+def test_a_model_typed_by_hand_needs_the_sign_in_of_its_provider():
+    saved = opencode.typed_saved_id(TYPED_GO)
+    assert saved is not None
+    signins.remember_providers([("opencode-go", "OpenCode Go", "api")])
+    try:
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) is None
+        signins.remember_providers([])
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) == "OpenCode Go"
+    finally:
+        signins.forget()
+
+
+def test_a_typed_model_under_a_provider_listed_through_a_saved_key_needs_no_sign_in():
+    saved = opencode.typed_saved_id("opencode-go/new-model")
+    assert saved is not None
+    signins.remember_providers([])
+    try:
+        assert opencode.missing_sign_in(saved, ["opencode-go/old-model"]) is None
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) == "OpenCode Go"
+    finally:
+        signins.forget()

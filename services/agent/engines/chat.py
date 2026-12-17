@@ -42,12 +42,19 @@ from services.agent.commands import prompt as command_prompt
 from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CLAUDE_CODE, CODEX
 from services.agent.engines import bridge_host, confinement, discovery, retest
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.codex_stream import MAX_MODEL_CHARS, bounded_text
-from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec, tool_prefix_of
+from services.agent.engines.spec import (
+    EngineSpec,
+    TypedModels,
+    UnknownEngine,
+    get_spec,
+    tool_prefix_of,
+)
 from services.agent.engines.turn import TurnDocument, TurnImage, TurnRequest
 from services.agent.frames import COMPACTED_BY_ENGINE, ErrorKind
 from services.agent.safety import audit
@@ -226,7 +233,7 @@ def program_refusal(spec: EngineSpec) -> str | None:
 
 
 def model_sign_in(spec: EngineSpec, model: str | None) -> str | None:
-    """Why ``model`` cannot answer until OpenAlgo's own sign-ins include its
+    """Why ``model`` cannot answer until the engine's sign-ins include its
     provider (``SignIn.missing``), or None. Read from the engine's last check,
     and only once that check found the engine signed in and listed its models."""
     missing = spec.sign_in.missing
@@ -327,7 +334,7 @@ def turn_refusal(spec: EngineSpec) -> str | None:
         return f"{spec.title} is switched off for chats. Turn it on in Agent settings."
     if switch.confinement != "confined":
         return confinement.untested_turn_sentence(spec.title)
-    return program_refusal(spec) or _changed(spec, switch)
+    return engine_keys.refusal(spec) or program_refusal(spec) or _changed(spec, switch)
 
 
 def later_update(spec: EngineSpec) -> str:
@@ -589,6 +596,25 @@ def takes_effort(spec: EngineSpec, model: str | None) -> bool:
     return spec.kind in TAKES_EFFORT or _thinks(spec, model)
 
 
+def typed_refusal(spec: EngineSpec, model: str) -> str:
+    provider = model.partition("/")[0]
+    return (
+        f"{spec.title} lists no model of {provider} on this machine, so it cannot run {model}. "
+        f"Type a model of a provider {spec.title} lists, as provider/model."
+    )
+
+
+def _typed_label(spec: EngineSpec, typed: TypedModels, model: str) -> str | None:
+    """The menu label of a model id typed by hand, or None when ``model`` is
+    not one. Raises :class:`EngineRefusal` for one the program cannot run."""
+    typed_id = typed.model_of(model)
+    if typed_id is None:
+        return None
+    if not typed.runs(model, _model_options(spec.kind)):
+        raise EngineRefusal(typed_refusal(spec, typed_id))
+    return typed.label(model)
+
+
 def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     """Add ``kind`` as a model, with ``model`` or with the engine's own default.
 
@@ -597,7 +623,8 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
 
     Args:
         kind: The engine kind.
-        model: A model id from the engine's listed models, or None.
+        model: A model id from the engine's listed models, one typed by hand
+            for an engine that takes those (``ModelList.typed``), or None.
 
     Returns:
         ``(row, message)``: the row as ``GET /models`` lists it, and a sentence.
@@ -625,6 +652,9 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
         raise EngineRefusal(confinement.test_first_sentence(spec.title))
 
     label = None if model is None else _model_options(kind).get(model)
+    typed = spec.models.typed
+    if model is not None and label is None and typed is not None:
+        label = _typed_label(spec, typed, model)
     if model is not None and label is None:
         raise not_listed
     if spec.row_name is not None:

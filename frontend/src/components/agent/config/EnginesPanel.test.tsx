@@ -20,7 +20,10 @@ import { type EngineRowState, engineRowState } from './engineRowState'
 
 const api = vi.hoisted(() => ({
   getEngines: vi.fn(),
+  installEngine: vi.fn(),
   refreshEngines: vi.fn(),
+  saveEngineKey: vi.fn(),
+  removeEngineKey: vi.fn(),
   updateEngine: vi.fn(),
   startEngineSignIn: vi.fn(),
   getEngineSignIn: vi.fn(),
@@ -209,6 +212,151 @@ describe('EnginesPanel', () => {
 
     await user.click(within(codex).getByRole('button', { name: 'Check again' }))
     expect(api.refreshEngines).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers to install OpenCode for OpenAlgo where the machine has none', async () => {
+    const missing = { installed: false, path: null, candidates: [], version: null }
+    const copy = { state: 'absent', version: '2.5.1', bytes: 135_743_753, done: 0, reason: null }
+    served = listing([opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'absent' } })])
+    api.installEngine.mockImplementation(async () => {
+      served = listing([
+        opencodeSnapshot({
+          ...missing,
+          own_copy: { ...copy, state: 'installing', done: 40_000_000 },
+        }),
+      ])
+    })
+    const user = userEvent.setup()
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(within(opencode).getByText(/Or let OpenAlgo install OpenCode 2.5.1/)).toHaveTextContent(
+      '(136 MB)'
+    )
+    expect(within(opencode).queryByText(/never installs it for you/)).not.toBeInTheDocument()
+    await user.click(within(opencode).getByRole('button', { name: 'Install OpenCode 2.5.1' }))
+
+    expect(api.installEngine).toHaveBeenCalledWith('opencode')
+    expect(await within(opencode).findByRole('status')).toHaveTextContent(
+      'Installing OpenCode 2.5.1 for OpenAlgo: 40 of 136 MB.'
+    )
+  })
+
+  it('saves an OpenCode key without showing it, then lists it by fingerprint', async () => {
+    const unsaved = {
+      env: 'OPENCODE_API_KEY',
+      provider: 'OpenCode Zen and Go',
+      saved: false,
+      readable: null,
+      fingerprint: null,
+    }
+    const anthropic = { ...unsaved, env: 'ANTHROPIC_API_KEY', provider: 'Anthropic' }
+    served = listing([opencodeSnapshot({ keys: [unsaved, anthropic] })])
+    api.saveEngineKey.mockImplementation(async () => {
+      const keys = [{ ...unsaved, saved: true, readable: true, fingerprint: '...cdef (3f9a2b)' }]
+      served = listing([opencodeSnapshot({ keys: [...keys, anthropic] })])
+      return keys
+    })
+    api.removeEngineKey.mockResolvedValue([unsaved, anthropic])
+    const user = userEvent.setup()
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const field = within(opencode).getByLabelText('OpenCode Zen and Go key')
+    expect(field).toHaveAttribute('type', 'password')
+    expect(within(opencode).getByRole('button', { name: 'Save key' })).toBeDisabled()
+    await user.type(field, 'oc-test-key-0123456789abcdef')
+    await user.click(within(opencode).getByRole('button', { name: 'Save key' }))
+
+    expect(api.saveEngineKey).toHaveBeenCalledWith(
+      'opencode',
+      'OPENCODE_API_KEY',
+      'oc-test-key-0123456789abcdef'
+    )
+    expect(await within(opencode).findByText('OpenCode Zen and Go: ...cdef (3f9a2b)')).toBeVisible()
+    expect(field).toHaveValue('')
+    expect(opencode).not.toHaveTextContent('oc-test-key')
+    await user.click(within(opencode).getByRole('button', { name: 'Remove' }))
+    expect(api.removeEngineKey).toHaveBeenCalledWith('opencode', 'OPENCODE_API_KEY')
+  })
+
+  it('says when a saved key does not open, and shows the vault refusal', async () => {
+    served = listing([
+      opencodeSnapshot({
+        keys: [
+          {
+            env: 'OPENCODE_API_KEY',
+            provider: 'OpenCode Zen and Go',
+            saved: true,
+            readable: false,
+            fingerprint: null,
+          },
+        ],
+      }),
+    ])
+    api.saveEngineKey.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 500'), {
+        response: { status: 500, data: { status: 'error', message: 'The vault did not answer.' } },
+      })
+    )
+    const user = userEvent.setup()
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText('OpenCode Zen and Go: saved, but it does not open on this install')
+    ).toBeInTheDocument()
+    await user.type(within(opencode).getByLabelText('OpenCode Zen and Go key'), 'another-key-123')
+    await user.click(within(opencode).getByRole('button', { name: 'Save key' }))
+    expect(await within(opencode).findByRole('alert')).toHaveTextContent(
+      'The vault did not answer.'
+    )
+  })
+
+  it('offers no key form for an engine that takes none', async () => {
+    served = listing([codexSnapshot()])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).queryByRole('button', { name: 'Save key' })).not.toBeInTheDocument()
+  })
+
+  it('says why its own install failed and offers it again', async () => {
+    served = listing([
+      opencodeSnapshot({
+        installed: false,
+        path: null,
+        candidates: [],
+        version: null,
+        own_copy: {
+          state: 'failed',
+          version: '2.5.1',
+          bytes: 135_743_753,
+          done: 1_000,
+          reason: 'The download did not match the release OpenAlgo checked.',
+        },
+      }),
+    ])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText('The download did not match the release OpenAlgo checked.')
+    ).toBeInTheDocument()
+    expect(
+      within(opencode).getByRole('button', { name: 'Try installing OpenCode 2.5.1 again' })
+    ).toBeEnabled()
+  })
+
+  it('keeps saying it never installs an engine it has no copy of its own for', async () => {
+    served = listing([
+      codexSnapshot({ installed: false, path: null, candidates: [], version: null }),
+    ])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).getByText(/OpenAlgo never installs it for you/)).toBeInTheDocument()
+    expect(within(codex).queryByRole('button', { name: /^Install / })).not.toBeInTheDocument()
   })
 
   it('names the problem when a program was found but did not answer', async () => {

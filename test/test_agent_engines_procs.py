@@ -1203,6 +1203,41 @@ def test_probe_worker_runs_an_urgent_call_between_the_steps_of_a_long_job():
         worker.stop(timeout=5)
 
 
+def test_probe_worker_answers_an_urgent_call_while_a_job_waits_out_a_settle():
+    worker = ProbeWorker()
+    threading = __import__("threading")
+    waiting, waited = threading.Event(), []
+
+    def settling_job():
+        waiting.set()
+        started = time.monotonic()
+        worker.wait_serving_urgent(1.5)
+        waited.append(time.monotonic() - started)
+
+    try:
+        worker.submit(settling_job)
+        assert waiting.wait(10)
+        time.sleep(0.1)
+        started = time.monotonic()
+        assert worker.call(lambda: "checked", timeout=5) == "checked"
+        assert time.monotonic() - started < 1
+        finished = threading.Event()
+        worker.submit(finished.set)
+        assert finished.wait(10)
+        assert waited and waited[0] >= 1.5
+    finally:
+        worker.stop(timeout=5)
+
+
+def test_a_settle_off_the_probe_worker_just_waits():
+    worker = ProbeWorker()
+    started = time.monotonic()
+
+    worker.wait_serving_urgent(0.2)
+
+    assert time.monotonic() - started >= 0.2
+
+
 def test_probe_worker_call_raises_on_timeout_and_reraises_errors():
     worker = ProbeWorker()
     threading = __import__("threading")

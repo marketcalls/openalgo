@@ -216,3 +216,49 @@ describe('modelListing', () => {
     expect(findRow([ai], 404)).toEqual({ ai: null, model: null })
   })
 })
+
+describe('a model typed by hand', () => {
+  const opencode: CatalogAi = {
+    key: 'engine:opencode',
+    title: 'OpenCode',
+    section: 'cloud',
+    addable: true,
+    default: 'opencode/default',
+    models: [
+      { name: 'opencode/default', label: 'Its default model', reasoning: true, row_id: null },
+      {
+        name: 'opencode/opencode-go/kimi-k3',
+        label: 'OpenCode Go: kimi-k3',
+        reasoning: true,
+        row_id: null,
+      },
+    ],
+    typed: { name_prefix: 'opencode/typed::', providers: ['opencode-go'] },
+  }
+
+  it('is offered by the search under a provider the engine lists', () => {
+    const [ai] = menuAis([], [opencode], ctx)
+
+    const listing = modelListing(ai, 'opencode-go/brand-new-1', false, null)
+
+    expect(listing.shown.map((model) => [model.name, model.label, model.row])).toEqual([
+      ['opencode/typed::opencode-go/brand-new-1', 'opencode-go/brand-new-1 (typed by hand)', null],
+    ])
+    expect(listing.matches).toBe(1)
+  })
+
+  it('is not offered for a model the engine lists, or under a provider it does not', () => {
+    const [ai] = menuAis([], [opencode], ctx)
+
+    expect(modelListing(ai, 'opencode-go/kimi-k3', false, null).shown.map((m) => m.name)).toEqual([
+      'opencode/opencode-go/kimi-k3',
+    ])
+    expect(modelListing(ai, 'someone-else/model-2', false, null).shown).toEqual([])
+  })
+
+  it('is never offered by an AI that takes none', () => {
+    const [ai] = menuAis([], [openai([['gpt-6.1-sol', null]])], ctx)
+
+    expect(modelListing(ai, 'openai/gpt-7', false, null).shown).toEqual([])
+  })
+})

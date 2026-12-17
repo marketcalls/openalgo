@@ -1112,8 +1112,6 @@ if [ "$ENV_KEPT" = "true" ]; then
     log "Settings: the existing .env was kept; Remote MCP above is what it says." "$BLUE"
 fi
 
-# OpenCode's sign-in depends on the release installed and, from 2.x, names
-# this install's own folder for it, so the container prints it.
 OPENCODE_SIGN_IN=$(sudo docker exec openalgo-web /app/.venv/bin/python /app/scripts/engine_sign_in_command.py opencode 2>/dev/null) || OPENCODE_SIGN_IN=""
 
 log "\nNext Steps:" "$YELLOW"
@@ -1125,7 +1123,7 @@ log "   sudo docker exec -it openalgo-web /home/appuser/.local/bin/claude auth l
 log "   Codex signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth" "$BLUE"
 log "   Grok Build signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.grok/bin/grok login --device-auth" "$BLUE"
 if [ -n "$OPENCODE_SIGN_IN" ]; then
-    log "   OpenCode runs its free models with no sign-in. To use a provider's account, sign in to OpenAlgo's OpenCode: sudo $OPENCODE_SIGN_IN" "$BLUE"
+    log "   OpenCode runs its free models with no sign-in. To use a provider's account or an OpenCode Go or Zen plan, sign in to OpenCode in the container: sudo $OPENCODE_SIGN_IN" "$BLUE"
 fi
 log "   Antigravity signs in from Agent settings with Sign in with Google, or: sudo docker exec -it openalgo-web env AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home USERPROFILE=/home/appuser/.local/state/openalgo/engines/home-antigravity/home XDG_CONFIG_HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/config XDG_DATA_HOME=/home/appuser/.local/share /home/appuser/.local/bin/agy login" "$BLUE"
 

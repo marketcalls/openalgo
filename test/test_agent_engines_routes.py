@@ -94,6 +94,8 @@ SNAPSHOT_KEYS = {
     "sign_ins",
     "can_sign_out",
     "signs_in_own_home",
+    "own_copy",
+    "keys",
     "link_hosts",
     "docs_url",
     "models",

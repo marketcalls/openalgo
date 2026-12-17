@@ -36,6 +36,7 @@ status command says, whatever the ``status`` knob holds.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sys
@@ -70,7 +71,7 @@ KNOBS = (
 def home() -> str:
     """The test's home, where ``.oa-fake`` is. OpenAlgo starts OpenCode 1.x with a
     home of its own and the operator's data folder, ``<home>/.local/share``, as
-    ``XDG_DATA_HOME``, and OpenCode 2.x with a data folder of its own too; the
+    ``XDG_DATA_HOME``, and OpenCode 2.x the same; the
     tests set no ``XDG_DATA_HOME`` of their own, and ``APPDATA`` to
     ``<home>/AppData/Roaming``."""
     data, roaming = os.environ.get("XDG_DATA_HOME"), os.environ.get("APPDATA")
@@ -115,6 +116,11 @@ def record(cli: str, argv: list[str]) -> None:
     line = {
         "argv": argv,
         "env_names": sorted(os.environ),
+        "key_digests": {
+            name: hashlib.sha256(value.encode()).hexdigest()
+            for name, value in os.environ.items()
+            if name.endswith("_API_KEY")
+        },
         "config_content": os.environ.get("OPENCODE_CONFIG_CONTENT"),
         "cwd": os.getcwd(),
         "pid": os.getpid(),

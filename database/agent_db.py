@@ -239,10 +239,14 @@ SETTING_LAST_PICKED_MODEL = "last_picked_model"
 #: engine folders: written once (:func:`setting_once`) and never changed, since an
 #: engine's own data for this install is kept under it.
 SETTING_ENGINE_INSTANCE = "engine_instance"
+#: ``{kind: unix seconds}``: when each engine last read its own model catalog
+#: again past its cache (``services.agent.engines.catalogs``).
+SETTING_ENGINE_CATALOGS_READ = "engine_catalogs_read"
 
 SECRET_PROVIDER_PREFIX = "provider:"
 SECRET_MODEL_PREFIX = "model:"
 SECRET_MCP_PREFIX = "mcp:"
+SECRET_ENGINE_PREFIX = "engine:"
 
 MCP_SOURCES = ("builtin", "module", "custom")
 
@@ -329,7 +333,8 @@ class AgSecret(Base):
     ``name`` is ``provider:{provider_kind}``, ``model:{id}``,
     ``oauth:chatgpt_plan``, ``mcp:{connector_key}:header:{header_name}``, or a
     connector's OAuth sign-in: ``mcp:{connector_key}:oauth`` and its
-    ``:access``, ``:refresh``, ``:client_secret`` and ``:spent`` rows.
+    ``:access``, ``:refresh``, ``:client_secret`` and ``:spent`` rows, or an
+    engine's API key: ``engine:{kind}:{variable}``.
     The value itself never leaves this module: everything that renders a secret
     renders the fingerprint and a boolean.
     """
@@ -1536,6 +1541,11 @@ def model_secret_name(model_id: int) -> str:
     return f"{SECRET_MODEL_PREFIX}{model_id}"
 
 
+def engine_secret_name(kind: str, env: str) -> str:
+    """The secret name of an engine's API key: ``engine:{kind}:{variable}``."""
+    return f"{SECRET_ENGINE_PREFIX}{kind}:{env}"
+
+
 def _normalize_base_url(base_url: str | None) -> str | None:
     """An empty or whitespace-only base URL is NULL, not an empty string.
 
@@ -2707,6 +2717,19 @@ def hold_secrets_for_masking() -> int:
             continue
     agent_vault.hold_for_masking(values)
     return len(values)
+
+
+def describe_secrets(names: list[str]) -> dict[str, dict]:
+    """The saved ones of ``names``, each as :func:`secret_to_dict` describes it.
+
+    Returns:
+        ``{name: description}``; empty when they could not be read.
+    """
+    try:
+        return {name: secret_to_dict(row) for name, row in _secret_index(names).items()}
+    except Exception:
+        logger.exception("Could not describe agent secrets")
+        return {}
 
 
 def list_secrets() -> list[dict]:

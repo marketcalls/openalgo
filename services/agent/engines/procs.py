@@ -366,6 +366,15 @@ def scratch_root_path(source: Mapping[str, str] | None = None) -> Path:
     return _default_scratch_root(os.environ if source is None else source)
 
 
+def own_folder(path: Path, *, parents: bool = False) -> Path:
+    """``path`` made, or accepted, as a folder only this account can open.
+
+    Raises:
+        ScratchRootError: It is a link, another user's, or cannot be made.
+    """
+    return _ensure_private_dir(path, parents=parents)
+
+
 def _ensure_private_dir(path: Path, *, parents: bool = False) -> Path:
     """Create ``path`` 0700, or accept it only if it is ours and private."""
     if IS_WINDOWS:
@@ -1195,6 +1204,22 @@ class ProbeWorker:
                     return
                 job = self._urgent.popleft()
             self._run(job)
+
+    def wait_serving_urgent(self, seconds: float) -> None:
+        """Wait ``seconds``; on this thread, run urgent jobs as they arrive meanwhile."""
+        until = time.monotonic() + seconds
+        if not self.on_worker_thread():
+            while (left := until - time.monotonic()) > 0:
+                real_threading.wait_for(real_threading.Event(), left)
+            return
+        while True:
+            self.run_urgent()
+            left = until - time.monotonic()
+            if left <= 0:
+                return
+            with self._cond:
+                if not self._urgent:
+                    self._cond.wait(left)
 
     def _run(self, job: Callable[[], None]) -> None:
         try:
