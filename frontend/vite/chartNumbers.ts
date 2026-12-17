@@ -1,8 +1,9 @@
 import type { Plugin } from 'vite'
 
 /**
- * One function of @openuidev/react-components 0.0.6 that writes the figures its
- * charts draw, and the Indian version put in its place.
+ * One piece of @openuidev/react-components 0.0.6 or
+ * @openuidev/intelligent-ui-library 0.0.6 that writes or reads the figures their
+ * charts draw, and the version put in its place.
  */
 export interface ChartNumberPatch {
   /** The module's path inside the package's `dist`. */
@@ -17,6 +18,7 @@ export interface ChartNumberPatch {
 }
 
 const DIST = String.raw`[\\/]@openuidev[\\/]react-components[\\/]dist[\\/]components[\\/]Charts[\\/]`
+const INTELLIGENT_CHART = String.raw`[\\/]@openuidev[\\/]intelligent-ui-library[\\/]dist[\\/]lib[\\/]Chart[\\/]index\.mjs$`
 
 /** Indian grouping with a fixed count of decimals, in the module's own scope. */
 const GROUP = `const groupIndian = (n, d) => new Intl.NumberFormat("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }).format(n);`
@@ -32,10 +34,13 @@ const numberTickFormatter = (value) => {
 	if (typeof value !== "number") return String(value);
 	const absValue = Math.abs(value);
 	const sign = value < 0 ? "-" : "";
-	if (absValue >= 1e8) return sign + groupIndian(absValue / 1e7, 0) + "Cr";
-	if (absValue >= 1e7) return sign + (absValue / 1e7).toFixed(1) + "Cr";
-	if (absValue >= 1e5) return sign + (absValue / 1e5).toFixed(absValue >= 1e6 ? 0 : 1) + "L";
-	return groupIndian(value, value % 1 !== 0 ? 2 : 0);
+	if (absValue < 1e5) return groupIndian(value, value % 1 !== 0 ? 2 : 0);
+	const lakh = Math.round(absValue / 1e4) / 10;
+	if (lakh < 10) return sign + lakh + "L";
+	if (Math.round(absValue / 1e5) < 100) return sign + Math.round(absValue / 1e5) + "L";
+	const crore = Math.round(absValue / 1e6) / 10;
+	if (crore < 10) return sign + crore + "Cr";
+	return sign + groupIndian(Math.round(absValue / 1e7), 0) + "Cr";
 };
 `,
   },
@@ -61,27 +66,38 @@ const numberTickFormatter = (value) => {
     holds: [],
     replacement: 'value.toLocaleString("en-IN")',
   },
+  {
+    module: new RegExp(`${DIST}shared[\\\\/]core[\\\\/]StackedLegend[\\\\/]stackedLegendLayout\\.mjs$`),
+    start: 'if (format === "number") return `${value}`;',
+    end: '\n',
+    holds: [],
+    replacement:
+      'if (format === "number") return Number(value).toLocaleString("en-IN", { maximumFractionDigits: 20 });',
+  },
+  {
+    module: new RegExp(INTELLIGENT_CHART),
+    start: 'typeof row[key] === "number" ? row[key] : 0;',
+    end: '\n',
+    holds: [],
+    replacement: 'typeof row[key] === "number" ? row[key] : null;',
+  },
+  {
+    module: new RegExp(INTELLIGENT_CHART),
+    start: 'data: rows.map((row) => ({',
+    end: '}))',
+    holds: ['Number(row[category] ?? 0)', 'Number(row[key] ?? 0)'],
+    replacement: `data: rows.filter((row) => [row[category], row[key]].every((v) => v !== null && v !== void 0 && v !== "" && Number.isFinite(Number(v)))).map((row) => ({
+					x: Number(row[category]),
+					y: Number(row[key])
+				`,
+  },
 ]
 
 function count(code: string, text: string): number {
   return code.split(text).length - 1
 }
 
-/**
- * A react-components chart module with lakh and crore in place of K, M and B.
- *
- * @openuidev/react-components 0.0.6 writes axis ticks as 12.3M and tooltips as
- * 12.3M through functions it takes no locale or formatter for; DESIGN.md asks
- * for 1.2Cr, and for 85,000 rather than 85K. A module whose function no longer
- * reads as expected fails the build instead of drawing American figures.
- *
- * @param code - The module's source.
- * @param id - The module's resolved path, query removed.
- * @returns The source to use, or `null` for any other module.
- */
-export function indianChartNumbers(code: string, id: string): string | null {
-  const patch = CHART_NUMBER_PATCHES.find((each) => each.module.test(id))
-  if (!patch) return null
+function applied(code: string, id: string, patch: ChartNumberPatch): string {
   const found = count(code, patch.start)
   const from = code.indexOf(patch.start)
   const to = from < 0 ? -1 : code.indexOf(patch.end, from + patch.start.length)
@@ -89,10 +105,33 @@ export function indianChartNumbers(code: string, id: string): string | null {
   const missing = patch.holds.filter((text) => !part.includes(text))
   if (found !== 1 || to < 0 || missing.length > 0) {
     throw new Error(
-      `${id} no longer holds the number formatting this build replaces (${patch.start}): check it before upgrading @openuidev/react-components`
+      `${id} no longer holds the number handling this build replaces (${patch.start}): check it before upgrading @openuidev`
     )
   }
   return code.slice(0, from) + patch.replacement + code.slice(to)
+}
+
+/**
+ * A chart module with lakh and crore in place of K, M and B, and a missing
+ * figure left missing.
+ *
+ * @openuidev/react-components 0.0.6 writes axis ticks as 12.3M, tooltips as
+ * 12.3M and donut legend values ungrouped, through functions it takes no
+ * locale or formatter for; DESIGN.md asks for 1.2Cr, and for 85,000 rather
+ * than 85K. @openuidev/intelligent-ui-library 0.0.6's Chart turns a missing
+ * figure into 0 before react-components sees it, which would draw a missing
+ * open interest as a zero bar or a point at the origin; react-components
+ * itself draws nothing there and says "No data". A module whose code no longer
+ * reads as expected fails the build instead.
+ *
+ * @param code - The module's source.
+ * @param id - The module's resolved path, query removed.
+ * @returns The source to use, or `null` for any other module.
+ */
+export function indianChartNumbers(code: string, id: string): string | null {
+  const patches = CHART_NUMBER_PATCHES.filter((each) => each.module.test(id))
+  if (patches.length === 0) return null
+  return patches.reduce((changed, patch) => applied(changed, id, patch), code)
 }
 
 /** Vite, Vitest and dependency pre-bundling plugin applying {@link indianChartNumbers}. */

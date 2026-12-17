@@ -373,6 +373,24 @@ describe("a view's Chart is the Intelligent UI library's own", () => {
     expect(screen.getByText('PE OI')).toBeInTheDocument()
   })
 
+  it('breaks a line and draws no point where a figure is missing', () => {
+    const rows =
+      '[{strike: "24000", oi: 1200}, {strike: "24100", oi: 1300}, {strike: "24200", oi: null}, {strike: "24300", oi: 900}, {strike: "24400", oi: 950}]'
+    const line = render(
+      <OpenUiViz markup={`root = Col([c])\nc = Chart("line", ${rows}, "strike", ["oi"])`} />
+    )
+    const drawn = line.container.querySelector('.openui-line-chart-line')?.getAttribute('d') ?? ''
+    expect(drawn.match(/M/g)).toHaveLength(2)
+    line.unmount()
+
+    const points = render(
+      <OpenUiViz
+        markup={`root = Col([c])\nc = Chart("scatter", [{iv: 14, oi: 1200}, {iv: null, oi: 900}, {iv: 16, oi: null}], "iv", ["oi"])`}
+      />
+    )
+    expect(points.container.querySelectorAll('.openui-scatter-chart-dot')).toHaveLength(1)
+  })
+
   it("draws series in the Intelligent UI library's six chart colours, in order", () => {
     const rows = '[{k: "a", s1: 1, s2: 2, s3: 3, s4: 4, s5: 5, s6: 6}]'
     const { container } = render(

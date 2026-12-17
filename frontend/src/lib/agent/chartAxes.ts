@@ -177,7 +177,7 @@ export interface ViewChartArgs {
 /** A Chart's arguments as the library's Chart takes them. */
 export interface LibraryChartArgs {
   type: string
-  data: Array<Record<string, string | number>>
+  data: Array<Record<string, string | number | null>>
   x?: string
   series?: string[]
   format?: string
@@ -243,15 +243,15 @@ export function libraryChartArgs(args: ViewChartArgs): LibraryChartArgs {
   const keys = distinct ? named : fields
   const scatter = args.type === 'scatter'
   const xs = scatter
-    ? rows.map((row) => numberOf(row[category]) ?? 0)
+    ? rows.map((row) => numberOf(row[category]))
     : categoryText(
         rows.map((row) => row[category]),
         category
       )
   const data = rows.map((row, index) => {
-    const out: Record<string, string | number> = { [category]: xs[index] ?? '' }
+    const out: Record<string, string | number | null> = { [category]: xs[index] ?? null }
     fields.forEach((field, at) => {
-      out[keys[at]] = numberOf(row[field]) ?? 0
+      out[keys[at]] = numberOf(row[field])
     })
     return out
   })
