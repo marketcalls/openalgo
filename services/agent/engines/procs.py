@@ -1172,7 +1172,8 @@ class ProbeWorker:
         """Wait ``seconds``; on this thread, run urgent jobs as they arrive meanwhile."""
         until = time.monotonic() + seconds
         if not self.on_worker_thread():
-            real_threading.wait_for(real_threading.Event(), seconds)
+            while (left := until - time.monotonic()) > 0:
+                real_threading.wait_for(real_threading.Event(), left)
             return
         while True:
             self.run_urgent()
