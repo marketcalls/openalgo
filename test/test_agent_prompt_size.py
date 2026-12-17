@@ -19,10 +19,12 @@ import pytest
 from agent_engines_harness import scratch_agent_db
 
 from services.agent import builder, prompts, switches, tool_directory
+from services.agent import settings as agent_settings
 from services.agent import tools as agent_tools
 from services.agent.engines import bridge_host, bridge_tools
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC
 from services.agent.tools import ToolContext
+from services.agent.web_prompt import web_prompt_section
 
 PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
 #: A run with every switch its surface can have off at once names each one: on the
@@ -124,6 +126,10 @@ def test_the_engine_prompt_stays_under_its_ceiling(surface: str) -> None:
     missing = CLAUDE_SPEC.confinement.missing_tools
     assert missing is not None
     prefixes = ("", missing.prefix.format(server=bridge_host.bridge_name(1)))
+    own_web = web_prompt_section(
+        agent_settings.DEFAULT_WEBSEARCH_PREFERRED_SOURCES, own_web_tools=True
+    )
+    assert own_web is not None
     size = max(
         len(
             prompts.build_engine_system_prompt(
@@ -132,6 +138,7 @@ def test_the_engine_prompt_stays_under_its_ceiling(surface: str) -> None:
                 analyzer_mode=analyzer,
                 web=web,
                 tool_prefix=prefix,
+                extra_sections=(own_web,) if web else (),
                 **variant,
             )
         )

@@ -31,6 +31,7 @@ import os
 import re
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,6 +52,7 @@ from services.agent import (
     viz_sink,
     web_sources,
 )
+from services.agent import settings as agent_settings
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.engines import chat as engine_chat
 from services.agent.engines.acp import core as acp_core
@@ -65,6 +67,7 @@ from services.agent.tools import (
     snapshot_cards,
     websearch,
 )
+from services.agent.web_prompt import web_prompt_section
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -433,6 +436,15 @@ class ApiChat:
             toolkits=self.context.offered_toolkits,
         )
 
+    def web_prompt(self) -> str:
+        """The prompt of a turn with the web on: OpenAlgo's web tools are offered."""
+        context = replace(self.context, web_search_enabled=True)
+        return prompts.build_system_prompt(
+            surface=self.surface,
+            extra_sections=builder.tool_prompt_sections(context),
+            toolkits=context.offered_toolkits,
+        )
+
     def descriptions(self) -> dict[str, str]:
         return {name: f.to_dict().get("description") or "" for name, f in self.functions.items()}
 
@@ -480,6 +492,7 @@ class EngineChat:
 
     def __init__(self, chat: int, kind: str, cards: bool = True, surface: str = "chat") -> None:
         spec = get_spec(kind)
+        self.own_web = bool(spec.confinement.web_tools)
         self.context = _context(chat, viz_sink.new_sink(), cards, surface)
         self.session = bridge_host.open_session(
             self.context,
@@ -508,6 +521,19 @@ class EngineChat:
             read_tools=True,
             extra_sections=builder.tool_prompt_sections(self.context),
             toolkits=self.context.offered_toolkits,
+            tool_prefix=self.prefix,
+        )
+
+    def web_prompt(self) -> str:
+        """The prompt of a turn with the web on, as ``engine_chat.open_tools`` builds it: an
+        engine with its own web tools uses them, any other OpenAlgo's."""
+        context = replace(self.context, web_search_enabled=not self.own_web)
+        return prompts.build_engine_system_prompt(
+            surface=context.surface,
+            read_tools=True,
+            web=self.own_web,
+            extra_sections=builder.tool_prompt_sections(context, own_web=self.own_web),
+            toolkits=context.offered_toolkits,
             tool_prefix=self.prefix,
         )
 
@@ -769,6 +795,47 @@ def test_every_model_sends_the_view_tools_whole_and_draws_web_figures_cited(mode
     assert ran, said
     assert [type(frame) for frame in frames] == [Ui]
     assert frames[0].pages == (SHAREHOLDING_PAGE,)
+
+
+#: Where a company's figures are read, in the order every model is taught.
+SOURCE_ORDER = (
+    "https://www.screener.in/company/<NSE symbol>/consolidated/",
+    "BSE's quote page",
+    "NSE's quote page",
+    "The company's investor pages",
+    "trendlyne.com, tickertape.in, moneycontrol.com, valueresearchonline.com",
+)
+
+
+def test_every_model_with_the_web_reads_a_company_s_figures_from_the_same_sources(
+    model: Any,
+) -> None:
+    prompt = model.web_prompt()
+    shared = web_prompt_section(
+        agent_settings.DEFAULT_WEBSEARCH_PREFERRED_SOURCES, own_web_tools=True
+    )
+
+    assert shared is not None and shared.body in prompt
+    at = [prompt.index(source) for source in SOURCE_ORDER]
+    assert at == sorted(at)
+    for rule in (
+        "open these pages in order, searching only for one you cannot name",
+        "shows no date, or a price-based figure is not today's",
+        "say in one line which source you used and why",
+        "over 2% on market cap, any reported result): say so, use the exchange's",
+        "News, blogs, LinkedIn and Wikipedia never give a figure",
+    ):
+        assert rule in prompt, rule
+    assert "WHERE TO LOOK FOR COMPANY FIGURES" not in model.prompt()
+
+
+def test_every_model_draws_a_comparison_of_three_companies_unasked(model: Any) -> None:
+    said = " ".join(model.prompt().split())
+
+    assert (
+        "Asked to chart or visualise, or comparing a figure across three or more companies "
+        "or periods, draw it in your first answer"
+    ) in said
 
 
 def test_the_chat_page_tells_every_model_the_same_when_to_draw(model: Any) -> None:

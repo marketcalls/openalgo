@@ -736,6 +736,30 @@ def test_three_sources_failing_one_after_another_end_on_the_open_web(monkeypatch
     assert all("site:" not in q for q in calls), "no preferred source is left to ask"
 
 
+def test_screener_failing_points_at_the_exchanges_not_the_next_aggregator(monkeypatch):
+    kit, _ = _toolkit(monkeypatch)
+    kit.preferred_sources = THREE
+    monkeypatch.setattr(
+        websearch,
+        "_PAGE_FETCH",
+        {
+            name: (
+                lambda url, key: websearch.ProviderOutcome(
+                    ok=False, provider="firecrawl", error="blocked"
+                )
+            )
+            for name in ("firecrawl", "tinyfish", "direct")
+        },
+    )
+
+    failed = json.loads(kit.web_fetch(SCREENER))
+
+    assert failed["preferred_source_failed"] == "screener.in"
+    assert "bseindia.com or nseindia.com" in failed["next_step"]
+    assert "scanx.trade" not in failed["next_step"]
+    assert "which source you used and why" in failed["next_step"]
+
+
 def test_the_site_term_is_added_by_the_code_not_taken_from_the_model(monkeypatch):
     kit, _ = _toolkit(monkeypatch)
     kit.preferred_sources = PREFERRED
@@ -879,7 +903,37 @@ def test_the_prompt_names_the_sources_in_order_and_the_failure_rule():
     body = section.body
     assert body.index("screener.in") < body.index("scanx.trade")
     assert "that source is dropped" in body and "next one is searched" in body
-    assert "https://www.screener.in/company/RELIANCE/consolidated/" in body
+    assert "https://www.screener.in/company/<NSE symbol>/consolidated/" in body
+
+
+def test_the_exchanges_come_before_the_aggregators_and_the_operator_s_sites_lead_them():
+    from services.agent.web_prompt import web_prompt_section
+
+    section = web_prompt_section(["screener.in", "scanx.trade", "tickertape.in"])
+
+    assert section is not None
+    body = section.body
+    assert (
+        body.index("screener.in/company/")
+        < body.index("BSE's quote page")
+        < body.index("NSE's quote page")
+        < body.index("investor pages")
+        < body.index("scanx.trade")
+        < body.index("trendlyne.com")
+    )
+    assert body.count("tickertape.in") == 1
+    assert "News, blogs, LinkedIn and Wikipedia never give a figure" in body
+
+
+def test_an_engine_with_its_own_web_tools_is_not_taught_openalgo_s():
+    from services.agent.web_prompt import web_prompt_section
+
+    own = web_prompt_section(["screener.in"], own_web_tools=True)
+    openalgo = web_prompt_section(["screener.in"])
+
+    assert own is not None and openalgo is not None
+    assert "web_fetch" not in own.body and "web_search" not in own.body
+    assert openalgo.body.startswith(own.body)
 
 
 def test_the_direct_page_advice_is_only_given_when_screener_is_preferred():

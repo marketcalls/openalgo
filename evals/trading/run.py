@@ -160,6 +160,9 @@ def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
                     "passed": result.passed,
                     "misses": result.misses,
                     "tools": turn.tools,
+                    "web": [
+                        {key: step[key] for key in ("call", "target", "ok")} for step in turn.web
+                    ],
                     "tool_errors": turn.tool_errors,
                     "seconds": turn.seconds,
                     "input_tokens": turn.input_tokens,
