@@ -211,6 +211,15 @@ class TestIds:
 
         assert opened() == chats[-1] + 4
 
+    def test_a_folder_number_past_what_the_page_can_count_is_not_a_chat(self, chat_folders):
+        chats = [opened() for _ in range(2)]
+        (chat_folders.media / ("9" * 16)).mkdir(parents=True)
+        from_before_the_floor()
+
+        agent_db.settle_conversation_id_floor()
+
+        assert opened() == chats[-1] + 1
+
     def test_chats_opened_at_once_each_get_their_own_id(self):
         made: list[int] = []
         failed: list[str] = []
@@ -318,3 +327,37 @@ def test_a_write_refused_for_a_deleted_chat_keeps_the_callers_other_rows(write):
     agent_db.db_session.commit()
 
     assert [row["content"] for row in agent_db.list_messages(kept)] == ["Kept"]
+
+
+@pytest.mark.usefixtures("store")
+@pytest.mark.parametrize("write", ["message", "inbox", "check_back", "watch", "queue"])
+def test_a_write_whose_chat_is_deleted_right_after_its_commit_still_reports_it(
+    write, monkeypatch, caplog
+):
+    chat = opened()
+    commit = agent_db.db_session.commit
+    deleted: list[bool] = []
+
+    def commit_then_delete() -> None:
+        commit()
+        if not deleted:
+            deleted.append(True)
+            deleting = threading.Thread(target=delete_elsewhere, args=(chat,))
+            deleting.start()
+            deleting.join(10)
+
+    monkeypatch.setattr(agent_db.db_session, "commit", commit_then_delete)
+
+    result = refused_writes(chat)[write]()
+
+    assert deleted == [True]
+    assert result is not None
+    assert not isinstance(result, tuple) or result[1] is None, result
+    assert [record for record in caplog.records if record.levelname == "ERROR"] == []
+
+
+def delete_elsewhere(chat: int) -> None:
+    try:
+        assert agent_db.delete_conversation(chat, USER) == (True, None)
+    finally:
+        agent_db.db_session.remove()
