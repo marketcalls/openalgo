@@ -110,7 +110,7 @@ describe('Message visualizations', () => {
     // See VizBlock.test.tsx: the OpenUI branch is a lazy import, and the first
     // resolution pulls in the whole component library.
     await import('./viz/OpenUiViz')
-  }, 30000)
+  }, 120_000)
 
   it('puts a block between the prose that came before it and after it', async () => {
     const message = createAgentMessage('assistant', 'Before the chart.After the chart.', {
