@@ -166,6 +166,7 @@ jobs:
             test/test_agent_engines_acp_hooks.py \
             test/test_agent_engines_bridge_http.py \
             test/test_agent_engines_opencode.py \
+            test/test_agent_engines_standalone.py \
             test/test_agent_engines_antigravity.py \
             test/test_agent_engines_first_run.py \
             test/test_agent_engines_steer.py \
@@ -570,6 +571,7 @@ jobs:
           test/test_agent_engines_acp_hooks.py
           test/test_agent_engines_bridge_http.py
           test/test_agent_engines_opencode.py
+          test/test_agent_engines_standalone.py
           test/test_agent_engines_antigravity.py
           test/test_agent_engines_first_run.py
           test/test_agent_engines_steer.py
@@ -1165,17 +1167,16 @@ jobs:
       # The real OpenCode 2, pinned, installed as appuser with OpenCode's own
       # installer for it (its default installer installs OpenCode 1 only).
       # OpenAlgo checks the real program, then the same offline turns as for
-      # OpenCode 1 run in OpenAlgo's own profile for OpenCode 2: only the
-      # bridge's tools may be offered and nothing else may run, and a later
+      # OpenCode 1 run on OpenCode 2, with OpenAlgo's own configuration: only
+      # the bridge's tools may be offered and nothing else may run, and a later
       # turn resumes with a new bridge. With a scripted model that never
       # writes the summary OpenCode 2 compacts with: on a window its own
       # prompt and tools fill past its compaction point, a new session's turn
       # says the window is too small; on the 200000 token window, a long
       # message on a resumed session points to Start fresh, and the next
       # message on a new session is answered. The sign-in
-      # install-docker.sh prints for it must be OpenCode 2's own, auth login
-      # --standalone with every variable of that profile. A run that skips a
-      # check fails the step.
+      # install-docker.sh prints for it must be the plain auth login Agent
+      # settings shows. A run that skips a check fails the step.
       - name: OpenCode 2 confinement inside the image (real program, offline)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
         env:
@@ -1192,7 +1193,7 @@ jobs:
           OA_REAL_OPENCODE_2="$OPENCODE" /app/.venv/bin/python -m pytest \
             test/test_agent_engines_acp.py::test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them \
             test/test_agent_engines_acp.py::test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_session \
-            test/test_agent_engines_acp.py::test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in \
+            test/test_agent_engines_acp.py::test_the_docker_installer_prints_the_real_opencode_2s_sign_in \
             -q -s -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest-opencode-2 --timeout 600 -rfEs \
             | tee /tmp/opencode-2.log \
             || { echo "::error::OpenCode 2 in the image offered or ran something beyond the bridge tools, a compaction it could not finish did not name the way on, or its sign-in is not the one Agent settings shows"; exit 1; }

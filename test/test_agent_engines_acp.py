@@ -1247,6 +1247,7 @@ class TestEveryEnding:
         opened, fork = prompted(engines.home), hooks.sessions[-1].session_id
         assert acp_sessions.left_open(get_spec(CLI)) == {opened}
         assert {opened, fork} <= set(kept_sessions(engines.home))
+        assert {opened, fork} <= acp_sessions.made(get_spec(CLI))
 
         set_knobs(engines.home, CLI, version="2.5.1")
         replaced: list[tuple[str, str]] = []
@@ -1260,6 +1261,7 @@ class TestEveryEnding:
         assert gone == 1 and replaced == []
         assert set(kept_sessions(engines.home)) == {fork}
         assert acp_sessions.left_open(get_spec(CLI)) == set()
+        assert opened not in acp_sessions.made(get_spec(CLI))
 
     def test_opencode_1_starts_no_cleanup(self, engines):
         set_knobs(engines.home, CLI, turn="hang-deaf")
@@ -1287,11 +1289,19 @@ class GoingOn:
         self.sessions = (self.sessions - {original}) | {fork}
 
 
+#: Another OpenAlgo install under the same account, on the same OpenCode data.
+OTHER_INSTALL = "ffeeddccbbaa"
+
+
 class TestSweep:
-    def sessions(self, engines, folders: dict[str, Path]) -> None:
+    def sessions(self, engines, folders: dict[str, Path], *, made: bool = True) -> None:
+        """Sessions the fake OpenCode holds; with ``made``, each one this
+        install made, as its turns, listings and Tests record them."""
         stored = {session: {"reply": "", "cwd": str(folder)} for session, folder in folders.items()}
         path = engines.home / ".oa-fake" / f"{CLI}-sessions.json"
         path.write_text(json.dumps(stored), encoding="utf-8")
+        for session in folders if made else ():
+            acp_sessions.record_made(get_spec(CLI), session)
 
     @staticmethod
     def left_by_an_earlier_process(*sessions: str) -> None:
@@ -1346,6 +1356,56 @@ class TestSweep:
         assert [m["sessionId"] for m in sent(engines.home, "session/fork")] == ["ses_left"]
         assert acp_sessions.left_open(get_spec(CLI)) == set()
 
+    def test_two_installs_on_one_database_delete_only_the_sessions_each_made(
+        self, engines, monkeypatch
+    ):
+        on_2x(engines.home)
+        spec = get_spec(CLI)
+        talk = procs.conversation_dir(5)
+        self.sessions(
+            engines,
+            {"ses_mine": talk, "ses_theirs": talk, "ses_theirs_left": talk},
+            made=False,
+        )
+        monkeypatch.setattr(instance, "_known", OTHER_INSTALL)
+        acp_sessions.record_made(spec, "ses_theirs")
+        acp_sessions.record_made(spec, "ses_theirs_left")
+        self.left_by_an_earlier_process("ses_theirs_left")
+        monkeypatch.setattr(instance, "_known", TEST_INSTANCE)
+        acp_sessions.record_made(spec, "ses_mine")
+
+        gone = self.swept()
+
+        assert gone == 1
+        assert set(kept_sessions(engines.home)) == {"ses_theirs", "ses_theirs_left"}
+        assert sent(engines.home, "session/fork") == []
+        assert acp_sessions.left_open(spec) == set()
+        assert acp_sessions.made(spec) == set()
+        monkeypatch.setattr(instance, "_known", OTHER_INSTALL)
+        assert acp_sessions.left_open(spec) == {"ses_theirs_left"}
+        assert acp_sessions.made(spec) == {"ses_theirs", "ses_theirs_left"}
+
+    def test_a_model_listings_session_its_delete_left_is_the_next_sweeps(self, engines):
+        on_2x(engines.home, delete="fail")
+        left = set(kept_sessions(engines.home))
+        assert left and left <= acp_sessions.made(get_spec(CLI))
+
+        set_knobs(engines.home, CLI, version="2.5.1")
+        gone = self.swept()
+
+        assert gone == len(left) and kept_sessions(engines.home) == {}
+        assert acp_sessions.made(get_spec(CLI)) == set()
+
+    def test_a_session_this_install_did_not_make_is_never_deleted(self, engines):
+        on_2x(engines.home)
+        self.sessions(engines, {"ses_unknown": procs.conversation_dir(6)}, made=False)
+
+        gone = self.swept()
+
+        assert gone == 0
+        assert set(kept_sessions(engines.home)) == {"ses_unknown"}
+        assert sent(engines.home, "session/delete") == []
+
     def test_a_listing_cut_short_keeps_the_marks_it_never_reached(self, engines, monkeypatch):
         on_2x(engines.home, list_page=2)
         monkeypatch.setattr(acp_sessions, "LIST_PAGES", 1)
@@ -1376,7 +1436,10 @@ class TestSweep:
     @contextlib.contextmanager
     def held_by_another_turn(session: str) -> Iterator[None]:
         """``session``'s mark locked as a turn of another process holds it."""
-        path = procs.private_home_folder(get_spec(CLI), acp_sessions.MARKS_FOLDER) / session
+        path = (
+            procs.private_home_folder(get_spec(CLI), f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / session
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert acp_sessions._try_lock(fd)
@@ -1389,7 +1452,10 @@ class TestSweep:
         on_2x(engines.home)
         spec = get_spec(CLI)
         acp_sessions.mark_open(spec, "ses_turn")
-        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_turn"
+        path = (
+            procs.private_home_folder(spec, f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / "ses_turn"
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert not acp_sessions._try_lock(fd)
@@ -1561,7 +1627,10 @@ class TestSweep:
         assert acp_sessions.mark_open(spec, "ses_both") is True
         acp_sessions._tried(spec, {"ses_both"}, set())
 
-        path = procs.private_home_folder(spec, acp_sessions.MARKS_FOLDER) / "ses_both"
+        path = (
+            procs.private_home_folder(spec, f"{acp_sessions.MARKS_FOLDER}-{TEST_INSTANCE}")
+            / "ses_both"
+        )
         fd = os.open(path, os.O_RDWR)
         try:
             assert not acp_sessions._try_lock(fd)
@@ -1622,7 +1691,9 @@ class TestSweep:
         assert set(kept_sessions(engines.home)) == {"ses_orphan"}
 
         assert self.swept() == 1
-        assert (procs.private_home_path(spec) / acp_sessions.SWEEP_LOCK).is_file()
+        assert (
+            procs.private_home_path(spec) / f"{acp_sessions.SWEEP_LOCK}-{TEST_INSTANCE}.lock"
+        ).is_file()
 
     @pytest.fixture
     def sweeps(self, monkeypatch) -> list[tuple[str, ...]]:
@@ -2386,7 +2457,8 @@ def test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them(
 @pytest.fixture
 def opencode_2(monkeypatch, tmp_path):
     """The real opencode 2 on the search path and no fake: OpenAlgo checks it for
-    real, as it checks any program a turn then runs, in its own profile for it."""
+    real, as it checks any program a turn then runs, on the data folder of the
+    test's home, with a configuration folder of OpenAlgo's own."""
     program = os.path.realpath(str(REAL_OPENCODE_2))
     iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(Path(program).parent,))
     bound_marker_walk(monkeypatch, tmp_path)
@@ -2430,8 +2502,8 @@ def checked_for_real() -> discovery.EngineState:
 def test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them(
     opencode_2, mounted_on_2, tmp_path
 ):
-    """As on opencode 1, in OpenAlgo's own profile for opencode 2, whose global
-    configuration names the scripted model as a sign-in would give it one; every
+    """As on opencode 1, on opencode 2, whose configuration folder of OpenAlgo's
+    own names the scripted model as a sign-in would give it one; every
     rule of OpenAlgo's own is the turn's, and the engine check before it is the
     real program's."""
     ran, secret = _hostile_operator(opencode_2.home, tmp_path)
@@ -2502,35 +2574,16 @@ def test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_sessio
 
 @pytest.mark.skipif(not REAL_OPENCODE_2, reason="the real OpenCode 2, installed for this, runs it")
 @pytest.mark.skipif(not in_docker(), reason="the Docker install's command names the container")
-def test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in(opencode_2, capsys):
-    """``install-docker.sh`` prints ``auth login --standalone`` with every variable
-    of OpenAlgo's own profile for opencode 2, the command its Engines row shows."""
+def test_the_docker_installer_prints_the_real_opencode_2s_sign_in(opencode_2, capsys):
+    """``install-docker.sh`` prints the plain ``auth login`` of the opencode 2 in the
+    container, which signs in on its own data, the command its Engines row shows."""
     state = checked_for_real()
     rows = discovery.engine_rows(remote_client=True)["engines"]
     shown = next(row for row in rows if row["kind"] == CLI)["sign_in_command"]
-    own = procs.private_home_path(opencode.SPEC_2)
-    profile = {
-        "HOME": own / "home",
-        "USERPROFILE": own / "home",
-        "OPENCODE_CONFIG_DIR": own / "config",
-        "XDG_CONFIG_HOME": own / "config",
-        "XDG_DATA_HOME": own / "data",
-        "XDG_CACHE_HOME": own / "cache",
-        "XDG_STATE_HOME": own / "state",
-        "OPENCODE_DB": own / "data" / "opencode" / "opencode.db",
-        "OPENCODE_DISABLE_AUTOUPDATE": "1",
-        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
-        "OPENCODE_DISABLE_CLAUDE_CODE": "1",
-        "OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
-        "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1",
-    }
-    variables = [f"{name}={value}" for name, value in sorted(profile.items())]
-    program = state.path or ""
     docker = ["docker", "exec", "-it", discovery.DOCKER_CONTAINER]
-    expected = shlex.join([*docker, "env", *variables, program, "auth", "login", "--standalone"])
+    expected = shlex.join([*docker, state.path or "", "auth", "login"])
 
     assert engine_sign_in_script().main([CLI]) == 0
 
     assert capsys.readouterr().out == f"{expected}\n"
     assert shown == expected
-    assert own.name == f"home-opencode-{TEST_INSTANCE}"

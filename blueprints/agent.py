@@ -140,6 +140,7 @@ from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
@@ -2552,6 +2553,7 @@ def _engine_snapshot(
         "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
+        "own_copy": engine_standalone.state_of(spec),
         "models": _engine_models(row["models"]),
         "models_note": (row["models"] or {}).get("note"),
         "test_model": test_model,
@@ -2737,6 +2739,34 @@ def refresh_engines():
         logger.exception("Could not start an engine refresh")
         return _error("OpenAlgo could not start a new check. Try again.", 500)
     return _ok({"data": {"refreshing": True}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/install", methods=["POST"])
+@check_session_validity
+@_test_limit
+def install_engine(kind: str):
+    """Install the engine's pinned release for OpenAlgo's own use, for a machine
+    with no copy of its own. Returns at once: the download and its checks run
+    in the background, the snapshot's ``own_copy`` shows them, and a check
+    follows when they end.
+
+    Returns:
+        202 ``{data: {own_copy}}``; 404 for an engine with no release for this
+        machine; 409 while one installs.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if engine_standalone.offered(spec) is None:
+        return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    paths = engine_discovery.saved_cli_paths(settings)
+    started = engine_standalone.start_install(spec, lambda: engine_discovery.request_refresh(paths))
+    if not started:
+        return _error(f"OpenAlgo is installing {spec.title} already.", 409)
+    return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 
 
 @agent_bp.route("/api/engines/<kind>", methods=["PUT"])
