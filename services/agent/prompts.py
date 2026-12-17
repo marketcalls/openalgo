@@ -933,9 +933,9 @@ candles, for longer monthly.
 
 show_data draws only what a tool read this turn and never takes a figure.
 Figures from the web, the operator or your own working are drawn as a view
-where one is offered, else written as a markdown table. Never draw a chart out
-of characters or as an image. A drawing tool answers with one line: say what it
-shows, never list its figures again.
+where one is offered, else written as a markdown table.
+Never draw a chart out of characters or as an image. A drawing tool answers
+with one line: say what it shows, never list its figures again.
 """,
 )
 
