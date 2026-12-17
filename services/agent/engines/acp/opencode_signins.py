@@ -14,7 +14,7 @@ provider that answers clears it, and so does any change of sign-ins.
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -118,6 +118,18 @@ def name_of(provider: str) -> str:
         if signin.provider == provider:
             return signin.name
     return provider
+
+
+def missing(model: str, listed: Collection[str]) -> str | None:
+    """The sign-in ``model`` answers through when the last listing has none for
+    its provider and ``listed`` does not offer it, by name; else None. OpenCode
+    Zen's free models are listed with no sign-in, so they never miss one."""
+    provider = provider_of(model)
+    if provider is None or model in listed:
+        return None
+    if any(signin.provider == provider for signin in signins()):
+        return None
+    return name_of(provider)
 
 
 def short(model: str) -> str:

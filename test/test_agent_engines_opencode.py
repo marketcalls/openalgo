@@ -29,7 +29,9 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     confine,
+    engine_sign_in_script,
     isolate,
+    its_default_row,
     launcher,
     scratch_agent_db,
     set_knobs,
@@ -1285,6 +1287,14 @@ class TestSpec:
         with pytest.raises(ValueError, match="live_args"):
             ModelList(parse=opencode.parse_models)
 
+    def test_only_sign_ins_of_openalgos_own_can_name_one_a_model_misses(self):
+        assert SPEC.sign_in.missing is None
+        assert SPEC_2.sign_in.missing is signins.missing
+        with pytest.raises(ValueError, match="not OpenAlgo's own"):
+            dataclasses.replace(
+                SPEC, sign_in=dataclasses.replace(SPEC.sign_in, missing=signins.missing)
+            )
+
 
 @pytest.fixture
 def store(monkeypatch, tmp_path):
@@ -2015,14 +2025,12 @@ def test_a_chat_turn_on_opencode_calls_the_bridge_and_answers(client, engines):
     confine("opencode")
     status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(
         engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
     )
 
     response = client.post(
-        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+        STREAM, json={"message": "What is INFY at?", "model_id": its_default_row("opencode")["id"]}
     )
 
     frames = [
@@ -2071,12 +2079,10 @@ def test_the_operators_own_opencode_configuration_never_reaches_a_turn(client, e
     confine("opencode")
     status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(engines.home, "opencode", turn="bridge-call", args={"symbol": "INFY"})
 
     response = client.post(
-        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+        STREAM, json={"message": "What is INFY at?", "model_id": its_default_row("opencode")["id"]}
     )
 
     frames = [
@@ -2100,8 +2106,6 @@ def test_the_operators_console_account_and_the_machines_managed_folder_never_rea
     confine("opencode")
     status, body = ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})
     assert status == 200, body
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(
         engines.home,
         "opencode",
@@ -2111,7 +2115,7 @@ def test_the_operators_console_account_and_the_machines_managed_folder_never_rea
     )
 
     response = client.post(
-        STREAM, json={"message": "What is INFY at?", "model_id": body["data"]["id"]}
+        STREAM, json={"message": "What is INFY at?", "model_id": its_default_row("opencode")["id"]}
     )
 
     frames = [
@@ -2142,14 +2146,15 @@ def test_managed_configuration_on_the_machine_is_why_opencode_cannot_run(
 def ready_model(client) -> int:
     confine("opencode")
     assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     assert discovery.wait_for_refresh(60)
-    return body["data"]["id"]
+    return its_default_row("opencode")["id"]
 
 
-def turn_frames(client, model_id: int) -> list[dict]:
-    response = client.post(STREAM, json={"message": "What is INFY at?", "model_id": model_id})
+def turn_frames(client, model_id: int, conversation_id: int | None = None) -> list[dict]:
+    chat = {} if conversation_id is None else {"conversation_id": conversation_id}
+    response = client.post(
+        STREAM, json={"message": "What is INFY at?", "model_id": model_id, **chat}
+    )
     return [
         json.loads(line[len("data: ") :])
         for line in response.get_data(as_text=True).splitlines()
@@ -2301,15 +2306,17 @@ def test_an_order_on_opencode_waits_for_the_traders_card_and_then_runs(client, e
 
     confine("opencode")
     assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(engines.home, "opencode", turn="bridge-call", tool="place_order", args=ORDER)
     outcome: dict[str, Any] = {}
 
     def run() -> None:
         response = client.post(
             STREAM,
-            json={"message": "Buy 1 SBIN", "model_id": body["data"]["id"], "trading_enabled": True},
+            json={
+                "message": "Buy 1 SBIN",
+                "model_id": its_default_row("opencode")["id"],
+                "trading_enabled": True,
+            },
         )
         outcome["text"] = response.get_data(as_text=True)
 
@@ -2359,15 +2366,17 @@ def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked
     monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 2.0)
     confine("opencode")
     assert ask(client, "put", f"{ENGINES}/opencode", {"enabled": True})[0] == 200
-    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": None})
-    assert status == 201, body
     set_knobs(
         engines.home, "opencode", turn="bridge-call", tool="place_order", args=ORDER, progress=False
     )
 
     response = client.post(
         STREAM,
-        json={"message": "Buy 1 SBIN", "model_id": body["data"]["id"], "trading_enabled": True},
+        json={
+            "message": "Buy 1 SBIN",
+            "model_id": its_default_row("opencode")["id"],
+            "trading_enabled": True,
+        },
     )
 
     frames = [
@@ -2383,6 +2392,58 @@ def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked
 
 
 SECOND = "2.5.1"
+
+
+def sessions_asked(home: Path) -> list[str]:
+    path = home / ".oa-fake" / "opencode-rpc.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    asked = (json.loads(line).get("method") for line in lines if line)
+    return [
+        method for method in asked if method in ("session/new", "session/resume", "session/load")
+    ]
+
+
+@requires_agno
+def test_a_chat_opencode_2_could_not_compact_goes_on_after_a_fresh_start(client, engines):
+    model_id = ready_model(client)
+    second_release(engines.home, turn="happy")
+    confine("opencode")
+    conversation_id = turn_frames(client, model_id)[0]["conversation_id"]
+    set_knobs(
+        engines.home,
+        "opencode",
+        version=SECOND,
+        turn="error-said",
+        message="Internal error: Compaction produced no summary",
+    )
+
+    failed = turn_frames(client, model_id, conversation_id)
+    status, body = ask(client, "post", f"/agent/api/conversations/{conversation_id}/fresh-start")
+    set_knobs(engines.home, "opencode", version=SECOND, turn="happy")
+    asked_before = len(sessions_asked(engines.home))
+    answered = turn_frames(client, model_id, conversation_id)
+
+    (error,) = [frame for frame in failed if frame["type"] == "error"]
+    assert (error["kind"], error["message"]) == ("provider", opencode.COMPACTION_FAILED)
+    assert "Start fresh" in error["message"]
+    assert status == 200, body
+    assert answered[-1] == {"type": "done", "reason": "stop"}, answered
+    assert sessions_asked(engines.home)[asked_before:] == ["session/new"]
+
+
+@requires_agno
+def test_a_first_chat_turn_opencode_2_could_not_compact_names_the_models_window(client, engines):
+    model_id = ready_model(client)
+    second_release(
+        engines.home, turn="error-said", message="Internal error: Compaction produced no summary"
+    )
+    confine("opencode")
+
+    failed = turn_frames(client, model_id)
+
+    (error,) = [frame for frame in failed if frame["type"] == "error"]
+    assert (error["kind"], error["message"]) == ("provider", opencode.WINDOW_TOO_SMALL)
+    assert "Start fresh" not in error["message"] and "larger context window" in error["message"]
 
 
 def second_release(home: Path, **knobs: Any) -> None:
@@ -2439,6 +2500,24 @@ class TestSecondRelease:
 
         assert status.signed_in is True and status.account == {"method": "free"}
 
+    def test_a_model_misses_the_sign_in_of_its_provider_unless_it_is_listed_anyway(self):
+        opencode.parse_integrations(integrations(("openai", "OpenAI", "oauth")))
+        listed = {ZEN_FREE, "openai/gpt-6.1"}
+
+        missed = {
+            model: signins.missing(model, listed)
+            for model in (GO, "opencode/gpt-6.2-astra", ZEN_FREE, "openai/gpt-6.2", "bare")
+        }
+        signins.forget()
+
+        assert missed == {
+            GO: "OpenCode Go",
+            "opencode/gpt-6.2-astra": "OpenCode Zen",
+            ZEN_FREE: None,
+            "openai/gpt-6.2": None,
+            "bare": None,
+        }
+
     @pytest.mark.parametrize(
         ("stdout", "code"), [("<<<unexpected>>>", 0), ("{}", 0), ("[]", 1), ('[{"id": 1}]', 0)]
     )
@@ -2493,6 +2572,60 @@ class TestSecondRelease:
         )
         assert opencode.refusal_tools("Tool 'bash' not found. Available tools: none") == ()
         assert opencode.refusal_tools("Tool 'bash' ran.") is None
+
+    @pytest.mark.parametrize(
+        ("text", "name", "refused"),
+        [
+            (
+                'No tool named "bash" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "Bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "read",
+                False,
+            ),
+            (
+                'No tool named "read" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                False,
+            ),
+            (
+                'No tool named "oa_1a2b3c4d_get_quote" is currently available. '
+                "Please use a tool from the available tool list.",
+                "oa_1a2b3c4d_get_quote",
+                False,
+            ),
+            (
+                'No tool named "bash" is currently available. '
+                "Please use a tool from the available tool list.\nand it ran",
+                "bash",
+                False,
+            ),
+            ('Done. No tool named "bash" is currently available.', "bash", False),
+        ],
+    )
+    def test_its_runners_refusal_counts_for_that_very_call_of_a_tool_not_offered(
+        self, text, name, refused
+    ):
+        assert opencode.unoffered_refused_2(text, name, {}) is refused
+        assert opencode.refusal_tools(text) is None
 
     @pytest.mark.parametrize(
         ("kind", "words", "final"),
@@ -2607,6 +2740,36 @@ def test_an_older_opencode_2_reads_as_one_to_update(client, engines):
     assert SECOND in row["reason"]
 
 
+@pytest.mark.parametrize("release", [None, SECOND])
+def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows(
+    engines, capsys, release
+):
+    """For the OpenCode installed, the installer prints the sign-in Agent settings
+    shows: on 2.x ``auth login --standalone`` in OpenAlgo's own profile for this
+    install, on 1.x ``auth login``. Only ``--version`` runs."""
+    if release is not None:
+        second_release(engines.home)
+    rows = discovery.engine_rows(remote_client=True)["engines"]
+    shown = next(row for row in rows if row["kind"] == "opencode")["sign_in_command"]
+    asked = len(calls(engines.home, "opencode"))
+
+    assert engine_sign_in_script().main(["opencode"]) == 0
+
+    assert capsys.readouterr().out == f"{shown}\n"
+    assert [call["argv"] for call in calls(engines.home, "opencode")[asked:]] == [["--version"]]
+    assert ("auth login --standalone" in shown) == (release is not None)
+    if release is not None:
+        assert str(procs.private_home_path(SPEC_2)) in shown
+
+
+def test_the_docker_installer_prints_no_sign_in_for_an_engine_not_installed(engines, capsys):
+    script = engine_sign_in_script()
+
+    assert script.main(["claude_code"]) == 1
+    assert script.main(["no_such_engine"]) == 2
+    assert capsys.readouterr().out == ""
+
+
 @requires_agno
 def test_a_chat_turn_on_opencode_2_reads_the_check_and_calls_the_bridge(client, engines):
     model_id = ready_model(client)
@@ -2659,6 +2822,91 @@ def test_a_program_change_from_opencode_1_to_2_asks_for_the_test_again(client, e
     second_release(engines.home)
 
     assert opencode_row(client)["confinement"] != "confined"
+
+
+def first_release(home: Path, **knobs: Any) -> None:
+    """The fake OpenCode as opencode 1.19, checked again."""
+    set_knobs(home, "opencode", **knobs)
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def go_row_from_opencode_1(client, engines) -> tuple[int, int]:
+    """The default row and an OpenCode Go row, added while opencode 1.19 had the
+    trader's own OpenCode Go sign-in."""
+    first_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+    default_id = ready_model(client)
+    status, body = ask(client, "post", f"{ENGINES}/opencode/models", {"model": GO})
+    assert status == 201, body
+    return default_id, body["data"]["id"]
+
+
+def sign_ins_needed(client) -> dict[str, str | None]:
+    status, body = ask(client, "get", "/agent/api/models")
+    assert status == 200, body
+    return {
+        row["model_name"]: row["sign_in_needed"]
+        for row in body["data"]
+        if row["provider_kind"] == "engine"
+    }
+
+
+GO_SIGN_IN = "Sign in to OpenCode Go for OpenAlgo on the Engines page."
+
+
+def test_a_row_whose_provider_openalgos_opencode_lacks_is_marked_and_refused_alike(client, engines):
+    _default_id, go_id = go_row_from_opencode_1(client, engines)
+    second_release(engines.home, models=[ZEN_FREE])
+    confine("opencode")
+
+    marks = sign_ins_needed(client)
+    with pytest.raises(engine_chat.EngineRefusal) as refused:
+        engine_chat.check_turn(agent_db.get_model(go_id), surface="chat", conversation_id=None)
+    checked = engine_chat.check_engine_model(agent_db.get_model(go_id))
+    signins.forget()
+
+    assert marks == {"opencode/default": None, f"opencode/{GO}": GO_SIGN_IN}
+    assert refused.value.sentence == GO_SIGN_IN
+    assert refused.value.kind == ErrorKind.SIGNED_OUT
+    assert checked == (False, GO_SIGN_IN)
+
+
+def test_a_row_is_not_marked_once_openalgos_opencode_has_its_sign_in(client, engines):
+    _default_id, go_id = go_row_from_opencode_1(client, engines)
+    second_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+    confine("opencode")
+
+    marks = sign_ins_needed(client)
+    turn = engine_chat.check_turn(agent_db.get_model(go_id), surface="chat", conversation_id=None)
+    signins.forget()
+
+    assert marks == {"opencode/default": None, f"opencode/{GO}": None}
+    assert turn.target.model == GO
+
+
+def test_on_opencode_1_a_row_is_never_marked_for_a_sign_in(client, engines):
+    go_row_from_opencode_1(client, engines)
+    first_release(engines.home, models=[ZEN_FREE])
+
+    marks = sign_ins_needed(client)
+    signins.forget()
+
+    assert marks == {"opencode/default": None, f"opencode/{GO}": None}
+
+
+@requires_agno
+def test_a_chat_on_a_marked_row_is_refused_with_the_marks_sentence(client, engines):
+    _default_id, go_id = go_row_from_opencode_1(client, engines)
+    second_release(engines.home, models=[ZEN_FREE])
+    confine("opencode")
+
+    response = client.post(STREAM, json={"message": "What is INFY at?", "model_id": go_id})
+    signins.forget()
+
+    body = response.get_json()
+    assert response.status_code == 400
+    assert (body["kind"], body["message"]) == ("signed_out", GO_SIGN_IN)
+    assert "session/prompt" not in [m.get("method") for m in sent_to_opencode(engines.home)]
 
 
 def test_a_turn_on_opencode_2_starts_only_on_the_last_checks_answer_for_its_program(

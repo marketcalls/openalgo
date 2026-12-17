@@ -128,6 +128,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
+  listModelCatalog: async () => [],
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   getVoiceConfig: async () => ({ data: {} }),
@@ -285,6 +286,7 @@ describe('AgentChat with bots', () => {
     renderAt('/agent?bot=7')
 
     await user.click(await screen.findByRole('button', { name: /^Model GPT-6\.1 Mini/ }))
+    await user.click(await screen.findByRole('menuitem', { name: /^Model: / }))
     await user.click(await screen.findByRole('menuitemradio', { name: /^GPT-6\.1 Sol/ }))
     await user.type(screen.getByLabelText('Message the agent'), 'hello{Enter}')
 
@@ -318,6 +320,7 @@ describe('AgentChat with bots', () => {
     expect(following).toHaveAttribute('title', "Uses Options desk's model")
 
     await user.click(following)
+    await user.click(await screen.findByRole('menuitem', { name: /^Model: / }))
     await user.click(await screen.findByRole('menuitemradio', { name: /^GPT-6\.1 Sol/ }))
     await waitFor(() =>
       expect(api.moved).toEqual([

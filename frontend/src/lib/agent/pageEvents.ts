@@ -55,7 +55,10 @@ function signInKey(provider: unknown): readonly unknown[] | null {
 
 function listen(client: QueryClient) {
   return {
-    engines: () => void client.invalidateQueries({ queryKey: engineQueryKeys.list() }),
+    engines: () => {
+      void client.invalidateQueries({ queryKey: engineQueryKeys.list() })
+      void client.invalidateQueries({ queryKey: agentQueryKeys.models() })
+    },
     conversations: (payload?: ConversationsEvent) => {
       if (typeof payload?.conversation_id === 'number' && typeof payload.running === 'boolean') {
         putChatStep(payload.conversation_id, null)

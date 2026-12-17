@@ -161,18 +161,33 @@ The image does not include it either. Install it inside the container with OpenC
 docker exec -it openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash'
 ```
 
-OpenCode runs its free models with no sign-in. To use a provider you have an account with, sign in once yourself:
+That installer installs OpenCode 1, OpenCode's default. OpenAlgo runs OpenCode 1 and OpenCode 2 alike. To choose OpenCode 2, upgrade the one in the container, or install a pinned OpenCode 2 release with OpenCode's installer for it:
+
+```bash
+docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode upgrade --major
+docker exec -it openalgo-web bash -c 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.1'
+```
+
+Then choose Check again in Agent settings. OpenAlgo then runs OpenCode 2 in a profile of its own, with its own sign-in, apart from OpenCode 1's: sign in again with the command Agent settings shows.
+
+OpenCode runs its free models with no sign-in. To use a provider you have an account with, sign in once yourself, with the command Agent settings shows for your container (`install-docker.sh` prints it too when it installs OpenCode). From OpenCode 2, OpenAlgo runs an OpenCode of its own, with its own sign-ins, apart from any other; its sign-in names this install's folder for it, where `<id>` is a 12-character name OpenAlgo makes once:
+
+```bash
+docker exec -it openalgo-web env HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/home OPENCODE_CONFIG_DIR=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/config OPENCODE_DB=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/data/opencode/opencode.db OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1 OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 OPENCODE_DISABLE_PROJECT_CONFIG=1 USERPROFILE=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/home XDG_CACHE_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/cache XDG_CONFIG_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/config XDG_DATA_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/data XDG_STATE_HOME=/home/appuser/.local/state/openalgo/engines/home-opencode-<id>/state /home/appuser/.opencode/bin/opencode auth login --standalone
+```
+
+With OpenCode 1.x the sign-in is:
 
 ```bash
 docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth login
 ```
 
-Agent settings shows these same commands for your container. The program and your sign-in live on the `openalgo_home` volume, so updating the image keeps them.
+The program and your sign-in live on the `openalgo_home` volume, so updating the image keeps them.
 
 - **A sign-in that waits for a browser on the same machine cannot finish inside the container.** Choose one that gives you a code to paste or takes an API key, or use OpenCode's free models.
 - **OpenCode runs only OpenAlgo's tools**, in the container as on a computer: it runs no command and reads no file, even for a bot whose commands are on, and OpenCode settings in appuser's home do not load.
-- **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout`.
-- **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode`, so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
+- **A sign-in that loads settings from a server stops OpenCode.** OpenCode fetches the settings of such a sign-in (a `wellknown` one) into every session, so OpenAlgo does not run it while one is stored; Agent settings names it. Remove it with the sign-out command Agent settings shows (`auth logout --standalone` in OpenAlgo's folder for it from OpenCode 2, `docker exec -it openalgo-web /home/appuser/.opencode/bin/opencode auth logout` with 1.x).
+- **OpenCode's record of each chat is kept on the `openalgo_home` volume too**, in `/home/appuser/.local/state/openalgo/engines/home-opencode-<id>` (`home-opencode` with 1.x), so a chat goes on after the container is recreated. If that record is gone, the chat starts afresh and says so.
 
 ### Google Antigravity for the Agent (optional)
 
@@ -187,10 +202,10 @@ Then open Agent settings, Engines, and choose Check again: OpenAlgo finds `agy` 
 If you would rather sign in from a terminal, run this in the same home:
 
 ```bash
-docker exec -it openalgo-web env HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 /home/appuser/.local/bin/agy login
+docker exec -it openalgo-web env AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home USERPROFILE=/home/appuser/.local/state/openalgo/engines/home-antigravity/home XDG_CONFIG_HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/config XDG_DATA_HOME=/home/appuser/.local/share /home/appuser/.local/bin/agy login
 ```
 
-- **The `HOME=` part matters.** OpenAlgo runs Antigravity in a home of its own, so your own Antigravity settings, MCP servers, plugins and rules never load in a chat. The sign-in has to be made in that home, which is on the volume, so an image update keeps it. Agent settings shows the command with the right home for your container.
+- **The `HOME=` and `XDG_CONFIG_HOME=` parts matter.** OpenAlgo runs Antigravity in a home of its own, so your own Antigravity settings, MCP servers, plugins and rules never load in a chat. The sign-in has to be made in that home, which is on the volume, so an image update keeps it. Agent settings shows the command with the right home for your container.
 - **Only OpenAlgo's tools.** Before each reply OpenAlgo rewrites Antigravity's settings in that home: its shell, file and web actions are denied and every action of its own must ask, and OpenAlgo refuses each request. Orders are not offered to Antigravity.
 - **An Antigravity administrator policy file** (`/etc/antigravity/admin_settings.json`) in the container keeps Antigravity off, with a sentence naming the file. The image has none.
 
@@ -264,7 +279,7 @@ The script will ask you for:
 - Whether to enable Remote MCP (optional)
 - Whether AI clients connected through Remote MCP may place, modify and cancel live orders (asked only when you enable it; defaults to No)
 - Whether to set up fail2ban (optional, default No)
-- Whether to install Claude Code, Codex and Grok Build in the container for the Agent (optional, default No). It installs them only; you run each sign-in yourself, and the script prints the commands at the end
+- Whether to install Claude Code, Codex, Grok Build, OpenCode and Antigravity in the container for the Agent (optional, default No). It installs them only; you run each sign-in yourself, and the script prints the commands at the end
 - Confirmation to proceed
 
 It does not ask for your broker. After installation, sign in, open **Broker Configuration**, choose your broker and add its keys. Register `https://<your-domain>/<broker>/callback` in your broker's developer console; Broker Configuration shows it when you choose the broker. Reinstalling over an existing `/opt/openalgo` keeps its `.env` and keys.

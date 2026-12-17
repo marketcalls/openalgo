@@ -1075,8 +1075,20 @@ of the system's) are under that folder too (`EngineSpec.private_paths`).
 model only the bridge's tools: bash, read, edit, webfetch, task and the tools
 of the operator's own MCP servers are absent, and a call of one is answered
 "Model tried to call unavailable tool 'invalid'. Available tools: ...".
-OpenCode announces each call as `in_progress` before it looks the tool up, so
-its own calls are judged when they end. Checked against the real program
+opencode 2.5.1's session runner answers it 'No tool named "read" is
+currently available. Please use a tool from the available tool list.'
+(`opencode.UNOFFERED_2`). Its built-in tool input repair runs a call of
+`bash` or `Bash` as one of `shell`, so a bash call's refusal names `shell`
+(`opencode.REPAIRED_2`). That counts as a refusal (`AcpLaunch.denied`,
+`opencode.unoffered_refused_2`) only as the whole text of a failed call
+whose tool it names, or the tool the repair runs that call as, and never
+for a name under OpenAlgo's bridge prefix `oa_`; anything else is a breach.
+Known open risk: a tool OpenCode did run, its shell or a tool of an
+operator's MCP server, could fail with those words as its whole output; CI's
+real-program check configures such a server and requires that OpenCode
+offers the model only the bridge's tools.
+OpenCode announces each call as `in_progress` before it looks the tool up,
+so its own calls are judged when they end. Checked against the real program
 offline, in a home holding a hostile `~/.config/opencode` and `~/.opencode`
 (`"*"` then allow rules, an agent allowing bash and webfetch, a user MCP
 server, an AGENTS.md): a scripted local model asked in turn for bash, read,
@@ -1120,7 +1132,20 @@ OpenAlgo does not know adds.
   replacing an expired key needs them most once one is signed in. OpenAlgo
   never runs either. Errors: the free models' usage limit, an exhausted balance, a
   provider's limit, a lapsed subscription, a refused key (`-32000`) and an
-  unreachable provider each have their own sentence.
+  unreachable provider each have their own sentence. opencode 2.5.1
+  compacts a session before a step once its estimate of the prompt (four
+  characters a token, or the last reply's measured tokens and what came
+  after) passes the model's window less the larger of 15 percent and 16000
+  tokens; when it cannot (its summary is empty, off its template, cut at
+  the output limit or blocked, or its call failed) it answers the prompt
+  with "Internal error: Compaction ...". On a resumed session the trader
+  reads `opencode.COMPACTION_FAILED`, which points to Start fresh (a new
+  session for the chat) or a new chat. On a session the turn opened
+  (`AcpLaunch.fresh_session_error`) the estimate is OpenCode's own
+  instructions and tools with the message, so a new session would meet it
+  again, and the trader reads `opencode.WINDOW_TOO_SMALL`, which names a
+  model with a larger window. Words that name a cause with a sentence of
+  its own, such as a busy service, get that sentence.
 - Models: `opencode models`, one `provider/model` per line, at most 500.
 - Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
   resets, with no total limit. The bridge child sends
@@ -1138,18 +1163,49 @@ OpenAlgo does not know adds.
 - Platforms: Windows, macOS and Linux through npm (`opencode-ai`). In the
   Docker image, OpenCode's own installer (`curl -fsSL
   https://opencode.ai/install | bash`, `Install.native`), which puts the
-  program in `~/.opencode/bin` on the `openalgo_home` volume; its sign-in
-  (`opencode auth login`, shown as `docker exec -it openalgo-web
-  /home/appuser/.opencode/bin/opencode auth login`) stays in its data folder
-  there too. Its private folder, whose database holds the sessions later
+  program in `~/.opencode/bin` on the `openalgo_home` volume, and which
+  `install-docker.sh` offers with the other engines; its sign-in stays on the
+  volume too. That installer installs OpenCode 1 only, OpenCode's default,
+  and `install_command` follows it. A trader chooses OpenCode 2 with
+  `opencode upgrade --major`, or with OpenCode's installer for it (`curl
+  -fsSL https://opencode.ai/v2/install | bash -s -- --version <2.x>`), which
+  puts it at the same path; the next check finds 2.x and OpenAlgo runs it in
+  its own 2.x profile, with a sign-in of its own.
+- Docker sign-in: on 1.x `opencode auth login` (`docker exec -it
+  openalgo-web /home/appuser/.opencode/bin/opencode auth login`); on 2.x
+  `auth login --standalone` with every variable of OpenAlgo's own profile for
+  it, whose folder `home-opencode-<instance>` is this install's
+  (`EngineSpec.private_home_per_instance`), so no fixed line can show it.
+  `install-docker.sh` prints it from the container instead
+  (`scripts/engine_sign_in_command.py`, `discovery.installed_sign_in`): it
+  finds the program, runs only `--version`, and prints `sign_in_command` for
+  that release, the command Agent settings shows.
+- Kept folder: its private folder, whose database holds the sessions later
   turns resume, is kept (`EngineSpec.private_home_kept`): on POSIX it is
-  `<HOME>/.local/state/openalgo/engines/home-opencode`, which in Docker is on
-  the volume, so a chat goes on after a reboot or a recreated container; on
-  Windows it stays under the scratch root in `%LOCALAPPDATA%`. CI's
-  docker-build job installs opencode 1.19.0 in the image with that installer
-  and runs
+  `<HOME>/.local/state/openalgo/engines/home-opencode` (`home-opencode-<instance>`
+  on 2.x), which in Docker is on the volume, so a chat goes on after a reboot
+  or a recreated container; on Windows it stays under the scratch root in
+  `%LOCALAPPDATA%`.
+- CI's docker-build job installs both majors in the image, pinned, each with
+  OpenCode's installer for it. On opencode 1.19.0 it runs
   `test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them`
-  there, failing the job when it does not pass.
+  and requires `scripts/engine_sign_in_command.py` to print the 1.x
+  sign-in. On opencode 2.5.1, after OpenAlgo checks the real program, it runs
+  the same turns in OpenAlgo's own 2.x profile, whose global configuration
+  names the scripted model
+  (`test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them`),
+  and requires the script to print the own-profile `--standalone` command
+  the Engines row shows
+  (`test_the_docker_installer_prints_the_real_opencode_2s_own_sign_in`).
+  With a scripted model that never writes the summary
+  (`test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_session`):
+  on a 32000 token window, which 2.5.1's own prompt and tools fill past its
+  compaction point, a new session's turn reads `opencode.WINDOW_TOO_SMALL`;
+  on the 200000 token window, a long message on a resumed session reads
+  `opencode.COMPACTION_FAILED`, and the next message on a new session, as
+  after Start fresh, is answered. The other real turns use the 200000 token
+  window. Each step fails the job
+  when a check does not pass or does not run.
 - Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
   with `-32603` "OpenCode service failure" from its `session` service, which
   `AcpLaunch.session_gone` reads as gone, so the turn starts a new session.
@@ -1436,9 +1492,10 @@ bridge's bearer token included, so it goes to the null device.
   finish after the code; Cancel and every ending kill the tree. Signed in
   is `agy login --status` in that home. The terminal command (`agy login`
   with OpenAlgo's home and agy's switches; `docker exec -it <container> env
-  HOME=<home> AGY_CLI_DISABLE_AUTO_UPDATE=true
-  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login` in Docker) stays as the
-  fallback. agy 1.5.30 keeps
+  AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+  HOME=<home> USERPROFILE=<home> XDG_CONFIG_HOME=<config>
+  XDG_DATA_HOME=<data> agy login` in Docker, every variable a turn's agy is
+  set) stays as the fallback. agy 1.5.30 keeps
   its sign-in in the OS keyring under one entry per machine whatever its home
   (Windows Credential Manager's `gemini:antigravity`), so every agy child and
   every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the
@@ -1459,9 +1516,33 @@ bridge's bearer token included, so it goes to the null device.
   that needs the trader's approval.
 - Memory: capped at 4 GB.
 - Platforms: Windows, macOS and Linux (x64 and arm64, glibc and musl), through
-  Google's installer, and in the Docker image: CI installs the real agy in the
-  image as appuser and checks that it starts in its kept home and answers an
-  ACP `initialize` (no session, no prompt, no sign-in).
+  Google's installer. In the Docker image, Google's installer (`docker exec -it
+  openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh |
+  bash'`, which `install-docker.sh` offers with the other engines) puts the
+  program in `~/.local/bin` on the `openalgo_home` volume. The sign-in is
+  Agent settings' Sign in with Google, or the terminal command above, which
+  Agent settings, `install-docker.sh` and `install/Docker-install-readme.md`
+  show alike (`discovery.sign_in_command`). It stays as a file in OpenAlgo's
+  kept home for agy (`EngineSpec.private_home_kept`), which in Docker is on
+  the volume too, so a recreated container keeps it.
+- CI's docker-build job, signed out and with no prompt, on agy 1.5.31 pinned
+  (`AGY_VERSION`): Google's installer runs as appuser on a home volume, and
+  when it installs another release, the pinned release's binary, checked
+  against Google's SHA-512, is put at the same path (the installer has no
+  version switch). Then the real agy must: be found in `~/.local/bin` and read
+  signed out through file-token storage in the kept home, both folders 0700,
+  with no sign-in file and nothing written in appuser's own `~/.gemini`
+  (`test_the_real_agy_is_found_where_its_installer_puts_it_and_reads_signed_out`);
+  answer `initialize` started as a turn starts it; run a turn on OpenAlgo's
+  settings, MCP configuration and agent and refuse its session with `-32000`,
+  which the turn shows as signed out
+  (`test_a_turn_on_the_real_agy_runs_on_openalgos_settings_and_ends_signed_out`);
+  be found with that home as it was by a second container on the same volume;
+  and stay off at its status check and at a turn's start when root leaves
+  `/etc/antigravity/admin_settings.json` or a sign-in file of root's in the
+  kept home (`test_what_root_left_in_the_container_keeps_the_real_agy_off`).
+  Without a sign-in agy goes no further than `session/new`, so no model, tool
+  or plugin of agy's runs in CI; a signed-in turn is the trader's own check.
 
 ### Confinement
 
@@ -2733,8 +2814,10 @@ Changes to existing data:
 - **`PROVIDER_KINDS` gains `"engine"`** (`database/agent_db.py:105`), with no
   migration.
   - `POST /models` refuses `provider_kind: "engine"`
-    (`blueprints/agent.py:605`); only "Add as model" on a confined engine
-    creates one, with `model_name = "<kind>/<model or default>"`.
+    (`blueprints/agent.py:605`); only `engine_chat.add_engine_model` on a
+    confined engine creates one, with `model_name = "<kind>/<model or
+    default>"`: a pick in the chat's model menu, and the default row the
+    trader's switch-on or Test adds to an engine with no row.
   - `resolve_model` re-checks `ag_engine.enabled` and the fingerprint at turn
     time; the chat route re-checks the switch, the Test, `cannot_confine`,
     the program and the fingerprint (`engine_chat.turn_refusal`).
@@ -2763,8 +2846,8 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | start the single-flight refresh; 202 |
-| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint |
-| `POST /engines/<kind>/models` | "Add as model": `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 400 for an engine that is off or not `confined` |
+| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint; switching on an engine with no model row adds its `<kind>/default` row, once, and so does the Test button while it is on (never the Test after an update) |
+| `POST /engines/<kind>/models` | `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 409 for a model that already has a row, so `{model: null}` is a 409 once the switch-on added the default row; 400 for an engine that is off or not `confined`. The chat's model menu adds through `POST /model-catalog/pick`, which calls the same function and answers with the existing row on that 409 |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
 | `GET /engines/<kind>/sign-in` | flow status; read again on each `agent_sign_in` event for the engine |
@@ -2844,7 +2927,7 @@ either.
     | `signed_out` | the server-correct command, or "Sign in" with `DeviceCodeCard` for a started login |
     | `untested` | Test; the result sentence |
     | `cannot_confine` | "OpenAlgo cannot yet keep <title>'s own file and shell tools switched off, so it cannot be turned on for chats." and the reason; no Enable |
-    | `ready` | version, path, Test again, Enable, and "Add as model" |
+    | `ready` | version, path, Test again and Enable; its models are picked in the chat's model menu |
 
   - The copy says "on the machine running OpenAlgo" wherever a command is
     shown, and that the engine keeps its own history in its CLI.
@@ -3224,7 +3307,9 @@ filled in, with its confinement verdict beside it; and these cases:
     answers with the kept-off sentence.
   - **`PUT /engines/<kind>` takes `{enabled}` or `{cli_path}`, one at a
     time;** both together is a 400.
-  - **"Add as model" is `POST /engines/<kind>/models {model}`**, with `null`
+  - **"Add as model" is `POST /engines/<kind>/models {model}`** (the Engines
+    page no longer shows it: the chat's model menu adds an engine's model,
+    and switching on an engine with no row adds its default), with `null`
     for the engine's own default (`<kind>/default`, shown as "<title>: its
     default model"). The preview must be on (a 400 before any row is written
     otherwise, even for an engine still saved as on), the engine on and the

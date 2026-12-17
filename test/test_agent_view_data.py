@@ -415,6 +415,23 @@ class TestAConnectorRead:
         assert refused.value.status == status
         assert screener.client.calls == []
 
+    def test_a_tool_only_a_connectors_own_view_may_call_is_never_read(self, screener):
+        screener.connector = _connector(source="custom")
+        screener.client.listed = [
+            *LISTED,
+            {
+                "name": "view_state",
+                "annotations": {"readOnlyHint": True},
+                "_meta": {"ui": {"visibility": ["app"]}},
+            },
+        ]
+
+        with pytest.raises(views.ViewRefused) as refused:
+            view_connectors.read(_context(), "screener", "view_state", {})
+
+        assert refused.value.status == 403 and "own view" in refused.value.message
+        assert screener.client.calls == []
+
     def test_a_custom_connectors_tool_marked_read_only_is_read(self, screener):
         screener.connector = _connector(source="custom")
         data, _label = view_connectors.read(_context(), "screener", "top_gainers", {})

@@ -28,6 +28,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     scratch_agent_db,
     signed_in,
     wait_until,
@@ -113,12 +114,10 @@ def chat(monkeypatch, tmp_path):
     app = agent_app()
     client = signed_in(app, USER)
     assert client.put(f"{API}/engines/claude_code", json={"enabled": True}).status_code == 200
-    added = client.post(f"{API}/engines/claude_code/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
     yield types.SimpleNamespace(
         app=app,
         client=client,
-        engine_id=added.get_json()["data"]["id"],
+        engine_id=its_default_row()["id"],
         api_id=created["id"],
         home=iso.home,
     )

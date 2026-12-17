@@ -19,7 +19,8 @@ import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { builtinBot } from '@/test/botFixtures'
 import * as candleCharts from '@/test/candleChartHarness'
 import { claudeSnapshot, engineModelRow, listing, modelRow } from '@/test/engineFixtures'
-import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { modelInMenu } from '@/test/modelMenu'
+import { fireEvent, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import AgentChat from './AgentChat'
 
 let replies: AgentFrame[] = []
@@ -156,6 +157,7 @@ const usageSetting = vi.hoisted(() => ({ on: true }))
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => models,
+  listModelCatalog: async () => [],
   listCatalogModels: async () => ({ available: false, provider: null, data: [] }),
   getSettings: async () => ({
     data: { trading_enabled: false, show_usage: usageSetting.on, show_tool_calls: true },
@@ -190,16 +192,12 @@ function wrap(node: ReactElement) {
 
 async function apiRowInPicker(trigger: RegExp) {
   await userEvent.click(await screen.findByRole('button', { name: trigger }))
-  const rail = await screen.findByRole('group', { name: 'Providers' })
-  await userEvent.click(within(rail).getByRole('menuitemradio', { name: 'OpenAI' }))
-  return screen.findByRole('menuitemradio', { name: /^GPT-6\.1 Sol/ })
+  return modelInMenu(/^OpenAI/, /^GPT-6\.1 Sol/)
 }
 
-/** The engine's model row, after opening the engine in the picker's rail. */
+/** The engine's model row, after browsing the engine in the open model menu. */
 async function claudeCodeRow() {
-  const rail = await screen.findByRole('group', { name: 'Providers' })
-  await userEvent.click(await within(rail).findByRole('menuitemradio', { name: 'Claude Code' }))
-  return screen.findByRole('menuitemradio', { name: /Claude Code: its default model/ })
+  return modelInMenu(/^Claude Code/, /Claude Code: its default model/)
 }
 
 /** Give the new chat Claude Code before its first message. */
@@ -254,12 +252,15 @@ describe('AgentChat engine conversations', () => {
     await waitFor(() => expect(screen.getAllByText('900 in').length).toBeGreaterThan(0))
     expect(screen.queryByText(/billed to/)).not.toBeInTheDocument()
 
-    const apiRow = await apiRowInPicker(/^Model GPT-6\.1 Sol/)
-    expect(apiRow).toHaveAttribute('aria-disabled', 'true')
-    expect(apiRow).toHaveAttribute('title', API_REFUSED)
-    const followRow = screen.getByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
+    await userEvent.click(await screen.findByRole('button', { name: /^Model GPT-6\.1 Sol/ }))
+    const followRow = await screen.findByRole('menuitemradio', { name: /^Use OpenAlgo's model/ })
     expect(followRow).toHaveAttribute('aria-disabled', 'true')
     expect(followRow).toHaveAttribute('title', API_REFUSED)
+    const apiRow = await modelInMenu(/^OpenAI/, /^GPT-6\.1 Sol/)
+    expect(apiRow).toHaveAttribute('aria-disabled', 'true')
+    expect(apiRow).toHaveAttribute('title', API_REFUSED)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Back' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Back' }))
     expect(await claudeCodeRow()).not.toHaveAttribute('aria-disabled')
   })
 
@@ -286,7 +287,7 @@ describe('AgentChat engine conversations', () => {
 
     const before = await apiRowInPicker(/^Model GPT-6\.1 Sol/)
     expect(before).not.toHaveAttribute('aria-disabled')
-    await user.keyboard('{Escape}')
+    await user.keyboard('{Escape}{Escape}')
     await pickClaudeCode()
 
     await user.type(screen.getByLabelText('Message the agent'), 'hello{Enter}')
@@ -297,7 +298,7 @@ describe('AgentChat engine conversations', () => {
 
     const pinned = await apiRowInPicker(/^Model Claude Code/)
     expect(pinned).toHaveAttribute('title', API_REFUSED)
-    await user.keyboard('{Escape}')
+    await user.keyboard('{Escape}{Escape}')
 
     // A new chat follows its bot again, here the built-in one on the default model.
     await user.click(screen.getByRole('button', { name: 'New chat' }))
