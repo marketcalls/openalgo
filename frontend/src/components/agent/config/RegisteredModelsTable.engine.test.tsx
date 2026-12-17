@@ -105,7 +105,8 @@ describe('RegisteredModelsTable and engine rows', () => {
   })
 
   it("links a row whose sign-in OpenAlgo's OpenCode lacks to the Engines page, and keeps the row", async () => {
-    const goSignIn = 'Sign in to OpenCode Go for OpenAlgo on the Engines page.'
+    const goSignIn =
+      'Sign in to OpenCode Go on the machine running OpenAlgo, as the Engines page shows.'
     models = [
       claudeRow({
         id: 4,

@@ -261,7 +261,8 @@ describe('ModelPicker pages', () => {
   })
 
   it("marks a model whose sign-in OpenAlgo's OpenCode lacks, links the Engines page, and still picks it", async () => {
-    const goSignIn = 'Sign in to OpenCode Go for OpenAlgo on the Engines page.'
+    const goSignIn =
+      'Sign in to OpenCode Go on the machine running OpenAlgo, as the Engines page shows.'
     getEngines.mockImplementation(async () =>
       listing([opencodeSnapshot({ enabled: true, confinement: 'confined' })])
     )
@@ -304,7 +305,8 @@ describe('ModelPicker pages', () => {
   })
 
   it("says on the trigger and the first page why a marked model's turn would be refused", async () => {
-    const goSignIn = 'Sign in to OpenCode Go for OpenAlgo on the Engines page.'
+    const goSignIn =
+      'Sign in to OpenCode Go on the machine running OpenAlgo, as the Engines page shows.'
     getEngines.mockImplementation(async () =>
       listing([opencodeSnapshot({ enabled: true, confinement: 'confined' })])
     )

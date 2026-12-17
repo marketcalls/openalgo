@@ -39,7 +39,8 @@ waits on a probe and returns::
           "update_command": str | None,   # set when outdated
           "sandbox_blocked": bool,        # the CLI's own sandbox refused to start (Linux)
           "sign_in_kind": "terminal" | "device" | "pasted_code",
-          "sign_in_command": str | None,  # absolute path, server prefix when needed
+          "sign_in_command": str | None,  # absolute path, server prefix when needed;
+                                          # None while the spec's refuse holds
           "sign_out_command": str | None,
           "command_prompt_forms": {str: str},  # Windows: a command above -> its Command Prompt form
           "docs_url": str,
@@ -82,7 +83,7 @@ from subprocess import list2cmdline
 from typing import Any
 
 from services.agent import events
-from services.agent.engines import procs
+from services.agent.engines import procs, standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.models import EngineModels, engine_models, outdated_models
 from services.agent.engines.models import forget as forget_models
@@ -281,7 +282,9 @@ def login_shell_path(source: Mapping[str, str] | None = None) -> list[str]:
 def build_search_path(
     source: Mapping[str, str] | None = None, *, login_shell: bool = True
 ) -> tuple[str, ...]:
-    """``PATH``, then the login shell's ``PATH``, then known folders that exist.
+    """``PATH``, then the login shell's ``PATH``, then known folders that exist,
+    then the folder of each engine program OpenAlgo installed for itself whose
+    program still matches its pin (:mod:`services.agent.engines.standalone`).
 
     Blocks for up to :data:`LOGIN_SHELL_TIMEOUT_S`; call from a real thread.
     """
@@ -290,6 +293,7 @@ def build_search_path(
     if login_shell:
         entries.extend(login_shell_path(source))
     entries.extend(str(folder) for folder in known_folders(source=source) if folder.is_dir())
+    entries.extend(str(folder) for folder in standalone.verified_folders(source=source))
     seen: set[str] = set()
     out: list[str] = []
     for entry in entries:
@@ -1596,6 +1600,26 @@ def own_sign_in(spec: EngineSpec, *, out: bool = False) -> str:
     return f"the sign-{'out' if out else 'in'} command Agent settings shows for {spec.title}"
 
 
+def installed_sign_in(spec: EngineSpec, ctx: CommandContext, *, dirs: Iterable[str]) -> str | None:
+    """The terminal sign-in Agent settings shows in ``ctx`` for ``spec``'s program
+    found in ``dirs``, for the release it reports (:meth:`EngineSpec.at_version`),
+    or None when none is found or answers. Runs only ``--version``, so no sign-in
+    or server of the program's own starts. Real threads only."""
+    dirs = list(dirs)
+    found = find_candidates(spec, dirs, source=os.environ)
+    if not found:
+        return None
+    try:
+        cwd, tmp = probe_dirs()
+        env = child_env(spec, "version", search_path=os.pathsep.join(dirs), tmp_dir=tmp)
+    except ScratchRootError:
+        return None
+    chosen = _choose_copy(spec, found, dirs=dirs, source=os.environ, env=env, cwd=cwd)
+    if isinstance(chosen, EngineState):
+        return None
+    return sign_in_command(spec.at_version(chosen.version), str(chosen.path), ctx)
+
+
 def sign_out_command(
     spec: EngineSpec, path: str | None, ctx: CommandContext, *, spoken: bool = False
 ) -> str | None:
@@ -1705,7 +1729,11 @@ def _row(spec: EngineSpec, state: EngineState | None, ctx: CommandContext) -> di
             else None
         ),
         sandbox_blocked=state.sandbox_blocked,
-        sign_in_command=sign_in_command(spec, state.path, ctx) if state.installed else None,
+        sign_in_command=(
+            sign_in_command(spec, state.path, ctx)
+            if state.installed and not (sign_in and sign_in.refused)
+            else None
+        ),
         sign_out_command=sign_out_command(spec, state.path, ctx) if state.installed else None,
         command_prompt_forms=command_prompt_forms(spec, state, ctx),
         models=_models_row(state.models),

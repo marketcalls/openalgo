@@ -539,7 +539,8 @@ export function AgentPanel({
     removeCompaction,
   } = useAgentStream({
     surface: 'chart',
-    modelId,
+    // Null follows the built-in bot's model, which the server reads at the turn.
+    modelId: chatModel ?? pick,
     reasoningEffort: effort === 'off' ? null : effort,
     // The server ANDs this with the operator's own trading setting, and every
     // order tool pauses the run for the approval card before reaching a broker.

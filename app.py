@@ -151,7 +151,6 @@ from database.scalping_db import init_db as ensure_scalping_tables_exists
 from database.settings_db import init_db as ensure_settings_tables_exists
 from database.strategy_module_db import init_db as ensure_strategy_module_tables_exists
 from database.symbol import init_db as ensure_master_contract_tables_exists
-from database.telegram_db import get_bot_config
 from database.traffic_db import init_logs_db as ensure_traffic_logs_exists
 from database.user_db import init_db as ensure_user_tables_exists
 from database.watchlist_db import init_db as ensure_watchlist_tables_exists
@@ -1028,7 +1027,7 @@ def setup_environment(app):
             try:
                 from services.agent.engines import procs as engine_procs
 
-                engine_procs.protect_existing_root()
+                engine_procs.protect_existing_root_in_background()
             except Exception:
                 logger.exception("Could not make the engines' folder this account's alone")
 
@@ -1089,28 +1088,13 @@ def setup_environment(app):
             except Exception as e:
                 logger.error(f"Error checking analyzer mode on startup: {e}")
 
-            # Auto-start Telegram bot if it was active (after DB tables exist).
-            # initialize_bot_sync is the one entry point: which validation path
-            # it takes for this runtime is the service's decision, so this
-            # block no longer inspects the runtime or builds an event loop.
+            # Bring the Telegram bot back if the trader left it running (after
+            # the DB tables exist). Returns at once; the bot's own thread keeps
+            # trying until Telegram answers.
             try:
-                bot_config = get_bot_config()
-                if bot_config.get("is_active") and bot_config.get("bot_token"):
-                    logger.debug("Auto-starting Telegram bot (background)...")
-
-                    success, message = telegram_bot_service.initialize_bot_sync(
-                        token=bot_config["bot_token"]
-                    )
-                    if success:
-                        success, message = telegram_bot_service.start_bot()
-                        if success:
-                            logger.debug(f"Telegram bot auto-started successfully: {message}")
-                        else:
-                            logger.error(f"Failed to auto-start Telegram bot: {message}")
-                    else:
-                        logger.error(f"Failed to initialize Telegram bot: {message}")
-            except Exception as e:
-                logger.error(f"Error auto-starting Telegram bot: {e}")
+                telegram_bot_service.resume_after_restart()
+            except Exception:
+                logger.exception("Could not resume the Telegram bot after the restart")
 
             try:
                 from services.update_check import checker as update_checker

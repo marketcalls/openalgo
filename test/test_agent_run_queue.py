@@ -950,6 +950,29 @@ class TestChecksWaitingForATurn:
         assert run_queue.waiting_line(check) is None
         turns.end_all()
 
+    def test_run_now_of_a_check_leaves_its_waiting_run_what_it_found(
+        self, checks: list[str]
+    ) -> None:
+        made(1)
+        made(2)
+        check = a_check(3)
+        turns = Turns()
+        now = ticks(turns, NOW, 3)
+        assert len(checks) == 1
+        turns.end_oldest()
+
+        outcome, error = routines.run_now(check, USER, turns)
+
+        assert error is None
+        assert outcome == TurnStart(started=True)
+        assert len(checks) == 2
+        assert run_queue.waiting_line(check) is not None
+        turns.end_all()
+        tick(turns, now)
+        assert len(checks) == 2
+        assert FOUND in turns.messages[-1]
+        turns.end_all()
+
     def test_run_now_of_a_check_with_no_turn_free_is_skipped_and_says_why(
         self, checks: list[str]
     ) -> None:

@@ -8,7 +8,7 @@ module holds data only and starts no process.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -133,6 +133,15 @@ class AcpLaunch:
             has is one of the turn's bridge tools; one that is not is a breach.
         error_sentence: The trader's sentence for an error the engine
             answered the prompt with, by its code and words.
+        fresh_session_error: Read before ``error_sentence`` for an error the
+            engine answered the prompt with on a session this turn opened,
+            for an error whose way on differs there; None from it reads
+            ``error_sentence``.
+        fresh_session_error_after_tools: Read before ``fresh_session_error``
+            once a call of a tool the turn's bridge offers has reached the
+            bridge and ended, for an error whose way on differs when the
+            reply's own tool results are in that session; None from it reads
+            ``fresh_session_error``.
         session_gone: Whether the error the engine answered a resume or a
             load with says it no longer has that session, where its words do
             not say so; the turn then starts a new session.
@@ -173,11 +182,21 @@ class AcpLaunch:
         denied: Reads the engine's answer for a call of its own that a deny
             rule of its configuration refused: a call that failed with exactly
             that answer ran nothing. Any other failure is a breach.
-        agent_commands: The commands the engine offers when it runs the agent
-            OpenAlgo gave it. Security invariant: a session that offers any
-            other command runs another agent, with tools of its own, and a
-            tool call before the engine has said which commands it offers
-            comes from an agent OpenAlgo cannot name; either refuses the turn.
+        agent_commands: The commands the engine offers whenever it runs the
+            agent OpenAlgo gave it; None when it names none. Security
+            invariant: a session runs that agent only if it offers each of
+            them, nothing outside them and ``engine_commands``, no command
+            twice and none of ``default_agent_commands`` but these
+            (:meth:`offered_by_its_agent`). Any other list may come from
+            another agent, with tools of its own, and a tool call before the
+            engine has said which commands it offers comes from an agent
+            OpenAlgo cannot name; either refuses the turn.
+        engine_commands: Commands the engine adds to the list of every agent
+            it runs and answers itself, with neither the model nor a tool; a
+            session may offer them or not.
+        default_agent_commands: The commands the engine's own default agent
+            offers. One that ``agent_commands`` does not hold refuses the
+            turn, even when ``engine_commands`` holds it.
     """
 
     args: tuple[str, ...]
@@ -186,6 +205,8 @@ class AcpLaunch:
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
+    fresh_session_error: ErrorSentence | None = None
+    fresh_session_error_after_tools: ErrorSentence | None = None
     session_gone: Callable[[Mapping[str, Any]], bool] | None = None
     stderr_failure: StderrFailure | None = None
     info_failure: InfoFailure | None = None
@@ -198,3 +219,16 @@ class AcpLaunch:
     call_name: CallName | None = None
     denied: Denied | None = None
     agent_commands: frozenset[str] | None = None
+    engine_commands: frozenset[str] = frozenset()
+    default_agent_commands: frozenset[str] = frozenset()
+
+    def offered_by_its_agent(self, names: Sequence[str | None]) -> bool:
+        """Whether a session that offers ``names`` runs the agent OpenAlgo gave the engine."""
+        required = self.agent_commands or frozenset()
+        offered = set(names)
+        return (
+            len(offered) == len(names)
+            and required <= offered
+            and offered <= required | self.engine_commands
+            and not offered & (self.default_agent_commands - required)
+        )

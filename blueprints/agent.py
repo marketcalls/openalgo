@@ -140,6 +140,7 @@ from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
@@ -2552,10 +2553,14 @@ def _engine_snapshot(
         "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
+        "own_copy": engine_standalone.state_of(spec),
         "models": _engine_models(row["models"]),
         "models_note": (row["models"] or {}).get("note"),
         "test_model": test_model,
         "test_note": engine_chat.safety_test_note(spec.kind, test_model),
+        "command_sandbox": engine_chat.command_sandbox_view(
+            spec, saved.get("confined_fingerprint"), row["version"]
+        ),
         "checked_at": _unix_seconds(row["checked_at"]),
     }
 
@@ -2734,6 +2739,34 @@ def refresh_engines():
         logger.exception("Could not start an engine refresh")
         return _error("OpenAlgo could not start a new check. Try again.", 500)
     return _ok({"data": {"refreshing": True}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/install", methods=["POST"])
+@check_session_validity
+@_test_limit
+def install_engine(kind: str):
+    """Install the engine's pinned release for OpenAlgo's own use, for a machine
+    with no copy of its own. Returns at once: the download and its checks run
+    in the background, the snapshot's ``own_copy`` shows them, and a check
+    follows when they end.
+
+    Returns:
+        202 ``{data: {own_copy}}``; 404 for an engine with no release for this
+        machine; 409 while one installs.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if engine_standalone.offered(spec) is None:
+        return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    paths = engine_discovery.saved_cli_paths(settings)
+    started = engine_standalone.start_install(spec, lambda: engine_discovery.request_refresh(paths))
+    if not started:
+        return _error(f"OpenAlgo is installing {spec.title} already.", 409)
+    return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 
 
 @agent_bp.route("/api/engines/<kind>", methods=["PUT"])
@@ -5016,7 +5049,7 @@ def _answer_approval(username: str, item: dict, approve: bool, note: str | None)
         "run_id": item["run_id"],
         "session_id": card.get("session_id"),
         "conversation_id": item["conversation_id"],
-        "surface": _asked_surface(item["conversation_id"], username),
+        "surface": _asked_surface(item["conversation_id"], username, inbox.kept_question_id(card)),
         "decisions": [
             {
                 "id": requirement.get("tool_call_id") or requirement.get("id"),
@@ -5053,17 +5086,33 @@ def _surface_of_chat(conversation_id: Any, username: str) -> str:
     return "chat" if row is None else agent_db.answered_surface(row)
 
 
-def _asked_surface(conversation_id: Any, username: str) -> str:
-    """The surface the conversation's last turn was asked on, which its run resumes on.
+def _asked_surface(conversation_id: Any, username: str, question_id: int | None) -> str:
+    """The surface the turn of an Inbox item was asked on, which its run resumes on.
 
     A row written before turns recorded their surface falls back to where the
     conversation is answered.
     """
     try:
-        last_user = _turn_question_row(int(conversation_id))
+        asked = _question_row(int(conversation_id), question_id)
     except (TypeError, ValueError):
-        last_user = {}
-    return _run_options_of(last_user).surface or _surface_of_chat(conversation_id, username)
+        asked = {}
+    return _run_options_of(asked).surface or _surface_of_chat(conversation_id, username)
+
+
+def _question_row(conversation_id: int, question_id: int | None) -> dict[str, Any]:
+    """The message a paused turn was asked with, by the id its Inbox item kept when the
+    turn paused; the chat's newest question for an item that kept none.
+
+    SECURITY: only a question of this chat that started a turn is taken, so the
+    resumed run gets that turn's run options and no other row's.
+    """
+    if question_id is not None:
+        for row in agent_db.list_messages(conversation_id, through=question_id):
+            if row.get("id") == question_id:
+                if row.get("role") == "user" and not row.get("sent_mid_turn"):
+                    return dict(row)
+                break
+    return _turn_question_row(conversation_id)
 
 
 def _queue_refusal_code(queue_error: str | None) -> int:
@@ -5080,7 +5129,12 @@ def _answer_question(username: str, item: dict, text: str, trading: bool):
         conversation_id,
         username,
         text,
-        {"trading_enabled": trading, "surface": _asked_surface(conversation_id, username)},
+        {
+            "trading_enabled": trading,
+            "surface": _asked_surface(
+                conversation_id, username, inbox.kept_question_id(item.get("card") or {})
+            ),
+        },
     )
     if queued is None:
         inbox.release(int(item["id"]))
@@ -6414,6 +6468,7 @@ def _stream_response(
                 questions=recorder.questions(),
                 link=recorder.connector_page() if unattended is not None else None,
                 trading=trading,
+                run_id=recorder.run_id,
             ),
         )
 
@@ -8132,7 +8187,9 @@ class _TurnBot:
                 lambda: self._context(username),
             )
         )
-        found = [bots.section(replace(self.bot, name=context.name))]
+        found: list[prompts.PromptSection | None] = [
+            bots.section(replace(self.bot, name=context.name))
+        ]
         if self.setup:
             found.append(bot_setup.SECTION)
         if bots.may_use(self.bot, memory.TOOLKIT):
@@ -8144,6 +8201,7 @@ class _TurnBot:
         if self.chart_away:
             found.append(prompts.CHART_AWAY_SECTION)
         found.append(reports.section(conversation_id, username))
+        found.append(reports.code_output_section(conversation_id))
         return tuple(section for section in found if section is not None)
 
     def _context(self, username: str) -> turn_context.BotContext:
@@ -8972,7 +9030,7 @@ def _resume_paused_run(
     # the user row the way the operator's message does; a value the client did
     # send still wins, because it is the fresher one. The chart context needs
     # no such recovery: it rode the operator's message, which the run replays.
-    last_user = _turn_question_row(conversation_id)
+    last_user = _question_row(conversation_id, inbox.question_of_run(username, run_id))
     stored = _run_options_of(last_user)
     effort = effort or stored.effort
     # Both have to agree. The stored value is the switch the operator set on the

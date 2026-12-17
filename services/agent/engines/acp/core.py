@@ -54,7 +54,7 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
 from services.agent.engines.acp import sessions
-from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
+from services.agent.engines.acp.launch import AcpLaunch, ErrorSentence, ModelFailure
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
@@ -259,9 +259,15 @@ def no_pictures(title: str) -> str:
 
 def other_agent(title: str) -> str:
     return (
-        f"{title} did not start with OpenAlgo's own agent, so OpenAlgo stopped the reply "
-        f"before {title} could use tools of its own. Try again."
+        f"OpenAlgo could not confirm that {title} runs OpenAlgo's own agent, so OpenAlgo "
+        f"stopped the reply before {title} could use tools of its own. Try again; if it "
+        "happens again, update OpenAlgo."
     )
+
+
+def _command_name(item: object) -> str | None:
+    name = item.get("name") if isinstance(item, dict) else None
+    return name if isinstance(name, str) else None
 
 
 @dataclass
@@ -384,6 +390,7 @@ class AcpStream:
         self._occupied: Path | None = None
         self._loading = False
         self._fresh = True
+        self._bridge_answered = False
         self._prompt_sent = False
         self._started = False
         self._ended = False
@@ -655,7 +662,7 @@ class AcpStream:
         saved = self._fork
         doomed = [session, saved] if breached and saved is not None else [session]
         copy = None if breached or saved is not None else session
-        settled = sessions.settle(title, launched, doomed, fork=copy)
+        settled = sessions.settle(self._spec, launched, doomed, fork=copy)
         if session in settled.deleted:
             sessions.mark_settled(self._spec, session)
         else:
@@ -815,6 +822,7 @@ class AcpStream:
             logger.warning(f"{self._spec.title} forked a stopped session without a usable id")
             return self._cancelled()
         self._fork = fork
+        sessions.record_made(self._spec, fork)
         _copy_given(original, fork)
         self._session_id = self._reported = fork
         params = {"sessionId": original}
@@ -822,6 +830,8 @@ class AcpStream:
 
     def _deleted(self) -> Step:
         self._original_gone = True
+        if self._prompted is not None:
+            sessions.forget_made(self._spec, self._prompted)
         return self._cancelled()
 
     def _fork_failed(self, method: str, text: object) -> Step:
@@ -905,6 +915,8 @@ class AcpStream:
             )
         self._session_id = session_id
         self._fresh = session_id != self._request.session_id
+        if self._fresh:
+            sessions.record_made(self._spec, session_id)
         step = Step(list(self._notices))
         self._notices = []
         if not _SESSION_ID.fullmatch(session_id):
@@ -1031,8 +1043,7 @@ class AcpStream:
 
     def _error_frame(self, error: Mapping[str, Any]) -> Error:
         title = self._spec.title
-        hook = self._launch.error_sentence
-        said = hook(error, self._model or self._request.model) if hook is not None else None
+        said = self._said(error)
         if said is not None:
             kind, sentence = said
             return Error(message=sentence, kind=kind)
@@ -1051,6 +1062,21 @@ class AcpStream:
             f"it said: {masked(detail)}"
         )
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
+
+    def _said(self, error: Mapping[str, Any]) -> tuple[str, str] | None:
+        model = self._model or self._request.model
+        for hook in self._error_sentences():
+            said = hook(error, model) if hook is not None else None
+            if said is not None:
+                return said
+        return None
+
+    def _error_sentences(self) -> tuple[ErrorSentence | None, ...]:
+        launch = self._launch
+        if not self._fresh:
+            return (launch.error_sentence,)
+        after = launch.fresh_session_error_after_tools if self._bridge_answered else None
+        return (after, launch.fresh_session_error, launch.error_sentence)
 
     def _update(self, params: Mapping[str, Any]) -> Step:
         if self._session_id is not None and params.get("sessionId") != self._session_id:
@@ -1112,16 +1138,15 @@ class AcpStream:
         return self._refuse(other_agent(title), ErrorKind.INTERNAL)
 
     def _offered_commands(self, offered: object) -> Step:
-        wanted = self._launch.agent_commands
-        if wanted is None:
+        if self._launch.agent_commands is None:
             return Step()
         items = offered if isinstance(offered, list) else []
-        names = [item.get("name") if isinstance(item, dict) else None for item in items]
-        if len(names) != len(wanted) or set(names) != wanted:
+        names = [_command_name(item) for item in items]
+        if not self._launch.offered_by_its_agent(names):
             shown = ", ".join(bounded_text(str(name), MAX_NAME_CHARS) for name in names[:16])
             logger.warning(
-                f"{self._spec.title} offered {len(names)} commands ({shown}) where OpenAlgo's "
-                f"agent offers {len(wanted)}; reply stopped"
+                f"{self._spec.title} offered {len(names)} commands ({shown}), which are not "
+                "those of OpenAlgo's agent; reply stopped"
             )
             return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
         self._commands = tuple(str(name) for name in names)
@@ -1223,6 +1248,7 @@ class AcpStream:
             return None
         self._bridge_ends[name] += 1
         if self._bridge_ends[name] <= bridge.received(name):
+            self._bridge_answered = True
             return None
         self._bridge_ends[name] -= 1
         offered = self._refusal_tools(call, update) if call.status == "failed" else None

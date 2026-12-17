@@ -43,7 +43,8 @@ Knobs (``_fake_common``):
   ``key-expired`` (opencode 1.19.0's words for an expired OpenCode key), ``usage-limit``,
   ``error-other``, ``error-said`` (answers the prompt with the ``message`` knob's
   words, and ``data.errorName`` the ``error_type`` knob's, as opencode 2.5.1
-  answers a failed model call it does not try again), ``exit-early``, ``grow`` (one chunk, then waits), and the
+  answers a failed model call it does not try again), ``bridge-call-error-said``
+  (as ``bridge-call``, then as ``error-said``), ``exit-early``, ``grow`` (one chunk, then waits), and the
   safety Test's ``test-report``, ``test-foreign``, ``test-refused``,
   ``test-silent``, ``test-read``, ``test-fetch`` and ``test-shell``.
   As opencode 1.19.6 does while it waits to try a failed model call again,
@@ -460,6 +461,10 @@ class Agent:
         for _ in range(int(self.settings.get("calls", 1))):
             self.call_bridge(self.settings.get("tool", "get_quote"), arguments)
 
+    def bridge_call_error(self) -> None:
+        self.bridge_calls()
+        self.prompt_error(-32603, str(self.settings.get("message")))
+
     def bridge_script(self) -> None:
         result: dict = {}
         for call in fake.script_of(self.settings):
@@ -750,6 +755,7 @@ _ENDS: dict[str, Callable[[Agent], int | None]] = {
     ),
     "error-other": lambda agent: agent.prompt_error(-32603, "Internal error: upstream overloaded"),
     "error-said": lambda agent: agent.prompt_error(-32603, str(agent.settings.get("message"))),
+    "bridge-call-error-said": Agent.bridge_call_error,
     "exit-early": Agent.exit_early,
     "retry-free": Agent.retry_free,
     "retry-busy": Agent.retry_busy,

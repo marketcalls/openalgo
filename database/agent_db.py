@@ -4374,6 +4374,28 @@ def list_messages(conversation_id: int, limit: int = 500, through: int | None = 
 _view_state_writers = KeyedLocks(name="agent view state")
 
 
+def code_run_opening(conversation_id: int) -> dict | None:
+    """The message a Code routine's run opened the chat with; None in any other chat.
+
+    Raises:
+        Exception: The read failed.
+    """
+    try:
+        row = (
+            db_session.query(AgMessage)
+            .filter(
+                AgMessage.conversation_id == conversation_id,
+                AgMessage.origin == CODE_RUN_ORIGIN,
+            )
+            .order_by(AgMessage.id)
+            .first()
+        )
+    except Exception:
+        db_session.rollback()
+        raise
+    return message_to_dict(row) if row is not None else None
+
+
 def save_view_state(conversation_id: int, view: str, state: dict[str, Any]) -> bool:
     """Keep a view's picked values on the message that drew it.
 
@@ -8848,7 +8870,40 @@ def _skill_text(skill: LearnedSkill | None) -> tuple[str, str] | None:
     return None if skill is None else (skill.description, skill.body)
 
 
-def _bot_deleted_it_off(user_id: str, bot_id: int, name: str) -> bool:
+def _bot_deleted_it_off(user_id: str, bot_id: int, written: LearnedSkill) -> bool:
+    """Whether ``written`` is a skill the bot deleted while the trader had it off, made again:
+    under its name, a near form of it (trade-plans for trade-plan), or its description."""
+    deletes = (
+        db_session.query(AgSkillChange.name, AgSkillChange.before)
+        .filter_by(user_id=user_id, bot_id=bot_id, actor="bot")
+        .filter(AgSkillChange.after.is_(None))
+        .all()
+    )
+    named = {
+        name
+        for name, before in deletes
+        if (deleted := _from_json(name, before)) is not None and _same_skill(written, deleted)
+    }
+    return any(_last_change_deleted_it_off(user_id, bot_id, name) for name in named)
+
+
+def _same_skill(made: LearnedSkill, deleted: LearnedSkill) -> bool:
+    return _folded_name(made.name) == _folded_name(deleted.name) or _folded_words(
+        made.description
+    ) == _folded_words(deleted.description)
+
+
+def _folded_name(name: str) -> str:
+    """``name`` without its hyphens or each part's one plural s: trade-plans and tradeplan read
+    alike."""
+    return "".join(part.removesuffix("s") for part in name.split("-"))
+
+
+def _folded_words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+
+
+def _last_change_deleted_it_off(user_id: str, bot_id: int, name: str) -> bool:
     """Whether skill ``name``'s latest change is the bot deleting it while the trader had it off."""
     last = (
         db_session.query(AgSkillChange)
@@ -8992,7 +9047,7 @@ def write_learned_skill(
             row is None
             and written is not None
             and actor == "bot"
-            and _bot_deleted_it_off(user_id, bot_id, name)
+            and _bot_deleted_it_off(user_id, bot_id, written)
         ):
             written = replace(written, enabled=False)
         before = _skill_json(_learned(row))

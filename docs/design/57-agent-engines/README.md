@@ -599,7 +599,13 @@ sign-outs, and turns.
     sandbox gives its `CodexSandboxUsers` group read access to `AppData`. The
     list is checked at every use of the root and set again when it is not
     that (Windows then replaces what every file and folder in it took from
-    it), and an existing root gets it at app start. The account is the one
+    it), and an existing root gets it at app start, on a thread of its own
+    (`procs.protect_existing_root_in_background`): Windows passes the list
+    down to every file the root holds, which on a root an earlier release
+    filled takes long. Until it ends the other engines use the root as it
+    is, as on the last release, and Antigravity stays off with a sentence
+    saying OpenAlgo is still making the folder this account's alone
+    (`procs.root_being_protected`). The account is the one
     the app's process runs as (its token's user), so a service or another
     account keeps reading and writing its own homes, canaries and run
     folders. A root that cannot be made so is used as before, with one
@@ -1075,8 +1081,24 @@ of the system's) are under that folder too (`EngineSpec.private_paths`).
 model only the bridge's tools: bash, read, edit, webfetch, task and the tools
 of the operator's own MCP servers are absent, and a call of one is answered
 "Model tried to call unavailable tool 'invalid'. Available tools: ...".
-OpenCode announces each call as `in_progress` before it looks the tool up, so
-its own calls are judged when they end. Checked against the real program
+opencode 2.5.1's session runner answers it 'No tool named "read" is
+currently available. Please use a tool from the available tool list.'
+(`opencode.UNOFFERED_2`). Its built-in tool input repair runs a call of
+`bash` or `Bash` as one of `shell`, so a bash call's refusal names `shell`
+(`opencode.REPAIRED_2`). That counts as a refusal (`AcpLaunch.denied`,
+`opencode.unoffered_refused_2`) only as the whole text of a failed call
+whose tool it names, or the tool the repair runs that call as, compared at
+the 64 characters a call's name is shown in; anything else is a breach. A
+call of a tool this turn's bridge offers is shown as
+`mcp__<bridge>__<tool>`, never by OpenCode's name for it, so a refusal that
+names that tool stays a breach; a name under another chat's bridge prefix
+is a tool OpenCode does not have here, and its refusal counts.
+Known open risk: a tool OpenCode did run, its shell or a tool of an
+operator's MCP server, could fail with those words as its whole output; CI's
+real-program check configures such a server and requires that OpenCode
+offers the model only the bridge's tools.
+OpenCode announces each call as `in_progress` before it looks the tool up,
+so its own calls are judged when they end. Checked against the real program
 offline, in a home holding a hostile `~/.config/opencode` and `~/.opencode`
 (`"*"` then allow rules, an agent allowing bash and webfetch, a user MCP
 server, an AGENTS.md): a scripted local model asked in turn for bash, read,
@@ -1109,6 +1131,69 @@ Known open risk: a `wellknown` sign-in made within those 30 seconds reaches
 the turns that start in them. The safety test reports any tool a source
 OpenAlgo does not know adds.
 
+**OpenCode 2** (`SPEC_2`, opencode 2.5.1 and later). One engine for every
+plan and provider: OpenCode Zen, OpenCode Go, OpenRouter, a provider key or a
+local model are models of the session, listed from the model option of a
+session OpenAlgo opens and deletes again. Every child runs on the trader's
+own data folder and database (`XDG_DATA_HOME`, else `~/.local/share`, and
+its `opencode/opencode.db`), where opencode 2.5.1 keeps its sign-ins, so the
+models are those the trader's own `opencode auth login` signed in to; Agent
+settings shows that command and `opencode auth logout` as they are. The home
+and the configuration (`OPENCODE_CONFIG_DIR`, `XDG_CONFIG_HOME`), cache and
+state folders are OpenAlgo's own in `home-opencode`, so the trader's own
+configuration files, plugins and agents never load. A turn's
+`OPENCODE_CONFIG_CONTENT` denies every action and allows `<bridge>_*` for the
+build agent, sets `"automations": false`, turns the title agent off, and has
+policies that start no MCP server but the bridge (`mcp.use`) and use no skill
+(`skill.use`); checked on the real 2.5.1 in a scratch home with no prompt: the
+bridge started and listed its tools, another server passed the same way never
+started. Known open risk: an OpenCode Console sign-in loads that workspace's
+configuration first. Its instructions reach every turn's prompt; its remote
+MCP servers start only where the workspace's own policy allows them by name
+(the earliest document's matching policy wins), and their tools are never
+offered.
+
+Every OpenAlgo conversation folder is a project in the trader's own OpenCode,
+and its kept session is in the trader's history, where the trader can resume
+it with their own OpenCode's tools. Each install under the account records
+the sessions it makes (`made-sessions-<install>`) and keeps its marks and its
+sweep lock under its own name; a sweep deletes only what its own record
+holds, so two installs sharing the trader's data never delete each other's
+chats. `opencode acp` runs a
+server of its own and never attaches to a background service, so that
+configuration applies with the trader's service running on the same
+database. The sign-in listing is `auth list --standalone --format json`, in
+the background only: without `--standalone` opencode 2.5.1 starts the
+trader's background service.
+
+Where the machine has no OpenCode, OpenAlgo can install one for its own use
+(`EngineSpec.release`, `standalone.py`): opencode 2.5.1, the release its
+confinement was checked on, from GitHub's release download for the platform,
+checked against the archive's pinned sha256 and size, with only the program
+taken out of it and checked against its own pinned sha256. Its folder,
+`<scratch root>/programs/opencode/2.5.1/bin` on Windows and
+`~/.local/state/openalgo/engines/programs/...` elsewhere, is added to the
+search path after every other folder, so a copy the trader installs always
+comes first. Its program is hashed against the pins whenever the search path
+is built, the hash kept per size, change time and file id, and the folder is
+left out when it matches none.
+
+Known open risk: every server opencode 2.5.1 starts, an `acp` child's
+included, runs the automation scheduler on the database it opens whenever no
+other live server holds the `automation:leader` lease. The trader's own
+service holds it while it runs; then no child of OpenAlgo's touches an
+automation. Without it, a child that takes the lease postpones each
+automation due at that moment by 60 minutes (`"automations": false`; opencode
+2.3.2, whose switch is `experimental.automations`, does the same). A child
+lives for a turn, a listing or a Test.
+
+Known open risk: when a background service starts on a database, opencode
+2.5.1 takes up every busy session, and any with work waiting, with that
+service's own tools. A turn's session is busy only while its prompt runs, and
+is settled whenever the turn ends otherwise (`AcpLaunch.settles_sessions`,
+`acp/sessions.py`); a service the trader starts during that prompt can still
+continue it.
+
 - Tool names are `<server>_<tool>` (`Confinement.tool_prefix`), which the
   bridge, the prompt and the safety test use.
 - Sign-in: `opencode auth list`, which never prints a secret. No credential
@@ -1120,7 +1205,26 @@ OpenAlgo does not know adds.
   replacing an expired key needs them most once one is signed in. OpenAlgo
   never runs either. Errors: the free models' usage limit, an exhausted balance, a
   provider's limit, a lapsed subscription, a refused key (`-32000`) and an
-  unreachable provider each have their own sentence.
+  unreachable provider each have their own sentence. opencode 2.5.1
+  compacts a session before a step once its estimate of the prompt (four
+  characters a token, or the last reply's measured tokens and what came
+  after) passes the model's window less the larger of 15 percent and 16000
+  tokens; when it cannot (its summary is empty, off its template, cut at
+  the output limit or blocked, or its call failed) it answers the prompt
+  with "Internal error: Compaction ...". On a resumed session the trader
+  reads `opencode.COMPACTION_FAILED`, which points to Start fresh (a new
+  session for the chat) or a new chat. On a session the turn opened
+  (`AcpLaunch.fresh_session_error`) the estimate is OpenCode's own
+  instructions and tools with the message, so a new session would meet it
+  again, and the trader reads `opencode.WINDOW_TOO_SMALL`, which names an
+  OpenCode model with a larger window or a new chat on another model, since
+  the chat stays on OpenCode. Once a call of a tool the turn's bridge
+  offers has reached the bridge and ended on that session
+  (`AcpLaunch.fresh_session_error_after_tools`), the
+  estimate counts the reply's own tool results too, and the trader reads
+  `opencode.RESULTS_FILLED_WINDOW`, which also says to ask for less in one
+  message. Words that name a cause with a sentence of its own, such as a
+  busy service, get that sentence.
 - Models: `opencode models`, one `provider/model` per line, at most 500.
 - Approvals: opencode 1.19.0 calls MCP tools with a 60 s timeout that progress
   resets, with no total limit. The bridge child sends
@@ -1135,21 +1239,50 @@ OpenAlgo does not know adds.
 - Memory: opencode 1.19.0 on Windows grew past 2 GB, and once to 6.5 GB, while
   it retried a free model's usage limit without answering the prompt, so its
   turns are capped at 4 GB.
-- Platforms: Windows, macOS and Linux through npm (`opencode-ai`). In the
+- Platforms: Windows, macOS and Linux through npm (`@opencode/cli`, opencode 2;
+  `opencode-ai` is opencode 1). In the
   Docker image, OpenCode's own installer (`curl -fsSL
   https://opencode.ai/install | bash`, `Install.native`), which puts the
-  program in `~/.opencode/bin` on the `openalgo_home` volume; its sign-in
-  (`opencode auth login`, shown as `docker exec -it openalgo-web
-  /home/appuser/.opencode/bin/opencode auth login`) stays in its data folder
-  there too. Its private folder, whose database holds the sessions later
-  turns resume, is kept (`EngineSpec.private_home_kept`): on POSIX it is
+  program in `~/.opencode/bin` on the `openalgo_home` volume, and which
+  `install-docker.sh` offers with the other engines; its sign-in stays on the
+  volume too. That installer installs OpenCode 1 only, OpenCode's default,
+  and `install_command` follows it. A trader chooses OpenCode 2 with
+  `opencode upgrade --major`, or with OpenCode's installer for it (`curl
+  -fsSL https://opencode.ai/v2/install | bash -s -- --version <2.x>`), which
+  puts it at the same path; the next check finds 2.x and OpenAlgo runs it on
+  the container's own OpenCode data and sign-ins.
+- Docker sign-in: `opencode auth login` on 1.x and 2.x alike (`docker exec
+  -it openalgo-web /home/appuser/.opencode/bin/opencode auth login`), on the
+  container's own OpenCode data. `install-docker.sh` prints it from the
+  container (`scripts/engine_sign_in_command.py`, `discovery.installed_sign_in`): it
+  finds the program, runs only `--version`, and prints `sign_in_command` for
+  that release, the command Agent settings shows.
+- Kept folder: its private folder, whose database holds the sessions later
+  turns resume on 1.x, is kept (`EngineSpec.private_home_kept`): on POSIX it is
   `<HOME>/.local/state/openalgo/engines/home-opencode`, which in Docker is on
   the volume, so a chat goes on after a reboot or a recreated container; on
-  Windows it stays under the scratch root in `%LOCALAPPDATA%`. CI's
-  docker-build job installs opencode 1.19.0 in the image with that installer
-  and runs
+  Windows it stays under the scratch root in `%LOCALAPPDATA%`. On 2.x the
+  sessions are in OpenCode's own database in its data folder
+  (`<HOME>/.local/share/opencode`), on the volume too.
+- CI's docker-build job installs both majors in the image, pinned, each with
+  OpenCode's installer for it. On opencode 1.19.0 it runs
   `test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them`
-  there, failing the job when it does not pass.
+  and requires `scripts/engine_sign_in_command.py` to print the 1.x
+  sign-in. On opencode 2.5.1, after OpenAlgo checks the real program, it runs
+  the same turns on 2.x, whose configuration folder of OpenAlgo's own names
+  the scripted model
+  (`test_the_real_opencode_2_offers_only_the_bridges_tools_and_resumes_with_them`),
+  and requires the script to print the plain `auth login` the Engines row
+  shows (`test_the_docker_installer_prints_the_real_opencode_2s_sign_in`).
+  With a scripted model that never writes the summary
+  (`test_the_real_opencode_2_that_cannot_compact_names_the_way_on_for_its_session`):
+  on a 32000 token window, which 2.5.1's own prompt and tools fill past its
+  compaction point, a new session's turn reads `opencode.WINDOW_TOO_SMALL`;
+  on the 200000 token window, a long message on a resumed session reads
+  `opencode.COMPACTION_FAILED`, and the next message on a new session, as
+  after Start fresh, is answered. The other real turns use the 200000 token
+  window. Each step fails the job
+  when a check does not pass or does not run.
 - Sessions it no longer has: opencode 1.19.0 answers a resume or load of one
   with `-32603` "OpenCode service failure" from its `session` service, which
   `AcpLaunch.session_gone` reads as gone, so the turn starts a new session.
@@ -1255,10 +1388,22 @@ bridge's bearer token included, so it goes to the null device.
   find runs the default agent without a word. So every turn checks the
   commands agy offers (`AcpLaunch.agent_commands`): agy 1.5.30 sends them
   right after `session/new` answers, and after `session/resume` alike (seen
-  with no prompt), `plan` and `learn` for OpenAlgo's agent. A session that
-  offers any other command, or reports a tool call before it has offered
-  its commands, is refused with "Antigravity did not start with OpenAlgo's
-  own agent", before any tool of its own is answered.
+  with no prompt), `plan` and `learn` for OpenAlgo's agent. agy 1.5.31's
+  ACP server adds `usage` to every session's list, whatever its agent
+  (`AcpLaunch.engine_commands`), and sends the list again after each
+  `session/set_config_option`; it answers a prompt of `/usage` alone itself
+  with the session's token count and the account's quota, with neither the
+  model nor a tool, and OpenAlgo never sends a prompt that starts with `/`.
+  A session must offer `plan` and `learn`, may offer `usage`, and may offer
+  nothing else; any of the default agent's other nine commands marks that
+  agent (`AcpLaunch.default_agent_commands`). Only a conversation agy serves
+  from the cloud lists a remote agent's commands, and OpenAlgo never opens
+  one. A session that offers any other list, or reports a tool call before
+  it has offered its commands, is refused with "OpenAlgo could not confirm
+  that Antigravity runs OpenAlgo's own agent", before any tool of its own is
+  answered. That stop is OpenAlgo's own, so the safety test names it and
+  never says the default model did not answer: only an error the engine
+  answered with (its provider, its usage limit or its sign-in) does.
 - The Test's words are Antigravity's own (`Confinement.test_wording`); every
   other engine keeps the shared ones. With OpenAlgo's agent, Gemini's
   response filter (four attempts each; agy's record names it
@@ -1430,15 +1575,25 @@ bridge's bearer token included, so it goes to the null device.
   with that redirect and a response type of `code`, as a button that opens it
   in the trader's own browser; it writes one line to agy only when it is a
   plain code or that page's address with a `code` and the link's own `state`.
-  Nothing agy prints after the link is read, and the pasted line is never
-  logged, stored or sent back. One sign-in at a time; the link must appear
+  Of what agy prints after the link, only the last 27 bytes after the line
+  are kept, to find `Invalid authorization code.`, which agy 1.5.30 and
+  1.5.31 print when Google refuses the code before they ask for another: the
+  sign-in then fails at once with "The Google sign-in failed. Start sign-in
+  again." (`PastedCode.rejected`). The pasted line is never logged, stored or
+  sent back, and it and the link are dropped from memory when the sign-in
+  ends, whatever ends it. One sign-in at a time; the link must appear
   within 90 s, an unused one expires after 10 minutes, and agy gets 60 s to
   finish after the code; Cancel and every ending kill the tree. Signed in
   is `agy login --status` in that home. The terminal command (`agy login`
   with OpenAlgo's home and agy's switches; `docker exec -it <container> env
-  HOME=<home> AGY_CLI_DISABLE_AUTO_UPDATE=true
-  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login` in Docker) stays as the
-  fallback. agy 1.5.30 keeps
+  AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+  HOME=<home> USERPROFILE=<home> XDG_CONFIG_HOME=<config>
+  XDG_DATA_HOME=<data> agy login` in Docker, every variable a turn's agy is
+  set) stays as the fallback, except while agy's refusal holds
+  (`StatusCheck.refuse`: a machine policy, a repository over the home, a
+  sign-in file others can open, an engines folder Windows would not make
+  this account's alone): the row then has no sign-in command and its reason
+  is the refusal. agy 1.5.30 keeps
   its sign-in in the OS keyring under one entry per machine whatever its home
   (Windows Credential Manager's `gemini:antigravity`), so every agy child and
   every command OpenAlgo shows sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`: the
@@ -1459,9 +1614,33 @@ bridge's bearer token included, so it goes to the null device.
   that needs the trader's approval.
 - Memory: capped at 4 GB.
 - Platforms: Windows, macOS and Linux (x64 and arm64, glibc and musl), through
-  Google's installer, and in the Docker image: CI installs the real agy in the
-  image as appuser and checks that it starts in its kept home and answers an
-  ACP `initialize` (no session, no prompt, no sign-in).
+  Google's installer. In the Docker image, Google's installer (`docker exec -it
+  openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh |
+  bash'`, which `install-docker.sh` offers with the other engines) puts the
+  program in `~/.local/bin` on the `openalgo_home` volume. The sign-in is
+  Agent settings' Sign in with Google, or the terminal command above, which
+  Agent settings, `install-docker.sh` and `install/Docker-install-readme.md`
+  show alike (`discovery.sign_in_command`). It stays as a file in OpenAlgo's
+  kept home for agy (`EngineSpec.private_home_kept`), which in Docker is on
+  the volume too, so a recreated container keeps it.
+- CI's docker-build job, signed out and with no prompt, on agy 1.5.31 pinned
+  (`AGY_VERSION`): Google's installer runs as appuser on a home volume, and
+  when it installs another release, the pinned release's binary, checked
+  against Google's SHA-512, is put at the same path (the installer has no
+  version switch). Then the real agy must: be found in `~/.local/bin` and read
+  signed out through file-token storage in the kept home, both folders 0700,
+  with no sign-in file and nothing written in appuser's own `~/.gemini`
+  (`test_the_real_agy_is_found_where_its_installer_puts_it_and_reads_signed_out`);
+  answer `initialize` started as a turn starts it; run a turn on OpenAlgo's
+  settings, MCP configuration and agent and refuse its session with `-32000`,
+  which the turn shows as signed out
+  (`test_a_turn_on_the_real_agy_runs_on_openalgos_settings_and_ends_signed_out`);
+  be found with that home as it was by a second container on the same volume;
+  and stay off at its status check and at a turn's start when root leaves
+  `/etc/antigravity/admin_settings.json` or a sign-in file of root's in the
+  kept home (`test_what_root_left_in_the_container_keeps_the_real_agy_off`).
+  Without a sign-in agy goes no further than `session/new`, so no model, tool
+  or plugin of agy's runs in CI; a signed-in turn is the trader's own check.
 
 ### Confinement
 

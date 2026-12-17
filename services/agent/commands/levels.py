@@ -71,6 +71,9 @@ def api_asks(level: str) -> bool:
     return level != FULL
 
 
+WORKSPACE_WRITE = "workspaceWrite"
+
+
 @dataclass(frozen=True)
 class CodexPolicy:
     """A level as Codex's ``thread/start`` and ``turn/start`` take it (codex-cli 0.174.0)."""
@@ -79,6 +82,11 @@ class CodexPolicy:
     reviewer: str
     sandbox: str
     sandbox_policy: str
+
+    @property
+    def sandboxed(self) -> bool:
+        """Whether Codex runs the level's commands in its sandbox: below Full access."""
+        return self.sandbox_policy == WORKSPACE_WRITE
 
     def turn_sandbox(self, folder: str) -> dict[str, object]:
         """``sandboxPolicy`` for ``turn/start``: writes only in ``folder`` below Full access.
@@ -89,9 +97,9 @@ class CodexPolicy:
         ``openalgo-routine-*``), where a command could rewrite a running
         backtest's strategy or result.
         """
-        if self.sandbox_policy == "workspaceWrite":
+        if self.sandboxed:
             return {
-                "type": "workspaceWrite",
+                "type": WORKSPACE_WRITE,
                 "writableRoots": [folder],
                 "networkAccess": True,
                 "excludeSlashTmp": True,
@@ -101,7 +109,7 @@ class CodexPolicy:
 
 
 CODEX_POLICIES: dict[str, CodexPolicy] = {
-    ASK: CodexPolicy("untrusted", "user", "workspace-write", "workspaceWrite"),
-    AUTO: CodexPolicy("on-request", "auto_review", "workspace-write", "workspaceWrite"),
+    ASK: CodexPolicy("untrusted", "user", "workspace-write", WORKSPACE_WRITE),
+    AUTO: CodexPolicy("on-request", "auto_review", "workspace-write", WORKSPACE_WRITE),
     FULL: CodexPolicy("never", "user", "danger-full-access", "dangerFullAccess"),
 }
