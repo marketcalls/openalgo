@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import logging
 import os
 import socket
 import struct
@@ -1028,6 +1029,84 @@ def test_two_calls_of_one_tool_are_told_apart_by_their_arguments(bridge, monkeyp
         [nifty] = session.take_frames("plot_stub", {"symbol": "NIFTY"})
     assert isinstance(infy, Viz) and isinstance(nifty, Viz)
     assert (infy.spec, nifty.spec) == ({"s": "INFY"}, {"s": "NIFTY"})
+
+
+def _counting_toolkit():
+    """``plot_stub`` draws a chart that holds how many calls drew one before it."""
+    from services.agent.tools.base import OpenAlgoToolkit
+    from services.agent.viz_sink import emit, sink_of
+
+    drawn = []
+
+    class Counting(OpenAlgoToolkit):
+        def __init__(self, context):
+            self._sink = sink_of(context)
+            super().__init__(context, name="viz", tools=[self.plot_stub])
+
+        def plot_stub(self, symbol: str) -> str:
+            """Draw a stub chart.
+
+            Args:
+                symbol: The symbol.
+            """
+            drawn.append(symbol)
+            emit(self._sink, tool="plot_stub", kind="candles", spec={"s": symbol, "n": len(drawn)})
+            return "Drew it."
+
+    return Counting
+
+
+def _drawn(session, *symbols):
+    client = _client(session)
+    try:
+        client.initialize()
+        for symbol in symbols:
+            assert client.call_tool("plot_stub", {"symbol": symbol})["isError"] is False
+    finally:
+        client.close()
+
+
+def test_a_call_reported_with_a_key_its_tool_does_not_take_finds_its_frames(bridge, monkeypatch):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit())
+    with bridge.open_session(_context()) as session:
+        _drawn(session, "NIFTY")
+        assert session.take_frames("plot_stub", {"symbol": "INFY", "toolSummary": "Plot"}) == []
+        [nifty] = session.take_frames("plot_stub", {"symbol": "NIFTY", "toolSummary": "Plot"})
+    assert isinstance(nifty, Viz) and nifty.spec == {"s": "NIFTY"}
+
+
+def test_two_calls_reported_apart_only_by_keys_their_tool_does_not_take_take_theirs_in_turn(
+    bridge, monkeypatch
+):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", _counting_toolkit())
+    with bridge.open_session(_context()) as session:
+        _drawn(session, "NIFTY", "NIFTY")
+        [first] = session.take_frames("plot_stub", {"symbol": "NIFTY", "toolSummary": "Plot"})
+        [second] = session.take_frames("plot_stub", {"symbol": "NIFTY", "toolSummary": "Again"})
+        assert session.take_frames("plot_stub", {"symbol": "NIFTY"}) == []
+    assert (first.spec["n"], second.spec["n"]) == (1, 2)
+
+
+def test_a_card_no_reported_call_took_is_logged_by_its_tool_and_dropped_at_the_end(
+    bridge, monkeypatch, caplog
+):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit())
+    session = bridge.open_session(_context())
+    _drawn(session, "NIFTY", "SBIN", "INFY")
+    assert len(session.take_frames("plot_stub", {"symbol": "INFY"})) == 1
+
+    with caplog.at_level(logging.WARNING):
+        session.close()
+        session.close()
+
+    assert session.take_frames("plot_stub", {"symbol": "NIFTY"}) == []
+    lost = [record.getMessage() for record in caplog.records if "plot_stub" in record.getMessage()]
+    assert len(lost) == 1, lost
+    assert "2" in lost[0]
+    assert not [symbol for symbol in ("NIFTY", "SBIN", "INFY") if symbol in lost[0]]
 
 
 def _claude_turn(session):

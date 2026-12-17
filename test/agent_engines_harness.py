@@ -197,6 +197,21 @@ def guard_children(monkeypatch, root: Path) -> list[list[str]]:
     return foreign
 
 
+def settle_engine_checks(timeout: float = 60.0) -> None:
+    """Wait for every engine check an earlier test left on the ``engine-probe`` thread.
+
+    Clearing discovery does not stop a check already queued or running, and
+    one that ends after the clear publishes the earlier test's programs as
+    this test's.
+    """
+    from services.agent.engines import discovery, procs
+
+    ran = threading.Event()
+    procs.probe_worker.submit(ran.set)
+    assert ran.wait(timeout), "an earlier engine check is still running"
+    assert discovery.wait_for_refresh(timeout), "an earlier engine check is still running"
+
+
 def isolate(
     monkeypatch, tmp_path: Path, *, fakes=FAKE_NAMES, extra_path: tuple[Path, ...] = ()
 ) -> Isolated:
@@ -248,6 +263,7 @@ def isolate(
     monkeypatch.setattr(status, "STATUS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     monkeypatch.setattr(models, "MODELS_TIMEOUT_S", DEADLINE_NOT_UNDER_TEST_S)
     foreign = guard_children(monkeypatch, tmp_path)
+    settle_engine_checks()
     discovery.reset_state()
     retest.reset_state()
     confinement.reset_tested()
