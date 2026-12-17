@@ -421,6 +421,19 @@ fix, live in [docs/releases](releases/).
   trader cannot see. A show_data view of figures a tool read goes out as a
   table of the stored figures, and the assistant is told it is sent, so it
   types no second one.
+- **Company figures from the right pages.** Asked for a listed company's
+  market cap, P/E, results, ratios, shareholding or peers, every model opens
+  its screener.in page first, with no search. When that page is missing,
+  cannot be read, shows no date or holds a price-based figure that is not
+  today's, it moves to BSE or NSE, then the company's own investor pages, then
+  Trendlyne, Tickertape, Moneycontrol or Value Research, and says in one line
+  which source it used and why. Sources that disagree are named as disagreeing
+  and the exchange's figure is given. News, blogs, LinkedIn and Wikipedia are
+  never the source of a figure. Your preferred sources in the web settings
+  still lead: screener.in stays first only while it is one of them, and your
+  other sites come first among the aggregators.
+- **Comparisons are drawn unasked.** A figure compared across three or more
+  companies or periods comes with a chart in the first answer.
 
 ### Agent: Claude Code and Codex in the Docker install
 
