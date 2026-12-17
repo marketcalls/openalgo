@@ -759,7 +759,7 @@ def _keep_the_floor(_mapper: Any, connection: Any, target: AgConversation) -> No
         _raise_floor(connection, target.id)
 
 
-_CHAT_FOLDER = re.compile(r"[0-9]{1,18}")
+_CHAT_FOLDER = re.compile(r"[0-9]{1,15}")
 
 
 def _highest_numbered(folder: Path) -> int:
@@ -4257,6 +4257,15 @@ def _chat_held(conversation_id: int, *, to_top: bool = False) -> bool:
     return bool(held.rowcount)
 
 
+def _committed[Shaped](row: Any, shape: Callable[[Any], Shaped]) -> Shaped:
+    """``row`` shaped before the commit, since a delete landing right after it
+    would leave nothing to read back."""
+    db_session.flush()
+    shaped = shape(row)
+    db_session.commit()
+    return shaped
+
+
 def _gone(conversation_id: int, what: str) -> None:
     """End a write whose chat was deleted, committing like a stored one so the
     caller's other rows are kept."""
@@ -4311,8 +4320,7 @@ def add_message(
             sent_mid_turn=sent_mid_turn,
         )
         db_session.add(row)
-        db_session.commit()
-        return message_to_dict(row), None
+        return _committed(row, message_to_dict), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not add a message to agent conversation %s", conversation_id)
@@ -4842,8 +4850,7 @@ def queue_message(
             held=held,
         )
         db_session.add(row)
-        db_session.commit()
-        return queued_to_dict(row), None
+        return _committed(row, queued_to_dict), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not queue a message in conversation %s", conversation_id)
@@ -4938,8 +4945,7 @@ def add_check_back(
             options=dict(options) if options else None,
         )
         db_session.add(row)
-        db_session.commit()
-        return check_back_to_dict(row), None
+        return _committed(row, check_back_to_dict), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not store a check-back in conversation %s", conversation_id)
@@ -5345,8 +5351,7 @@ def add_watch(
             _gone(conversation_id, "watch")
             return None, CONVERSATION_GONE
         db_session.add(row)
-        db_session.commit()
-        return watch_to_dict(row), None
+        return _committed(row, watch_to_dict), None
     except Exception:
         db_session.rollback()
         logger.exception("Could not store a watch in conversation %s", conversation_id)
@@ -5762,8 +5767,7 @@ def open_inbox_item(
             return None
         db_session.add(row)
         _prune_settled(user_id)
-        db_session.commit()
-        return int(row.id)
+        return _committed(row, lambda added: int(added.id))
     except Exception:
         db_session.rollback()
         logger.exception("Could not store an inbox item")
