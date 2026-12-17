@@ -31,7 +31,27 @@ export const viewTokens = {
   radiusXl: 'var(--openui-intelligent-radius-xl, 14px)',
 } as const
 
-/** The library's six chart colours (intelligentChart1 to 6) with its defaults, in series order. */
+/**
+ * A view's surface in OpenAlgo's theme, for the library's ThemeProvider in
+ * light and dark alike: each is a variable the app's theme (light, dark or
+ * Analyzer) sets. The chart colours are left at the library's own.
+ */
+export const VIEW_SURFACE = {
+  intelligentCanvas: 'var(--card)',
+  intelligentInk: 'var(--foreground)',
+  intelligentMuted: 'var(--muted-foreground)',
+  intelligentBorder: 'var(--border)',
+  textNeutralPrimary: 'var(--foreground)',
+  textNeutralSecondary: 'var(--muted-foreground)',
+} as const
+
+/**
+ * The library's six chart colours (intelligentChart1 to 6), in series order:
+ * the variable its ThemeProvider writes, then its default.
+ * @openuidev/intelligent-ui-library 0.0.6 does not export its themes, so the
+ * defaults are written out; `OpenUiViz.test.tsx` checks them against the
+ * colours its Chart draws.
+ */
 export const CHART_COLOURS: readonly string[] = [
   '#0285ff',
   '#00a67d',

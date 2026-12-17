@@ -14,7 +14,7 @@ import { resolve } from 'node:path'
 import { library as intelligentLibrary } from '@openuidev/intelligent-ui-library'
 import { generateSystemPrompt } from '@openuidev/react-lang'
 import { describe, expect, it } from 'vitest'
-import { ViewChart } from '@/components/agent/viz/ViewChart'
+import { AgentChart } from '@/components/agent/viz/AgentChart'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
 import {
   AGENT_UI_COMPONENTS_PATH,
@@ -75,7 +75,7 @@ describe('the library', () => {
     )
   })
 
-  it('renders each kept component with the renderer the library ships, Table through Indian grouping and Chart by OpenAlgo', () => {
+  it('renders each kept component with the renderer the library ships, Table through Indian grouping and Chart with series labels', () => {
     for (const [name, component] of Object.entries(intelligentLibrary.components)) {
       if (REMOVED_COMPONENTS.includes(name)) continue
       if (name === 'Table') {
@@ -84,7 +84,7 @@ describe('the library', () => {
         continue
       }
       if (name === CHART) {
-        expect(agentViewLibrary.components[name].component).toBe(ViewChart)
+        expect(agentViewLibrary.components[name].component).toBe(AgentChart)
         continue
       }
       expect(agentViewLibrary.components[name].component).toBe(component.component)

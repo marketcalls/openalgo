@@ -1,0 +1,83 @@
+import { expect, type Locator, test } from '@playwright/test'
+import { CHART_CASES } from './viz-parity/cases'
+
+/**
+ * A view's Chart against the OpenUI reference, in a browser.
+ *
+ * The parity page (`viz-parity/`) draws each program twice: with the
+ * Intelligent UI library as OpenUI ships it, and the way a view draws it in
+ * OpenAlgo. The two must plot the same marks in the same colours, in light
+ * and dark. Only OpenAlgo's own names may differ: a series named in words,
+ * lakh and crore, and dates on the Indian clock. The surfaces behind the marks
+ * follow OpenAlgo's theme, so the hover band behind a bar is left out.
+ *
+ * With PARITY_SHOTS set to a folder, each pair is also saved there as a
+ * picture, named by case and mode.
+ */
+
+interface Mark {
+  kind: string
+  shape: string
+  colour: string
+}
+
+const SHAPE_ATTRIBUTES = ['d', 'x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2', 'points']
+
+async function marksOf(side: Locator): Promise<Mark[]> {
+  return side.evaluate((node, attributes) => {
+    const round = (text: string) => text.replace(/-?\d+\.\d+/g, (n) => Number(n).toFixed(1))
+    const paint = (value: string) => {
+      const id = /^url\("?#([^")]+)"?\)$/.exec(value)?.[1]
+      if (!id) return value
+      const stops = document.getElementById(id)?.querySelectorAll('stop') ?? []
+      return [...stops]
+        .map((stop) => `${getComputedStyle(stop).stopColor}@${getComputedStyle(stop).stopOpacity}`)
+        .join(',')
+    }
+    return [...node.querySelectorAll('svg path, svg rect, svg circle, svg line, svg polygon')]
+      .filter((element) => !element.closest('defs, clipPath'))
+      .map((element) => {
+        const kind = (element.getAttribute('class') ?? '')
+          .split(/\s+/)
+          .filter((name) => name.startsWith('openui-'))
+          .join(' ')
+        const style = getComputedStyle(element)
+        const surface = kind.includes('hover-highlight')
+        return {
+          kind,
+          shape: attributes
+            .map((name) => `${name}=${round(element.getAttribute(name) ?? '')}`)
+            .join(' '),
+          colour: surface ? '' : `${paint(style.fill)} ${paint(style.stroke)} ${style.fillOpacity}`,
+        }
+      })
+  }, SHAPE_ATTRIBUTES)
+}
+
+for (const mode of ['light', 'dark'] as const) {
+  test(`every Chart kind plots the reference's marks in ${mode}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1250, height: 900 })
+    await page.goto(`/e2e/viz-parity/index.html?mode=${mode}`)
+    for (const item of CHART_CASES) {
+      const pair = page.locator(`[data-case="${item.name}"]`)
+      const reference = pair.locator('[data-side="reference"]')
+      const openalgo = pair.locator('[data-side="openalgo"]')
+      await expect(reference.locator('svg').first()).toBeVisible()
+      await expect(openalgo.locator('svg').first()).toBeVisible()
+
+      const expected = await marksOf(reference)
+      const drawn = await marksOf(openalgo)
+      expect(expected.length, item.name).toBeGreaterThan(0)
+      if (item.same === 'shapes') {
+        expect(drawn, item.name).toEqual(expected)
+      } else {
+        expect(drawn.map(({ kind, colour }) => ({ kind, colour })), item.name).toEqual(
+          expected.map(({ kind, colour }) => ({ kind, colour }))
+        )
+      }
+      if (process.env.PARITY_SHOTS) {
+        await pair.screenshot({ path: `${process.env.PARITY_SHOTS}/${item.name}-${mode}.png` })
+      }
+    }
+  })
+}

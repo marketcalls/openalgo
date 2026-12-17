@@ -1,0 +1,108 @@
+import type { Plugin } from 'vite'
+
+/**
+ * One function of @openuidev/react-components 0.0.6 that writes the figures its
+ * charts draw, and the Indian version put in its place.
+ */
+export interface ChartNumberPatch {
+  /** The module's path inside the package's `dist`. */
+  module: RegExp
+  /** Where the replaced text starts: found exactly once in the module. */
+  start: string
+  /** Where it ends: the first occurrence after `start`, kept. */
+  end: string
+  /** Text the replaced part must hold, so a changed function is not replaced blind. */
+  holds: readonly string[]
+  replacement: string
+}
+
+const DIST = String.raw`[\\/]@openuidev[\\/]react-components[\\/]dist[\\/]components[\\/]Charts[\\/]`
+
+/** Indian grouping with a fixed count of decimals, in the module's own scope. */
+const GROUP = `const groupIndian = (n, d) => new Intl.NumberFormat("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }).format(n);`
+
+export const CHART_NUMBER_PATCHES: readonly ChartNumberPatch[] = [
+  {
+    module: new RegExp(`${DIST}utils[\\\\/]styleUtils\\.mjs$`),
+    start: 'const numberTickFormatter = (value) => {',
+    end: 'const DEFAULT_MIN_Y_AXIS_WIDTH',
+    holds: ['+ "K"', '+ "M"', '+ "B"'],
+    replacement: `${GROUP}
+const numberTickFormatter = (value) => {
+	if (typeof value !== "number") return String(value);
+	const absValue = Math.abs(value);
+	const sign = value < 0 ? "-" : "";
+	if (absValue >= 1e8) return sign + groupIndian(absValue / 1e7, 0) + "Cr";
+	if (absValue >= 1e7) return sign + (absValue / 1e7).toFixed(1) + "Cr";
+	if (absValue >= 1e5) return sign + (absValue / 1e5).toFixed(absValue >= 1e6 ? 0 : 1) + "L";
+	return groupIndian(value, value % 1 !== 0 ? 2 : 0);
+};
+`,
+  },
+  {
+    module: new RegExp(`${DIST}shared[\\\\/]core[\\\\/]PortalTooltip[\\\\/]utils[\\\\/]index\\.mjs$`),
+    start: 'const tooltipNumberFormatter = (value) => {',
+    end: '//#endregion',
+    holds: ['absValue.toLocaleString()', '"K"', '"M"'],
+    replacement: `const tooltipNumberFormatter = (value) => {
+	const sign = value < 0 ? "-" : "";
+	const absValue = Math.abs(value);
+	if (absValue < 1e5) return sign + absValue.toLocaleString("en-IN");
+	const crore = absValue >= 1e7;
+	const scaled = Math.floor(absValue / (crore ? 1e7 : 1e5) * 10) / 10;
+	return sign + scaled.toLocaleString("en-IN") + (crore ? "Cr" : "L");
+};
+`,
+  },
+  {
+    module: new RegExp(`${DIST}ScatterChart[\\\\/]utils[\\\\/]scatterChartUtils\\.mjs$`),
+    start: 'value.toLocaleString()',
+    end: ' : value',
+    holds: [],
+    replacement: 'value.toLocaleString("en-IN")',
+  },
+]
+
+function count(code: string, text: string): number {
+  return code.split(text).length - 1
+}
+
+/**
+ * A react-components chart module with lakh and crore in place of K, M and B.
+ *
+ * @openuidev/react-components 0.0.6 writes axis ticks as 12.3M and tooltips as
+ * 12.3M through functions it takes no locale or formatter for; DESIGN.md asks
+ * for 1.2Cr, and for 85,000 rather than 85K. A module whose function no longer
+ * reads as expected fails the build instead of drawing American figures.
+ *
+ * @param code - The module's source.
+ * @param id - The module's resolved path, query removed.
+ * @returns The source to use, or `null` for any other module.
+ */
+export function indianChartNumbers(code: string, id: string): string | null {
+  const patch = CHART_NUMBER_PATCHES.find((each) => each.module.test(id))
+  if (!patch) return null
+  const found = count(code, patch.start)
+  const from = code.indexOf(patch.start)
+  const to = from < 0 ? -1 : code.indexOf(patch.end, from + patch.start.length)
+  const part = to < 0 ? '' : code.slice(from, to)
+  const missing = patch.holds.filter((text) => !part.includes(text))
+  if (found !== 1 || to < 0 || missing.length > 0) {
+    throw new Error(
+      `${id} no longer holds the number formatting this build replaces (${patch.start}): check it before upgrading @openuidev/react-components`
+    )
+  }
+  return code.slice(0, from) + patch.replacement + code.slice(to)
+}
+
+/** Vite, Vitest and dependency pre-bundling plugin applying {@link indianChartNumbers}. */
+export function chartNumbersInIndia(): Plugin {
+  return {
+    name: 'chart-numbers-in-india',
+    enforce: 'pre',
+    transform(code, id) {
+      const changed = indianChartNumbers(code, id.split('?')[0])
+      return changed === null ? null : { code: changed, map: null }
+    },
+  }
+}
