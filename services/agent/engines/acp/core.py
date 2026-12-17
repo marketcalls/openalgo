@@ -384,7 +384,7 @@ class AcpStream:
         self._occupied: Path | None = None
         self._loading = False
         self._fresh = True
-        self._a_call_ended = False
+        self._bridge_answered = False
         self._prompt_sent = False
         self._started = False
         self._ended = False
@@ -1064,7 +1064,7 @@ class AcpStream:
         launch = self._launch
         if not self._fresh:
             return (launch.error_sentence,)
-        after = launch.fresh_session_error_after_tools if self._a_call_ended else None
+        after = launch.fresh_session_error_after_tools if self._bridge_answered else None
         return (after, launch.fresh_session_error, launch.error_sentence)
 
     def _update(self, params: Mapping[str, Any]) -> Step:
@@ -1212,7 +1212,6 @@ class AcpStream:
         ok = call.status == "completed" and offered
         loaded = not ok and offered and is_details_answer(text)
         bridge = self._bridge
-        self._a_call_ended = True
         frames.append(
             ToolEnd(
                 id=call_id,
@@ -1239,6 +1238,7 @@ class AcpStream:
             return None
         self._bridge_ends[name] += 1
         if self._bridge_ends[name] <= bridge.received(name):
+            self._bridge_answered = True
             return None
         self._bridge_ends[name] -= 1
         offered = self._refusal_tools(call, update) if call.status == "failed" else None

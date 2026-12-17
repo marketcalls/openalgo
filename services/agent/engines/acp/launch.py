@@ -138,9 +138,10 @@ class AcpLaunch:
             for an error whose way on differs there; None from it reads
             ``error_sentence``.
         fresh_session_error_after_tools: Read before ``fresh_session_error``
-            once a call of the turn's bridge tools has ended, for an error
-            whose way on differs when the reply's own tool results are in
-            that session; None from it reads ``fresh_session_error``.
+            once a call of a tool the turn's bridge offers has reached the
+            bridge and ended, for an error whose way on differs when the
+            reply's own tool results are in that session; None from it reads
+            ``fresh_session_error``.
         session_gone: Whether the error the engine answered a resume or a
             load with says it no longer has that session, where its words do
             not say so; the turn then starts a new session.

@@ -826,33 +826,73 @@ class TestAnErrorOnASessionTheTurnOpened:
     def said(stream: AcpStream, bridge: Any, call_ended: bool) -> str:
         if call_ended:
             stream._calls["c1"] = acp_core._Call(
-                name=f"mcp__{bridge.name}__no_such_tool",
+                name=f"mcp__{bridge.name}__get_quote",
                 kind="other",
-                cls=acp_core.bridge_calls.CallClass.NOT_OFFERED,
-                bare=None,
+                cls=acp_core.bridge_calls.CallClass.BRIDGE,
+                bare="get_quote",
                 began=0,
             )
-            step = stream._tool({"toolCallId": "c1", "status": "failed", "content": []})
+            content = [{"type": "content", "content": {"type": "text", "text": "{}"}}]
+            step = stream._tool({"toolCallId": "c1", "status": "completed", "content": content})
+            assert step.violation is None
             assert any(isinstance(frame, ToolEnd) for frame in step.frames), step.frames
         return stream._error_frame({"code": -32603, "message": "Internal error"}).message
 
-    def test_once_a_call_of_the_bridges_tools_ended_a_new_session_reads_that_sentence(
-        self, mounted
+    @pytest.fixture
+    def reached(self, mounted, monkeypatch):
+        monkeypatch.setattr(mounted, "received", lambda tool: 1 if tool == "get_quote" else 0)
+        return mounted
+
+    @pytest.mark.parametrize(
+        ("name", "cls", "said"),
+        [
+            ("no_such_tool", "NOT_OFFERED", "Unknown tool."),
+            (
+                "get_quote",
+                "BRIDGE",
+                "Model tried to call unavailable tool 'invalid'. Available tools: "
+                "{bridge}_get_quote.",
+            ),
+        ],
+    )
+    def test_a_call_that_never_reached_the_bridge_leaves_a_new_sessions_own_sentence(
+        self, mounted, name, cls, said
     ):
         stream = self.stream(True, ("provider", "Said after a call."), mounted)
-        assert self.said(stream, mounted, call_ended=True) == "Said after a call."
+        stream._calls["c1"] = acp_core._Call(
+            name=f"mcp__{mounted.name}__{name}",
+            kind="other",
+            cls=getattr(acp_core.bridge_calls.CallClass, cls),
+            bare=name if cls == "BRIDGE" else None,
+            began=0,
+        )
+        text = said.format(bridge=mounted.name)
+        content = [{"type": "content", "content": {"type": "text", "text": text}}]
+        step = stream._tool({"toolCallId": "c1", "status": "failed", "content": content})
+        assert step.violation is None
+        assert any(isinstance(frame, ToolEnd) for frame in step.frames), step.frames
+
+        message = stream._error_frame({"code": -32603, "message": "Internal error"}).message
+
+        assert message == "Said on a new session."
+
+    def test_once_a_call_of_the_bridges_tools_ended_a_new_session_reads_that_sentence(
+        self, reached
+    ):
+        stream = self.stream(True, ("provider", "Said after a call."), reached)
+        assert self.said(stream, reached, call_ended=True) == "Said after a call."
 
     def test_before_any_call_ended_a_new_session_reads_its_own_sentence(self, mounted):
         stream = self.stream(True, ("provider", "Said after a call."), mounted)
         assert self.said(stream, mounted, call_ended=False) == "Said on a new session."
 
-    def test_no_sentence_after_a_call_reads_the_new_sessions_one(self, mounted):
-        stream = self.stream(True, None, mounted)
-        assert self.said(stream, mounted, call_ended=True) == "Said on a new session."
+    def test_no_sentence_after_a_call_reads_the_new_sessions_one(self, reached):
+        stream = self.stream(True, None, reached)
+        assert self.said(stream, reached, call_ended=True) == "Said on a new session."
 
-    def test_a_resumed_session_reads_the_usual_sentence_after_a_call_too(self, mounted):
-        stream = self.stream(False, ("provider", "Said after a call."), mounted)
-        assert self.said(stream, mounted, call_ended=True) == "Said on any session."
+    def test_a_resumed_session_reads_the_usual_sentence_after_a_call_too(self, reached):
+        stream = self.stream(False, ("provider", "Said after a call."), reached)
+        assert self.said(stream, reached, call_ended=True) == "Said on any session."
 
 
 def asked(lines: list[bytes]) -> list[tuple[int, str, dict]]:
