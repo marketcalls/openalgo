@@ -22,6 +22,8 @@ export interface DataColumn {
   label: string
   kind: 'text' | 'number' | 'time'
   format: FigureFormat
+  /** The three-letter currency of a money column; none when the read does not say. */
+  currency?: string | null
 }
 
 export interface DataTable {
@@ -114,12 +116,19 @@ export interface Meter {
   lowLabel: string
   highLabel: string
   format: FigureFormat
+  currency?: string | null
 }
 
 export interface Compare {
   view: 'compare'
   labels: string[]
-  metrics: { key: string; label: string; format: FigureFormat; values: (number | null)[] }[]
+  metrics: {
+    key: string
+    label: string
+    format: FigureFormat
+    currency?: string | null
+    values: (number | null)[]
+  }[]
 }
 
 export interface Hero {
@@ -127,6 +136,7 @@ export interface Hero {
   value: number
   valueLabel: string
   format: FigureFormat
+  currency?: string | null
 }
 
 export type DataChart =
@@ -308,6 +318,7 @@ function readChart(view: string, value: unknown): DataChart | null {
         lowLabel: text(chart.low_label, 'Low'),
         highLabel: text(chart.high_label, 'High'),
         format: shown,
+        currency,
       }
     }
     case 'compare': {
@@ -321,6 +332,7 @@ function readChart(view: string, value: unknown): DataChart | null {
           key: text(metric.key),
           label: text(metric.label, text(metric.key)),
           format: format(metric.format),
+          currency: currencyCode(metric.currency),
           values,
         })
       }
@@ -329,7 +341,13 @@ function readChart(view: string, value: unknown): DataChart | null {
     case 'hero': {
       const reading = finite(chart.value)
       if (reading === null) return null
-      return { view, value: reading, valueLabel: text(chart.value_label), format: shown }
+      return {
+        view,
+        value: reading,
+        valueLabel: text(chart.value_label),
+        format: shown,
+        currency,
+      }
     }
     default:
       return null
@@ -352,7 +370,13 @@ function readTable(value: unknown, depth = 0): DataTable | null {
     const kind = KINDS.includes(column.kind as DataColumn['kind'])
       ? (column.kind as DataColumn['kind'])
       : 'text'
-    columns.push({ key, label: text(column.label, key), kind, format: format(column.format) })
+    columns.push({
+      key,
+      label: text(column.label, key),
+      kind,
+      format: format(column.format),
+      currency: currencyCode(column.currency),
+    })
   }
   const rows: Cell[][] = []
   for (const row of table.rows) {
@@ -446,9 +470,11 @@ export function figureText(value: number, shown: FigureFormat): string {
   return columnFormatter({ format: shown }, [value])(value)
 }
 
-type Lang = string | number | boolean | null | Lang[] | { [key: string]: Lang } | Call
+/** A value written as OpenUI Lang: a component call, or plain data. */
+export type Lang = string | number | boolean | null | Lang[] | { [key: string]: Lang } | Call
 
-class Call {
+/** A component in OpenUI Lang, written `Name(arg, ...)`. */
+export class Call {
   readonly name: string
   readonly args: Lang[]
 
@@ -464,7 +490,7 @@ function plainNumber(value: number): string {
   return value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 })
 }
 
-function write(value: Lang): string {
+export function write(value: Lang): string {
   if (value instanceof Call) return `${value.name}(${value.args.map(write).join(', ')})`
   if (value === null) return 'null'
   if (typeof value === 'boolean') return String(value)
@@ -480,20 +506,28 @@ function write(value: Lang): string {
  * The library's format for one of ours: Indian digits come from the build's
  * locale switch, and money is in its currency when the read says which.
  */
-function libraryFormat(chart: Labelled, rebased = false): Lang {
+export function libraryFormat(
+  shown: FigureFormat,
+  rebased = false,
+  currency: string | null = null
+): Lang {
   if (rebased) return { type: 'number', decimals: 1 }
-  switch (chart.format) {
+  switch (shown) {
     case 'percent':
       return { type: 'percent', decimals: 2 }
     case 'count':
       return { type: 'number', decimals: 0 }
     case 'money':
-      return chart.currency
-        ? { type: 'currency', currency: chart.currency, decimals: 2 }
+      return currency
+        ? { type: 'currency', currency, decimals: 2 }
         : { type: 'number', decimals: 2 }
     default:
       return { type: 'number', decimals: 2 }
   }
+}
+
+function chartFormat(chart: Labelled, rebased = false): Lang {
+  return libraryFormat(chart.format, rebased, chart.currency ?? null)
 }
 
 function seriesOf(lines: Series[]): Call[] {
@@ -507,7 +541,7 @@ function timeSeries(chart: Lines | Stacked): Call {
     chart.labels,
     seriesOf(chart.series),
     chart.type ?? (chart.view === 'lines' ? 'line' : 'bar'),
-    libraryFormat(chart, chart.view === 'lines' && chart.rebased),
+    chartFormat(chart, chart.view === 'lines' && chart.rebased),
     stacked,
   ]
   if (chart.forecastFrom) args.push(null, null, null, null, chart.forecastFrom)
@@ -517,21 +551,32 @@ function timeSeries(chart: Lines | Stacked): Call {
 /** The two words a diverging bar's sides are named by. */
 export const DIVERGING_SIDES = ['Up', 'Down'] as const
 
+/** The library Card's head: what is plotted, and what kind of view or period. */
+export interface CardHead {
+  title: string
+  subtitle?: string
+}
+
 /**
  * The OpenUI Lang the dashboard library draws `chart` from, or `null` for the
- * views drawn by this app's own parts (meter, compare, hero).
+ * views drawn from the library's figures (meter, compare, hero).
  *
  * The chart sits in a one-card dashboard: the library's styles are mounted by
  * its `Dashboard` root, so a chart drawn without it is unstyled.
  *
  * @param chart - The view's chart.
  * @param segmented - For parts of a whole: the segmented bar instead of the donut.
+ * @param head - The Card's title and subtitle.
  */
-export function dashboardMarkup(chart: DataChart, segmented = false): string | null {
+export function dashboardMarkup(
+  chart: DataChart,
+  segmented = false,
+  head: CardHead = { title: '' }
+): string | null {
   let root: Call
   switch (chart.view) {
     case 'rank_bars': {
-      const ranked: Lang[] = [chart.labels, chart.values, libraryFormat(chart)]
+      const ranked: Lang[] = [chart.labels, chart.values, chartFormat(chart)]
       root = new Call('Leaderboard', chart.limit ? [...ranked, null, null, chart.limit] : ranked)
       break
     }
@@ -539,7 +584,7 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
       root = new Call('Bars', [
         chart.labels,
         [new Call('Series', [chart.valueLabel || 'Value', chart.values])],
-        libraryFormat(chart),
+        chartFormat(chart),
         'horizontal',
       ])
       break
@@ -547,7 +592,7 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
       root = new Call('Bars', [
         chart.labels,
         [new Call('Series', [chart.valueLabel || 'Change', chart.values])],
-        libraryFormat(chart),
+        chartFormat(chart),
         'horizontal',
         false,
         'up',
@@ -559,7 +604,7 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
       root = new Call(segmented ? 'SegmentedBar' : 'Donut', [
         chart.labels,
         chart.values,
-        libraryFormat(chart),
+        chartFormat(chart),
       ])
       break
     case 'stacked_bars':
@@ -571,7 +616,7 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
         chart.labels,
         seriesOf(chart.series),
         chart.type ?? 'area',
-        libraryFormat(chart),
+        chartFormat(chart),
       ])
       break
     case 'dumbbell':
@@ -579,7 +624,7 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
         chart.labels,
         chart.before,
         chart.after,
-        libraryFormat(chart),
+        chartFormat(chart),
         chart.beforeLabel,
         chart.afterLabel,
         'neutral',
@@ -588,6 +633,11 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
     default:
       return null
   }
-  const card = new Call('Card', ['', [root], 'full'])
+  const card = new Call('Card', [
+    head.title,
+    [root],
+    'full',
+    ...(head.subtitle ? [head.subtitle] : []),
+  ])
   return `root = ${write(new Call('Dashboard', [[new Call('Section', ['', [new Call('Row', [[card]])]])]]))}`
 }

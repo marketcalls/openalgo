@@ -11,7 +11,7 @@
  * styles and animations. The components that load outside content, render raw
  * HTML or open a URL are removed; OpenAlgo's market components and the
  * `FillOrderTicket` action are added, `@Format` and Table write numbers in
- * Indian grouping, and Chart is drawn by OpenAlgo (`viz/ViewChart.tsx`).
+ * Indian grouping, and Chart takes series labels (`viz/AgentChart.tsx`).
  */
 
 import {
@@ -53,7 +53,7 @@ export const WEB_SOURCES = 'WebSources'
 /** The trend line a view draws over values it read. */
 export const SPARKLINE = 'Sparkline'
 
-/** The library's Chart, which keeps its arguments and is drawn by OpenAlgo. */
+/** The library's Chart, which keeps its arguments and takes series labels. */
 export const CHART = 'Chart'
 
 /** The renderers `buildAgentLibrary` takes, by component name. */
@@ -138,8 +138,8 @@ function sparkline(render: ViewRenderers) {
 
 /**
  * The library's Chart with a last argument, `labels`, that names its series,
- * drawn by `render.Chart`. Its other arguments keep their places, so a view
- * written before reads the same.
+ * drawn by `render.Chart` through the library's own Chart. Its other
+ * arguments keep their places, so a view written before reads the same.
  */
 function chart(base: DefinedComponent, render: ViewRenderers): DefinedComponent {
   return defineComponent({
@@ -147,7 +147,7 @@ function chart(base: DefinedComponent, render: ViewRenderers): DefinedComponent 
     props: (base.props as unknown as z.ZodObject).extend({
       labels: z.array(z.string()).optional(),
     }),
-    description: `${base.description} labels names the series, in order, in the legend and the hover; without it a field is named in words, e.g. call_oi as Call OI. One series has no legend.`,
+    description: `${base.description} labels names the series, in order, in the legend and the hover; without it a field is named in words, e.g. call_oi as Call OI.`,
     component: render.Chart,
   })
 }

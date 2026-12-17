@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  axisNumber,
-  categoryAxis,
-  labelWidth,
-  readMoments,
-  seriesName,
-  shownTicks,
-  valueScale,
-  valueText,
-} from './chartAxes'
+import { categoryAxis, libraryChartArgs, readMoments, seriesName } from './chartAxes'
 
 const IST_MS = 330 * 60 * 1000
 
@@ -80,157 +71,6 @@ describe('categoryAxis', () => {
   })
 })
 
-describe('valueScale', () => {
-  it('fits data with room on both sides, never below 0 for data that is not', () => {
-    const fitted = valueScale([270, 400], 4, false)
-    expect(fitted?.low).toBeGreaterThan(250)
-    expect(fitted?.low).toBeLessThan(270)
-    expect(fitted?.high).toBeGreaterThan(400)
-    expect(valueScale([2, 100], 4, false)?.low).toBe(0)
-
-    const flat = valueScale([25000, 25000], 4, false)
-    expect(flat?.low).toBeLessThan(25000)
-    expect(flat?.high).toBeGreaterThan(25000)
-  })
-
-  it('gives a column of zeros, one flat value, one point or no values a drawable span', () => {
-    for (const [values, fromZero] of [
-      [[0, 0], false],
-      [[0, 0], true],
-      [[100, 100], false],
-      [[-5], false],
-      [[272.5], false],
-      [[], false],
-      [[Number.NaN], true],
-      [[0, 5e-324], true],
-      [[0, 5e-324], false],
-    ] as const) {
-      const scale = valueScale(values, 4, fromZero)
-      expect(scale.high - scale.low).toBeGreaterThan(0)
-      expect(Number.isFinite(scale.high - scale.low)).toBe(true)
-      expect(scale.step).toBeGreaterThan(0)
-      expect(scale.ticks.length).toBeGreaterThan(0)
-      for (const tick of scale.ticks) expect(Number.isFinite(tick)).toBe(true)
-      for (const value of values.filter(Number.isFinite)) {
-        expect(value).toBeGreaterThanOrEqual(scale.low)
-        expect(value).toBeLessThanOrEqual(scale.high)
-      }
-    }
-    expect(valueScale([0, 0], 4, false)).toMatchObject({ low: 0, high: 1 })
-  })
-
-  it('ends, with a few finite ticks, for values that differ only by float noise', () => {
-    for (const values of [
-      [0.3, 0.30000000000000004],
-      [100, 100.00000000000001],
-      [24000, 24000.000000000004],
-    ]) {
-      const scale = valueScale(values, 4, false)
-      expect(scale.ticks.length).toBeGreaterThan(1)
-      expect(scale.ticks.length).toBeLessThan(12)
-      for (const tick of scale.ticks) expect(Number.isFinite(tick)).toBe(true)
-      expect(scale.low).toBeLessThan(values[0])
-      expect(scale.high).toBeGreaterThan(values[1])
-    }
-  })
-
-  it('leaves out values too large to draw', () => {
-    for (const [values, fromZero] of [
-      [[1.7e308], true],
-      [[-1.7e308, 5], true],
-      [[0, 1.7e308], false],
-      [[Number.POSITIVE_INFINITY, 3], false],
-    ] as const) {
-      const scale = valueScale(values, 4, fromZero)
-      expect(Number.isFinite(scale.high - scale.low)).toBe(true)
-      expect(scale.ticks.length).toBeGreaterThan(0)
-      for (const tick of scale.ticks) expect(Number.isFinite(tick)).toBe(true)
-    }
-  })
-
-  it('starts bars at 0 and ends them on a round value', () => {
-    expect(valueScale([270, 400], 4, true)).toMatchObject({ low: 0, high: 400 })
-    expect(valueScale([-30, 70], 4, true)).toMatchObject({ low: -40, high: 80 })
-  })
-})
-
-describe('axisNumber', () => {
-  const write = (values: number[]) => {
-    const scale = valueScale(values, 4, false)
-    if (!scale) throw new Error('no scale')
-    return scale.ticks.map(axisNumber(scale))
-  }
-
-  it('writes ticks under ten lakh in full, in Indian grouping', () => {
-    expect(write([20000, 120000])).toContain('1,20,000')
-    expect(write([99500, 100500])).toContain('1,00,000')
-    expect(write([272.5, 290])).toContain('280')
-  })
-
-  it('writes lakh and crore where ticks are that large', () => {
-    expect(write([1200000, 5000000])).toContain('40L')
-    expect(write([12000000, 15000000])).toContain('1.3Cr')
-  })
-
-  it('writes as many decimals as the step needs, so small ticks read apart', () => {
-    const ticks = write([0.000012, 0.00001234, 0.0000125])
-    expect(ticks.length).toBeGreaterThan(1)
-    expect(new Set(ticks).size).toBe(ticks.length)
-    for (const tick of ticks) expect(Number(tick)).toBeGreaterThan(0)
-  })
-
-  it('never writes K, M or B', () => {
-    for (const values of [
-      [1500, 14000],
-      [80000, 95000],
-      [2.5e6, 9e6],
-      [3e8, 9e9],
-    ]) {
-      for (const tick of write(values)) expect(tick).not.toMatch(/[KMB]/)
-    }
-  })
-})
-
-describe('valueText', () => {
-  it('writes a value at its own precision, without float noise', () => {
-    expect(valueText(83.1225)).toBe('83.1225')
-    expect(valueText(397.5)).toBe('397.50')
-    expect(valueText(24150)).toBe('24,150')
-    expect(valueText(1234567.891)).toBe('12,34,567.891')
-    expect(valueText(0.00001234)).toBe('0.00001234')
-    expect(valueText(0.1 + 0.2)).toBe('0.3')
-  })
-})
-
-describe('shownTicks', () => {
-  it('picks the labels of 20,000 rows in one pass, each whole and apart', () => {
-    const labels = Array.from({ length: 20_000 }, (_, index) => `${'Category '.repeat(10)}${index}`)
-    let reads = 0
-    const centreOf = (index: number) => {
-      reads += 1
-      return 40 + (index * 520) / (labels.length - 1)
-    }
-
-    const shown = shownTicks(labels, centreOf, 600)
-
-    expect(reads).toBeLessThan(labels.length)
-    expect(shown.map(({ index }) => index)).toEqual([0])
-  })
-
-  it('leaves room between the labels it draws', () => {
-    const labels = Array.from({ length: 60 }, (_, index) => `${10 + (index % 20)} Sep`)
-    const shown = shownTicks(labels, (index) => 40 + index * 9, 600)
-
-    expect(shown.length).toBeGreaterThan(3)
-    expect(shown[0].index).toBe(0)
-    for (const [order, tick] of shown.entries()) {
-      if (order === 0) continue
-      const before = shown[order - 1]
-      expect(tick.x - before.x).toBeGreaterThanOrEqual(labelWidth(labels[tick.index]))
-    }
-  })
-})
-
 describe('seriesName', () => {
   it("takes the view's label, or puts the field in words", () => {
     expect(seriesName('call_oi', 'Calls')).toBe('Calls')
@@ -238,5 +78,110 @@ describe('seriesName', () => {
     expect(seriesName('value', '  ')).toBe('Value')
     expect(seriesName('netPnl')).toBe('Net P&L')
     expect(seriesName('NIFTY')).toBe('NIFTY')
+  })
+})
+
+describe('libraryChartArgs', () => {
+  it('names each series by its label or its field in words, and reads figures written as text', () => {
+    const args = libraryChartArgs({
+      type: 'bar',
+      data: [{ s: 'NIFTY', call_oi: '4', pe_oi: 3, note: 'x' }],
+      x: 's',
+      series: ['call_oi', 'pe_oi'],
+      labels: ['Calls'],
+    })
+    expect(args).toEqual({
+      type: 'bar',
+      data: [{ s: 'NIFTY', Calls: 4, 'PE OI': 3 }],
+      x: 's',
+      series: ['Calls', 'PE OI'],
+    })
+  })
+
+  it('keeps the field names when a label would take the x column or another series', () => {
+    const args = libraryChartArgs({
+      type: 'line',
+      data: [{ day: 'a', v: 1, w: 2 }],
+      x: 'day',
+      series: ['v', 'w'],
+      labels: ['day', 'day'],
+    })
+    expect(args.series).toEqual(['v', 'w'])
+  })
+
+  it('writes a column of moments as Indian dates, in full where short ones would repeat', () => {
+    const open = Date.UTC(2026, 11, 11, 3, 45) / 1000
+    const day = libraryChartArgs({
+      type: 'line',
+      data: [
+        { date: '2026-12-07', c: 1 },
+        { date: '2026-12-08', c: 2 },
+      ],
+    })
+    expect(day.data.map((row) => row.date)).toEqual(['07 Dec', '08 Dec'])
+    const intraday = libraryChartArgs({
+      type: 'line',
+      data: [
+        { time: open, c: 1 },
+        { time: open + 86_400, c: 2 },
+        { time: open + 90_000, c: 3 },
+      ],
+      x: 'time',
+    })
+    expect(intraday.data.map((row) => row.time)).toEqual([
+      '11 Dec 2026, 09:15',
+      '12 Dec 2026, 09:15',
+      '12 Dec 2026, 10:15',
+    ])
+  })
+
+  it('keeps a missing figure missing, never a zero bar or point', () => {
+    const bars = libraryChartArgs({
+      type: 'bar',
+      data: [
+        { strike: '24000', oi: 1200 },
+        { strike: '24100', oi: null },
+        { strike: '24200' },
+        { strike: '24300', oi: 'n/a' },
+      ],
+      x: 'strike',
+      series: ['oi'],
+    })
+    expect(bars.data.map((row) => row.OI)).toEqual([1200, null, null, null])
+
+    const points = libraryChartArgs({
+      type: 'scatter',
+      data: [
+        { beta: null, ret: 10 },
+        { beta: 0.8, ret: null },
+      ],
+      x: 'beta',
+      series: ['ret'],
+    })
+    expect(points.data).toEqual([
+      { beta: null, Ret: 10 },
+      { beta: 0.8, Ret: null },
+    ])
+  })
+
+  it('keeps a scatter x as a number and passes format, stacked and height on', () => {
+    const args = libraryChartArgs({
+      type: 'scatter',
+      data: [{ beta: '0.8', ret: 10 }],
+      x: 'beta',
+      series: ['ret'],
+      stacked: true,
+      height: 200,
+      format: 'number',
+    })
+    expect(args).toEqual({
+      type: 'scatter',
+      data: [{ beta: 0.8, Ret: 10 }],
+      x: 'beta',
+      series: ['Ret'],
+      format: 'number',
+      stacked: true,
+      height: 200,
+    })
   })
 })

@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { RETURN_COLORS } from '@/lib/trading/returnTone'
-import { dashboardTheme } from './dashboardTheme'
+import { DASHBOARD_THEME } from './dashboardTheme'
 
 const STYLES = readFileSync(path.resolve(__dirname, '../../index.css'), 'utf-8')
 
@@ -20,45 +19,29 @@ function block(selector: string): Map<string, string> {
 }
 
 describe('the dashboard theme', () => {
-  it.each([
-    ['light', false, RETURN_COLORS.light],
-    ['dark', true, RETURN_COLORS.dark],
-  ])('draws up and down in the price charts %s pair', (_mode, dark, pair) => {
-    const theme = dashboardTheme(dark)
-
-    expect([theme.div9, theme.good, theme.goodMark]).toEqual([pair.up, pair.up, pair.up])
-    expect([theme.div1, theme.bad, theme.badMark]).toEqual([pair.down, pair.down, pair.down])
+  it('names only surfaces and text, so every mark keeps the library palette', () => {
+    expect(Object.keys(DASHBOARD_THEME).sort()).toEqual(
+      ['border', 'grid', 'ink', 'inkMuted', 'inkSecondary', 'page', 'surface'].sort()
+    )
   })
 
-  it.each([
-    false,
-    true,
-  ])('draws its series in tokens of its own, leaving the app palette as it is (dark %s)', (dark) => {
-    const theme = dashboardTheme(dark)
-
-    expect([theme.series1, theme.series2, theme.series3, theme.series4, theme.series5]).toEqual([
-      'var(--series-1)',
-      'var(--series-2)',
-      'var(--series-3)',
-      'var(--series-4)',
-      'var(--series-5)',
-    ])
-  })
-
-  it('maps its series tokens to utilities like every other token', () => {
-    for (const step of [1, 2, 3, 4, 5]) {
-      expect(STYLES).toContain(`--color-series-${step}: var(--series-${step});`)
-    }
+  it('keeps two ink levels and a grid lighter than the border', () => {
+    expect(DASHBOARD_THEME.inkSecondary).toBe(
+      'color-mix(in srgb, var(--foreground) 64%, transparent)'
+    )
+    expect(DASHBOARD_THEME.inkMuted).toBe('color-mix(in srgb, var(--foreground) 52%, transparent)')
+    expect(DASHBOARD_THEME.grid).not.toBe(DASHBOARD_THEME.border)
+    expect(DASHBOARD_THEME.grid).toContain('var(--border)')
   })
 
   it.each([
     ':root',
     '.dark',
     '.analyzer',
-  ])('names only tokens that are a whole colour in %s', (selector) => {
+  ])('names only tokens that are a whole colour in %s, alone or mixed', (selector) => {
     const declared = block(selector)
-    const named = Object.values(dashboardTheme(selector !== ':root')).filter((value) =>
-      value?.includes('var(')
+    const named = Object.values(DASHBOARD_THEME).flatMap((value) =>
+      [...(value ?? '').matchAll(/var\([^)]*\)/g)].map((match) => match[0])
     )
 
     expect(named.length).toBeGreaterThan(0)
