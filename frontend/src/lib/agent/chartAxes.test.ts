@@ -135,6 +135,35 @@ describe('libraryChartArgs', () => {
     ])
   })
 
+  it('keeps a missing figure missing, never a zero bar or point', () => {
+    const bars = libraryChartArgs({
+      type: 'bar',
+      data: [
+        { strike: '24000', oi: 1200 },
+        { strike: '24100', oi: null },
+        { strike: '24200' },
+        { strike: '24300', oi: 'n/a' },
+      ],
+      x: 'strike',
+      series: ['oi'],
+    })
+    expect(bars.data.map((row) => row.OI)).toEqual([1200, null, null, null])
+
+    const points = libraryChartArgs({
+      type: 'scatter',
+      data: [
+        { beta: null, ret: 10 },
+        { beta: 0.8, ret: null },
+      ],
+      x: 'beta',
+      series: ['ret'],
+    })
+    expect(points.data).toEqual([
+      { beta: null, Ret: 10 },
+      { beta: 0.8, Ret: null },
+    ])
+  })
+
   it('keeps a scatter x as a number and passes format, stacked and height on', () => {
     const args = libraryChartArgs({
       type: 'scatter',
