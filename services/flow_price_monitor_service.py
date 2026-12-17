@@ -538,11 +538,13 @@ class FlowPriceMonitor:
 
             deactivate_workflow(workflow_id)
             logger.info(
-                f"One-shot price alert for workflow {workflow_id} consumed; workflow deactivated."
+                f"One-shot price alert for workflow {workflow_id} consumed; "
+                "workflow deactivated."
             )
         except Exception:
             logger.exception(
-                f"Could not deactivate workflow {workflow_id} after its one-shot price alert fired"
+                f"Could not deactivate workflow {workflow_id} after its one-shot "
+                "price alert fired"
             )
 
     @staticmethod
@@ -668,7 +670,6 @@ def restore_price_alerts() -> int:
 
 # Singleton instance
 flow_price_monitor = FlowPriceMonitor()
-
 
 # Release the poll thread and the worker pool on the way out. Without this the
 # monitor's file descriptors were held until the process was killed.

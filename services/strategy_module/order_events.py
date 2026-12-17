@@ -261,14 +261,18 @@ def apply_order_snapshot(broker_order_id: str, order: dict[str, Any]) -> None:
         action=str(value("action", default="") or ""),
         quantity=int(value("quantity", "qty", default=0) or 0),
         order_status=str(value("order_status", "orderstatus", "status", default="") or ""),
-        filled_quantity=int(value("filled_quantity", "filledqty", "filled_qty", default=0) or 0),
+        filled_quantity=int(
+            value("filled_quantity", "filledqty", "filled_qty", default=0) or 0
+        ),
         pending_quantity=int(
             value("pending_quantity", "pendingqty", "pending_qty", default=0) or 0
         ),
         average_price=float(
             value("average_price", "averageprice", "avg_fill_price", default=0) or 0
         ),
-        rejection_reason=str(value("rejection_reason", "reject_reason", default="") or ""),
+        rejection_reason=str(
+            value("rejection_reason", "reject_reason", default="") or ""
+        ),
     )
     _apply_update(order_id, event)
 
@@ -470,7 +474,8 @@ def _incremental_fill_price(fold: store.OrderFactFold) -> float | None:
     if fold.previous_filled_qty <= 0 or previous_price is None:
         return cumulative_price
     incremental_notional = (
-        cumulative_price * fold.cumulative_filled_qty - previous_price * fold.previous_filled_qty
+        cumulative_price * fold.cumulative_filled_qty
+        - previous_price * fold.previous_filled_qty
     )
     return _usable_price(incremental_notional / fold.fill_delta)
 
@@ -642,8 +647,14 @@ def _apply_frame(order_id: str, row: Any, event: Any) -> None:
 
         from services.strategy_module import engine, state
 
-        exit_owner = None if is_entry else _exit_owner_for_row(run_id, leg_id, row_id, position_ref)
-        should_apply = fold.fill_delta > 0 or (fold.terminal and fold.cumulative_filled_qty > 0)
+        exit_owner = (
+            None
+            if is_entry
+            else _exit_owner_for_row(run_id, leg_id, row_id, position_ref)
+        )
+        should_apply = fold.fill_delta > 0 or (
+            fold.terminal and fold.cumulative_filled_qty > 0
+        )
         run_row = store.get_run(run_id) if is_entry and fold.fill_delta > 0 else None
         late_entry_correction = bool(run_row is not None and run_row.stopped_at is not None)
         if should_apply:

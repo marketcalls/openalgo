@@ -390,7 +390,7 @@ DEFAULT_MARKET_HOURS_EXCHANGE = "NSE"
 
 
 def _parse_hhmm(value) -> int | None:
-    """ "HH:MM" as minutes past midnight, or None if it is not a valid time.
+    """"HH:MM" as minutes past midnight, or None if it is not a valid time.
 
     Returning None rather than a fallback time matters: the caller then falls
     through to the exchange calendar instead of silently trading to a time
@@ -500,13 +500,17 @@ def reconcile_scheduler_jobs() -> dict:
         workflow = get_workflow(workflow_id)
         if workflow is None or not workflow.is_active:
             reason = "no longer exists" if workflow is None else "is not active"
-            logger.warning(f"Removing orphaned scheduler job {job_id}: the workflow {reason}.")
+            logger.warning(
+                f"Removing orphaned scheduler job {job_id}: the workflow {reason}."
+            )
             if scheduler.remove_job(job_id):
                 removed += 1
 
     # The mirror case: active, scheduled, but nothing registered to fire it.
     for workflow in get_active_workflows():
-        trigger = next((n for n in (workflow.nodes or []) if n.get("type") == "start"), None)
+        trigger = next(
+            (n for n in (workflow.nodes or []) if n.get("type") == "start"), None
+        )
         if not trigger:
             continue
         data = trigger.get("data", {}) or {}
@@ -529,7 +533,9 @@ def reconcile_scheduler_jobs() -> dict:
             )
             set_schedule_job_id(workflow.id, job_id)
             restored += 1
-            logger.warning(f"Restored missing scheduler job for active workflow {workflow.id}.")
+            logger.warning(
+                f"Restored missing scheduler job for active workflow {workflow.id}."
+            )
         except Exception:
             # A one-shot schedule whose time has passed cannot be rebuilt, and
             # that is not a failure worth blocking startup for.
@@ -589,7 +595,9 @@ def execute_workflow_scheduled(
 
         workflow = get_workflow(workflow_id)
         if workflow is None:
-            logger.warning(f"Skipping scheduled workflow {workflow_id}: it no longer exists")
+            logger.warning(
+                f"Skipping scheduled workflow {workflow_id}: it no longer exists"
+            )
             return
 
         # Fail closed. A job can outlive the deactivation that should have
@@ -598,7 +606,9 @@ def execute_workflow_scheduled(
         # check it keeps placing live orders against a workflow the user
         # believes is switched off.
         if not workflow.is_active:
-            logger.warning(f"Skipping scheduled workflow {workflow_id}: it is not active")
+            logger.warning(
+                f"Skipping scheduled workflow {workflow_id}: it is not active"
+            )
             return
 
         if not api_key:
@@ -624,7 +634,9 @@ def execute_workflow_scheduled(
     if config["enabled"] and not is_within_market_hours(
         start=config["start"], end=config["end"], exchange=config["exchange"]
     ):
-        logger.debug(f"Skipping scheduled workflow {workflow_id}: outside market hours")
+        logger.debug(
+            f"Skipping scheduled workflow {workflow_id}: outside market hours"
+        )
         return
 
     try:

@@ -4,7 +4,9 @@ import re
 from datetime import datetime
 
 # Order-update status values a watch can match on; ``any`` matches every update.
-VALID_STATUSES = frozenset({"any", "open", "trigger pending", "complete", "rejected", "cancelled"})
+VALID_STATUSES = frozenset(
+    {"any", "open", "trigger pending", "complete", "rejected", "cancelled"}
+)
 
 
 #: An expiry named on a leg, in DDMMMYY, e.g. 28OCT25.

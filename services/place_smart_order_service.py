@@ -26,6 +26,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+
 def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dict[str, Any]:
     """Publish an analyzer error event and return the error response dict."""
     error_response = {"mode": "analyze", "status": "error", "message": error_message}
@@ -35,15 +36,13 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
         del analyzer_request["apikey"]
     analyzer_request["api_type"] = "placesmartorder"
 
-    bus.publish(
-        AnalyzerErrorEvent(
-            mode="analyze",
-            api_type="placesmartorder",
-            request_data=analyzer_request,
-            response_data=error_response,
-            error_message=error_message,
-        )
-    )
+    bus.publish(AnalyzerErrorEvent(
+        mode="analyze",
+        api_type="placesmartorder",
+        request_data=analyzer_request,
+        response_data=error_response,
+        error_message=error_message,
+    ))
 
     return error_response
 
@@ -141,15 +140,11 @@ def place_smart_order_with_auth(
         if get_analyze_mode():
             return False, emit_analyzer_error(original_data, error_message), 400
         error_response = {"status": "error", "message": error_message}
-        bus.publish(
-            OrderFailedEvent(
-                mode="live",
-                api_type="placesmartorder",
-                request_data=order_request_data,
-                response_data=error_response,
-                error_message=error_message,
-            )
-        )
+        bus.publish(OrderFailedEvent(
+            mode="live", api_type="placesmartorder",
+            request_data=order_request_data, response_data=error_response,
+            error_message=error_message,
+        ))
         return False, error_response, 400
 
     # If in analyze mode, route to sandbox for sandbox trading
@@ -178,36 +173,28 @@ def place_smart_order_with_auth(
         )
 
         if no_action:
-            bus.publish(
-                SmartOrderNoActionEvent(
-                    mode="analyze",
-                    api_type="placesmartorder",
-                    symbol=order_data.get("symbol", ""),
-                    exchange=order_data.get("exchange", ""),
-                    message=response_data.get("message", ""),
-                    request_data=analyzer_request,
-                    response_data=response_data,
-                    api_key=api_key,
-                )
-            )
+            bus.publish(SmartOrderNoActionEvent(
+                mode="analyze", api_type="placesmartorder",
+                symbol=order_data.get("symbol", ""),
+                exchange=order_data.get("exchange", ""),
+                message=response_data.get("message", ""),
+                request_data=analyzer_request, response_data=response_data,
+                api_key=api_key,
+            ))
         else:
-            bus.publish(
-                OrderPlacedEvent(
-                    mode="analyze",
-                    api_type="placesmartorder",
-                    strategy=order_data.get("strategy", ""),
-                    symbol=order_data.get("symbol", ""),
-                    exchange=order_data.get("exchange", ""),
-                    action=order_data.get("action", ""),
-                    quantity=int(order_data.get("quantity", 0)),
-                    pricetype=order_data.get("pricetype", ""),
-                    product=order_data.get("product", ""),
-                    orderid=response_data.get("orderid", ""),
-                    request_data=analyzer_request,
-                    response_data=response_data,
-                    api_key=api_key,
-                )
-            )
+            bus.publish(OrderPlacedEvent(
+                mode="analyze", api_type="placesmartorder",
+                strategy=order_data.get("strategy", ""),
+                symbol=order_data.get("symbol", ""),
+                exchange=order_data.get("exchange", ""),
+                action=order_data.get("action", ""),
+                quantity=int(order_data.get("quantity", 0)),
+                pricetype=order_data.get("pricetype", ""),
+                product=order_data.get("product", ""),
+                orderid=response_data.get("orderid", ""),
+                request_data=analyzer_request, response_data=response_data,
+                api_key=api_key,
+            ))
 
         return success, response_data, status_code
 
@@ -215,16 +202,11 @@ def place_smart_order_with_auth(
     broker_module = import_broker_module(broker)
     if broker_module is None:
         error_response = {"status": "error", "message": "Broker-specific module not found"}
-        bus.publish(
-            OrderFailedEvent(
-                mode="live",
-                api_type="placesmartorder",
-                request_data=order_request_data,
-                response_data=error_response,
-                api_key=api_key,
-                error_message="Broker-specific module not found",
-            )
-        )
+        bus.publish(OrderFailedEvent(
+            mode="live", api_type="placesmartorder",
+            request_data=order_request_data, response_data=error_response,
+            api_key=api_key, error_message="Broker-specific module not found",
+        ))
         return False, error_response, 404
 
     unanswered: list[str] = []
@@ -244,40 +226,32 @@ def place_smart_order_with_auth(
                 "status": "success",
                 "message": "Positions Already Matched. No Action needed.",
             }
-            bus.publish(
-                SmartOrderNoActionEvent(
-                    mode="live",
-                    api_type="placesmartorder",
-                    symbol=order_data.get("symbol", ""),
-                    exchange=order_data.get("exchange", ""),
-                    message=" Positions Already Matched. No Action needed.",
-                    request_data=order_request_data,
-                    response_data=order_response_data,
-                    api_key=api_key,
-                )
-            )
+            bus.publish(SmartOrderNoActionEvent(
+                mode="live", api_type="placesmartorder",
+                symbol=order_data.get("symbol", ""),
+                exchange=order_data.get("exchange", ""),
+                message=" Positions Already Matched. No Action needed.",
+                request_data=order_request_data, response_data=order_response_data,
+                api_key=api_key,
+            ))
             return True, order_response_data, 200
 
         # Log successful order immediately after placement
         if res and res.status == 200:
             order_response_data = {"status": "success", "orderid": order_id}
-            bus.publish(
-                OrderPlacedEvent(
-                    mode="live",
-                    api_type="placesmartorder",
-                    strategy=order_data.get("strategy", ""),
-                    symbol=order_data.get("symbol", ""),
-                    exchange=order_data.get("exchange", ""),
-                    action=order_data.get("action", ""),
-                    quantity=int(order_data.get("quantity", 0)),
-                    pricetype=order_data.get("pricetype", ""),
-                    product=order_data.get("product", ""),
-                    orderid=str(order_id),
-                    request_data=order_request_data,
-                    response_data=order_response_data,
-                    api_key=api_key,
-                )
-            )
+            bus.publish(OrderPlacedEvent(
+                mode="live", api_type="placesmartorder",
+                strategy=order_data.get("strategy", ""),
+                symbol=order_data.get("symbol", ""),
+                exchange=order_data.get("exchange", ""),
+                action=order_data.get("action", ""),
+                quantity=int(order_data.get("quantity", 0)),
+                pricetype=order_data.get("pricetype", ""),
+                product=order_data.get("product", ""),
+                orderid=str(order_id),
+                request_data=order_request_data, response_data=order_response_data,
+                api_key=api_key,
+            ))
 
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
@@ -304,16 +278,11 @@ def place_smart_order_with_auth(
             if unanswered
             else "Failed to place smart order due to internal error",
         }
-        bus.publish(
-            OrderFailedEvent(
-                mode="live",
-                api_type="placesmartorder",
-                request_data=order_request_data,
-                response_data=error_response,
-                api_key=api_key,
-                error_message=str(e),
-            )
-        )
+        bus.publish(OrderFailedEvent(
+            mode="live", api_type="placesmartorder",
+            request_data=order_request_data, response_data=error_response,
+            api_key=api_key, error_message=str(e),
+        ))
         return False, error_response, 502 if unanswered else 500
 
     if res and res.status == 200:
@@ -327,16 +296,11 @@ def place_smart_order_with_auth(
         if unanswered:
             message = UNANSWERED_ORDER_MESSAGE
         error_response = {"status": "error", "message": message}
-        bus.publish(
-            OrderFailedEvent(
-                mode="live",
-                api_type="placesmartorder",
-                request_data=order_request_data,
-                response_data=error_response,
-                api_key=api_key,
-                error_message=message,
-            )
-        )
+        bus.publish(OrderFailedEvent(
+            mode="live", api_type="placesmartorder",
+            request_data=order_request_data, response_data=error_response,
+            api_key=api_key, error_message=message,
+        ))
         status_code = res.status if res and hasattr(res, "status") else 500
         if unanswered:
             status_code = 502
@@ -388,11 +352,15 @@ def place_smart_order(
             # Skip logging for invalid API keys to prevent database flooding
             return False, error_response, 403
 
-        return place_smart_order_with_auth(order_data, AUTH_TOKEN, broker_name, original_data)
+        return place_smart_order_with_auth(
+            order_data, AUTH_TOKEN, broker_name, original_data
+        )
 
     # Case 2: Direct internal call with auth_token and broker
     elif auth_token and broker:
-        return place_smart_order_with_auth(order_data, auth_token, broker, original_data)
+        return place_smart_order_with_auth(
+            order_data, auth_token, broker, original_data
+        )
 
     # Case 3: Invalid parameters
     else:

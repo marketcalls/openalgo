@@ -1857,11 +1857,7 @@ def _process_download_job(job_id: str, api_key: str):
                 if scheduler.socketio:
                     scheduler.socketio.emit(
                         "historify_schedule_execution_complete",
-                        {
-                            "schedule_id": schedule_id,
-                            "execution_id": execution_id,
-                            "status": final_status,
-                        },
+                        {"schedule_id": schedule_id, "execution_id": execution_id, "status": final_status},
                     )
                 release_schedule_run(schedule_id)
             except Exception:
@@ -2024,11 +2020,7 @@ def cancel_job(job_id: str) -> tuple[bool, dict[str, Any], int]:
                     # Keep the False marker until the processor exits; a
                     # retry must not start a second processor meanwhile.
                     if job_id not in _running_jobs:
-                        return (
-                            False,
-                            {"status": "error", "message": "Job has already finished"},
-                            409,
-                        )
+                        return False, {"status": "error", "message": "Job has already finished"}, 409
                     _running_jobs[job_id] = False
                     pause_event = _paused_jobs.pop(job_id, None)
                     if pause_event:

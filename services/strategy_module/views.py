@@ -197,14 +197,18 @@ def strategy_positions(strategy_id: int, api_key: str, run_id: int | None = None
         product = _strategy_product(strategy_id)
         # The selected run owns the book mode, not the exposure boundary. A
         # prior run can still own a position after a newer run starts.
-        local_owners = _unresolved_position_owners(_order_rows(strategy_id, None), product)
+        local_owners = _unresolved_position_owners(
+            _order_rows(strategy_id, None), product
+        )
 
         ok, response = _fetch_positions(mode, api_key)
         if not ok:
             return _as_error(response, "Could not read the positions")
 
         payload = dict(response)
-        positions = _overlay_broker_positions(_rows(payload.get("data")), local_owners, product)
+        positions = _overlay_broker_positions(
+            _rows(payload.get("data")), local_owners, product
+        )
         payload["data"] = positions
         for key, field in _POSITION_TOTALS.items():
             # Recomputed only where the service reported it, so the key set of
@@ -342,7 +346,9 @@ def _position_contract_key(row: dict[str, Any], product: str) -> tuple[str, str,
     )
 
 
-def _unresolved_position_owners(rows: list[dict[str, Any]], product: str) -> list[dict[str, Any]]:
+def _unresolved_position_owners(
+    rows: list[dict[str, Any]], product: str
+) -> list[dict[str, Any]]:
     """Lifetime local residuals, kept separate by durable position owner."""
     groups: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
     for row in rows:

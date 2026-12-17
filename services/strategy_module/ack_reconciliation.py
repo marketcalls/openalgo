@@ -41,7 +41,9 @@ OPEN_RUN_REPAIR_BATCH = 50
 BROKER_STATUS_POLL_BATCH = 50
 _open_run_cursor = 0
 
-_WORKING_STATUSES = frozenset({"pending", "open", "working", "trigger pending", "trigger_pending"})
+_WORKING_STATUSES = frozenset(
+    {"pending", "open", "working", "trigger pending", "trigger_pending"}
+)
 
 
 def _whole(value: Any) -> int | None:
@@ -131,9 +133,7 @@ def reconcile(run_id: int, *, replay_updates: bool = True) -> AckRepairSummary:
             # redundant broker poll. The exact row/event linkage is checked a
             # second time before exposing the id to the periodic status fold.
             row = store.get_order(order_id)
-            row_broker_id = (
-                str(row.broker_order_id).strip() if row and row.broker_order_id else None
-            )
+            row_broker_id = str(row.broker_order_id).strip() if row and row.broker_order_id else None
             row_status = str(row.status or "pending").strip().lower() if row else ""
             if (
                 row is not None

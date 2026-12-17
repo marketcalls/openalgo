@@ -289,7 +289,9 @@ class ScalpingRiskMonitor:
             rows = [
                 r for r in rows if _slkey(r["symbol"], r["exchange"], r["product"]) not in cleared
             ]
-            self._states = {_slkey(r["symbol"], r["exchange"], r["product"]): dict(r) for r in rows}
+            self._states = {
+                _slkey(r["symbol"], r["exchange"], r["product"]): dict(r) for r in rows
+            }
             wanted_syms = {_symkey(r["symbol"], r["exchange"]) for r in rows}
             to_remove = self._subscribed - wanted_syms
 
@@ -527,9 +529,7 @@ class ScalpingRiskMonitor:
                 )
                 return
             exit_api_key, auth_token, broker = auth
-            net_qty = self._live_net_qty(
-                symbol, exchange, product, exit_api_key, auth_token, broker
-            )
+            net_qty = self._live_net_qty(symbol, exchange, product, exit_api_key, auth_token, broker)
             mode = state.get("mode")
             if net_qty == 0:
                 self._clear_state(key, symbol, exchange, product, mode)
@@ -601,9 +601,7 @@ class ScalpingRiskMonitor:
                 )
             if wanted_again:
                 self._subscribe({symkey})
-        self._emit_update(
-            key, None, cleared=True, symbol=symbol, exchange=exchange, product=product
-        )
+        self._emit_update(key, None, cleared=True, symbol=symbol, exchange=exchange, product=product)
 
     # ------------------------------------------------------------------ emit
     def _emit_update(
