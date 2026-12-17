@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from test_agent_data_shapes import option_chain
 from test_agent_flagship_parity import MODEL_KINDS, ApiChat, EngineChat, chat  # noqa: F401
 
 from services.agent import chat_bridge, data_results, data_shapes, prompts, viz_sink
+from services.agent.data_table import IST
 from services.agent.frames import Viz
 from services.agent.tools import ToolContext, agno_available
 
@@ -321,6 +323,16 @@ class TestShowData:
 
         today = 1_797_489_000.0
         monkeypatch.setattr(data_shapes, "_now", lambda: today + 8 * 3600)
+        monkeypatch.setattr(
+            data_shapes,
+            "_session_window",
+            lambda day, exchange: (
+                (datetime(2026, 12, 17, 9, tzinfo=IST), datetime(2026, 12, 17, 23, 55, tzinfo=IST))
+                if exchange == "MCX"
+                else None
+            ),
+            raising=False,
+        )
         context, sink, results = turn()
         bars = [
             {"timestamp": today - (2 - i) * 86400 - 12 * 3600 + 9 * 3600, "volume": 5.0 + i}

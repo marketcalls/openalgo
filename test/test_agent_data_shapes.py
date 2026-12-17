@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -990,6 +991,47 @@ def five_minutes(last: float, count: int = 6) -> dict[str, Any]:
     }
 
 
+CALENDAR_WINDOW = getattr(shapes, "_session_window", None)
+
+#: Each exchange's default hours in IST, as OpenAlgo's market calendar holds them.
+CALENDAR_HOURS = {
+    "NSE": (9.25, 15.5),
+    "BSE": (9.25, 15.5),
+    "NFO": (9.25, 15.5),
+    "MCX": (9.0, 23 + 55 / 60),
+    "CDS": (9.0, 17.0),
+    "BCD": (9.0, 17.0),
+    "CRYPTO": (0.0, 24.0),
+}
+
+
+@dataclass
+class Calendar:
+    """The market calendar's answer to which window an exchange trades in on a day."""
+
+    holidays: set[date] = field(default_factory=set)
+    special: dict[tuple[date, str], tuple[float, float]] = field(default_factory=dict)
+
+    def __call__(self, day: date, exchange: str) -> tuple[datetime, datetime] | None:
+        hours = self.special.get((day, exchange))
+        if hours is None and exchange != "CRYPTO":
+            if day in self.holidays or day.weekday() >= 5:
+                return None
+        hours = hours or CALENDAR_HOURS.get(exchange)
+        if hours is None:
+            return None
+        midnight = datetime(day.year, day.month, day.day, tzinfo=data_table.IST)
+        return midnight + timedelta(hours=hours[0]), midnight + timedelta(hours=hours[1])
+
+
+@pytest.fixture(autouse=True)
+def calendar(monkeypatch: pytest.MonkeyPatch) -> Calendar:
+    """Every test reads the default calendar, not the database's."""
+    days = Calendar()
+    monkeypatch.setattr(shapes, "_session_window", days, raising=False)
+    return days
+
+
 def on(exchange: str, payload: Any) -> Named:
     table = read_table(payload)
     assert table is not None
@@ -1001,7 +1043,7 @@ class TestPeriodsStillInProgress:
 
     TODAY = "2026-12-15"
 
-    def test_an_mcx_day_runs_to_half_past_eleven_at_night(
+    def test_an_mcx_day_runs_to_the_close_in_the_market_calendar(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 8 * HOUR)
@@ -1014,8 +1056,18 @@ class TestPeriodsStillInProgress:
         assert mcx["notes"] == ["Today's session is still in progress, so it is drawn dashed."]
         assert equity["forecast_from"] is None and equity["notes"] == []
 
+    def test_an_mcx_day_is_in_progress_to_its_winter_close(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 11.8 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        chart = choose("series", [on("MCX", payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+
     def test_an_mcx_day_after_its_close_is_whole(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 11.75 * HOUR)
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 11.95 * HOUR)
         payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
 
         chart = choose("series", [on("MCX", payload)]).spec["chart"]
@@ -1085,6 +1137,85 @@ class TestPeriodsStillInProgress:
         chart = choose("series", [named(rows)]).spec["chart"]
 
         assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_a_special_session_on_a_sunday_is_in_progress(
+        self, monkeypatch: pytest.MonkeyPatch, calendar: Calendar
+    ) -> None:
+        sunday = date(2026, 12, 20)
+        calendar.special[(sunday, "NSE")] = (18.0, 19.25)
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 3 * DAY + 6.5 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start="2026-12-18")
+
+        chart = choose("series", [on("NSE", payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-20"
+
+    def test_a_week_whose_friday_is_a_holiday_is_whole_after_thursday_s_close(
+        self, monkeypatch: pytest.MonkeyPatch, calendar: Calendar
+    ) -> None:
+        calendar.holidays.add(date(2026, 12, 18))
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 4 * HOUR)
+
+        chart = choose("series", [named(weeks("volume", [9.0, 8.0, 7.0, 3.0]))]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_a_month_whose_last_weekday_is_a_holiday_is_whole_after_the_day_before(
+        self, monkeypatch: pytest.MonkeyPatch, calendar: Calendar
+    ) -> None:
+        calendar.holidays.add(date(2026, 12, 31))
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 13 * DAY + 4 * HOUR)
+        rows = {"data": [{"month": f"2026-{month:02}", "turnover": 5.0} for month in (10, 11, 12)]}
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_a_broker_s_monthly_bars_on_each_first_trading_day_are_months(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        rows = [{"date": day, "volume": 5.0} for day in ("2026-10-01", "2026-11-02", "2026-12-01")]
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["labels"] == ["2026-10", "2026-11", "2026-12"]
+        assert chart["forecast_from"] == "2026-12"
+        assert chart["notes"] == ["Dec 2026 to date, so it is drawn dashed."]
+
+    def test_two_days_a_week_apart_are_days_not_weeks(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        rows = [{"date": "2026-12-10", "volume": 5.0}, {"date": "2026-12-17", "volume": 2.0}]
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+        assert chart["notes"] == ["Today's session is still in progress, so it is drawn dashed."]
+
+    def test_sessions_come_from_openalgo_s_market_calendar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[tuple[date, str]] = []
+
+        def window(day: date, exchange: str) -> dict[str, Any]:
+            asked.append((day, exchange))
+            midnight = datetime(day.year, day.month, day.day, tzinfo=data_table.IST).timestamp()
+            return {
+                "start_ms": (midnight + 9 * HOUR) * 1000,
+                "end_ms": (midnight + 20 * HOUR) * 1000,
+            }
+
+        monkeypatch.setattr("database.market_calendar_db.get_effective_session_window", window)
+        monkeypatch.setattr(shapes, "_session_window", CALENDAR_WINDOW)
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 6 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        chart = choose("series", [on("NSE_INDEX", payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+        assert asked == [(date(2026, 12, 17), "NSE")]
 
     def test_small_multiples_carry_no_dashed_period(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
@@ -1372,6 +1503,10 @@ class TestMoneyCarriesItsCurrency:
         [
             ("get_holdings", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
             ("get_funds", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("scan_symbols", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("compute_indicator", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("compute_indicators_batch", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("run_backtest", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
             (
                 "get_positions",
                 {"data": []},

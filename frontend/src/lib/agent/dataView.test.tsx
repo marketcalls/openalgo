@@ -5,7 +5,7 @@ import { library, ThemeProvider } from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
 import { render } from '@testing-library/react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { IST_DATE_PATCHES, istDates, LOCAL_ZONE_READS } from '../../../vite/dashboardDates'
+import { IST_MODULES, istDates, LOCAL_ZONE_READS } from '../../../vite/dashboardDates'
 import {
   DASHBOARD_FORMAT_MODULE,
   INDIAN_NUMBERS,
@@ -13,6 +13,14 @@ import {
   US_NUMBERS,
 } from '../../../vite/dashboardNumbers'
 import { columnFormatter, type DataChart, dashboardMarkup, readDataView } from './dataView'
+
+const TABLE_FILE = path.join(
+  path.dirname(createRequire(import.meta.url).resolve('@openuidev/dashboard-library')),
+  'components',
+  'tables',
+  'Table',
+  'Table.mjs'
+)
 
 const FORMAT_FILE = path.join(
   path.dirname(createRequire(import.meta.url).resolve('@openuidev/dashboard-library')),
@@ -419,18 +427,48 @@ describe('the dashboard library shows dates and times in IST in every zone', () 
     expect(changed.split('timeZone: IST_ZONE')).toHaveLength(5)
   })
 
-  it.each(
-    IST_DATE_PATCHES.map((patch) => [patch.find])
-  )('refuses a format module without %s', (find) => {
-    const code = readFileSync(FORMAT_FILE, 'utf-8').split(find).join('changed()')
+  it("reads the Table's machine dates in IST", () => {
+    const code = readFileSync(TABLE_FILE, 'utf-8')
 
-    expect(() => istDates(code, FORMAT_FILE)).toThrow(/check its dates/)
+    const changed = istDates(code, TABLE_FILE) ?? ''
+
+    for (const read of LOCAL_ZONE_READS) expect(changed).not.toMatch(read)
+    expect(changed).toContain('india.getUTCFullYear()')
   })
 
-  it('refuses a format module that still reads the local zone', () => {
-    const code = `${readFileSync(FORMAT_FILE, 'utf-8')}\nconst hour = now.getHours();`
+  const files = [FORMAT_FILE, TABLE_FILE]
+  it.each(
+    IST_MODULES.flatMap(({ module, patches }) => {
+      const file = files.find((each) => module.test(each)) ?? ''
+      return patches.map((patch) => [path.basename(file), patch.find, file])
+    })
+  )('refuses a %s without %s', (_name, find, file) => {
+    const code = readFileSync(file, 'utf-8').split(find).join('changed()')
+
+    expect(() => istDates(code, file)).toThrow(/check its dates/)
+  })
+
+  it.each([
+    ['a local getter', 'const hour = now.getHours();'],
+    ['toLocaleString with no zone', 'const text = now.toLocaleString();'],
+    ['toLocaleDateString with no zone', 'const text = now.toLocaleDateString("en-IN");'],
+    [
+      'a DateTimeFormat with no zone',
+      'const f = new Intl.DateTimeFormat("en-US", { month: "short" });',
+    ],
+    ['toDateString', 'const text = now.toDateString();'],
+    ['toTimeString', 'const text = now.toTimeString();'],
+  ])('refuses a format module that still reads the local zone through %s', (_what, line) => {
+    const code = `${readFileSync(FORMAT_FILE, 'utf-8')}\n${line}`
 
     expect(() => istDates(code, FORMAT_FILE)).toThrow(/local zone/)
+  })
+
+  it('takes a DateTimeFormat that names its zone', () => {
+    const line = 'const f = new Intl.DateTimeFormat("en-US", { timeZone: IST_ZONE });'
+    const code = `${readFileSync(FORMAT_FILE, 'utf-8')}\n${line}`
+
+    expect(istDates(code, FORMAT_FILE)).toContain(line)
   })
 
   it('leaves every other module alone', () => {
