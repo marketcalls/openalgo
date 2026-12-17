@@ -8,7 +8,7 @@ module holds data only and starts no process.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -121,6 +121,11 @@ class AcpLaunch:
             gets that configuration, every turn.
         model_option: The ``configOptions`` id ``session/set_config_option``
             takes for the model, or None when the engine takes none.
+        effort_option: The ``configOptions`` id ``session/set_config_option``
+            takes for the model's thinking level, or None. A turn's effort is
+            set there, after ``session_options``, when the session's model
+            offers that very value, and must then be echoed; a model that
+            does not offer it keeps its own level.
         option_value: The value of that option for a turn's model, where it
             differs from the id OpenAlgo keeps (``ModelList.typed``).
         own_calls_end_first: The engine reports every tool call its model
@@ -184,16 +189,27 @@ class AcpLaunch:
         denied: Reads the engine's answer for a call of its own that a deny
             rule of its configuration refused: a call that failed with exactly
             that answer ran nothing. Any other failure is a breach.
-        agent_commands: The commands the engine offers when it runs the agent
-            OpenAlgo gave it. Security invariant: a session that offers any
-            other command runs another agent, with tools of its own, and a
-            tool call before the engine has said which commands it offers
-            comes from an agent OpenAlgo cannot name; either refuses the turn.
+        agent_commands: The commands the engine offers whenever it runs the
+            agent OpenAlgo gave it; None when it names none. Security
+            invariant: a session runs that agent only if it offers each of
+            them, nothing outside them and ``engine_commands``, no command
+            twice and none of ``default_agent_commands`` but these
+            (:meth:`offered_by_its_agent`). Any other list may come from
+            another agent, with tools of its own, and a tool call before the
+            engine has said which commands it offers comes from an agent
+            OpenAlgo cannot name; either refuses the turn.
+        engine_commands: Commands the engine adds to the list of every agent
+            it runs and answers itself, with neither the model nor a tool; a
+            session may offer them or not.
+        default_agent_commands: The commands the engine's own default agent
+            offers. One that ``agent_commands`` does not hold refuses the
+            turn, even when ``engine_commands`` holds it.
     """
 
     args: tuple[str, ...]
     turn_env: TurnEnv | None = None
     model_option: str | None = None
+    effort_option: str | None = None
     option_value: Callable[[str], str] | None = None
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
@@ -212,3 +228,16 @@ class AcpLaunch:
     call_name: CallName | None = None
     denied: Denied | None = None
     agent_commands: frozenset[str] | None = None
+    engine_commands: frozenset[str] = frozenset()
+    default_agent_commands: frozenset[str] = frozenset()
+
+    def offered_by_its_agent(self, names: Sequence[str | None]) -> bool:
+        """Whether a session that offers ``names`` runs the agent OpenAlgo gave the engine."""
+        required = self.agent_commands or frozenset()
+        offered = set(names)
+        return (
+            len(offered) == len(names)
+            and required <= offered
+            and offered <= required | self.engine_commands
+            and not offered & (self.default_agent_commands - required)
+        )

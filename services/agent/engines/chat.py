@@ -37,14 +37,16 @@ from services.agent import builder, prompts, switches
 from services.agent import settings as agent_settings
 from services.agent import stream as agent_stream
 from services.agent.attachments import Attachment, with_text_files
+from services.agent.commands import codex_canary, codex_turn
 from services.agent.commands import engine as command_engine
 from services.agent.commands import prompt as command_prompt
 from services.agent.commands.engine import EngineCommands
-from services.agent.commands.levels import CLAUDE_CODE, CODEX
+from services.agent.commands.levels import CLAUDE_CODE, CODEX, CODEX_POLICIES
 from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import sessions as engine_sessions
+from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.approvals import RequestKind
 from services.agent.engines.codex_stream import MAX_MODEL_CHARS, bounded_text
 from services.agent.engines.spec import (
@@ -87,6 +89,8 @@ PDF_ENGINES = frozenset({"claude_code"})
 
 #: The engines whose CLI takes the composer's reasoning effort.
 TAKES_EFFORT = frozenset({"claude_code", "codex"})
+#: The efforts that name a thinking level.
+EFFORT_LEVELS = frozenset(agent_db.REASONING_EFFORTS) - {"off"}
 
 TRIPWIRE_TOOL_PREFIX = "engine:"
 
@@ -557,6 +561,27 @@ def turn_model(spec: EngineSpec, chosen: str | None) -> str | None:
     return first_added_model(spec.kind) or confinement.account_default_model(spec.kind)
 
 
+def levels_by_model(spec: EngineSpec) -> bool:
+    """Whether ``spec`` takes the effort as its model's thinking level, which only
+    some of its models offer (``AcpLaunch.effort_option``)."""
+    launch = spec.launch
+    return isinstance(launch, AcpLaunch) and launch.effort_option is not None
+
+
+def _thinks(spec: EngineSpec, model: str | None) -> bool:
+    """Whether ``model``, or for None the default the engine listed, offers a level
+    an effort names."""
+    if not levels_by_model(spec):
+        return False
+    state = discovery.current_state(spec.kind)
+    models = state.models if state is not None else None
+    if models is None:
+        return False
+    wanted = model if model is not None else models.default
+    listed = next((option for option in models.options if option.id == wanted), None)
+    return listed is not None and not EFFORT_LEVELS.isdisjoint(listed.levels)
+
+
 def _model_options(kind: str) -> dict[str, str]:
     state = discovery.current_state(kind)
     models = state.models if state is not None else None
@@ -569,7 +594,7 @@ def _model_options(kind: str) -> dict[str, str]:
 def takes_effort(spec: EngineSpec, model: str | None) -> bool:
     """Whether a row of ``spec`` on ``model``, or None for the engine's default,
     takes a thinking effort: the model menu and :func:`add_engine_model` both ask."""
-    return spec.kind in TAKES_EFFORT
+    return spec.kind in TAKES_EFFORT or _thinks(spec, model)
 
 
 def typed_refusal(spec: EngineSpec, model: str) -> str:
@@ -952,13 +977,15 @@ def forget_conversation(conversation_id: int) -> None:
 
 
 def reset_state() -> None:
-    """Forget every kept session, every delete and the chosen Test models. For tests."""
+    """Forget every kept session, every delete, the chosen Test models and the sandbox
+    checks in flight. For tests."""
     with _unsaved_lock:
         _unsaved.clear()
         _deleted.clear()
     with _test_choice_lock:
         _test_models.clear()
         _default_refused.clear()
+    codex_canary.reset()
 
 
 def _prune_deleted(now: float) -> None:
@@ -1044,8 +1071,11 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
     change them.
 
     Raises:
-        EngineRefusal: 500 when the bridge could not be opened.
+        EngineRefusal: 500 when the bridge could not be opened; 400 on Windows when a
+            Codex turn below Full access runs on a program never tested.
+        SQLAlchemyError: The engine's saved switch could not be read.
     """
+    proving = sandbox_to_prove(context, spec)
     ask_trader = bridge_host.can_ask_trader(spec.mcp_call_timeout)
     prefix = tool_prefix_of(spec)
     context = switches_named(context, spec.kind)
@@ -1071,7 +1101,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
     except BaseException:
         bridge.close()
         raise
-    commands = engine_commands(context, spec.kind)
+    commands = engine_commands(context, spec.kind, sandbox_fingerprint=proving)
     taught = command_prompt.section(context.commands, spec.kind) if commands else None
     if taught is not None:
         sections = (*sections, taught)
@@ -1105,7 +1135,9 @@ def switches_named(context: ToolContext, kind: str) -> ToolContext:
     )
 
 
-def engine_commands(context: ToolContext, kind: str) -> EngineCommands | None:
+def engine_commands(
+    context: ToolContext, kind: str, *, sandbox_fingerprint: str | None = None
+) -> EngineCommands | None:
     """The turn's commands on an engine that runs them with its own shell, or None.
 
     SECURITY: Grok and the other ACP engines get none: their shell is not mapped
@@ -1119,12 +1151,63 @@ def engine_commands(context: ToolContext, kind: str) -> EngineCommands | None:
         user_id=context.user_id,
         conversation_id=context.conversation_id,
         engine_kind=kind,
+        sandbox_fingerprint=sandbox_fingerprint,
     )
 
 
+def sandbox_to_prove(context: ToolContext, spec: EngineSpec) -> str | None:
+    """The Codex program whose own sandbox this turn proves, or finds proved, before its
+    thread starts (:mod:`~services.agent.commands.codex_canary`): one with commands below
+    Full access; None otherwise, and for a program never tested off Windows.
+
+    Raises:
+        EngineRefusal: On Windows, the program was never tested, so nothing can be proved.
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    grant = context.commands
+    if grant is None or spec.kind != CODEX or not context.user_id:
+        return None
+    if not CODEX_POLICIES[grant.level].sandboxed:
+        return None
+    fingerprint = agent_engines_db.engine_switch(spec.kind).confined_fingerprint
+    if fingerprint is None and codex_turn.ON_WINDOWS:
+        raise EngineRefusal(codex_turn.sandbox_unproved(spec.title), kind=ErrorKind.CONFIG)
+    return fingerprint
+
+
+def command_sandbox_view(
+    spec: EngineSpec, fingerprint: str | None, version: str | None
+) -> dict[str, Any] | None:
+    """What the saved check of ``spec``'s own command sandbox showed for the program
+    tested as ``fingerprint`` (:func:`sandbox_to_prove`), as the Engines page says it:
+    ``{"held": bool, "message": str}``; None before a check of the program installed now.
+    """
+    if spec.kind != CODEX or not fingerprint or confinement.program_changed(spec.kind, fingerprint):
+        return None
+    found = codex_canary.recorded(spec.kind)
+    policies = {codex_canary.policy_key(p) for p in CODEX_POLICIES.values() if p.sandboxed}
+    if found is None or found.fingerprint != fingerprint or found.policy not in policies:
+        return None
+    if found.result == codex_canary.ESCAPED:
+        return {"held": False, "message": codex_turn.sandbox_escaped(spec.title)}
+    installed = (
+        f"version {bounded_text(version, MAX_MODEL_CHARS)}" if version else "the version installed"
+    )
+    sandbox = f"{found.windows_sandbox} sandbox" if found.windows_sandbox else "sandbox"
+    return {
+        "held": True,
+        "message": f"{spec.title}'s {sandbox} held on this computer for {installed}: OpenAlgo's "
+        "check command could not write outside its folder.",
+    }
+
+
 def effort_for(turn: EngineTurn, requested: str | None, row: AgProviderModel) -> str | None:
-    """The composer's effort, else the row's default; None for an engine that takes none."""
-    if turn.spec.kind not in TAKES_EFFORT:
+    """The composer's effort, else the row's default; None for an engine that takes
+    none, and for a row whose model offers no level of an engine whose models each
+    offer their own (:func:`levels_by_model`)."""
+    spec = turn.spec
+    by_model = levels_by_model(spec) and bool(row.supports_reasoning)
+    if spec.kind not in TAKES_EFFORT and not by_model:
         return None
     effort = requested or str(row.default_reasoning_effort or "")
     return effort if effort in agent_db.REASONING_EFFORTS and effort != "off" else None

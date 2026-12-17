@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import threading
+import time
 
 import pytest
 
@@ -17,7 +18,7 @@ from services.agent.engines import procs
 from services.agent.engines import spec as engine_spec
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.spec import PastedCode, PasteRefused, SignIn, get_spec
-from services.agent.frames import Error
+from services.agent.frames import Error, Notice, NoticeLevel
 
 
 def test_no_sign_in_is_an_acp_authenticate_that_opens_a_browser_on_the_server():
@@ -259,6 +260,36 @@ def test_a_terminal_sign_in_runs_in_the_operators_home_unless_the_spec_says():
     assert plain.terminal_in_own_home is False and own.terminal_in_own_home is True
 
 
+class TestPastedCodeRefused:
+    """A CLI that refuses the pasted code and asks for another says so in a line of its own."""
+
+    REFUSING = dataclasses.replace(GOOGLE, rejected=("Invalid authorization code.",))
+
+    @pytest.mark.parametrize(
+        "printed",
+        [
+            "Invalid authorization code. Please copy the code again and retry.\n",
+            "\nInvalid authorization code. Please copy the code again and retry.\n"
+            "Enter the authorization code: ",
+        ],
+        ids=["alone", "before the next prompt"],
+    )
+    def test_its_refusal_line_is_found_in_what_it_prints(self, printed):
+        assert self.REFUSING.rejected_in(printed) is True
+
+    @pytest.mark.parametrize(
+        "printed",
+        ["", "Enter the authorization code: ", "OAuth: authenticated successfully\n"],
+        ids=["nothing", "the prompt", "signed in"],
+    )
+    def test_anything_else_is_not_a_refusal(self, printed):
+        assert self.REFUSING.rejected_in(printed) is False
+
+    def test_a_rule_that_names_no_refusal_finds_none(self):
+        assert GOOGLE.rejected == ()
+        assert GOOGLE.rejected_in("Invalid authorization code.") is False
+
+
 def test_a_spec_may_mount_the_bridge_over_http():
     spec = dataclasses.replace(get_spec("opencode"), bridge_mount="acp_http")
 
@@ -355,7 +386,7 @@ def spec_with(**launch_fields):
     )
 
 
-def turn(spec, *, bridge=None, model=None, session_id=None):
+def turn(spec, *, bridge=None, model=None, session_id=None, effort=None):
     from services.agent.engines.acp.core import AcpStream
     from services.agent.engines.turn import TurnRequest
 
@@ -368,6 +399,7 @@ def turn(spec, *, bridge=None, model=None, session_id=None):
         bridge=bridge,
         model=model,
         session_id=session_id,
+        effort=effort,
     )
     return AcpStream(spec, request)
 
@@ -385,6 +417,28 @@ def mode_option(current: str, offered=("default", "accept-edits", "auto")) -> di
         "type": "select",
         "currentValue": current,
         "options": [{"value": value, "name": value} for value in offered],
+    }
+
+
+def level_option(current: str, offered=("low", "medium", "high")) -> dict:
+    return {
+        "id": "thought_level",
+        "name": "Thinking Level",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": current,
+        "options": [{"value": value, "name": value.title()} for value in offered],
+    }
+
+
+def model_select(current: str, offered=("gemini-3-flash", "gemini-3-pro")) -> dict:
+    return {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": current,
+        "options": [{"value": value, "name": value.title()} for value in offered],
     }
 
 
@@ -727,6 +781,99 @@ class TestAgentCommands:
 
         assert not step.finished and step.violation is None
 
+    def test_the_sentence_says_openalgo_could_not_confirm_the_agent(self):
+        from services.agent.engines.acp.core import other_agent
+
+        sentence = other_agent("Antigravity")
+
+        assert sentence.startswith(
+            "OpenAlgo could not confirm that Antigravity runs OpenAlgo's own agent, "
+        ), sentence
+        assert "model" not in sentence and "sign-in" not in sentence
+
+
+#: A command the engine adds to the list of every agent it runs.
+ENGINE_COMMANDS = frozenset({"usage"})
+
+
+class TestCommandsTheEngineAdds:
+    """An engine that adds commands of its own, which carry no tools, to its agent's."""
+
+    def stream(self, **launch_fields):
+        fields = {
+            "agent_commands": AGENT_COMMANDS,
+            "engine_commands": ENGINE_COMMANDS,
+            "default_agent_commands": frozenset(DEFAULT_AGENT_COMMANDS),
+            **launch_fields,
+        }
+        stream = turn(spec_with(**fields), bridge=FakeBridge())
+        _new, prompt = open_turn(stream)
+        return stream, prompt
+
+    def refused(self, step) -> None:
+        from services.agent.engines.acp.core import other_agent
+
+        assert step.finished and step.kill
+        assert step.frames[0].message == other_agent("OpenCode")
+
+    @pytest.mark.parametrize(
+        "names",
+        [["plan", "learn", "usage"], ["usage", "learn", "plan"], ["plan", "learn"]],
+        ids=["added", "added-first", "not-added"],
+    )
+    def test_its_agents_commands_go_on_with_or_without_the_engines(self, names):
+        stream, prompt = self.stream()
+
+        step = push(stream, offered(names))
+
+        assert not step.finished and step.frames == []
+        assert not push(stream, offered(["plan", "learn", "usage"])).finished
+        assert push(stream, own_call("pending")).violation is None
+        assert end_prompt(stream, prompt).violation is not None
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            [*DEFAULT_AGENT_COMMANDS, "usage"],
+            DEFAULT_AGENT_COMMANDS,
+            ["plan", "learn", "usage", "deploy"],
+            ["plan", "learn", "deploy"],
+            ["plan", "learn", "usage", "swarm"],
+            ["plan", "usage"],
+            ["usage"],
+            ["plan", "learn", "usage", "usage"],
+            ["plan", "learn", None],
+            ["plan", "learn", ["usage"]],
+        ],
+        ids=[
+            "default-agent-with-usage",
+            "default-agent",
+            "unknown-extra",
+            "unknown-instead",
+            "one-of-the-default-agents",
+            "one-less",
+            "only-the-engines",
+            "usage-twice",
+            "unnamed",
+            "name-not-text",
+        ],
+    )
+    def test_any_other_list_refuses_the_turn(self, names):
+        stream, _prompt = self.stream()
+
+        self.refused(push(stream, offered(names)))
+
+    def test_a_later_list_is_held_to_the_same_rule(self):
+        stream, _prompt = self.stream()
+        assert not push(stream, offered(["plan", "learn", "usage"])).finished
+
+        self.refused(push(stream, offered([*DEFAULT_AGENT_COMMANDS, "usage"])))
+
+    def test_a_default_agent_command_is_refused_even_if_the_engine_would_add_it(self):
+        stream, _prompt = self.stream(engine_commands=frozenset({"usage", "compact"}))
+
+        self.refused(push(stream, offered(["plan", "learn", "compact"])))
+
 
 class TestPrepare:
     def test_prepare_gets_the_turn_environment_before_the_turn_variables(
@@ -855,6 +1002,73 @@ class TestHomeHeld:
         assert not third.wait(0.3)
         third_stopped.set()
         assert third.wait(2) and prepared == [0]
+
+    def test_another_holder_such_as_the_model_listing_holds_it_as_a_turn_does(self, walk_bound):
+        from services.agent.engines.acp import core as acp_core
+
+        prepared: list = []
+        listing = object()
+        assert acp_core.hold_home(OPENCODE.kind, listing, lambda: False)
+        done = launched_in_thread(
+            turn(spec_with(prepare=lambda _env: prepared.append(1))), walk_bound
+        )
+        assert not done.wait(0.3) and prepared == []
+
+        acp_core.free_home(OPENCODE.kind, listing)
+
+        assert done.wait(10) and prepared == [1]
+
+    def test_a_holder_that_gives_way_is_told_when_a_turn_wants_it(self, walk_bound):
+        from services.agent.engines.acp import core as acp_core
+
+        prepared: list = []
+        listing = object()
+        told = threading.Event()
+        assert acp_core.hold_home(OPENCODE.kind, listing, lambda: False, gives_way=told.set)
+
+        done = launched_in_thread(
+            turn(spec_with(prepare=lambda _env: prepared.append(1))), walk_bound
+        )
+
+        assert told.wait(2) and not done.wait(0.3) and prepared == []
+        acp_core.free_home(OPENCODE.kind, listing)
+        assert done.wait(10) and prepared == [1]
+
+    def test_a_holder_that_gives_way_does_not_wait_for_a_turn(self, walk_bound):
+        from services.agent.engines.acp import core as acp_core
+
+        first = turn(spec_with(prepare=lambda _env: None))
+        first.launch(walk_bound, {})
+        told: list = []
+        started = time.monotonic()
+
+        held = acp_core.hold_home(OPENCODE.kind, object(), lambda: False, gives_way=told.append)
+
+        assert held is False and time.monotonic() - started < 1 and told == []
+        first.close()
+
+    def test_a_holder_that_gave_way_is_told_once(self, walk_bound):
+        from services.agent.engines.acp import core as acp_core
+
+        listing = object()
+        told: list = []
+        first_told = threading.Event()
+
+        def gives_way() -> None:
+            told.append(1)
+            first_told.set()
+
+        assert acp_core.hold_home(OPENCODE.kind, listing, lambda: False, gives_way=gives_way)
+        stop = threading.Event()
+        spec = spec_with(prepare=lambda _env: None)
+        waiting = [launched_in_thread(turn(spec), walk_bound, stop.is_set) for _ in range(2)]
+
+        assert first_told.wait(2)
+        assert not waiting[0].wait(0.3) and not waiting[1].wait(0.3)
+        assert told == [1]
+        stop.set()
+        assert waiting[0].wait(2) and waiting[1].wait(2)
+        acp_core.free_home(OPENCODE.kind, listing)
 
     def test_a_prepare_that_fails_frees_it(self, walk_bound):
         def fail(_env):
@@ -988,6 +1202,257 @@ class TestSessionOptions:
         assert step.finished and "model" not in step.frames[0].message.lower()
 
 
+class TestThinkingLevel:
+    """``AcpLaunch.effort_option``: the turn's effort, where the session's model offers it."""
+
+    @staticmethod
+    def spec():
+        return spec_with(session_options={"mode": "default"}, effort_option="thought_level")
+
+    def answer(self, stream, request: dict, options: list[dict]) -> list[dict]:
+        reply = {"jsonrpc": "2.0", "id": request["id"], "result": {"configOptions": options}}
+        return sent(stream.on_line(line(reply)))
+
+    def test_an_offered_level_is_set_and_checked_in_the_echo(self):
+        stream = turn(self.spec(), effort="high")
+
+        _new, switch = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        assert switch["method"] == "session/set_config_option"
+        assert switch["params"] == {
+            "sessionId": "ses_1",
+            "configId": "thought_level",
+            "value": "high",
+        }
+        (prompt,) = self.answer(stream, switch, [mode_option("default"), level_option("high")])
+        assert prompt["method"] == "session/prompt"
+
+    def test_the_mode_is_held_first_then_the_level(self):
+        stream = turn(self.spec(), effort="medium")
+
+        _new, mode = open_turn(
+            stream, {"configOptions": [mode_option("auto"), level_option("low")]}
+        )
+        (level,) = self.answer(stream, mode, [mode_option("default"), level_option("low")])
+        (prompt,) = self.answer(stream, level, [mode_option("default"), level_option("medium")])
+
+        assert mode["params"]["configId"] == "mode"
+        assert level["params"] == {
+            "sessionId": "ses_1",
+            "configId": "thought_level",
+            "value": "medium",
+        }
+        assert prompt["method"] == "session/prompt"
+
+    def test_a_session_already_at_the_level_is_prompted(self):
+        stream = turn(self.spec(), effort="high")
+
+        _new, prompt = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("high")]}
+        )
+
+        assert prompt["method"] == "session/prompt"
+
+    @pytest.mark.parametrize(
+        "options",
+        [[mode_option("default")], [mode_option("default"), level_option("none", ("none",))]],
+        ids=["no levels", "no thinking level"],
+    )
+    def test_a_model_without_a_thinking_level_keeps_its_own(self, options):
+        stream = turn(self.spec(), effort="medium")
+
+        _new, prompt = open_turn(stream, {"configOptions": options})
+
+        assert prompt["method"] == "session/prompt"
+
+    def opened(self, stream, options: list[dict]):
+        """The step the core takes once the session opened with ``options``."""
+        (opening,) = stream.opening()
+        (new,) = sent(stream.on_line(line({"jsonrpc": "2.0", "id": 1, "result": INITIALIZED})))
+        result = {"sessionId": "ses_1", "configOptions": options}
+        return stream.on_line(line({"jsonrpc": "2.0", "id": new["id"], "result": result}))
+
+    @pytest.mark.parametrize(
+        ("effort", "offered", "used", "used_name"),
+        [
+            ("medium", ("low", "high"), "low", "Low"),
+            ("high", ("none", "low", "medium"), "medium", "Medium"),
+            ("low", ("none", "high", "xhigh"), "high", "High"),
+        ],
+    )
+    def test_an_effort_the_model_lacks_takes_its_nearest_level_and_says_so(
+        self, effort, offered, used, used_name
+    ):
+        stream = turn(self.spec(), effort=effort)
+
+        current = next(level for level in offered if level != used)
+        step = self.opened(stream, [mode_option("default"), level_option(current, offered)])
+
+        (switch,) = sent(step)
+        assert switch["params"]["configId"] == "thought_level" and switch["params"]["value"] == used
+        notices = [frame for frame in step.frames if isinstance(frame, Notice)]
+        assert notices == [
+            Notice(
+                level=NoticeLevel.INFO,
+                message=acp_core_sentence("level_substituted")(
+                    "OpenCode's model", effort.title(), used_name
+                ),
+            )
+        ]
+
+    def test_the_level_asked_for_says_nothing(self):
+        stream = turn(self.spec(), effort="high")
+
+        step = self.opened(stream, [mode_option("default"), level_option("low")])
+
+        assert not [frame for frame in step.frames if isinstance(frame, Notice)]
+
+    def test_the_notice_names_the_model_the_session_runs(self):
+        spec = spec_with(
+            model_option="model", session_options={"mode": "default"}, effort_option="thought_level"
+        )
+        stream = turn(spec, effort="medium")
+
+        step = self.opened(
+            stream,
+            [
+                model_select("gemini-3-pro"),
+                level_option("high", ("low", "high")),
+                mode_option("default"),
+            ],
+        )
+
+        (notice,) = [frame for frame in step.frames if isinstance(frame, Notice)]
+        assert notice.message == acp_core_sentence("level_substituted")(
+            "Gemini-3-Pro", "Medium", "Low"
+        )
+
+    def refused(self, step, name: str) -> None:
+        assert step.finished and step.kill and step.send == []
+        assert step.frames[0].message == acp_core_sentence("option_changed")("OpenCode", name)
+
+    def test_an_echo_that_drops_the_level_stops_the_turn(self):
+        stream = turn(self.spec(), effort="medium")
+        _new, mode = open_turn(
+            stream, {"configOptions": [mode_option("auto"), level_option("low")]}
+        )
+
+        reply = {
+            "jsonrpc": "2.0",
+            "id": mode["id"],
+            "result": {"configOptions": [mode_option("default")]},
+        }
+
+        self.refused(stream.on_line(line(reply)), "thinking level")
+
+    def test_an_echo_that_no_longer_offers_the_level_stops_the_turn(self):
+        stream = turn(self.spec(), effort="medium")
+        _new, mode = open_turn(
+            stream, {"configOptions": [mode_option("auto"), level_option("low")]}
+        )
+
+        echo = [mode_option("default"), level_option("low", ("low", "high"))]
+        reply = {"jsonrpc": "2.0", "id": mode["id"], "result": {"configOptions": echo}}
+
+        self.refused(stream.on_line(line(reply)), "thinking level")
+
+    def test_an_option_set_before_that_changes_in_a_later_echo_stops_the_turn(self):
+        stream = turn(self.spec(), effort="medium")
+        _new, mode = open_turn(
+            stream, {"configOptions": [mode_option("auto"), level_option("low")]}
+        )
+        (level,) = self.answer(stream, mode, [mode_option("default"), level_option("low")])
+
+        echo = [mode_option("auto"), level_option("medium")]
+        reply = {"jsonrpc": "2.0", "id": level["id"], "result": {"configOptions": echo}}
+
+        self.refused(stream.on_line(line(reply)), "mode")
+
+    def test_a_level_echo_that_changes_the_model_stops_the_turn(self):
+        spec = spec_with(
+            model_option="model", session_options={"mode": "default"}, effort_option="thought_level"
+        )
+        stream = turn(spec, model="gemini-3-pro", effort="high")
+        _new, model = open_turn(
+            stream, {"configOptions": [model_select("gemini-3-flash"), mode_option("default")]}
+        )
+        echo = [
+            model_select("gemini-3-pro"),
+            level_option("low", ("low", "high")),
+            mode_option("default"),
+        ]
+        (level,) = self.answer(stream, model, echo)
+
+        changed = [
+            model_select("gemini-3-flash"),
+            level_option("high", ("low", "high")),
+            mode_option("default"),
+        ]
+        reply = {"jsonrpc": "2.0", "id": level["id"], "result": {"configOptions": changed}}
+
+        self.refused(stream.on_line(line(reply)), "model")
+
+    def test_without_an_effort_the_level_is_left_alone(self):
+        stream = turn(self.spec())
+
+        _new, prompt = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        assert prompt["method"] == "session/prompt"
+
+    def test_an_engine_that_names_no_level_option_never_sets_one(self):
+        stream = turn(spec_with(session_options={"mode": "default"}), effort="high")
+
+        _new, prompt = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        assert prompt["method"] == "session/prompt"
+
+    def test_a_level_the_echo_does_not_show_stops_the_turn(self):
+        stream = turn(self.spec(), effort="high")
+        _new, switch = open_turn(
+            stream, {"configOptions": [mode_option("default"), level_option("low")]}
+        )
+
+        reply = {
+            "jsonrpc": "2.0",
+            "id": switch["id"],
+            "result": {"configOptions": [mode_option("default"), level_option("low")]},
+        }
+        step = stream.on_line(line(reply))
+
+        assert step.finished and step.kill and step.send == []
+
+    def test_after_a_model_switch_the_level_is_read_from_the_models_echo(self):
+        spec = spec_with(
+            model_option="model", session_options={"mode": "default"}, effort_option="thought_level"
+        )
+        stream = turn(spec, model="gemini-3-pro", effort="high")
+        opened = [model_select("gemini-3-flash"), mode_option("default")]
+
+        _new, model = open_turn(stream, {"configOptions": opened})
+        echo = [
+            model_select("gemini-3-pro"),
+            level_option("low", ("low", "high")),
+            mode_option("default"),
+        ]
+        (level,) = self.answer(stream, model, echo)
+        held = [
+            model_select("gemini-3-pro"),
+            level_option("high", ("low", "high")),
+            mode_option("default"),
+        ]
+        (prompt,) = self.answer(stream, level, held)
+
+        assert model["params"]["configId"] == "model" and model["params"]["value"] == "gemini-3-pro"
+        assert level["params"]["configId"] == "thought_level" and level["params"]["value"] == "high"
+        assert prompt["method"] == "session/prompt"
+
+
 class TestHttpMount:
     def test_an_http_mount_hands_the_agent_the_url_and_its_bearer(self):
         spec = dataclasses.replace(OPENCODE, bridge_mount="acp_http")
@@ -1092,3 +1557,9 @@ class TestStderrLog:
         logged = hider.feed(printed) + hider.rest()
 
         assert logged == b"mcp server oa env [hidden] at 127.0.0.1:4321\n"
+
+
+def acp_core_sentence(name: str):
+    from services.agent.engines.acp import core as acp_core
+
+    return getattr(acp_core, name)

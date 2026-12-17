@@ -284,10 +284,23 @@ export interface EngineSnapshot {
    * one ran on the engine's own default and its sign-in did not answer; or null.
    */
   test_note: string | null
+  /**
+   * What OpenAlgo's check of the engine's own command sandbox showed for the
+   * program installed now, as one sentence; null before a check of it (Codex only).
+   */
+  command_sandbox: EngineCommandSandbox | null
   /** Unix seconds of the last probe; null before the first one finishes. */
   checked_at: number | null
   /** Turned on for chats (`ag_engine.enabled`); false when the engine has no row. */
   enabled: boolean
+}
+
+/** The last check of an engine's own command sandbox on this computer. */
+export interface EngineCommandSandbox {
+  /** The check command wrote in its folder and not outside it. */
+  held: boolean
+  /** The trader's sentence about it, shown as is. */
+  message: string
 }
 
 /** A safety test OpenAlgo ran by itself after the engine's program changed. */
@@ -492,7 +505,15 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     test_model: typeof engine.test_model === 'string' ? engine.test_model : null,
     test_note:
       typeof engine.test_note === 'string' && engine.test_note.trim() ? engine.test_note : null,
+    command_sandbox: readCommandSandbox(engine.command_sandbox),
   }
+}
+
+function readCommandSandbox(value: unknown): EngineCommandSandbox | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { held, message } = value as Partial<Record<keyof EngineCommandSandbox, unknown>>
+  if (typeof held !== 'boolean' || typeof message !== 'string' || !message.trim()) return null
+  return { held, message }
 }
 
 export async function getEngines(): Promise<EnginesListing> {

@@ -115,6 +115,7 @@ jobs:
             test/sandbox/test_execution_backlog.py test/test_event_bus_bounded.py \
             test/test_telegram_api_contract.py test/test_cors_config.py \
             test/test_market_calendar_validation.py \
+            test/test_market_timings_ist.py \
             test/test_admin_client_error_url.py \
             test/test_core_credential_logging.py \
             test/test_multi_option_greeks_regression.py \
@@ -292,6 +293,7 @@ jobs:
             test/test_migrate_agent_commands.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
+            test/test_agent_commands_floor.py \
             test/test_agent_commands_engines.py \
             test/test_agent_commands_apps.py \
             test/test_agent_backtest_check.py \
@@ -542,6 +544,7 @@ jobs:
           test/test_gthread_memory_order_updates.py
           test/test_gthread_memory_streaming.py
           test/test_gthread_memory_flow.py
+          test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
@@ -682,6 +685,7 @@ jobs:
           test/test_migrate_agent_commands.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
+          test/test_agent_commands_floor.py
           test/test_agent_commands_engines.py
           test/test_agent_commands_apps.py
           test/test_agent_backtest_check.py
@@ -692,6 +696,22 @@ jobs:
           test/test_agent_backtest_routes.py
           test/test_agent_backtest_wiring.py
           -o addopts="" --timeout=120 -rs
+      # The real Codex, signed out, runs one command under a turn's sandbox at
+      # Ask for approval through command/exec, which asks no model. On Windows
+      # codex-cli 0.174.0 has no sandbox unless windows.sandbox is set.
+      - name: Codex keeps a command at Ask for approval in its folder (real program, signed out)
+        if: matrix.part == '1/3' && runner.os != 'Linux'
+        shell: pwsh
+        env:
+          CODEX_VERSION: "0.174.0"
+        run: |
+          npm install -g "@openai/codex@$env:CODEX_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "the Codex install failed" }
+          $env:OA_REAL_CODEX = if ($IsWindows) { (Get-Command codex.cmd).Source } else { (Get-Command codex).Source }
+          & $env:OA_REAL_CODEX --version
+          uv run --no-sync python -m pytest test/test_agent_commands_codex_sandbox.py -q -s -o addopts= -p no:cacheprovider --timeout 300 -rfEs | Tee-Object -Variable said
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (@($said) -match "CI installs the real Codex") { throw "the real Codex check was skipped" }
 
   # Frontend linting
   frontend-lint:
@@ -1052,6 +1072,7 @@ jobs:
             test/test_agent_engines_chat.py::test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
+            test/test_agent_commands_floor.py \
             test/test_agent_commands_engines.py \
             test/test_agent_commands_docker.py \
             test/test_agent_engines_antigravity.py \

@@ -12,7 +12,9 @@ sandbox; its own approval request stays declined.
 from __future__ import annotations
 
 import ast
+import ctypes
 import os
+import sys
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -40,6 +42,28 @@ SHELL_ENV_EXCLUDES = "shell_environment_policy.ignore_default_excludes=false"
 #: Launch overrides of a turn with commands: no project instructions read from
 #: the folders it runs in, and the default environment excludes kept.
 SHELL_ARGS = ("-c", "project_doc_max_bytes=0", "-c", SHELL_ENV_EXCLUDES)
+#: SECURITY: codex-cli 0.174.0 on Windows runs a command with no sandbox at all,
+#: whatever the turn's ``sandboxPolicy`` says, unless ``windows.sandbox`` is set.
+#: ``unelevated`` holds a command's writes to its policy, not its reads;
+#: ``elevated`` uses Codex's own sandbox accounts, which an administrator sets up.
+WINDOWS_SANDBOX = "windows.sandbox"
+UNELEVATED = "unelevated"
+ELEVATED = "elevated"
+#: ``config/read`` ``layers[].name.type`` of the launch's ``-c`` overrides.
+SESSION_LAYER = "sessionFlags"
+#: The feature codex-cli 0.174.0 still reads as ``windows.sandbox = "elevated"``
+#: when no layer sets ``windows.sandbox``.
+LEGACY_ELEVATED = "elevated_windows_sandbox"
+ON_WINDOWS = os.name == "nt"
+#: SECURITY: the ``reason`` codex-cli 0.174.0 gives when it asks to run a command
+#: again outside its sandbox after the sandbox blocked it.
+RETRY_UNSANDBOXED = "command failed; retry without sandbox?"
+LEFT_SANDBOX = (
+    "OpenAlgo declined this command: Codex asked to run it outside its sandbox, or with "
+    "more than its sandbox allows. Below Full access a command stays in the sandbox."
+)
+OUTSIDE_FOLDER = "OpenAlgo declined this command: Codex asked to run it outside the bot's folder."
+_LONGEST_PATH = 32_768
 SHOWN_FILES = "apply_patch"
 #: ``config/read`` ``layers[].name.type`` of a ``.codex`` folder in or above the
 #: work folder; codex-cli 0.174.0 gives it a ``disabledReason`` unless the
@@ -65,7 +89,6 @@ ASKING_DECISIONS = frozenset({"prompt", "forbidden"})
 RULE_CALLS = frozenset({"prefix_rule", "network_rule"})
 MAX_RULES_BYTES = 1024 * 1024
 MAX_SHOWN_OUTPUT = 4000
-OUTSIDE_FOLDER = "Commands run only in the bot's work folder."
 
 
 def trusted_project(layers: object) -> str | None:
@@ -95,6 +118,83 @@ def project_trusted(title: str, folder: str) -> str:
         f"settings, hooks and rules in {folder}, which a command can write. Take that "
         f"project's trust out of {title}'s config.toml, or choose a work folder outside it, "
         "then try again."
+    )
+
+
+def windows_sandbox(policy: CodexPolicy | None, trader: str | None) -> str | None:
+    """The ``windows.sandbox`` a turn starts Codex with: on Windows, for a turn whose commands
+    run in Codex's sandbox, ``elevated`` when the trader's own configuration chooses it and
+    ``unelevated`` otherwise; None elsewhere, at Full access and without commands."""
+    if not ON_WINDOWS or policy is None or not policy.sandboxed:
+        return None
+    return ELEVATED if trader == ELEVATED else UNELEVATED
+
+
+def _table(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def trader_windows_sandbox(layers: object) -> str | None:
+    """The ``windows.sandbox`` the trader's own configuration chooses, from ``config/read``
+    layers in Codex's order: the first loaded layer, the launch's overrides left out, that
+    sets it, else ``elevated`` when the first that sets the legacy feature turns it on."""
+    if not isinstance(layers, list):
+        return None
+    own = [
+        _table(layer.get("config"))
+        for layer in layers
+        if isinstance(layer, dict)
+        and not layer.get("disabledReason")
+        and _table(layer.get("name")).get("type") != SESSION_LAYER
+    ]
+    for config in own:
+        mode = _table(config.get("windows")).get("sandbox")
+        if isinstance(mode, str):
+            return mode
+    for config in own:
+        legacy = _table(config.get("features")).get(LEGACY_ELEVATED)
+        if isinstance(legacy, bool):
+            return ELEVATED if legacy else None
+    return None
+
+
+LEVELS_BELOW_FULL = "commands at Ask for approval and Approve for me cannot run"
+CHOOSE_INSTEAD = "choose Full access for this bot's commands, or turn its commands off"
+
+
+def sandbox_off(title: str) -> str:
+    """Why a turn with commands below Full access did not start: ``title`` did not run, or
+    did not report, its own sandbox."""
+    return (
+        f"{title}'s sandbox is not on for this computer, so {LEVELS_BELOW_FULL}. Update "
+        f"{title}, then send the message again; or {CHOOSE_INSTEAD}."
+    )
+
+
+def sandbox_escaped(title: str) -> str:
+    """Why a turn with commands below Full access did not start: OpenAlgo's check command
+    wrote outside its folder under ``title``'s sandbox."""
+    return (
+        f"{title}'s sandbox did not hold on this computer: OpenAlgo's check command wrote "
+        f"outside its folder, so {LEVELS_BELOW_FULL}. OpenAlgo checks again after each "
+        f"{title} update or change of its Windows sandbox; until then {CHOOSE_INSTEAD}."
+    )
+
+
+def sandbox_unproved(title: str) -> str:
+    """Why a turn with commands below Full access did not start on Windows: OpenAlgo's check
+    of ``title``'s sandbox did not run, and Windows' report of it cannot be trusted."""
+    return (
+        f"OpenAlgo could not check {title}'s sandbox on this computer, so {LEVELS_BELOW_FULL}. "
+        f"Send the message again; if this repeats, update {title}, or {CHOOSE_INSTEAD}."
+    )
+
+
+def leaves_sandbox(params: Mapping[str, Any]) -> bool:
+    """Whether a command approval asks to run outside Codex's sandbox, or with more than it
+    allows: Codex's retry after its sandbox blocked the command, or more permissions."""
+    return (
+        params.get("reason") == RETRY_UNSANDBOXED or params.get("additionalPermissions") is not None
     )
 
 
@@ -176,8 +276,26 @@ def rules_allow(title: str, path: Path) -> str:
     )
 
 
+def long_path(folder: str) -> str:
+    """``folder`` with each 8.3 short name in it spelled out; links are kept.
+
+    codex-cli 0.174.0's Windows sandbox refuses every command whose folder is
+    spelled with a short name, such as the ``RUNNER~1`` in the temporary
+    folder of an account whose name is longer than 8 characters: it compares
+    the folders it is given with its own long spelling of them and stops with
+    "cannot enforce split writable root sets directly".
+    """
+    if sys.platform != "win32":
+        return folder
+    buffer = ctypes.create_unicode_buffer(_LONGEST_PATH)
+    length = ctypes.windll.kernel32.GetLongPathNameW(folder, buffer, len(buffer))
+    return buffer.value if 0 < length < len(buffer) else folder
+
+
 def turn_settings(policy: CodexPolicy, folder: str) -> dict[str, Any]:
-    """The ``turn/start`` fields of a turn with commands: the level's policy, in the work folder."""
+    """The ``turn/start`` fields of a turn with commands: the level's policy, in the work
+    folder spelled as Codex's sandbox spells it (:func:`long_path`)."""
+    folder = long_path(folder)
     return {
         "approvalPolicy": policy.approval_policy,
         "approvalsReviewer": policy.reviewer,
@@ -223,16 +341,28 @@ class CodexCommands:
         self._asks: dict[str, object] = {}
         self._started: dict[str, tuple[str, float]] = {}
         self._held: dict[str, HeldLines] = {}
+        #: The sentence each declined command's step ends with: Codex's reply to an
+        #: approval request holds only the decision.
+        self._refusals: dict[str, str] = {}
 
     def asked(self, request_id: object, params: Mapping[str, Any]) -> str | None:
         """The decision to send now, or None while the trader's card waits."""
         item_id, command = params.get("itemId"), params.get("command")
         if not isinstance(item_id, str) or not isinstance(command, str) or not command.strip():
             return "decline"
+        declined = None
         if not _inside(self.commands.grant.folder, params.get("cwd")):
+            declined = OUTSIDE_FOLDER
+        elif leaves_sandbox(params):
+            declined = LEFT_SANDBOX
+        if declined is not None:
             self.commands.refused(command, item_id)
+            self._refusals[item_id] = declined
             return "decline"
-        if self.commands.unfit(item_id, command) is not None:
+        folder = params.get("cwd")
+        refusal = self.commands.unfit(item_id, command, folder if isinstance(folder, str) else None)
+        if refusal is not None:
+            self._refusals[item_id] = refusal
             return "decline"
         if self.commands.ask(item_id, command):
             return "accept"
@@ -290,6 +420,9 @@ class CodexCommands:
         self.commands.finished(item_id, ok=ok, exit_code=code)
         text = shown_output(item.get("aggregatedOutput"))
         said = f"Exit code {code}.\n{text}" if code is not None else text
+        refusal = self._refusals.pop(item_id, None)
+        if refusal is not None:
+            ok, said = False, refusal
         frames.append(
             ToolEnd(
                 id=item_id,

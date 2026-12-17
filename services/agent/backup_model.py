@@ -130,11 +130,15 @@ def history_section(conversation_id: int, *, before: int | str | None) -> Prompt
 def carryover(conversation_id: int, engine_title: str) -> str:
     """What the backup answered since the engine last did, for the engine's next message.
 
-    Empty when the newest answer is the engine's own.
+    A routine's report written into the chat is passed over: every turn reads it in
+    its own section (:func:`services.agent.reports.section`). Empty when the newest
+    answer is the engine's own.
     """
     messages = compaction.since_fresh_start(agent_db.list_messages(conversation_id))
     since: list[Mapping[str, Any]] = []
     for message in reversed(messages):
+        if agent_db.carries_report(message.get("notices")):
+            continue
         if message.get("role") == "assistant" and not _is_backup_answer(message):
             break
         since.append(message)

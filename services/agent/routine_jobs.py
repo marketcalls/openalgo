@@ -396,7 +396,7 @@ def start_woken(
     )
     with _handing_back(run, woken, now) as place:
         outcome = routines.start_run(replace(run, opening=opening), slot.starter(start_turn), now)
-        place.kept = outcome.busy and run.source != "manual"
+        place.kept = outcome.busy
     if not outcome.busy and woken.page is not None:
         agent_db.save_check_state(run.routine_id, *woken.page)
     return outcome
@@ -405,7 +405,13 @@ def start_woken(
 def _handing_back(
     run: routines.Run, woken: Woken, now: datetime
 ) -> AbstractContextManager[run_queue.Place]:
-    """The run's place in line, with ``woken``, while it is given back to wait for an AI slot."""
+    """The run's place in line, with ``woken``, while it is given back to wait for an AI slot.
+
+    A Run now is never given back: it shares its routine's key with the scheduled run, whose
+    place and findings it would take.
+    """
+    if run.source == "manual":
+        return nullcontext(run_queue.Place(kept=False))
     return run_queue.handing_back(
         _key(run), run.scheduled_for, run_queue.Lane.AI, run.routine_id, now, carried=woken
     )

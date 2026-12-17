@@ -33,9 +33,20 @@ its built-in tools but three (``Confinement.vendor_internal_tools``). Under
 ``strict`` agy 1.5.30 asks before the actions its rules cover, not before
 every one: ``list_resources`` on the session's own MCP server ran without
 asking. agy 1.5.30 runs its default agent, built-in tools included, when the
-agent it is given is not there; a session that offers any command but
-:data:`AGENT_COMMANDS`, or reports a tool call before saying which it offers,
-is refused. :func:`prepare` writes the agent before it removes anything, and
+agent it is given is not there, so the commands a session offers tell
+whether it honoured ``--agent`` (``AcpLaunch.agent_commands``): agy 1.5.30
+and 1.5.31 give OpenAlgo's agent :data:`AGENT_COMMANDS` alone, and their
+default agent eleven (:data:`DEFAULT_AGENT_COMMANDS`). agy 1.5.31's ACP
+server adds ``usage`` (:data:`ENGINE_COMMANDS`) to the list of every session,
+whatever its agent, and answers a prompt of ``/usage`` alone itself, with the
+session's token count and the account's quota: no model, no tool, and
+OpenAlgo never sends a prompt that starts with ``/``. ``usage`` therefore
+says nothing of the agent and gives it no tool, and the default agent is
+still told by its nine other commands; a session that offers any other
+command, lacks one of :data:`AGENT_COMMANDS`, or reports a tool call before
+saying which it offers, is refused. Only a conversation agy serves from the
+cloud adds commands of a remote agent, and OpenAlgo never opens one.
+:func:`prepare` writes the agent before it removes anything, and
 every Antigravity turn holds the home from :func:`prepare` until its session
 opens, so no agy starts on a half-written home. The session must hold mode
 ``default``. The ACP core rejects every permission request but a bridge
@@ -65,6 +76,21 @@ under the home. Both are asked at every status check and every turn start as
 session start agy unpacks its built-in plugins under
 ``<home>/.gemini/antigravity-cli/builtin``; :func:`prepare` removes their
 folder, which agy does not restore while its checksum file stands.
+
+Its models are those a session of its own offers (``models.py``): agy started
+as for a turn, its home prepared, a session opened with no MCP server and
+never prompted. agy 1.5.31 offers them in the ``model`` select of a
+session's ``configOptions``, by name, and the current model's thinking levels
+in ``thought_level`` (``none`` to ``max``); the listing switches that session
+to each model in turn to learn its levels, which agy keeps for that session
+alone. agy 1.5.31 offers no ``session/close`` and keeps every session it
+opened as a conversation (:data:`CONVERSATIONS`), so once agy has stopped
+:func:`forget_session` removes the listing's own. A turn on a chosen model
+switches its session to it with ``session/set_config_option``, then sets the
+trader's reasoning as the model's ``thought_level``, the level the model
+offers nearest it (``AcpLaunch.effort_option``). agy 1.5.31 sends its command
+list again after each switch, and each list must pass the same check as the
+first.
 
 ``agy acp`` 1.5.30 takes neither ``--disable-slash-commands`` nor
 ``--disable-memory`` (it exits with its usage). It offers its own commands in
@@ -107,6 +133,7 @@ from services.agent.engines.spec import (
     EngineSpec,
     Install,
     InstallStep,
+    ModelList,
     PastedCode,
     SafetyTestWording,
     SignIn,
@@ -125,6 +152,9 @@ SIGN_IN_PAGE = "https://antigravity.google/oauth-callback"
 #: only prints the link; the value is fixed, so no address of this machine
 #: reaches it.
 LOGIN_ENV: Mapping[str, str] = {"SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0"}
+#: agy 1.5.30 and 1.5.31 print this when Google refuses the code, then ask for
+#: another one and wait.
+CODE_REFUSED = "Invalid authorization code."
 
 AGENT_NAME = "openalgo"
 #: agy's log records every ACP message, the bridge's bearer token included.
@@ -170,9 +200,26 @@ AGENT = (
     "---\n"
     "You are OpenAlgo's trading assistant. Use the tools you are given.\n"
 )
-#: The commands agy 1.5.30 offers a session that runs :data:`AGENT`; its default
-#: agent offers eleven.
+#: The commands agy 1.5.30 and 1.5.31 offer a session that runs :data:`AGENT`.
 AGENT_COMMANDS = frozenset({"plan", "learn"})
+#: The command agy 1.5.31 adds to every session's list and answers itself.
+ENGINE_COMMANDS = frozenset({"usage"})
+#: The commands agy 1.5.30 and 1.5.31 offer a session that runs their default agent.
+DEFAULT_AGENT_COMMANDS = frozenset(
+    {
+        "goal",
+        "compact",
+        "schedule",
+        "browser",
+        "plan",
+        "grill-me",
+        "learn",
+        "agy-customizations",
+        "antigravity-guide",
+        "run-workflow",
+        "swarm",
+    }
+)
 #: Where agy 1.5.30 reads custom agents under ``<home>/.gemini``.
 AGENTS_FOLDER = ("config", "agents")
 #: The folders agy 1.5.30 reads skills, rules and workflows from in its working
@@ -185,6 +232,12 @@ WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 HOME_FOLDERS = (".gemini", *WORKSPACE_FOLDERS)
 #: Where agy 1.5.30 keeps plugins under ``<home>/.gemini``.
 PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins"))
+#: Where agy 1.5.31 keeps each conversation under ``<home>/.gemini``: ``<id>.db``,
+#: with SQLite's ``-wal`` and ``-shm`` beside it, the three files its
+#: ``trajectorystore.SqliteStore.Delete`` removes.
+CONVERSATIONS = ("antigravity-cli", "conversations")
+CONVERSATION_FILES = (".db", ".db-wal", ".db-shm")
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 #: The tools of its own agy 1.5.30 keeps for an agent with excludeDefaultComponents.
 KEPT_TOOLS = ("list_resources", "read_resource", "manage_task")
@@ -313,6 +366,55 @@ def prepare(env: Mapping[str, str]) -> None:
     for *parents, name in PLUGIN_FOLDERS:
         _remove(_inside(home, folder.joinpath(*parents)) / name)
     _write_agents(home, folder.joinpath(*AGENTS_FOLDER))
+
+
+def forget_session(env: Mapping[str, str], session_id: str) -> None:
+    """Remove the conversation agy kept of ``session_id`` in the home ``env`` names:
+    that session's own files, by their exact names (Windows matches a name in any
+    case), never another's, nor anything through a link.
+
+    Raises:
+        OSError: The conversations folder leads out of the home, or a file
+            could not be removed.
+    """
+    if not _CONVERSATION_ID.fullmatch(session_id):
+        return
+    folder = gemini_dir(env)
+    conversations = folder.joinpath(*CONVERSATIONS)
+    on_the_way = (folder.parent, folder, conversations.parent, conversations)
+    if any(_is_link(path) for path in on_the_way):
+        return
+    if not conversations.is_dir():
+        return
+    _inside(folder.parent, conversations)
+    names = {f"{session_id}{suffix}" for suffix in CONVERSATION_FILES}
+    with os.scandir(conversations) as entries:
+        own = [
+            Path(entry.path)
+            for entry in entries
+            if entry.name in names and entry.is_file(follow_symlinks=False)
+        ]
+    for path in own:
+        path.unlink()
+
+
+def sign_in_stamp() -> tuple[tuple[str, int, int], ...]:
+    """The modification time and size of each sign-in file in OpenAlgo's home for
+    agy, looked at without opening one: signing in again, to any account, changes
+    them.
+
+    Raises:
+        OSError: A sign-in file could not be looked at.
+        procs.ScratchRootError: The scratch root is not safe to use.
+    """
+    found = []
+    for path in _sign_in_files(procs.private_home_path(SPEC) / "home"):
+        try:
+            info = os.stat(path)
+        except FileNotFoundError:
+            continue
+        found.append((str(path), info.st_mtime_ns, info.st_size))
+    return tuple(found)
 
 
 def call_name(update: Mapping[str, Any]) -> str | None:
@@ -447,8 +549,9 @@ def _not_its_own(path: Path, kind: str) -> str:
 def private_sign_in(home: Path) -> str | None:
     """Keep agy's sign-in in OpenAlgo's ``home`` for it this account's alone without
     opening it, or say why it is not: on POSIX each sign-in file is made 0600; on
-    Windows the scratch root must be this account's alone
-    (:func:`procs.root_left_shared`), and then the home and each sign-in file must
+    Windows the scratch root must be this account's alone, and not still being made
+    so at app start (:func:`procs.root_being_protected`,
+    :func:`procs.root_left_shared`), and then the home and each sign-in file must
     let in no account but this one, SYSTEM and Administrators.
 
     Raises:
@@ -476,6 +579,13 @@ def _posix_sign_in(home: Path) -> str | None:
 
 
 def _windows_sign_in(home: Path) -> str | None:
+    busy = procs.root_being_protected()
+    if busy is not None:
+        return (
+            f"OpenAlgo is still making {busy}, where it keeps {TITLE}'s sign-in, this "
+            f"account's alone after the update, so {TITLE} waits until it is. The other "
+            "engines are not affected. Choose Check again in Agent settings in a minute."
+        )
     shared = procs.root_left_shared()
     if shared is not None:
         return (
@@ -684,6 +794,7 @@ SPEC = EngineSpec(
             authorize_path="/o/oauth2/",
             redirect=SIGN_IN_PAGE,
             env=LOGIN_ENV,
+            rejected=(CODE_REFUSED,),
         ),
         terminal_in_own_home=True,
     ),
@@ -703,9 +814,11 @@ SPEC = EngineSpec(
             "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
         }
     },
+    models=ModelList(live_args=LAUNCH_ARGS),
     launch=AcpLaunch(
         args=LAUNCH_ARGS,
         model_option="model",
+        effort_option="thought_level",
         own_calls_end_first=True,
         error_sentence=error_sentence,
         prepare=prepare,
@@ -714,6 +827,8 @@ SPEC = EngineSpec(
         call_name=call_name,
         denied=deny_rule_refused,
         agent_commands=AGENT_COMMANDS,
+        engine_commands=ENGINE_COMMANDS,
+        default_agent_commands=DEFAULT_AGENT_COMMANDS,
     ),
     bridge_mount="acp_http",
     confinement=Confinement(
@@ -738,4 +853,5 @@ SPEC = EngineSpec(
     memory_cap_mb=4096,
     private_home=True,
     private_home_kept=True,
+    hooks={"forget_session": forget_session, "sign_in_stamp": sign_in_stamp},
 )

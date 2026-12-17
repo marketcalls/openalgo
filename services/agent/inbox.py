@@ -249,6 +249,9 @@ def approval_paused(
                 "session_id": str(confirm.get("session_id") or ""),
                 "requirements": requirements,
                 "trading": confirm.get("trading") is True,
+                "question_id": _asked_with(
+                    user_id, conversation_id, str(confirm.get("run_id") or "")
+                ),
             },
             run_id=str(confirm.get("run_id") or ""),
         ),
@@ -263,8 +266,10 @@ def question_asked(
     frame: Mapping[str, Any],
     *,
     trading: bool = False,
+    run_id: str = "",
 ) -> int | None:
-    """Open the item of an ``ask_trader`` card a turn showed, with the turn's trading switch."""
+    """Open the item of an ``ask_trader`` card run ``run_id`` showed, with the turn's trading
+    switch."""
     questions = [q for q in frame.get("questions") or () if isinstance(q, Mapping)]
     if not questions:
         return None
@@ -278,7 +283,11 @@ def question_asked(
             origin=origin or CHAT_ORIGIN,
             subject=_one_line(subject, SUBJECT_CHARS) or "A question for you",
             text=f"{first}{more}",
-            card={"questions": [dict(q) for q in questions], "trading": trading},
+            card={
+                "questions": [dict(q) for q in questions],
+                "trading": trading,
+                "question_id": _asked_with(user_id, conversation_id, run_id),
+            },
             request_id=str(frame.get("id") or "") or None,
         ),
     )
@@ -334,6 +343,38 @@ def _newest_question(conversation_id: int) -> str:
         if row.get("role") == "user":
             return subject_of(str(row.get("content") or ""))
     return ""
+
+
+def kept_question_id(card: Mapping[str, Any]) -> int | None:
+    """The id of the message whose turn opened an item, as its card kept it; None for none."""
+    kept = card.get("question_id")
+    return kept if isinstance(kept, int) and not isinstance(kept, bool) else None
+
+
+def question_of_run(user_id: str, run_id: str) -> int | None:
+    """The id of the message that started run ``run_id``, as its newest item kept it; None
+    when no item of the run kept one."""
+    try:
+        item = agent_db.inbox_item_of(user_id, run_id=run_id)
+    except agent_db.InboxUnreadable:
+        return None
+    return None if item is None else kept_question_id(item["card"])
+
+
+def _asked_with(user_id: str, conversation_id: int, run_id: str) -> int | None:
+    """The message an item's turn was asked with. A resumed run that pauses again was
+    started by its first message, not by one sent since; a new turn by the chat's newest."""
+    kept = question_of_run(user_id, run_id) if run_id else None
+    return kept if kept is not None else _turn_question_id(conversation_id)
+
+
+def _turn_question_id(conversation_id: int) -> int | None:
+    """The id of the message that started the chat's newest turn: its newest question
+    that did not join a turn already answering."""
+    for row in reversed(agent_db.list_messages(conversation_id, limit=20)):
+        if row.get("role") == "user" and not row.get("sent_mid_turn"):
+            return int(row["id"])
+    return None
 
 
 def _origin_of_chat(conversation_id: int | str | None) -> str:
@@ -630,12 +671,14 @@ class TurnLeft:
         link: The page of a connector a server-started turn waits to be signed in to.
         trading: The switch the turn was asked with, which an answer to its
             questions from the Inbox asks with too.
+        run_id: The turn's run; a resumed run keeps the id of the run it resumes.
     """
 
     confirm: Mapping[str, Any] | None = None
     questions: Sequence[Mapping[str, Any]] = ()
     link: str | None = None
     trading: bool = False
+    run_id: str = ""
 
 
 def turn_ended(
@@ -655,7 +698,13 @@ def turn_ended(
             approval_paused(user_id, conversation_id, origin or "", subject, left.confirm)
         for frame in left.questions:
             question_asked(
-                user_id, conversation_id, origin or "", subject, frame, trading=left.trading
+                user_id,
+                conversation_id,
+                origin or "",
+                subject,
+                frame,
+                trading=left.trading,
+                run_id=left.run_id,
             )
         if left.link and origin:
             sign_in_needed(user_id, conversation_id, origin, subject, left.link)
