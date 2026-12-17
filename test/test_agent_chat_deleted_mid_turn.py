@@ -331,7 +331,7 @@ def test_a_write_refused_for_a_deleted_chat_keeps_the_callers_other_rows(write):
 
 @pytest.mark.usefixtures("store")
 @pytest.mark.parametrize("write", ["message", "inbox", "check_back", "watch", "queue"])
-def test_a_write_whose_chat_is_deleted_right_after_its_commit_still_reports_it(
+def test_a_write_whose_chat_is_deleted_right_after_its_commit_reports_it_gone(
     write, monkeypatch, caplog
 ):
     chat = opened()
@@ -351,8 +351,7 @@ def test_a_write_whose_chat_is_deleted_right_after_its_commit_still_reports_it(
     result = refused_writes(chat)[write]()
 
     assert deleted == [True]
-    assert result is not None
-    assert not isinstance(result, tuple) or result[1] is None, result
+    assert result == (None if write == "inbox" else (None, agent_db.CONVERSATION_GONE))
     assert [record for record in caplog.records if record.levelname == "ERROR"] == []
 
 
