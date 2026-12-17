@@ -170,7 +170,11 @@ def _spot_open_orders(auth, markets):
     out = []
     for market in markets:
         status, data, text = private_request(
-            "POST", "/exchange/v1/orders/active_orders", auth, {"market": market}
+            "POST",
+            "/exchange/v1/orders/active_orders",
+            auth,
+            {"market": market},
+            clock="active_orders",
         )
         if status != 200 or not isinstance(data, dict):
             raise _failure(status, data, text)
@@ -652,7 +656,7 @@ def cancel_all_orders_api(data, auth):
         by_market.setdefault(o.get("market"), []).append(str(o["id"]))
     for market, ids in by_market.items():
         status, resp, text = private_request(
-            "POST", "/exchange/v1/orders/cancel_all", auth, {"market": market}, clock="order"
+            "POST", "/exchange/v1/orders/cancel_all", auth, {"market": market}, clock="cancel_all"
         )
         (canceled if status == 200 and _ok(resp) else failed).extend(ids)
     return canceled, failed

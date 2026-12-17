@@ -746,3 +746,122 @@ def test_funds_fail_when_the_spot_balances_cannot_be_read(monkeypatch):
     monkeypatch.setattr(funds, "_spot_balances", refuse)
     with pytest.raises(CoinDCXError):
         funds.get_margin_data("K")
+
+
+# -- rate limiter ------------------------------------------------------------
+
+
+@pytest.fixture
+def limiter(monkeypatch):
+    """The limiter on a fake clock: sleeping advances time, nothing really waits."""
+    from broker.coindcx.api import rate_limiter as rl
+
+    now = [1000.0]
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(rl.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(rl.time, "sleep", sleep)
+    rl.reset_for_tests()
+    rl.now, rl.slept = now, slept
+    yield rl
+    rl.reset_for_tests()
+
+
+def test_public_calls_are_spaced_half_a_second(limiter):
+    for _ in range(4):
+        limiter.consume("public")
+    assert limiter.slept == pytest.approx([0.5, 0.5, 0.5])
+
+
+def test_public_calls_stop_at_the_per_minute_ceiling(limiter):
+    for _ in range(101):
+        limiter.consume("public")
+    # the 101st call had to wait for the first one's slot to leave the minute
+    assert limiter.now[0] - 1000.0 >= 60.0
+
+
+def test_orders_and_reads_share_the_ten_a_second_host_limit(limiter):
+    for clock in ("order", "private", "order", "private"):
+        limiter.consume(clock)
+    assert limiter.now[0] - 1000.0 >= 0.1 * 3  # never closer than 0.1s on the host
+
+
+def test_cancel_all_is_held_to_thirty_a_minute(limiter):
+    for _ in range(3):
+        limiter.consume("cancel_all")
+    assert limiter.slept == pytest.approx([2.0, 2.0])
+
+
+def test_a_429_pauses_the_host_and_escalates(limiter):
+    assert limiter.penalize("public") == 5.0
+    assert limiter.penalize("public") == 20.0
+    assert limiter.penalize("public") == 60.0
+    assert limiter.penalize("public") == 60.0
+    limiter.reset_strikes("public")
+    limiter.now[0] += 70
+    assert limiter.penalize("public") == 5.0
+
+
+def test_calls_during_a_long_cooldown_are_refused_not_slept(limiter):
+    from utils.broker_backpressure import BrokerBusyError
+
+    limiter.penalize("public")
+    limiter.penalize("public")  # 20 seconds: longer than a request may wait
+    with pytest.raises(BrokerBusyError) as refused:
+        limiter.consume("public")
+    assert "limiting requests" in str(refused.value)
+    assert not limiter.slept
+    limiter.consume("private")  # the other host is unaffected
+
+
+def test_a_short_cooldown_is_waited_out(limiter):
+    limiter.penalize("private")  # 5 seconds
+    limiter.consume("private")
+    assert limiter.slept == [pytest.approx(5.0)]
+
+
+class _Reply:
+    def __init__(self, status, text=""):
+        self.status_code, self.text = status, text
+
+
+def _client_with(monkeypatch, replies):
+    from broker.coindcx.api import client
+
+    calls = []
+
+    class Fake:
+        def request(self, *a, **k):
+            calls.append(a)
+            return replies.pop(0)
+
+    monkeypatch.setattr(client, "get_httpx_client", lambda: Fake())
+    return client, calls
+
+
+def test_one_429_is_retried_after_the_cooldown_and_then_succeeds(limiter, monkeypatch):
+    client, calls = _client_with(monkeypatch, [_Reply(429), _Reply(200, "[]")])
+    assert client._send("GET", "https://public.coindcx.com/x", "public", dict).status_code == 200
+    assert len(calls) == 2
+
+
+def test_repeated_429s_stop_instead_of_feeding_the_block(limiter, monkeypatch):
+    client, calls = _client_with(monkeypatch, [_Reply(429)] * 5)
+    reply = client._send("GET", "https://public.coindcx.com/x", "public", dict)
+    assert reply.status_code == 429
+    assert len(calls) == 2  # the second cooldown (20s) is too long to wait
+
+
+def test_a_cloudflare_page_is_a_limit_and_reads_as_a_sentence(limiter, monkeypatch):
+    from broker.coindcx.api.client import error_message
+
+    page = "<!doctype html><html>Error 1015 You are being rate limited</html>"
+    client, calls = _client_with(monkeypatch, [_Reply(403, page)] * 3)
+    assert client._send("GET", "https://public.coindcx.com/x", "public", dict).status_code == 403
+    assert len(calls) == 2
+    message = error_message(None, 403, page)
+    assert "limiting requests" in message and "<" not in message

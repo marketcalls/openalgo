@@ -8,7 +8,14 @@ from broker.coindcx.api.baseurl import (
     get_public_url,
     get_url,
 )
-from broker.coindcx.api.rate_limiter import MAX_RETRIES, consume, retry_delay
+from broker.coindcx.api.rate_limiter import (
+    LIMITED_MESSAGE,
+    MAX_COOLDOWN_WAIT,
+    MAX_RETRIES,
+    consume,
+    penalize,
+    reset_strikes,
+)
 from utils.broker_backpressure import cap_server_delay
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
@@ -25,7 +32,10 @@ class CoinDCXError(Exception):
 
 
 def error_message(data, status_code: int | None = None, text: str = "") -> str:
-    """The broker's own words for a failure."""
+    """The broker's own words for a failure; a rate-limit or a Cloudflare page is
+    reported as a sentence a trader can act on, never as the page's HTML."""
+    if status_code == 429 or _is_html(text or ""):
+        return LIMITED_MESSAGE
     if isinstance(data, dict):
         for key in ("message", "error", "msg"):
             value = data.get(key)
@@ -38,22 +48,37 @@ def error_message(data, status_code: int | None = None, text: str = "") -> str:
     return f"HTTP {status_code}" if status_code else "Unknown CoinDCX error"
 
 
+def _is_limited(response) -> bool:
+    """HTTP 429, or the Cloudflare block page CoinDCX's public host answers with."""
+    if response.status_code == 429:
+        return True
+    return response.status_code in (403, 503) and _is_html(response.text or "")
+
+
+def _is_html(text: str) -> bool:
+    return text.lstrip()[:15].lower().startswith(("<!doctype", "<html"))
+
+
 def _send(method, url, clock, build):
-    """Run one request with 429 retry. `build` returns (kwargs) afresh per attempt
-    so a signed body always carries a current timestamp."""
+    """Run one request. A 429 cools the whole host down (rate_limiter.penalize);
+    a short cooldown is waited out once or twice, a long one stops the retries so
+    the block is not fed. `build` returns the kwargs afresh per attempt so a
+    signed body always carries a current timestamp."""
     client = get_httpx_client()
     response = None
     for attempt in range(MAX_RETRIES + 1):
         consume(clock)  # may raise BrokerBusyError: never swallow it
         response = client.request(method, url, **build())
-        if response.status_code != 429:
+        if not _is_limited(response):
+            reset_strikes(clock)
             break
+        delay = penalize(clock)
         if attempt >= MAX_RETRIES:
             break
-        delay = cap_server_delay(retry_delay(attempt), "order" if clock == "order" else "data")
-        if delay is None:
+        delay = cap_server_delay(delay, "order" if clock == "order" else "data")
+        if delay is None or delay > MAX_COOLDOWN_WAIT:
             break
-        logger.warning(f"CoinDCX HTTP 429 on {url.split('?')[0]}; retrying in {delay:.0f}s")
+        logger.warning(f"CoinDCX limited {url.split('?')[0]}; retrying in {delay:.0f}s")
         time.sleep(delay)
     return response
 

@@ -34,7 +34,9 @@ SPOT_TOKEN_PREFIX = "S:"
 _snapshots = LockedTTLCache(maxsize=4, ttl=1.0)
 # An option ticker answers one contract, so a quote and a depth request made
 # together for the same contract share one call.
-_option_tickers = LockedTTLCache(maxsize=1024, ttl=1.0)
+# Seconds a contract's ticker is reused: a chain refresh asks for every contract, and
+# each uncached one is a call to a host that blocks bursts.
+_option_tickers = LockedTTLCache(maxsize=1024, ttl=5.0)
 
 OPTION_TYPES = ("CE", "PE")
 
