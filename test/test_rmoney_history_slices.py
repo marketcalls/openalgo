@@ -123,3 +123,27 @@ def test_a_day_the_calendar_does_not_cover_keeps_every_bar():
     )
     with patch.object(rdata, "_session_window", return_value=None):
         assert len(rdata._fit_to_session(df, "NSE")) == 1
+
+
+def test_intraday_bars_sit_on_the_grid_the_session_opens_on_and_never_collide():
+    """A finished 2m bar (stamped 11:14:59) and the forming one (11:15:35) used to share a label."""
+    from unittest.mock import patch
+
+    import pandas as pd
+
+    from broker.rmoney.api import data
+
+    # Epoch of 2026-12-17 09:15 IST, as the calendar gives the NSE open.
+    open_epoch = int(pd.Timestamp("2026-12-17 09:15", tz="Asia/Kolkata").timestamp())
+
+    def stamp(hhmmss):  # RMoney's stamp after the -5:30 shift the caller applies
+        return pd.Timestamp(f"2026-12-17 {hhmmss}", tz="Asia/Kolkata").tz_convert("UTC").tz_localize(None)
+
+    stamps = pd.Series([stamp("11:14:59"), stamp("11:15:35")])
+    with patch.object(data, "_session_window", return_value=(open_epoch, open_epoch + 22500)):
+        two = data._bar_starts(stamps, 120, "NSE")
+        thirty = data._bar_starts(pd.Series([stamp("09:44:59"), stamp("09:45:20")]), 1800, "NSE")
+    ist = pd.Timedelta(hours=5, minutes=30)
+    assert [(t + ist).strftime("%H:%M") for t in two] == ["11:13", "11:15"]
+    # 30m bars start 09:15 and 09:45, not on the clock's :00 and :30.
+    assert [(t + ist).strftime("%H:%M") for t in thirty] == ["09:15", "09:45"]

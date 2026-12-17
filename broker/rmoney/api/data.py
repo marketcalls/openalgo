@@ -110,6 +110,42 @@ def _session_window(day, exchange, cache):
     return cache[key]
 
 
+def _bar_starts(stamps, interval_seconds, exchange):
+    """Start of each intraday bar, on the grid anchored at the session open.
+
+    RMoney stamps a finished bar with its last second (11:14:59 for the 11:13
+    to 11:14:59 two-minute bar) and the bar still forming with the time of its
+    latest tick. Rounding both down to the clock gave 2m, 10m and 30m bars off
+    the open's grid (NSE opens 09:15, so 30m bars start 09:15 and 09:45, not
+    09:30) and put the finished bar and the forming one on one label, a
+    duplicate timestamp /trading cannot draw. A finished bar is placed by its
+    start, the forming one by its stamp, both on the grid. A day the calendar
+    does not cover falls back to the clock.
+
+    Args:
+        stamps: Series of datetimes (IST wall time as UTC) as sent.
+        interval_seconds: The bar length.
+        exchange: OpenAlgo exchange, for the calendar.
+
+    Returns:
+        Series of datetimes, the bar starts.
+    """
+    windows = {}
+    out = []
+    for ts in stamps:
+        epoch = int(ts.value // 10**9)
+        finished = epoch % 60 == 59
+        inside = epoch + 1 - interval_seconds if finished else epoch
+        # `ts` is already shifted to IST wall time minus 5:30 = UTC; the calendar
+        # day is the IST day.
+        day = (ts + pd.Timedelta(hours=5, minutes=30)).date()
+        window = _session_window(day, exchange, windows)
+        anchor = window[0] if window and window[0] <= inside else 0
+        start = anchor + ((inside - anchor) // interval_seconds) * interval_seconds
+        out.append(pd.Timestamp(start, unit="s"))
+    return pd.Series(out, index=stamps.index)
+
+
 def _fit_to_session(df, exchange):
     """Fold bars at or after the session close into the day's last session bar.
 
@@ -923,10 +959,16 @@ class BrokerData:
                 # For intraday data, subtract 5:30 hours to get to IST
                 final_df["timestamp"] = final_df["timestamp"] - pd.Timedelta(hours=5, minutes=30)
 
-                # Round timestamps down to the start of each candle interval
+                # Label each bar with its start, on the grid the session opens on.
                 interval_minutes = int(compression_value) // 60 if compression_value != "D" else 0
                 if interval_minutes > 0:
-                    final_df["timestamp"] = final_df["timestamp"].dt.floor(f"{interval_minutes}min")
+                    final_df["timestamp"] = _bar_starts(
+                        final_df["timestamp"], int(compression_value), exchange
+                    )
+                    # A bar is sent once per start; the newest wins.
+                    final_df = final_df.drop_duplicates("timestamp", keep="last").reset_index(
+                        drop=True
+                    )
 
             # Convert back to Unix timestamp
             final_df["timestamp"] = final_df["timestamp"].astype("int64") // 10**9
