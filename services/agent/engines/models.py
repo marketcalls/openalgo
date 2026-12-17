@@ -177,15 +177,15 @@ def _acp_models(
     capabilities = started.get("agentCapabilities") if isinstance(started, dict) else None
     sessions = capabilities.get("sessionCapabilities") if isinstance(capabilities, dict) else None
     deletes = isinstance(sessions, dict) and isinstance(sessions.get("delete"), dict)
-    listed = _session_models(spec, channel, deadline, cwd, deletes=deletes)
+    listed = _models_in_new_session(spec, channel, deadline, cwd, deletes=deletes)
     if settle_until is None:
         return listed
     procs.probe_worker.wait_serving_urgent(max(0.0, settle_until - time.monotonic()))
-    later = _session_models(spec, channel, deadline, cwd, deletes=deletes)
+    later = _models_in_new_session(spec, channel, deadline, cwd, deletes=deletes)
     return later if later[0] else listed
 
 
-def _session_models(
+def _models_in_new_session(
     spec: EngineSpec, channel: Channel, deadline: float, cwd: Path, *, deletes: bool
 ) -> tuple[tuple[EngineModel, ...], str | None]:
     reader = spec.models.acp_models
