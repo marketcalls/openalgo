@@ -101,6 +101,7 @@ SNAPSHOT_KEYS = {
     "test_model",
     "test_note",
     "checked_at",
+    "command_sandbox",
 }
 FLOW_KEYS = {"kind", "flow_id", "state", "verification_url", "user_code", "expires_at", "message"}
 
@@ -317,6 +318,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]
         assert row["confinement"] == "untested" and row["changed_since_test"] is False
+        assert row["command_sandbox"] is None
         assert row["cli_path"] is None
         assert row["enabled"] is False
         assert isinstance(row["checked_at"], int) and row["checked_at"] >= int(started) - 1
