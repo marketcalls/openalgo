@@ -2556,6 +2556,9 @@ def _engine_snapshot(
         "models_note": (row["models"] or {}).get("note"),
         "test_model": test_model,
         "test_note": engine_chat.safety_test_note(spec.kind, test_model),
+        "command_sandbox": engine_chat.command_sandbox_view(
+            spec, saved.get("confined_fingerprint"), row["version"]
+        ),
         "checked_at": _unix_seconds(row["checked_at"]),
     }
 

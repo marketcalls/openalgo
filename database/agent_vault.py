@@ -58,6 +58,8 @@ SERVICE = "OpenAlgo agent"
 CUSTODY_FILE = "custody.json"
 KEY_FILE = "agent.key"
 LOCK_FILE = ".lock"
+#: The folder beside a database that holds its vault, one subfolder per database.
+FOLDER_NAME = "agent-vault"
 
 #: Longest a key store may take to answer before it counts as unreachable.
 OS_STORE_TIMEOUT_S = 10.0
@@ -217,9 +219,9 @@ def folder_for(database_url: str | URL | None) -> Path:
         and database != ":memory:"
     ):
         path = Path(database)
-        return path.parent / "agent-vault" / path.stem
+        return path.parent / FOLDER_NAME / path.stem
     name = re.sub(r"[^A-Za-z0-9_-]", "_", database or "") or "openalgo"
-    return Path("db") / "agent-vault" / name
+    return Path("db") / FOLDER_NAME / name
 
 
 def _private_folder(path: Path) -> None:
