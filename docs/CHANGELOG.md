@@ -577,6 +577,69 @@ left it stopped until you pressed Start Bot.
   bot and chat columns and the saved-command and record tables; it runs from
   `migrate_all.py` and is safe to run twice.
 
+### Fixes: times on India's clock, and what the agent carries between turns
+
+- **Market timings on India's clock on any server.** On a server whose clock
+  is not set to IST, such as a cloud machine in UTC, `/api/v1/market/timings`
+  gave a regular day's sessions 5 hours 30 minutes late (NSE at 14:45 instead
+  of 09:15). Every session now counts from midnight IST, as the holiday and
+  special sessions already did. The holidays list with no year asked for gives
+  the year it is in India, and the admin Market Timings page shows today's
+  sessions and a checked date's in IST, for the day it is in India.
+- **A currency option expires at 12:30 everywhere.** The Strategy Builder
+  counted a currency leg without the server's expiry time to 15:30, three
+  hours late, and the straddle chart counted every exchange's days to 15:30.
+  Both now use the contract's own cut-off: 12:30 for currency on NSE (CDS)
+  and on BSE (BCD), which the Greeks now give BCD too.
+- **An approval from the Inbox resumes the turn it paused.** An approval or
+  an answer given in the Inbox after a later question in the same chat ran
+  with that later question's settings: beside the chart instead of in the
+  chat, or the other way round, with its trading and web search switches.
+  The Inbox item now keeps the question its turn was asked with, and the run
+  resumes with that question's settings.
+- **Claude Code and Codex read what the backup model answered, past a
+  report.** When a backup model answered while the engine could not, the
+  engine's next turn is handed those answers. A routine's report written into
+  the chat after them hid them all; the engine now reads past reports, which
+  reach every turn on their own, to its own last answer.
+- **A reply in a Code routine's run chat sees what the code printed.** The run's
+  chat opens with the code's output, but no model turn had read it, so asking
+  the bot about it there found nothing. Every turn in that chat now reads the
+  output as outside text, on API models, Claude Code and Codex.
+- **Run now of a check keeps the scheduled run's findings.** When a scheduled
+  check had found something and was waiting for a free slot, pressing Run now
+  dropped the waiting run's findings, so the check ran again later. The
+  waiting run now keeps its place and starts with what it found.
+- **Quieter logs for premium charts.** A combined premium or straddle chart
+  wrote two INFO lines for every bar, about 3,000 lines a view. Finding the
+  ATM strike and building an option symbol now log at DEBUG.
+- **No false gamma flip.** Where every option's gamma rounds to zero, as for
+  strikes far from spot just before expiry, the strike profile reported a
+  gamma flip at the price nearest spot. A flip is now reported only where the
+  total really changes sign.
+- **Crypto and global index prices without stray decimals.** A price with no
+  tick that float arithmetic left long, such as 0.30000000000000004, showed
+  eight decimals. It is now read to twelve significant digits first, so it
+  shows 0.3000.
+- **The /trading Assistant follows the built-in bot's model.** The panel sent
+  the bot's model as the chat's own pick, so a chat opened before the bot's
+  model changed kept the old model for good. It now sends a model only when
+  one is picked in the panel, as the Agent page does, and the server reads the
+  bot's model at each turn.
+- **A skill you switched off stays off under a near name.** A bot that deleted
+  a skill you had switched off and made it again started it off only under the
+  same name. A skill it makes under a near form of that name (trade-plans for
+  trade-plan) or with the same description now starts off too.
+- **Replacing an uploaded skill takes only its own pack.** An upload you named
+  with the -uploaded ending, such as notes-uploaded, could be replaced by a pack
+  named notes. Only an upload OpenAlgo renamed because its name ships with
+  OpenAlgo takes a pack under the name it had.
+- **The agent offers the closest thing when it cannot do what was asked.** Its
+  rule against asking you to run a script read as a free choice between using
+  a tool and saying what is missing; it now says what is missing only when no
+  tool can do it. When a switch keeps a request off, it names the switch and
+  its page and offers the closest thing it can do.
+
 ### Agent: see what the bot is doing, and when
 
 - **A live line under the answer.** While a bot works, its mascot appears and

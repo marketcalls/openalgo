@@ -73,6 +73,12 @@ SHIPPED_FO_CLOSES = (55800000, 56400000)
 
 FO_CLOSE_EXCHANGES = ("NFO", "BFO")
 
+
+def ist_midnight_ms(day: date) -> int:
+    """Epoch milliseconds of 00:00 IST on ``day``, whatever the server's own zone."""
+    return int(IST.localize(datetime.combine(day, time.min)).timestamp() * 1000)
+
+
 # Default market timings (in epoch milliseconds offset from midnight IST)
 DEFAULT_MARKET_TIMINGS = {
     "NSE": {"start_offset": 33300000, "end_offset": 55800000},  # 09:15 - 15:30
@@ -686,9 +692,7 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
     generation = _timings_cache.generation
 
     try:
-        # Calculate midnight timestamp for the date in IST
-        midnight_ist = datetime.combine(query_date, datetime.min.time())
-        midnight_epoch = int(midnight_ist.timestamp() * 1000)
+        midnight_epoch = ist_midnight_ms(query_date)
 
         # Get timing offsets from database (or defaults if not in DB)
         timing_offsets = _get_timing_offsets()
@@ -928,10 +932,7 @@ def get_effective_session_window(
         return None
     exch = exchange.upper()
 
-    # Compute IST-midnight epoch-ms anchor for this date so default-timing
-    # offsets can be expressed as absolute epoch-ms values too.
-    midnight_ist = IST.localize(datetime.combine(query_date, datetime.min.time()))
-    midnight_ms = int(midnight_ist.timestamp() * 1000)
+    midnight_ms = ist_midnight_ms(query_date)
 
     # 1. CRYPTO is always open
     if exch in CRYPTO_EXCHANGES:
@@ -1710,8 +1711,7 @@ def get_market_hours_status() -> dict[str, Any]:
         today = now.date()
         current_ms = (now.hour * 3600 + now.minute * 60 + now.second) * 1000
         now_epoch_ms = int(now.timestamp() * 1000)
-        midnight_ist = IST.localize(datetime.combine(today, datetime.min.time()))
-        midnight_epoch_ms = int(midnight_ist.timestamp() * 1000)
+        midnight_epoch_ms = ist_midnight_ms(today)
 
         # is_trading_day reflects the most permissive view: any non-crypto
         # exchange has a session today (regular, special, or partial holiday).

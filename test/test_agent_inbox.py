@@ -977,6 +977,119 @@ class TestAPanelChat:
         assert wait_until(lambda: not live_turns.busy(chat, USER))
         assert [context.surface for context in contexts] == [surface]
 
+    @pytest.mark.parametrize(("asked", "later"), [("chart", "chat"), ("chat", "chart")])
+    def test_an_approval_resumes_on_its_own_turn_s_surface_after_a_later_question(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, asked: str, later: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, asked, "Buy SBIN")
+        item_id = inbox.approval_paused(
+            USER,
+            chat,
+            "chat",
+            "Buy SBIN",
+            {
+                "run_id": "paused",
+                "session_id": "session-1",
+                "requirements": [
+                    {"id": "req-1", "tool_call_id": "call-1", "tool_name": "place_order"}
+                ],
+            },
+        )
+        self.asked_on(chat, later, "And NIFTY?")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"decision": "approve"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [asked]
+
+    def test_a_resumed_run_that_pauses_again_resumes_with_the_question_that_started_it(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation_on("chart")
+        asked = agent_routes._run_options_notice(
+            "high",
+            [],
+            False,
+            paper=True,
+            switches_off=frozenset({"connectors"}),
+            surface="chart",
+        )
+        agent_db.add_message(chat, "user", "Buy SBIN then INFY", notices=asked)
+        paused = {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "requirements": [{"id": "req-1", "tool_call_id": "call-1", "tool_name": "place_order"}],
+        }
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(confirm=paused))
+        first = agent_db.inbox_item_of(USER, run_id="run-1")
+        assert first is not None
+        assert agent_db.settle_inbox_item(int(first["id"]), "trader", "approved")
+        later = agent_routes._run_options_notice("low", [], True, surface="chat")
+        agent_db.add_message(chat, "user", "And NIFTY?", notices=later)
+        again = {**paused, "requirements": [{"id": "req-2", "tool_call_id": "call-2"}]}
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(confirm=again))
+        second = agent_db.inbox_item_of(USER, run_id="run-1")
+        assert second is not None and second["id"] != first["id"]
+        built: list[tuple[Any, Any]] = []
+
+        def build_agent(context: Any, *_args: Any, **kwargs: Any) -> object:
+            built.append((context, kwargs.get("reasoning_effort")))
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+
+        status, body = call(turns, "post", f"/inbox/{second['id']}/answer", {"decision": "approve"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        [(context, effort)] = built
+        assert (context.surface, context.paper, context.web_search_enabled, effort) == (
+            "chart",
+            True,
+            False,
+            "high",
+        )
+        assert "connectors" in context.switches_off
+
+    def test_a_question_a_resumed_run_asks_keeps_the_question_that_started_the_run(
+        self, turns: Any
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, "chart", "Buy SBIN then INFY")
+        paused = {"run_id": "run-1", "session_id": "session-1", "requirements": [{"id": "r"}]}
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(confirm=paused))
+        first = agent_db.inbox_item_of(USER, run_id="run-1")
+        assert first is not None
+        self.asked_on(chat, "chat", "And NIFTY?")
+        asked = {"id": "q-1", "questions": [{"question": "Which expiry?"}]}
+
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(questions=[asked], run_id="run-1"))
+
+        question = agent_db.inbox_item_of(USER, request_id="q-1")
+        assert question is not None
+        assert question["card"]["question_id"] == first["card"]["question_id"]
+
+    @pytest.mark.parametrize(("asked", "later"), [("chart", "chat"), ("chat", "chart")])
+    def test_an_answer_runs_on_its_own_turn_s_surface_after_a_later_question(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, asked: str, later: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, asked, "Sell a straddle")
+        item_id = inbox.question_asked(
+            USER, chat, "chat", "Straddle", {"id": "q-1", "questions": [{"question": "Expiry?"}]}
+        )
+        self.asked_on(chat, later, "And NIFTY?")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"text": "A: Weekly"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [asked]
+
     @pytest.mark.parametrize("surface", ["chat", "chart"])
     def test_an_answer_runs_on_the_surface_its_question_was_asked_on(
         self, turns: Any, monkeypatch: pytest.MonkeyPatch, surface: str
