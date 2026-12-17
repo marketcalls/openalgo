@@ -24,7 +24,7 @@ from urllib.parse import urlencode
 import requests
 import socketio
 
-from broker.rmoney.api.auth_api import shared_feed_token
+from broker.rmoney.api.auth_api import current_feed_token, shared_feed_token
 from broker.rmoney.baseurl import MARKET_DATA_BASE_URL
 from utils.logging import get_logger
 
@@ -140,6 +140,8 @@ class RMoneyWebSocketClient:
         # Reusable HTTP session for connection pooling (avoids FD churn)
         self._http_session = requests.Session()
         self._subscription_http_lock = threading.Lock()
+        self._watch_stop = threading.Event()
+        self._watch_thread = None
 
         # Initialize Socket.IO client
         self._setup_socketio()
@@ -335,19 +337,75 @@ class RMoneyWebSocketClient:
             )
 
             self.running = True
+            self._start_token_watch()
             self.logger.info("[SOCKET.IO] Connection initiated successfully")
 
         except Exception as e:
             self.logger.error(f"[SOCKET.IO] Connection failed: {e}")
-            self._login_failed = True
+            self._login_failed = self._token_refused(e)
             if self.on_error:
                 self.on_error(self, e)
             raise
+
+    TOKEN_WATCH_SECONDS = 20
+
+    @staticmethod
+    def _token_refused(error) -> bool:
+        """True when RMoney refused the token (as opposed to a dropped network).
+
+        Only a refused token is worth a new login: every login invalidates the
+        other holders of the shared session, so a plain disconnect (a ping
+        timeout, a network blip) must reconnect with the token it has.
+        """
+        text = str(error).lower()
+        return any(
+            word in text
+            for word in ("token", "unauthor", "session", "401", "403", "forbidden", "e-session")
+        )
+
+    def _start_token_watch(self) -> None:
+        """Watch for another caller renewing the market-data token.
+
+        XTS allows one market-data session per key. When anything else (the
+        REST server, which shares the token through a file) logs in, the token
+        this socket joined with is dead and the stream goes quiet without an
+        error. Seeing a newer shared token, the socket is closed, which makes
+        the adapter reconnect with it and subscribe again.
+        """
+        # One watcher per connection: a new Event each time, so a watcher
+        # stopped by disconnect() can never be revived by the next connect().
+        self._watch_stop.set()
+        stop = threading.Event()
+        self._watch_stop = stop
+        self._watch_thread = threading.Thread(
+            target=self._token_watch, args=(stop,), name="rmoney-token-watch", daemon=True
+        )
+        self._watch_thread.start()
+
+    def _token_watch(self, stop) -> None:
+        while not stop.wait(self.TOKEN_WATCH_SECONDS):
+            try:
+                shared = current_feed_token()
+                if (
+                    shared
+                    and self.market_data_token
+                    and shared != self.market_data_token
+                    and self.sio is not None
+                    and self.sio.connected
+                ):
+                    self.logger.warning(
+                        "[TOKEN WATCH] The market data token was renewed elsewhere; "
+                        "reconnecting with it"
+                    )
+                    self.sio.disconnect()
+            except Exception:
+                self.logger.debug("[TOKEN WATCH] check failed", exc_info=True)
 
     def disconnect(self) -> None:
         """Disconnect from Socket.IO server."""
         self.running = False
         self.connected = False
+        self._watch_stop.set()
 
         if self.sio:
             try:
@@ -529,7 +587,12 @@ class RMoneyWebSocketClient:
                 response.close()
 
         except Exception as e:
-            self.logger.error(f"[SUBSCRIBE] Exception: {e}")
+            if raise_on_duplicate and "already subscribed" in str(e).lower():
+                # The batch path catches this and subscribes the chunk one
+                # instrument at a time; it is not an error.
+                self.logger.debug(f"[SUBSCRIBE] {e}")
+            else:
+                self.logger.error(f"[SUBSCRIBE] Exception: {e}")
             raise
 
     def subscribe_batch(
@@ -683,18 +746,13 @@ class RMoneyWebSocketClient:
         """Handle Socket.IO disconnect event."""
         self.connected = False
         self.logger.info("[SOCKET.IO EVENT] Disconnected from server")
-        if self.running:
-            # Not a close we asked for: the token may have been replaced, so the
-            # reconnect asks for a current one (see marketdata_login).
-            self._login_failed = True
-
         if self.on_close:
             self.on_close(self)
 
     def _on_connect_error(self, data):
         """Handle Socket.IO connection error."""
         self.logger.error(f"[SOCKET.IO EVENT] Connection error: {data}")
-        self._login_failed = True
+        self._login_failed = self._token_refused(data)
 
         if self.on_error:
             self.on_error(self, data)

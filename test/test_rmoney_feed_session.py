@@ -98,3 +98,45 @@ def test_the_saved_market_data_keys_are_used_before_the_environment(monkeypatch)
         assert auth_api.get_feed_token()[0] == "t"
     assert client.post.call_args.kwargs["json"]["appKey"] == "saved-key"
     assert client.post.call_args.kwargs["json"]["secretKey"] == "saved-secret"
+
+
+def test_the_stream_reconnects_when_another_caller_renews_the_token():
+    from unittest.mock import MagicMock
+
+    from broker.rmoney.streaming.rmoney_websocket import RMoneyWebSocketClient
+
+    client = RMoneyWebSocketClient(api_key="k", api_secret="s", user_id="U")
+    client.market_data_token = "old"
+    client.sio = MagicMock(connected=True)
+    stop = MagicMock()
+    stop.wait.side_effect = [False, True]  # one check, then stop
+    with patch("broker.rmoney.streaming.rmoney_websocket.current_feed_token", return_value="new"):
+        client._token_watch(stop)
+    client.sio.disconnect.assert_called_once()
+    # The reconnect reads the renewed token from the shared file: no new login.
+    assert client._login_failed is False
+
+
+def test_the_stream_leaves_a_current_token_alone():
+    from unittest.mock import MagicMock
+
+    from broker.rmoney.streaming.rmoney_websocket import RMoneyWebSocketClient
+
+    client = RMoneyWebSocketClient(api_key="k", api_secret="s", user_id="U")
+    client.market_data_token = "same"
+    client.sio = MagicMock(connected=True)
+    stop = MagicMock()
+    stop.wait.side_effect = [False, True]
+    with patch("broker.rmoney.streaming.rmoney_websocket.current_feed_token", return_value="same"):
+        client._token_watch(stop)
+    client.sio.disconnect.assert_not_called()
+
+
+def test_only_a_refused_token_forces_a_new_login():
+    from broker.rmoney.streaming.rmoney_websocket import RMoneyWebSocketClient
+
+    refused = RMoneyWebSocketClient._token_refused
+    assert refused("e-session-0007 Invalid Token")
+    assert refused("401 Unauthorized")
+    assert not refused("Connection refused")
+    assert not refused("packet queue is empty, aborting")
