@@ -46,8 +46,8 @@ import {
   viewToolProvider,
 } from '@/lib/agent/viewData'
 import { guardView } from '@/lib/agent/viewGuard'
-import { VIEW_SURFACE } from '@/lib/agent/viewTokens'
 import { useViewHost, useViewScope, ViewScopeContext } from '@/lib/agent/viewScope'
+import { VIEW_SURFACE } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, openWebPage } from '@/lib/agent/webSources'
 import { cn } from '@/lib/utils'
 import { agentViewLibrary, ViewSources } from './viewComponents'

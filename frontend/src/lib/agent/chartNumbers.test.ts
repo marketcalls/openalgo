@@ -30,7 +30,9 @@ describe('react-components charts write Indian figures', () => {
       expect(CHART_NUMBER_PATCHES.some((patch) => patch.module.test(file))).toBe(true)
       expect(indianChartNumbers(readFileSync(file, 'utf-8'), file)).not.toBeNull()
     }
-    expect(indianChartNumbers('const x = 1', path.join(CHARTS, 'PieChart', 'PieChart.mjs'))).toBeNull()
+    expect(
+      indianChartNumbers('const x = 1', path.join(CHARTS, 'PieChart', 'PieChart.mjs'))
+    ).toBeNull()
   })
 
   it.each([

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { categoryAxis, readMoments, seriesName } from './chartAxes'
+import { categoryAxis, libraryChartArgs, readMoments, seriesName } from './chartAxes'
 
 const IST_MS = 330 * 60 * 1000
 
@@ -78,5 +78,81 @@ describe('seriesName', () => {
     expect(seriesName('value', '  ')).toBe('Value')
     expect(seriesName('netPnl')).toBe('Net P&L')
     expect(seriesName('NIFTY')).toBe('NIFTY')
+  })
+})
+
+describe('libraryChartArgs', () => {
+  it('names each series by its label or its field in words, and reads figures written as text', () => {
+    const args = libraryChartArgs({
+      type: 'bar',
+      data: [{ s: 'NIFTY', call_oi: '4', pe_oi: 3, note: 'x' }],
+      x: 's',
+      series: ['call_oi', 'pe_oi'],
+      labels: ['Calls'],
+    })
+    expect(args).toEqual({
+      type: 'bar',
+      data: [{ s: 'NIFTY', Calls: 4, 'PE OI': 3 }],
+      x: 's',
+      series: ['Calls', 'PE OI'],
+    })
+  })
+
+  it('keeps the field names when a label would take the x column or another series', () => {
+    const args = libraryChartArgs({
+      type: 'line',
+      data: [{ day: 'a', v: 1, w: 2 }],
+      x: 'day',
+      series: ['v', 'w'],
+      labels: ['day', 'day'],
+    })
+    expect(args.series).toEqual(['v', 'w'])
+  })
+
+  it('writes a column of moments as Indian dates, in full where short ones would repeat', () => {
+    const open = Date.UTC(2026, 11, 11, 3, 45) / 1000
+    const day = libraryChartArgs({
+      type: 'line',
+      data: [
+        { date: '2026-12-07', c: 1 },
+        { date: '2026-12-08', c: 2 },
+      ],
+    })
+    expect(day.data.map((row) => row.date)).toEqual(['07 Dec', '08 Dec'])
+    const intraday = libraryChartArgs({
+      type: 'line',
+      data: [
+        { time: open, c: 1 },
+        { time: open + 86_400, c: 2 },
+        { time: open + 90_000, c: 3 },
+      ],
+      x: 'time',
+    })
+    expect(intraday.data.map((row) => row.time)).toEqual([
+      '11 Dec 2026, 09:15',
+      '12 Dec 2026, 09:15',
+      '12 Dec 2026, 10:15',
+    ])
+  })
+
+  it('keeps a scatter x as a number and passes format, stacked and height on', () => {
+    const args = libraryChartArgs({
+      type: 'scatter',
+      data: [{ beta: '0.8', ret: 10 }],
+      x: 'beta',
+      series: ['ret'],
+      stacked: true,
+      height: 200,
+      format: 'number',
+    })
+    expect(args).toEqual({
+      type: 'scatter',
+      data: [{ beta: 0.8, Ret: 10 }],
+      x: 'beta',
+      series: ['Ret'],
+      format: 'number',
+      stacked: true,
+      height: 200,
+    })
   })
 })

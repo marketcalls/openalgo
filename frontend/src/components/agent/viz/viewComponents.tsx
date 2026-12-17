@@ -28,8 +28,8 @@ import { returnTone } from '@/lib/trading/returnTone'
 import { AgentChart } from './AgentChart'
 import { CandleViz } from './CandleViz'
 import { LiveComboCard } from './LiveComboCard'
-import { TrendLine } from './live'
 import { LiveQuotesCard } from './LiveQuotesCard'
+import { TrendLine } from './live'
 import { PayoffCard } from './PayoffCard'
 
 function asString(value: unknown): string {

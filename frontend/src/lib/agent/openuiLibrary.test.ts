@@ -31,8 +31,8 @@ import {
   forbiddenGuideLines,
   MARKET_COMPONENTS,
   REMOVED_COMPONENTS,
-  type ViewRegistry,
   SPARKLINE,
+  type ViewRegistry,
   WEB_SOURCES,
 } from './openuiViews'
 import registryJson from './viewTools.generated.json'

@@ -11,7 +11,11 @@ import { type LibraryChartArgs, libraryChartArgs, type ViewChartArgs } from '@/l
 
 const LibraryChart = library.components.Chart.component as ComponentRenderer<LibraryChartArgs>
 
-export const AgentChart: ComponentRenderer<ViewChartArgs> = ({ props, renderNode, statementId }) => {
+export const AgentChart: ComponentRenderer<ViewChartArgs> = ({
+  props,
+  renderNode,
+  statementId,
+}) => {
   const args = useMemo(() => libraryChartArgs(props), [props])
   return <LibraryChart props={args} renderNode={renderNode} statementId={statementId} />
 }
