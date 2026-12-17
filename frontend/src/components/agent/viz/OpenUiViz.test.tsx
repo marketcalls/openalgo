@@ -22,10 +22,10 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dashboardTheme } from '@/lib/agent/dashboardTheme'
+import { DASHBOARD_THEME } from '@/lib/agent/dashboardTheme'
 import { SourceBook } from '@/lib/agent/viewData'
 import { ViewHostContext, ViewScopeContext } from '@/lib/agent/viewScope'
-import { INTELLIGENT_CHART, viewTokens } from '@/lib/agent/viewTokens'
+import { viewTokens } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE } from '@/lib/agent/webSources'
 import { useThemeStore } from '@/stores/themeStore'
 import { contrast } from '@/test/contrast'
@@ -33,6 +33,13 @@ import { feed } from '@/test/marketDataHarness'
 import { BUDGET } from './live'
 import { OpenUiBoundary, OpenUiViz } from './OpenUiViz'
 import { agentViewLibrary, candleArgs, ViewSources } from './viewComponents'
+
+/**
+ * The Intelligent UI library's six chart colours (intelligentChart1 to 6), the
+ * same in light and dark. @openuidev/intelligent-ui-library 0.0.6 does not
+ * export its themes, so they are written out here.
+ */
+const INTELLIGENT_CHART = ['#0285ff', '#00a67d', '#8b5cf6', '#f4a340', '#e46d91', '#4b9ca6']
 
 const client = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
 const composer = vi.hoisted(() => ({ prefillComposer: vi.fn(() => true) }))
@@ -366,7 +373,7 @@ describe("a view's Chart is the Intelligent UI library's own", () => {
     expect(screen.getByText('PE OI')).toBeInTheDocument()
   })
 
-  it("draws series in the library's six chart colours, in order, as a data view does", () => {
+  it("draws series in the Intelligent UI library's six chart colours, in order", () => {
     const rows = '[{k: "a", s1: 1, s2: 2, s3: 3, s4: 4, s5: 5, s6: 6}]'
     const { container } = render(
       <OpenUiViz
@@ -377,7 +384,6 @@ describe("a view's Chart is the Intelligent UI library's own", () => {
       bar.getAttribute('fill')
     )
     expect(fills).toEqual([...INTELLIGENT_CHART])
-    for (const dark of [false, true]) expect(dashboardTheme(dark).series1).toBe(fills[0])
   })
 
   it.each([
@@ -388,7 +394,7 @@ describe("a view's Chart is the Intelligent UI library's own", () => {
     useThemeStore.setState({ mode, appMode })
     const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
     const vars = { ...APP[theme], ...themeOf(container).vars }
-    const card = dashboardTheme(mode === 'dark' || appMode === 'analyzer').surface ?? ''
+    const card = DASHBOARD_THEME.surface ?? ''
 
     expect(resolve(viewTokens.canvas, vars)).toBe(APP[theme]['--card'])
     expect(resolve(card, vars)).toBe(APP[theme]['--card'])

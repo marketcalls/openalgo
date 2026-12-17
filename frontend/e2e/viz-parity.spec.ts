@@ -86,9 +86,8 @@ for (const mode of ['light', 'dark'] as const) {
 /**
  * A data view against the dashboard library, in a browser: the same Card,
  * with its title, subtitle, padding, corner, border and shadow, holding the
- * same number of marks or rows. Series colours are left out: a data view
- * draws in the Intelligent UI library's chart colours, not the dashboard
- * library's default ones.
+ * same number of marks or rows, and every mark in the library's own palette.
+ * Only the surfaces and text follow OpenAlgo's theme.
  */
 interface Chrome {
   title: string
@@ -125,7 +124,55 @@ async function chromeOf(side: Locator): Promise<Chrome> {
   })
 }
 
-for (const mode of ['light', 'dark'] as const) {
+interface MarkPaint {
+  at: string
+  reference: string
+  openalgo: string
+}
+
+/**
+ * Every colour the reference paints from one of the library's mark tokens
+ * (series, Other, ramps, good, bad), beside the colour of the same element
+ * and property in OpenAlgo's card. Both cards are drawn from the same markup,
+ * so their elements line up one for one.
+ */
+async function markPaints(pair: Locator): Promise<MarkPaint[]> {
+  return pair.evaluate((node) => {
+    const [reference, openalgo] = ['reference', 'openalgo'].map((side) =>
+      node.querySelector(`[data-side="${side}"] .openui-dashboard-card`)
+    )
+    if (!reference || !openalgo) throw new Error('no library Card')
+    const holder = node.querySelector<HTMLElement>('[data-side="reference"] [data-dashboard-mode]')
+    const probe = document.createElement('span')
+    document.body.append(probe)
+    const marks = new Set<string>()
+    for (let at = 0; holder && at < holder.style.length; at++) {
+      const name = holder.style.item(at)
+      if (!/-(series-\d|muted-mark|seq-\d|div-\d|good|good-mark|bad|bad-mark|warning-mark)$/.test(name)) continue
+      probe.style.color = holder.style.getPropertyValue(name)
+      marks.add(getComputedStyle(probe).color)
+    }
+    probe.remove()
+    const paints = (element: Element) => {
+      const style = getComputedStyle(element)
+      return { fill: style.fill, stroke: style.stroke, background: style.backgroundColor }
+    }
+    const ours = [...openalgo.querySelectorAll('*')]
+    return [...reference.querySelectorAll('*')].flatMap((element, index) => {
+      const theirs = paints(element)
+      const mine = ours[index] ? paints(ours[index]) : null
+      return (Object.keys(theirs) as (keyof typeof theirs)[])
+        .filter((property) => marks.has(theirs[property]))
+        .map((property) => ({
+          at: `${element.tagName.toLowerCase()}.${element.getAttribute('class') ?? ''} ${property}`,
+          reference: theirs[property],
+          openalgo: mine ? mine[property] : 'missing',
+        }))
+    })
+  })
+}
+
+for (const mode of ['light', 'dark', 'analyzer'] as const) {
   test(`every data view is the dashboard library's own Card in ${mode}`, async ({ page }) => {
     await page.setViewportSize({ width: 1250, height: 900 })
     await page.goto(`/e2e/viz-parity/index.html?set=dashboard&mode=${mode}`)
@@ -139,6 +186,12 @@ for (const mode of ['light', 'dark'] as const) {
       const expected = await chromeOf(reference)
       expect(expected.title, item.name).toBe(item.title)
       expect(await chromeOf(openalgo), item.name).toEqual(expected)
+      const paints = await markPaints(pair)
+      if (item.marked) expect(paints.length, `${item.name} marks`).toBeGreaterThan(0)
+      expect(
+        paints.filter((paint) => paint.openalgo !== paint.reference),
+        `${item.name} mark colours`
+      ).toEqual([])
       if (process.env.PARITY_SHOTS) {
         await pair.screenshot({ path: `${process.env.PARITY_SHOTS}/${item.name}-${mode}.png` })
       }

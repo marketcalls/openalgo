@@ -7,6 +7,8 @@
 export interface DashboardCase {
   name: string
   title: string
+  /** Whether the view paints marks in the library's palette. */
+  marked: boolean
   frame: Record<string, unknown>
 }
 
@@ -39,6 +41,7 @@ const frame = (view: string, chart: Record<string, unknown> | null) => ({
 export const DASHBOARD_CASES: readonly DashboardCase[] = [
   {
     name: 'donut',
+    marked: true,
     title: 'Who holds RELIANCE',
     frame: frame('donut', {
       labels: ['Promoters', 'FIIs', 'DIIs', 'Public'],
@@ -50,6 +53,7 @@ export const DASHBOARD_CASES: readonly DashboardCase[] = [
   },
   {
     name: 'leaderboard',
+    marked: true,
     title: 'P&L by position',
     frame: frame('rank_bars', {
       labels: ['RELIANCE', 'SBIN', 'INFY', 'TCS', 'HDFCBANK'],
@@ -60,6 +64,7 @@ export const DASHBOARD_CASES: readonly DashboardCase[] = [
   },
   {
     name: 'timeseries',
+    marked: true,
     title: 'NIFTY and BANKNIFTY',
     frame: frame('lines', {
       labels: ['01 Dec', '02 Dec', '03 Dec', '04 Dec', '05 Dec', '08 Dec'],
@@ -72,9 +77,10 @@ export const DASHBOARD_CASES: readonly DashboardCase[] = [
       format: 'number',
     }),
   },
-  { name: 'table', title: 'Open positions', frame: frame('table', null) },
+  { name: 'table', title: 'Open positions', marked: false, frame: frame('table', null) },
   {
     name: 'stat',
+    marked: false,
     title: 'Funds',
     frame: frame('hero', { value: 245310.75, value_label: 'Available cash', format: 'money' }),
   },

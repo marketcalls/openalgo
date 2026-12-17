@@ -45,21 +45,6 @@ export const VIEW_SURFACE = {
   textNeutralSecondary: 'var(--muted-foreground)',
 } as const
 
-/**
- * The library's six chart colours (intelligentChart1 to 6), the same in light
- * and dark, in series order. @openuidev/intelligent-ui-library 0.0.6 does not
- * export its themes, so they are written out; `OpenUiViz.test.tsx` checks them
- * against the colours its Chart draws.
- */
-export const INTELLIGENT_CHART: readonly string[] = [
-  '#0285ff',
-  '#00a67d',
-  '#8b5cf6',
-  '#f4a340',
-  '#e46d91',
-  '#4b9ca6',
-]
-
 const shades = (family: string, steps: number[], value: string) =>
   Object.fromEntries(steps.map((step) => [`--color-${family}-${step}`, value]))
 
