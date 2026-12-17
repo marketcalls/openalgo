@@ -2773,9 +2773,52 @@ class TestChat:
 
 
 REAL_AGY = os.environ.get("OA_REAL_AGY")
+#: The release CI installs in the image.
+REAL_AGY_VERSION = os.environ.get("OA_REAL_AGY_VERSION")
+#: Set in a second container on the home volume the first one used.
+REAL_AGY_AGAIN = os.environ.get("OA_REAL_AGY_AGAIN") == "1"
+#: What root left in the container before this run: ``policy`` or ``other-owner``.
+REAL_AGY_REFUSED = os.environ.get("OA_REAL_AGY_REFUSED")
+in_the_first_container = pytest.mark.skipif(
+    not REAL_AGY or REAL_AGY_AGAIN or bool(REAL_AGY_REFUSED),
+    reason="CI installs the real agy in the Docker image for this",
+)
+POLICY = Path("/etc/antigravity/admin_settings.json")
 
 
-@pytest.mark.skipif(not REAL_AGY, reason="CI installs the real agy in the Docker image for this")
+def sign_in_files(home: Path) -> list[Path]:
+    """agy's sign-in files under ``home``, found by name and never opened."""
+    gemini = home / ".gemini"
+    return sorted(path for path in gemini.rglob("*") if path.name in antigravity.TOKEN_FILES)
+
+
+def tree(folder: Path) -> list[tuple[str, int, int]] | None:
+    """Every entry under ``folder`` with its size and modification time, or None."""
+    if not folder.exists():
+        return None
+    return sorted(
+        (str(path.relative_to(folder)), path.lstat().st_size, path.lstat().st_mtime_ns)
+        for path in folder.rglob("*")
+    )
+
+
+def found_in_the_image() -> discovery.EngineState:
+    state = discovery.probe_engine(SPEC, dirs=discovery.build_search_path(login_shell=False))
+    assert state.installed is True and not state.outdated, state.reason
+    assert os.path.realpath(state.path or "") == os.path.realpath(str(REAL_AGY))
+    assert REAL_AGY_VERSION is None or state.version == REAL_AGY_VERSION, state.version
+    return state
+
+
+def assert_private(own: Path) -> None:
+    for folder in (own, own / "home"):
+        info = os.lstat(folder)
+        assert stat.S_ISDIR(info.st_mode), folder
+        assert stat.S_IMODE(info.st_mode) == 0o700, (folder, oct(info.st_mode))
+        assert info.st_uid == os.getuid(), folder
+
+
+@in_the_first_container
 def test_the_real_agy_starts_in_its_kept_home_and_answers_initialize(tmp_path):
     """The real CLI, signed out, started as a turn starts it. Only an ACP
     initialize is sent: no session, no prompt, no sign-in."""
@@ -3344,3 +3387,140 @@ class TestPickedModel:
         assert body["data"]["model"] == "gemini-3-pro" and body["data"]["reached"] is True
         assert self.switches(engines.home) == [("model", "gemini-3-pro")]
         assert offered_lists(engines.home) == [["plan", "learn", "usage"]] * 2
+
+
+@in_the_first_container
+def test_the_real_agy_is_found_where_its_installer_puts_it_and_reads_signed_out():
+    """Discovery finds agy in ``~/.local/bin`` and reads it signed out with
+    ``agy login --status`` in its kept home, its sign-in kept as a file there.
+    It writes no sign-in, and nothing in the operator's own ``~/.gemini``."""
+    own = procs.private_home_path(SPEC)
+    operators = procs.user_home() / ".gemini"
+    before = tree(operators)
+
+    state = found_in_the_image()
+
+    assert state.sign_in is not None and state.sign_in.signed_in is False, state.sign_in
+    if in_docker():
+        assert own == Path("/home/appuser/.local/state/openalgo/engines/home-antigravity")
+    assert_private(own)
+    assert sign_in_files(own / "home") == []
+    assert tree(operators) == before
+
+
+@in_the_first_container
+@pytest.mark.skipif(not in_docker(), reason="the Docker install's commands name the image's home")
+def test_the_docker_install_shows_the_sign_in_the_image_runs():
+    """``install-docker.sh`` and the Docker readme show the terminal sign-in Agent
+    settings shows in the image: every variable a turn's agy is set."""
+    docker = discovery.CommandContext(
+        "linux", home=str(procs.user_home()), container=discovery.DOCKER_CONTAINER
+    )
+    shown = discovery.sign_in_command(SPEC, str(REAL_AGY), docker)
+    install = Path(__file__).resolve().parents[1] / "install"
+
+    assert shown is not None
+    assert shown in (install / "Docker-install-readme.md").read_text("utf-8")
+    assert f"sudo {shown}" in (install / "install-docker.sh").read_text("utf-8")
+
+
+@pytest.fixture
+def in_the_image(monkeypatch, tmp_path, store):
+    """OpenAlgo's engines as the image runs them: appuser's own home and search path."""
+    from services.agent.engines.acp import sessions
+
+    monkeypatch.setattr(sessions, "after_check", lambda _states: None)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    engine_run.reset_state()
+    stream_registry._reset_for_tests()
+    discovery.reset_state()
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 120)
+    yield
+    engine_run.reset_state()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+    discovery.reset_state()
+    stream_registry._reset_for_tests()
+    acp_core.forget_homes()
+
+
+def streamed(run: engine_run.EngineRun) -> list[dict[str, Any]]:
+    return [
+        json.loads(line[len("data: ") :])
+        for chunk in agent_stream.stream_engine_turn(run)
+        for line in chunk.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+@in_the_first_container
+@pytest.mark.usefixtures("in_the_image")
+def test_a_turn_on_the_real_agy_runs_on_openalgos_settings_and_ends_signed_out():
+    """A turn starts agy with OpenAlgo's settings, MCP configuration and agent written
+    in its home, and agy itself refuses the session for want of a sign-in: no
+    prompt is sent and no tool runs."""
+    frames = streamed(claimed())
+
+    errors = [frame for frame in frames if frame["type"] == "error"]
+    assert errors and errors[0]["message"] == signed_out(SPEC), frames
+    assert [frame for frame in frames if frame["type"] in ("token", "tool_start")] == []
+    gemini = own_home() / ".gemini"
+    settings = json.loads((gemini / "antigravity-cli" / "settings.json").read_text("utf-8"))
+    assert settings["toolPermission"] == "strict" and settings["agentMode"] == "default"
+    assert set(antigravity.SETTINGS["permissions"]["deny"]) <= set(settings["permissions"]["deny"])
+    servers = json.loads((gemini / "config" / "mcp_config.json").read_text("utf-8"))
+    assert servers["mcpServers"] == {}
+    agents = gemini.joinpath(*antigravity.AGENTS_FOLDER)
+    assert [path.name for path in agents.iterdir()] == [f"{antigravity.AGENT_NAME}.md"]
+    assert (agents / f"{antigravity.AGENT_NAME}.md").read_text("utf-8") == antigravity.AGENT
+    assert sign_in_files(own_home()) == []
+
+
+@pytest.mark.skipif(
+    not (REAL_AGY and REAL_AGY_AGAIN),
+    reason="CI starts a second container on the first one's home volume for this",
+)
+def test_the_real_agy_and_its_kept_home_outlive_the_container():
+    """What the first container left on the home volume, read before anything here
+    writes: agy where its installer put it, and OpenAlgo's home for it, still
+    private and holding the settings the first container's turn wrote."""
+    own = procs.private_home_path(SPEC)
+    written = own / "home" / ".gemini" / "antigravity-cli" / "settings.json"
+    kept = json.loads(written.read_text("utf-8"))
+    assert_private(own)
+
+    state = found_in_the_image()
+
+    assert kept["toolPermission"] == "strict", kept
+    assert state.sign_in is not None and state.sign_in.signed_in is False, state.sign_in
+    assert sign_in_files(own / "home") == []
+
+
+@pytest.mark.skipif(
+    not (REAL_AGY and REAL_AGY_REFUSED),
+    reason="CI leaves a policy file or a sign-in file of root's in the container for this",
+)
+def test_what_root_left_in_the_container_keeps_the_real_agy_off():
+    """An administrator policy file, or a sign-in file of another owner in
+    OpenAlgo's home for agy, keeps Antigravity off: its status check gives the
+    reason without asking agy, and a turn's start refuses before agy starts. The
+    file is left as it is."""
+    token = own_home() / ".gemini" / "antigravity-cli" / antigravity.TOKEN_FILE
+    if REAL_AGY_REFUSED == "policy":
+        left, why = POLICY, antigravity.machine_policy()
+        assert why is not None and str(POLICY) in why
+    else:
+        left = token
+        why = (
+            f"OpenAlgo keeps Antigravity's sign-in in {token}, which must be a file of this "
+            "account's own. Remove it, then sign in to Antigravity again in Agent settings."
+        )
+    owner = os.lstat(left).st_uid
+
+    state = found_in_the_image()
+    _cwd, tmp = procs.probe_dirs()
+
+    assert state.sign_in is not None and state.sign_in.signed_in is None, state.sign_in
+    assert state.sign_in.detail == why
+    assert discovery.turn_refusal(SPEC, [], tmp_dir=tmp) == why
+    assert owner == 0 and os.lstat(left).st_uid == 0

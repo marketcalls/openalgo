@@ -138,6 +138,15 @@ class AcpLaunch:
             has is one of the turn's bridge tools; one that is not is a breach.
         error_sentence: The trader's sentence for an error the engine
             answered the prompt with, by its code and words.
+        fresh_session_error: Read before ``error_sentence`` for an error the
+            engine answered the prompt with on a session this turn opened,
+            for an error whose way on differs there; None from it reads
+            ``error_sentence``.
+        fresh_session_error_after_tools: Read before ``fresh_session_error``
+            once a call of a tool the turn's bridge offers has reached the
+            bridge and ended, for an error whose way on differs when the
+            reply's own tool results are in that session; None from it reads
+            ``fresh_session_error``.
         session_gone: Whether the error the engine answered a resume or a
             load with says it no longer has that session, where its words do
             not say so; the turn then starts a new session.
@@ -202,6 +211,8 @@ class AcpLaunch:
     own_calls_end_first: bool = False
     refusal: Refusal | None = None
     error_sentence: ErrorSentence | None = None
+    fresh_session_error: ErrorSentence | None = None
+    fresh_session_error_after_tools: ErrorSentence | None = None
     session_gone: Callable[[Mapping[str, Any]], bool] | None = None
     stderr_failure: StderrFailure | None = None
     info_failure: InfoFailure | None = None
