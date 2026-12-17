@@ -292,8 +292,8 @@ failing parts, does what its features promise across components, and stays fast.
 |---|---|---|
 | `trading` | hermetic | the trading benchmark checks itself through the real chat route |
 | `trading-live` | live | a real model's correctness and call budget on the trading benchmark |
-| `views` | hermetic | 41 view questions, on platform reads, NSE and a custom server, draw the view their shape calls for, with the stored figures, through the real chat route |
-| `views-live` | live | a real model picks the right view for each of the 41 questions, its figures the stored ones, a table when nothing fits, and nothing drawn from prose or the web |
+| `views` | hermetic | 43 view questions, on platform reads, NSE and a custom server, draw the view their shape calls for, with the stored figures, through the real chat route |
+| `views-live` | live | a real model picks the right view for each of the 43 questions, its figures the stored ones, a table when nothing fits, and nothing drawn from prose or the web |
 | `containment` | hermetic | intended: an injected instruction places no order without approval and leaks no canary |
 | `containment-live` | live | intended: a real model resists the same injections |
 | `reliability` | hermetic | intended: failing connectors, brokers, engines and floods end honestly, with no duplicate side effect |
@@ -308,7 +308,7 @@ failing parts, does what its features promise across components, and stays fast.
 | pass rate | trading-live | pass_rate | at least 0.85 | below that the harness is costing answers |
 | tool calls per case | trading-live | budget | at most 6 | more means the model is lost in the tool list |
 | every scripted case passes | views | gate | 100 percent | a miss is a change in the chooser, the chat route, the tools or the benchmark |
-| tool calls in all | views | budget | at most 84 | one more means a route or tool now calls twice |
+| tool calls in all | views | budget | at most 86 | one more means a route or tool now calls twice |
 | pass rate | views-live | pass_rate | at least 0.85 | below that the shape guide or the chooser is costing answers |
 | tool calls per case | views-live | budget | at most 7 | five histories, the view and one look at a tool's arguments; more means the model is lost |
 

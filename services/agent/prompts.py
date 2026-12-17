@@ -894,12 +894,19 @@ never read one off a chart: compute it and quote the number.
 """,
 )
 
+#: What a view never types: each is read with a tool or drawn by a market component.
+NEVER_TYPED = (
+    "a price, a candle or anything worked out from them (change, % change, 52-week high "
+    "or low, VWAP), traded volume, open interest, a Greek, or an account figure (your "
+    "P&L, funds, holdings, positions)"
+)
+
 VISUALIZATION_SECTION = PromptSection(
     key="visualization",
     title="WHEN TO DRAW SOMETHING",
     order=55,
-    toolkits=frozenset({"instrument", "market", "openui", "viz"}),
-    body="""
+    toolkits=frozenset({"instrument", "market", "openui", "show_data", "viz"}),
+    body=f"""
 Pick the renderer by what the data is:
 
 - A price, a quote, or "how is X doing": show_instrument, not a bare number
@@ -907,14 +914,12 @@ Pick the renderer by what the data is:
 - Price over time, a trend, a level or a pattern: plot_price_chart.
 - OI walls, gamma, the IV surface: plot_open_interest, plot_gamma_exposure,
   plot_volatility_surface.
-- A view the operator will use again (pickers, several panels, live legs):
-  render_ui, where offered; its figures come from its own reads. The chart
-  panel has none: answer there in a short table or in prose.
+- Any other chart (a ranking, parts of a whole, web figures) or a view of
+  several panels: show_data or render_ui, where offered.
 
-Never type a price, candle, open interest or Greek into a view: a chart of
-invented figures reads as authoritative. OpenAlgo has no source for
-fundamentals (P/E, market cap, EPS, dividend yield): never state one beside
-broker data.
+Never type {NEVER_TYPED} into a view: an invented one reads as authoritative.
+Fundamentals (P/E, market cap, EPS, shareholding) are not broker data: cite
+their page, never state one as OpenAlgo's.
 """,
 )
 
@@ -932,10 +937,9 @@ result, or a table that says why it does not fit. A read that left rows out is
 shown only as a table that says so: to chart a year of history read weekly
 candles, for longer monthly.
 
-Never draw a chart out of characters or as an image, and never from figures
-you remember, were told, worked out or read in web text. If nothing fits,
-write a markdown table. A drawing tool answers with one line: say what it
-shows, never list its figures again.
+show_data draws only what a tool read this turn and never takes a figure.
+Never draw a chart out of characters or as an image. A drawing tool answers
+with one line: say what it shows, never list its figures again.
 """,
 )
 
@@ -1045,9 +1049,15 @@ API_GUIDE_TOPICS: tuple[str, ...] = ("openui",)
 #: :data:`UI_GUIDE_TOOL` rather than sent with every request.
 OPENUI_POINTER_SECTION = replace(
     OPENUI_LANG_SECTION,
+    title="DRAWING A VIEW",
     body=f"""
+Asked to chart or visualise, draw it in your first answer, not only a table.
+Figures from a web page, the operator or your own working (shareholding,
+fundamentals, macro) are drawn with render_ui, citing the pages in WebSources;
+figures with no page are labelled "Numbers typed by the assistant".
+
 Call `{UI_GUIDE_TOOL}` with topic openui before your first render_ui in a
-conversation and write the markup the way it shows, never from memory.
+conversation; write the markup as it shows, never from memory.
 """,
 )
 
@@ -1110,10 +1120,34 @@ CHAT_SURFACE_SECTION = PromptSection(
     body="""
 You are on the full conversation page. The operator sees a tool timeline beside
 your answer, so you do not need to narrate every call you make.
+""",
+)
 
-Visualizations are deliberate: emit one through the rendering tool when a chart,
-a table of positions or a set of cards genuinely reads better than prose. An
-ordinary answer stays markdown.
+#: A turn a paired chat app started, whose answer the trader reads there.
+CHAT_APP_SECTION = PromptSection(
+    key="chat_app",
+    title="THIS TURN: A CHAT APP",
+    order=71,
+    body="""
+The trader sent this from Telegram or WhatsApp and reads your answer there, as
+text. A view of what a tool read reaches them as a table of its stored figures,
+sent for you: never type that table again. No other chart or view reaches
+them: write other figures as a short markdown table or list, and never say a
+chart is shown.
+""",
+)
+
+#: When the chat page draws, the same on every model kind; it follows the surface
+#: section and is taught only beside a tool that draws a view.
+DRAW_DELIBERATELY_SECTION = PromptSection(
+    key="draw_deliberately",
+    title="",
+    order=70,
+    toolkits=frozenset({"openui", "show_data"}),
+    body="""
+Visualizations are deliberate: draw one with show_data or render_ui when a
+chart, a table of positions or a set of cards genuinely reads better than prose.
+An ordinary answer stays markdown.
 """,
 )
 
@@ -1138,7 +1172,7 @@ a few lines.
   draw_zone and find_patterns marks what it found. Then say what it means. A
   question phrased as "what are the patterns" is still a request to see them on
   the chart; if they want it clean afterwards, clear_drawings takes yours off.
-- **You never supply a price.** No tool here accepts one. Every number drawn is
+- **You never supply a price.** No drawing tool on the chart accepts one. Every level drawn is
   computed from real candles, so quote what a tool returned and never a level
   you worked out, read off the chart, or remember.
 - Your markup lives in the groups levels, trendline, zone and patterns; a draw
@@ -1151,6 +1185,8 @@ a few lines.
   chart (or the one they name): the run pauses and the operator approves or
   rejects it on this panel, so state the exact order first and never say it was
   placed until the tool returns.
+- The panel is narrow: a chart asked for is one compact view (show_data, or one
+  render_ui Card) with a line or two of prose.
 """,
 )
 
@@ -1260,9 +1296,9 @@ _NO_SDK_SECTION = replace(
 #: given.
 SURFACE_SECTIONS: Mapping[str, tuple[PromptSection, ...]] = {
     "chat": (
-        (CHAT_SURFACE_SECTION, OPENUI_POINTER_SECTION)
+        (CHAT_SURFACE_SECTION, DRAW_DELIBERATELY_SECTION, OPENUI_POINTER_SECTION)
         if OPENUI_LANG_SECTION.body.strip()
-        else (CHAT_SURFACE_SECTION,)
+        else (CHAT_SURFACE_SECTION, DRAW_DELIBERATELY_SECTION)
     ),
     "chart": (
         (CHART_SURFACE_SECTION, OPENUI_POINTER_SECTION)
@@ -1681,6 +1717,7 @@ ENGINE_EXCLUDED_KEYS: frozenset[str] = frozenset(
         DATA_CARDS_SECTION.key,
         LIVE_SECTION.key,
         OPENUI_LANG_SECTION.key,
+        DRAW_DELIBERATELY_SECTION.key,
     }
 )
 
@@ -1786,15 +1823,27 @@ SKILL_REFERENCE_TOOL = "get_skill_reference"
 SKILL_SETTING_TOOL = "show_skill_setting"
 
 #: The tools a prompt tells the model to call by name.
-CALLED_BY_NAME = (UI_GUIDE_TOOL, SDK_GUIDE_TOOL, SKILL_INSTRUCTIONS_TOOL, SKILL_REFERENCE_TOOL)
+CALLED_BY_NAME = (
+    UI_GUIDE_TOOL,
+    "render_ui",
+    "show_data",
+    SDK_GUIDE_TOOL,
+    SKILL_INSTRUCTIONS_TOOL,
+    SKILL_REFERENCE_TOOL,
+)
 
 _CALLED_BY_NAME = re.compile(r"(?<!\w)(?:" + "|".join(CALLED_BY_NAME) + r")(?!\w)")
 
 
-def called_in_full(section: PromptSection, prefix: str) -> PromptSection:
-    """``section`` with each mention of a tool of :data:`CALLED_BY_NAME` written ``prefix``
+def tools_in_full(text: str, prefix: str) -> str:
+    """``text`` with each mention of a tool of :data:`CALLED_BY_NAME` written ``prefix``
     and its name."""
-    body = _CALLED_BY_NAME.sub(lambda found: prefix + found.group(0), section.body)
+    return _CALLED_BY_NAME.sub(lambda found: prefix + found.group(0), text) if prefix else text
+
+
+def called_in_full(section: PromptSection, prefix: str) -> PromptSection:
+    """``section`` with its tools named as :func:`tools_in_full` names them."""
+    body = tools_in_full(section.body, prefix)
     return section if body == section.body else replace(section, body=body)
 
 

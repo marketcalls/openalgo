@@ -431,18 +431,17 @@ class OpenUiToolkit(OpenAlgoToolkit):
         super().__init__(context, name="openui", tools=[self.render_ui])
 
     def render_ui(self, markup: str) -> str:
-        """Render a view: cards, tables, charts and live market components, on real data.
+        """Render a view: cards, tables, charts and live market components.
 
-        Data comes from Query statements on OpenAlgo's view reads or on a
-        connector tool set to Allow, and from the market components, which
-        fetch or stream their own prices. Never type a price, a candle, open
-        interest or a Greek into a view. Literal numbers are only for figures
-        the operator gave you, a tool result you received or a page this
-        turn's web search or page reads returned; the openui guide
-        (read_ui_guide) shows how to label and cite them.
+        Bind what OpenAlgo or a connector set to Allow can read with Query;
+        market components fetch their own prices. Never type a price, a
+        candle or anything worked out from them, volume, open interest, a
+        Greek, P&L or an account figure. Literal numbers, such as a
+        shareholding from the web, come from a page this turn's web steps
+        returned, cited in WebSources, or from the operator or your own
+        working, labelled as typed. Read the openui guide first.
 
-        Several render_ui calls in one answer draw several views, in order.
-        Ordinary answers stay markdown.
+        Several calls draw several views, in order. Ordinary answers stay markdown.
 
         Args:
             markup: The whole OpenUI Lang program, starting with

@@ -52,17 +52,34 @@ from services.agent import (
     web_sources,
 )
 from services.agent.engines import approvals, bridge_host, bridge_tools
-from services.agent.frames import ChartCommand, Question, Ui, Viz
+from services.agent.engines import chat as engine_chat
+from services.agent.engines.acp import core as acp_core
+from services.agent.engines.spec import get_spec, tool_prefix_of
+from services.agent.engines.turn import TurnRequest
+from services.agent.frames import ChartCommand, Question, ToolEnd, ToolStart, Ui, Viz
 from services.agent.skills import registry as skill_registry
-from services.agent.tools import ToolContext, agno_available, snapshot_cards, websearch
+from services.agent.tools import (
+    CHAT_APP_KEY,
+    ToolContext,
+    agno_available,
+    snapshot_cards,
+    websearch,
+)
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "fixtures", "engines"))
 from mcp_stdio_client import StdioMcpClient  # noqa: E402
+from test_agent_engines_antigravity import (  # noqa: E402
+    AGY_AGENT_COMMANDS,
+    AGY_INITIALIZED,
+    AGY_MODE,
+    AGY_SESSION,
+    rpc_line,
+)
 
 USER = "parity-trader"
-MODEL_KINDS = ("api", "claude_code", "codex")
+MODEL_KINDS = ("api", "claude_code", "codex", "opencode", "antigravity")
 SURFACES = ("chat", "chart")
 MARKUP = 'root = Col([title])\ntitle = Title("Funds", "lg")'
 
@@ -368,6 +385,8 @@ def _context(
         extras[viz_sink.SINK_KEY] = sink
     if cards:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
+    else:
+        extras[CHAT_APP_KEY] = True
     if surface == "chart":
         extras.update(chart_context=CHART_CONTEXT, user_message="mark the levels on this chart")
     return ToolContext(
@@ -383,6 +402,8 @@ def _context(
 
 class ApiChat:
     """An API model's turn: the tools as sent, called as agno calls them."""
+
+    prefix = ""
 
     def __init__(self, chat: int, cards: bool = True, surface: str = "chat") -> None:
         self.chat = chat
@@ -401,6 +422,19 @@ class ApiChat:
             return True
         describe = bridge_tools.prepare(self.functions[tool_directory.DESCRIBE_TOOL])
         return not bridge_tools.run_function(describe, {"names": [tool]}).is_error
+
+    def sends_whole(self, tool: str) -> bool:
+        return tool in self.functions
+
+    def prompt(self) -> str:
+        return prompts.build_system_prompt(
+            surface=self.surface,
+            extra_sections=builder.tool_prompt_sections(self.context),
+            toolkits=self.context.offered_toolkits,
+        )
+
+    def descriptions(self) -> dict[str, str]:
+        return {name: f.to_dict().get("description") or "" for name, f in self.functions.items()}
 
     def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
         if tool in self.functions:
@@ -440,13 +474,20 @@ class ApiChat:
 
 
 class EngineChat:
-    """An engine's turn through the bridge; Claude Code defers by name, Codex does not."""
+    """An engine's turn through the bridge, its tools listed and named as its spec says:
+    Claude Code defers most by name, and Claude Code, OpenCode and Antigravity put a
+    prefix before each name."""
 
     def __init__(self, chat: int, kind: str, cards: bool = True, surface: str = "chat") -> None:
+        spec = get_spec(kind)
         self.context = _context(chat, viz_sink.new_sink(), cards, surface)
         self.session = bridge_host.open_session(
-            self.context, ask_trader=True, defer_tools=kind == "claude_code"
+            self.context,
+            ask_trader=True,
+            defer_tools=bool(spec.confinement.lookup_tools),
+            tool_prefix=tool_prefix_of(spec),
         )
+        self.prefix = tool_prefix_of(spec).format(server=self.session.name)
         self.session.attach("run-parity", kind)
         self.client = StdioMcpClient.from_entry(self.session.mcp_server)
         self.client.initialize()
@@ -457,6 +498,21 @@ class EngineChat:
 
     def reaches(self, tool: str) -> bool:
         return tool in {entry["name"] for entry in self.session.listing}
+
+    def sends_whole(self, tool: str) -> bool:
+        return any(e["name"] == tool and "_meta" not in e for e in self.session.listing)
+
+    def prompt(self) -> str:
+        return prompts.build_engine_system_prompt(
+            surface=self.context.surface,
+            read_tools=True,
+            extra_sections=builder.tool_prompt_sections(self.context),
+            toolkits=self.context.offered_toolkits,
+            tool_prefix=self.prefix,
+        )
+
+    def descriptions(self) -> dict[str, str]:
+        return {entry["name"]: entry["description"] for entry in self.session.listing}
 
     def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
         result = self.client.call_tool(tool, arguments)
@@ -597,7 +653,7 @@ def test_every_model_reads_the_one_view_guide_and_none_has_it_in_its_prompt(mode
 
     guide = model.read(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
 
-    assert guide == prompts.UI_GUIDES["openui"]
+    assert guide == prompts.tools_in_full(prompts.UI_GUIDES["openui"], model.prefix)
     assert "## Component Signatures" not in prompts.build_system_prompt(surface="chat")
 
 
@@ -625,6 +681,108 @@ def test_every_model_cites_only_a_page_its_own_web_step_returned_this_turn(model
     assert ran and [type(frame) for frame in frames] == [Ui]
     assert not refused and nothing == []
     assert not scripted and none == []
+
+
+#: Wording that told a model web or typed figures are never drawn, or that the chart
+#: panel draws no view: chat 106 refused a web shareholding chart with the last.
+NEVER_DRAWN = (
+    "never drawn",
+    "read in web text",
+    "The chart panel has none",
+    "only work from broker",
+    "come from its own reads",
+)
+#: The tools whose descriptions decide whether figures are drawn.
+VIEW_TOOLS = ("show_data", "render_ui", prompts.UI_GUIDE_TOOL)
+SHAREHOLDING_PAGE = "https://www.bseindia.com/corporates/shpSecurities.aspx?scripcd=500325"
+SHAREHOLDING_DONUT = (
+    "root = Col([title, chart, src])\n"
+    'title = Title("RELIANCE shareholding", "lg")\n'
+    'chart = Chart("donut", [{holder: "Promoters", pct: 50.1}, {holder: "FIIs", pct: 19.2}, '
+    '{holder: "DIIs", pct: 19.5}, {holder: "Public", pct: 11.2}], "holder", ["pct"], "percent")\n'
+    f'src = WebSources([{{url: "{SHAREHOLDING_PAGE}", title: "Shareholding pattern"}}])'
+)
+
+
+def test_no_model_is_told_web_or_typed_figures_are_never_drawn(model: Any) -> None:
+    prompt = " ".join(model.prompt().split())
+    described = model.descriptions()
+
+    for text in (prompt, *(" ".join(described[tool].split()) for tool in VIEW_TOOLS)):
+        for wording in NEVER_DRAWN:
+            assert wording not in text, wording
+    assert re.search(r"figures from a web page[^.;]*render_ui", prompt, re.IGNORECASE), (
+        "no route to render_ui"
+    )
+    assert "WebSources" in prompt
+    assert "Numbers typed by the assistant" in prompt
+
+
+#: What a figure is when it must be read, never typed into a view.
+NEVER_TYPED = (
+    "a price",
+    "a candle",
+    "change",
+    "52-week high or low",
+    "VWAP",
+    "volume",
+    "open interest",
+    "a Greek",
+    "P&L",
+    "funds, holdings, positions",
+)
+
+
+def test_every_model_is_told_market_and_account_figures_are_read_never_typed(model: Any) -> None:
+    prompt = " ".join(model.prompt().split())
+    ran, refused, _frames = model.said("show_data", {"shape": "auto", "source": "web-1"})
+
+    assert not ran
+    for text in (prompt, " ".join(refused.split())):
+        for figure in NEVER_TYPED:
+            assert figure in text, figure
+    assert "shareholding" in prompt
+
+
+def test_show_data_names_the_drawing_tools_as_each_model_calls_them(model: Any) -> None:
+    ran, refused, _frames = model.said("show_data", {"shape": "auto", "source": "web-1"})
+    described = model.descriptions()["show_data"]
+
+    assert not ran
+    for text in (refused, described):
+        assert f"{model.prefix}render_ui" in text
+        if model.prefix:
+            assert re.findall(r"(?<!\w)(?:render_ui|read_ui_guide)(?!\w)", text) == []
+    assert f"{model.prefix}read_ui_guide" in refused
+
+
+def test_every_model_sends_the_view_tools_whole_and_draws_web_figures_cited(model: Any) -> None:
+    """Chat 106: web search, the view guide, then a donut of the page's figures."""
+    for tool in VIEW_TOOLS:
+        assert model.sends_whole(tool), f"{tool} is sent by name only"
+    model.found(SHAREHOLDING_PAGE)
+
+    guide = model.read(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+    ran, said, frames = model.said("render_ui", {"markup": SHAREHOLDING_DONUT})
+
+    assert 'Chart("donut"' in guide and "WebSources(" in guide
+    assert ran, said
+    assert [type(frame) for frame in frames] == [Ui]
+    assert frames[0].pages == (SHAREHOLDING_PAGE,)
+
+
+def test_the_chat_page_tells_every_model_the_same_when_to_draw(model: Any) -> None:
+    body = prompts.tools_in_full(prompts.DRAW_DELIBERATELY_SECTION.body, model.prefix)
+    deliberate = " ".join(body.split())
+
+    assert (deliberate in " ".join(model.prompt().split())) is (model.context.surface == "chat")
+
+
+def test_a_shown_view_s_answer_tells_no_model_to_restate_its_figures(model: Any) -> None:
+    ran, said, _frames = model.said("render_ui", {"markup": MARKUP})
+
+    assert ran, said
+    assert "do not restate its numbers" in said
 
 
 @pytest.mark.parametrize("asked", list(SNAPSHOTS))
@@ -668,6 +826,26 @@ def test_no_model_in_a_chat_app_turn_draws_a_card_or_is_told_of_one(
     assert ran, said
     assert frames == []
     assert card.line not in said
+
+
+def test_no_model_in_a_chat_app_turn_is_offered_a_view_it_writes(app_model: Any) -> None:
+    """A chat app shows no view the model writes, so reading the guide and drawing one is
+    work for nothing; show_data stays, its table sent as text."""
+    prompt = app_model.prompt()
+    flat = " ".join(prompt.split())
+
+    assert not app_model.reaches("render_ui")
+    assert app_model.reaches("show_data")
+    if app_model.reaches(prompts.UI_GUIDE_TOOL):
+        ran, _said, _frames = app_model.said(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+        assert not ran
+    assert prompts.OPENUI_POINTER_SECTION.title not in prompt
+    assert prompts.CHAT_APP_SECTION.title in prompt
+    assert "never say a chart is shown" in flat
+
+
+def test_a_turn_on_the_page_is_not_told_it_is_in_a_chat_app(model: Any) -> None:
+    assert prompts.CHAT_APP_SECTION.title not in model.prompt()
 
 
 #: The contracts the symbol table lists, and the near-month future of each bare
@@ -862,3 +1040,200 @@ def test_every_model_reads_the_chart_it_was_sent_as_a_tool_result(beside_the_cha
 
 def test_every_model_is_offered_the_chart_tools_beside_the_chart_only(model: Any) -> None:
     assert model.reaches("draw_levels") is (model.context.surface == "chart")
+
+
+#: Every engine that runs a turn through the bridge.
+ENGINE_KINDS = ("claude_code", "codex", "opencode", "antigravity", "grok")
+#: The engines a turn lets ask the trader before a call runs.
+ASKING_KINDS = tuple(
+    kind for kind in ENGINE_KINDS if bridge_host.can_ask_trader(get_spec(kind).mcp_call_timeout)
+)
+#: agy 1.5.30 and 1.5.31 add this key to the ``args`` and ``rawInput`` of every call
+#: they report, and call the tool without it.
+SUMMARY = {"toolSummary": "Fetch the figures"}
+AGY = get_spec("antigravity")
+
+
+def _engine_bridge(chat: int, kind: str) -> bridge_host.BridgeSession:
+    """The bridge opened as a turn of ``kind`` opens it."""
+    session = engine_chat.open_tools(_context(chat, viz_sink.new_sink()), get_spec(kind)).bridge
+    session.attach("run-parity", kind)
+    return session
+
+
+@pytest.fixture(params=ENGINE_KINDS)
+def engine_turn(
+    request: pytest.FixtureRequest, chat: int
+) -> Iterator[tuple[bridge_host.BridgeSession, StdioMcpClient]]:
+    """A turn's bridge as the engine opens it, and the engine's MCP client on it."""
+    session = _engine_bridge(chat, request.param)
+    client = StdioMcpClient.from_entry(session.mcp_server)
+    client.initialize()
+    yield session, client
+    client.close()
+    session.close()
+
+
+def _declined(session: bridge_host.BridgeSession, client: StdioMcpClient, tool: str) -> dict:
+    """Call ``tool`` with its :data:`CONFIRMED` arguments and decline its card as the trader."""
+    arguments = next(called for name, called in CONFIRMED.values() if name == tool)
+    params = {"name": tool, "arguments": arguments, "_meta": {"progressToken": 1}}
+    seq = client.send_request("tools/call", params)
+    frames: list[Any] = []
+
+    def arrived() -> bool:
+        frames.extend(session.take_live_frames())
+        return bool(frames)
+
+    assert wait_until(arrived, 30), f"{tool} did not wait for the trader"
+    approvals.answer("run-parity", frames[0].request_id, user_id=USER, allow=False)
+    return client.wait_for(seq, 30)["result"]
+
+
+@pytest.mark.parametrize("asked", ["quote of X", "chart of GOLDM 15m"])
+def test_every_engine_draws_the_card_of_a_call_it_reports_with_a_key_the_tool_does_not_take(
+    engine_turn: tuple[bridge_host.BridgeSession, StdioMcpClient], asked: str
+) -> None:
+    session, client = engine_turn
+    card = SNAPSHOTS[asked]
+
+    assert client.call_tool(card.tool, card.arguments)["isError"] is False
+    frames = session.take_frames(card.tool, {**card.arguments, **SUMMARY})
+
+    assert [type(frame) for frame in frames] == [Viz], asked
+    assert frames[0].kind == card.kind
+
+
+def test_every_engine_gives_two_calls_reported_apart_only_by_such_a_key_a_card_each(
+    engine_turn: tuple[bridge_host.BridgeSession, StdioMcpClient],
+) -> None:
+    session, client = engine_turn
+    tool, arguments, _card = FLAGSHIP["payoff chart"]
+    for _ in range(2):
+        assert client.call_tool(tool, arguments)["isError"] is False
+
+    first = session.take_frames(tool, {**arguments, **SUMMARY})
+    second = session.take_frames(tool, {**arguments, "toolSummary": "Draw it again"})
+
+    assert [type(frame) for frame in [*first, *second]] == [Viz, Viz]
+    assert session.take_frames(tool, arguments) == []
+
+
+@pytest.mark.usefixtures("deciding")
+@pytest.mark.parametrize("engine_turn", ASKING_KINDS, indirect=True)
+def test_every_engine_that_asks_reads_a_declined_call_it_reports_with_such_a_key(
+    engine_turn: tuple[bridge_host.BridgeSession, StdioMcpClient],
+) -> None:
+    session, client = engine_turn
+    tool, arguments = CONFIRMED["study save"]
+
+    assert _declined(session, client, tool)["isError"] is True
+
+    assert session.take_declined(tool, {**arguments, **SUMMARY}) is True
+    assert session.take_declined(tool, arguments) is False
+
+
+def _agy_update(update: dict[str, Any]) -> bytes:
+    params = {"sessionId": AGY_SESSION, "update": update}
+    return rpc_line({"jsonrpc": "2.0", "method": "session/update", "params": params})
+
+
+def _agy_turn(chat: int, session: bridge_host.BridgeSession) -> acp_core.AcpStream:
+    """agy's turn in ``chat`` on ``session``, opened as the real agy 1.5.30 answers."""
+    request = TurnRequest(
+        engine_kind=AGY.kind,
+        conversation_id=chat,
+        message="What is SBIN at?",
+        system_prompt="S",
+        user_message_id=7,
+        bridge=session,
+    )
+    stream = acp_core.AcpStream(AGY, request)
+    stream.opening()
+    step = stream.on_line(rpc_line({"jsonrpc": "2.0", "id": 1, "result": AGY_INITIALIZED}))
+    (new,) = [json.loads(raw) for raw in step.send]
+    opened = {"sessionId": AGY_SESSION, "configOptions": [AGY_MODE]}
+    stream.on_line(rpc_line({"jsonrpc": "2.0", "id": new["id"], "result": opened}))
+    assert stream.on_line(_agy_update(AGY_AGENT_COMMANDS)).violation is None
+    return stream
+
+
+def _agy_reports(
+    session: bridge_host.BridgeSession, call_id: str, tool: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """The real agy 1.5.30's report of a bridge call, as it starts."""
+    named = f"mcp_{session.name}_{tool}"
+    reported = {**arguments, **SUMMARY}
+    return {
+        "sessionUpdate": "tool_call",
+        "toolCallId": call_id,
+        "name": named,
+        "args": reported,
+        "status": "in_progress",
+        "kind": "other",
+        "title": f"Run {named}",
+        "rawInput": reported,
+    }
+
+
+def _agy_ended(call_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": call_id,
+        "status": "failed" if result["isError"] else "completed",
+        "content": [{"type": "content", "content": dict(result["content"][0])}],
+    }
+
+
+@pytest.mark.parametrize("asked", ["quote of X", "chart of GOLDM 15m"])
+def test_agys_own_report_of_a_call_carries_the_card_the_call_drew(chat: int, asked: str) -> None:
+    card = SNAPSHOTS[asked]
+    session = _engine_bridge(chat, AGY.kind)
+    client = StdioMcpClient.from_entry(session.mcp_server)
+    try:
+        client.initialize()
+        client.list_tools()
+        stream = _agy_turn(chat, session)
+        reported = _agy_reports(session, "call_1", card.tool, card.arguments)
+        started = stream.on_line(_agy_update(reported))
+        result = client.call_tool(card.tool, card.arguments)
+        ended = stream.on_line(_agy_update(_agy_ended("call_1", result)))
+    finally:
+        client.close()
+        session.close()
+
+    assert started.violation is None and ended.violation is None
+    frames = [*started.frames, *ended.frames]
+    assert [type(frame) for frame in frames] == [ToolStart, ToolEnd, Viz], asked
+    _start, end, drawn = frames
+    assert (end.id, end.ok, end.name) == ("call_1", True, card.tool)
+    assert drawn.kind == card.kind
+    assert {name: drawn.spec[name] for name in card.holds} == card.holds
+
+
+@pytest.mark.usefixtures("deciding")
+def test_agys_own_report_of_a_declined_call_reads_as_declined(chat: int) -> None:
+    tool, arguments = CONFIRMED["study save"]
+    session = bridge_host.open_session(
+        _context(chat, viz_sink.new_sink()),
+        ask_trader=True,
+        engine_defers=AGY.confinement.defers_mcp_tools,
+        tool_prefix=tool_prefix_of(AGY),
+        http=True,
+    )
+    session.attach("run-parity", AGY.kind)
+    client = StdioMcpClient.from_entry(session.mcp_server)
+    try:
+        client.initialize()
+        client.list_tools()
+        stream = _agy_turn(chat, session)
+        stream.on_line(_agy_update(_agy_reports(session, "call_2", tool, arguments)))
+        result = _declined(session, client, tool)
+        ended = stream.on_line(_agy_update(_agy_ended("call_2", result)))
+    finally:
+        client.close()
+        session.close()
+
+    assert ended.violation is None
+    (end,) = [frame for frame in ended.frames if isinstance(frame, ToolEnd)]
+    assert (end.id, end.ok, end.declined) == ("call_2", False, True)

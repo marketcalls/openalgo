@@ -670,14 +670,16 @@ label cannot become a link.
 - A view or page id is not a source: a saved view stores no data, it queries
   in the browser.
 - Figures from web search, the engines' own web search included, are text, not
-  a stored result, and are never drawn: they would be figures the model typed.
-  A read whose answer is text is refused the same way. A table in the answer
-  may still be styled when its cells come from a stored result.
+  a stored result, so `show_data` refuses them and points to `render_ui`,
+  which draws them cited with `WebSources` (or labelled "Numbers typed by the
+  assistant"). A read whose answer is text is refused the same way. A table in
+  the answer may still be styled when its cells come from a stored result.
 
 **Evals.** The `views` suite (hermetic) and `views-live` (each model kind) ask
-40 view questions on the fixed market, NSE's connector and a custom server, and
-score the view drawn, its figures against the answer key, the fallback's reason
-and what is never drawn (`evals/trading/README.md`).
+42 view questions on the fixed market, NSE's connector, a custom server and a
+recorded web page, and score the view drawn, its figures against the answer
+key, the fallback's reason, the web view's citation and what is never drawn
+(`evals/trading/README.md`).
 
 ## Chat apps
 

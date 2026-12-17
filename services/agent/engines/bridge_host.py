@@ -265,6 +265,16 @@ def _arguments_key(arguments: object) -> str:
     return json.dumps(arguments or {}, sort_keys=True, separators=(",", ":"), default=str)
 
 
+def _declared(listing: Iterable[Mapping[str, Any]]) -> dict[str, frozenset[str]]:
+    """Each listed tool's declared argument names, for a tool whose schema names them."""
+    declared = {}
+    for tool in listing:
+        properties = (tool.get("inputSchema") or {}).get("properties")
+        if isinstance(properties, Mapping):
+            declared[str(tool["name"])] = frozenset(str(name) for name in properties)
+    return declared
+
+
 @dataclass(frozen=True, eq=False)
 class _CallFrames:
     """The frames one finished call produced, waiting for the engine to report its result."""
@@ -330,6 +340,7 @@ class BridgeSession:
         self.tool_names = tools.names
         self.listing = tools.listing(defer=defer_tools, surface=context.surface)
         self._unsent = _unsent(self.listing, engine_defers=engine_defers)
+        self._declared = _declared(self.listing)
         self._detailed: set[str] = set()
         self.user_id = str(context.user_id or "")
         self.conversation_id = context.conversation_id
@@ -424,15 +435,32 @@ class BridgeSession:
         tool = qualified[len(prefix) :]
         return tool if tool in self.tool_names else None
 
+    def call_key(self, tool: str, arguments: object) -> str:
+        """``arguments`` as ``tool`` takes them: the key a finished call is filed
+        under and an engine's report of it is looked up by.
+
+        Only the names ``tool``'s input schema declares count, on both sides.
+        An engine may add names of its own to the call it reports (agy 1.5.30
+        and 1.5.31 add ``toolSummary`` to every call's ``args`` and
+        ``rawInput`` and call the tool without it), and a toolkit tool refuses
+        a call with a name it does not declare, so such a name never tells two
+        calls that ran apart.
+        """
+        declared = self._declared.get(tool)
+        if declared is not None and isinstance(arguments, Mapping):
+            arguments = {name: value for name, value in arguments.items() if name in declared}
+        return _arguments_key(arguments)
+
     def take_frames(self, tool: str, arguments: object) -> list[Frame]:
         """The viz, ui and media frames of one finished call. Never blocks.
 
         The engine names a call by its own id, which the bridge never sees, so
         the call is found by what both sides see: the oldest finished call of
-        ``tool`` with these ``arguments``. Every other call's frames stay until
-        its own result is taken.
+        ``tool`` with the same :meth:`call_key`. Every other call's frames stay
+        until its own result is taken; the frames no result took are dropped
+        when the session closes.
         """
-        key = _arguments_key(arguments)
+        key = self.call_key(tool, arguments)
         with _lock:
             found = next(
                 (call for call in self._frames if call.tool == tool and call.arguments == key),
@@ -447,7 +475,7 @@ class BridgeSession:
         """Whether the finished call of ``tool`` with ``arguments`` ran nothing
         because its request was declined, expired or ended unanswered. Found like
         :meth:`take_frames`, and answered once. Never blocks."""
-        key = (tool, _arguments_key(arguments))
+        key = (tool, self.call_key(tool, arguments))
         with _lock:
             if key not in self._declined:
                 return False
@@ -457,7 +485,7 @@ class BridgeSession:
     def note_declined(self, call: BridgeCall) -> None:
         """Remember that ``call``'s request ended without the trader's yes."""
         with _lock:
-            self._declined.append((call.tool, _arguments_key(call.arguments)))
+            self._declined.append((call.tool, self.call_key(call.tool, call.arguments)))
 
     def attach(self, run_id: str, engine_kind: str) -> None:
         """Name the turn this session serves, so its gated calls can ask the trader
@@ -557,11 +585,16 @@ class BridgeSession:
             outcome = self._tools.details(call.tool, outcome.text) or outcome
         asked = any(isinstance(frame, Question) for frame in frames)
         if frames and not outcome.is_error:
-            finished = _CallFrames(call.tool, _arguments_key(call.arguments), tuple(frames))
+            key = self.call_key(call.tool, call.arguments)
+            finished = _CallFrames(call.tool, key, tuple(frames))
             with _lock:
-                self._frames.append(finished)
+                late = self._closed
+                if not late:
+                    self._frames.append(finished)
                 if asked:
                     self._asked = True
+            if late:
+                _untaken_warning(Counter((call.tool,)))
             if asked:
                 approvals.end_session(self.id, Source.ASKED)
         _call_hook(self._hooks.on_call_end, call, outcome)
@@ -865,6 +898,9 @@ def _revoke(session: BridgeSession, source: Source = Source.TURN_END) -> None:
         session._closed = True
         _sessions.pop(session.id, None)
         session._waiting.clear()
+        untaken = Counter(call.tool for call in session._frames)
+        session._frames.clear()
+        session._declined.clear()
         doomed = list(session._connections)
         session._connections.clear()
         host = _host
@@ -878,6 +914,17 @@ def _revoke(session: BridgeSession, source: Source = Source.TURN_END) -> None:
     approvals.end_session(session.id, source)
     if host is not None:
         _wake(host)
+    if untaken:
+        _untaken_warning(untaken)
+
+
+def _untaken_warning(untaken: Counter[str]) -> None:
+    """Log the tools whose cards no reported call took, never their arguments."""
+    lost = ", ".join(f"{tool} ({count})" for tool, count in sorted(untaken.items()))
+    logger.warning(
+        "The engine reported no call that drew these cards, so the chat did not show them: %s",
+        lost,
+    )
 
 
 def _bind(conn: _Conn, token: bytes) -> BridgeSession | None:

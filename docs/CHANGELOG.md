@@ -105,10 +105,34 @@ fix, live in [docs/releases](releases/).
   safety test says "OpenAlgo could not confirm that Antigravity runs
   OpenAlgo's own agent" and no longer blames Antigravity's default model or
   suggests choosing a model from another sign-in.
+- **Pick an Antigravity model.** The chat's model menu lists the models
+  your Google account offers in Antigravity, by their names, under
+  Antigravity after Its default model, which stays as it was, and the
+  Engines page lists them in Model to test on. A model picked from the menu
+  answers in the chat and in bots, and the safety test on it says "It ran
+  on" that model. For a model with thinking levels the menu offers
+  Thinking, and the chat's Thinking picks the model's level, or the level it
+  offers nearest, which the chat then names.
+  OpenAlgo learns the list by starting Antigravity as for a reply and asking
+  it for a session, never sending a prompt, and then removes the
+  conversation Antigravity kept of that session. It asks again only when
+  you sign in, even as another Google account from a terminal, choose Check
+  again or Antigravity is updated, forgets the list when you sign out, and
+  never asks while
+  a reply needs Antigravity: a chat that starts while the list is being read
+  stops the reading and goes first. A reply stops before your message is
+  sent if Antigravity changes the model, the mode or the thinking level
+  OpenAlgo set.
 - **Your own Antigravity settings stay out.** Your `~/.gemini` settings, MCP
   servers, plugins and rules are not loaded. If the machine has an
   Antigravity administrator policy file (`admin_settings.json`), OpenAlgo
   does not run Antigravity and Agent settings names the file.
+- **Cards and charts with every answer.** A quote card, a chart or a view
+  that a tool draws during an Antigravity reply shows with the answer and
+  stays when the chat is reloaded. Antigravity adds a summary of its own to
+  each tool call it reports, and OpenAlgo now matches a call to its card by
+  the arguments the tool takes alone, the same way for every engine. A card
+  that no reported call takes is written to the log with the tool's name.
 - **Orders are not offered.** Antigravity's wait for a tool call is unknown,
   so it gets no tools that need your approval: no orders, and no connector
   tools set to Ask first.
@@ -364,13 +388,39 @@ fix, live in [docs/releases](releases/).
   while the answer is spoken. Telegram and WhatsApp get the view's table as
   text, and a routine's report and a check-back's answer carry it after their
   text.
-- **What is not drawn.** Figures from a web search or a web page, and a
-  result from an earlier turn or another chat. A read that left rows out (a
+- **What is not drawn here.** Figures from a web search or a web page, which
+  are drawn as a view that cites the page instead (see the next stanza), and
+  a result from an earlier turn or another chat. A read that left rows out (a
   long history, a page of a connector's answer, a query that matched more)
   is shown as a table that says what it left out, never ranked or totalled.
   A before and after whose two marks would overlap, such as five stocks' day
   lows and highs at very different prices, is a table that says so. A saved
   view or page is not a source yet.
+
+### Agent: charts of figures from the web draw again, on every model
+
+- **Ask for a chart of figures from the web and get one.** "Get the
+  shareholding pattern of RELIANCE and visualise it" draws a donut again,
+  with a Sources line naming the site the figures came from. From 14 December
+  the assistant refused this with "Charts here only work from broker or
+  exchange data".
+- **Every model and surface.** API models, Claude Code, Codex, Antigravity
+  and OpenCode, on the chat page and in the /trading Assistant panel. Claude
+  Code now gets the chart tools whole on both surfaces, so it never has to
+  look one up first, and the panel beside the chart draws one compact view
+  instead of saying it cannot.
+- **Labelled, always.** Figures from a page opened this turn are cited with
+  that page; figures you gave or the assistant worked out say "Numbers typed
+  by the assistant". Market and account figures are still read from data,
+  never typed: a price or anything worked out from one (change, 52-week high
+  or low, VWAP), traded volume, open interest, Greeks, and account figures
+  (your P&L, funds, holdings, positions). Figures a tool read are still drawn by the tool from its stored
+  result, never retyped.
+- **Telegram and WhatsApp get the figures as text.** A turn a chat app
+  started is not offered render_ui or its guide, so it never writes a view the
+  trader cannot see. A show_data view of figures a tool read goes out as a
+  table of the stored figures, and the assistant is told it is sent, so it
+  types no second one.
 
 ### Agent: Claude Code and Codex in the Docker install
 

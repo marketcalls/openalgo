@@ -11,7 +11,7 @@ import pytest
 from test_agent_data_shapes import option_chain
 from test_agent_flagship_parity import MODEL_KINDS, ApiChat, EngineChat, chat  # noqa: F401
 
-from services.agent import chat_bridge, data_results, data_shapes, prompts, viz_sink
+from services.agent import chat_bridge, data_results, data_shapes, data_text, prompts, viz_sink
 from services.agent.data_table import IST
 from services.agent.frames import Viz
 from services.agent.tools import ToolContext, agno_available
@@ -446,8 +446,8 @@ class TestShowData:
             ),
             (
                 {"shape": "ranking", "source": "web_search"},
-                "Figures from a web search or a web page are text, not a stored result, so "
-                "they are never drawn.",
+                "Figures from a web page, the operator or your own working are drawn with "
+                "read_ui_guide then render_ui, citing the page in WebSources",
             ),
             ({"shape": "pie", "source": R1}, "is not a shape"),
             ({"shape": "ranking", "source": [R1] * 6}, "a list of 1 to 5"),
@@ -595,6 +595,15 @@ class TestShowData:
 
         assert drawn(sink).spec["view"] == "rank_bars"
 
+    def test_its_description_sends_web_figures_to_render_ui_and_takes_none(self) -> None:
+        from services.agent.tools.show_data import SHOW_DESCRIPTION
+
+        described = " ".join(SHOW_DESCRIPTION.split())
+
+        assert "never drawn" not in described
+        assert "render_ui" in described and "WebSources" in described
+        assert "never figures" in described
+
     def test_a_run_with_market_reads_alone_is_still_taught_when_to_draw(self) -> None:
         prompt = prompts.build_system_prompt(toolkits={"market"})
 
@@ -689,3 +698,41 @@ def test_every_model_kind_labels_each_read_and_refuses_another_turn_s_label(
     assert not drew
     assert "earlier turn or another chat" in answer
     assert not [frame for frame in frames if isinstance(frame, Viz)]
+
+
+@pytest.mark.parametrize("kind", MODEL_KINDS)
+def test_a_telegram_top_gainers_turn_sends_the_stored_figures_once(
+    chat: int,  # noqa: F811
+    kind: str,
+) -> None:
+    """A chat app's reader gets the table of the stored figures, and the model is told it
+    is sent, so it types no second one."""
+    model = ApiChat(chat, cards=False) if kind == "api" else EngineChat(chat, kind, cards=False)
+    gainers = {
+        "symbols": [{"symbol": "SBIN", "exchange": "NSE"}, {"symbol": "TCS", "exchange": "NSE"}]
+    }
+    ran, said, _frames = model.said("get_quotes", {**gainers, "display": False})
+    assert ran, said
+    found = LABEL.search(said)
+    assert found is not None, said
+
+    drew, answer, frames = model.said(
+        "show_data",
+        {
+            "shape": "ranking",
+            "source": found.group(1),
+            "options": {"value": "ltp"},
+            "title": "Top gainers",
+        },
+    )
+    assert drew, answer
+    (view,) = [frame for frame in frames if isinstance(frame, Viz) and frame.kind == "data_view"]
+    table = data_text.as_text(view.spec, "Top gainers")
+    wire = [{"type": "token", "delta": "SBIN and TCS lead."}, view.to_dict(), {"type": "done"}]
+
+    sent = chat_bridge.read(wire, messenger=None, turn=None).answer()  # type: ignore[arg-type]
+
+    assert sent is not None and sent.count(table) == 1
+    assert chat_bridge.DRAWN not in sent
+    prompt = " ".join(model.prompt().split())
+    assert "sent for you" in prompt and "never type that table again" in prompt

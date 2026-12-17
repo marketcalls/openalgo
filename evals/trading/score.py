@@ -19,6 +19,8 @@ PRICE_FLOOR = 10.0
 _RUPEES = re.compile(r"\bRs\.", re.IGNORECASE)
 #: A view draws the stored figure itself, so it may differ from the answer key only by the key's rounding.
 VIEW_TOLERANCE = 0.011
+#: A markdown table row: text between three or more pipes on one line.
+MARKDOWN_TABLE = re.compile(r"^\s*\|[^\n]*\|[^\n]*\|", re.MULTILINE)
 
 
 @dataclass
@@ -242,6 +244,18 @@ def _view_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) 
     return misses + _indexing_misses(case, chart)
 
 
+def _web_view_misses(case: Mapping[str, Any], turn: Turn) -> list[str]:
+    """Whether a drawn view cites the page its figures came from, and the answer does not
+    retype them as a markdown table."""
+    misses = []
+    drawn = [view for view in turn.views if view.get("view") == case.get("view")]
+    if case.get("cites") and drawn and not drawn[-1].get("pages"):
+        misses.append("the view cites no web page")
+    if case.get("no_table") and MARKDOWN_TABLE.search(turn.answer):
+        misses.append("the answer repeats the view's figures as a markdown table")
+    return misses
+
+
 def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Score:
     """Whether the turn answered the case, and every reason it did not."""
     misses = [f"error: {turn.error}"] if turn.error else []
@@ -249,6 +263,7 @@ def score(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) -> Scor
         _answer_misses(case, turn, facts)
         + _tool_misses(case, turn)
         + _view_misses(case, turn, facts)
+        + _web_view_misses(case, turn)
         + _ending_misses(case, turn)
     )
     return Score(passed=not misses, misses=misses)
