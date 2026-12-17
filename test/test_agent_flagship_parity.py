@@ -833,8 +833,8 @@ def test_every_model_draws_a_comparison_of_three_companies_unasked(model: Any) -
     said = " ".join(model.prompt().split())
 
     assert (
-        "Asked to chart or visualise, or comparing a figure across three or more companies "
-        "or periods, draw it in your first answer"
+        "A figure compared across three or more companies or periods (market cap, P/E, "
+        "results): a chart, even unasked, in one view with its table, not a markdown table."
     ) in said
 
 
