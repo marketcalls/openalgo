@@ -5191,6 +5191,10 @@ def _question_row(conversation_id: int, question_id: int | None) -> dict[str, An
     return _turn_question_row(conversation_id)
 
 
+def _queue_refusal_code(queue_error: str | None) -> int:
+    return {agent_db.QUEUE_FULL: 409, agent_db.CONVERSATION_GONE: 404}.get(queue_error or "", 500)
+
+
 def _answer_question(username: str, item: dict, text: str, trading: bool):
     conversation_id = item.get("conversation_id")
     if conversation_id is None:
@@ -5210,10 +5214,7 @@ def _answer_question(username: str, item: dict, text: str, trading: bool):
     )
     if queued is None:
         inbox.release(int(item["id"]))
-        return _error(
-            queue_error or "Could not send the answer",
-            409 if queue_error == agent_db.QUEUE_FULL else 500,
-        )
+        return _error(queue_error or "Could not send the answer", _queue_refusal_code(queue_error))
     started = not live_turns.busy(conversation_id, username) and _drain_queue(
         conversation_id, username
     )
@@ -5475,8 +5476,7 @@ def _queue_from_body(
     item, queue_error = agent_db.queue_message(conversation_id, username, message, options)
     if item is None:
         return {}, _error(
-            queue_error or "Could not save the message",
-            409 if queue_error == agent_db.QUEUE_FULL else 500,
+            queue_error or "Could not save the message", _queue_refusal_code(queue_error)
         )
     agent_events.queue_changed(conversation_id)
     return item, None
@@ -8016,7 +8016,7 @@ def _open_chat_turn(
     # attached document a token the model is allowed to send to a search
     # provider, which is exactly the exfiltration path that boundary exists for.
     try:
-        stored_user, _store_error = engine_chat.admit_api_turn(
+        stored_user, store_error = engine_chat.admit_api_turn(
             conversation_id,
             body.get("model_id"),
             lambda: agent_db.add_message(
@@ -8043,6 +8043,8 @@ def _open_chat_turn(
         _discard_empty_conversation(opened_here, conversation_id, username)
         logger.exception("Could not read the engine of conversation %s", conversation_id)
         return _error("Could not start the agent", 500)
+    if store_error == agent_db.CONVERSATION_GONE:
+        return _unsaved_question(store_error)
     # The client addresses a truncation by database id, and its own message ids
     # are local counters, so the row it just created has to travel back in the
     # start frame. Without it an edit has nothing to name and fails silently.
@@ -8093,6 +8095,12 @@ def _open_chat_turn(
         trading=context.trading_enabled,
         read_mark=read_mark,
     )
+
+
+def _unsaved_question(store_error: str | None) -> ResponseReturnValue:
+    if store_error == agent_db.CONVERSATION_GONE:
+        return _error(store_error, 404)
+    return _error("OpenAlgo could not save your message. Try again.", 500)
 
 
 def _api_quick(
@@ -8751,8 +8759,9 @@ def _signed_out_backup(
         logger.info("The backup model could not answer: %s", exc)
         _discard_empty_conversation(opened_here, conversation_id, username)
         return None
+    store_error: str | None = None
     try:
-        stored_user, _store_error = engine_chat.admit_backup_turn(
+        stored_user, store_error = engine_chat.admit_backup_turn(
             row,
             conversation_id,
             lambda: agent_db.add_message(
@@ -8778,7 +8787,7 @@ def _signed_out_backup(
         stored_user = None
     if stored_user is None:
         _discard_empty_conversation(opened_here, conversation_id, username)
-        return _error("OpenAlgo could not save your message. Try again.", 500)
+        return _unsaved_question(store_error)
     if ask.origin is None:
         inbox.trader_wrote(username, conversation_id)
     if not conversation.title:
@@ -8941,7 +8950,7 @@ def _engine_chat_turn(
         return _error("Could not start the engine", 500)
 
     try:
-        stored_user, _store_error = agent_db.add_message(
+        stored_user, store_error = agent_db.add_message(
             conversation_id,
             "user",
             ask.message,
@@ -8958,7 +8967,7 @@ def _engine_chat_turn(
         if stored_user is None:
             run.abandon()
             _discard_empty_conversation(opened_here, conversation_id, username)
-            return _error("OpenAlgo could not save your message. Try again.", 500)
+            return _unsaved_question(store_error)
         if not opened_here:
             _keep_own_model(ask.turn_bot, conversation_id, username)
         if ask.origin is None:
