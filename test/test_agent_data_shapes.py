@@ -1215,7 +1215,7 @@ class TestPeriodsStillInProgress:
         chart = choose("series", [on("NSE_INDEX", payload)]).spec["chart"]
 
         assert chart["forecast_from"] == "2026-12-17"
-        assert asked == [(date(2026, 12, 17), "NSE")]
+        assert set(asked) == {(date(2026, 12, 17), "NSE")}
 
     def test_small_multiples_carry_no_dashed_period(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)

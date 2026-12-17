@@ -10,6 +10,7 @@ read only this table.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -86,6 +87,10 @@ BROKER_READS = frozenset(
         "get_option_chain",
         "get_option_greeks",
         "get_synthetic_future",
+        "scan_symbols",
+        "compute_indicator",
+        "compute_indicators_batch",
+        "run_backtest",
     }
 )
 
@@ -310,6 +315,8 @@ def time_value(value: Any) -> float | None:
     return None
 
 
+#: The latest day of a month its first trading day falls on.
+_FIRST_TRADING_DAY_BY = 7
 MONTHLY = "month"
 DAILY = "day"
 INTRADAY = "moment"
@@ -318,14 +325,26 @@ INTRADAY = "moment"
 def time_step(seconds: Sequence[float]) -> str:
     """Whether times are whole months, whole days or moments within a day, all read in IST."""
     moments = [datetime.fromtimestamp(second, IST) for second in seconds]
-    if len(moments) > 1 and all(
-        (moment.day, moment.hour, moment.minute) == (1, 0, 0) for moment in moments
-    ):
+    if _monthly(moments):
         return MONTHLY
     daily = len({(moment.hour, moment.minute) for moment in moments}) <= 1 and (
         len(moments) < 2 or (seconds[-1] - seconds[0]) / max(1, len(moments) - 1) >= 20 * 3600
     )
     return DAILY if daily else INTRADAY
+
+
+def _monthly(moments: Sequence[datetime]) -> bool:
+    """One bar a month at one clock time, each dated within its month's first days.
+
+    A broker dates a monthly bar on the month's first trading day, which a
+    weekend and a holiday can push past the 1st.
+    """
+    if len(moments) < 2 or len({(moment.hour, moment.minute) for moment in moments}) > 1:
+        return False
+    months = [moment.year * 12 + moment.month for moment in moments]
+    return all(moment.day <= _FIRST_TRADING_DAY_BY for moment in moments) and all(
+        later > earlier for earlier, later in itertools.pairwise(months)
+    )
 
 
 def time_labels(seconds: Sequence[float]) -> list[str]:

@@ -18,13 +18,13 @@ into Other itself.
 from __future__ import annotations
 
 import calendar
+import itertools
 import math
 import re
 import time as clock
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
-from datetime import time as day_time
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from services.agent.data_table import (
@@ -124,31 +124,14 @@ MAX_SOURCES = 5
 MAX_LINES = 8
 MAX_PANELS = 24
 MAX_POINTS = 600
-#: Average spacing of bars, in days, that reads as one bar a week.
+#: Spacing of bars, in days, that reads as one bar a week.
 _WEEKLY_SPACING = (5.0, 10.0)
+#: Bars it takes to tell weeks from days that happen to fall a week apart.
+_MIN_WEEKS = 3
 _DAY_SECONDS = 86_400.0
-
-
-@dataclass(frozen=True)
-class Session:
-    """When an exchange trades, in IST: a period's figures are still moving while it is open."""
-
-    opens: day_time
-    closes: day_time
-    #: Weekdays it trades on, Monday 0.
-    days: frozenset[int] = frozenset(range(5))
-
-
-EQUITY_SESSION = Session(day_time(9, 15), day_time(15, 30))
-_COMMODITY_SESSION = Session(day_time(9, 0), day_time(23, 30))
-_CURRENCY_SESSION = Session(day_time(9, 0), day_time(17, 0))
-_SESSIONS = {
-    "MCX": _COMMODITY_SESSION,
-    "MCX_INDEX": _COMMODITY_SESSION,
-    "CDS": _CURRENCY_SESSION,
-    "BCD": _CURRENCY_SESSION,
-    "CRYPTO": Session(day_time.min, day_time.max, frozenset(range(7))),
-}
+#: The market calendar's exchange for one that quotes its index under its own code.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
+_DEFAULT_EXCHANGE = "NSE"
 #: How far percentages may sum from 100 and still be parts of one whole.
 PERCENT_SLACK = 1.5
 
@@ -569,7 +552,7 @@ def _over_time(table: Table) -> tuple[Column, list[tuple[float, int]]]:
 
 
 def _parts_over_time(
-    table: Table, options: Mapping[str, Any], session: Session = EQUITY_SESSION
+    table: Table, options: Mapping[str, Any], exchange: str = _DEFAULT_EXCHANGE
 ) -> dict[str, Any]:
     time, ordered = _over_time(table)
     asked = options.get("values")
@@ -596,7 +579,7 @@ def _parts_over_time(
     seconds = [ordered[i][0] for i in points]
     shares = all(_is_share(column.key) for column in parts)
     mark = "area" if _mark([column.key for column in parts]) == "area" else "bar"
-    forecast_from, notes = _in_progress(seconds, session)
+    forecast_from, notes = _in_progress(seconds, exchange)
     return {
         "labels": axis_labels(seconds),
         "series": [{**one, "values": [one["values"][i] for i in points]} for one in series],
@@ -632,61 +615,75 @@ def _now() -> float:
     return clock.time()
 
 
-def _session(sources: Sequence[Named]) -> Session:
-    """The session of the one exchange every source is on, else an equity session."""
+def _exchange(sources: Sequence[Named]) -> str:
+    """The market calendar's code for the one exchange every source is on, else NSE's."""
     exchanges = {source.exchange for source in sources}
     only = exchanges.pop() if len(exchanges) == 1 else None
-    return _SESSIONS.get(only or "", EQUITY_SESSION)
+    return _CALENDAR_EXCHANGE.get(only or "", only or _DEFAULT_EXCHANGE)
 
 
-def _in_progress(seconds: Sequence[float], session: Session) -> tuple[str | None, list[str]]:
+def _session_window(day: date, exchange: str) -> tuple[datetime, datetime] | None:
+    """When ``exchange`` trades on ``day`` by OpenAlgo's market calendar, or None when it is shut.
+
+    The calendar holds each exchange's hours as the admin page edits them,
+    its holidays and its special sessions such as Muhurat trading.
+    """
+    from database.market_calendar_db import get_effective_session_window
+
+    window = get_effective_session_window(day, exchange)
+    if window is None:
+        return None
+    return (
+        datetime.fromtimestamp(window["start_ms"] / 1000, IST),
+        datetime.fromtimestamp(window["end_ms"] / 1000, IST),
+    )
+
+
+def _in_progress(seconds: Sequence[float], exchange: str) -> tuple[str | None, list[str]]:
     """The label of a last period still in progress, which the library draws dashed, and the note saying so.
 
-    A bar, a day, a week or a month is in progress from its session's open
-    until its last close; nothing is before the open.
+    A bar, a day, a week or a month is in progress from the first open of its
+    exchange's sessions in it until the last close, by the market calendar.
     """
     now = datetime.fromtimestamp(_now(), IST)
     last = datetime.fromtimestamp(seconds[-1], IST)
+    today = now.date()
     step = time_step(seconds)
-    spacing = (seconds[-1] - seconds[0]) / max(1, len(seconds) - 1) / _DAY_SECONDS
     if step == MONTHLY:
-        running = (last.year, last.month) == (now.year, now.month) and _month_running(session, now)
+        current = (last.year, last.month) == (now.year, now.month)
+        month_days = calendar.monthrange(now.year, now.month)[1]
+        days = [date(now.year, now.month, number) for number in range(1, month_days + 1)]
         note = f"{last:%b %Y} to date, so it is drawn dashed."
-    elif step == DAILY and _WEEKLY_SPACING[0] <= spacing <= _WEEKLY_SPACING[1]:
-        running = last.isocalendar()[:2] == now.isocalendar()[:2] and _week_running(session, now)
+    elif step == DAILY and _weekly(seconds):
+        current = last.isocalendar()[:2] == now.isocalendar()[:2]
+        monday = today - timedelta(days=today.weekday())
+        days = [monday + timedelta(days=offset) for offset in range(7)]
         note = "This week is still in progress, so it is drawn dashed."
     elif step == DAILY:
-        running = last.date() == now.date() and _trading(session, now)
+        current, days = last.date() == today, [today]
         note = "Today's session is still in progress, so it is drawn dashed."
     else:
         bar = seconds[-1] - seconds[-2] if len(seconds) > 1 else 0.0
-        running = seconds[-1] <= now.timestamp() < seconds[-1] + bar and _trading(session, now)
+        current, days = seconds[-1] <= now.timestamp() < seconds[-1] + bar, [today]
         note = "The last bar is still forming, so it is drawn dashed."
-    return (axis_labels(seconds)[-1], [note]) if running else (None, [])
+    if not current or not _trading_between(days, exchange, now):
+        return None, []
+    return axis_labels(seconds)[-1], [note]
 
 
-def _trading(session: Session, moment: datetime) -> bool:
-    return moment.weekday() in session.days and session.opens <= moment.time() < session.closes
+def _weekly(seconds: Sequence[float]) -> bool:
+    gaps = [(later - earlier) / _DAY_SECONDS for earlier, later in itertools.pairwise(seconds)]
+    low, high = _WEEKLY_SPACING
+    return len(seconds) >= _MIN_WEEKS and all(low <= gap <= high for gap in gaps)
 
 
-def _week_running(session: Session, now: datetime) -> bool:
-    """Whether ``now`` falls between the week's first open and its last close."""
-    at = (now.weekday(), now.time())
-    return (min(session.days), session.opens) <= at < (max(session.days), session.closes)
-
-
-def _month_running(session: Session, now: datetime) -> bool:
-    """Whether ``now`` falls between the month's first open and its last close."""
-    month_days = calendar.monthrange(now.year, now.month)[1]
-    trading = [
-        day
-        for number in range(1, month_days + 1)
-        if (day := date(now.year, now.month, number)).weekday() in session.days
-    ]
-    today, clock_now = now.date(), now.time()
-    opened = any(day < today or (day == today and clock_now >= session.opens) for day in trading)
-    closing = any(day > today or (day == today and clock_now < session.closes) for day in trading)
-    return opened and closing
+def _trading_between(days: Sequence[date], exchange: str, now: datetime) -> bool:
+    """Whether ``now`` falls between the first open and the last close of ``exchange`` over ``days``."""
+    opens = next((window for day in days if (window := _session_window(day, exchange))), None)
+    closes = next(
+        (window for day in reversed(days) if (window := _session_window(day, exchange))), None
+    )
+    return opens is not None and closes is not None and opens[0] <= now < closes[1]
 
 
 def _lines_of(source: Named, several: bool, options: Mapping[str, Any]) -> list[Column]:
@@ -753,7 +750,7 @@ def _series(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, A
     mark = "line" if rebased else _mark([key for _, key, _ in found])
     if len(found) > MAX_LINES and mark == "bar":
         mark = "area"
-    forecast_from, notes = _in_progress(shared, _session(sources))
+    forecast_from, notes = _in_progress(shared, _exchange(sources))
     return {
         "labels": axis_labels(shared),
         "series": series,
@@ -943,7 +940,7 @@ def _drawn_for(shape: str, sources: Sequence[Named], options: Mapping[str, Any])
     if shape == COMPOSITION:
         return _composition(table, options)
     if shape == COMPOSITION_OVER_TIME:
-        return _parts_over_time(table, options, _session(sources))
+        return _parts_over_time(table, options, _exchange(sources))
     if shape == RANGE:
         return _range(table, options)
     if shape == METER:

@@ -40,7 +40,8 @@ export function dashboardNumbersInIndia(): Plugin {
     transform(code, id) {
       const module = id.split('?')[0]
       const numbers = indianNumbers(code, module)
-      return numbers === null ? null : { code: istDates(numbers, module) ?? numbers, map: null }
+      const changed = istDates(numbers ?? code, module) ?? numbers
+      return changed === null ? null : { code: changed, map: null }
     },
   }
 }
