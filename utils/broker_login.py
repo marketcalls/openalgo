@@ -182,6 +182,11 @@ def login_url(keys, state):
         return f"https://developer.hdfcsec.com/oapi/v1/login?api_key={key}"
     if broker == "hdfcsky":
         return f"https://developer.hdfcsky.com/oapi/v1/login?api_key={key}"
+    if broker == "icicidirect":
+        # Breeze AppKeys can include characters such as '+', '/' or '=' that must
+        # be percent-encoded in the login query string.
+        app_key = quote(keys.api_key or "", safe="")
+        return f"https://api.icicidirect.com/apiuser/login?api_key={app_key}"
     if broker == "paytm":
         return f"https://login.paytmmoney.com/merchant-login?apiKey={key}&state={state}"
     if broker == "pocketful":

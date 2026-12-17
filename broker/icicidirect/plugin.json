@@ -1,0 +1,11 @@
+{
+    "Plugin Name": "icicidirect",
+    "Plugin URI": "https://openalgo.in",
+    "Description": "ICICI Direct (Breeze API) OpenAlgo Plugin",
+    "Version": "1.0",
+    "Author": "OpenAlgo",
+    "Author URI": "https://openalgo.in",
+    "supported_exchanges": ["NSE", "NFO"],
+    "broker_type": "IN_stock",
+    "leverage_config": false
+}

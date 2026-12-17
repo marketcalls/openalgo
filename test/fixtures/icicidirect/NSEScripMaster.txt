@@ -1,0 +1,5 @@
+"Token", "ShortName", "Series", "CompanyName", "ticksize", "Lotsize", "Symbol", "ExchangeCode"
+"1","ALFLAV","EQ","ALFA LAVAL (INDIA) LIMITED",0.05,1,"","ALFALAVAL"
+"2","ACRTEC","BE","ACROPETAL TECHNOLOGIES LIMITED",0.01,1,"","ACROPETAL"
+"3","GSEC","GS","GOVERNMENT SECURITY",0.01,1,"","GSEC"
+"4","NOCODE","EQ","NO NSE CODE LIMITED",0.05,1,"",""

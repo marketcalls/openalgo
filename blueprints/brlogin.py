@@ -472,13 +472,13 @@ def _broker_callback(broker, para=None):
 
         forward_url = "broker.html"
 
-    elif broker == "icici":
+    elif broker == "icicidirect":
         full_url = request.full_path
         from utils.url_redaction import redact_url_credentials
 
-        logger.debug(f"ICICI broker - Full URL: {redact_url_credentials(full_url)}")
-        code = request.args.get("apisession")
-        logger.debug("ICICI broker - apisession present: %s", bool(code))
+        logger.debug(f"ICICI Direct broker - Full URL: {redact_url_credentials(full_url)}")
+        code = request.args.get("apisession") or request.args.get("API_Session")
+        logger.debug("ICICI Direct broker - apisession present: %s", bool(code))
         auth_token, error_message = auth_function(code)
         forward_url = "broker.html"
 

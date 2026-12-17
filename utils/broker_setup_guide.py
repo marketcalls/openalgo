@@ -518,6 +518,30 @@ GUIDES = {
         "Interactive and Market Data keys.",
         "redirect_hint": "",
     },
+    "icicidirect": {
+        "name": "ICICI Direct",
+        "sign_in": "redirect",
+        "fields": (
+            {
+                "hint": "The AppKey from the ICICI Direct Breeze API portal.",
+                "key": "api_key",
+                "label": "AppKey",
+                "required": True,
+                "secret": False,
+            },
+            {
+                "hint": "The secret key shown with that AppKey on the Breeze API portal.",
+                "key": "api_secret",
+                "label": "Secret key",
+                "required": True,
+                "secret": True,
+            },
+        ),
+        "banner": "Login with ICICI Direct takes you to ICICI Direct's login page. "
+        "Log in there and ICICI Direct sends you back to OpenAlgo.",
+        "redirect_hint": "Register the Redirect URL shown on this page as the redirect "
+        "URL on the ICICI Direct Breeze API portal; it must match exactly.",
+    },
     "iifl": {
         "name": "IIFL",
         "sign_in": "saved_keys",

@@ -143,6 +143,21 @@ def _delta_book(request, qty):
     return {"success": True, "result": rows}
 
 
+def _icicidirect_book(qty):
+    rows = []
+    if qty is not None:
+        rows = [
+            {
+                "stock_code": "SBIN",
+                "exchange_code": "NSE",
+                "quantity": str(abs(qty)),
+                "action": "Buy" if qty > 0 else "Sell",
+                "product_type": "cash",
+            }
+        ]
+    return {"Status": 200, "Error": None, "Success": rows}
+
+
 class _Limiter:
     def acquire(self, *args, **kwargs):
         return None
@@ -367,6 +382,14 @@ SPECS = {
             ],
         },
         error={"error": "invalid credentials"},
+    ),
+    "icicidirect": Spec(
+        path="/portfoliopositions",
+        book=_icicidirect_book,
+        error={"Status": 500, "Error": "Invalid session.", "Success": None},
+        # The book's stock code is the symbol the smart order names; the master
+        # table is not part of what this suite checks.
+        patches={"symbol_for_row": lambda stock_code, exchange, expiry, strike, kind: stock_code},
     ),
     "ibulls": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "iifl": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR, reads_flat=True),

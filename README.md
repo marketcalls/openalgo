@@ -64,6 +64,7 @@ Order workflows from the REST API, hosted strategies, and Flow can use Analyzer 
 - HDFC Securities
 - HDFC Sky
 - IBulls
+- ICICI Direct
 - IIFL
 - Iiflcapital
 - Indmoney

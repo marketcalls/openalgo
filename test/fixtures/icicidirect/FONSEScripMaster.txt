@@ -1,0 +1,8 @@
+"Token","InstrumentName","ShortName","Series","ExpiryDate","StrikePrice","OptionType","LotSize","TickSize","ExchangeCode"
+"67670","FUTSTK","SUZENE","FUTURE","23-Feb-2027","0","XX",12700,1,"SUZLON"
+"70001","OPTIDX","CNXBAN","OPTION","29-Dec-2026","69400","CE",30,5,"NIFTY BANK"
+"70002","OPTIDX","CNXBAN","OPTION","29-Dec-2026","69400","PE",30,5,"NIFTY BANK"
+"70003","FUTIDX","CNXBAN","FUTURE","29-Dec-2026","0","XX",30,5,"NIFTY BANK"
+"70004","OPTIDX","NFPI","OPTION","29-Dec-2026","100","CE",10,1,"NIFTY FPI 150"
+"70005","OPTSTK","BADDATE","OPTION","notadate","100","CE",1,1,"BADDATE"
+"70006","OPTSTK","NOSTRIKE","OPTION","29-Dec-2026","0","CE",1,1,"NOSTRIKE"
