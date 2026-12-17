@@ -78,7 +78,7 @@ ask_engines() {
     ENGINES_WANTED="false"
     [ -t 0 ] || return 0
     local answer=""
-    read -r -p "Install Claude Code, Codex and Grok Build in the container for the Agent's engines? You sign in to each yourself. [y/N]: " answer || answer=""
+    read -r -p "Install Claude Code, Codex, Grok Build, OpenCode and Antigravity in the container for the Agent's engines? You sign in to each yourself. [y/N]: " answer || answer=""
     case "$answer" in
         [Yy]|[Yy][Ee][Ss]) ENGINES_WANTED="true" ;;
     esac
@@ -86,13 +86,22 @@ ask_engines() {
 }
 
 install_engines() {
-    log "\n=== Installing Claude Code, Codex and Grok Build in the container ===" "$BLUE"
+    log "\n=== Installing Claude Code, Codex, Grok Build, OpenCode and Antigravity in the container ===" "$BLUE"
     sudo docker exec openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
         || log "Claude Code did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
     sudo docker exec openalgo-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' \
         || log "Codex did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
     sudo docker exec openalgo-web bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash' \
         || log "Grok Build did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    # OpenCode's default installer installs OpenCode 1, over an OpenCode 2 too.
+    if sudo docker exec openalgo-web test -e /home/appuser/.opencode/bin/opencode; then
+        log "OpenCode is already in the container and is kept as it is." "$GREEN"
+    else
+        sudo docker exec openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash' \
+            || log "OpenCode did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    fi
+    sudo docker exec openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' \
+        || log "Antigravity did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
 }
 
 ask_remote_mcp_orders() {
@@ -1103,14 +1112,20 @@ if [ "$ENV_KEPT" = "true" ]; then
     log "Settings: the existing .env was kept; Remote MCP above is what it says." "$BLUE"
 fi
 
+OPENCODE_SIGN_IN=$(sudo docker exec openalgo-web /app/.venv/bin/python /app/scripts/engine_sign_in_command.py opencode 2>/dev/null) || OPENCODE_SIGN_IN=""
+
 log "\nNext Steps:" "$YELLOW"
 log "1. Visit https://$DOMAIN to access OpenAlgo" "$GREEN"
 log "2. Create your admin account and login" "$GREEN"
 log "3. Open Broker Configuration and add your broker's keys. The page shows the redirect URL to register in your broker's developer console." "$GREEN"
-log "4. Optional: Agent settings > Engines shows how to install Claude Code, Codex or Grok Build in the container and sign in. You run each sign-in yourself, for example:" "$GREEN"
+log "4. Optional: Agent settings > Engines shows how to install Claude Code, Codex, Grok Build, OpenCode or Antigravity in the container and sign in. You run each sign-in yourself, for example:" "$GREEN"
 log "   sudo docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login" "$BLUE"
 log "   Codex signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth" "$BLUE"
 log "   Grok Build signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.grok/bin/grok login --device-auth" "$BLUE"
+if [ -n "$OPENCODE_SIGN_IN" ]; then
+    log "   OpenCode runs its free models with no sign-in. To use a provider's account or an OpenCode Go or Zen plan, sign in to OpenCode in the container: sudo $OPENCODE_SIGN_IN" "$BLUE"
+fi
+log "   Antigravity signs in from Agent settings with Sign in with Google, or: sudo docker exec -it openalgo-web env AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home USERPROFILE=/home/appuser/.local/state/openalgo/engines/home-antigravity/home XDG_CONFIG_HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/config XDG_DATA_HOME=/home/appuser/.local/share /home/appuser/.local/bin/agy login" "$BLUE"
 
 log "\nUseful Commands:" "$YELLOW"
 log "View status:  openalgo-status" "$BLUE"

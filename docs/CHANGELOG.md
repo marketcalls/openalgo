@@ -101,8 +101,10 @@ fix, live in [docs/releases](releases/).
   stopped, with a sentence saying why.
 - **Windows, macOS, Linux and Docker.** In OpenAlgo's Docker install,
   install Antigravity inside the container and sign in with the command
-  Agent settings shows; the program and the sign-in stay on the
-  `openalgo_home` volume, so an image update keeps them. On Linux and macOS
+  Agent settings shows; `install-docker.sh` offers to install it with Claude
+  Code, Codex, Grok Build and OpenCode. The program and the sign-in stay on the
+  `openalgo_home` volume, so an image update or a recreated container keeps
+  them. On Linux and macOS
   Antigravity's own home is under `~/.local/state/openalgo/engines`, so the
   sign-in also survives a restart.
 
@@ -158,6 +160,32 @@ fix, live in [docs/releases](releases/).
   (the `docker exec` form in a container), or a model from another sign-in.
   OpenCode Go with no active plan or a bad key says to check the plan and
   the key. The key and your workspace are never shown.
+- **In OpenAlgo's Docker install.** `install-docker.sh` offers to install
+  OpenCode in the container with Claude Code, Codex, Grok Build and
+  Antigravity, with OpenCode's default installer, which installs OpenCode 1.
+  To choose OpenCode 2, run `opencode upgrade --major` in the container, or
+  OpenCode's installer for it (`https://opencode.ai/v2/install`) with a
+  pinned `--version`; OpenAlgo then runs it on the container's own OpenCode
+  data and sign-ins. The installer prints the sign-in for the OpenCode in the
+  container (`opencode auth login`, on 1.x and 2.x alike), the command Agent
+  settings shows.
+- **A long OpenCode 2 chat it cannot shorten.** OpenCode 2 shortens a long
+  chat's session itself before it goes on. When it cannot, the reply now
+  says "OpenCode could not shorten this long chat to go on with it. Choose
+  Start fresh in the context ring beside Send, or press Ctrl+Shift+K in the
+  message box, then send your message again. Or start a new chat." in place
+  of a general provider error that said to try again, which would meet the
+  same long session. When it meets this on a session the reply has just
+  opened, Start fresh would not help: the model's context window cannot
+  hold OpenCode 2's own instructions and tools, so the reply says "This
+  model's context window is too small for OpenCode 2 to answer in. Choose a
+  model with a larger context window for this chat, then send your message
+  again."
+- **OpenCode 2 stays on when a model asks for a tool it does not have.**
+  OpenCode 2.5.1 refuses a call of one of its own tools that OpenAlgo keeps
+  out with words of its own, and nothing runs. OpenAlgo read that refusal as
+  a tool that ran, ended the reply and switched OpenCode off; it now reads
+  it as the refusal it is, and the reply goes on.
 - **OpenCode's sign-in commands stay on its row.** OpenCode keeps a sign-in
   for each provider, so its Engines row shows `opencode auth login` (to add
   a provider or replace a key) and `opencode auth logout` (to remove one)

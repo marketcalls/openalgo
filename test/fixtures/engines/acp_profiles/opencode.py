@@ -76,8 +76,16 @@ def refusal(_name: str, tools: list[str]) -> str:
     )
 
 
-def refusal_2(name: str, tools: list[str]) -> str:
-    return f"Tool '{name}' not found. Available tools: {', '.join(sorted(tools)) or 'none'}"
+#: opencode 2.5.1's tool input repair runs a call of these as the tool named
+#: here, so its refusal quotes that name.
+_REPAIRED_2 = {"bash": "shell", "Bash": "shell"}
+
+
+def refusal_2(name: str, _tools: list[str]) -> str:
+    return (
+        f'No tool named "{_REPAIRED_2.get(name, name)}" is currently available. '
+        "Please use a tool from the available tool list."
+    )
 
 
 SHAPE = acp_agent_server.Shape(

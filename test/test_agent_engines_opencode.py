@@ -30,6 +30,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     confine,
+    engine_sign_in_script,
     install_fakes,
     isolate,
     its_default_row,
@@ -2162,8 +2163,11 @@ def ready_model(client) -> int:
     return its_default_row("opencode")["id"]
 
 
-def turn_frames(client, model_id: int) -> list[dict]:
-    response = client.post(STREAM, json={"message": "What is INFY at?", "model_id": model_id})
+def turn_frames(client, model_id: int, conversation_id: int | None = None) -> list[dict]:
+    chat = {} if conversation_id is None else {"conversation_id": conversation_id}
+    response = client.post(
+        STREAM, json={"message": "What is INFY at?", "model_id": model_id, **chat}
+    )
     return [
         json.loads(line[len("data: ") :])
         for line in response.get_data(as_text=True).splitlines()
@@ -2403,6 +2407,58 @@ def test_an_order_without_a_progress_token_is_refused_and_the_trader_never_asked
 SECOND = "2.5.1"
 
 
+def sessions_asked(home: Path) -> list[str]:
+    path = home / ".oa-fake" / "opencode-rpc.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    asked = (json.loads(line).get("method") for line in lines if line)
+    return [
+        method for method in asked if method in ("session/new", "session/resume", "session/load")
+    ]
+
+
+@requires_agno
+def test_a_chat_opencode_2_could_not_compact_goes_on_after_a_fresh_start(client, engines):
+    model_id = ready_model(client)
+    second_release(engines.home, turn="happy")
+    confine("opencode")
+    conversation_id = turn_frames(client, model_id)[0]["conversation_id"]
+    set_knobs(
+        engines.home,
+        "opencode",
+        version=SECOND,
+        turn="error-said",
+        message="Internal error: Compaction produced no summary",
+    )
+
+    failed = turn_frames(client, model_id, conversation_id)
+    status, body = ask(client, "post", f"/agent/api/conversations/{conversation_id}/fresh-start")
+    set_knobs(engines.home, "opencode", version=SECOND, turn="happy")
+    asked_before = len(sessions_asked(engines.home))
+    answered = turn_frames(client, model_id, conversation_id)
+
+    (error,) = [frame for frame in failed if frame["type"] == "error"]
+    assert (error["kind"], error["message"]) == ("provider", opencode.COMPACTION_FAILED)
+    assert "Start fresh" in error["message"]
+    assert status == 200, body
+    assert answered[-1] == {"type": "done", "reason": "stop"}, answered
+    assert sessions_asked(engines.home)[asked_before:] == ["session/new"]
+
+
+@requires_agno
+def test_a_first_chat_turn_opencode_2_could_not_compact_names_the_models_window(client, engines):
+    model_id = ready_model(client)
+    second_release(
+        engines.home, turn="error-said", message="Internal error: Compaction produced no summary"
+    )
+    confine("opencode")
+
+    failed = turn_frames(client, model_id)
+
+    (error,) = [frame for frame in failed if frame["type"] == "error"]
+    assert (error["kind"], error["message"]) == ("provider", opencode.WINDOW_TOO_SMALL)
+    assert "Start fresh" not in error["message"] and "larger context window" in error["message"]
+
+
 def second_release(home: Path, **knobs: Any) -> None:
     """The fake OpenCode as opencode 2.5.1, checked again."""
     set_knobs(home, "opencode", version=SECOND, **knobs)
@@ -2549,6 +2605,60 @@ class TestSecondRelease:
         assert opencode.refusal_tools("Tool 'bash' ran.") is None
 
     @pytest.mark.parametrize(
+        ("text", "name", "refused"),
+        [
+            (
+                'No tool named "bash" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "Bash",
+                True,
+            ),
+            (
+                'No tool named "shell" is currently available. '
+                "Please use a tool from the available tool list.",
+                "read",
+                False,
+            ),
+            (
+                'No tool named "read" is currently available. '
+                "Please use a tool from the available tool list.",
+                "bash",
+                False,
+            ),
+            (
+                'No tool named "oa_1a2b3c4d_get_quote" is currently available. '
+                "Please use a tool from the available tool list.",
+                "oa_1a2b3c4d_get_quote",
+                False,
+            ),
+            (
+                'No tool named "bash" is currently available. '
+                "Please use a tool from the available tool list.\nand it ran",
+                "bash",
+                False,
+            ),
+            ('Done. No tool named "bash" is currently available.', "bash", False),
+        ],
+    )
+    def test_its_runners_refusal_counts_for_that_very_call_of_a_tool_not_offered(
+        self, text, name, refused
+    ):
+        assert opencode.unoffered_refused_2(text, name, {}) is refused
+        assert opencode.refusal_tools(text) is None
+
+    @pytest.mark.parametrize(
         ("kind", "words", "final"),
         [
             ("provider.free-limit", "Free usage limit reached.", True),
@@ -2662,6 +2772,35 @@ def test_an_older_opencode_2_reads_as_one_to_update(client, engines):
 
     assert row["version"] == "2.4.0" and row["needs_update"] is True
     assert SECOND in row["reason"]
+
+
+@pytest.mark.parametrize("release", [None, SECOND])
+def test_the_sign_in_the_docker_installer_prints_is_the_one_agent_settings_shows(
+    engines, capsys, release
+):
+    """For the OpenCode installed, the installer prints the sign-in Agent settings
+    shows: the plain ``auth login`` on the trader's own data, on 1.x and 2.x
+    alike. Only ``--version`` runs."""
+    if release is not None:
+        second_release(engines.home)
+    rows = discovery.engine_rows(remote_client=True)["engines"]
+    shown = next(row for row in rows if row["kind"] == "opencode")["sign_in_command"]
+    asked = len(calls(engines.home, "opencode"))
+
+    assert engine_sign_in_script().main(["opencode"]) == 0
+
+    assert capsys.readouterr().out == f"{shown}\n"
+    assert [call["argv"] for call in calls(engines.home, "opencode")[asked:]] == [["--version"]]
+    assert shown.endswith(" auth login") and "--standalone" not in shown
+    assert str(procs.private_home_path(SPEC_2)) not in shown
+
+
+def test_the_docker_installer_prints_no_sign_in_for_an_engine_not_installed(engines, capsys):
+    script = engine_sign_in_script()
+
+    assert script.main(["claude_code"]) == 1
+    assert script.main(["no_such_engine"]) == 2
+    assert capsys.readouterr().out == ""
 
 
 @requires_agno
