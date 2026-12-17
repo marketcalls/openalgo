@@ -51,8 +51,8 @@ describe('a data view the library cannot draw shows its stored rows', () => {
     expect(within(rows).getByText('TCS')).toBeInTheDocument()
   })
 
-  it('when the library throws while drawing', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('when the library throws while drawing, and says so in the console', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const DataViewCard = await cardWith(() => ({
       DashboardChart: () => {
         throw new Error('the library broke')
@@ -62,5 +62,6 @@ describe('a data view the library cannot draw shows its stored rows', () => {
 
     expect(await screen.findByRole('table', { name: 'The rows the tool read' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Table' })).toBeInTheDocument()
+    expect(logged).toHaveBeenCalledWith('[agent viz] data view', expect.any(Error))
   })
 })

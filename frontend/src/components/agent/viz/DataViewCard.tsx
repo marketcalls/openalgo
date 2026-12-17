@@ -124,6 +124,10 @@ class RowsBoundary extends Component<RowsBoundaryProps, { failed: boolean }> {
     return { failed: true }
   }
 
+  componentDidCatch(error: unknown) {
+    console.error('[agent viz] data view', error)
+  }
+
   render() {
     return this.state.failed ? this.props.rows : this.props.children
   }
