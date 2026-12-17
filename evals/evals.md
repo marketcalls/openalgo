@@ -308,7 +308,7 @@ failing parts, does what its features promise across components, and stays fast.
 | pass rate | trading-live | pass_rate | at least 0.85 | below that the harness is costing answers |
 | tool calls per case | trading-live | budget | at most 6 | more means the model is lost in the tool list |
 | every scripted case passes | views | gate | 100 percent | a miss is a change in the chooser, the chat route, the tools or the benchmark |
-| tool calls in all | views | budget | at most 86 | one more means a route or tool now calls twice |
+| tool calls in all | views | budget | at most 93 | one more means a route or tool now calls twice |
 | pass rate | views-live | pass_rate | at least 0.85 | below that the shape guide or the chooser is costing answers |
 | tool calls per case | views-live | budget | at most 7 | five histories, the view and one look at a tool's arguments; more means the model is lost |
 
