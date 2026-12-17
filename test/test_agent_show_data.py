@@ -309,6 +309,28 @@ class TestShowData:
         assert spec["chart"]["currency"] == "INR"
         assert spec["table"]["columns"][1]["currency"] == "INR"
 
+    def test_a_read_s_exchange_sets_the_session_it_is_in_progress_for(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent import data_shapes
+
+        today = 1_797_489_000.0
+        monkeypatch.setattr(data_shapes, "_now", lambda: today + 8 * 3600)
+        context, sink, results = turn()
+        bars = [
+            {"timestamp": today - (2 - i) * 86400 - 12 * 3600 + 9 * 3600, "volume": 5.0 + i}
+            for i in range(3)
+        ]
+        results.stamp(
+            "get_history",
+            block({"status": "success", "data": bars}, tool="get_history"),
+            {"symbol": "CRUDEOIL", "exchange": "MCX"},
+        )
+
+        show(context, "series", R1)
+
+        assert drawn(sink).spec["chart"]["forecast_from"] == "2026-12-17"
+
     def test_a_connector_s_money_that_names_no_currency_carries_none(self) -> None:
         context, sink, results = turn()
         rows = [{"symbol": "AAPL", "pnl": 120.0}, {"symbol": "MSFT", "pnl": 80.0}]
