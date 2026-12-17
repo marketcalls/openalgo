@@ -867,6 +867,7 @@ def probe_engine(
             env=child_env(spec, "models", search_path=search, tmp_dir=tmp, source=source),
             cwd=cwd,
             fresh=fresh_models,
+            version=chosen.version,
         )
         if spec.models.signs_in and sign_in.signed_in is True:
             sign_in = signed_in_by_models(spec, sign_in, models)
@@ -1663,10 +1664,12 @@ def _iso(stamp: float | None) -> str | None:
     return datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _model_option(model: EngineModel) -> dict[str, str]:
-    option = {"id": model.id, "label": model.label}
+def _model_option(model: EngineModel) -> dict[str, Any]:
+    option: dict[str, Any] = {"id": model.id, "label": model.label}
     if model.group:
         option["group"] = model.group
+    if model.levels:
+        option["levels"] = list(model.levels)
     return option
 
 

@@ -9,6 +9,9 @@ Adds the tables backing the LLM agent, all prefixed ``ag_``:
 - ag_setting          key/value agent settings, so a new setting needs no migration
 - ag_bot              one row per bot: its instructions, model and tool scope
 - ag_conversation     what the chat and chart surfaces list
+- ag_conversation_id_floor
+                      the highest id a conversation was given, so a deleted
+                      chat's id is never given to a new one
 - ag_message          what those surfaces render
 - ag_queued_message   a question typed while its chat answered, sent next
 - ag_uploaded_skill   a skill pack the trader uploaded: its SKILL.md and text pages
@@ -136,6 +139,7 @@ TABLES = (
     "ag_skill_change",
     "ag_uploaded_skill",
     "ag_conversation",
+    "ag_conversation_id_floor",
     "ag_message",
     "ag_queued_message",
     "ag_check_back",

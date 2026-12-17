@@ -77,6 +77,21 @@ session start agy unpacks its built-in plugins under
 ``<home>/.gemini/antigravity-cli/builtin``; :func:`prepare` removes their
 folder, which agy does not restore while its checksum file stands.
 
+Its models are those a session of its own offers (``models.py``): agy started
+as for a turn, its home prepared, a session opened with no MCP server and
+never prompted. agy 1.5.31 offers them in the ``model`` select of a
+session's ``configOptions``, by name, and the current model's thinking levels
+in ``thought_level`` (``none`` to ``max``); the listing switches that session
+to each model in turn to learn its levels, which agy keeps for that session
+alone. agy 1.5.31 offers no ``session/close`` and keeps every session it
+opened as a conversation (:data:`CONVERSATIONS`), so once agy has stopped
+:func:`forget_session` removes the listing's own. A turn on a chosen model
+switches its session to it with ``session/set_config_option``, then sets the
+trader's reasoning as the model's ``thought_level``, the level the model
+offers nearest it (``AcpLaunch.effort_option``). agy 1.5.31 sends its command
+list again after each switch, and each list must pass the same check as the
+first.
+
 ``agy acp`` 1.5.30 takes neither ``--disable-slash-commands`` nor
 ``--disable-memory`` (it exits with its usage). It offers its own commands in
 every session (``/swarm``, ``/browser``, its skills); the ACP core never sends
@@ -118,6 +133,7 @@ from services.agent.engines.spec import (
     EngineSpec,
     Install,
     InstallStep,
+    ModelList,
     PastedCode,
     SafetyTestWording,
     SignIn,
@@ -216,6 +232,12 @@ WORKSPACE_FOLDERS = (".agents", ".agent", "_agents", "_agent")
 HOME_FOLDERS = (".gemini", *WORKSPACE_FOLDERS)
 #: Where agy 1.5.30 keeps plugins under ``<home>/.gemini``.
 PLUGIN_FOLDERS = (("antigravity-cli", "builtin", "plugins"), ("config", "plugins"))
+#: Where agy 1.5.31 keeps each conversation under ``<home>/.gemini``: ``<id>.db``,
+#: with SQLite's ``-wal`` and ``-shm`` beside it, the three files its
+#: ``trajectorystore.SqliteStore.Delete`` removes.
+CONVERSATIONS = ("antigravity-cli", "conversations")
+CONVERSATION_FILES = (".db", ".db-wal", ".db-shm")
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 
 #: The tools of its own agy 1.5.30 keeps for an agent with excludeDefaultComponents.
 KEPT_TOOLS = ("list_resources", "read_resource", "manage_task")
@@ -344,6 +366,55 @@ def prepare(env: Mapping[str, str]) -> None:
     for *parents, name in PLUGIN_FOLDERS:
         _remove(_inside(home, folder.joinpath(*parents)) / name)
     _write_agents(home, folder.joinpath(*AGENTS_FOLDER))
+
+
+def forget_session(env: Mapping[str, str], session_id: str) -> None:
+    """Remove the conversation agy kept of ``session_id`` in the home ``env`` names:
+    that session's own files, by their exact names (Windows matches a name in any
+    case), never another's, nor anything through a link.
+
+    Raises:
+        OSError: The conversations folder leads out of the home, or a file
+            could not be removed.
+    """
+    if not _CONVERSATION_ID.fullmatch(session_id):
+        return
+    folder = gemini_dir(env)
+    conversations = folder.joinpath(*CONVERSATIONS)
+    on_the_way = (folder.parent, folder, conversations.parent, conversations)
+    if any(_is_link(path) for path in on_the_way):
+        return
+    if not conversations.is_dir():
+        return
+    _inside(folder.parent, conversations)
+    names = {f"{session_id}{suffix}" for suffix in CONVERSATION_FILES}
+    with os.scandir(conversations) as entries:
+        own = [
+            Path(entry.path)
+            for entry in entries
+            if entry.name in names and entry.is_file(follow_symlinks=False)
+        ]
+    for path in own:
+        path.unlink()
+
+
+def sign_in_stamp() -> tuple[tuple[str, int, int], ...]:
+    """The modification time and size of each sign-in file in OpenAlgo's home for
+    agy, looked at without opening one: signing in again, to any account, changes
+    them.
+
+    Raises:
+        OSError: A sign-in file could not be looked at.
+        procs.ScratchRootError: The scratch root is not safe to use.
+    """
+    found = []
+    for path in _sign_in_files(procs.private_home_path(SPEC) / "home"):
+        try:
+            info = os.stat(path)
+        except FileNotFoundError:
+            continue
+        found.append((str(path), info.st_mtime_ns, info.st_size))
+    return tuple(found)
 
 
 def call_name(update: Mapping[str, Any]) -> str | None:
@@ -743,9 +814,11 @@ SPEC = EngineSpec(
             "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
         }
     },
+    models=ModelList(live_args=LAUNCH_ARGS),
     launch=AcpLaunch(
         args=LAUNCH_ARGS,
         model_option="model",
+        effort_option="thought_level",
         own_calls_end_first=True,
         error_sentence=error_sentence,
         prepare=prepare,
@@ -780,4 +853,5 @@ SPEC = EngineSpec(
     memory_cap_mb=4096,
     private_home=True,
     private_home_kept=True,
+    hooks={"forget_session": forget_session, "sign_in_stamp": sign_in_stamp},
 )
