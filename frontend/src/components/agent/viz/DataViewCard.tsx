@@ -106,6 +106,7 @@ function ViewNotes({
   return (
     <>
       {indexedAt && <Note>Indexed to 100 at {indexedAt}</Note>}
+      {onChart && view.notes.map((note) => <Note key={note}>{note}</Note>)}
       {view.reason && <Note>Shown as a table: {view.reason}</Note>}
       {leftOut(view.table, view.reason).map((note) => (
         <Note key={note}>{note}</Note>
@@ -137,10 +138,12 @@ function leftOut(table: DataTable, reason: string | null): string[] {
 
 const VIEW_NAMES: Record<string, string> = {
   rank_bars: 'Ranking',
+  bars: 'Values',
   diverging_bars: 'Change',
   donut: 'Parts of a whole',
   stacked_bars: 'Parts over time',
   lines: 'Over time',
+  small_multiples: 'Over time',
   dumbbell: 'Before and after',
   meter: 'In its range',
   compare: 'Side by side',

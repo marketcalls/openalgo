@@ -42,13 +42,20 @@ export interface DataTable {
 interface Labelled {
   labels: string[]
   format: FigureFormat
+  /** The three-letter currency of money figures; none when the read does not say. */
+  currency?: string | null
 }
 
 export interface Bars extends Labelled {
-  view: 'rank_bars' | 'diverging_bars'
+  view: 'rank_bars' | 'diverging_bars' | 'bars'
   values: number[]
   valueLabel: string
+  /** For a ranking: the top N its Leaderboard keeps of every row it is given. */
+  limit?: number | null
 }
+
+/** How the library's TimeSeries draws a figure over time. */
+export type TimeMark = 'line' | 'area' | 'bar'
 
 export interface Donut extends Labelled {
   view: 'donut'
@@ -65,6 +72,11 @@ export interface Series {
 export interface Stacked extends Labelled {
   view: 'stacked_bars'
   series: Series[]
+  type?: TimeMark
+  /** `percent` stacks each part's share of the whole. */
+  stacked?: true | 'percent'
+  /** The label of a last period still in progress, drawn dashed. */
+  forecastFrom?: string | null
 }
 
 export interface Lines extends Labelled {
@@ -74,6 +86,15 @@ export interface Lines extends Labelled {
   rebased: boolean
   /** The time the lines are indexed to 100 at, when they are. */
   indexedAt: string | null
+  type?: TimeMark
+  /** The label of a last period still in progress, drawn dashed. */
+  forecastFrom?: string | null
+}
+
+export interface SmallMultiples extends Labelled {
+  view: 'small_multiples'
+  series: Series[]
+  type?: 'line' | 'area'
 }
 
 export interface Dumbbell extends Labelled {
@@ -108,7 +129,16 @@ export interface Hero {
   format: FigureFormat
 }
 
-export type DataChart = Bars | Donut | Stacked | Lines | Dumbbell | Meter | Compare | Hero
+export type DataChart =
+  | Bars
+  | Donut
+  | Stacked
+  | Lines
+  | SmallMultiples
+  | Dumbbell
+  | Meter
+  | Compare
+  | Hero
 
 export interface DataSource {
   label: string
@@ -124,6 +154,8 @@ export interface ChosenView {
   /** Why the result is a table instead, when it is one. */
   reason: string | null
   chart: DataChart | null
+  /** What the reader should know about the chart, a line each. */
+  notes: string[]
   table: DataTable
   sources: DataSource[]
 }
@@ -163,6 +195,20 @@ function text(value: unknown, fallback = ''): string {
   return asText(value) ?? fallback
 }
 
+const CURRENCY_CODE = /^[A-Z]{3}$/
+
+function currencyCode(value: unknown): string | null {
+  return typeof value === 'string' && CURRENCY_CODE.test(value) ? value : null
+}
+
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
+}
+
+function timeMark(value: unknown): TimeMark | undefined {
+  return value === 'line' || value === 'area' || value === 'bar' ? value : undefined
+}
+
 function series(value: unknown, length: number): Series[] | null {
   if (!Array.isArray(value) || value.length === 0) return null
   const read: Series[] = []
@@ -180,27 +226,59 @@ function readChart(view: string, value: unknown): DataChart | null {
   if (!chart) return null
   const labels = strings(chart.labels)
   const shown = format(chart.format)
+  const currency = currencyCode(chart.currency)
   switch (view) {
     case 'rank_bars':
-    case 'diverging_bars': {
+    case 'diverging_bars':
+    case 'bars': {
       const values = labels && numbers(chart.values, labels.length)
       if (!labels || !values || labels.length === 0) return null
-      return { view, labels, values, valueLabel: text(chart.value_label), format: shown }
+      return {
+        view,
+        labels,
+        values,
+        valueLabel: text(chart.value_label),
+        format: shown,
+        currency,
+        limit: view === 'rank_bars' ? count(chart.limit) : null,
+      }
     }
     case 'donut': {
       const values = labels && numbers(chart.values, labels.length)
       const total = finite(chart.total)
       if (!labels || !values || total === null || labels.length === 0) return null
-      return { view, labels, values, total, valueLabel: text(chart.value_label), format: shown }
+      const valueLabel = text(chart.value_label)
+      return { view, labels, values, total, valueLabel, format: shown, currency }
     }
     case 'stacked_bars':
-    case 'lines': {
+    case 'lines':
+    case 'small_multiples': {
       const lines = labels && series(chart.series, labels.length)
       if (!labels || !lines || labels.length < 2) return null
-      if (view === 'stacked_bars') return { view, labels, series: lines, format: shown }
+      const type = timeMark(chart.type)
+      if (view === 'small_multiples') {
+        const panel = type === 'line' ? 'line' : 'area'
+        return { view, labels, series: lines, format: shown, currency, type: panel }
+      }
+      const forecast = asText(chart.forecast_from)
+      const forecastFrom = forecast !== null && labels.includes(forecast) ? forecast : null
+      if (view === 'stacked_bars') {
+        const stacked = chart.stacked === 'percent' ? 'percent' : true
+        return { view, labels, series: lines, format: shown, currency, type, stacked, forecastFrom }
+      }
       const rebased = chart.rebased === true
       const indexedAt = rebased ? asText(chart.indexed_at) : null
-      return { view, labels, series: lines, rebased, indexedAt, format: shown }
+      return {
+        view,
+        labels,
+        series: lines,
+        rebased,
+        indexedAt,
+        format: shown,
+        currency,
+        type,
+        forecastFrom,
+      }
     }
     case 'dumbbell': {
       const before = labels && numbers(chart.before, labels.length)
@@ -214,6 +292,7 @@ function readChart(view: string, value: unknown): DataChart | null {
         beforeLabel: text(chart.before_label, 'Before'),
         afterLabel: text(chart.after_label, 'After'),
         format: shown,
+        currency,
       }
     }
     case 'meter': {
@@ -308,6 +387,7 @@ export function readDataView(spec: unknown): ChosenView | null {
   if (!record || !table) return null
   const asked = text(record.view, 'table')
   const chart = asked === 'table' ? null : readChart(asked, record.chart)
+  const notes = chart ? (strings(asRecord(record.chart)?.notes) ?? []) : []
   const sources = Array.isArray(record.sources)
     ? record.sources
         .map(asRecord)
@@ -323,6 +403,7 @@ export function readDataView(spec: unknown): ChosenView | null {
     asked: text(record.asked, asked),
     reason: asText(record.reason),
     chart,
+    notes,
     table,
     sources,
   }
@@ -395,17 +476,42 @@ function write(value: Lang): string {
     .join(', ')}}`
 }
 
-/** The library's format for one of ours: Indian digits come from the build's locale switch. */
-function libraryFormat(shown: FigureFormat, rebased = false): Lang {
+/**
+ * The library's format for one of ours: Indian digits come from the build's
+ * locale switch, and money is in its currency when the read says which.
+ */
+function libraryFormat(chart: Labelled, rebased = false): Lang {
   if (rebased) return { type: 'number', decimals: 1 }
-  switch (shown) {
+  switch (chart.format) {
     case 'percent':
       return { type: 'percent', decimals: 2 }
     case 'count':
       return { type: 'number', decimals: 0 }
+    case 'money':
+      return chart.currency
+        ? { type: 'currency', currency: chart.currency, decimals: 2 }
+        : { type: 'number', decimals: 2 }
     default:
       return { type: 'number', decimals: 2 }
   }
+}
+
+function seriesOf(lines: Series[]): Call[] {
+  return lines.map((line) => new Call('Series', [line.name, line.values]))
+}
+
+/** TimeSeries' arguments up to `forecastFrom`, the last, which it takes only when a period is in progress. */
+function timeSeries(chart: Lines | Stacked): Call {
+  const stacked = chart.view === 'stacked_bars' ? (chart.stacked ?? true) : false
+  const args: Lang[] = [
+    chart.labels,
+    seriesOf(chart.series),
+    chart.type ?? (chart.view === 'lines' ? 'line' : 'bar'),
+    libraryFormat(chart, chart.view === 'lines' && chart.rebased),
+    stacked,
+  ]
+  if (chart.forecastFrom) args.push(null, null, null, null, chart.forecastFrom)
+  return new Call('TimeSeries', args)
 }
 
 /** The two words a diverging bar's sides are named by. */
@@ -424,14 +530,24 @@ export const DIVERGING_SIDES = ['Up', 'Down'] as const
 export function dashboardMarkup(chart: DataChart, segmented = false): string | null {
   let root: Call
   switch (chart.view) {
-    case 'rank_bars':
-      root = new Call('Leaderboard', [chart.labels, chart.values, libraryFormat(chart.format)])
+    case 'rank_bars': {
+      const ranked: Lang[] = [chart.labels, chart.values, libraryFormat(chart)]
+      root = new Call('Leaderboard', chart.limit ? [...ranked, null, null, chart.limit] : ranked)
+      break
+    }
+    case 'bars':
+      root = new Call('Bars', [
+        chart.labels,
+        [new Call('Series', [chart.valueLabel || 'Value', chart.values])],
+        libraryFormat(chart),
+        'horizontal',
+      ])
       break
     case 'diverging_bars':
       root = new Call('Bars', [
         chart.labels,
         [new Call('Series', [chart.valueLabel || 'Change', chart.values])],
-        libraryFormat(chart.format),
+        libraryFormat(chart),
         'horizontal',
         false,
         'up',
@@ -443,17 +559,19 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
       root = new Call(segmented ? 'SegmentedBar' : 'Donut', [
         chart.labels,
         chart.values,
-        libraryFormat(chart.format),
+        libraryFormat(chart),
       ])
       break
     case 'stacked_bars':
     case 'lines':
-      root = new Call('TimeSeries', [
+      root = timeSeries(chart)
+      break
+    case 'small_multiples':
+      root = new Call('SmallMultiples', [
         chart.labels,
-        chart.series.map((line) => new Call('Series', [line.name, line.values])),
-        chart.view === 'lines' ? 'line' : 'bar',
-        libraryFormat(chart.format, chart.view === 'lines' && chart.rebased),
-        chart.view === 'stacked_bars',
+        seriesOf(chart.series),
+        chart.type ?? 'area',
+        libraryFormat(chart),
       ])
       break
     case 'dumbbell':
@@ -461,7 +579,7 @@ export function dashboardMarkup(chart: DataChart, segmented = false): string | n
         chart.labels,
         chart.before,
         chart.after,
-        libraryFormat(chart.format),
+        libraryFormat(chart),
         chart.beforeLabel,
         chart.afterLabel,
         'neutral',

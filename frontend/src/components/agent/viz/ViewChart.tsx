@@ -538,8 +538,6 @@ function CartesianChart({
 }
 
 const PIE_SIZE = 200
-/** Six chart colours, so a seventh slice would repeat one: the smallest share of the rest is one slice. */
-const MAX_SLICES = CHART_COLOURS.length
 
 function slicePath(radius: number, hole: number, start: number, end: number): string {
   const at = (r: number, angle: number) =>
@@ -570,16 +568,14 @@ function PieChart({
   label: string
 }) {
   const [hover, setHover] = useState<{ slice: number; x: number } | null>(null)
-  const slices = useMemo(() => {
-    const kept = names.flatMap((name, index) => {
-      const value = values[index]
-      return value !== null && value > 0 ? [{ name, value }] : []
-    })
-    if (kept.length <= MAX_SLICES) return kept
-    const largest = [...kept].sort((a, b) => b.value - a.value)
-    const rest = largest.slice(MAX_SLICES - 1).reduce((sum, slice) => sum + slice.value, 0)
-    return [...largest.slice(0, MAX_SLICES - 1), { name: 'Other', value: rest }]
-  }, [names, values])
+  const slices = useMemo(
+    () =>
+      names.flatMap((name, index) => {
+        const value = values[index]
+        return value !== null && value > 0 ? [{ name, value }] : []
+      }),
+    [names, values]
+  )
   const total = slices.reduce((sum, slice) => sum + slice.value, 0)
   if (total <= 0) return null
 

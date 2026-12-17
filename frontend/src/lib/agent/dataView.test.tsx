@@ -4,7 +4,7 @@ import path from 'node:path'
 import { library, ThemeProvider } from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
 import { render } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   DASHBOARD_FORMAT_MODULE,
   INDIAN_NUMBERS,
@@ -316,7 +316,9 @@ describe("the view is written by the dashboard library's own rules", () => {
       forecastFrom: '2026-12-17',
     })
 
-    expect(markup).toContain('"area", {"type": "number", "decimals": 0}, false, null, null, null, null, "2026-12-17")')
+    expect(markup).toContain(
+      '"area", {"type": "number", "decimals": 0}, false, null, null, null, null, "2026-12-17")'
+    )
   })
 
   it('passes a ranking whole with the top N as the Leaderboard limit', () => {
@@ -329,7 +331,9 @@ describe("the view is written by the dashboard library's own rules", () => {
       limit: 5,
     })
 
-    expect(markup).toContain(`Leaderboard(${listed(EIGHT)}, [8, 7, 6, 5, 4, 3, 2, 1], {"type": "number", "decimals": 0}, null, null, 5)`)
+    expect(markup).toContain(
+      `Leaderboard(${listed(EIGHT)}, [8, 7, 6, 5, 4, 3, 2, 1], {"type": "number", "decimals": 0}, null, null, 5)`
+    )
   })
 
   it('draws values across categories as plain horizontal bars', () => {
@@ -341,7 +345,9 @@ describe("the view is written by the dashboard library's own rules", () => {
       format: 'number',
     })
 
-    expect(markup).toContain('Bars(["Banks", "IT"], [Series("PE", [14.2, 27.9])], {"type": "number", "decimals": 2}, "horizontal")')
+    expect(markup).toContain(
+      'Bars(["Banks", "IT"], [Series("PE", [14.2, 27.9])], {"type": "number", "decimals": 2}, "horizontal")'
+    )
   })
 
   it('draws more series than one chart tells apart as small multiples', () => {
@@ -390,10 +396,25 @@ describe("the view is written by the dashboard library's own rules", () => {
     expect(container.textContent).toContain('1 part not drawn, zero or below: Hedge')
   })
 
+  const year = new Date().getFullYear()
   it.each([
-    ['a month', ['2025-10', '2025-11'], 'Nov 2025'],
-    ['a day', ['2026-12-07', '2026-12-08'], 'Dec 7'],
+    ['a month', ['2025-10', '2025-11'], ['Oct 2025', 'Nov 2025']],
+    ['a day', [`${year}-12-07`, `${year}-12-08`], ['Dec 7', 'Dec 8']],
   ])('writes %s on the time axis as the library reads dates', (_what, labels, shown) => {
+    const box = { width: 640, height: 320, top: 0, left: 0, right: 640, bottom: 320, x: 0, y: 0 }
+    const sized = [
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+        ...box,
+        toJSON: () => box,
+      }),
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(box.width),
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(box.height),
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(box.width),
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(box.height),
+    ]
+    onTestFinished(() => {
+      for (const spy of sized) spy.mockRestore()
+    })
     const { container } = draw(
       dashboardMarkup({
         view: 'lines',
@@ -406,7 +427,11 @@ describe("the view is written by the dashboard library's own rules", () => {
       }) ?? ''
     )
 
-    expect(container.textContent).toContain(shown)
+    const read = [...container.querySelectorAll('svg text')].map((tick) =>
+      [...tick.querySelectorAll('tspan')].map((line) => line.textContent).join(' ')
+    )
+    expect(read).toContain(shown[1])
+    expect(read.filter((tick) => labels.includes(tick))).toEqual([])
   })
 })
 
@@ -433,8 +458,16 @@ describe('reading what the chooser sends', () => {
 
   it('reads a ranking limit and a money currency, and refuses a currency that is no code', () => {
     const chart = { labels: ['A', 'B'], values: [2, 1], format: 'money', limit: 1 }
-    const rupees = readDataView({ view: 'rank_bars', chart: { ...chart, currency: 'INR' }, table: TABLE })
-    const words = readDataView({ view: 'rank_bars', chart: { ...chart, currency: 'rupees' }, table: TABLE })
+    const rupees = readDataView({
+      view: 'rank_bars',
+      chart: { ...chart, currency: 'INR' },
+      table: TABLE,
+    })
+    const words = readDataView({
+      view: 'rank_bars',
+      chart: { ...chart, currency: 'rupees' },
+      table: TABLE,
+    })
 
     expect(rupees?.chart).toMatchObject({ limit: 1, currency: 'INR' })
     expect(words?.chart).toMatchObject({ currency: null })
