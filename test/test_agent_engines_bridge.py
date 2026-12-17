@@ -492,6 +492,19 @@ def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by
     assert {"get_option_chain", "plot_payoff", "draw_trendline", "clear_drawings"} <= named
 
 
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_every_tool_that_draws_figures_is_sent_whole_on_both_surfaces(bridge, switches, surface):
+    """A view tool sent by name is never opened, so the model never reads which figures it
+    draws: the chat 106 refusal of a web shareholding chart on Claude Code."""
+    switches["mcp"] = True
+    with bridge.open_session(_context(surface=surface), defer_tools=True) as session:
+        marks = {tool["name"]: tool.get("_meta") for tool in session.listing}
+
+    for name in ("show_data", "render_ui", prompts.UI_GUIDE_TOOL):
+        assert name in marks, name
+        assert marks[name] is None, f"{name} is sent by name on {surface}"
+
+
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
     from services.agent.tools.orders import MUTATING_TOOLS
 

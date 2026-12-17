@@ -364,13 +364,35 @@ fix, live in [docs/releases](releases/).
   while the answer is spoken. Telegram and WhatsApp get the view's table as
   text, and a routine's report and a check-back's answer carry it after their
   text.
-- **What is not drawn.** Figures from a web search or a web page, and a
-  result from an earlier turn or another chat. A read that left rows out (a
+- **What is not drawn here.** Figures from a web search or a web page, which
+  are drawn as a view that cites the page instead (see the next stanza), and
+  a result from an earlier turn or another chat. A read that left rows out (a
   long history, a page of a connector's answer, a query that matched more)
   is shown as a table that says what it left out, never ranked or totalled.
   A before and after whose two marks would overlap, such as five stocks' day
   lows and highs at very different prices, is a table that says so. A saved
   view or page is not a source yet.
+
+### Agent: charts of figures from the web draw again, on every model
+
+- **Ask for a chart of figures from the web and get one.** "Get the
+  shareholding pattern of RELIANCE and visualise it" draws a donut again,
+  with a Sources line naming the site the figures came from. From 14 December
+  the assistant refused this with "Charts here only work from broker or
+  exchange data".
+- **Every model and surface.** API models, Claude Code, Codex, Antigravity
+  and OpenCode, on the chat page and in the /trading Assistant panel. Claude
+  Code now gets the chart tools whole on both surfaces, so it never has to
+  look one up first, and the panel beside the chart draws one compact view
+  instead of saying it cannot.
+- **Labelled, always.** Figures from a page opened this turn are cited with
+  that page; figures you gave or the assistant worked out say "Numbers typed
+  by the assistant". Prices, candles, open interest and Greeks are still
+  read from data, never typed. Figures a tool read are still drawn by the
+  tool from its stored result, never retyped.
+- **Telegram and WhatsApp get the figures as text.** A reply in a chat app
+  no longer draws a view the trader cannot see or tells them to look for
+  one: the figures come as a short table in the message.
 
 ### Agent: Claude Code and Codex in the Docker install
 

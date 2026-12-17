@@ -126,6 +126,16 @@ describe('the guide', () => {
     expect(guide).toContain('Never type a price')
   })
 
+  it('charts web figures as a cited donut and a read with Query, its numbers raw', () => {
+    const donut = guide.match(/^chart = Chart\("donut".*$/m)?.[0] ?? ''
+    expect(donut).not.toBe('')
+    expect(guide.split(donut)[1]).toMatch(/^src = WebSources\(/m)
+    expect(guide).toMatch(/^chart = Chart\("bar", g\.rows,/m)
+    expect(guide).not.toMatch(/^\w+ = (Table|Chart)\(.*"\d+(\.\d+)?%"/m)
+    expect(guide).toContain('Numbers typed by the assistant')
+    expect(guide).toContain('bound with Query, never copied')
+  })
+
   it('draws a price over time with Candlestick, never Chart, and a trend against its reference', () => {
     expect(guide).toContain('chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)')
     expect(guide).toContain('never with Chart')

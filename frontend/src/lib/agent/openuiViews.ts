@@ -313,7 +313,7 @@ export function viewToolSpecs(registry: ViewRegistry): ToolSpec[] {
 
 /** The rules a view is written by, added to the Intelligent UI library's own. */
 export const AGENT_UI_RULES: readonly string[] = [
-  'Every market or account figure in a view comes from a Query, a market component, a tool result you received, or a figure the operator gave you. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.',
+  'A figure a Query can read is bound with Query, never copied into the view, and prices come from a market component. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.',
   'Query defaults are always empty: {} or [] or null. The card shows defaults as if they were read, so a default holding data is a typed number in disguise and is refused.',
   'No URLs, links or images anywhere but the page addresses in WebSources. Title a card with literal figures for what it is, e.g. "Example allocation".',
 ]
@@ -382,15 +382,21 @@ chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expir
 chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
 call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {})
 buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.matches[0].lotsize), "outline")`,
-  `A connector tool set to Allow:
+  `A connector tool set to Allow, charted and listed from the same read:
 
-root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), table])
+root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), chart, table])
 g = Query("mcp:screener/top_gainers", {}, {})
+chart = Chart("bar", g.rows, "symbol", ["change"])
 table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))`,
-  `Figures from a page you opened this turn, cited at the address you opened:
+  `Shareholding from a page you opened this turn, as a donut cited at the address you opened:
+
+root = Col([Title("RELIANCE shareholding", "lg"), Caption("Percent of shares, latest quarter"), chart, src])
+chart = Chart("donut", [{holder: "Promoters", pct: 50.1}, {holder: "FIIs", pct: 19.2}, {holder: "DIIs", pct: 19.5}, {holder: "Public", pct: 11.2}], "holder", ["pct"], "percent")
+src = WebSources([{url: "https://example.com/reliance-shareholding", title: "Shareholding pattern"}])`,
+  `Figures from a page you opened this turn, raw numbers shown with @Format:
 
 root = Col([Title("RBI policy decision", "lg"), table, src])
-table = Table(["Rate", "Now", "Before"], [["Repo", "5.25%", "5.50%"], ["CRR", "3.0%", "3.0%"]])
+table = Table(["Rate", "Now", "Before"], [["Repo", @Format(5.25, "percent"), @Format(5.5, "percent")], ["CRR", @Format(3, "percent"), @Format(3, "percent")]])
 src = WebSources([{url: "https://example.com/rbi-policy", title: "Monetary policy statement"}])`,
 ]
 
@@ -420,7 +426,7 @@ const DATA_SECTION = `## Data in a view
 2. Query defaults are always empty ({} or [] or null), and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]). A price over time is a Candlestick, never a Chart.
 4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {}). Its fields are the ones it returned to you.
-5. Literal numbers are only for figures the operator gave you, a tool result you received, or a page you opened this turn; cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant".`
+5. A figure a read here can bring is bound with Query, never copied. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working, such as a company's shareholding or other fundamentals from the web: cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%"): show them with @Format, or a Chart's format.`
 
 /** Sections of OpenUI's generated guide a view does not use, by heading. */
 const DROPPED_SECTIONS = /^## (Mutation|Forms|Data Workflow|Interactive Filters|Action|Hoisting)\b/

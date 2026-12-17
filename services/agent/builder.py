@@ -1029,7 +1029,13 @@ def tool_prompt_sections(
             approvals=approvals,
             connectors=context.connectors,
         ),
+        *_chat_app_sections(context),
     ]
+
+
+def _chat_app_sections(context: ToolContext) -> list[prompts.PromptSection]:
+    """The chat app section, in a turn a paired chat app started."""
+    return [prompts.CHAT_APP_SECTION] if context.in_chat_app else []
 
 
 @dataclass(frozen=True)
@@ -1354,6 +1360,7 @@ def build_agent(
     taught = command_prompt.section(context.commands, command_levels.API)
     if taught is not None:
         tool_sections.append(taught)
+    tool_sections.extend(_chat_app_sections(context))
 
     told = switches_told(context)
     system_prompt = prompts.build_system_prompt(

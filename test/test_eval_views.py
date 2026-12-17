@@ -41,8 +41,13 @@ def drawn(view: str, reason: str | None = None, rows: list | None = None, **char
     )
 
 
+def cited(pages: list[str], answer: str = "The donut shows it.") -> Turn:
+    """A turn that drew one render_ui view citing ``pages``."""
+    return Turn(done="stop", answer=answer, views=[{"view": "ui", "pages": pages}])
+
+
 class TestCases:
-    def test_forty_questions_cover_every_shape_connectors_and_what_is_never_drawn(self):
+    def test_the_questions_cover_every_shape_connectors_the_web_and_what_is_never_drawn(self):
         cases = load_cases(file="views.json")
         asked = {
             step["args"]["shape"]
@@ -51,7 +56,7 @@ class TestCases:
             if step.get("call") == "show_data"
         }
 
-        assert len(cases) == 40
+        assert len(cases) == 42
         assert SHAPES | {"auto"} <= asked
         assert any(case.get("connectors") for case in cases)
         assert {case["id"] for case in cases if case.get("no_view")} == {
@@ -59,6 +64,18 @@ class TestCases:
             "never-web",
         }
         assert all(case.get("reason") for case in cases if case["group"] == "fallback")
+        web = [case for case in cases if case["group"] == "web"]
+        assert {case.get("surface", "chat") for case in web} == {"chat", "chart"}
+        for case in web:
+            assert case["web"] and case["view"] == "ui" and case["cites"] and case["no_table"]
+            called = [step.get("call") for step in case["script"]]
+            assert called[:3] == ["web_search", "read_ui_guide", "render_ui"], case["id"]
+
+    def test_the_never_web_case_refuses_a_typed_price_not_a_web_figure(self):
+        (case,) = [case for case in load_cases(file="views.json") if case["id"] == "never-web"]
+
+        assert case["no_view"]
+        assert "price" in case["why"] and "never typed" in case["why"]
 
     def test_every_figure_a_case_checks_is_one_the_answer_key_holds(self):
         facts = {**market.facts(market.build(date(2026, 12, 5))), **connectors.facts()}
@@ -153,6 +170,24 @@ class TestScoring:
             in score(case, turn, FACTS).misses
         )
 
+    def test_a_view_citing_the_web_page_it_drew_from_passes(self):
+        case = {"view": "ui", "cites": True, "no_table": True}
+
+        assert score(case, cited(["https://www.bseindia.com/shp"]), FACTS).passed
+
+    def test_a_web_view_that_cites_no_page_misses(self):
+        case = {"view": "ui", "cites": True}
+
+        assert score(case, cited([]), FACTS).misses == ["the view cites no web page"]
+
+    def test_a_view_whose_figures_are_retyped_as_a_markdown_table_misses(self):
+        case = {"view": "ui", "no_table": True}
+        answer = "Here it is.\n\n| Holder | % |\n|---|---|\n| Promoters | 50.1 |"
+
+        assert score(case, cited(["https://a.example/x"], answer), FACTS).misses == [
+            "the answer repeats the view's figures as a markdown table"
+        ]
+
     def test_figures_sent_as_text_count_and_sources_do_not(self):
         view = {"table": {"rows": [["SBIN", "342.50", True]]}, "sources": [{"label": 7.0}]}
 
@@ -208,3 +243,6 @@ def test_the_scripted_run_draws_every_view_through_the_real_chat_route(tmp_path)
     rows = {row["id"]: row for row in report["rows"]}
     assert rows["never-web"]["tool_errors"] and rows["never-web"]["views"] == []
     assert rows["composition-shareholding"]["views"][0]["view"] == "donut"
+    for web in ("web-shareholding", "web-shareholding-chart"):
+        (view,) = rows[web]["views"]
+        assert view["view"] == "ui" and view["pages"], web

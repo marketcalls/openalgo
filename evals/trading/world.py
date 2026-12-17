@@ -22,6 +22,8 @@ USER = "benchmark"
 API = "/agent/api"
 #: The kind of a ``show_data`` view's frame (``services.agent.data_shapes.VIEW_KIND``).
 VIEW_KIND = "data_view"
+#: The page the scripted web search finds for a RELIANCE shareholding question.
+SHAREHOLDING_PAGE = "https://www.bseindia.com/corporates/shpSecurities.aspx?scripcd=500325"
 
 
 def prepare(root: Path, *, network: bool = False) -> None:
@@ -101,6 +103,25 @@ class World:
         self._call("patch", f"/mcp/servers/{key}", {"enabled": True})
         registry.invalidate()
 
+    def serve_web(self) -> None:
+        """Answer web search in process with one recorded page, as the scripted run has no network."""
+        from services.agent.tools import websearch
+
+        def search(query: str, max_results: int) -> websearch.ProviderOutcome:
+            return websearch.ProviderOutcome(
+                ok=True,
+                provider=websearch.PROVIDER_DUCKDUCKGO,
+                results=(
+                    {
+                        "title": "Reliance Industries Ltd shareholding pattern",
+                        "url": SHAREHOLDING_PAGE,
+                        "snippet": "Promoters 50.1%, FIIs 19.2%, DIIs 19.5%, Public 11.2%.",
+                    },
+                ),
+            )
+
+        websearch._duckduckgo_search = search
+
     def add_api_model(
         self, kind: str, model: str, key: str | None, base_url: str | None = None
     ) -> int:
@@ -178,9 +199,12 @@ class World:
         body = {
             "message": case["text"],
             "model_id": model_id,
-            "web_search": False,
+            "web_search": case.get("web") is True,
             "trading_enabled": bool(case.get("trading", False)),
+            "surface": case.get("surface", "chat"),
         }
+        if case.get("chart_context"):
+            body["chart_context"] = case["chart_context"]
         started = time.monotonic()
         response = self.client.post(f"{API}/chat/stream", json=body, buffered=False)
         turn = Turn()
@@ -243,6 +267,8 @@ class World:
             turn.ttft_ms = frame.get("ttft_ms")
         elif kind == "viz" and frame.get("kind") == VIEW_KIND:
             turn.views.append({**(frame.get("spec") or {}), "title": frame.get("title", "")})
+        elif kind == "ui":
+            turn.views.append({"view": "ui", "pages": list(frame.get("pages") or ())})
         elif kind == "quick_model":
             turn.quick_model = str(frame.get("model"))
         elif kind == "error":

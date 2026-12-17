@@ -7233,7 +7233,9 @@ def _build_context(
     extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
     extras[data_results.KEY] = data_results.TurnResults()
-    if body.get(CHAT_APP_FIELD) is not True:
+    if body.get(CHAT_APP_FIELD) is True:
+        extras[tools_module.CHAT_APP_KEY] = True
+    else:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
         if body.get(report_delivery.SENT_AS_TEXT) is not True:
             extras[mcp_views.KEY] = True

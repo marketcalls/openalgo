@@ -125,6 +125,7 @@ __all__ = [
     "CAPABILITY_TRADING",
     "CAPABILITY_WEB_SEARCH",
     "CHART_ONLY",
+    "CHAT_APP_KEY",
     "CHAT_SURFACES",
     "NOT_ON_CHART",
     "SURFACE_VOICE",
@@ -143,6 +144,11 @@ __all__ = [
     "registered_specs",
     "select_specs",
 ]
+
+
+#: Set True in a run's ``extras`` when a paired chat app started the turn. Its
+#: answer is read as text in Telegram or WhatsApp, which shows no view or card.
+CHAT_APP_KEY = "chat_app"
 
 
 def _normalise_surface(value: Any) -> str:
@@ -247,6 +253,11 @@ class ToolContext:
     skill_toolkits: frozenset[str] = frozenset()
     skills_off: tuple[tuple[str, str], ...] = ()
     commands: CommandGrant | None = None
+
+    @property
+    def in_chat_app(self) -> bool:
+        """Whether a paired chat app started the turn (:data:`CHAT_APP_KEY`)."""
+        return self.extras.get(CHAT_APP_KEY) is True
 
     @property
     def commands_enabled(self) -> bool:

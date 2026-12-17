@@ -54,7 +54,13 @@ from services.agent import (
 from services.agent.engines import approvals, bridge_host, bridge_tools
 from services.agent.frames import ChartCommand, Question, Ui, Viz
 from services.agent.skills import registry as skill_registry
-from services.agent.tools import ToolContext, agno_available, snapshot_cards, websearch
+from services.agent.tools import (
+    CHAT_APP_KEY,
+    ToolContext,
+    agno_available,
+    snapshot_cards,
+    websearch,
+)
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -368,6 +374,8 @@ def _context(
         extras[viz_sink.SINK_KEY] = sink
     if cards:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
+    else:
+        extras[CHAT_APP_KEY] = True
     if surface == "chart":
         extras.update(chart_context=CHART_CONTEXT, user_message="mark the levels on this chart")
     return ToolContext(
@@ -401,6 +409,17 @@ class ApiChat:
             return True
         describe = bridge_tools.prepare(self.functions[tool_directory.DESCRIBE_TOOL])
         return not bridge_tools.run_function(describe, {"names": [tool]}).is_error
+
+    def sends_whole(self, tool: str) -> bool:
+        return tool in self.functions
+
+    def prompt(self) -> str:
+        return prompts.build_system_prompt(
+            surface=self.surface, extra_sections=builder.tool_prompt_sections(self.context)
+        )
+
+    def descriptions(self) -> dict[str, str]:
+        return {name: f.to_dict().get("description") or "" for name, f in self.functions.items()}
 
     def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
         if tool in self.functions:
@@ -457,6 +476,19 @@ class EngineChat:
 
     def reaches(self, tool: str) -> bool:
         return tool in {entry["name"] for entry in self.session.listing}
+
+    def sends_whole(self, tool: str) -> bool:
+        return any(e["name"] == tool and "_meta" not in e for e in self.session.listing)
+
+    def prompt(self) -> str:
+        return prompts.build_engine_system_prompt(
+            surface=self.context.surface,
+            read_tools=True,
+            extra_sections=builder.tool_prompt_sections(self.context),
+        )
+
+    def descriptions(self) -> dict[str, str]:
+        return {entry["name"]: entry["description"] for entry in self.session.listing}
 
     def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
         result = self.client.call_tool(tool, arguments)
@@ -627,6 +659,68 @@ def test_every_model_cites_only_a_page_its_own_web_step_returned_this_turn(model
     assert not scripted and none == []
 
 
+#: Wording that told a model web or typed figures are never drawn, or that the chart
+#: panel draws no view: chat 106 refused a web shareholding chart with the last.
+NEVER_DRAWN = (
+    "never drawn",
+    "read in web text",
+    "The chart panel has none",
+    "only work from broker",
+    "come from its own reads",
+)
+#: The tools whose descriptions decide whether figures are drawn.
+VIEW_TOOLS = ("show_data", "render_ui", prompts.UI_GUIDE_TOOL)
+SHAREHOLDING_PAGE = "https://www.bseindia.com/corporates/shpSecurities.aspx?scripcd=500325"
+SHAREHOLDING_DONUT = (
+    "root = Col([title, chart, src])\n"
+    'title = Title("RELIANCE shareholding", "lg")\n'
+    'chart = Chart("donut", [{holder: "Promoters", pct: 50.1}, {holder: "FIIs", pct: 19.2}, '
+    '{holder: "DIIs", pct: 19.5}, {holder: "Public", pct: 11.2}], "holder", ["pct"], "percent")\n'
+    f'src = WebSources([{{url: "{SHAREHOLDING_PAGE}", title: "Shareholding pattern"}}])'
+)
+
+
+def test_no_model_is_told_web_or_typed_figures_are_never_drawn(model: Any) -> None:
+    prompt = " ".join(model.prompt().split())
+    described = model.descriptions()
+
+    for text in (prompt, *(" ".join(described[tool].split()) for tool in VIEW_TOOLS)):
+        for wording in NEVER_DRAWN:
+            assert wording not in text, wording
+    assert re.search(r"figures from a web page[^.;]*: render_ui", prompt), "no route to render_ui"
+    assert "WebSources" in prompt
+    assert "Numbers typed by the assistant" in prompt
+    assert "Never type a price, candle, open interest or Greek" in prompt
+
+
+def test_every_model_sends_the_view_tools_whole_and_draws_web_figures_cited(model: Any) -> None:
+    """Chat 106: web search, the view guide, then a donut of the page's figures."""
+    for tool in VIEW_TOOLS:
+        assert model.sends_whole(tool), f"{tool} is sent by name only"
+    model.found(SHAREHOLDING_PAGE)
+
+    guide = model.read(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+    ran, said, frames = model.said("render_ui", {"markup": SHAREHOLDING_DONUT})
+
+    assert 'Chart("donut"' in guide and "WebSources(" in guide
+    assert ran, said
+    assert [type(frame) for frame in frames] == [Ui]
+    assert frames[0].pages == (SHAREHOLDING_PAGE,)
+
+
+def test_the_chat_page_tells_every_model_the_same_when_to_draw(model: Any) -> None:
+    deliberate = " ".join(prompts.DRAW_DELIBERATELY_SECTION.body.split())
+
+    assert (deliberate in " ".join(model.prompt().split())) is (model.context.surface == "chat")
+
+
+def test_a_shown_view_s_answer_tells_no_model_to_restate_its_figures(model: Any) -> None:
+    ran, said, _frames = model.said("render_ui", {"markup": MARKUP})
+
+    assert ran, said
+    assert "do not restate its numbers" in said
+
+
 @pytest.mark.parametrize("asked", list(SNAPSHOTS))
 def test_every_model_draws_a_data_tools_card_and_is_told_not_to_retype_it(
     model: Any, asked: str
@@ -668,6 +762,24 @@ def test_no_model_in_a_chat_app_turn_draws_a_card_or_is_told_of_one(
     assert ran, said
     assert frames == []
     assert card.line not in said
+
+
+def test_no_model_in_a_chat_app_turn_draws_a_view_and_each_is_told_it_is_read_as_text(
+    app_model: Any,
+) -> None:
+    ran, said, frames = app_model.said("render_ui", {"markup": SHAREHOLDING_DONUT})
+
+    assert ran, said
+    assert frames == []
+    assert "Telegram or WhatsApp" in said and "nothing was drawn" in said
+    assert "The operator can see it" not in said
+    prompt = app_model.prompt()
+    assert prompts.CHAT_APP_SECTION.title in prompt
+    assert "never say one is shown" in " ".join(prompt.split())
+
+
+def test_a_turn_on_the_page_is_not_told_it_is_in_a_chat_app(model: Any) -> None:
+    assert prompts.CHAT_APP_SECTION.title not in model.prompt()
 
 
 #: The contracts the symbol table lists, and the near-month future of each bare

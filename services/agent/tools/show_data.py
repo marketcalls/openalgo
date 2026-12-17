@@ -29,18 +29,24 @@ MAX_TITLE_CHARS = 100
 MAX_KEY_CHARS = 80
 SORTS = ("desc", "asc")
 OPTION_KEYS = ("value", "values", "limit", "sort")
+#: Where figures that are not a stored result are drawn instead.
+TO_RENDER_UI = (
+    "Figures from a web page, the operator or your own working are drawn with read_ui_guide "
+    "then render_ui, citing the page in WebSources; a price, candle, open interest or Greek "
+    "is read with a tool, never typed."
+)
 
 SHOW_DESCRIPTION = (
     "Draw a result this turn already read, as a chart or card. Every read's tool_result "
     'carries a label such as result="r1-kqd": pass it as source, or a list of up to 5 for '
-    "lines or a comparison. Figures from web search or a web page are never drawn. shape: ranking (top or bottom "
+    "lines or a comparison. Figures from a web page, the operator or your own working go "
+    "to render_ui, cited with WebSources. shape: ranking (top or bottom "
     "by one figure), change (up and down), composition (parts of a whole, such as "
     "shareholding), composition_over_time, range (before and after, or low and high), meter "
     "(one value within its range), series (lines over time: one instrument in its own "
     "units, two to five indexed to 100), compare (two to four instruments side by side), headline (one "
-    "number), table, or auto. The view and its figures come from the stored result; a "
-    "result that does not fit, or a read that left rows out, is drawn as a table that says "
-    "why. options name columns, "
+    "number), table, or auto. A result that does not fit, or a read that left rows out, is "
+    "drawn as a table that says why. options name columns, "
     "never figures: value, values, limit, sort (desc or asc). After it, say what the view "
     "shows in a line or two; do not repeat its figures."
 )
@@ -179,10 +185,7 @@ def _not_kept(label: Any, results: data_results.TurnResults | None) -> str:
             f"{label} is a result of an earlier turn or another chat, and only what this "
             "turn read is drawn."
         )
-    return (
-        f"{str(label)[:24]!r} is not a result a tool read in this turn. Figures from a web "
-        "search or a web page are text, not a stored result, so they are never drawn."
-    )
+    return f"{str(label)[:24]!r} is not a result a tool read in this turn. {TO_RENDER_UI}"
 
 
 def _known(labels: Sequence[str], results: data_results.TurnResults | None) -> str:
@@ -217,7 +220,7 @@ def _table(kept: data_results.Kept, named: Sequence[str]) -> Table:
         invalid_argument(
             "source",
             f"{kept.label} ({kept.tool}) holds no rows to draw.",
-            "Draw a result whose answer lists rows; text, such as a web page's, is never drawn.",
+            f"Draw a result whose answer lists rows. {TO_RENDER_UI}",
         )
     return replace(table, cut=kept.cut) if kept.cut else table
 

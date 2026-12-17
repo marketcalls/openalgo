@@ -387,8 +387,8 @@ class TestShowData:
             ),
             (
                 {"shape": "ranking", "source": "web_search"},
-                "Figures from a web search or a web page are text, not a stored result, so "
-                "they are never drawn.",
+                "Figures from a web page, the operator or your own working are drawn with "
+                "read_ui_guide then render_ui, citing the page in WebSources",
             ),
             ({"shape": "pie", "source": R1}, "is not a shape"),
             ({"shape": "ranking", "source": [R1] * 6}, "a list of 1 to 5"),
@@ -535,6 +535,15 @@ class TestShowData:
         show(context, "ranking", json.dumps([R1]), {"value": "ltp"})
 
         assert drawn(sink).spec["view"] == "rank_bars"
+
+    def test_its_description_sends_web_figures_to_render_ui_and_takes_none(self) -> None:
+        from services.agent.tools.show_data import SHOW_DESCRIPTION
+
+        described = " ".join(SHOW_DESCRIPTION.split())
+
+        assert "never drawn" not in described
+        assert "render_ui" in described and "WebSources" in described
+        assert "never figures" in described
 
     def test_a_run_with_market_reads_alone_is_still_taught_when_to_draw(self) -> None:
         prompt = prompts.build_system_prompt(toolkits={"market"})

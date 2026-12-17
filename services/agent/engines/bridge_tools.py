@@ -84,9 +84,11 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "indicator_help",
     }
 )
-OPENING_TOOLS: frozenset[str] = frozenset(
+#: The tools that draw a chart or view of figures, sent whole on every surface:
+#: a model that sees one by name only never learns which figures it draws.
+VIEW_TOOLS: frozenset[str] = frozenset({"show_data", "render_ui"})
+OPENING_TOOLS: frozenset[str] = VIEW_TOOLS | frozenset(
     {
-        "show_data",
         "get_option_chain",
         "get_option_greeks",
         "plot_payoff",
@@ -105,7 +107,7 @@ SETTING_CARD_TOOLS: frozenset[str] = frozenset({SETTING_TOOL, SKILL_SETTING_TOOL
 ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | SETTING_CARD_TOOLS
 #: Sent whole beside the chart, where a question calls the chart tools first:
 #: the option and skill tools go by name there.
-LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | SETTING_CARD_TOOLS
+LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | VIEW_TOOLS | SETTING_CARD_TOOLS
 
 
 def always_loaded(surface: str) -> frozenset[str]:
