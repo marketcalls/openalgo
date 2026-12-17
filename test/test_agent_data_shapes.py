@@ -969,3 +969,299 @@ class TestFiguresPastTheCap:
             "table",
             "it has several figures and none was named to show",
         )
+
+
+def parts(count: int, key: str = "value") -> list[dict[str, Any]]:
+    """Parts of a whole in the order a result lists them, none in size order."""
+    return [{"name": f"P{i}", key: float((i * 7) % 11 + 1)} for i in range(count)]
+
+
+def days(key: str, values: list[float], start: str = "2026-12-01") -> dict[str, Any]:
+    first = data_table.time_value(start) or 0.0
+    return {
+        "data": [
+            {"date": first + i * DAY, key: value} for i, value in enumerate(values)
+        ]
+    }
+
+
+IST_NOON = 1_797_489_000.0
+
+
+class TestTheLibrarysCompositionRules:
+    def test_eight_parts_are_kept_in_the_order_they_were_read(self) -> None:
+        rows = parts(8)
+
+        chart = choose("composition", [named(rows)]).spec["chart"]
+
+        assert chart["labels"] == [row["name"] for row in rows]
+        assert chart["values"] == [row["value"] for row in rows]
+
+    def test_more_than_eight_parts_pass_whole_for_the_library_to_fold(self) -> None:
+        rows = parts(12)
+
+        drawn = choose("composition", [named(rows)])
+
+        chart = drawn.spec["chart"]
+        assert drawn.view == "donut"
+        assert chart["labels"] == [row["name"] for row in rows]
+        assert "Other" not in chart["labels"]
+        assert chart["total"] == sum(row["value"] for row in rows)
+
+    def test_a_part_below_zero_is_left_for_the_library_to_name_not_turned_into_a_table(
+        self,
+    ) -> None:
+        rows = [
+            {"segment": "Equity", "value": 60.0},
+            {"segment": "Hedge", "value": -5.0},
+            {"segment": "Cash", "value": 40.0},
+        ]
+
+        drawn = choose("composition", [named(rows)])
+
+        assert (drawn.view, drawn.reason) == ("donut", None)
+        chart = drawn.spec["chart"]
+        assert chart["labels"] == ["Equity", "Hedge", "Cash"]
+        assert chart["values"] == [60.0, -5.0, 40.0]
+        assert chart["total"] == 100.0
+        assert chart["notes"] == ["1 part not drawn, zero or below: Hedge"]
+
+    def test_shares_off_100_are_drawn_as_given_with_a_note(self) -> None:
+        rows = [
+            {"category": "Promoters", "share_pct": 50.0},
+            {"category": "FII", "share_pct": 30.0},
+            {"category": "Public", "share_pct": 17.0},
+        ]
+
+        drawn = choose("composition", [named(rows)])
+
+        assert drawn.view == "donut" and drawn.reason is None
+        assert drawn.spec["chart"]["values"] == [50.0, 30.0, 17.0]
+        assert drawn.spec["chart"]["notes"] == ["The shares add up to 97.00 percent, not 100."]
+
+    def test_amounts_are_parts_of_a_whole_only_when_asked(self) -> None:
+        rows = [
+            {"sector": "Banks", "value": 420000.0},
+            {"sector": "IT", "value": 310000.0},
+            {"sector": "Energy", "value": 90000.0},
+        ]
+
+        assert detect([named(rows)]) == ("ranking", None)
+        assert choose("composition", [named(rows)]).view == "donut"
+        assert choose(AUTO, [named(rows)], hint="composition").view == "donut"
+
+
+class TestTheLibrarysTimeSeriesRules:
+    def test_a_volume_is_an_area(self) -> None:
+        chart = choose("series", [named(days("volume", [10.0, 12.0, 9.0]))]).spec["chart"]
+
+        assert chart["type"] == "area"
+
+    def test_a_count_per_day_is_bars(self) -> None:
+        chart = choose("series", [named(days("trades", [4.0, 7.0, 2.0]))]).spec["chart"]
+
+        assert chart["type"] == "bar"
+
+    def test_a_price_is_a_line(self) -> None:
+        chart = choose("series", [named(days("close", [800.0, 812.5, 806.0]))]).spec["chart"]
+
+        assert chart["type"] == "line"
+
+    def test_shares_over_time_stack_to_percent(self) -> None:
+        rows = {
+            "data": [
+                {"date": f"2026-0{month}-01", "fii_pct": 40.0, "dii_pct": 35.0, "public_pct": 25.0}
+                for month in (1, 2, 3)
+            ]
+        }
+
+        drawn = choose("composition_over_time", [named(rows)])
+
+        assert drawn.view == "stacked_bars"
+        assert drawn.spec["chart"]["stacked"] == "percent"
+
+    def test_amounts_over_time_stack_as_they_are(self) -> None:
+        rows = {
+            "data": [
+                {"date": f"2026-0{month}-01", "equity": 10.0, "fno": 4.0} for month in (1, 2, 3)
+            ]
+        }
+
+        chart = choose("composition_over_time", [named(rows)]).spec["chart"]
+
+        assert (chart["type"], chart["stacked"]) == ("bar", True)
+
+    def test_today_s_session_still_in_progress_is_drawn_as_to_date(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        payload = days("volume", [10.0, 12.0, 4.0], start="2026-12-15")
+
+        chart = choose("series", [named(payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+        assert chart["notes"] == ["Today's session is still in progress, so it is drawn dashed."]
+
+    def test_a_finished_day_is_drawn_whole(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 6 * 3600)
+        payload = days("volume", [10.0, 12.0, 4.0], start="2026-12-15")
+
+        chart = choose("series", [named(payload)]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_this_month_is_drawn_as_to_date(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        rows = {"data": [{"month": f"2026-{month:02}", "turnover": 5.0} for month in (10, 11, 12)]}
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["labels"] == ["2026-10", "2026-11", "2026-12"]
+        assert chart["forecast_from"] == "2026-12"
+        assert chart["notes"] == ["Dec 2026 to date, so it is drawn dashed."]
+
+    def test_up_to_eight_series_share_one_chart(self) -> None:
+        sources = [named(candles([1.0, 2.0]), f"S{i}") for i in range(6)]
+
+        drawn = choose("series", sources)
+
+        assert drawn.view == "lines" and len(drawn.spec["chart"]["series"]) == 6
+
+    def test_more_than_eight_series_of_one_measure_are_small_multiples(self) -> None:
+        rows = {
+            "data": [
+                {"date": f"2026-12-0{day}", **{f"sector{i}_close": 100.0 + i + day for i in range(10)}}
+                for day in (1, 2, 3)
+            ]
+        }
+
+        drawn = choose("series", [named(rows)])
+
+        chart = drawn.spec["chart"]
+        assert drawn.view == "small_multiples"
+        assert len(chart["series"]) == 10 and chart["type"] == "line"
+
+    def test_more_than_eight_parts_over_time_are_small_multiples(self) -> None:
+        rows = {
+            "data": [
+                {"date": f"2026-0{month}-01", **{f"part{i}": 10.0 + i for i in range(9)}}
+                for month in (1, 2, 3)
+            ]
+        }
+
+        drawn = choose("composition_over_time", [named(rows)])
+
+        assert drawn.view == "small_multiples"
+        assert drawn.spec["chart"]["type"] == "area"
+
+
+class TestTheLibrarysRankingRules:
+    ROWS = [{"symbol": f"S{i:02}", "volume": float((i * 13) % 40 + 1)} for i in range(40)]
+
+    def test_a_ranking_passes_every_row(self) -> None:
+        chart = choose("ranking", [named(self.ROWS)], {"value": "volume"}).spec["chart"]
+
+        assert len(chart["labels"]) == 40 and chart["limit"] is None
+
+    def test_a_top_n_passes_every_row_and_the_library_s_limit(self) -> None:
+        chart = choose("ranking", [named(self.ROWS)], {"value": "volume", "limit": 5}).spec[
+            "chart"
+        ]
+
+        assert len(chart["labels"]) == 40 and chart["limit"] == 5
+        assert chart["notes"] == []
+
+    def test_a_bottom_n_passes_the_lowest_and_says_in_which_order_they_read(self) -> None:
+        chart = choose(
+            "ranking", [named(self.ROWS)], {"value": "volume", "limit": 3, "sort": "asc"}
+        ).spec["chart"]
+
+        assert chart["values"] == [1.0, 2.0, 3.0] and chart["limit"] is None
+        assert chart["notes"] == [
+            "The 3 lowest by Volume, highest first: the arrow turns them lowest first."
+        ]
+
+    def test_values_across_categories_are_plain_bars_in_their_order(self) -> None:
+        rows = [{"sector": "Banks", "pe": 14.2}, {"sector": "IT", "pe": 27.9}]
+
+        drawn = choose("values", [named(rows)])
+
+        assert (drawn.shape, drawn.view) == ("values", "bars")
+        assert drawn.spec["chart"]["labels"] == ["Banks", "IT"]
+        assert drawn.spec["chart"]["values"] == [14.2, 27.9]
+
+
+class TestDatesTheLibraryReads:
+    def test_monthly_labels_are_year_and_month(self) -> None:
+        seconds = [data_table.time_value(f"2025-{month}-01") or 0.0 for month in ("10", "11")]
+
+        assert data_table.axis_labels(seconds) == ["2025-10", "2025-11"]
+
+    def test_daily_labels_are_iso_dates(self) -> None:
+        seconds = [data_table.time_value(day) or 0.0 for day in ("2026-12-07", "2026-12-08")]
+
+        assert data_table.axis_labels(seconds) == ["2026-12-07", "2026-12-08"]
+
+    def test_intraday_labels_are_iso_moments_in_ist(self) -> None:
+        first = data_table.time_value("2026-12-17 09:15") or 0.0
+
+        labels = data_table.axis_labels([first, first + 300])
+
+        assert labels == ["2026-12-17T09:15:00+05:30", "2026-12-17T09:20:00+05:30"]
+
+    def test_a_chart_s_axis_reads_iso_and_its_text_reads_as_before(self) -> None:
+        rows = {"data": [{"month": f"Nov {year}", "close": 5.0 + year} for year in (2024, 2025)]}
+
+        spec = choose("series", [named(rows)]).spec
+
+        assert spec["chart"]["labels"] == ["2024-11", "2025-11"]
+        assert "Nov 2025" in data_text.as_text(spec)
+
+
+class TestMoneyCarriesItsCurrency:
+    ROWS = [{"symbol": "SBIN", "pnl": 120.0}, {"symbol": "TCS", "pnl": 80.0}]
+
+    def test_an_indian_read_s_money_is_in_rupees(self) -> None:
+        source = Named("r1", named(self.ROWS).table, currency="INR")
+
+        drawn = choose("ranking", [source])
+
+        assert drawn.spec["chart"]["currency"] == "INR"
+        assert drawn.spec["table"]["columns"][1]["currency"] == "INR"
+
+    def test_money_of_an_unknown_currency_carries_none(self) -> None:
+        drawn = choose("ranking", [named(self.ROWS)])
+
+        assert drawn.spec["chart"]["currency"] is None
+        assert "currency" not in drawn.spec["table"]["columns"][1]
+
+    def test_results_in_different_currencies_carry_none(self) -> None:
+        rupees = Named("a", named(self.ROWS).table, currency="INR")
+        dollars = Named("b", named(self.ROWS).table, currency="USD")
+
+        assert choose("ranking", [rupees, dollars]).spec["chart"]["currency"] is None
+
+    def test_a_figure_that_is_not_money_has_no_currency(self) -> None:
+        rows = [{"symbol": "SBIN", "ltp": 812.5}, {"symbol": "TCS", "ltp": 4100.0}]
+        source = Named("r1", named(rows).table, currency="INR")
+
+        assert choose("ranking", [source]).spec["chart"]["currency"] is None
+
+    @pytest.mark.parametrize(
+        ("platform", "answer", "rows", "expected"),
+        [
+            (True, {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            (True, {"data": []}, [{"symbol": "BTCUSD", "exchange": "CRYPTO", "pnl": 1.0}], None),
+            (False, {"rows": []}, [{"symbol": "AAPL", "pnl": 1.0}], None),
+            (False, {"currency": "usd"}, [{"symbol": "AAPL", "pnl": 1.0}], "USD"),
+            (False, {}, [{"symbol": "AAPL", "pnl": 1.0, "currency": "EUR"}], "EUR"),
+            (True, {"currency": "rupees"}, [{"symbol": "SBIN", "pnl": 1.0}], None),
+        ],
+    )
+    def test_a_read_s_currency_is_what_it_states_else_rupees_for_an_indian_broker(
+        self, platform: bool, answer: Any, rows: Any, expected: str | None
+    ) -> None:
+        table = read_table(rows)
+        assert table is not None
+
+        assert data_table.currency_of(table, answer, platform=platform) == expected
