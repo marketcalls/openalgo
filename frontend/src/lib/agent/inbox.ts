@@ -24,6 +24,12 @@ export function inboxLabel(count: number): string {
   return count > 0 ? `Inbox, ${count} waiting on you` : 'Inbox'
 }
 
+/** The count on the Inbox icon: none at zero, 9+ above nine. */
+export function inboxBadge(count: number): string | null {
+  if (count <= 0) return null
+  return count > 9 ? '9+' : String(count)
+}
+
 export interface UseInboxResult {
   view: InboxView
   /** Whether the list has been read at least once. */

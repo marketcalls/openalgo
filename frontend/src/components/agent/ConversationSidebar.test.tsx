@@ -1,7 +1,8 @@
 /**
  * The sidebar lists bots with their chats under them, finds messages in
- * them, and deleting a conversation that ran on an engine says the engine
- * keeps its own copy.
+ * them, keeps Search, Inbox, Automations and New chat in one row at its top,
+ * and deleting a conversation that ran on an engine says the engine keeps its
+ * own copy.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -11,6 +12,7 @@ import type {
   BuiltinBot,
   Conversation,
   ConversationDetail,
+  InboxView,
   ListConversationsParams,
   MessageHit,
   SearchMessagesParams,
@@ -73,6 +75,7 @@ const shelf = vi.hoisted(() => ({
   updated: [] as Array<[number, unknown]>,
 }))
 const builtinExtra = vi.hoisted(() => [] as Conversation[])
+const inbox = vi.hoisted(() => ({ view: { rows: [], count: 0 } as InboxView }))
 
 function hit(conversationId: number, messageId: number, role: MessageHit['role']): MessageHit {
   return {
@@ -121,6 +124,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     shelf.bots = shelf.bots.map((bot) => (bot.id === id ? { ...bot, ...values } : bot))
     return shelf.bots.find((bot) => bot.id === id)
   },
+  getInbox: async () => inbox.view,
   getConversation: async (id: number, through?: number): Promise<ConversationDetail> => {
     opened.push([id, through])
     return { conversation: conversation(id, `Chat ${id}`), messages: [] }
@@ -138,6 +142,9 @@ beforeEach(() => {
   shelf.builtin = null
   shelf.updated = []
   builtinExtra.length = 0
+  inbox.view = { rows: [], count: 0 }
+  window.localStorage.removeItem('oa-agent-sidebar-collapsed')
+  window.history.pushState({}, '', '/agent')
 })
 
 const ENGINE_COPY = 'The engine keeps its own copy of this chat'
@@ -367,6 +374,7 @@ describe('ConversationSidebar bots', () => {
     renderSidebar({ busy: true, onDeleteBot: vi.fn() })
 
     expect(await screen.findByRole('button', { name: 'New chat with Options desk' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'New bot' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Actions for Options desk' }))
     expect(screen.getByRole('menuitem', { name: 'Edit profile' })).toHaveAttribute(
@@ -467,7 +475,32 @@ describe('ConversationSidebar search', () => {
     await user.keyboard('{Escape}')
 
     expect(box).toHaveValue('')
+    expect(box).toHaveFocus()
     expect(await screen.findByText('On GPT')).toBeInTheDocument()
+  })
+
+  it('passes Escape on from an empty pill, which keeps its focus', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    const box = await screen.findByRole('searchbox', { name: 'Search chats' })
+    const escapes: boolean[] = []
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') escapes.push(event.defaultPrevented)
+    }
+    window.addEventListener('keydown', onKey)
+
+    try {
+      await user.click(box)
+      await user.keyboard('{Escape}')
+      await user.type(box, 'nifty')
+      await user.keyboard('{Escape}')
+    } finally {
+      window.removeEventListener('keydown', onKey)
+    }
+
+    expect(escapes).toEqual([false, true])
+    expect(box).toHaveValue('')
+    expect(box).toHaveFocus()
   })
 
   it('opens another chat far enough back to show the message found', async () => {
@@ -492,6 +525,185 @@ describe('ConversationSidebar search', () => {
 
     expect(handlers.onFocusMessage).toHaveBeenCalledWith(11)
     expect(opened).toEqual([])
+  })
+})
+
+const FOLLOWS = Node.DOCUMENT_POSITION_FOLLOWING
+
+describe('ConversationSidebar top row', () => {
+  it('stays 256 px wide, as the sidebar was before the row', async () => {
+    renderSidebar()
+    await screen.findByText('On GPT')
+
+    expect(screen.getByRole('complementary', { name: 'Conversations' })).toHaveClass('w-64')
+  })
+
+  it('holds the Search pill, then Inbox, Automations and New chat as icons, with no rows under them', async () => {
+    renderSidebar()
+    await screen.findByText('On GPT')
+
+    const search = screen.getByRole('searchbox', { name: 'Search chats' })
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K')
+    const inboxIcon = screen.getByRole('button', { name: 'Inbox' })
+    const automations = screen.getByRole('link', { name: 'Automations' })
+    const newChat = screen.getByRole('button', { name: 'New chat' })
+    const row = newChat.parentElement
+    expect(inboxIcon.parentElement).toBe(row)
+    expect(automations.parentElement).toBe(row)
+    expect(row?.contains(search)).toBe(true)
+    expect(search.compareDocumentPosition(inboxIcon) & FOLLOWS).toBeTruthy()
+    expect(inboxIcon.compareDocumentPosition(automations) & FOLLOWS).toBeTruthy()
+    expect(automations.compareDocumentPosition(newChat) & FOLLOWS).toBeTruthy()
+
+    expect(automations).toHaveAttribute('href', '/agent/automations/all')
+    expect(search).toHaveAttribute('title', 'Search chats (Ctrl+K)')
+    for (const [icon, words] of [
+      [inboxIcon, 'Inbox'],
+      [automations, 'Automations'],
+      [newChat, 'New chat'],
+    ] as const) {
+      expect(icon).toHaveTextContent(/^$/)
+      expect(icon).toHaveAttribute('title', words)
+      expect(icon).toHaveAttribute('data-variant', 'ghost')
+    }
+    expect(screen.queryByText('New chat')).toBeNull()
+    expect(screen.queryByText('Automations')).toBeNull()
+    expect(screen.queryByText('Inbox')).toBeNull()
+  })
+
+  it.each([
+    [1, '1'],
+    [9, '9'],
+    [10, '9+'],
+    [12, '9+'],
+  ])('badges the Inbox icon with %i waiting as %s', async (count, badge) => {
+    inbox.view = { rows: [], count }
+    renderSidebar()
+
+    const icon = await screen.findByRole('button', { name: `Inbox, ${count} waiting on you` })
+    expect(within(icon).getByTestId('sidebar-icon-badge')).toHaveTextContent(badge)
+    expect(icon).toHaveAttribute('title', `Inbox, ${count} waiting on you`)
+  })
+
+  it('draws no badge while nothing waits', async () => {
+    renderSidebar()
+    await screen.findByText('On GPT')
+
+    const icon = screen.getByRole('button', { name: 'Inbox' })
+    expect(within(icon).queryByTestId('sidebar-icon-badge')).toBeNull()
+  })
+
+  it('fills the Inbox icon while the Inbox is open', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    await screen.findByText('On GPT')
+    const icon = screen.getByRole('button', { name: 'Inbox' })
+    expect(icon).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(icon)
+
+    expect(await screen.findByRole('dialog', { name: 'Inbox' })).toBeInTheDocument()
+    expect(icon).toHaveAttribute('aria-expanded', 'true')
+    expect(icon).toHaveAttribute('data-variant', 'default')
+  })
+
+  it('starts a new chat with the bot on screen from the New chat icon', async () => {
+    const user = userEvent.setup()
+    const handlers = renderSidebar({ activeBotId: OPTIONS_DESK.id })
+    await screen.findByRole('button', { name: /^Desk chat 1/ })
+
+    await user.click(screen.getByRole('button', { name: 'New chat' }))
+
+    expect(handlers.onNewChat).toHaveBeenCalledWith(OPTIONS_DESK.id)
+  })
+
+  it('focuses the search on Ctrl+K or Cmd+K, and Escape clears it', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    await screen.findByText('On GPT')
+    const box = screen.getByRole('searchbox', { name: 'Search chats' })
+
+    await user.keyboard('{Control>}k{/Control}')
+    expect(box).toHaveFocus()
+    await user.keyboard('nifty')
+    await screen.findByRole('region', { name: 'Messages found' })
+
+    await user.keyboard('{Escape}')
+    expect(box).toHaveValue('')
+    expect(box).toHaveFocus()
+    expect(await screen.findByText('On GPT')).toBeInTheDocument()
+
+    box.blur()
+    await user.keyboard('{Meta>}k{/Meta}')
+    expect(box).toHaveFocus()
+  })
+
+  it('leaves Ctrl+Shift+K to the message box', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    await screen.findByText('On GPT')
+
+    await user.keyboard('{Control>}{Shift>}K{/Shift}{/Control}')
+
+    expect(screen.getByRole('searchbox', { name: 'Search chats' })).not.toHaveFocus()
+  })
+
+  it('clears the search from its button and keeps the pill focused', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    const box = await screen.findByRole('searchbox', { name: 'Search chats' })
+    await user.type(box, 'nifty')
+    await screen.findByRole('region', { name: 'Messages found' })
+
+    await user.click(screen.getByRole('button', { name: 'Clear the search' }))
+
+    expect(box).toHaveValue('')
+    expect(box).toHaveFocus()
+    expect(await screen.findByText('On GPT')).toBeInTheDocument()
+  })
+
+  it('keeps every icon while collapsed, and Search expands it with the pill focused', async () => {
+    window.localStorage.setItem('oa-agent-sidebar-collapsed', '1')
+    inbox.view = { rows: [], count: 2 }
+    const user = userEvent.setup()
+    renderSidebar()
+
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    const inboxIcon = await screen.findByRole('button', { name: 'Inbox, 2 waiting on you' })
+    expect(within(inboxIcon).getByTestId('sidebar-icon-badge')).toHaveTextContent('2')
+    expect(screen.getByRole('link', { name: 'Automations' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument()
+    const search = screen.getByRole('button', { name: 'Search chats' })
+    expect(search).toHaveAttribute('title', 'Search chats (Ctrl+K)')
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K')
+
+    await user.click(search)
+
+    expect(await screen.findByRole('searchbox', { name: 'Search chats' })).toHaveFocus()
+  })
+
+  it('opens the Inbox at its address while the sidebar is collapsed', async () => {
+    window.localStorage.setItem('oa-agent-sidebar-collapsed', '1')
+    window.history.pushState({}, '', '/agent/inbox')
+    renderSidebar()
+
+    expect(await screen.findByRole('dialog', { name: 'Inbox' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Inbox', hidden: true })).toHaveAttribute(
+      'data-variant',
+      'default'
+    )
+  })
+
+  it('expands a collapsed sidebar on Ctrl+K with the pill focused', async () => {
+    const user = userEvent.setup()
+    renderSidebar()
+    await screen.findByText('On GPT')
+    await user.click(screen.getByRole('button', { name: 'Hide conversations' }))
+    expect(screen.queryByRole('searchbox')).toBeNull()
+
+    await user.keyboard('{Control>}k{/Control}')
+
+    expect(await screen.findByRole('searchbox', { name: 'Search chats' })).toHaveFocus()
   })
 })
 
