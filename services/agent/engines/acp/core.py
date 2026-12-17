@@ -474,7 +474,7 @@ class AcpStream:
         self._spec = spec
         self._launch: AcpLaunch = spec.launch
         self._request = request
-        self._wanted = (
+        self._wanted_model = (
             self._launch.option_value(request.model)
             if request.model and self._launch.option_value is not None
             else request.model
@@ -603,7 +603,7 @@ class AcpStream:
         if hook is None or not self._reading_failures():
             return Step()
         return self._model_failed(
-            hook(line.decode("utf-8", "replace"), self._model or self._wanted)
+            hook(line.decode("utf-8", "replace"), self._model or self._wanted_model)
         )
 
     def _reading_failures(self) -> bool:
@@ -726,7 +726,7 @@ class AcpStream:
         if hook is None:
             return
         try:
-            hook(model or self._model or self._wanted, reason)
+            hook(model or self._model or self._wanted_model, reason)
         except Exception:
             logger.exception(f"{self._spec.title}: recording how the turn ended failed")
 
@@ -1027,7 +1027,7 @@ class AcpStream:
         found = _model_option(result.get("configOptions"), option) if option else None
         if found is not None and isinstance(found.get("currentValue"), str):
             self._model = bounded_text(found["currentValue"], MAX_MODEL_CHARS)
-        wanted = self._wanted
+        wanted = self._wanted_model
         if wanted and option:
             if found is None or wanted not in _offered(found):
                 return merge([step, self._refuse(model_not_offered(title, wanted))])
@@ -1075,9 +1075,9 @@ class AcpStream:
         to set when it is gone or no longer offers it; None when nothing did. The
         option the echo answers is checked by :meth:`_held_or_prompt`."""
         option_id = self._launch.model_option
-        if self._request.model and option_id:
+        if self._wanted_model and option_id:
             found = _model_option(options, option_id)
-            if found is None or found.get("currentValue") != self._request.model:
+            if found is None or found.get("currentValue") != self._wanted_model:
                 return "model"
         for option_id, wanted in (self._wanted or {}).items():
             if option_id == self._setting:
@@ -1126,10 +1126,10 @@ class AcpStream:
         option = self._launch.model_option or ""
         found = _model_option(result.get("configOptions"), option)
         current = found.get("currentValue") if found is not None else None
-        if current != self._wanted:
+        if current != self._wanted_model:
             logger.warning(f"{self._spec.title} did not switch to the chosen model")
-            return self._refuse(model_not_offered(self._spec.title, self._wanted or ""))
-        self._model = self._wanted
+            return self._refuse(model_not_offered(self._spec.title, self._wanted_model or ""))
+        self._model = self._wanted_model
         return self._held_or_prompt(result.get("configOptions"))
 
     def _prompt_text(self) -> str:
@@ -1184,7 +1184,7 @@ class AcpStream:
         if method == "session/set_config_option" and self._setting is not None:
             return self._refuse(options_not_held(title))
         if method == "session/set_config_option":
-            return self._refuse(model_not_offered(title, self._wanted or ""))
+            return self._refuse(model_not_offered(title, self._wanted_model or ""))
         if method == "session/prompt" and self._stopping:
             unfinished = self.unfinished()
             if unfinished is not None:
@@ -1194,7 +1194,7 @@ class AcpStream:
             return self._fork_failed(method, text)
         self._ended = self._explained = True
         if method == "session/prompt" and self._launch.failure_of is not None:
-            reason = self._launch.failure_of(error, self._model or self._wanted)
+            reason = self._launch.failure_of(error, self._model or self._wanted_model)
             if reason is not None:
                 self._tell_outcome(reason)
         return Step(
@@ -1227,7 +1227,7 @@ class AcpStream:
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
 
     def _said(self, error: Mapping[str, Any]) -> tuple[str, str] | None:
-        model = self._model or self._wanted
+        model = self._model or self._wanted_model
         for hook in self._error_sentences():
             said = hook(error, model) if hook is not None else None
             if said is not None:
@@ -1264,7 +1264,7 @@ class AcpStream:
             hook = self._launch.info_failure
             if hook is None or not self._reading_failures():
                 return Step()
-            return self._model_failed(hook(update, self._model or self._wanted))
+            return self._model_failed(hook(update, self._model or self._wanted_model))
         if kind == "usage_update":
             used, size = _count(update.get("used")), _count(update.get("size"))
             if used or size:
@@ -1514,7 +1514,7 @@ class AcpStream:
             reasoning_tokens=_count(usage.get("thoughtTokens")),
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._wanted,
+            model=self._model or self._wanted_model,
             ttft_ms=ttft,
             context_tokens=context or None,
             context_window=window or None,
