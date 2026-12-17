@@ -708,13 +708,15 @@ class Harness:
 
 
 def _use_client(monkeypatch, client):
-    """Make every plugin's shared httpx client this one for the test.
+    """Make both shared and selected-read accessors use this test client.
 
-    The shared client is built once through a LazyInit, so a fresh LazyInit
-    that hands out the mock is swapped in; plugins call get_httpx_client()
-    on every request, which reads it by name.
+    Each accessor is a LazyInit, so fresh ones that hand out the mock are
+    swapped in; Zerodha routes its position read through the read accessor.
     """
     monkeypatch.setattr(httpx_client, "_client", LazyInit(lambda: client, name="mock-httpx"))
+    monkeypatch.setattr(
+        httpx_client, "_read_client", LazyInit(lambda: client, name="mock-httpx-read")
+    )
 
 
 @pytest.fixture
@@ -822,6 +824,8 @@ def test_failed_read_sends_no_order(harness, broker, failure):
     assert res is None
     assert data == {"status": "error", "message": position_read_failed_message(broker)}
     assert h.position_reads(), "the plugin never asked for the position book"
+    if broker == "zerodha":
+        assert any("/portfolio/positions" in url for url in h.position_reads())
     assert h.other_requests() == [], "nothing but the position read may reach the broker"
 
 

@@ -10,6 +10,7 @@ from broker.zerodha.database.master_contract_db import SymToken, db_session
 from database.token_db import get_br_symbol, get_oa_symbol
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
+from broker.zerodha.api.read_request import get_read
 
 logger = get_logger(__name__)
 
@@ -112,7 +113,12 @@ def get_api_response(endpoint, auth, method="GET", payload=None):
 
         # Make the request using the shared client
         if method.upper() == "GET":
-            response = client.get(url, headers=headers)
+            path = endpoint.split("?", 1)[0]
+            if path in {"/quote", "/quote/ltp", "/quote/ohlc"}:
+                response = get_read(url, headers, "quote")
+            else:
+                # Only the three small quote routes use the short read policy.
+                response = client.get(url, headers=headers)
         elif method.upper() == "POST":
             headers["Content-Type"] = "application/json"
             response = client.post(url, headers=headers, json=payload)
