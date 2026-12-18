@@ -57,6 +57,8 @@ volume for the engines (Action needed below).
   rupees (#2843).
 - Nubra fixes: the master contract, history, quotes, margin in rupees, and
   NIFTY and SENSEX streaming again (#2798, #2810).
+- RMoney signs in with one click from your saved keys, with steadier
+  streaming, longer history, margin and live order updates (#2849).
 
 ### Action needed
 
@@ -74,6 +76,10 @@ volume for the engines (Action needed below).
 - **CoinDCX:** to log in to CoinDCX on an existing install, add `coindcx` to
   `VALID_BROKERS` in `.env`. An install that leaves the list as it is works
   as before.
+- **RMoney:** the login now uses your Interactive API secret, which RMoney
+  did not need before. Save it as the Interactive Secret Key on the broker
+  page, or set `BROKER_API_SECRET` in `.env`, before you log in. The
+  redirect URL is no longer used.
 
 ### Brokers
 
@@ -89,6 +95,17 @@ volume for the engines (Action needed below).
   names, so NIFTY and SENSEX stream again; margin is returned in rupees, not
   paise; the websocket no longer leaks subscriptions or stops for good after
   50 drops; and the session token stays out of the logs (#2798, #2810).
+- **RMoney**: logs in with the saved Interactive key and secret in place of
+  the XTS redirect, at RMoney's hosts without the old `:4000` and `:3000`
+  ports. The REST calls and the live feed share one market-data session, so
+  they no longer log each other out with "Invalid Token". History fetches a
+  long range in one request and keeps after-close bars in the session's last
+  bar; the master contract drops calendar-spread rows that duplicated
+  futures; margin calls are spaced and retried once on HTTP 429; and order
+  updates now stream from RMoney's Interactive socket (#2849).
+- **Flattrade**: an order book is treated as empty only when the broker says
+  exactly that, so a real failure is no longer logged out of sight on the
+  order-book poll (#2250).
 
 ### Security
 
@@ -139,8 +156,9 @@ volume for the engines (Action needed below).
   bot commands and the Codex sandbox, skills per bot and the backtesting
   skill, the built-in bot, export and import, the composer and live status,
   the update check, engines in Docker, CI and the release.
-- **@Kalaiviswa**: the CoinDCX broker (#2843), and the Nubra master
-  contract, history, quotes, websocket and margin fixes (#2798, #2810).
+- **@Kalaiviswa**: the CoinDCX broker (#2843), the RMoney login, feed,
+  history, margin and order updates (#2849), and the Nubra master contract,
+  history, quotes, websocket and margin fixes (#2798, #2810).
 
 ### Agent: a connector's own view in the chat (MCP Apps)
 
