@@ -935,3 +935,28 @@ def test_option_history_fails_when_the_broker_refuses(monkeypatch):
     refused = {"status": "error", "error": {"message": "invalid query parameters"}, "data": None}
     with pytest.raises(CoinDCXError, match="Option candles failed"):
         _option_history(monkeypatch, [(400, refused, "")])
+
+
+def test_option_history_stops_reading_older_windows_once_past_the_listing(monkeypatch):
+    from datetime import datetime
+
+    import pytz
+
+    from broker.coindcx.api import data
+
+    calls = []
+    live = {"status": "success", "data": {"candles": [_candle(T0, 1, 2, 1, 2)]}}
+    nothing = {"status": "success", "data": {"candles": []}}
+    replies = [(200, live, ""), (200, nothing, "")]
+
+    def fake(url, params=None, host="api", timeout=20.0):
+        calls.append(params)
+        return replies.pop(0)
+
+    monkeypatch.setattr(data, "public_get", fake)
+    start = datetime.fromtimestamp(T0 // 1000 - 20 * 86400, pytz.UTC)
+    end = datetime.fromtimestamp(T0 // 1000 + 3600, pytz.UTC)
+    rows = data.BrokerData._fetch_option_candles(OPTION, "5m", start, end)
+    assert len(rows) == 1
+    assert len(calls) == 2  # newest window, then one empty window; the other ~10 are skipped
+    assert calls[0]["to"] > calls[1]["to"]  # newest first

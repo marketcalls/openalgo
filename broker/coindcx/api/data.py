@@ -497,14 +497,19 @@ class BrokerData:
             )
             cursor = floor
         rows: list = []
-        while cursor <= last:
-            stop = min(cursor + window, last)
+        # Newest window first: a contract has candles from its listing onward, so the
+        # first empty window after data is the end of its history and older windows
+        # would only be empty calls (about 30 of them for a day-old contract).
+        empty_in_a_row = 0
+        stop = last
+        while stop >= cursor:
+            begin = max(stop - window, cursor)
             status, data, text = public_get(
                 "/api/v1/options/candlesticks/mark-price",
                 params={
                     "symbol": info.brsymbol,
                     "resolution": resolution,
-                    "from": cursor * 1000,
+                    "from": begin * 1000,
                     "to": stop * 1000,
                 },
                 host="public",
@@ -516,8 +521,15 @@ class BrokerData:
                     f"Option candles failed for {info.brsymbol}: {_option_error(data, status, text)}",
                     status,
                 )
-            rows.extend(c for c in body.get("candles") or [] if isinstance(c, dict))
-            cursor = stop + 1
+            found = [c for c in body.get("candles") or [] if isinstance(c, dict)]
+            rows.extend(found)
+            if found:
+                empty_in_a_row = 0
+            else:
+                empty_in_a_row += 1
+                if rows or empty_in_a_row >= 2:
+                    break
+            stop = begin - 1
         return rows
 
     @staticmethod
