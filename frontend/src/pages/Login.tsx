@@ -385,8 +385,7 @@ export default function Login() {
               Welcome to <span className="text-primary">OpenAlgo</span>
             </h1>
             <p className="text-lg lg:text-xl mb-8 text-muted-foreground">
-              Sign in to your account to access your trading dashboard and manage your algorithmic
-              trading strategies.
+              Your complete trading ecosystem. Chart, analyze, trade and automate, all in one place.
             </p>
 
             <Alert className="mb-6">
