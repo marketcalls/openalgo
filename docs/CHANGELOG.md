@@ -6,11 +6,11 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [2.0.4.3] - not yet released
+## [2.0.4.3] - 2026-12-18
 
-### Agent Engines and Bots Release
+### Agent Engines, Charts and Bots Release
 
-<N> commits since 2.0.4.2, excluding automated frontend build commits and
+68 commits since 2.0.4.2, excluding automated frontend build commits and
 including this release. Full notes:
 [version-2.0.4.3-released.md](releases/version-2.0.4.3-released.md).
 Run `cd upgrade && uv run migrate_all.py`: it runs four new migrations, for
@@ -52,6 +52,10 @@ volume for the engines (Action needed below).
 - Claude Code, Codex, Grok Build, Antigravity and OpenCode in the Docker
   install (#2787, #2799, #2817).
 - A chat deleted mid-answer stays deleted (#2821).
+- Cleanup fixes: IST timings, currency expiry, Inbox resume and Run now
+  (#2792); the Telegram bot comes back after a restart even when Telegram
+  was unreachable at boot (#2789); when WhatsApp logs OpenAlgo out, you are
+  told once in the Inbox and on your other alert channels (#2781).
 - CoinDCX joins as a crypto broker: spot and USDT perpetual futures orders,
   quotes, depth, history and streaming, option market data, and funds in
   rupees (#2843).
@@ -157,7 +161,11 @@ volume for the engines (Action needed below).
   inventory and performance (#2721). Each known failure names an open bug,
   and one that starts passing fails the run until it leaves the list.
 - The Grok Bot setup skill gains notes on Historify, analytics recipes and
-  SDK operations (#2241).
+  SDK operations (#2241), and its daily login, weekly upgrade and box setup
+  match practice (#2254).
+- CI runs the CoinDCX plugin tests (#2847).
+- The views evals: 48 scripted cases, the web sources group among them
+  (#2826, #2828).
 
 ### Dependencies
 
@@ -172,9 +180,9 @@ volume for the engines (Action needed below).
 ### Contributors
 
 - **@marketcalls**: the OpenCode and Antigravity engines, the model menu,
-  data cards, connector views and MCP sign-in, messages while the bot works,
-  bot commands and the Codex sandbox, skills per bot and the backtesting
-  skill, the built-in bot, export and import, the composer and live status,
+  charts and data cards, web figures and sources, connector views and MCP
+  sign-in, messages while the bot works, bot commands and the Codex
+  sandbox, skills per bot and the backtesting skill, the built-in bot, export and import, the composer and live status,
   the update check, engines in Docker, CI and the release.
 - **@Kalaiviswa**: the CoinDCX broker (#2843), the RMoney login, feed,
   history, margin and order updates (#2849), and the Nubra master contract,

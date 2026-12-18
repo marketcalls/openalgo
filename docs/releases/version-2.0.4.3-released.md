@@ -1,10 +1,10 @@
 # Version 2.0.4.3 Released
 
-**Date: not yet released**
+**Date: 18th December 2026**
 
 **This release adds two engines, OpenCode and Google Antigravity, beside Claude Code and Codex, and one model menu over every AI you have connected. Bots become easier to control: skills, automations, alerts and chat links switch per bot, the built-in bot is a bot like any other, bots can run commands once you allow it, and you can send messages while a bot works. Figures a tool read are drawn as the chart their shape calls for, and a connector can show its own view in the chat. A newer OpenAlgo release now shows in the header, your whole agent can be exported and imported, and the engines install in Docker too. CoinDCX joins as a crypto broker, RMoney logs in with one click, and Nubra streams NIFTY and SENSEX again.**
 
-This is the first release after 2.0.4.2, with <N> commits since that release, excluding automated frontend build commits and including this release. Most of it is the Agent:
+This is the first release after 2.0.4.2, with 68 commits since that release, excluding automated frontend build commits and including this release. Most of it is the Agent:
 - **Engines:** OpenCode (1.x and 2.x, on your own OpenCode sign-ins and any plan) and Google Antigravity answer chats, bots, routines and the /trading panel, and every engine installs in Docker.
 - **Bots:** skills, automations, alerts and chat links switch per bot; the built-in bot is a bot like any other; bots run commands when you turn it on; you can steer, queue and stop while a bot works.
 - **Charts and views:** figures a tool read show as the chart their shape calls for, drawn exactly as OpenUI draws them in lakh, crore and IST, company figures from the web are charted with their source, and a connector's own view shows in the chat, once per drawing.
