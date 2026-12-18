@@ -12,8 +12,12 @@ if [ "${CLAUDE_CODE_REMOTE:-}" != "true" ] && [ "${OPENALGO_CHECK_ON_STOP:-}" !=
 fi
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 2
 
-state="${TMPDIR:-/tmp}/openalgo-check.tries"
-log="${TMPDIR:-/tmp}/openalgo-check.log"
+# Claude Code passes the hook a JSON object on stdin that names the session.
+session=$(cat | grep -o '"session_id" *: *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
+project=$(pwd | cksum | cut -d' ' -f1)
+key="${project}-${session:-nosession}"
+state="${TMPDIR:-/tmp}/openalgo-check-${key}.tries"
+log="${TMPDIR:-/tmp}/openalgo-check-${key}.log"
 tries=$(cat "$state" 2>/dev/null || echo 0)
 
 if bash scripts/check.sh >"$log" 2>&1; then
