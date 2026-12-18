@@ -8,7 +8,10 @@
       765,
       851
     ],
-    "why": "Every cache of auth, mode or permission data in the inventory has an invalidation path; one without it serves a revoked session or an old mode until its TTL."
+    "why": "Every cache of auth, mode or permission data in the inventory has an invalidation path; one without it serves a revoked session or an old mode until its TTL.",
+    "except": [
+      "services/agent/engines/discovery.py:_turn_passed"
+    ]
   },
   {
     "id": "guard.fills-through-a-generation",
@@ -20,7 +23,8 @@
     },
     "except": [
       "services/agent/engines/keys.py:_held",
-      "services/agent/view_reads.py:_cache"
+      "services/agent/view_reads.py:_cache",
+      "services/agent/engines/discovery.py:_turn_passed"
     ]
   },
   {
@@ -32,7 +36,8 @@
       "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
     },
     "except": [
-      "services/agent/engines/keys.py:_held"
+      "services/agent/engines/keys.py:_held",
+      "services/agent/engines/discovery.py:_turn_passed"
     ]
   },
   {
@@ -52,6 +57,15 @@
       "services/agent/view_reads.py:_cache"
     ],
     "why": "Agent view answers are filled with a plain store after the view runs, so an answer in flight puts back what clear_cache dropped. A held site: it fails while the plain fill is there."
+  },
+  {
+    "id": "guard.discovery-turn-passed",
+    "run": "evals.cache.guards:held_guards",
+    "bug_class": "stale-cache-after-change",
+    "only": [
+      "services/agent/engines/discovery.py:_turn_passed"
+    ],
+    "why": "A passed engine sign-in or version check lets turns start for 30 s without a new check, and nothing in production clears it. A held site: it fails while any guard fails for it."
   },
   {
     "id": "stale-fill.auth-token",

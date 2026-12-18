@@ -116,7 +116,7 @@ def _guarded(pairs: list[inventory.Classified]) -> list[inventory.Classified]:
 def guarded_invalidation(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
     """Every auth, mode and permission cache in the inventory names what invalidates it."""
     verdict = Verdict()
-    paired = list(current().paired)
+    paired = selected(current().paired, case)
     guarded = _guarded(paired)
     for cache_id in inventory.guarded_without_invalidation(paired):
         verdict.miss(f"{cache_id} holds auth, mode or permission data and nothing invalidates it")
@@ -167,4 +167,16 @@ def held_fill(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
         measurements=fill.measurements,
         evidence=fill.evidence,
         payload=fill.payload,
+    )
+
+
+def held_guards(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
+    """A held site judged by every guard: its invalidation, its fill and its probe."""
+    verdicts = [
+        check(ctx, case) for check in (guarded_invalidation, fill_structure, probe_coverage)
+    ]
+    return Verdict(
+        misses=[miss for verdict in verdicts for miss in verdict.misses],
+        measurements=[m for verdict in verdicts for m in verdict.measurements],
+        evidence="; ".join(verdict.evidence for verdict in verdicts if verdict.evidence),
     )

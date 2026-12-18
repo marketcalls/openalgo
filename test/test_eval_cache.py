@@ -54,7 +54,7 @@ class TestDirectStores:
 class TestHeldSites:
     SOURCE = "{name} = {{}}\ndef read(key):\n    {name}[key] = load(key)\n"
 
-    def _pairs(self, root, monkeypatch):
+    def _pairs(self, root, monkeypatch, *, invalidated=True):
         from types import SimpleNamespace
 
         from evals.cache import guards, inventory, inventory_cases, scan
@@ -67,7 +67,7 @@ class TestHeldSites:
             (found,) = scan.scan(root, [path])
             entry = {
                 "holds": "auth",
-                "invalidated_by": [f"pkg/{name}.py:forget"],
+                "invalidated_by": [f"pkg/{name}.py:forget"] if invalidated else [],
             }
             pairs.append(inventory.Classified(found, inventory.Entry(found.id, "cache", entry)))
         state = SimpleNamespace(paired=tuple(pairs))
@@ -102,6 +102,21 @@ class TestHeldSites:
             "and has no stale-fill probe",
         ]
 
+    def test_an_auth_cache_nothing_invalidates_is_held_alone_and_a_new_one_still_fails(
+        self, tmp_path, monkeypatch
+    ):
+        guards = self._pairs(tmp_path, monkeypatch, invalidated=False)
+
+        left = guards.guarded_invalidation(None, {"except": ["pkg/held.py:held"]})
+        held = guards.held_guards(None, {"only": ["pkg/held.py:held"]})
+
+        assert left.misses == [
+            "pkg/fresh.py:fresh holds auth, mode or permission data and nothing invalidates it"
+        ]
+        assert held.misses == [
+            "pkg/held.py:held holds auth, mode or permission data and nothing invalidates it"
+        ]
+
     @pytest.mark.parametrize(
         ("cases_file", "suite"),
         [("cases_freshness.json", "cache-freshness"), ("cases_inventory.json", "cache-inventory")],
@@ -117,7 +132,12 @@ class TestHeldSites:
             "evals.cache.guards:held_fill": {
                 "evals.cache.guards:fill_structure",
                 "evals.cache.guards:probe_coverage",
-            }
+            },
+            "evals.cache.guards:held_guards": {
+                "evals.cache.guards:guarded_invalidation",
+                "evals.cache.guards:fill_structure",
+                "evals.cache.guards:probe_coverage",
+            },
         }
         held = [case for case in cases if case.get("only")]
         assert held

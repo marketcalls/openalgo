@@ -1191,8 +1191,15 @@
   },
   {
    "id": "services/agent/engines/discovery.py:_turn_passed",
-   "role": "throttle",
-   "why": "When a status answer last let each engine's turn start."
+   "role": "cache",
+   "owner": "engine discovery",
+   "holds": "auth",
+   "ttl_s": null,
+   "maxsize": "one entry per engine kind and command line, a small closed set",
+   "lock": "_state_lock",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "note": "A passed sign-in or version check, kept 30 s (TURN_STATUS_FRESH_S) by its age alone. reset_state clears it, but only tests call reset_state, so nothing in production does."
   },
   {
    "id": "services/agent/engines/discovery.py:_windows_names",
