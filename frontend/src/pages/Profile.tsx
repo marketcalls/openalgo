@@ -80,15 +80,11 @@ const THEME_MODES: { value: ThemeMode; label: string; icon: typeof Sun; descript
 ]
 
 // Accent colors for customization
+// Each swatch shows its accent as the current Live look would draw it.
 const ACCENT_COLORS: { value: ThemeColor; label: string; color: string }[] = [
-  { value: 'zinc', label: 'Zinc', color: 'bg-zinc-500' },
-  { value: 'slate', label: 'Slate', color: 'bg-slate-500' },
-  { value: 'gray', label: 'Gray', color: 'bg-gray-500' },
-  { value: 'neutral', label: 'Neutral', color: 'bg-neutral-500' },
-  { value: 'green', label: 'Green', color: 'bg-green-500' },
-  { value: 'blue', label: 'Blue', color: 'bg-blue-500' },
-  { value: 'violet', label: 'Violet', color: 'bg-violet-500' },
-  { value: 'orange', label: 'Orange', color: 'bg-orange-500' },
+  { value: 'magenta', label: 'Magenta', color: 'bg-[#C003A0] dark:bg-[#F94AD3]' },
+  { value: 'violet', label: 'Violet', color: 'bg-[#7A3FE0] dark:bg-[#B58CFF]' },
+  { value: 'ink', label: 'Ink', color: 'bg-ink' },
 ]
 
 interface ProfileData {
@@ -667,7 +663,7 @@ export default function ProfilePage() {
       return
     }
     setMode('light')
-    setColor('zinc')
+    setColor('magenta')
     showToast.success('Theme reset to default', 'system')
   }
 
@@ -1736,14 +1732,14 @@ export default function ProfilePage() {
                   <div className="flex gap-2">
                     <div className="w-6 h-6 rounded bg-primary" title="Primary" />
                     <div className="w-6 h-6 rounded bg-secondary" title="Secondary" />
-                    <div className="w-6 h-6 rounded bg-accent" title="Accent" />
+                    <div className="w-6 h-6 rounded bg-brand" title="Accent" />
                     <div className="w-6 h-6 rounded bg-muted" title="Muted" />
                   </div>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={handleResetTheme}
-                    disabled={isAnalyzerMode || (mode === 'light' && color === 'zinc')}
+                    disabled={isAnalyzerMode || (mode === 'light' && color === 'magenta')}
                   >
                     <RefreshCw className="h-4 w-4 mr-2" />
                     Reset
