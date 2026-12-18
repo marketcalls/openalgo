@@ -109,9 +109,10 @@ underlying (0.001 BTC), and `lotsize` is the instrument's quantity step.
 The perpetual is named `{underlying}USDFUT` because the option chain, expiry and
 Greeks tools find a crypto underlying's perpetual by that name; the contract is
 USDT margined. Options (BTC, ETH, SOL, XAUT, USDT settled, expiring 13:30 IST)
-are market data only: prices, depth, the option chain and the live stream.
-CoinDCX publishes no candle history for them and no API to place option orders,
-so an option order is refused with a message to use the CoinDCX app.
+are market data only: prices, depth, the option chain, the live stream and
+mark-price candles (1m, 5m, 1h and D natively, the rest built from those, with
+no volume). CoinDCX has no API to place option orders, so an option order is
+refused with a message to use the CoinDCX app.
 
 ### Other Contract Types
 

@@ -567,13 +567,6 @@ def test_option_depth_reads_the_book(option_data):
     assert len(d["bids"]) == 5 and d["totalbuyqty"] == pytest.approx(3.08)
 
 
-def test_option_history_is_refused_not_empty(option_data):
-    data, _ = option_data
-    with pytest.raises(data.CoinDCXError, match="no candle history for options"):
-        data.BrokerData().get_history(
-            "BTC17DEC2644250CE", "CRYPTO", "5m", "2026-12-15", "2026-12-16"
-        )
-
 
 def test_option_stream_fields_and_channels():
     from broker.coindcx.streaming.coindcx_adapter import _ticker_fields
@@ -865,3 +858,80 @@ def test_a_cloudflare_page_is_a_limit_and_reads_as_a_sentence(limiter, monkeypat
     assert len(calls) == 2
     message = error_message(None, 403, page)
     assert "limiting requests" in message and "<" not in message
+
+
+# -- option candles ----------------------------------------------------------
+
+OPTION = NS(
+    instrumenttype="CE",
+    brsymbol="BTC-18DEC26-44500-C-USDT",
+    token="BTC-18DEC26-44500-C-USDT",
+    symbol="BTC18DEC2644500CE",
+)
+
+
+# 06:00 UTC on 16 Dec 2026, inside the IST day the tests ask for
+T0 = 1797400800000
+
+
+def _candle(ms, o, h, lo, c):
+    return {"time": ms, "open": o, "high": h, "low": lo, "close": c}
+
+
+def _option_history(monkeypatch, replies, interval="1h"):
+    from broker.coindcx.api import data
+
+    calls = []
+
+    def fake(url, params=None, host="api", timeout=20.0):
+        calls.append((url, params))
+        return replies.pop(0)
+
+    monkeypatch.setattr(data, "public_get", fake)
+    monkeypatch.setattr(data, "get_symbol_info", lambda s, e: OPTION)
+    reader = data.BrokerData()
+    # a fixed past day, so "now" never clamps the range
+    return reader.get_history("BTC18DEC2644500CE", "CRYPTO", interval, "2026-12-16", "2026-12-16"), calls
+
+
+def test_option_history_reads_the_mark_price_candles(monkeypatch):
+    body = {
+        "status": "success",
+        "data": {
+            "candles": [
+                _candle(T0 + 3600000, 1720.2, 2049.92, 1586.31, 1961.02),
+                _candle(T0, 2346.2, 2379.13, 1544.65, 1720.2),
+            ]
+        },
+    }
+    df, calls = _option_history(monkeypatch, [(200, body, "")])
+    url, params = calls[0]
+    assert url == "/api/v1/options/candlesticks/mark-price"
+    assert params["symbol"] == "BTC-18DEC26-44500-C-USDT"
+    assert params["resolution"] == "60m"
+    assert params["from"] % 1000 == 0 and params["to"] > params["from"]  # milliseconds
+    assert list(df["timestamp"]) == [T0 // 1000, T0 // 1000 + 3600]  # sorted, in seconds
+    assert df.iloc[0]["open"] == 2346.2 and df.iloc[0]["volume"] == 0.0
+
+
+def test_option_history_builds_other_intervals_from_five_minutes(monkeypatch):
+    start = T0
+    candles = [_candle(start + i * 300000, 10 + i, 20 + i, 5, 11 + i) for i in range(6)]
+    body = {"status": "success", "data": {"candles": candles}}
+    df, calls = _option_history(monkeypatch, [(200, body, "")], interval="15m")
+    assert calls[0][1]["resolution"] == "5m"
+    assert len(df) == 2 and df.iloc[0]["open"] == 10 and df.iloc[0]["close"] == 13
+
+
+def test_option_history_with_no_candles_is_an_empty_series(monkeypatch):
+    body = {"status": "success", "data": {"candles": None}}
+    df, _ = _option_history(monkeypatch, [(200, body, "")])
+    assert df.empty
+
+
+def test_option_history_fails_when_the_broker_refuses(monkeypatch):
+    from broker.coindcx.api.client import CoinDCXError
+
+    refused = {"status": "error", "error": {"message": "invalid query parameters"}, "data": None}
+    with pytest.raises(CoinDCXError, match="Option candles failed"):
+        _option_history(monkeypatch, [(400, refused, "")])

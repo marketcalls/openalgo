@@ -8,7 +8,8 @@
 #            GET public.coindcx.com/market_data/candlesticks?pcode=f   1,5,15,30,60,240,480,1D
 #   Options  GET public.coindcx.com/api/v1/options/ticker?symbol=..      one contract per call
 #            GET public.coindcx.com/api/v1/options/orderbook/{symbol}
-#            No candle history is published for options.
+#            GET public.coindcx.com/api/v1/options/candlesticks/mark-price   1m, 5m, 60m, 1d
+#            The candles are mark prices and carry no volume.
 #
 # Every failure raises: a quote, depth or history call never answers with zeros.
 
@@ -67,6 +68,25 @@ _RESAMPLE = {  # interval -> (source interval, rule)
     "3h": ("1h", "3h"),
     "4h": ("1h", "4h"),
 }
+
+# Option candles: the mark price of a contract. Only these resolutions exist.
+_OPT_NATIVE = {"1m": "1m", "5m": "5m", "1h": "60m", "D": "1d"}
+_OPT_SECONDS = {"1m": 60, "5m": 300, "60m": 3600, "1d": 86400}
+_OPT_RESAMPLE = {  # interval -> (source interval, rule)
+    "2m": ("1m", "2min"),
+    "3m": ("1m", "3min"),
+    "10m": ("5m", "10min"),
+    "15m": ("5m", "15min"),
+    "20m": ("5m", "20min"),
+    "30m": ("5m", "30min"),
+    "2h": ("1h", "2h"),
+    "3h": ("1h", "3h"),
+    "4h": ("1h", "4h"),
+}
+# The cap on candles in one options call is not published, so a range is read in
+# windows of 500 and, like spot, limited to the newest 40 windows.
+_OPT_WINDOW_CANDLES = 500
+_OPT_MAX_WINDOWS = 40
 
 COLUMNS = ["timestamp", "open", "high", "low", "close", "volume", "oi"]
 
@@ -338,17 +358,19 @@ class BrokerData:
                 f"Unsupported interval '{interval}'. Supported: {', '.join(self.TIMEFRAME_MAP)}"
             )
         info = _resolve(symbol, exchange)
-        if info.instrumenttype in OPTION_TYPES:
-            raise CoinDCXError(
-                f"CoinDCX publishes no candle history for options ({symbol}); "
-                "use quotes, depth or the live stream."
-            )
         start = self._ist_day(start_date, end_of_day=False)
         end = min(self._ist_day(end_date, end_of_day=True), datetime.now(pytz.UTC))
         if end < start:
             return pd.DataFrame(columns=COLUMNS)
 
-        native = _SPOT_NATIVE if info.instrumenttype == "SPOT" else _FUT_NATIVE
+        is_option = info.instrumenttype in OPTION_TYPES
+        native = (
+            _OPT_NATIVE
+            if is_option
+            else _SPOT_NATIVE
+            if info.instrumenttype == "SPOT"
+            else _FUT_NATIVE
+        )
         if info.instrumenttype == "SPOT" and (
             interval == "1m" or _RESAMPLE.get(interval, (None,))[0] == "1m"
         ):
@@ -362,7 +384,7 @@ class BrokerData:
         if interval in native:
             df = self._fetch_native(info, interval, start, end)
         else:
-            source, rule = _RESAMPLE[interval]
+            source, rule = (_OPT_RESAMPLE if is_option else _RESAMPLE)[interval]
             if source not in native:
                 raise CoinDCXError(f"Interval '{interval}' is not available for {symbol}")
             df = self._resample(self._fetch_native(info, source, start, end), rule)
@@ -406,6 +428,8 @@ class BrokerData:
                     break
                 oldest = min(int(c["time"]) for c in data)
                 end_ms = oldest - 1  # candles come newest first
+        elif info.instrumenttype in OPTION_TYPES:
+            rows = self._fetch_option_candles(info, _OPT_NATIVE[interval], start, end)
         else:
             resolution = _FUT_NATIVE[interval]
             window = _FUT_SECONDS[resolution] * _FUT_WINDOW_CANDLES
@@ -458,6 +482,43 @@ class BrokerData:
         return (
             df.sort_values("timestamp").drop_duplicates("timestamp").reset_index(drop=True)[COLUMNS]
         )
+
+    @staticmethod
+    def _fetch_option_candles(info, resolution, start, end) -> list:
+        """Mark-price candles of one option contract, read in windows."""
+        step = _OPT_SECONDS[resolution]
+        window = step * _OPT_WINDOW_CANDLES
+        cursor, last = int(start.timestamp()), int(end.timestamp())
+        floor = last - window * _OPT_MAX_WINDOWS
+        if cursor < floor:
+            logger.info(
+                f"CoinDCX option {info.symbol} {resolution}: range clamped to the newest "
+                f"{_OPT_MAX_WINDOWS} windows ({datetime.fromtimestamp(floor, pytz.UTC):%Y-%m-%d} onward)"
+            )
+            cursor = floor
+        rows: list = []
+        while cursor <= last:
+            stop = min(cursor + window, last)
+            status, data, text = public_get(
+                "/api/v1/options/candlesticks/mark-price",
+                params={
+                    "symbol": info.brsymbol,
+                    "resolution": resolution,
+                    "from": cursor * 1000,
+                    "to": stop * 1000,
+                },
+                host="public",
+                timeout=30.0,
+            )
+            body = data.get("data") if isinstance(data, dict) else None
+            if status != 200 or not isinstance(body, dict) or data.get("status") != "success":
+                raise CoinDCXError(
+                    f"Option candles failed for {info.brsymbol}: {_option_error(data, status, text)}",
+                    status,
+                )
+            rows.extend(c for c in body.get("candles") or [] if isinstance(c, dict))
+            cursor = stop + 1
+        return rows
 
     @staticmethod
     def _resample(df: pd.DataFrame, rule: str) -> pd.DataFrame:
