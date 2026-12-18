@@ -1651,6 +1651,123 @@
   }
 }
 
+/* Toasts. Sonner draws them and app/providers.tsx keeps its props (position,
+   offset, rich colours, close button), so the look is set here on sonner's own
+   attributes. Sonner appends its stylesheet to <head> after this one at
+   runtime, so every rule leads with [data-sonner-toaster][data-sonner-theme]
+   to outrank its rules (rich colours included) instead of relying on order.
+   The type shows only in the icon's tone; the ground stays the overlay. */
+[data-sonner-toaster][data-sonner-theme] {
+  font-family: inherit;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--overlay);
+  color: var(--foreground);
+  box-shadow: var(--overlay-shadow);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* The toasts tucked behind the front one would stack their shadows into a
+   dark smear, so only the front one casts it. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-expanded='false'][data-front='false'] {
+  box-shadow: none;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true']:focus-visible {
+  box-shadow: var(--overlay-shadow);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* 20 high so the 16 glyph sits level with the title's first line. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-icon] {
+  width: 16px;
+  height: 20px;
+  margin: 0;
+  color: var(--text-2);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-icon] svg {
+  margin: 0;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='success'] [data-icon] {
+  color: var(--profit);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='info'] [data-icon] {
+  color: var(--info);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='warning'] [data-icon] {
+  color: var(--warning);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='error'] [data-icon] {
+  color: var(--loss);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-content] {
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 2px;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-title] {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-description] {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+/* Sonner pins the close button over the top-left corner; here it sits in the
+   row at the right end, after any action button, and stays visible at rest
+   because touch screens have no hover to reveal it. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button] {
+  position: static;
+  order: 1;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  transform: none;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button]:hover {
+  border-color: transparent;
+  background: transparent;
+  color: var(--foreground);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button] svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* A progress bar with no known end slides a segment across its track, so the
    trader can tell work is still going. With reduced motion it rests in the
    middle (progress.tsx). */
