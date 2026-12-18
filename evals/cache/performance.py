@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import itertools
 import random
 import secrets
 import time
@@ -119,16 +120,25 @@ def locked_cache_latency(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
 
     verdict = Verdict()
     size = int(case["entries"])
-    cache = LockedTTLCache(maxsize=size * 2, ttl=3600)
+    count, batch = int(case["operations"]), int(case["batch"])
+    calls = count * (1 + repeats(ctx, case))
+    cache = LockedTTLCache(maxsize=size * 2 + calls, ttl=3600)
     for index in range(size):
         cache[f"key-{index}"] = index
     present = [f"key-{index}" for index in range(size)]
     absent = [f"gone-{index}" for index in range(size)]
-    count, batch = int(case["operations"]), int(case["batch"])
+    new = [f"new-{index}" for index in range(calls)]
     record(verdict, "hit", timed(ctx, case, lambda i: cache.get(present[i % size]), count, batch))
     record(verdict, "miss", timed(ctx, case, lambda i: cache.get(absent[i % size]), count, batch))
-    fills = timed(ctx, case, lambda i: cache.get_or_load(absent[i % size], lambda: i), count, batch)
+    next_new = itertools.count()
+    fills = timed(
+        ctx, case, lambda i: cache.get_or_load(new[next(next_new)], lambda: i), count, batch
+    )
     record(verdict, "fill", fills)
+    verdict.expect(
+        len(cache) == size + calls,
+        f"{calls} fills stored {len(cache) - size} new entries: a measured fill was a hit",
+    )
     verdict.evidence = f"{size} entries, {count} operations per run in batches of {batch}"
     return verdict
 
