@@ -350,6 +350,29 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
   const [dragId, setDragId] = useState<number | null>(null)
   const [overId, setOverId] = useState<number | null>(null)
 
+
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [anchorId, setAnchorId] = useState<number | null>(null)
+
+  // Clear selection when switching watchlists or pressing Escape
+  useEffect(() => {
+    setSelectedIds(new Set())
+    setAnchorId(null)
+  }, [activeId])
+
+  useEffect(() => {
+    if (selectedIds.size === 0) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedIds(new Set())
+        setAnchorId(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedIds.size])
+
+
   /** One dialog drives create, rename and copy; `mode` says which. */
   const [nameDialog, setNameDialog] = useState<{
     mode: 'create' | 'rename' | 'copy'
@@ -670,6 +693,25 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
     }
   }
 
+  const addManySymbols = async (rowsToAdd: SearchRow[]) => {
+  if (!active || rowsToAdd.length === 0) return
+  const existing = new Set(active.items.map((i) => `${i.exchange}:${i.symbol}`))
+  const uniqueNew = rowsToAdd.filter((r) => !existing.has(`${r.exchange}:${r.symbol}`))
+  if (uniqueNew.length === 0) {
+    showToast.info('Selected symbols are already in the watchlist')
+    return
+  }
+  try {
+    await Promise.all(
+      uniqueNew.map((row) => watchlistApi.addItem(active.id, row.symbol, row.exchange))
+    )
+    await refresh(active.id)
+    showToast.success(`Added ${uniqueNew.length} symbol${uniqueNew.length > 1 ? 's' : ''}`)
+  } catch (error) {
+    showToast.error(watchlistError(error, 'Could not add selected instruments'))
+  }
+}
+
   const removeSymbol = async (item: WatchlistItem) => {
     if (!active) return
     // Optimistic: the row disappears on click rather than after a round trip,
@@ -688,6 +730,66 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
       await refresh(active.id).catch(() => {})
     }
   }
+    const removeSelectedSymbols = async () => {
+    if (!active || selectedIds.size === 0) return
+    const toRemove = active.items.filter((i) => selectedIds.has(i.id))
+    const idsSet = new Set(toRemove.map((i) => i.id))
+
+    setLists((prev) =>
+      prev.map((l) =>
+        l.id === active.id ? { ...l, items: l.items.filter((i) => !idsSet.has(i.id)) } : l
+      )
+    )
+    setSelectedIds(new Set())
+    setAnchorId(null)
+
+    try {
+      await Promise.all(toRemove.map((item) => watchlistApi.removeItem(active.id, item.id)))
+      showToast.success(`Removed ${toRemove.length} instrument${toRemove.length > 1 ? 's' : ''}`)
+    } catch (error) {
+      showToast.error(watchlistError(error, 'Could not remove selected instruments'))
+      await refresh(active.id).catch(() => {})
+    }
+  }
+
+  const handleRowClick = (e: React.MouseEvent, item: WatchlistItem, index: number) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault()
+      setSelectedIds((prev) => {
+        const next = new Set(prev)
+        if (next.has(item.id)) next.delete(item.id)
+        else next.add(item.id)
+        return next
+      })
+      setAnchorId(item.id)
+      return
+    }
+
+    if (e.shiftKey) {
+      e.preventDefault()
+      const fallbackAnchor =
+        anchorId ?? items.find((i) => `${i.exchange}:${i.symbol}` === activeSymbol)?.id ?? item.id
+      const startIdx = items.findIndex((i) => i.id === fallbackAnchor)
+      if (startIdx >= 0) {
+        const [lo, hi] = startIdx <= index ? [startIdx, index] : [index, startIdx]
+        const rangeIds = items.slice(lo, hi + 1).map((i) => i.id)
+        setSelectedIds((prev) => {
+          const next = new Set(prev)
+          for (const id of rangeIds) next.add(id)
+          return next
+        })
+      } else {
+        setSelectedIds(new Set([item.id]))
+      }
+      if (anchorId == null) setAnchorId(fallbackAnchor)
+      return
+    }
+
+    if (selectedIds.size > 0) setSelectedIds(new Set())
+    setAnchorId(item.id)
+    onPick({ symbol: item.symbol, exchange: item.exchange })
+  }
+
 
   /* ── drag to reorder ──────────────────────────────────────────────────── */
   const dropOn = async (targetId: number) => {
@@ -936,6 +1038,39 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      
+
+            {selectedIds.size > 0 && (
+        <div className="flex items-center justify-between border-b bg-primary/10 px-2 py-1 text-[11px]">
+          <span className="font-medium text-foreground">
+            {selectedIds.size} selected
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              className="h-6 px-2 text-[11px]"
+              onClick={() => void removeSelectedSymbols()}
+            >
+              Remove ({selectedIds.size})
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-[11px]"
+              onClick={() => {
+                setSelectedIds(new Set())
+                setAnchorId(null)
+              }}
+            >
+              Clear
+            </Button>
+          </div>
+        </div>
+      )}
+     
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {/* Column header, built from the same selection as the rows below.
@@ -986,6 +1121,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
           items.map((item, index) => {
             const key = `${item.exchange}:${item.symbol}`
             const quote = quotes[key]
+            const isSelected = selectedIds.has(item.id)
             // Three states, not two: no previous close means no direction, and
             // neither does a close the price is sitting exactly on. Read from
             // the percent, which is not rounded to the price's decimals.
@@ -1042,6 +1178,9 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                   // it into looking like every other hovered row.
                   activeSymbol === key &&
                     '!bg-accent font-medium shadow-[inset_2px_0_0_0_var(--color-primary)]',
+                                   isSelected &&
+                 '!bg-primary/15 ring-1 ring-inset ring-primary/60',
+
                   dragId === item.id && 'opacity-40',
                   // A line where the row will land. An inset shadow rather than
                   // a border: a border adds 2px to an auto-height row, so every
@@ -1051,6 +1190,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                     (dropBelow
                       ? 'shadow-[inset_0_-2px_0_0_var(--color-primary)]'
                       : 'shadow-[inset_0_2px_0_0_var(--color-primary)]')
+                      
                 )}
               >
                 {/* A real button stretched over the row rather than a
@@ -1062,16 +1202,18 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                     plain button is not itself draggable. */}
                 <button
                   type="button"
-                  onClick={() => onPick({ symbol: item.symbol, exchange: item.exchange })}
-                  onKeyDown={(e) => {
-                    // Removing from the row itself is what lets the trash stay
-                    // out of the tab order: two stops per row would be sixty
-                    // on a thirty-symbol list before anything else is reachable.
-                    if (e.key === 'Delete') {
-                      e.preventDefault()
-                      void removeSymbol(item)
-                    }
-                  }}
+                                 onClick={(e) => handleRowClick(e, item, index)}
+               onKeyDown={(e) => {
+                 if (e.key === 'Delete' || e.key === 'Backspace') {
+                   e.preventDefault()
+                   if (selectedIds.size > 0 && selectedIds.has(item.id)) {
+                     void removeSelectedSymbols()
+                   } else {
+                     void removeSymbol(item)
+                   }
+                 }
+               }}
+
                   className="absolute inset-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                   aria-label={`Chart ${item.symbol} on ${item.exchange}`}
                   // The whole name and its exchange, for a row too narrow to
@@ -1089,7 +1231,6 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                 {/* Out of flow: at rest the grip costs the symbol column no
                     width at all, which is the column under the most pressure. */}
                 <GripVertical className="pointer-events-none absolute left-0 top-1/2 h-3 w-3 -translate-y-1/2 text-transparent transition-colors group-hover:text-muted-foreground/50" />
-
                 {/* The name outranks the exchange tag. The cell is one line
                     high and wraps, so a tag with no room beside the whole name
                     drops to a second line that is clipped away, and comes back
@@ -1097,8 +1238,25 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                     place the name paid for every column added, and NIFTY read
                     "NI..." beside a complete NSE_INDEX. The letter and the name
                     are one item so they can never be the part that wraps. */}
-                <span className="pointer-events-none relative flex h-[18px] min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden leading-[18px]">
+                 <span className="pointer-events-none relative flex h-[18px] min-w-0 items-center gap-x-1.5 overflow-hidden leading-[18px]">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(item.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => {
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(item.id)) next.delete(item.id)
+                        else next.add(item.id)
+                        return next
+                      })
+                      setAnchorId(item.id)
+                    }}
+                    aria-label={`Select ${item.symbol} on ${item.exchange}`}
+                    className="pointer-events-auto relative z-10 h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"
+                  />
                   <span className="flex h-[18px] min-w-0 max-w-full items-center gap-1.5">
+
                     {display.logo && (
                       <span
                         className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold leading-none text-white"
@@ -1190,11 +1348,14 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
       )}
 
       <SymbolSearchDialog
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        search={search}
-        onPick={(row) => void addSymbol(row)}
-      />
+  open={searchOpen}
+  onOpenChange={setSearchOpen}
+  search={search}
+  multiSelect
+  onPick={(row) => void addSymbol(row)}
+  onPickMany={(rowsToAdd) => void addManySymbols(rowsToAdd)}
+/>
+
 
       {/* Create / rename / copy */}
       <Dialog open={nameDialog !== null} onOpenChange={(open) => !open && setNameDialog(null)}>
