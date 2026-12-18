@@ -59,6 +59,15 @@ volume for the engines (Action needed below).
   NIFTY and SENSEX streaming again (#2798, #2810).
 - RMoney signs in with one click from your saved keys, with steadier
   streaming, longer history, margin and live order updates (#2849).
+- Charts drawn exactly as OpenUI draws them, in lakh, crore and IST, and
+  company figures from the web charted again with their source
+  (#2825, #2826, #2827, #2828).
+- Agent fixes: account cards show an order made a moment ago (#2845), an
+  approval card reaches Telegram and WhatsApp only once it is kept (#2846),
+  Stop on the Telegram page silences the agent at once (#2848), and an
+  engine key you save or remove is never undone by a read in flight
+  (#2844).
+- The Straddle PnL Simulator shows its chart again (#2852).
 
 ### Action needed
 
@@ -140,7 +149,13 @@ volume for the engines (Action needed below).
   (#2793).
 - Login evals: 42 cases over every way into an account (password, second
   factor, sessions, API keys, broker and device sign-in) and 4 on what a
-  sign-in costs (#2720).
+  sign-in costs (#2720); its XTS post-back cases run on CompositEdge since
+  RMoney's key login (#2853).
+- Agent, security and cache evals: containment, reliability, behaviour,
+  messaging and agent performance (#2715); secrets, injection, SSRF,
+  redirects, identity and hygiene (#2717); cache correctness, freshness,
+  inventory and performance (#2721). Each known failure names an open bug,
+  and one that starts passing fails the run until it leaves the list.
 - The Grok Bot setup skill gains notes on Historify, analytics recipes and
   SDK operations (#2241).
 
@@ -1258,6 +1273,52 @@ left it stopped until you pressed Start Bot.
   `VALID_BROKERS`; an existing `.env` keeps its own list, so add `coindcx`
   to it to log in to CoinDCX. Nothing changes for an install that does not
   (#2843).
+
+### Agent: charts drawn exactly as OpenUI draws them
+
+- **OpenUI's own chart.** A chart the assistant draws is OpenUI's own
+  Chart: the thin donut band with its gaps, slices largest first beside a
+  legend that hides a slice on click, the floating tooltip, the gliding
+  crosshair, and value axes from 0 (#2825).
+- **The dashboard library's Card, Stat and Table.** A data card is the
+  library's Card with one title and a subtitle naming the view and its
+  span; a headline is a Stat; side by side and the stored rows are a
+  sortable Table that pages 10 rows at a time; up to eight series colours
+  (#2827).
+- **The library's own chooser rules.** Parts of a whole take up to 8 slices
+  in the order given, the rest as a grey Other; volume is an area, counts per
+  period are bars, prices and levels are lines; a period still running is
+  dashed; more than 8 series split into small charts (#2828).
+- **Indian numbers.** Money from a broker read carries the rupee sign with
+  lakh and crore grouping, and every date reads in IST whatever the
+  browser's time zone (#2825, #2828).
+- **Company figures from the web, charted again.** "Shareholding of
+  RELIANCE" or "compare the market cap of TCS, Infosys and Wipro" draws the
+  chart with a Sources line naming the page. screener.in is read first, then
+  BSE or NSE, the company's investor pages and the other aggregators; news,
+  blogs, LinkedIn and Wikipedia are never the source of a figure. This holds
+  on every model and in the /trading Assistant panel (#2826).
+- **Upgrade from 2.0.4.2:** nothing stored changes; the frontend ships
+  already built.
+
+### Agent: fixes from testing
+
+- **Account cards after an order.** Positions, holdings, funds, the order
+  and trade books and a payoff on your open positions read the account
+  again after any order, from the agent, the trading pages, the API or a
+  broker fill, so a card asked for straight after an order shows it (#2845).
+- **Approvals kept before they show.** An approval card reaches Telegram or
+  WhatsApp only once it is saved and its Inbox item is open, so the first
+  tap always finds it (#2846).
+- **Telegram Stop.** Pressing Stop for the Telegram bot ends every send from
+  the agent at once: a running answer, picture or approval card sends
+  nothing more (#2848).
+- **Engine keys.** A key saved or removed while a turn was reading the keys
+  is no longer undone by that read (#2844).
+- **Straddle PnL Simulator.** Simulate shows the chart again; it had failed
+  since 2.0.4.2 with a TypeError once the history was fetched (#2852).
+- **Upgrade from 2.0.4.2:** nothing stored changes and no migration is
+  needed.
 
 ## [2.0.4.2] - 2026-12-13
 
