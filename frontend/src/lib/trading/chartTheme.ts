@@ -104,9 +104,6 @@ export function isLightTheme(mode: ThemeMode, appMode: AppMode): boolean {
 /** The candle pair for each ground, the one every up and down price colour is. */
 export const CANDLE_PAIRS = RETURN_COLORS
 
-/** How far the grid sits from the background towards the text colour. */
-const GRID_STEP = { dark: 0.06, light: 0.055 }
-
 /** WCAG contrast ratio of two colours this module can read, or 0 when it cannot. */
 export function contrastRatio(a: string, b: string): number {
   const x = parseRgb(a)
@@ -134,8 +131,9 @@ function withAlpha(color: string, alpha: number): string {
  *
  * Every surface comes from the app's own tokens, so the chart sits inside the
  * chrome of whichever mode is on rather than beside it. The accent is the
- * app's primary: the operator's neutral or colour in Live and the violet in
- * Analyze. It is the line chart's colour and its gradient, the crosshair's
+ * theme's brand: the trader's accent in Live and the cyan in Analyze, never the
+ * primary button colour, which is ink. It is the line chart's colour and its
+ * gradient, the crosshair's
  * value pills, a new drawing's default colour, and, through the bottom bar's
  * tokens, that bar's active buttons, so one switch of mode recolours all of
  * them together.
@@ -146,7 +144,7 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
   const pair = light ? CANDLE_PAIRS.light : CANDLE_PAIRS.dark
   const background = token('--background')
   const foreground = token('--foreground')
-  const accent = token('--primary')
+  const accent = token('--brand')
   // Printed on the last-price tag and on the crosshair's pills alike.
   const tagText = light ? '#ffffff' : background
   // The accent pill only where its text can be read on it; an accent theme
@@ -155,7 +153,9 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
   return {
     ...base,
     background,
-    grid: mixColors(background, foreground, light ? GRID_STEP.light : GRID_STEP.dark),
+    grid: token('--grid'),
+    // Dotted in Analyzer, one of the cues that say orders go to the Sandbox.
+    gridStyle: appMode === 'analyzer' ? 'dotted' : 'solid',
     axisText: token('--muted-foreground'),
     axisLine: token('--border'),
     paneSeparator: token('--border'),
@@ -226,7 +226,7 @@ export function applyChartDialogMetrics(root: HTMLElement): void {
 /** Volume-histogram color that reads well against the current theme. */
 export function volumeColor(mode: ThemeMode, appMode: AppMode): string {
   if (isLightTheme(mode, appMode)) return '#d9d9de'
-  return appMode === 'analyzer' ? '#332f55' : '#34343c'
+  return appMode === 'analyzer' ? '#1b5361' : '#34343c'
 }
 
 /** How far direction-coloured volume sinks towards the chart background. */

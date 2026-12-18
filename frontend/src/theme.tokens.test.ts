@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { COMPARISON_PALETTE } from './lib/trading/comparisonColors'
 
 /**
  * The v3 palette, written out from the design (palette.json in the design
@@ -295,6 +296,18 @@ describe('the v3 colour tokens', () => {
           `${name} in ${selector}: ${got} for ${hex}`
         ).toBeLessThanOrEqual(1)
       }
+    }
+  })
+
+  it('holds the comparison series the chart hands out, in the same order', () => {
+    const names = ['amber', 'lime', 'cyan', 'violet', 'pink']
+    for (const selector of Object.keys(EXPECTED)) {
+      const declared = block(selector)
+      names.forEach((name, i) => {
+        const got = oklchToRgb(declared.get(`--series-${name}`) ?? '')
+        const want = hexToRgb(COMPARISON_PALETTE[i])
+        for (let c = 0; c < 3; c++) expect(Math.abs(got[c] - want[c])).toBeLessThanOrEqual(1)
+      })
     }
   })
 
