@@ -108,6 +108,33 @@
    "why_no_invalidation": "The quote name an index answers to is a property of the broker's API, found by probing."
   },
   {
+   "id": "broker/coindcx/api/data.py:_option_tickers",
+   "role": "cache",
+   "owner": "coindcx quotes",
+   "holds": "market-data",
+   "ttl_s": 5.0,
+   "maxsize": 1024,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/coindcx/api/data.py:_snapshots",
+   "role": "cache",
+   "owner": "coindcx quotes",
+   "holds": "market-data",
+   "ttl_s": 1.0,
+   "maxsize": 4,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "broker/coindcx/api/order_api.py:_touched_spot_markets",
+   "role": "state",
+   "why": "The spot markets this process placed orders in, so the order book and cancel all know where to look; CoinDCX lists open spot orders only per market. The record itself, not a copy."
+  },
+  {
    "id": "broker/definedge/api/data.py:_oi_cache",
    "role": "cache",
    "owner": "definedge quotes",
