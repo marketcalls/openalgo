@@ -837,15 +837,21 @@ GUIDES = {
     },
     "rmoney": {
         "name": "RMoney",
-        "sign_in": "redirect",
+        "sign_in": "saved_keys",
         "fields": (
             {
-                "hint": "The Interactive API app key from your RMoney XTS account. "
-                "RMoney needs no Interactive secret.",
+                "hint": "The Interactive API app key from your RMoney XTS account.",
                 "key": "api_key",
                 "label": "Interactive App Key",
                 "required": True,
                 "secret": False,
+            },
+            {
+                "hint": "The Interactive API secret key from your RMoney XTS account.",
+                "key": "api_secret",
+                "label": "Interactive Secret Key",
+                "required": True,
+                "secret": True,
             },
             {
                 "hint": "The Market Data API app key from the same XTS account. Quotes "
@@ -863,11 +869,9 @@ GUIDES = {
                 "secret": True,
             },
         ),
-        "banner": "Login with RMoney takes you to RMoney's login page. Log in there and "
-        "RMoney sends you back to OpenAlgo; your Market Data keys are then used "
-        "for quotes and the live feed.",
-        "redirect_hint": "OpenAlgo sends this address with each login. If your broker app "
-        "asks for a redirect URL, register this exact address.",
+        "banner": "Login with RMoney signs you in with one click using your saved "
+        "Interactive and Market Data keys.",
+        "redirect_hint": "",
     },
     "rupeezy": {
         "name": "Rupeezy",
