@@ -38,13 +38,6 @@ export const SIGN_IN_PAGE = 'https://auth.fal.example/authorize?client_id=c1&sta
  * saved off, an edit clears the test, enabling needs a current passing test,
  * and nothing it answers carries a header value.
  */
-/** The server's test for a header that carries a key, such as `X-Api-Key`. */
-function carriesKey(name: string): boolean {
-  return /authorization|key|token|auth|secret|session|cookie|password|signature|credential/i.test(
-    name
-  )
-}
-
 export class FakeMcpServer {
   rows: McpConnector[]
   mcpEnabled = true
@@ -58,6 +51,9 @@ export class FakeMcpServer {
   /** What a probe of an address finds; `null` refuses it as not an MCP server. */
   probeFinds: McpAuthMethod | null = 'none'
   probeRegistration = true
+  probeClientDocument = false
+  probeClientDocumentReady = false
+  probeClientCredentials = false
   /** New connectors whose sign-in started before they were saved, by flow. */
   drafts = new Map<string, McpConnectorAdd & { key: string }>()
   #flowCount = 0
@@ -105,7 +101,9 @@ export class FakeMcpServer {
       host,
       detected: this.probeFinds,
       registration: this.probeRegistration,
-      client_id_metadata_document: false,
+      client_id_metadata_document: this.probeClientDocument,
+      client_credentials: this.probeClientCredentials,
+      client_document_ready: this.probeClientDocumentReady,
       name: 'Acme MCP',
       server_info: {
         name: 'acme-mcp',
@@ -149,7 +147,10 @@ export class FakeMcpServer {
       test_current: enabled,
       last_test_ok: enabled ? true : null,
       tools: enabled ? clone(this.testTools) : [],
-      oauth: body.auth_method === 'oauth' ? { state: 'signed_in', ended_at: null } : null,
+      oauth:
+        body.auth_method === 'oauth' || body.auth_method === 'auto'
+          ? { state: 'signed_in', ended_at: null }
+          : null,
     })
     this.rows.push(row)
     return row
@@ -165,6 +166,8 @@ export class FakeMcpServer {
       row.oauth = { state: 'needs_sign_in', ended_at: null }
       return clone(row)
     }
+    if (body.auth_method === 'auto' && !body.client?.secret)
+      throw serverRefusal(400, 'Enter the client secret too.')
     if (!this.testOk) throw serverRefusal(422, `${body.title} did not answer.`)
     return clone(this.saved(body, this.keyFor(body.title), true))
   }
@@ -218,24 +221,32 @@ export class FakeMcpServer {
     this.flows.delete(flowId)
   }
 
-  /** As the server does, OAuth keeps the extra headers sent and refuses one that carries a key. */
+  /**
+   * As the server does, OAuth and Auto-connect keep the extra headers sent and
+   * refuse one that carries a key.
+   */
   changeSignIn(key: string, body: McpSignInChange): McpConnector {
     const row = this.find(key)
     if (row.source !== 'custom')
       throw serverRefusal(409, `${row.title} signs in as OpenAlgo set it up.`)
     const oauth = body.auth_method === 'oauth'
+    const auto = body.auth_method === 'auto'
+    if (auto && !body.client?.secret) throw serverRefusal(400, 'Enter the client secret too.')
+    const carriesKey = (name: string) => CREDENTIAL_HEADER.test(name)
+    const keyless = oauth || auto
     const names = body.headers
       ? Object.keys(body.headers)
-      : row.headers.map((header) => header.name).filter((name) => !oauth || !carriesKey(name))
-    const keyed = oauth ? names.find(carriesKey) : undefined
+      : row.headers.map((header) => header.name).filter((name) => !keyless || !carriesKey(name))
+    const keyed = keyless ? names.find(carriesKey) : undefined
     if (keyed)
       throw serverRefusal(
         409,
-        `A connector that signs in with OAuth sends no key of its own. Remove the ${keyed} header, or choose API key to keep using it.`
+        `${oauth ? 'A connector that signs in with OAuth' : 'A connector on Auto-connect'} sends no key of its own. Remove the ${keyed} header, or choose API key to keep using it.`
       )
     if (!oauth && !this.testOk) throw serverRefusal(422, `${row.title} refused the connection.`)
     row.auth_method = body.auth_method
-    row.oauth = oauth ? { state: 'needs_sign_in', ended_at: null } : null
+    if (oauth) row.oauth = { state: 'needs_sign_in', ended_at: null }
+    else row.oauth = auto ? { state: 'signed_in', ended_at: null } : null
     row.headers = names.map((name) => ({ name, set: true, fingerprint: SAFE_FINGERPRINT }))
     return clone(row)
   }
@@ -346,6 +357,16 @@ export class FakeMcpServer {
   startSignIn(key: string): McpSignInStatus {
     const row = this.find(key)
     if (!row.oauth) throw serverRefusal(409, `${row.title} does not sign in from here.`)
+    if (row.auth_method === 'auto') {
+      row.oauth = { state: 'signed_in', ended_at: null }
+      return {
+        flow_id: '',
+        state: 'succeeded',
+        authorization_url: null,
+        expires_at: '2026-12-08T10:05:00+00:00',
+        message: null,
+      }
+    }
     this.#flowCount += 1
     const flow: McpSignInStatus = {
       flow_id: `flow-${this.#flowCount}`,

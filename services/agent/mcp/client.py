@@ -93,7 +93,7 @@ from typing import Any
 import httpx
 
 from services.agent import media_found
-from services.agent.mcp import oauth_http, tool_names
+from services.agent.mcp import apps, oauth_http, tool_names
 from services.agent.mcp.registry import (
     Connector,
     McpServerSpec,
@@ -727,14 +727,31 @@ class ToolResult:
             named in place, since the model cannot read an image through JSON.
         structured: ``structuredContent`` when the server sent one.
         elapsed_ms: Wall-clock time of the call, re-initialisation included.
-        media: The images, videos and audio the answer carries, found in the
-            answer alone (:func:`services.agent.media_found.in_answer`).
+        media: The images, videos and audio the answer marks as media, which
+            the chat shows by itself (:func:`services.agent.media_found.in_answer`).
+        links: The media addresses the answer names in its text, which the
+            chat shows only when the bot chooses one
+            (:func:`services.agent.media_found.links_in_answer`).
+        content: The answer's ``content`` blocks as the server sent them.
+        meta: The answer's ``_meta``, or None.
     """
 
     text: str
     structured: Any = None
     elapsed_ms: int = 0
     media: tuple[media_found.MediaRef, ...] = ()
+    links: tuple[media_found.MediaRef, ...] = ()
+    content: tuple[Any, ...] = ()
+    meta: Mapping[str, Any] | None = None
+
+    def call_result(self) -> dict[str, Any]:
+        """The answer as an MCP ``CallToolResult``: what a connector's view is given."""
+        result: dict[str, Any] = {"content": list(self.content)}
+        if self.structured is not None:
+            result["structuredContent"] = self.structured
+        if self.meta is not None:
+            result["_meta"] = dict(self.meta)
+        return result
 
 
 @dataclass(frozen=True)
@@ -962,13 +979,42 @@ class McpClient:
                 server=self.spec.key,
                 text=text,
             )
+        content = result.get("content")
         structured = result.get("structuredContent")
+        meta = result.get("_meta")
         return ToolResult(
             text=text,
             structured=structured,
             elapsed_ms=elapsed_ms,
-            media=media_found.in_answer(result.get("content"), structured, arguments),
+            media=media_found.in_answer(content, arguments),
+            links=media_found.links_in_answer(content, structured, arguments),
+            content=tuple(content) if isinstance(content, list) else (),
+            meta=meta if isinstance(meta, Mapping) else None,
         )
+
+    def read_resource(self, uri: str) -> Mapping[str, Any]:
+        """``resources/read`` of one address on this server.
+
+        Raises:
+            McpError: Any subclass.
+        """
+        result = self._operation("resources/read", {"uri": uri})
+        if not isinstance(result, Mapping):
+            raise self._protocol_error(
+                "answered a resource read in a shape this platform cannot read"
+            )
+        return result
+
+    def list_resources(self, cursor: str | None = None) -> Mapping[str, Any]:
+        """``resources/list`` on this server, from ``cursor`` when given.
+
+        Raises:
+            McpError: Any subclass.
+        """
+        result = self._operation("resources/list", {"cursor": cursor} if cursor else {})
+        if not isinstance(result, Mapping):
+            raise self._protocol_error("listed its resources in a shape this platform cannot read")
+        return result
 
     def check(self) -> ServerCheck:
         """Test the connection: initialise afresh and list the tools.
@@ -1135,7 +1181,7 @@ class McpClient:
         """Run one request inside a session, under the breaker and the deadline.
 
         Args:
-            method: ``tools/list`` or ``tools/call``.
+            method: ``tools/list``, ``tools/call``, ``resources/read`` or ``resources/list``.
             params: The method's params.
             force: Bypass the breaker (the connection test).
 
@@ -1313,7 +1359,7 @@ class McpClient:
                 "method": "initialize",
                 "params": {
                     "protocolVersion": PROTOCOL_VERSION,
-                    "capabilities": {},
+                    "capabilities": {"extensions": {apps.EXTENSION_KEY: dict(apps.EXTENSION)}},
                     "clientInfo": {"name": "openalgo-agent", "version": _version() or "unknown"},
                 },
             },

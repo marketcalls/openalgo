@@ -7,12 +7,16 @@ import {
   agentQueryKeys,
   type Bot,
   type BotChange,
+  type BotRef,
   type BotValues,
+  type BuiltinBot,
   listBots,
   type Routine,
   type RoutineBotRef,
 } from '@/api/agent'
+import { botOf } from '@/lib/agent/builtinBot'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { builtinBot } from '@/test/botFixtures'
 import {
   claudeSnapshot,
   codexSnapshot,
@@ -49,7 +53,8 @@ const TOOLKITS = [
 
 const server = vi.hoisted(() => ({
   bot: null as Bot | null,
-  updated: [] as Array<[number, BotValues]>,
+  builtin: null as BuiltinBot | null,
+  updated: [] as Array<[BotRef, BotValues]>,
   deleted: [] as number[],
   history: [] as BotChange[],
   refuse: false,
@@ -69,12 +74,32 @@ vi.mock('@/api/agentEngines', async (importOriginal) => ({
     ]),
 }))
 
+vi.mock('@/api/agentCommands', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/api/agentCommands')>()
+  return {
+    ...original,
+    getCommandSettings: async () =>
+      original.readCommandSettings({
+        on: false,
+        level: 'full',
+        folder: '/data/agent_workspaces/builtin',
+        own_folder: true,
+        levels: [{ level: 'full', label: 'Full access', hint: 'Runs every command.' }],
+        warning: 'A command that is not boxed can read OpenAlgo keys.',
+        notes: [],
+      }),
+    getSavedCommands: async () => [],
+    getCommandRuns: async () => [],
+  }
+})
+
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listModels: async () => server.models,
+  listModelCatalog: async () => [],
   listBots: async () => ({
     bots: server.bot ? [server.bot] : [],
-    builtin: { id: null, name: 'OpenAlgo' },
+    builtin: server.builtin ?? builtinBot(),
     toolkits: TOOLKITS,
   }),
   listConversations: async () => [],
@@ -82,11 +107,15 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     server.routinesOf.push(bot)
     return server.routines
   },
-  updateBot: async (id: number, values: BotValues) => {
+  updateBot: async (ref: BotRef, values: BotValues) => {
     server.started += 1
     if (server.gate) await server.gate
     if (server.refuse) throw new Error('name is longer than 80 characters')
-    server.updated.push([id, values])
+    server.updated.push([ref, values])
+    if (ref === 'builtin') {
+      server.builtin = { ...(server.builtin ?? builtinBot()), ...values }
+      return server.builtin
+    }
     server.bot = { ...(server.bot as Bot), ...values }
     return server.bot
   },
@@ -123,6 +152,7 @@ vi.mock('@/api/agentMcp', async (importOriginal) => ({
 
 beforeEach(() => {
   server.bot = { ...DESK }
+  server.builtin = null
   server.updated = []
   server.deleted = []
   server.history = []
@@ -143,8 +173,8 @@ type Handlers = Pick<
 function Mounted({ botId, ...props }: Partial<BotSidePanelProps> & { botId: number | null }) {
   const listing = useQuery({ queryKey: agentQueryKeys.bots(), queryFn: listBots })
   const [view, setView] = useState<PanelView>({ tab: 'details', pages: [] })
-  if (!listing.data) return null
-  const bot = listing.data.bots.find((item) => item.id === botId) ?? null
+  const bot = botOf(listing.data, botId)
+  if (!listing.data || bot === null) return null
   const handlers: Handlers = {
     onClose: vi.fn(),
     onOpenMemory: vi.fn(),
@@ -237,13 +267,14 @@ describe('BotSidePanel', () => {
     expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
   })
 
-  it("opens the built-in bot's routines from its details, and says how many are on", async () => {
+  it("opens the built-in bot's Automations page from its details, and says how many are on", async () => {
     server.routines = [
       {
         id: 1,
         bot_id: null,
         name: 'Open check',
         task: 'Check my positions',
+        trigger: 'schedule',
         schedule: {
           kind: 'daily',
           at: '09:20',
@@ -252,11 +283,27 @@ describe('BotSidePanel', () => {
           until: null,
           trading_days: true,
         },
+        event: null,
+        has_address: false,
         enabled: true,
         options: { web_search: true, trading_enabled: false },
+        kind: 'ai',
+        code: null,
+        check: null,
+        check_read_at: null,
+        time_limit: null,
+        code_approved: false,
+        ai_runs_per_day: 24,
+        ai_runs_today: 0,
+        runs_left: null,
         failures: 0,
         described: 'Weekdays at 09:20 IST, on trading days',
         next_at: null,
+        next_runs: [],
+        done: false,
+        waiting: false,
+        runs_per_day: 1,
+        undo: null,
         last_run: null,
         created_at: '',
         updated_at: '',
@@ -265,12 +312,11 @@ describe('BotSidePanel', () => {
     const user = userEvent.setup()
     renderPanel({ botId: null })
 
-    const row = await screen.findByRole('button', { name: /^Routines/ })
+    const row = await screen.findByRole('button', { name: /^Automations/ })
     await waitFor(() => expect(row).toHaveTextContent('1 on'))
     await user.click(row)
 
-    expect(await screen.findByRole('article', { name: 'Open check' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Routines' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/agent/automations/builtin')
     expect(server.routinesOf).toContain('builtin')
   })
 
@@ -333,13 +379,14 @@ describe('BotSidePanel', () => {
     renderPanel()
 
     await user.click(await screen.findByRole('button', { name: /^Model .*Change either\.$/ }))
-    const providers = await screen.findByRole('group', { name: 'Providers' })
+    await user.click(await screen.findByRole('menuitem', { name: /^AI: / }))
+    const cloud = await screen.findByRole('group', { name: 'Cloud' })
     expect(
-      within(providers)
-        .getAllByRole('menuitemradio')
-        .map((entry) => entry.getAttribute('aria-label'))
+      within(cloud)
+        .getAllByRole('menuitem')
+        .map((entry) => entry.getAttribute('aria-label')?.replace(', not ready', ''))
     ).toEqual(['Claude Code', 'Codex'])
-    await user.click(within(providers).getByRole('menuitemradio', { name: 'Codex' }))
+    await user.click(within(cloud).getByRole('menuitem', { name: /^Codex/ }))
     await user.click(screen.getByRole('menuitemradio', { name: 'Codex: its default model' }))
 
     await waitFor(() => expect(server.updated).toEqual([[7, { model_id: 3 }]]))
@@ -524,23 +571,112 @@ describe('BotSidePanel', () => {
     expect(server.deleted).toEqual([7])
   })
 
-  it('shows the built-in bot with nothing to edit but its memory', async () => {
+  it('draws the built-in bot as the green hexagon and opens its memory', async () => {
     const user = userEvent.setup()
     const { handlers } = renderPanel({ botId: null })
 
-    expect(await screen.findByText('OpenAlgo')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Edit avatar' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    const avatar = await screen.findByRole('button', { name: 'Edit avatar' })
+    expect(avatar.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    expect(screen.getByRole('button', { name: /^Job: Every chat without a bot/ })).toBeVisible()
+    expect(await screen.findByRole('button', { name: /Commands.*Off/ })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Memory/ }))
     expect(handlers.onOpenMemory).toHaveBeenCalledWith({
       id: null,
       name: 'OpenAlgo',
-      color: 'steel',
+      color: 'green',
       face_color: null,
-      shape: null,
+      shape: 'hexagon',
     })
+  })
+
+  it("opens the built-in bot's Commands page, off with its warning", async () => {
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: /Commands/ }))
+
+    expect(await screen.findByRole('switch', { name: 'Run commands' })).not.toBeChecked()
+    expect(
+      screen.getByText('A command that is not boxed can read OpenAlgo keys.')
+    ).toBeInTheDocument()
+  })
+
+  it('edits every field of the built-in bot as it does another bot', async () => {
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: 'Name: OpenAlgo. Edit' }))
+    await user.clear(screen.getByRole('textbox', { name: 'Name' }))
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Desk{Enter}')
+    await user.click(screen.getByRole('button', { name: /^Job: / }))
+    await user.type(screen.getByRole('textbox', { name: 'Job' }), 'Watches NIFTY{Enter}')
+    await user.click(screen.getByRole('switch', { name: 'May place orders' }))
+    await user.click(screen.getByRole('switch', { name: 'Trade on paper' }))
+    await user.click(screen.getByRole('button', { name: /Tools/ }))
+    await user.click(screen.getByRole('checkbox', { name: 'All tools' }))
+
+    await waitFor(() =>
+      expect(server.updated).toEqual([
+        ['builtin', { name: 'Desk' }],
+        ['builtin', { description: 'Watches NIFTY' }],
+        ['builtin', { may_trade: false }],
+        ['builtin', { paper: true }],
+        ['builtin', { toolkits: ['market', 'options'] }],
+      ])
+    )
+  })
+
+  it("picks the built-in bot's own model or the default, and says which it runs on", async () => {
+    server.models = [
+      modelRow({ id: 1, is_default: true, display_name: 'House model' }),
+      modelRow({ id: 2, display_name: 'Fast model' }),
+    ]
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    const picker = await screen.findByRole('button', { name: /^Model House model/ })
+    expect(picker).toHaveTextContent('(default)')
+    expect(picker).toHaveAttribute('title', 'Follows the default model set in Agent settings')
+    await user.click(picker)
+    await user.click(screen.getByRole('menuitem', { name: /^Model: / }))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Fast model/ }))
+    await waitFor(() => expect(server.updated).toEqual([['builtin', { model_id: 2 }]]))
+
+    await user.click(await screen.findByRole('button', { name: /^Model Fast model/ }))
+    await user.click(screen.getByRole('menuitemradio', { name: /Use the default model/ }))
+    await waitFor(() => expect(server.updated.at(-1)).toEqual(['builtin', { model_id: null }]))
+  })
+
+  it('resets the built-in bot to the green hexagon, and another bot to its own default', async () => {
+    server.builtin = builtinBot({ color: 'purple', face_color: 'white', shape: 'star' })
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: 'Edit avatar' }))
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+
+    await waitFor(() =>
+      expect(server.updated).toEqual([
+        ['builtin', { color: 'green', face_color: null, shape: 'hexagon' }],
+      ])
+    )
+    const avatar = screen.getByRole('button', { name: 'Edit avatar' })
+    await waitFor(() =>
+      expect(avatar.querySelector('svg')).toHaveAttribute('data-mascot-shape', 'hexagon')
+    )
+  })
+
+  it('opens the built-in bot settings with its instructions and history, and no delete', async () => {
+    const user = userEvent.setup()
+    renderPanel({ botId: null })
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+
+    expect(screen.getByRole('button', { name: /Instructions/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /History/ })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull()
+    expect(screen.getByText(/cannot be archived or deleted/)).toBeVisible()
   })
 
   it('closes once its leaving slide has played', async () => {

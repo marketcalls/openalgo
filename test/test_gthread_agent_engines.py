@@ -39,6 +39,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     scratch_agent_db,
     set_knobs,
     signed_in,
@@ -247,7 +248,7 @@ def claims(monkeypatch):
     from services.agent.engines import run as engine_run
 
     engine_run.reset_state()
-    monkeypatch.setattr(engine_run, "_program", lambda spec: ("claude",))
+    monkeypatch.setattr(engine_run, "_program", lambda _spec, _state: ("claude",))
     yield engine_run
     engine_run.reset_state()
 
@@ -728,10 +729,8 @@ def chat(monkeypatch, tmp_path):
     app = agent_app()
     client = signed_in(app, CHAT_USER)
     assert client.put("/agent/api/engines/claude_code", json={"enabled": True}).status_code == 200
-    added = client.post("/agent/api/engines/claude_code/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
     yield types.SimpleNamespace(
-        app=app, client=client, model_id=added.get_json()["data"]["id"], home=iso.home
+        app=app, client=client, model_id=its_default_row()["id"], home=iso.home
     )
     engine_run.reset_state()
     engine_chat.reset_state()
@@ -1068,11 +1067,13 @@ def test_a_real_gthread_worker_runs_a_turn_a_stop_and_a_send_right_after(tmp_pat
             "PUT", "/agent/api/engines/claude_code", {"enabled": True}
         )
         assert status == 200, body
-        status, _headers, body = server.request(
-            "POST", "/agent/api/engines/claude_code/models", {"model": None}
-        )
-        assert status == 201, body
-        model_id = json.loads(body)["data"]["id"]
+        status, _headers, body = server.request("GET", "/agent/api/models")
+        assert status == 200, body
+        (model_id,) = [
+            row["id"]
+            for row in json.loads(body)["data"]
+            if row["model_name"] == "claude_code/default"
+        ]
 
         status, frames, _read = server.stream({"message": "hi", "model_id": model_id})
         assert status == 200 and frames[-1] == {"type": "done", "reason": "stop"}

@@ -14,8 +14,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { McpHeaderRows, SecretInput } from './McpHeaderRows'
 import {
   CLIENT_LABEL,
+  type ClientOffer,
   METHOD_LABEL,
   METHOD_TEXT,
+  NEEDS_PUBLIC_ADDRESS,
   type OAuthClientChoice,
   type SignInDraft,
 } from './mcpSignInDraft'
@@ -38,16 +40,81 @@ export function InfoTip({ text }: { text: string }) {
   )
 }
 
+const METHODS = ['oauth', 'auto', 'header', 'none'] as const
+
+function OAuthClientField({
+  draft,
+  update,
+  offer,
+  disabled,
+}: {
+  draft: SignInDraft
+  update: (patch: Partial<SignInDraft>) => void
+  offer: ClientOffer
+  disabled: boolean
+}) {
+  const clientId = useId()
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-1">
+        <Label htmlFor={clientId}>OAuth client</Label>
+        <InfoTip text="The app OpenAlgo signs in as: its own published client, one it registers on its own, or one you created at the service." />
+      </div>
+      <Select
+        value={draft.client}
+        disabled={disabled}
+        onValueChange={(value) => update({ client: value as OAuthClientChoice })}
+      >
+        <SelectTrigger id={clientId} className="w-full">
+          <SelectValue>{CLIENT_LABEL[draft.client]}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {offer.clientDocument ? (
+            <SelectItem
+              value="cimd"
+              disabled={!offer.clientDocumentReady}
+              textValue={CLIENT_LABEL.cimd}
+            >
+              <span className="flex flex-col gap-0.5">
+                <span>{CLIENT_LABEL.cimd}</span>
+                {offer.clientDocumentReady ? null : (
+                  <span className="text-xs text-muted-foreground">{NEEDS_PUBLIC_ADDRESS}</span>
+                )}
+              </span>
+            </SelectItem>
+          ) : null}
+          <SelectItem value="register" disabled={!offer.registration}>
+            {CLIENT_LABEL.register}
+          </SelectItem>
+          <SelectItem value="own">{CLIENT_LABEL.own}</SelectItem>
+        </SelectContent>
+      </Select>
+      {draft.client === 'cimd' ? (
+        <p className="text-xs text-muted-foreground">
+          The service reads OpenAlgo's published client details. You create nothing there.
+        </p>
+      ) : null}
+      {offer.registration || offer.clientDocument ? null : (
+        <p className="text-xs text-muted-foreground">
+          This server does not let apps register themselves. Create an OAuth client at the service,
+          with OpenAlgo's sign-in return address, and enter it here.
+        </p>
+      )}
+    </div>
+  )
+}
+
 /**
  * How a custom connector signs in: the method, and for OAuth which client,
- * or for a key the header that carries it. Secrets are typed into password
- * fields and never shown again.
+ * for Auto-connect the client ID and secret, or for a key the header that
+ * carries it. Secrets are typed into password fields and never shown again.
  */
 export function McpSignInMethodFields({
   draft,
   update,
   host,
-  registration,
+  offer,
+  autoConnect = false,
   disabled,
   showMethod = true,
   detected,
@@ -56,8 +123,10 @@ export function McpSignInMethodFields({
   update: (patch: Partial<SignInDraft>) => void
   /** Where the sign-in happens, to name it. */
   host: string
-  /** OpenAlgo can register itself with this server's sign-in. */
-  registration: boolean
+  /** Which OAuth clients this server's sign-in takes. */
+  offer: ClientOffer
+  /** The server gives apps their own access with a client ID and secret. */
+  autoConnect?: boolean
   disabled: boolean
   /** False when the method was chosen elsewhere, as on the Configuration tab. */
   showMethod?: boolean
@@ -65,9 +134,12 @@ export function McpSignInMethodFields({
   detected?: McpAuthMethod
 }) {
   const methodId = useId()
-  const clientId = useId()
   const idId = useId()
   const secretId = useId()
+  const methods = METHODS.filter(
+    (method) => method !== 'auto' || autoConnect || draft.method === 'auto'
+  )
+  const ownClient = draft.method === 'auto' || (draft.method === 'oauth' && draft.client === 'own')
   return (
     <div className="space-y-4">
       {showMethod ? (
@@ -85,7 +157,7 @@ export function McpSignInMethodFields({
               <SelectValue>{METHOD_LABEL[draft.method]}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {(['oauth', 'header', 'none'] as const).map((method) => (
+              {methods.map((method) => (
                 <SelectItem key={method} value={method} textValue={METHOD_LABEL[method]}>
                   <span className="flex flex-col gap-0.5">
                     <span className="flex items-center gap-2">
@@ -111,37 +183,18 @@ export function McpSignInMethodFields({
         </p>
       ) : null}
 
-      {draft.method === 'oauth' ? (
-        <div className="space-y-1">
-          <div className="flex items-center gap-1">
-            <Label htmlFor={clientId}>OAuth client</Label>
-            <InfoTip text="The app OpenAlgo signs in as: one it registers on its own, or one you created at the service." />
-          </div>
-          <Select
-            value={draft.client}
-            disabled={disabled}
-            onValueChange={(value) => update({ client: value as OAuthClientChoice })}
-          >
-            <SelectTrigger id={clientId} className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="register" disabled={!registration}>
-                {CLIENT_LABEL.register}
-              </SelectItem>
-              <SelectItem value="own">{CLIENT_LABEL.own}</SelectItem>
-            </SelectContent>
-          </Select>
-          {registration ? null : (
-            <p className="text-xs text-muted-foreground">
-              This server does not let apps register themselves. Create an OAuth client at the
-              service, with OpenAlgo's sign-in return address, and enter it here.
-            </p>
-          )}
-        </div>
+      {draft.method === 'auto' && host ? (
+        <p className="text-xs text-muted-foreground">
+          OpenAlgo gets its own access from {host} with a client ID and secret you created there. No
+          one signs in, and OpenAlgo gets new access on its own when it runs out.
+        </p>
       ) : null}
 
-      {draft.method === 'oauth' && draft.client === 'own' ? (
+      {draft.method === 'oauth' ? (
+        <OAuthClientField draft={draft} update={update} offer={offer} disabled={disabled} />
+      ) : null}
+
+      {ownClient ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1">
             <Label htmlFor={idId}>Client ID</Label>
@@ -156,7 +209,9 @@ export function McpSignInMethodFields({
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor={secretId}>Client secret (if it has one)</Label>
+            <Label htmlFor={secretId}>
+              {draft.method === 'auto' ? 'Client secret' : 'Client secret (if it has one)'}
+            </Label>
             <SecretInput
               id={secretId}
               initial={draft.clientSecret}

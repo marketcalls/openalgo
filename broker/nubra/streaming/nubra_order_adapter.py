@@ -136,7 +136,7 @@ class NubraOrderUpdateAdapter(BaseOrderUpdateAdapter):
         if self._ws_url is None:
             user_ws_url, _market_ws_url = get_ws_urls(self.session_token, self.device_id)
             if user_ws_url:
-                self.logger.info(f"Nubra order WS URL from /userinfo: {user_ws_url}")
+                self.logger.debug(f"Nubra order WS URL from /userinfo: {user_ws_url}")
             self._ws_url = user_ws_url or os.getenv(
                 "NUBRA_ORDER_WS_URL", NUBRA_ORDER_WS_URL_DEFAULT
             )
@@ -150,7 +150,7 @@ class NubraOrderUpdateAdapter(BaseOrderUpdateAdapter):
 
     def on_open_extra(self, ws) -> None:
         ws.send(f"subscribe {self.session_token} notifications notification")
-        self.logger.info("Sent Nubra notifications subscribe")
+        self.logger.debug("Sent Nubra notifications subscribe")
 
     def normalize(self, raw_message):
         # Text frames are handshake acks / errors ("Invalid Token" -> the

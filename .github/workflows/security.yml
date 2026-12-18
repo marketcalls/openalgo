@@ -55,7 +55,27 @@ jobs:
           category: bandit
 
       - name: pip-audit check
-        run: uv run pip-audit --format=json --output=pip-audit.json || true
+        run: |
+          uv run pip-audit --format=json --output=pip-audit.json || true
+          if ! grep -qs '"dependencies"' pip-audit.json; then
+            echo "::warning::pip-audit produced no report. See this step's log."
+          fi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # Reads frontend/package-lock.json only: nothing is installed, so it
+      # takes seconds. Dev packages are included because they build the
+      # shipped bundle.
+      - name: npm audit
+        working-directory: frontend
+        run: |
+          npm audit --package-lock-only --json > ../npm-audit.json || true
+          if ! grep -qs '"auditReportVersion"' ../npm-audit.json; then
+            echo "::warning::npm audit produced no report. npm-audit.json holds its error."
+          fi
+          npm audit --package-lock-only || true
 
       - name: Upload audit results
         if: always()
@@ -66,4 +86,5 @@ jobs:
             bandit.sarif
             bandit.json
             pip-audit.json
+            npm-audit.json
           retention-days: 30

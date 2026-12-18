@@ -2,7 +2,9 @@
 
 The bot sets one with ``check_back`` while the trader is in the chat. When it
 comes due, the clock starts a turn in that chat whose message names the time
-and what to check; the trader sees it as a quiet line, not as their own words.
+and what to check, through the background run queue (``run_queue``), which may
+hold it for a free slot; the trader sees it as a quiet line, not as their own
+words.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from database import agent_db
-from services.agent import events, inbox, prompts
+from services.agent import events, inbox, prompts, report_delivery, run_queue
 from services.agent.journal import DAY_ZONE as IST
 from services.agent.unattended import TurnStart, TurnStarter
 from utils.logging import get_logger
@@ -33,9 +35,11 @@ RETRY = timedelta(seconds=15)
 REFUSED_RETRY = timedelta(minutes=1)
 REFUSED_FOR = timedelta(hours=1)
 SECTION_KEY = "check_backs"
+PAUSED_MARK = " (paused by the trader: it does not start until they resume it)"
 ORIGIN = "check_back"
 WATCH_ORIGIN = "watch"
 INTERRUPTED = "OpenAlgo stopped while starting this check-back."
+WAITED_TOO_LONG = "Not started: it waited too long behind other runs."
 
 _CLOCK = re.compile(r"^(\d{1,2}):(\d{2})$")
 _DAY_AND_CLOCK = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})$")
@@ -127,15 +131,17 @@ def opening(row: agent_db.DueCheckBack, now_utc: datetime) -> str:
 
 
 def section(conversation_id: int | None, user_id: str | None) -> prompts.PromptSection | None:
-    """The chat's waiting check-backs, so the bot knows what it already set."""
+    """The chat's check-backs still to come, a paused one marked, so the bot knows what it set."""
     if conversation_id is None or not user_id:
         return None
     rows = agent_db.check_backs_of(conversation_id, user_id) or []
-    waiting = [row for row in rows if row["status"] == "pending"]
+    waiting = [row for row in rows if row["status"] in agent_db.CHECK_BACK_ACTIVE]
     if not waiting:
         return None
     lines = [
-        f"- #{row['id']} at {label(stored_time(row['due_at']))}: {row['note']}" for row in waiting
+        f"- #{row['id']} at {label(stored_time(row['due_at']))}"
+        f"{PAUSED_MARK if row['status'] == 'paused' else ''}: {row['note']}"
+        for row in waiting
     ]
     return prompts.PromptSection(
         key=SECTION_KEY,
@@ -159,18 +165,22 @@ def stored_time(iso: str) -> datetime:
 
 def _failed(row: agent_db.DueCheckBack, origin: str, reason: str) -> None:
     agent_db.settle_check_back(row.id, "failed", outcome=reason)
-    inbox.start_failed(row.user_id, row.conversation_id, origin, row.note, reason)
+    inbox.check_back_failed(row.user_id, row.conversation_id, row.note, reason)
 
 
 def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> bool:
-    origin = ORIGIN if row.watch_id is None else WATCH_ORIGIN
-    if now - row.due_at > LATE_LIMIT:
+    origin = _origin(row)
+    if now - row.late_from > LATE_LIMIT:
         _failed(row, origin, f"Missed: OpenAlgo was not running at {label(row.due_at)}.")
         events.check_backs_changed(row.conversation_id)
         return False
     try:
         outcome = start_turn(
-            row.user_id, row.conversation_id, opening(row, now), row.options, origin
+            row.user_id,
+            row.conversation_id,
+            opening(row, now),
+            {**row.options, report_delivery.CHECK_BACK_OPTION: row.id},
+            origin,
         )
     except Exception:
         logger.exception("Could not start check-back %s", row.id)
@@ -180,7 +190,7 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         return False
     if outcome.started:
         agent_db.settle_check_back(row.id, "started")
-    elif now - row.due_at < REFUSED_FOR:
+    elif now - row.late_from < REFUSED_FOR:
         agent_db.settle_check_back(
             row.id, "pending", outcome=outcome.reason, retry_at=now + REFUSED_RETRY
         )
@@ -190,16 +200,45 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
     return outcome.started
 
 
+def _origin(row: agent_db.DueCheckBack) -> str:
+    return ORIGIN if row.watch_id is None else WATCH_ORIGIN
+
+
+def _give_up(row: agent_db.DueCheckBack, reason: str) -> None:
+    """Fail a check-back with ``reason``, unless it was taken meanwhile."""
+    if agent_db.claim_check_back(row.id):
+        _failed(row, _origin(row), reason)
+        events.check_backs_changed(row.conversation_id)
+
+
+def _work(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -> run_queue.Work:
+    return run_queue.Work(
+        key=run_queue.key(run_queue.CHECK_BACK, row.id),
+        due=row.due_at,
+        lane=run_queue.Lane.AI,
+        owner=run_queue.Owner(row.user_id, conversation_id=row.conversation_id),
+        start=lambda slot: (
+            agent_db.bot_automations_on(row.bot_id)
+            and agent_db.claim_check_back(row.id)
+            and _start(row, slot.starter(start_turn), now)
+        ),
+        skip=lambda _when, _reason: _give_up(row, WAITED_TOO_LONG),
+    )
+
+
+def due_work(start_turn: TurnStarter, now_utc: datetime | None = None) -> list[run_queue.Work]:
+    """Each check-back that has come due, as work for the background run queue."""
+    now = now_utc or utcnow()
+    return [_work(row, start_turn, now) for row in agent_db.due_check_backs(now)]
+
+
 def run_due(start_turn: TurnStarter, now_utc: datetime | None = None) -> int:
-    """Start every check-back that has come due; how many turns started.
+    """Start the check-backs that have come due, whose bot's automations are on, read
+    again as each is taken, that the queue has room for; how many started.
 
     A chat that is answering is tried again shortly, until the check-back is
     :data:`LATE_LIMIT` late; a start refused for another reason, every
     :data:`REFUSED_RETRY` for :data:`REFUSED_FOR`.
     """
     now = now_utc or utcnow()
-    return sum(
-        _start(row, start_turn, now)
-        for row in agent_db.due_check_backs(now)
-        if agent_db.claim_check_back(row.id)
-    )
+    return run_queue.offer(lambda: due_work(start_turn, now), now, {run_queue.CHECK_BACK})

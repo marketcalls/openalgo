@@ -6,13 +6,14 @@ import pytest
 
 pytest.importorskip("agno.tools", reason="the agent module needs agno")
 
-from services.agent import builder, prompts  # noqa: E402
+from services.agent import prompts  # noqa: E402
 from services.agent.tools import (  # noqa: E402
     SURFACE_CHART,
     SURFACE_CHAT,
     SURFACE_VOICE,
     ToolContext,
     build_toolkits,
+    engine_keys,
 )
 from services.agent.tools.sdk_guide import SdkGuideToolkit  # noqa: E402
 
@@ -47,9 +48,7 @@ def test_voice_is_neither_taught_the_sdk_nor_offered_its_guide():
 
 
 def test_an_engine_turn_with_tools_is_offered_the_guide():
-    names = _tool_names(
-        ToolContext(api_key="k", surface=SURFACE_CHAT), only=builder.ENGINE_TOOLKITS
-    )
+    names = _tool_names(ToolContext(api_key="k", surface=SURFACE_CHAT), only=engine_keys())
 
     assert prompts.SDK_GUIDE_TOOL in names
 

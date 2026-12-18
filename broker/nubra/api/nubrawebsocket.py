@@ -47,16 +47,6 @@ INDEX_NAME_MAP = {
     "BSE SENSEX 50": "SENSEX50",
 }
 
-# Map "symbol" (DB Token) -> "indexname" (Subscription Key)
-# Inverse/Cleanup of above, used for sending subscriptions
-SUBSCRIPTION_MAP = {
-    "NIFTY": "Nifty 50",
-    "BANKNIFTY": "Nifty Bank",
-    "FINNIFTY": "Nifty Financial Services",
-    "SENSEX": "Bse Sensex",
-    "SENSEX50": "Bse Sensex 50",
-}
-
 
 class NubraWebSocket:
     """
@@ -84,6 +74,16 @@ class NubraWebSocket:
         
         # Track subscriptions for reconnect
         self.subscriptions_batch: Set[Tuple] = set()
+        # Set by _on_open so the reconnect counter restarts after a connection that worked.
+        self._opened = False
+
+    def _redact(self, text: str) -> str:
+        """Text with the session token removed, for anything that is logged.
+
+        Every subscribe message carries the bearer token, and a log file is read
+        by people and tools that must never be able to use it.
+        """
+        return text.replace(self.bt, "<token>") if self.bt else text
 
     @property
     def is_connected(self) -> bool:
@@ -165,6 +165,13 @@ class NubraWebSocket:
             if self._stop_event.is_set():
                 break
 
+            # A connection that came up and later dropped is a fresh start. The
+            # counter used to run across the whole day, so the 50th drop of the
+            # day left the feed dead with nothing restarting it.
+            if self._opened:
+                self._opened = False
+                reconnect_attempts = 0
+
             reconnect_attempts += 1
             if reconnect_attempts >= max_reconnect_attempts:
                 logger.error(f"Max reconnect attempts ({max_reconnect_attempts}) reached. Giving up.")
@@ -182,6 +189,7 @@ class NubraWebSocket:
     def _on_open(self, ws):
         """Called when connection is established."""
         logger.info("Connected to Nubra WebSocket")
+        self._opened = True
         self._connected_event.set()
 
         # Re-subscribe on reconnect
@@ -234,7 +242,7 @@ class NubraWebSocket:
                     logger.error("Token expired / invalid")
                     self.close()
                 elif "Error" in data or "Exception" in data or "Failed" in data:
-                    logger.error(f"WebSocket error message: {data}")
+                    logger.error(f"WebSocket error message: {self._redact(data)}")
                 else:
                     logger.debug(f"Text message: {data}")
         except Exception as e:
@@ -257,7 +265,7 @@ class NubraWebSocket:
             inner = ProtoAny()
             inner.ParseFromString(wrapper.value)
             
-            logger.info(f"Received Protobuf Message: {inner.type_url}")
+            logger.debug(f"Received Protobuf Message: {inner.type_url}")
 
             if inner.type_url.endswith("BatchWebSocketIndexMessage"):
                 msg = nubrafrontend_pb2.BatchWebSocketIndexMessage()
@@ -284,7 +292,7 @@ class NubraWebSocket:
 
     def _process_index_batch(self, msg):
         if len(msg.indexes) > 0:
-            logger.info(f"Received {len(msg.indexes)} index updates: {[i.indexname for i in msg.indexes]}")
+            logger.debug(f"Received {len(msg.indexes)} index updates: {[i.indexname for i in msg.indexes]}")
         
         for obj in msg.indexes:
             self._cache_index_data(obj)
@@ -306,7 +314,7 @@ class NubraWebSocket:
             name = INDEX_NAME_MAP[name]
         
         if "NIFTY" in name:
-             logger.info(f"Caching index: name={name}, exch={exchange}, val={obj.index_value}")
+             logger.debug(f"Caching index: name={name}, exch={exchange}, val={obj.index_value}")
 
         # Preserve open/close from OHLCV cache (OHLCV may arrive before index data)
         key = (exchange, name)
@@ -329,7 +337,7 @@ class NubraWebSocket:
         }
 
     def _process_orderbook_batch(self, msg):
-        logger.info(f"Received orderbook batch with {len(msg.instruments)} instruments")
+        logger.debug(f"Received orderbook batch with {len(msg.instruments)} instruments")
         for obj in msg.instruments:
             self._cache_orderbook_data(obj)
 
@@ -337,7 +345,7 @@ class NubraWebSocket:
         # Use ref_id if available, else fall back to inst_id
         ref_id = obj.ref_id if obj.ref_id else 0
         inst_id = obj.inst_id if obj.inst_id else 0
-        logger.info(f"Orderbook data received: inst_id={inst_id}, ref_id={ref_id}, bids={len(obj.bids)}, asks={len(obj.asks)}, ltp={obj.ltp}")
+        logger.debug(f"Orderbook data received: inst_id={inst_id}, ref_id={ref_id}, bids={len(obj.bids)}, asks={len(obj.asks)}, ltp={obj.ltp}")
         
         if not ref_id:
             if inst_id:
@@ -377,7 +385,7 @@ class NubraWebSocket:
 
     def _process_greeks_batch(self, msg):
         """Process greeks data (WebSocketMsgOptionChainItem) and merge OI into orderbook cache."""
-        logger.info(f"Received greeks batch with {len(msg.instruments)} instruments")
+        logger.debug(f"Received greeks batch with {len(msg.instruments)} instruments")
         for obj in msg.instruments:
             ref_id = obj.ref_id if obj.ref_id else 0
             if not ref_id:
@@ -388,7 +396,7 @@ class NubraWebSocket:
             ltp = obj.ltp / 100.0 if obj.ltp else 0
             volume = obj.volume if obj.volume else 0
 
-            logger.info(f"Greeks data: ref_id={ref_id}, oi={oi_val}, prev_oi={prev_oi}, ltp={ltp}")
+            logger.debug(f"Greeks data: ref_id={ref_id}, oi={oi_val}, prev_oi={prev_oi}, ltp={ltp}")
 
             # Merge into existing orderbook cache if present, otherwise create entry
             existing = self.last_depth.get(ref_id, {})
@@ -404,7 +412,7 @@ class NubraWebSocket:
     def _process_index_bucket_batch(self, msg):
         """Process OHLVC candles (IndexBucket) and update quotes."""
         if len(msg.indexes) > 0:
-             logger.info(f"Received {len(msg.indexes)} OHLVC updates")
+             logger.debug(f"Received {len(msg.indexes)} OHLVC updates")
         
         for obj in msg.indexes:
             self._cache_ohlcv_data(obj)
@@ -422,7 +430,7 @@ class NubraWebSocket:
             name = INDEX_NAME_MAP[name]
 
         if "NIFTY" in name:
-             logger.info(f"Caching OHLVC: name={name}, open={obj.open}, close={obj.close}")
+             logger.debug(f"Caching OHLVC: name={name}, open={obj.open}, close={obj.close}")
 
         # Merge OHLCV into existing quote.
         # Index channel provides: ltp, high, low, prev_close, changepercent
@@ -450,6 +458,26 @@ class NubraWebSocket:
                 existing["timestamp"] = obj.timestamp
         self.last_quotes[key] = existing
 
+    def _forget(self, kind: str, names, exchange=None, interval=None) -> None:
+        """Take names out of the subscriptions kept for a reconnect.
+
+        Each stored entry is one subscribe call (a whole batch), so removing a
+        single symbol by its own key matched nothing and the next reconnect
+        subscribed everything that had since been unsubscribed.
+        """
+        gone = {str(n) for n in names}
+        for entry in list(self.subscriptions_batch):
+            if entry[1] != kind or entry[2] != exchange:
+                continue
+            if kind == "ohlcv" and entry[3] != interval:
+                continue
+            kept = tuple(n for n in entry[0] if str(n) not in gone)
+            if len(kept) == len(entry[0]):
+                continue
+            self.subscriptions_batch.discard(entry)
+            if kept:
+                self.subscriptions_batch.add((kept, *entry[1:]))
+
     # ─── Public Methods ──────────────────────────────────────────────────
 
     def subscribe_ohlcv(self, symbols: List[str], interval: str, exchange: str = "NSE") -> bool:
@@ -467,8 +495,7 @@ class NubraWebSocket:
         if not self.is_connected:
             return False
             
-        key = (tuple(symbols), "ohlcv", exchange, interval)
-        self.subscriptions_batch.discard(key)
+        self._forget("ohlcv", symbols, exchange, interval)
         
         return self._send_unsubscribe_batch("ohlcv", index_symbol=symbols, exchange=exchange, interval=interval)
 
@@ -487,15 +514,11 @@ class NubraWebSocket:
         if not self.is_connected:
             return False
 
-        key = (tuple(symbols), "index", exchange)
-        self.subscriptions_batch.discard(key)
+        self._forget("index", symbols, exchange)
 
         # Clear _has_index flag so OHLCV channel resumes full updates
         for sym in symbols:
-            cache_key = (exchange, sym.upper())
-            cached = self.last_quotes.get(cache_key)
-            if cached:
-                cached.pop("_has_index", None)
+            self.last_quotes.pop((exchange, sym.upper()), None)
 
         return self._send_unsubscribe_batch("index", index_symbol=symbols, exchange=exchange)
 
@@ -514,8 +537,11 @@ class NubraWebSocket:
         if not self.is_connected:
             return False
 
-        key = (tuple(str(r) for r in ref_ids), "orderbook", None)
-        self.subscriptions_batch.discard(key)
+        self._forget("orderbook", ref_ids)
+        # The caches are keyed by symbol, so an unsubscribed one is dropped or the
+        # dict only ever grows over a trading day.
+        for ref_id in ref_ids:
+            self.last_depth.pop(ref_id, None)
 
         return self._send_unsubscribe_batch("orderbook", ref_ids=ref_ids)
 
@@ -534,8 +560,9 @@ class NubraWebSocket:
         if not self.is_connected:
             return False
 
-        key = (tuple(str(r) for r in ref_ids), "greeks", None)
-        self.subscriptions_batch.discard(key)
+        self._forget("greeks", ref_ids)
+        for ref_id in ref_ids:
+            self.last_depth.pop(ref_id, None)
 
         return self._send_unsubscribe_batch("greeks", ref_ids=ref_ids)
 
@@ -590,13 +617,13 @@ class NubraWebSocket:
 
             if data_type == "index":
                 msg = f"batch_subscribe {self.bt} index {json.dumps(payload, separators=(',', ':'))} {exchange or 'NSE'}"
-                logger.info(f"Subscribing to INDEX: {msg}")
+                logger.debug(f"Subscribing to INDEX: {self._redact(msg)}")
             elif data_type == "ohlcv":
                 msg = f"batch_subscribe {self.bt} index_bucket {json.dumps(payload, separators=(',', ':'))} {interval} {exchange or 'NSE'}"
-                logger.info(f"Subscribing to OHLVC: {msg}")
+                logger.debug(f"Subscribing to OHLVC: {self._redact(msg)}")
             else:
                 msg = f"batch_subscribe {self.bt} {data_type} {json.dumps(payload, separators=(',', ':'))}"
-                logger.info(f"Subscribing to {data_type}: {msg}")
+                logger.debug(f"Subscribing to {data_type}: {self._redact(msg)}")
 
             ws.send(msg)
             return True
@@ -611,7 +638,7 @@ class NubraWebSocket:
             if not ws or not ws.sock:
                 return False
             msg = f"batch_subscribe {self.bt} orderbook_depth {depth}"
-            logger.info(f"Setting orderbook depth: {msg}")
+            logger.debug(f"Setting orderbook depth: {self._redact(msg)}")
             ws.send(msg)
             return True
         except Exception as e:

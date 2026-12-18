@@ -2,30 +2,20 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import {
-  addEngineModel,
+  type EngineRetest,
   type EngineSnapshot,
   engineErrorMessage,
   engineQueryKeys,
   setEngineEnabled,
 } from '@/api/agentEngines'
-import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
+import { formatRelative } from '@/lib/agent/relativeTime'
 import { type Outcome, OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import { storeSnapshot } from './engineListing'
 import type { EngineRowState } from './engineRowState'
-
-/** The select value for the engine's own default; a model id never starts with a colon. */
-const ITS_DEFAULT = ':default'
 
 const TESTABLE: ReadonlySet<EngineRowState> = new Set(['untested', 'cannot_confine', 'ready'])
 
@@ -33,6 +23,15 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
   const { title } = engine
   switch (state) {
     case 'untested':
+      if (engine.retesting) {
+        return (
+          <output className="block text-sm text-muted-foreground">
+            Testing after an update. {title} changed since its safety test, so OpenAlgo is running
+            the test again by itself. Chats on {title} wait for it: usually a minute or two, and at
+            most about six minutes.
+          </output>
+        )
+      }
       if (engine.changed_since_test) {
         return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
       }
@@ -59,12 +58,24 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
       return (
         <p className="text-sm text-muted-foreground">
           {title} passed the safety test. An update to its program needs a new test before it
-          answers chats again.
+          answers chats again, which OpenAlgo runs by itself while "Re-test engines automatically
+          after they update" is on.
         </p>
       )
     default:
       return null
   }
+}
+
+function LastRetest({ retest }: { retest: EngineRetest | null }) {
+  if (!retest) return null
+  const when = formatRelative(new Date(retest.at * 1000).toISOString())
+  return (
+    <p className="text-xs text-muted-foreground">
+      {retest.message}
+      {when ? ` (${when})` : null}
+    </p>
+  )
 }
 
 function switchedOnNote(engine: EngineSnapshot, state: EngineRowState): string | null {
@@ -93,6 +104,7 @@ function ChatSwitch({ engine, ready, onOutcome }: ChatSwitchProps) {
       storeSnapshot(queryClient, change.data)
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
       const fallback = enabled ? `${title} is on for chats.` : `${title} is off for chats.`
       onOutcome({ tone: 'ok', text: change.message || fallback })
     },
@@ -123,65 +135,6 @@ function ChatSwitch({ engine, ready, onOutcome }: ChatSwitchProps) {
   )
 }
 
-function AddAsModel({ engine }: { engine: EngineSnapshot }) {
-  const queryClient = useQueryClient()
-  const selectId = useId()
-  const [choice, setChoice] = useState(ITS_DEFAULT)
-  const [outcome, setOutcome] = useState<Outcome | null>(null)
-  const options = engine.models?.options ?? []
-  const listedDefault = engine.models?.default ?? null
-
-  const add = useMutation({
-    mutationFn: (model: string | null) => addEngineModel(engine.kind, model),
-    onMutate: () => setOutcome(null),
-    onSuccess: (change) => {
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
-      setOutcome({
-        tone: 'ok',
-        text: change.message || `${change.data.display_name} is added. Pick it in the Agent chat.`,
-      })
-    },
-    onError: (cause) =>
-      setOutcome({
-        tone: 'error',
-        text: engineErrorMessage(cause, `OpenAlgo could not add ${engine.title} as a model.`),
-      }),
-  })
-
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={selectId} className="text-xs">
-        Model to add
-      </Label>
-      <div className="flex flex-wrap items-center gap-2">
-        <Select value={choice} onValueChange={setChoice}>
-          <SelectTrigger id={selectId} className="w-64 max-w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={ITS_DEFAULT}>Its default model</SelectItem>
-            {options.map((model) => (
-              <SelectItem key={model.id} value={model.id}>
-                {model.id === listedDefault ? `${model.label} (default)` : model.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button
-          type="button"
-          size="sm"
-          disabled={add.isPending}
-          onClick={() => add.mutate(choice === ITS_DEFAULT ? null : choice)}
-        >
-          {add.isPending ? 'Adding' : 'Add as model'}
-        </Button>
-      </div>
-      <OutcomeLine outcome={outcome} />
-    </div>
-  )
-}
-
 export interface EngineChatsProps {
   engine: EngineSnapshot
   state: EngineRowState
@@ -190,9 +143,10 @@ export interface EngineChatsProps {
 /**
  * What a row offers for chats. An engine whose chats are in this release
  * gets the safety test while it can be tested, the chat switch once it
- * passed, and "Add as model" once it is on; any other engine gets the
- * routes' later-update sentence in their place. An engine already on keeps
- * its switch, whatever its state, so it can be turned off.
+ * passed, and once it is on, where its models are: the chat's model menu
+ * lists them; any other engine gets the routes' later-update sentence in
+ * their place. An engine already on keeps its switch, whatever its state, so
+ * it can be turned off.
  */
 export function EngineChats({ engine, state }: EngineChatsProps) {
   return CHAT_ENGINES.has(engine.kind) ? (
@@ -230,24 +184,63 @@ function ServedEngineChats({ engine, state }: EngineChatsProps) {
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
       <Standing engine={engine} state={state} />
-      {testable ? (
+      {testable && !engine.retesting ? (
         <EngineSafetyTest
           engine={engine}
           again={state !== 'untested' || engine.changed_since_test}
         />
       ) : null}
+      {engine.retesting ? null : <LastRetest retest={engine.last_retest} />}
+      <CommandSandboxLine engine={engine} />
       {offersSwitch ? (
         <ChatSwitch engine={engine} ready={ready} onOutcome={setSwitchOutcome} />
       ) : null}
       {onNote ? <p className="text-xs text-muted-foreground">{onNote}</p> : null}
       <OutcomeLine outcome={switchOutcome} />
-      {ready && engine.enabled ? <AddAsModel engine={engine} /> : null}
-      {testable && engine.loads_personal_instructions ? (
+      {ready && engine.enabled ? (
+        <p className="text-xs text-muted-foreground">
+          {engine.title}'s models are in a chat's model menu: choose AI, then {engine.title}.
+        </p>
+      ) : null}
+      {testable ? <EngineNotes engine={engine} /> : null}
+    </div>
+  )
+}
+
+function CommandSandboxLine({ engine }: { engine: EngineSnapshot }) {
+  const found = engine.command_sandbox
+  if (!found) return null
+  return <OutcomeLine outcome={{ tone: found.held ? 'ok' : 'error', text: found.message }} />
+}
+
+function namesWithOr(names: string[]): string {
+  if (names.length < 2) return names.join('')
+  return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+}
+
+function EngineNotes({ engine }: { engine: EngineSnapshot }) {
+  return (
+    <>
+      {engine.tripped_by.length > 0 ? (
+        <p className="text-xs text-muted-foreground">
+          If {engine.title}'s model calls {namesWithOr(engine.tripped_by)}, OpenAlgo switches it off
+          until you run the Test again.
+        </p>
+      ) : null}
+      {engine.loads_personal_instructions ? (
         <p className="text-xs text-muted-foreground">
           {engine.title} also reads your personal instructions file from its own folder on the
           machine running OpenAlgo, so what you wrote there applies to these chats too.
         </p>
       ) : null}
-    </div>
+      {engine.sandbox_blocked ? (
+        <p className="text-xs text-muted-foreground">
+          {engine.title}'s own sandbox cannot start on this server, as is usual inside Docker and on
+          Linux systems that restrict user namespaces, such as Ubuntu 23.10 and later.{' '}
+          {engine.title} runs no command unless a bot's commands allow it, and in a container they
+          run only at Full access.
+        </p>
+      ) : null}
+    </>
   )
 }

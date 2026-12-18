@@ -359,7 +359,10 @@ def placed(monkeypatch) -> list[dict[str, Any]]:
             return json.dumps({"ltp": 101.5})
 
     def tools(context, extras=(), *, approvals=False):
-        functions, gated = prepared_functions([StubOrders(context)], approvals=approvals)
+        from services.agent.tools.ask import AskToolkit
+
+        toolkits = [StubOrders(context), AskToolkit(context)]
+        functions, gated = prepared_functions(toolkits, approvals=approvals)
         return BridgeTools(functions, extras, gated)
 
     monkeypatch.setattr(bridge_host, "engine_tools", tools)
@@ -472,6 +475,54 @@ class TestGatedCalls:
         assert placed == []
         assert recorded[0]["approved"] is False
 
+    def test_a_declined_order_is_told_to_the_stream_as_declined_once(
+        self, mounted, placed, recorded
+    ):
+        session, client = mounted
+        call = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=False)
+        _result(client, call)
+
+        assert session.take_declined("place_order", ORDER) is True
+        assert session.take_declined("place_order", ORDER) is False
+
+    def test_a_declined_order_reported_with_a_key_the_tool_does_not_take_is_declined(
+        self, mounted, placed, recorded
+    ):
+        session, client = mounted
+        for _ in range(2):
+            call = _send(client, "place_order", ORDER)
+            approvals.answer("run-1", _opened(session).request_id, user_id=USER, allow=False)
+            _result(client, call)
+            session.take_live_frames()
+        reported = {**ORDER, "toolSummary": "Buy SBIN"}
+
+        assert session.take_declined("place_order", {**reported, "quantity": 2}) is False
+        assert session.take_declined("place_order", reported) is True
+        assert session.take_declined("place_order", {**reported, "toolSummary": "Again"}) is True
+        assert session.take_declined("place_order", reported) is False
+
+    def test_an_expired_order_is_declined_and_an_allowed_or_refused_one_is_not(
+        self, mounted, placed, recorded, monkeypatch
+    ):
+        monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 1.0)
+        session, client = mounted
+        _result(client, _send(client, "place_order", ORDER))
+        assert session.take_declined("place_order", ORDER) is True
+        session.take_live_frames()
+
+        monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 30.0)
+        allowed = _send(client, "place_order", ORDER)
+        approvals.answer("run-1", _opened(session).request_id, user_id=USER, allow=True)
+        _result(client, allowed)
+        missing = {key: value for key, value in ORDER.items() if key != "quantity"}
+        _result(client, _send(client, "place_order", missing), 10)
+
+        assert session.take_declined("place_order", ORDER) is False
+        assert session.take_declined("place_order", missing) is False
+
     def test_an_unanswered_order_expires_as_denied(self, mounted, placed, recorded, monkeypatch):
         monkeypatch.setattr(approvals, "ENGINE_REQUEST_TIMEOUT_S", 1.0)
         session, client = mounted
@@ -525,6 +576,28 @@ class TestGatedCalls:
         assert "missing quantity" in _text(result) and "trader was not asked" in _text(result)
         assert session.take_live_frames() == [] and approvals.pending() == []
 
+    def test_an_order_waiting_when_the_engine_asks_the_trader_is_declined_and_says_why(
+        self, mounted, placed, recorded
+    ):
+        session, client = mounted
+        order = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+        questions = {"questions": [{"question": "Buy at the open?", "options": []}]}
+
+        asked = _result(client, _send(client, "ask_trader", questions), 10)
+
+        assert asked["isError"] is False
+        result = _result(client, order)
+        assert result["isError"] is True
+        assert _text(result).startswith("You asked the trader a question while this waited")
+        assert placed == [] and approvals.pending() == []
+        resolved = [
+            item for item in session.take_live_frames() if isinstance(item, EngineRequestResolved)
+        ]
+        assert [(item.request_id, item.source) for item in resolved] == [
+            (frame.request_id, "asked")
+        ]
+
     @pytest.mark.parametrize("source", ["turn_end", "disconnect"])
     def test_a_turn_ending_while_an_order_waits_denies_it(self, mounted, placed, recorded, source):
         session, client = mounted
@@ -571,6 +644,85 @@ class TestGatedCalls:
         approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
         assert _result(client, call)["isError"] is False
         assert len(placed) == 1
+
+    def test_an_order_the_engine_gives_up_on_is_withdrawn(self, mounted, placed, recorded):
+        session, client = mounted
+        call = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+
+        client.notify("notifications/cancelled", {"requestId": call, "reason": "timed out"})
+
+        assert wait_until(lambda: approvals.pending() == [], 10)
+        resolved: list[Any] = []
+        assert wait_until(lambda: resolved.extend(session.take_live_frames()) or bool(resolved), 10)
+        assert resolved == [
+            EngineRequestResolved(
+                run_id="run-1", request_id=frame.request_id, decision="deny", source="disconnect"
+            )
+        ]
+        assert wait_until(lambda: len(recorded) == 1, 10)
+        assert recorded[0]["approved"] is False and placed == []
+        assert _still_waiting(client, call)
+        with pytest.raises(AlreadyAnswered):
+            approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+
+    def test_an_order_given_up_on_while_it_is_being_parked_is_withdrawn_as_it_parks(
+        self, mounted, placed, recorded, monkeypatch
+    ):
+        from services.agent import inbox
+
+        session, client = mounted
+        opened = inbox.engine_request_opened
+        sent: list[int] = []
+
+        def cancel_meanwhile(request):
+            client.notify("notifications/cancelled", {"requestId": sent[0]})
+            assert wait_until(lambda: len(session._cancelled) == 1, 10)
+            opened(request)
+
+        monkeypatch.setattr(inbox, "engine_request_opened", cancel_meanwhile)
+        sent.append(_send(client, "place_order", ORDER))
+
+        assert wait_until(lambda: len(recorded) == 1, 10)
+        assert approvals.pending() == [] and placed == []
+        assert [frame.FRAME_TYPE for frame in session.take_live_frames()] == [
+            "engine_request",
+            "engine_request_resolved",
+        ]
+        assert session._cancelled == set()
+
+    def test_a_cancel_of_a_call_that_is_not_waiting_withdraws_nothing(self, mounted, placed):
+        session, client = mounted
+        call = _send(client, "place_order", ORDER)
+        frame = _opened(session)
+
+        client.notify("notifications/cancelled", {"requestId": call + 100})
+        client.notify("notifications/cancelled", {"requestId": None})
+
+        assert _still_waiting(client, call)
+        approvals.answer("run-1", frame.request_id, user_id=USER, allow=True)
+        assert _result(client, call)["isError"] is False and len(placed) == 1
+
+    def test_an_engine_that_waits_only_on_progress_is_asked_only_with_a_token(self, bridge, placed):
+        session = bridge.open_session(_context(), ask_trader=True, needs_progress=True)
+        session.attach("run-1", "opencode")
+        client = StdioMcpClient.from_entry(session.mcp_server)
+        try:
+            client.initialize(version="2025-06-18")
+            refused = _result(client, _send(client, "place_order", ORDER), 10)
+            assert refused["isError"] is True
+            assert _text(refused) == bridge.NO_PROGRESS_TEXT.format(name="place_order")
+            assert approvals.pending() == [] and session.take_live_frames() == []
+
+            call = client.send_request(
+                "tools/call",
+                {"name": "place_order", "arguments": ORDER, "_meta": {"progressToken": 5}},
+            )
+            approvals.answer("run-1", _opened(session).request_id, user_id=USER, allow=True)
+            assert _result(client, call)["isError"] is False and len(placed) == 1
+        finally:
+            client.close()
+            session.close()
 
     def test_a_session_with_no_turn_cannot_ask(self, bridge, placed):
         session = bridge.open_session(_context(), ask_trader=True)

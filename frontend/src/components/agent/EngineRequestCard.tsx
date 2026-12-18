@@ -10,12 +10,12 @@ import { Button } from '@/components/ui/button'
 import type { AgentEngineRequest, EngineRequestOutcome } from '@/lib/agent/engineRequests'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
-import { MissingDetails, RequestedCall } from './ApprovalParts'
+import { drawsOwnHeadline, MissingDetails, ParkedCall } from './ApprovalParts'
 import { formatCountdown } from './config/deviceSignIn'
 import { useSecondsLeft } from './config/useSecondsLeft'
-import { McpActionRequest } from './McpActionRequest'
 
 const APPROVED = 'Approved. The result follows below.'
+const SAVED = 'Saved. This exact command runs without asking from now on.'
 const REJECTED = 'Rejected.'
 const EXPIRED = 'Expired.'
 
@@ -32,19 +32,22 @@ function closedSentence(outcome: EngineRequestOutcome): string {
       return 'Declined because the page closed.'
     case 'turn_end':
       return 'Declined because the reply ended.'
+    case 'asked':
+      return 'Declined because the bot asked you a question first: your answer may change it.'
   }
 }
 
 type AnswerState =
   | { status: 'idle' }
   | { status: 'sending' }
-  | { status: 'sent'; decision: EngineRequestDecision }
+  | { status: 'sent'; decision: EngineRequestDecision; saved: boolean }
   | { status: 'already_answered' }
   | { status: 'failed'; message: string }
 
 function openSentence(answer: AnswerState, remaining: number | null): string {
   switch (answer.status) {
     case 'sent':
+      if (answer.saved) return SAVED
       return answer.decision === 'allow' ? APPROVED : REJECTED
     case 'already_answered':
       return 'This request was already answered.'
@@ -60,11 +63,11 @@ function AnswerControls({ request }: { request: EngineRequest }) {
   const remaining = useSecondsLeft(request.expires_at)
   const [answer, setAnswer] = useState<AnswerState>({ status: 'idle' })
 
-  async function send(decision: EngineRequestDecision) {
+  async function send(decision: EngineRequestDecision, remember = false) {
     setAnswer({ status: 'sending' })
     try {
-      await answerEngineRequest(request.run_id, request.request_id, decision)
-      setAnswer({ status: 'sent', decision })
+      await answerEngineRequest(request.run_id, request.request_id, decision, undefined, remember)
+      setAnswer({ status: 'sent', decision, saved: remember })
     } catch (error) {
       setAnswer(
         isAlreadyAnswered(error)
@@ -78,6 +81,8 @@ function AnswerControls({ request }: { request: EngineRequest }) {
   }
 
   const canAnswer = Boolean(remaining) && (answer.status === 'idle' || answer.status === 'failed')
+  const command = request.kind === 'command'
+  const canSave = command && request.args.may_save === true
 
   return (
     <>
@@ -96,15 +101,26 @@ function AnswerControls({ request }: { request: EngineRequest }) {
         {openSentence(answer, remaining)}
       </p>
       {answer.status === 'failed' && <p className="text-xs text-destructive">{answer.message}</p>}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           type="button"
           size="sm"
           onClick={() => void send('allow')}
           disabled={!canAnswer || request.missing.length > 0}
         >
-          Approve
+          {command ? 'Approve once' : 'Approve'}
         </Button>
+        {canSave && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void send('allow', true)}
+            disabled={!canAnswer || request.missing.length > 0}
+          >
+            Always allow this command
+          </Button>
+        )}
         <Button
           type="button"
           size="sm"
@@ -112,7 +128,7 @@ function AnswerControls({ request }: { request: EngineRequest }) {
           onClick={() => void send('deny')}
           disabled={!canAnswer}
         >
-          Reject
+          {command ? 'Deny' : 'Reject'}
         </Button>
       </div>
     </>
@@ -143,15 +159,19 @@ export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
           This turn is waiting for your approval.
         </p>
       )}
-      <p className="text-sm font-medium text-foreground">
-        {request.summary || `The engine asks to run ${request.tool || 'a tool'}.`}
-      </p>
+      {!drawsOwnHeadline(request.tool) && (
+        <p className="text-sm font-medium text-foreground">
+          {request.summary || `The engine asks to run ${request.tool || 'a tool'}.`}
+        </p>
+      )}
       <ul className="space-y-1">
-        {request.kind === 'connector' ? (
-          <McpActionRequest args={request.args} />
-        ) : (
-          <RequestedCall tool={request.tool} args={request.args} />
-        )}
+        <ParkedCall
+          tool={request.tool}
+          args={request.args}
+          missing={request.missing}
+          connector={request.kind === 'connector'}
+          command={request.kind === 'command'}
+        />
       </ul>
       {open ? (
         <AnswerControls request={request} />

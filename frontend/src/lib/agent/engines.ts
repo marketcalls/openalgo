@@ -16,6 +16,8 @@ import {
   engineQueryKeys,
   getEngines,
 } from '@/api/agentEngines'
+import { storedRow } from './nextTurn'
+import type { AgentMessage } from './useAgentStream'
 
 type ModelIdentity = Pick<AgentModel, 'provider_kind' | 'model_name'>
 
@@ -27,7 +29,7 @@ export type EngineTitles = ReadonlyMap<string, string>
 /**
  * Which models a conversation can still take, as the chat route decides it.
  *
- * - `null`: a new or empty conversation takes any model.
+ * - `null`: a new conversation, or one holding only routine reports, takes any model.
  * - `{ engine }`: its first engine turn pinned it to that engine.
  * - `'api'`: it has API-model turns, so it takes no engine.
  */
@@ -48,6 +50,24 @@ export function engineKindOf(model: ModelIdentity | null | undefined): string | 
   if (!model || !isEngineModel(model)) return null
   const cut = model.model_name.indexOf('/')
   return cut > 0 ? model.model_name.slice(0, cut) : null
+}
+
+/**
+ * Whether a model was asked or answered in the messages the page holds, as the
+ * chat route reads a chat. A routine's report and what a Code routine's run
+ * printed are written outside any turn there, so neither is one; an AI
+ * routine's run opens its chat with its own turn's question. A message the
+ * server never stored, the question of a refused send, is none either.
+ */
+export function holdsTurns(
+  messages: readonly Pick<AgentMessage, 'id' | 'runId' | 'report' | 'origin'>[]
+): boolean {
+  return messages.some(
+    (message) =>
+      (storedRow(message.id) > 0 || message.runId !== null) &&
+      message.report === null &&
+      message.origin !== 'code_run'
+  )
 }
 
 export function conversationPin(
@@ -85,7 +105,12 @@ export function pinRefusal(
 }
 
 /** The engines the chat route lets answer in this release; the others' chats come later. */
-export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>(['claude_code', 'codex'])
+export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>([
+  'claude_code',
+  'codex',
+  'opencode',
+  'antigravity',
+])
 
 /**
  * Each engine as the listing last saw it; null until it answers, so no row is
@@ -159,12 +184,17 @@ export function changedSinceTestSentence(title: string): string {
   return `${title} changed since its safety test. Run Test again in Agent settings.`
 }
 
+/** The chat route's sentence while OpenAlgo safety-tests an updated engine again by itself. */
+export function retestingSentence(title: string): string {
+  return `${title} was updated and is being safety-tested again. Try again in a minute.`
+}
+
 /**
  * Why the chat route would refuse a turn on an engine row now, in its own
  * sentence: its chats come later, it is kept off after using its own tools, it
  * is switched off or has not passed its safety test, or its program is not
  * checked, not available, not installed, outdated or signed out, or changed
- * since its test.
+ * since its test, which OpenAlgo may be testing again.
  *
  * @returns The sentence, or null for an API model, an engine that can answer,
  *   or while the listing has not answered.
@@ -177,7 +207,7 @@ export function turnRefusal(
   const kind = engineKindOf(model)
   const engine = kind === null ? undefined : readiness.engines.get(kind)
   if (!engine) {
-    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.`
+    return `${model.display_name} does not name an engine OpenAlgo knows. Remove it from the model list, then pick the engine again in a chat's model menu.`
   }
   const { title } = engine
   if (!CHAT_ENGINES.has(engine.kind)) return laterUpdateSentence(title)
@@ -188,7 +218,10 @@ export function turnRefusal(
     return `${title} is switched off for chats. Turn it on in Agent settings.`
   }
   if (engine.changed_since_test) {
-    return programRefusal(engine) ?? changedSinceTestSentence(title)
+    return (
+      programRefusal(engine) ??
+      (engine.retesting ? retestingSentence(title) : changedSinceTestSentence(title))
+    )
   }
   if (engine.confinement !== 'confined') {
     return `Run the safety test for ${title} in Agent settings, before chatting with it.`

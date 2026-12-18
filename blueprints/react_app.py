@@ -464,7 +464,7 @@ def react_agent_config():
 # Each section of the agent configuration, so a link to one or a reload opens
 # it. Registered for the same Error404Tracker reason as /agent above.
 @react_bp.route(
-    "/agent/config/<any(models, engines, behaviour, trading, 'chat-apps', connectors, 'web-search', voice):section>",
+    "/agent/config/<any(models, engines, behaviour, trading, 'chat-apps', connectors, 'web-search', voice, move):section>",
     strict_slashes=False,
 )
 def react_agent_config_section(section: str):
@@ -477,6 +477,15 @@ def react_agent_config_section(section: str):
 def react_agent_connector(kind: str, name: str) -> ResponseReturnValue:
     if not _CONNECTOR_NAME.match(name):
         abort(404)
+    return serve_react_app()
+
+
+# A bot's automations: the built-in bot's, or one bot's by its id. Registered
+# for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/automations", strict_slashes=False)
+@react_bp.route("/agent/automations/<any(builtin):bot>", strict_slashes=False)
+@react_bp.route("/agent/automations/<int:bot>", strict_slashes=False)
+def react_agent_automations(bot: str | int | None = None) -> ResponseReturnValue:
     return serve_react_app()
 
 

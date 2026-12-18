@@ -6,7 +6,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '@/api/agent'
-import { CONTEXT_SHOW_PERCENT, contextReading, showsContext } from './context'
+import { contextReading } from './context'
 import { hydrateMessages } from './hydrate'
 import type { AgentFrame, UsageFrame } from './stream'
 import {
@@ -191,17 +191,14 @@ describe('the context reading', () => {
     ])
 
     expect(reading).toEqual({ tokens: 120_000, window: 200_000, percent: 60 })
-    expect(showsContext(reading)).toBe(true)
   })
 
-  it('is quiet below the share worth showing', () => {
-    const tokens = ((CONTEXT_SHOW_PERCENT - 1) / 100) * 200_000
-
-    expect(showsContext(contextReading([answered(tokens)]))).toBe(false)
-  })
-
-  it('has none for a model whose window is unknown', () => {
-    expect(contextReading([answered(150_000, null)])).toBeNull()
+  it('keeps the tokens and gives no share for a model whose window is unknown', () => {
+    expect(contextReading([answered(150_000, null)])).toEqual({
+      tokens: 150_000,
+      window: null,
+      percent: null,
+    })
   })
 
   it('has none once a summary follows the answer it measured', () => {

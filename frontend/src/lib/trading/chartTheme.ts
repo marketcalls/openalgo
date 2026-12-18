@@ -10,6 +10,7 @@
  */
 import { type ChartTheme, darkTheme, lightTheme } from 'openalgo-charts'
 import type { AppMode, ThemeMode } from '@/stores/themeStore'
+import { RETURN_COLORS } from './returnTone'
 
 let probe: HTMLSpanElement | null = null
 let ctx: CanvasRenderingContext2D | null = null
@@ -100,21 +101,8 @@ export function isLightTheme(mode: ThemeMode, appMode: AppMode): boolean {
   return appMode === 'live' && mode === 'light'
 }
 
-/**
- * The candle pair for each ground.
- *
- * Tuned rather than taken from the engine's defaults, which are one pair for
- * every host. On a near-black or navy ground both colours sit at the same
- * lightness, so neither direction shouts over the other, and both clear 6:1
- * against the background. On white they are a step darker, because the
- * last-price tag prints white text on them and has to stay readable (4.6:1
- * and 4.9:1). The analyzer shares the dark pair: the mode is told by its
- * violet chrome, and an up candle must mean the same thing in both.
- */
-export const CANDLE_PAIRS = {
-  dark: { up: '#14b887', down: '#f0525f' },
-  light: { up: '#00855d', down: '#d42f34' },
-} as const
+/** The candle pair for each ground, the one every up and down price colour is. */
+export const CANDLE_PAIRS = RETURN_COLORS
 
 /** How far the grid sits from the background towards the text colour. */
 const GRID_STEP = { dark: 0.06, light: 0.055 }

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import httpx
 
 from database.agent_db import ChannelAccount
-from services.agent import channels, chat_bridge, media_store
+from services.agent import channel_approvals, channels, chat_bridge, chat_markdown, media_store
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
@@ -26,6 +26,7 @@ MESSAGE_CHARS = 4000
 BUTTON_PREFIX = "agent:bot:"
 APPROVE_PREFIX = "agent:ok:"
 DENY_PREFIX = "agent:no:"
+ALWAYS_PREFIX = "agent:always:"
 BUILTIN_REF = "builtin"
 
 #: Bot API upload limits: a photo, and any other file a bot sends.
@@ -107,7 +108,7 @@ def _bot_token() -> str | None:
 
 
 class TelegramMessenger:
-    """Sends a bot's words to one Telegram chat, as plain text."""
+    """Sends a bot's words to one Telegram chat as plain text, laid out for a phone."""
 
     def __init__(self, chat_id: str, client: httpx.Client | None = None) -> None:
         self.chat_id = chat_id
@@ -151,7 +152,7 @@ class TelegramMessenger:
         return True
 
     def say(self, text: str) -> None:
-        for piece in chat_bridge.pieces(text, MESSAGE_CHARS):
+        for piece in chat_markdown.messages(text, MESSAGE_CHARS, chat_markdown.PLAIN):
             self._call("sendMessage", {"chat_id": self.chat_id, "text": piece})
 
     def show(self, media: media_store.Stored) -> bool:
@@ -175,10 +176,13 @@ class TelegramMessenger:
     def working(self) -> None:
         self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
-        approve = {"text": "Approve", "callback_data": f"{APPROVE_PREFIX}{token}"}
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
+        approve = {"text": "Approve once", "callback_data": f"{APPROVE_PREFIX}{token}"}
+        if not can_save:
+            approve["text"] = "Approve"
+        always = {"text": "Always allow", "callback_data": f"{ALWAYS_PREFIX}{token}"}
         deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
-        *before, last = chat_bridge.pieces(text, MESSAGE_CHARS) or [""]
+        *before, last = chat_markdown.pieces(text, MESSAGE_CHARS) or [""]
         for piece in before:
             if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}):
                 last, can_approve = PART_LOST, False
@@ -188,9 +192,19 @@ class TelegramMessenger:
             {
                 "chat_id": self.chat_id,
                 "text": last,
-                "reply_markup": {"inline_keyboard": [[approve, deny] if can_approve else [deny]]},
+                "reply_markup": {
+                    "inline_keyboard": [_buttons(approve, always, deny, can_approve, can_save)]
+                },
             },
         )
+
+
+def _buttons(
+    approve: dict, always: dict, deny: dict, can_approve: bool, can_save: bool
+) -> list[dict]:
+    if not can_approve:
+        return [deny]
+    return [approve, always, deny] if can_save else [approve, deny]
 
 
 def on_message(external_id: str, chat_id: str, chat_type: str, label: str, words: str) -> None:
@@ -268,21 +282,35 @@ def button_reply(external_id: str, chat_id: str, data: str, shown: str) -> str:
     """A pressed button of the agent's: the text to show in place of its message."""
     if data.startswith(BUTTON_PREFIX):
         return switch_reply(external_id, chat_id, data)
-    if data.startswith((APPROVE_PREFIX, DENY_PREFIX)):
+    if data.startswith((APPROVE_PREFIX, DENY_PREFIX, ALWAYS_PREFIX)):
         return f"{shown}\n\n{decide_reply(external_id, chat_id, data)}".strip()
     return shown
 
 
+def buttons_open(data: str) -> bool:
+    """Whether the Approve and Deny of a pressed message may be pressed again: a press that
+    failed for a passing reason keeps them."""
+    if not data.startswith((APPROVE_PREFIX, DENY_PREFIX)):
+        return False
+    token = data.removeprefix(APPROVE_PREFIX).removeprefix(DENY_PREFIX)
+    return channel_approvals.is_held(token)
+
+
 def decide_reply(external_id: str, chat_id: str, data: str) -> str:
-    """An Approve or Deny press: answer the call it names."""
-    approve = data.startswith(APPROVE_PREFIX)
-    token = data.removeprefix(APPROVE_PREFIX if approve else DENY_PREFIX)
+    """An Approve, Always allow or Deny press: answer the call it names."""
+    remember = data.startswith(ALWAYS_PREFIX)
+    approve = remember or data.startswith(APPROVE_PREFIX)
+    prefix = ALWAYS_PREFIX if remember else APPROVE_PREFIX if approve else DENY_PREFIX
+    token = data.removeprefix(prefix)
     try:
         with session_cleanup():
             link = _link(external_id, chat_id)
             if link is None:
                 return NOT_PAIRED
-            return chat_bridge.decide(link, token, approve, TelegramMessenger(chat_id))
+            sender = TelegramMessenger(chat_id)
+            if remember:
+                return chat_bridge.decide(link, token, True, sender, remember=True)
+            return chat_bridge.decide(link, token, approve, sender)
     except Exception:
         logger.exception("Could not take an approval from Telegram")
         return NOT_DECIDED

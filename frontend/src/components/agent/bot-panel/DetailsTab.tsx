@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  BookOpen,
   Brain,
   ChevronDown,
   FileText,
@@ -10,17 +11,23 @@ import {
   ShieldCheck,
   Sparkles,
   SquarePen,
+  SquareTerminal,
   Wrench,
 } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import {
   type AgentSurface,
+  type AnyBot,
   agentQueryKeys,
-  type Bot,
+  type BotRef,
   type BotValues,
+  botRef,
   type ListConversationsParams,
   listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
+import { commandQueryKeys, getCommandSettings } from '@/api/agentCommands'
+import { getSkillSwitches, skillQueryKeys } from '@/api/agentSkills'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,11 +35,14 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { automationsPath } from '@/lib/agent/automations'
+import { type CommandLevel, levelLabel } from '@/lib/agent/commands'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { useRoutinesOn } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { ModelPicker } from '../ModelPicker'
+import { TradingTag } from '../TradingTag'
 import { NavRow, PANEL_ACTION, ROW, RowIcon, SectionLabel, SwitchRow } from './rows'
 
 const SHOWN_CHATS = 5
@@ -46,7 +56,7 @@ const EFFORTS: { value: ReasoningEffort | null; label: string; hint: string }[] 
 ]
 
 interface DetailsTabProps {
-  bot: Bot | null
+  bot: AnyBot
   surface: readonly AgentSurface[]
   activeId: number | null
   locked: boolean
@@ -70,7 +80,7 @@ export function DetailsTab({
 }: DetailsTabProps) {
   return (
     <div data-panel-tab="details">
-      {bot ? <ModelSection bot={bot} locked={locked} onPatch={onPatch} /> : null}
+      <ModelSection bot={bot} locked={locked} onPatch={onPatch} />
 
       <SectionLabel>What it keeps</SectionLabel>
       <NavRow
@@ -80,57 +90,53 @@ export function DetailsTab({
         hint="Notes and skills every chat with it reads"
         onClick={onOpenMemory}
       />
-      {bot ? (
-        <NavRow
-          flat
-          icon={FileText}
-          title="Instructions"
-          hint={bot.instructions ? firstLine(bot.instructions) : 'None yet'}
-          onClick={() => onOpen('instructions')}
-        />
-      ) : null}
-      <RoutinesRow botId={bot?.id ?? null} onOpen={() => onOpen('routines')} />
+      <NavRow
+        flat
+        icon={FileText}
+        title="Instructions"
+        hint={bot.instructions ? firstLine(bot.instructions) : 'None yet'}
+        onClick={() => onOpen('instructions')}
+      />
+      <AutomationsRow bot={botRef(bot)} />
+      <SkillsRow owner={botRef(bot)} onOpen={() => onOpen('skills')} />
 
-      {bot ? (
-        <>
-          <SectionLabel>What it may do</SectionLabel>
-          <NavRow
-            flat
-            icon={Wrench}
-            title="Tools"
-            value={scopeValue(bot.toolkits)}
-            onClick={() => onOpen('tools')}
-          />
-          <NavRow
-            flat
-            icon={Server}
-            title="Connectors"
-            value={scopeValue(bot.connectors)}
-            onClick={() => onOpen('connectors')}
-          />
-          <SwitchRow
-            flat
-            icon={ShieldCheck}
-            title="May place orders"
-            hint="Every order still asks you first"
-            checked={bot.may_trade}
-            color={bot.color}
-            onChange={(may_trade) => onPatch({ may_trade })}
-          />
-          <SwitchRow
-            flat
-            icon={NotebookPen}
-            title="Trade on paper"
-            hint="Orders and account reads use the sandbox"
-            checked={bot.paper}
-            color={bot.color}
-            onChange={(paper) => onPatch({ paper })}
-          />
-        </>
-      ) : null}
+      <SectionLabel>What it may do</SectionLabel>
+      <NavRow
+        flat
+        icon={Wrench}
+        title="Tools"
+        value={scopeValue(bot.toolkits)}
+        onClick={() => onOpen('tools')}
+      />
+      <NavRow
+        flat
+        icon={Server}
+        title="Connectors"
+        value={scopeValue(bot.connectors)}
+        onClick={() => onOpen('connectors')}
+      />
+      <CommandsRow owner={botRef(bot)} onOpen={() => onOpen('commands')} />
+      <SwitchRow
+        flat
+        icon={ShieldCheck}
+        title="May place orders"
+        hint="Every order still asks you first"
+        checked={bot.may_trade}
+        color={bot.color}
+        onChange={(may_trade) => onPatch({ may_trade })}
+      />
+      <SwitchRow
+        flat
+        icon={NotebookPen}
+        title="Trade on paper"
+        hint="Orders and account reads use the sandbox"
+        checked={bot.paper}
+        color={bot.color}
+        onChange={(paper) => onPatch({ paper })}
+      />
 
       <Conversations
-        botId={bot?.id ?? null}
+        bot={botRef(bot)}
         surface={surface}
         activeId={activeId}
         onSelect={onSelectChat}
@@ -140,18 +146,60 @@ export function DetailsTab({
   )
 }
 
-function RoutinesRow({ botId, onOpen }: { botId: number | null; onOpen: () => void }) {
-  const on = useRoutinesOn(botId ?? 'builtin')
+function SkillsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const listing = useQuery({
+    queryKey: skillQueryKeys.switches(owner),
+    queryFn: () => getSkillSwitches(owner),
+  })
+  const on = listing.data?.skills.filter((skill) => skill.on).length
+  return (
+    <NavRow
+      flat
+      icon={BookOpen}
+      title="Skills"
+      hint="Guides it reads for a kind of task"
+      value={on === undefined ? undefined : on > 0 ? `${on} on` : 'None on'}
+      onClick={onOpen}
+    />
+  )
+}
+
+function AutomationsRow({ bot }: { bot: BotRef }) {
+  const on = useRoutinesOn(bot)
+  const navigate = useNavigate()
   return (
     <NavRow
       flat
       icon={Repeat2}
-      title="Routines"
-      hint="Tasks it does on a schedule"
+      title="Automations"
+      hint="Tasks it does on a schedule or when called"
       value={on === null ? undefined : on > 0 ? `${on} on` : 'None'}
+      onClick={() => navigate(automationsPath(bot))}
+    />
+  )
+}
+
+function CommandsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const settings = useQuery({
+    queryKey: commandQueryKeys.settings(owner),
+    queryFn: () => getCommandSettings(owner),
+    staleTime: 30_000,
+  })
+  const value = settings.data ? commandsValue(settings.data.on, settings.data.level) : undefined
+  return (
+    <NavRow
+      flat
+      icon={SquareTerminal}
+      title="Commands"
+      hint="Runs commands on this computer"
+      value={value}
       onClick={onOpen}
     />
   )
+}
+
+function commandsValue(on: boolean, level: CommandLevel): string {
+  return on ? levelLabel(level) : 'Off'
 }
 
 function ModelSection({
@@ -159,7 +207,7 @@ function ModelSection({
   locked,
   onPatch,
 }: {
-  bot: Bot
+  bot: AnyBot
   locked: boolean
   onPatch: (values: BotValues) => void
 }) {
@@ -245,15 +293,15 @@ function RowLabel({ title }: { title: string }) {
 }
 
 interface ConversationsProps {
-  botId: number | null
+  bot: BotRef
   surface: readonly AgentSurface[]
   activeId: number | null
   onSelect: (id: number) => void
   onNewChat: () => void
 }
 
-function Conversations({ botId, surface, activeId, onSelect, onNewChat }: ConversationsProps) {
-  const params: ListConversationsParams = { surface: [...surface], bot_id: botId ?? 'builtin' }
+function Conversations({ bot, surface, activeId, onSelect, onNewChat }: ConversationsProps) {
+  const params: ListConversationsParams = { surface: [...surface], bot_id: bot }
   const chats = useQuery({
     queryKey: agentQueryKeys.conversations(params),
     queryFn: () => listConversations(params),
@@ -285,6 +333,7 @@ function Conversations({ botId, surface, activeId, onSelect, onNewChat }: Conver
                 <span className="min-w-0 flex-1 truncate text-[14px]">
                   {chat.title || 'New chat'}
                 </span>
+                <TradingTag conversation={chat} />
                 <span className="shrink-0 text-[12px] text-muted-foreground">
                   {formatRelative(chat.updated_at)}
                 </span>
