@@ -11,8 +11,10 @@ from pathlib import Path
 import pytest
 
 from evals.agent_performance import metrics
+from evals.agent_performance.suite import MEMORY_TURNS_CASE, QUOTE_TURNS, asked_cases
 from evals.agent_performance.workload import TurnSample
 from evals.common.case_where import failure_report
+from evals.common.context import SuiteContext
 
 ROOT = Path(__file__).resolve().parents[1]
 GOOD = TurnSample(
@@ -93,6 +95,24 @@ class TestMeasurements:
     def test_a_part_missing_from_a_run_is_not_reported(self):
         names = set(by_name(metrics.timing([[replace(GOOD, first_frame_ms=None)]])))
         assert "first_frame_ms.p95" not in names and "turn_overhead_ms.p95" in names
+
+
+def test_only_the_asked_for_case_comes_back(tmp_path):
+    def asked(only):
+        ctx = SuiteContext(
+            suite="agent-performance",
+            area="agent",
+            tier="hermetic",
+            profile="ci",
+            root=tmp_path,
+            evidence_dir=tmp_path / "evidence",
+            only=frozenset(only),
+        )
+        return [case.id for case in asked_cases(ctx, [GOOD], [GOOD], "turns.json")]
+
+    assert asked(()) == [QUOTE_TURNS, MEMORY_TURNS_CASE]
+    assert asked({QUOTE_TURNS}) == [QUOTE_TURNS]
+    assert asked({MEMORY_TURNS_CASE}) == [MEMORY_TURNS_CASE]
 
 
 @pytest.mark.timeout(600)

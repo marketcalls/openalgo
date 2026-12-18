@@ -8,7 +8,7 @@
     {
       "measurement": "telegram-senders-check-the-switch.senders",
       "target": 1,
-      "reason": "Three functions send to the Telegram Bot API (services/telegram_alert_service.py:318 send_alert_sync, services/agent/telegram_chat.py:120 TelegramMessenger._call, and TelegramMessenger._upload at line 131, which sends an agent's images and videos). The target is one sender that every Telegram send goes through, so the switch is checked in one place."
+      "reason": "Three functions send to the Telegram Bot API (services/telegram_alert_service.py:318 send_alert_sync, services/agent/telegram_chat.py:121 TelegramMessenger._call, and TelegramMessenger._upload at line 132, which sends an agent's images and videos). The target is one sender that every Telegram send goes through, so the switch is checked in one place."
     },
     {
       "measurement": "telegram-senders-check-the-switch.senders_without_switch",
@@ -20,7 +20,7 @@
     {
       "id": "telegram-stopped-agent-reply-silent",
       "issue": "https://github.com/marketcalls/openalgo/issues/1577",
-      "reason": "Open: a bot's reply to a Telegram chat is posted by TelegramMessenger._call (services/agent/telegram_chat.py:120-129) with only the bot token, and nothing checks the bot's is_active switch, so after the Telegram page's Stop a running or approved turn still messages the trader."
+      "reason": "Open: a bot's reply to a Telegram chat is posted by TelegramMessenger._call (services/agent/telegram_chat.py:121-130) with only the bot token, and nothing checks the bot's is_active switch, so after the Telegram page's Stop a running or approved turn still messages the trader."
     },
     {
       "id": "telegram-quote-index-on-its-exchange",

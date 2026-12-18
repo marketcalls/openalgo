@@ -70,22 +70,30 @@ def run(ctx: SuiteContext) -> SuiteResult:
             "slow_statements": [q.__dict__ for q in counter.slow],
         },
     )
-    result.cases = [
+    result.cases = asked_cases(ctx, flat, long_run, evidence)
+    result.seconds = round(time.perf_counter() - started, 2)
+    return result
+
+
+def asked_cases(
+    ctx: SuiteContext, timed: list[TurnSample], memory: list[TurnSample], evidence: str
+) -> list[CaseResult]:
+    """The cases this run asked for, out of the timed turns and the memory run's turns."""
+    every_case = [
         _case(
             QUOTE_TURNS,
-            flat,
+            timed,
             evidence,
             "Every timed turn is a whole quote turn, so a fast failure cannot pass for a fast turn.",
         ),
         _case(
             MEMORY_TURNS_CASE,
-            long_run,
+            memory,
             evidence,
             "The memory run's turns all complete, so the growth measured is that of real turns.",
         ),
     ]
-    result.seconds = round(time.perf_counter() - started, 2)
-    return result
+    return [case for case in every_case if ctx.wants(case.id, case.issues)]
 
 
 def _case(case_id: str, samples: list[TurnSample], evidence: str, why: str) -> CaseResult:

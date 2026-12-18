@@ -89,13 +89,23 @@ def fake_engines(world: AgentWorld, fakes: tuple[str, ...] = ("claude",)) -> Ite
 
 
 def add_engine(world: AgentWorld, kind: str = CLAUDE, model: str | None = None) -> int:
-    """Pass the engine's safety Test, switch it on and add it as a model; the model row's id."""
+    """Pass the engine's safety Test, switch it on and add it as a model; the model row's id.
+
+    Switching an engine on adds its default model's row, so that model is
+    found rather than added again.
+    """
+    from database import agent_db
+    from services.agent.engines.chat import EngineModelName
     from test.agent_engines_harness import confine
 
     confine(kind)
     status, answer = world.call("PUT", f"/engines/{kind}", {"enabled": True})
     if status != 200:
         raise RuntimeError(f"switching on {kind}: {status} {answer}")
+    name = EngineModelName(kind, model).model_name
+    for row in agent_db.list_models():
+        if row.get("provider_kind") == agent_db.ENGINE_PROVIDER_KIND and row.get("model_name") == name:
+            return int(row["id"])
     status, answer = world.call("POST", f"/engines/{kind}/models", {"model": model})
     if status != 201:
         raise RuntimeError(f"adding {kind} as a model: {status} {answer}")

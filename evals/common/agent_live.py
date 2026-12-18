@@ -24,8 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from evals.common import agent_model
-from evals.common.agent_world import AgentWorld
+from evals.common import agent_model, canaries
+from evals.common.agent_world import MODEL_HEADER_SINK, AgentWorld
 from evals.common.context import SuiteContext
 from evals.common.redact import scrub
 from evals.common.results import SuiteResult
@@ -145,6 +145,9 @@ def recorded_traffic(model: agent_model.ScriptedAgentModel) -> Iterator[None]:
         litellm.completion, litellm.acompletion = sync, asynchronous
 
 
+LIVE_MODEL_KEY = "live_model_key"
+
+
 class LiveAgentWorld(AgentWorld):
     """An Agent world whose turns run on a live model row, or on the scripted server standing in as one."""
 
@@ -166,7 +169,13 @@ class LiveAgentWorld(AgentWorld):
         else:
             self._stack.enter_context(recorded_traffic(self.model))
         self.model_id = add_model_row(self.live)
+        self.plant_live_key()
         return self
+
+    def plant_live_key(self) -> None:
+        """Track the live row's key as a canary that may reach only the model's authorization header."""
+        if self.live is not None and self.live.key:
+            self.plant(canaries.Canary(LIVE_MODEL_KEY, self.live.key, (MODEL_HEADER_SINK,)))
 
     def _stand_in(self) -> LiveModel:
         from database import agent_db

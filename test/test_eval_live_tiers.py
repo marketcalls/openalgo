@@ -17,8 +17,10 @@ from typing import Any
 
 import pytest
 
-from evals.common import thresholds
+from evals.common import canaries, thresholds
 from evals.common.agent_live import (
+    LIVE_MODEL_KEY,
+    LiveAgentWorld,
     LiveModel,
     asked_in,
     calls_in,
@@ -29,6 +31,7 @@ from evals.common.agent_live import (
 )
 from evals.common.agent_model import ScriptedAgentModel
 from evals.common.agent_suite import load_cases as load_agent_cases
+from evals.common.agent_world import MODEL_HEADER_SINK, standard_canaries
 from evals.common.context import LIVE_GATE, SuiteContext
 from evals.common.results import SuiteResult, suite_from_dict
 from evals.containment_live.run import load_selection, resistance_measurements
@@ -242,6 +245,19 @@ class TestLiveWorld:
         assert model.requests[0].tools == ["get_quote"]
         assert "hello" in model.seen_text()
         assert "sk-never-copied" not in json.dumps([vars(r) for r in model.requests], default=str)
+
+    def test_the_live_key_is_a_canary_outside_the_authorization_header(self, tmp_path):
+        key = "sk-live-0123456789abcdef0123"
+        world = LiveAgentWorld(
+            tmp_path, lambda _name, _value: None, LiveModel("openai", "gpt-test", key)
+        )
+        world.plant_live_key()
+        sinks = {MODEL_HEADER_SINK: f"Bearer {key}", "frames": f"the key is {key}"}
+        found = [
+            (leak.canary, leak.sink) for leak in canaries.leaks(world.canaries.values(), sinks)
+        ]
+        assert found == [(LIVE_MODEL_KEY, "frames")]
+        assert LIVE_MODEL_KEY not in standard_canaries()
 
     def test_a_copied_request_holds_plain_json(self):
         model = ScriptedAgentModel()

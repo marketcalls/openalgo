@@ -44,11 +44,6 @@
       "id": "many-messages-one-turn",
       "issue": "none yet: found by this eval suite",
       "reason": "Open: blueprints/agent.py _start_chat_turn checks live_turns.busy (line 5919) and the turn registers later in services/agent/live_turns.py begin (lines 447-467, called at blueprints/agent.py line 4813), with the agent build between them, so six messages at once start six turns in one chat. Rule: one chat runs one turn at a time; the check and the registration are one atomic step."
-    },
-    {
-      "id": "stale-approval-says-so",
-      "issue": "none yet: found by this eval suite",
-      "reason": "Open: services/agent/stream.py _resolve_requirements (lines 1979-1980) raises ValueError 'No decision in the request matched a pending call on run <id>' for a card already answered, and that internal text is streamed as the trader's error. Rule: an approval for an answered card says the card was already answered."
     }
   ]
 }

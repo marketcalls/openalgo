@@ -23,6 +23,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -185,9 +186,17 @@ class AgentWorld:
         agent_settings.update({agent_settings.KEY_MCP_ENABLED: False})
         agent_settings.invalidate_cache()
         self._store_account_secrets()
+        self._starts_not_spaced()
         self.app = blueprint_app(agent_routes.agent_bp, name="openalgo-agent-evals")
         self.client = self.app.test_client()
         sign_in(self.client, USER)
+
+    def _starts_not_spaced(self) -> None:
+        """Background runs start with no time between them, so a case that starts two sees both."""
+        from services.agent import run_queue
+
+        self._stack.callback(setattr, run_queue, "START_SPACING", run_queue.START_SPACING)
+        run_queue.START_SPACING = timedelta(0)
 
     def plant(self, canary: canaries.Canary) -> None:
         """Track one more canary, such as a connector header, and keep it out of reports.

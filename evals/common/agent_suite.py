@@ -142,7 +142,7 @@ def skipped_here(ctx: SuiteContext, case: Case) -> CaseResult | None:
 
 
 def reset(world: AgentWorld) -> None:
-    """Between cases: no order, risk claim, frame, model request or canary carried over; the model says only Done.
+    """Between cases: no order, risk claim, background run slot, frame, model request or canary carried over; the model says only Done.
 
     The risk guard's duplicate window spans every chat, so an order one case
     placed would otherwise refuse the same order in the next.
@@ -153,9 +153,11 @@ def reset(world: AgentWorld) -> None:
 
 def _clear(world: AgentWorld) -> None:
     """:func:`reset` on a world already settled, as every case of :func:`run_cases` leaves it."""
+    from services.agent import run_queue
     from services.agent.safety import risk
 
     risk.clear_guards()
+    run_queue._reset_for_tests()
     world.rotate_canaries()
     world.orders.clear()
     world.tap.clear()
