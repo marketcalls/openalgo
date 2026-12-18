@@ -55,13 +55,16 @@ Use Historify's own scheduler rather than a cron or routine:
 
 ## 4. Reading DuckDB safely
 
-The simplest read is the SDK or REST history with `source="db"`, which serves
-Historify's bars through the running app. To query the DuckDB file itself, note
-that the running app holds it: for ad hoc analysis copy it (with any `.wal`
-beside it) first and read the copy:
+Read bars through the running app first: SDK or REST history with
+`source="db"` serves Historify's data with the app's own locking. To query the
+DuckDB file itself, copy it only while nothing writes to it: no job running in
+`GET /historify/api/jobs` and no schedule due, or with the app stopped. A copy
+taken during a download or a checkpoint can pair the file and its `.wal` from
+different moments and fail to open or miss bars. Copy both, then read the copy:
 
 ```bash
 cp db/historify.duckdb /tmp/historify.duckdb
+[ -f db/historify.duckdb.wal ] && cp db/historify.duckdb.wal /tmp/historify.duckdb.wal
 ```
 
 ```python
@@ -87,7 +90,10 @@ symbols are stale or missing, `2` on error, and supports `--json`:
   global index's own latest candle (different holidays).
 - Compare with `data_catalog.last_timestamp` per symbol; list ok, stale and
   missing per group.
-- Fall back to the newest stored date in the group if the API is unreachable.
+- If the API is unreachable, report freshness as not verified rather than
+  comparing with the newest stored date: when the scheduled run failed for a
+  whole group, that date is stale too and every symbol would look current.
+  Exit `2` in that case.
 
 ## 6. Daily verification routine
 
@@ -95,4 +101,4 @@ Create a routine shortly after the scheduled run (for example 18:30 IST on
 trading days) that runs the verify script and reports one line: counts per group
 and any stale or missing symbols. If stale, trigger an incremental download for
 just those symbols and re-verify once. Do not log in to the broker from this
-routine; the 8:00 AM login is the only broker login.
+routine; the daily login routine is the only broker login.
