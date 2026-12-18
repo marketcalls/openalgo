@@ -34,7 +34,9 @@ def market(monkeypatch):
     """A broker with three one-minute candles for the underlying and every option."""
     monkeypatch.setattr(straddle_chart_service, "datetime", _ClockAt)
     monkeypatch.setattr(
-        custom_straddle_service, "_resolve_trading_window", lambda days, ist: ("2026-12-17", "2026-12-17")
+        custom_straddle_service,
+        "_resolve_trading_window",
+        lambda days, ist: ("2026-12-17", "2026-12-17"),
     )
     monkeypatch.setattr(custom_straddle_service, "get_available_strikes", lambda *_args: STRIKES)
 
