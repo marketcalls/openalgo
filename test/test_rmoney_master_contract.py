@@ -25,10 +25,19 @@ def session(monkeypatch):
 
 
 def _row(symbol, exchange, token, **kw):
-    base = dict(
-        symbol=symbol, brsymbol=symbol, name=symbol, exchange=exchange, brexchange=exchange,
-        token=str(token), expiry="", strike=1.0, lotsize=1, instrumenttype="EQ", tick_size=0.05,
-    )
+    base = {
+        "symbol": symbol,
+        "brsymbol": symbol,
+        "name": symbol,
+        "exchange": exchange,
+        "brexchange": exchange,
+        "token": str(token),
+        "expiry": "",
+        "strike": 1.0,
+        "lotsize": 1,
+        "instrumenttype": "EQ",
+        "tick_size": 0.05,
+    }
     base.update(kw)
     return base
 
@@ -46,7 +55,14 @@ def test_newest_listing_wins_a_duplicate_symbol():
 
 def test_index_rows_are_eq():
     out = mc.process_index_data(
-        [{"brsymbol": "NIFTY 50_26000", "symbol": "NIFTY 50", "exchange": "NSE_INDEX", "token": "26000"}]
+        [
+            {
+                "brsymbol": "NIFTY 50_26000",
+                "symbol": "NIFTY 50",
+                "exchange": "NSE_INDEX",
+                "token": "26000",
+            }
+        ]
     )
     assert out.iloc[0]["symbol"] == "NIFTY" and out.iloc[0]["instrumenttype"] == "EQ"
 
@@ -60,7 +76,9 @@ def test_same_token_on_two_exchanges_is_kept(session):
 def test_a_failed_swap_keeps_the_previous_contract(session, monkeypatch):
     mc.replace_symtoken_table([("a", pd.DataFrame([_row("OLD", "NSE", 1)]))])
     monkeypatch.setattr(
-        mc.db_session, "bulk_insert_mappings", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x"))
+        mc.db_session,
+        "bulk_insert_mappings",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")),
     )
     with pytest.raises(RuntimeError):
         mc.replace_symtoken_table([("a", pd.DataFrame([_row("NEW", "NSE", 2)]))])
@@ -69,7 +87,9 @@ def test_a_failed_swap_keeps_the_previous_contract(session, monkeypatch):
 
 def test_a_failed_download_raises_and_leaves_the_table(session, monkeypatch):
     mc.replace_symtoken_table([("a", pd.DataFrame([_row("OLD", "NSE", 1)]))])
-    monkeypatch.setattr(mc, "download_csv_compositedge_data", lambda p: (_ for _ in ()).throw(Exception("boom")))
+    monkeypatch.setattr(
+        mc, "download_csv_compositedge_data", lambda p: (_ for _ in ()).throw(Exception("boom"))
+    )
     monkeypatch.setattr(mc, "socketio", type("S", (), {"emit": lambda *a, **k: None})())
     with pytest.raises(Exception, match="boom"):
         mc.master_contract_download()

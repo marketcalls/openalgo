@@ -48,6 +48,8 @@ network.
 
 import json
 import re
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlencode, urlparse
 
 from broker.rmoney.baseurl import INTERACTIVE_URL
@@ -113,7 +115,7 @@ class XtsSessionRejected(Exception):
     status_code = 401
 
 
-def _decode(value):
+def _decode(value: Any) -> Any:
     """XTS sends event data as a JSON string inside the Socket.IO array."""
     if isinstance(value, (bytes, bytearray)):
         value = value.decode("utf-8", "replace")
@@ -125,7 +127,7 @@ def _decode(value):
     return value
 
 
-def _number(value, cast):
+def _number(value: Any, cast: Callable[[float], Any]) -> Any:
     """Cast a numeric XTS field, keeping 0 when the broker leaves it empty."""
     try:
         return cast(float(value)) if value not in (None, "") else cast(0)
@@ -133,7 +135,7 @@ def _number(value, cast):
         return cast(0)
 
 
-def _parse_event_packet(packet: str):
+def _parse_event_packet(packet: str) -> tuple[str, Any] | None:
     """Split an Engine.IO v3 message packet '42[...]' into (event, data).
 
     Returns None for any other packet. Tolerates an optional namespace
@@ -229,13 +231,13 @@ class RmoneyOrderUpdateAdapter(BaseOrderUpdateAdapter):
         )
         return f"{origin}{path}?{query}"
 
-    def get_headers(self):
+    def get_headers(self) -> None:
         return None  # XTS authenticates the socket from the query string
 
-    def heartbeat_interval(self):
+    def heartbeat_interval(self) -> int | None:
         return XTS_PING_INTERVAL_SECONDS
 
-    def send_heartbeat(self, ws) -> None:
+    def send_heartbeat(self, ws: Any) -> None:
         ws.send("2")  # Engine.IO v3 ping; the server answers "3"
 
     def _close_socket(self) -> None:
@@ -258,7 +260,7 @@ class RmoneyOrderUpdateAdapter(BaseOrderUpdateAdapter):
 
     # -- messages --------------------------------------------------------
 
-    def normalize(self, raw_message):
+    def normalize(self, raw_message: Any) -> Any:
         if isinstance(raw_message, (bytes, bytearray)):
             raw_message = raw_message.decode("utf-8", "replace")
         if not isinstance(raw_message, str) or not raw_message:

@@ -25,8 +25,9 @@ def test_login_posts_key_and_secret(monkeypatch):
     client.post.return_value = _resp(
         200, {"type": "success", "result": {"token": "tok", "userID": "AB123"}}
     )
-    with patch.object(auth_api, "get_httpx_client", return_value=client), patch.object(
-        auth_api, "get_feed_token", return_value=("feed", "AB123", None)
+    with (
+        patch.object(auth_api, "get_httpx_client", return_value=client),
+        patch.object(auth_api, "get_feed_token", return_value=("feed", "AB123", None)),
     ):
         assert auth_api.authenticate_broker() == ("tok", "feed", "AB123", None)
     url = client.post.call_args.args[0]
@@ -42,9 +43,12 @@ def test_missing_market_keys_do_not_fail_login(monkeypatch):
     monkeypatch.setenv("BROKER_API_KEY", "k")
     monkeypatch.setenv("BROKER_API_SECRET", "s")
     client = MagicMock()
-    client.post.return_value = _resp(200, {"type": "success", "result": {"token": "t", "userID": "U"}})
-    with patch.object(auth_api, "get_httpx_client", return_value=client), patch.object(
-        auth_api, "get_feed_token", return_value=(None, None, "no keys")
+    client.post.return_value = _resp(
+        200, {"type": "success", "result": {"token": "t", "userID": "U"}}
+    )
+    with (
+        patch.object(auth_api, "get_httpx_client", return_value=client),
+        patch.object(auth_api, "get_feed_token", return_value=(None, None, "no keys")),
     ):
         assert auth_api.authenticate_broker() == ("t", None, "U", None)
 
@@ -70,9 +74,12 @@ def test_market_data_keys_of_another_account_are_refused(monkeypatch):
     monkeypatch.setenv("BROKER_API_KEY", "k")
     monkeypatch.setenv("BROKER_API_SECRET", "s")
     client = MagicMock()
-    client.post.return_value = _resp(200, {"type": "success", "result": {"token": "t", "userID": "A"}})
-    with patch.object(auth_api, "get_httpx_client", return_value=client), patch.object(
-        auth_api, "get_feed_token", return_value=("feed", "B", None)
+    client.post.return_value = _resp(
+        200, {"type": "success", "result": {"token": "t", "userID": "A"}}
+    )
+    with (
+        patch.object(auth_api, "get_httpx_client", return_value=client),
+        patch.object(auth_api, "get_feed_token", return_value=("feed", "B", None)),
     ):
         token, feed, user, err = auth_api.authenticate_broker()
     assert (token, feed, user) == (None, None, None)

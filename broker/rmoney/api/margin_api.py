@@ -19,18 +19,24 @@ logger = get_logger(__name__)
 # Requests are spaced out here, in every thread, and one 429 is retried.
 MARGIN_MIN_INTERVAL = 1.1
 _margin_lock = threading.Lock()
-_last_margin_call = [0.0]
+_next_margin_slot = [0.0]
+
+
+def _wait_for_slot():
+    """Book the next free slot under the lock, then wait for it outside the lock."""
+    with _margin_lock:
+        now = time.monotonic()
+        start = max(now, _next_margin_slot[0])
+        _next_margin_slot[0] = start + MARGIN_MIN_INTERVAL
+    if start > now:
+        time.sleep(start - now)
 
 
 def _post_margin(client, url, headers, body):
     """POST to the margin calculator no faster than it accepts, retrying one 429."""
     for attempt in (1, 2):
-        with _margin_lock:
-            wait = _last_margin_call[0] + MARGIN_MIN_INTERVAL - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            response = client.post(url, headers=headers, content=body)
-            _last_margin_call[0] = time.monotonic()
+        _wait_for_slot()
+        response = client.post(url, headers=headers, content=body)
         if response.status_code != 429 or attempt == 2:
             return response
         logger.warning("RMoney margin calculator answered 429; retrying once")

@@ -318,6 +318,13 @@ jobs:
             test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
             test/test_nubra_margin.py \
             -v --timeout=60
+      - name: Run the RMoney broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_rmoney_auth.py test/test_rmoney_feed_session.py \
+            test/test_rmoney_history_slices.py test/test_rmoney_margin_api.py \
+            test/test_rmoney_master_contract.py test/test_rmoney_order_adapter.py \
+            -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
   # what an opted-in Ubuntu service and the gthread Docker start run, and it

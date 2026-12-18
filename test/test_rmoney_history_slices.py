@@ -7,7 +7,7 @@ from broker.rmoney.api import data as rdata
 
 def _broker():
     with patch.object(rdata.BrokerData, "__init__", lambda self, *a, **k: None):
-        b = rdata.BrokerData()
+        b = rdata.BrokerData("a")
     b.auth_token = "a"
     b.feed_token = "f"
     return b
@@ -21,9 +21,11 @@ def _calls(timeframe, start, end):
     )
     row = "1700000000|10|11|9|10|100"
     resp = {"type": "success", "result": {"dataReponse": row}}
-    with patch.object(rdata, "get_br_symbol", return_value="RELIANCE"), patch.object(
-        rdata, "db_session", return_value=session
-    ), patch.object(rdata, "get_api_response", return_value=resp) as api:
+    with (
+        patch.object(rdata, "get_br_symbol", return_value="RELIANCE"),
+        patch.object(rdata, "db_session", return_value=session),
+        patch.object(rdata, "get_api_response", return_value=resp) as api,
+    ):
         b.get_history("RELIANCE", "NSE", timeframe, start, end)
     return api.call_count
 
@@ -44,9 +46,11 @@ def test_a_single_day_of_daily_ends_after_it_starts():
         MagicMock(token="2885")
     )
     resp = {"type": "success", "result": {"dataReponse": "1700000000|10|11|9|10|100"}}
-    with patch.object(rdata, "get_br_symbol", return_value="NIFTY"), patch.object(
-        rdata, "db_session", return_value=session
-    ), patch.object(rdata, "get_api_response", return_value=resp) as api:
+    with (
+        patch.object(rdata, "get_br_symbol", return_value="NIFTY"),
+        patch.object(rdata, "db_session", return_value=session),
+        patch.object(rdata, "get_api_response", return_value=resp) as api,
+    ):
         b.get_history("NIFTY", "NSE_INDEX", "D", "2025-12-24", "2025-12-24")
     params = api.call_args.kwargs["params"]
     assert params["startTime"] == "Dec 24 2025 000000"
@@ -60,9 +64,11 @@ def _history(rows):
         MagicMock(token="26000")
     )
     resp = {"type": "success", "result": {"dataReponse": ",".join(rows)}}
-    with patch.object(rdata, "get_br_symbol", return_value="NIFTY 50"), patch.object(
-        rdata, "db_session", return_value=session
-    ), patch.object(rdata, "get_api_response", return_value=resp):
+    with (
+        patch.object(rdata, "get_br_symbol", return_value="NIFTY 50"),
+        patch.object(rdata, "db_session", return_value=session),
+        patch.object(rdata, "get_api_response", return_value=resp),
+    ):
         return b.get_history("NIFTY", "NSE_INDEX", "D", "2025-08-01", "2025-08-20")
 
 
@@ -83,10 +89,14 @@ def test_an_empty_window_is_an_empty_series_not_an_error():
     session.__enter__.return_value.query.return_value.filter.return_value.first.return_value = (
         MagicMock(token="1")
     )
-    with patch.object(rdata, "get_br_symbol", return_value="X"), patch.object(
-        rdata, "db_session", return_value=session
-    ), patch.object(
-        rdata, "get_api_response", return_value={"type": "success", "result": {"dataReponse": ""}}
+    with (
+        patch.object(rdata, "get_br_symbol", return_value="X"),
+        patch.object(rdata, "db_session", return_value=session),
+        patch.object(
+            rdata,
+            "get_api_response",
+            return_value={"type": "success", "result": {"dataReponse": ""}},
+        ),
     ):
         df = b.get_history("X", "NFO", "1m", "2026-12-01", "2026-12-02")
     assert df.empty and list(df.columns) == ["timestamp", "open", "high", "low", "close", "volume"]
@@ -119,7 +129,14 @@ def test_a_day_the_calendar_does_not_cover_keeps_every_bar():
     import pandas as pd
 
     df = pd.DataFrame(
-        {"timestamp": [1700000000], "open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0], "volume": [1]}
+        {
+            "timestamp": [1700000000],
+            "open": [1.0],
+            "high": [1.0],
+            "low": [1.0],
+            "close": [1.0],
+            "volume": [1],
+        }
     )
     with patch.object(rdata, "_session_window", return_value=None):
         assert len(rdata._fit_to_session(df, "NSE")) == 1
@@ -137,7 +154,11 @@ def test_intraday_bars_sit_on_the_grid_the_session_opens_on_and_never_collide():
     open_epoch = int(pd.Timestamp("2026-12-17 09:15", tz="Asia/Kolkata").timestamp())
 
     def stamp(hhmmss):  # RMoney's stamp after the -5:30 shift the caller applies
-        return pd.Timestamp(f"2026-12-17 {hhmmss}", tz="Asia/Kolkata").tz_convert("UTC").tz_localize(None)
+        return (
+            pd.Timestamp(f"2026-12-17 {hhmmss}", tz="Asia/Kolkata")
+            .tz_convert("UTC")
+            .tz_localize(None)
+        )
 
     stamps = pd.Series([stamp("11:14:59"), stamp("11:15:35")])
     with patch.object(data, "_session_window", return_value=(open_epoch, open_epoch + 22500)):

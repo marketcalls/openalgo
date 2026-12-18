@@ -162,7 +162,11 @@ def authenticate_broker(request_token=None):
             result = response.json()
         except ValueError:
             result = {}
-        if response.status_code != 200 or not isinstance(result, dict) or result.get("type") != "success":
+        if (
+            response.status_code != 200
+            or not isinstance(result, dict)
+            or result.get("type") != "success"
+        ):
             description = result.get("description") if isinstance(result, dict) else None
             return None, None, None, f"API error: {description or 'RMoney login failed'}"
 
@@ -177,7 +181,11 @@ def authenticate_broker(request_token=None):
         if feed_error:
             logger.warning(f"RMoney feed token error: {feed_error}")
             feed_token = None
-        elif user_id and feed_user_id and str(user_id).strip().upper() != str(feed_user_id).strip().upper():
+        elif (
+            user_id
+            and feed_user_id
+            and str(user_id).strip().upper() != str(feed_user_id).strip().upper()
+        ):
             return (
                 None,
                 None,

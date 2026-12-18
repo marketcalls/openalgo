@@ -49,6 +49,6 @@ def test_calls_are_spaced_by_the_minimum_interval(monkeypatch):
     monkeypatch.setattr(margin_api, "MARGIN_MIN_INTERVAL", 0.2)
     sleeps = []
     monkeypatch.setattr(margin_api.time, "sleep", lambda s: sleeps.append(s))
-    margin_api._last_margin_call[0] = margin_api.time.monotonic()
+    margin_api._next_margin_slot[0] = margin_api.time.monotonic() + 0.2
     _run([_Resp(200, OK)], monkeypatch)
     assert sleeps and 0 < sleeps[0] <= 0.2
