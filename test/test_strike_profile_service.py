@@ -132,6 +132,22 @@ def test_gamma_flip_sits_between_put_and_call_concentrations(monkeypatch):
     assert 19900 < body["flip"] < 20100
 
 
+def test_gamma_flip_reprices_with_the_time_really_left(monkeypatch):
+    """Ten minutes from the cut-off the flip search gets ten minutes, the time the chain's IV was solved with."""
+    rows = [
+        {"strike": 20000, "ce": _leg(1_000_000, gamma=0.001), "pe": _leg(1_000_000, gamma=0.001)}
+    ]
+    seen = []
+
+    def record(legs, spot, low, high, points=sps.FLIP_GRID_POINTS):
+        seen.extend(legs)
+
+    monkeypatch.setattr(sps, "find_gamma_flip", record)
+    _run(monkeypatch, {"20OCT26": (True, _chain(rows, days=600 / 86400), 200)}, ["20OCT26"])
+
+    assert [leg[2] for leg in seen] == [pytest.approx(600 / 31_536_000)] * 2
+
+
 def test_no_flip_without_a_sign_change(monkeypatch):
     rows = [
         {"strike": k, "ce": _leg(1000, 0.001, 0.5), "pe": _leg(0)} for k in (19900, 20000, 20100)
@@ -183,3 +199,21 @@ def test_window_widens_the_strike_count_from_the_probe(monkeypatch):
 def test_empty_expiry_list_is_refused():
     ok, body, status = sps.get_strike_profile("NIFTY", "NFO", [], "key")
     assert not ok and status == 400
+
+
+def test_no_flip_is_reported_where_every_gamma_underflows_to_zero():
+    """A strike far from spot a minute before expiry has a gamma of 0.0 at every grid price."""
+    legs = [(1_000.0, 24_000.0, 1e-6, 0.10, 1_000.0, 1.0)]
+
+    assert sps.find_gamma_flip(legs, 24_000.0, 20_000.0, 28_000.0) is None
+
+
+def test_a_flip_between_long_and_short_gamma_is_still_found():
+    legs = [
+        (23_000.0, 24_000.0, 0.05, 0.15, 1_000.0, 1.0),
+        (25_000.0, 24_000.0, 0.05, 0.15, 1_000.0, -1.0),
+    ]
+
+    flip = sps.find_gamma_flip(legs, 24_000.0, 20_000.0, 28_000.0)
+
+    assert flip is not None and 23_000.0 < flip < 25_000.0

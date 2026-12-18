@@ -4,8 +4,9 @@ This replaces the per-channel ``telegram_subscriber`` and
 ``whatsapp_subscriber`` modules, which each subscribed to every order topic
 and repeated the same handlers. Now:
 
-- ``raise_alert`` is subscribed to every topic that has an alert group: the
-  order topics, and the agent's bot reports.
+- ``raise_alert`` is subscribed to every topic that raises an alert: the
+  order topics, the agent's needs-you pings, a newer OpenAlgo release and
+  WhatsApp logging OpenAlgo out.
   It publishes one ``AlertRaisedEvent``, and only when at least one channel is
   switched on and receives that group.
 - ``deliver_alert`` is the one subscriber of ``alert.raised``. It hands the
@@ -36,15 +37,15 @@ logger = get_logger(__name__)
 
 
 def raise_alert(event: Event) -> None:
-    """Publish the alert an order event or a bot report raises, if any channel wants it."""
+    """Publish the alert an event raises, if any channel wants it."""
     alert = router.alert_for(event)
-    if alert is not None and router.receivers(alert.category, CHANNELS):
+    if alert is not None and router.recipients(alert, CHANNELS):
         bus.publish(alert)
 
 
 def deliver_alert(alert: AlertRaisedEvent) -> None:
-    """Hand one alert to every channel its group is routed to."""
-    for channel in router.receivers(alert.category, CHANNELS):
+    """Hand one alert to every channel its group is routed to, but those it skips."""
+    for channel in router.recipients(alert, CHANNELS):
         try:
             channel.deliver(alert)
         except Exception:

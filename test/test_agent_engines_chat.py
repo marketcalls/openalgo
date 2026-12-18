@@ -26,10 +26,12 @@ from agent_engines_harness import (
     bound_marker_walk,
     confine,
     isolate,
+    its_default_row,
     launcher,
     sample_env_names,
     scratch_agent_db,
     set_knobs,
+    settle_engine_checks,
     signed_in,
     wait_until,
 )
@@ -43,6 +45,7 @@ from services.agent import settings as agent_settings
 from services.agent.engines import bridge_host, claude_stream, confinement, discovery, procs
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
+from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.run import BUSY, breach_sentence
 from utils import stream_registry
 
@@ -58,7 +61,10 @@ ENV_NAMES = frozenset(sample_env_names()) | set(PROVIDER_KEYS)
 SECRET_NAMES = frozenset(
     {name for name in ENV_NAMES if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)}
 )
-CHAT_ONLY = "Engines answer in the Agent chat, for now."
+CHAT_ONLY = "Engines answer in the Agent chat and the trading panel, for now."
+PICK_AN_ENGINE = (
+    "Turn an engine on for chats on the Engines page, then pick it in a chat's model menu."
+)
 
 
 @pytest.fixture
@@ -90,6 +96,7 @@ def engines(monkeypatch, tmp_path, store):
     engine_run.reset_state()
     engine_chat.reset_state()
     bridge_host.stop()
+    settle_engine_checks()
     discovery.reset_state()
     stream_registry._reset_for_tests()
 
@@ -162,9 +169,9 @@ def add_model(client, model=None) -> dict:
 
 @pytest.fixture
 def ready(client) -> dict:
-    """Claude Code tested, on for chats, and added as a model with its default."""
+    """Claude Code tested and on for chats, which adds its default model's row."""
     switch_on(client)
-    return add_model(client)
+    return its_default_row()
 
 
 def send(client, model_id, message="What moved NIFTY today?", **fields):
@@ -252,9 +259,11 @@ def test_a_reply_streams_and_a_reload_shows_the_conversation(client, engines, re
 
     assert status == 200
     frames = parse(text)
-    assert kinds(frames) == ["start", "token", "token", "usage", "done"]
+    said = [frame for frame in frames if frame["type"] != "status"]
+    assert kinds(said) == ["start", "token", "token", "usage", "done"]
+    assert {frame["step"] for frame in frames if frame["type"] == "status"} <= {"writing"}
     assert "".join(frame["delta"] for frame in frames if frame["type"] == "token") == ANSWER
-    usage = frames[3]
+    usage = said[3]
     assert usage["billing"] == "engine" and usage["cost_usd"] is None
     conversation_id = frames[0]["conversation_id"]
 
@@ -400,22 +409,29 @@ def test_stop_ends_the_turn_and_the_process_is_gone(app, client, engines, ready)
     assert open_streams() == 0
 
 
-def test_a_second_stream_into_a_running_conversation_is_refused(app, client, engines, ready):
+def test_a_second_tab_sending_into_a_running_conversation_steers_into_it(
+    app, client, engines, ready
+):
     set_knobs(engines.home, "claude", turn="hang")
     response, chunks, start = open_stream(app, ready["id"])
     conversation_id = start["conversation_id"]
+    until_hanging(chunks)
 
     status, _response, text = send(
         client, ready["id"], message="Second tab", conversation_id=conversation_id
     )
 
-    assert status == 409
-    assert json.loads(text) == {"status": "error", "message": BUSY, "kind": "busy"}
+    assert status == 202
+    body = json.loads(text)
+    assert body["follow_up"]["action"] == "steer"
+    assert [(row["content"], row["steering"]) for row in body["queue"]] == [("Second tab", True)]
     stored = [row["content"] for row in agent_db.list_messages(conversation_id)]
     assert stored == ["Wait for me"]
 
+    set_knobs(engines.home, "claude")
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     drain(response, chunks)
+    assert wait_until(lambda: not agent_routes.live_turns.busy(conversation_id, USER), 15)
     assert wait_until(lambda: engine_run.running() == [], 15)
 
 
@@ -538,6 +554,30 @@ def test_compact_now_is_refused_while_an_answer_runs(app, client, engines, ready
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     drain(response, chunks)
     assert wait_until(lambda: engine_run.running() == [], 15)
+
+
+def test_a_fresh_start_waits_for_the_compaction(client, engines, ready, monkeypatch):
+    conversation_id, _before = first_turn(client, ready)
+    fresh_start = f"{API}/conversations/{conversation_id}/fresh-start"
+    drained = engine_chat.agent_stream.drain_engine_turn
+    landed: list[tuple[int, Any]] = []
+
+    def drain_while_another_tab_starts_fresh(*args: Any, **kwargs: Any) -> Any:
+        other_tab = threading.Thread(target=lambda: landed.append(ask(client, "post", fresh_start)))
+        other_tab.start()
+        other_tab.join(10)
+        return drained(*args, **kwargs)
+
+    monkeypatch.setattr(
+        engine_chat.agent_stream, "drain_engine_turn", drain_while_another_tab_starts_fresh
+    )
+    status, body = compact(client, conversation_id, ready["id"])
+
+    assert status == 200, body
+    assert landed[0][0] == 409 and landed[0][1]["message"] == agent_routes.FRESH_SUMMARY_BUSY
+    stored = agent_db.list_messages(conversation_id)
+    assert stored[-1]["notices"] == [{"type": "compaction", "by": "engine"}]
+    assert ask(client, "post", fresh_start)[0] == 200
 
 
 def test_compact_now_before_the_engine_answered_is_refused(client, engines, ready):
@@ -730,17 +770,45 @@ def test_deleting_a_conversation_removes_its_engine_session(client, engines, rea
     assert agent_db.db_session.query(agent_db.AgEngineSession).count() == 0
 
 
+@pytest.fixture
+def tidied(monkeypatch) -> list[tuple[str | None, int]]:
+    calls: list[tuple[str | None, int]] = []
+    monkeypatch.setattr(
+        engine_sessions, "tidy", lambda kind, conversation: calls.append((kind, conversation))
+    )
+    return calls
+
+
+def test_a_deleted_conversation_has_its_engines_sessions_swept(client, engines, ready, tidied):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{conversation_id}")
+
+    assert status == 200
+    assert tidied == [("claude_code", conversation_id)]
+
+
+def test_an_edit_that_drops_the_engine_session_has_it_swept(client, engines, ready, tidied):
+    _status, _response, text = send(client, ready["id"])
+    conversation_id = parse(text)[0]["conversation_id"]
+    (question,) = [m for m in agent_db.list_messages(conversation_id) if m["role"] == "user"]
+
+    path = f"{API}/conversations/{conversation_id}/messages/{question['id']}"
+    status, _body = ask(client, "delete", path)
+
+    assert status == 200
+    assert tidied == [("claude_code", conversation_id)]
+    assert agent_engines_db.conversation_engine(conversation_id).session_id is None
+
+
 # ---------------------------------------------------------------------------
 # Refusals before the stream opens
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [{"surface": "chart"}, {"surface": "voice"}],
-)
-def test_other_surfaces_are_refused(client, engines, ready, fields):
-    status, _response, text = send(client, ready["id"], **fields)
+def test_the_voice_surface_is_refused(client, engines, ready):
+    status, _response, text = send(client, ready["id"], surface="voice")
 
     assert status == 400
     assert json.loads(text) == {"status": "error", "message": CHAT_ONLY, "kind": "input"}
@@ -861,6 +929,7 @@ def _untested(client, engines):
 
 
 def _changed(client, engines):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -920,7 +989,7 @@ def test_switching_claude_code_on_and_off(client):
     body = switch_on(client)
 
     assert body["data"]["kind"] == "claude_code" and body["data"]["enabled"] is True
-    assert body["message"].startswith("Claude Code is on for chats.")
+    assert body["message"] == "Claude Code is on for chats."
     assert saved_engine()["enabled"] is True
 
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
@@ -966,6 +1035,7 @@ def test_the_listing_reads_a_changed_program_as_untested(client, engines, ready)
 
 
 def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(client, engines, ready):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -980,6 +1050,7 @@ def test_the_listing_says_the_program_changed_until_a_turn_sets_it_untested(clie
 
 
 def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(client, engines, ready):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
 
@@ -990,31 +1061,19 @@ def test_a_turn_that_finds_the_program_changed_records_it_on_the_model_row(clien
     assert row.last_test_error == confinement.untested_turn_sentence("Claude Code")
 
 
-def test_in_docker_every_step_names_docker_before_the_first_check(client, monkeypatch, ready):
+def test_inside_docker_an_engine_is_switched_on_and_answers_as_anywhere(
+    client, monkeypatch, engines
+):
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
-    discovery.reset_state()
+    refresh()
 
-    status, body = ask(client, "get", f"{API}/status")
-    assert status == 200 and body["configured"] is False
-    for method, path, payload in (
-        ("put", f"{ENGINES}/claude_code", {"enabled": True}),
-        ("post", f"{ENGINES}/claude_code/test", {}),
-        ("post", f"{ENGINES}/claude_code/models", {"model": None}),
-    ):
-        status, body = ask(client, method, path, payload)
-        assert (status, body["message"]) == (400, discovery.DOCKER_REASON), path
-    _status, _response, text = send(client, ready["id"])
-    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+    switch_on(client)
+    model = its_default_row()
+    status, _response, text = send(client, model["id"])
 
-
-def test_in_docker_a_turn_on_a_switched_off_engine_names_docker(client, monkeypatch, ready):
-    ask(client, "put", f"{ENGINES}/claude_code", {"enabled": False})
-    monkeypatch.setattr(discovery, "in_docker", lambda: True)
-    discovery.reset_state()
-
-    _status, _response, text = send(client, ready["id"])
-
-    assert json.loads(text)["message"] == discovery.DOCKER_REASON
+    assert status == 200, text
+    assert kinds(parse(text))[-1] == "done"
+    assert turn_dumps(engines.home)
 
 
 def test_grok_chats_come_later(client):
@@ -1052,14 +1111,14 @@ def test_adding_needs_the_engine_on(client):
     status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
 
     assert status == 400
-    assert body["message"] == "Turn Claude Code on for chats first, then add it as a model."
+    assert body["message"] == "Turn Claude Code on for chats on the Engines page first."
     assert agent_db.list_models() == []
 
 
-def test_adding_its_default_and_a_listed_model(client):
+def test_switching_on_adds_its_default_and_a_listed_model_is_added(client):
     switch_on(client)
 
-    default = add_model(client)
+    default = its_default_row()
     status, listed = ask(
         client, "post", f"{ENGINES}/claude_code/models", {"model": "claude-haiku-4-5"}
     )
@@ -1077,7 +1136,7 @@ def test_adding_its_default_and_a_listed_model(client):
 
     _status, models = ask(client, "get", f"{API}/models")
     by_id = {row["id"]: row for row in models["data"]}
-    assert by_id[default["id"]] == default
+    assert {key: by_id[default["id"]][key] for key in default} == default
     assert by_id[listed["data"]["id"]] == listed["data"]
 
 
@@ -1105,6 +1164,26 @@ def test_adding_the_same_model_twice_is_a_conflict(client, ready):
     assert body["message"] == "Claude Code: its default model is already in the model list."
 
 
+def test_a_row_naming_no_engine_says_to_pick_the_engine_again_in_the_model_menu(store):
+    created, failure = agent_db.create_model(
+        {
+            "provider_kind": "engine",
+            "model_name": "retired/default",
+            "display_name": "Retired: its default model",
+            "enabled": True,
+        }
+    )
+    assert created is not None, failure
+    row = agent_db.get_model(created["id"])
+    assert row is not None
+
+    assert engine_chat.check_engine_model(row) == (
+        False,
+        "Retired: its default model does not name an engine OpenAlgo knows. Remove it from "
+        "the model list, then pick the engine again in a chat's model menu.",
+    )
+
+
 def test_the_model_routes_refuse_engine_rows(client, ready):
     status, body = ask(
         client,
@@ -1112,11 +1191,11 @@ def test_the_model_routes_refuse_engine_rows(client, ready):
         f"{API}/models",
         {"provider_kind": "engine", "model_name": "claude_code/default"},
     )
-    assert status == 400 and body["message"] == "Add an engine from Agent settings."
+    assert status == 400 and body["message"] == PICK_AN_ENGINE
 
     api = _api_model()
     status, body = ask(client, "patch", f"{API}/models/{api['id']}", {"provider_kind": "engine"})
-    assert status == 400 and body["message"] == "Add an engine from Agent settings."
+    assert status == 400 and body["message"] == PICK_AN_ENGINE
 
     for change in ({"base_url": "http://127.0.0.1:1"}, {"api_key": "sk-x"}, {"model_name": "x"}):
         status, body = ask(client, "patch", f"{API}/models/{ready['id']}", change)
@@ -1305,6 +1384,10 @@ def test_a_breach_that_cannot_be_saved_keeps_the_engine_off_until_it_is(
 # ---------------------------------------------------------------------------
 
 
+def test_a_message_right_after_stop_waits_out_the_stopped_turns_cleanup_child():
+    assert engine_chat.CLAIM_WAIT_S > engine_sessions.SETTLE_TIMEOUT_S
+
+
 def test_a_message_sent_right_after_stop_is_stored_after_the_stopped_answer(
     app, client, engines, ready, monkeypatch
 ):
@@ -1361,19 +1444,25 @@ def test_a_message_sent_right_after_stop_is_stored_after_the_stopped_answer(
     assert wait_until(lambda: engine_run.running() == [] and open_streams() == 0, 15)
 
 
-def test_a_refused_claim_stores_no_question(app, client, engines, ready):
+def test_a_message_queued_from_a_second_tab_waits_unstored(app, client, engines, ready):
     set_knobs(engines.home, "claude", turn="hang")
     response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
 
-    status, _response, _text = send(
-        client, ready["id"], message="Too soon", conversation_id=start["conversation_id"]
+    status, _response, text = send(
+        client, ready["id"], message="Too soon", conversation_id=conversation_id, follow_up="queue"
     )
 
-    assert status == 409
-    contents = [row["content"] for row in agent_db.list_messages(start["conversation_id"])]
+    assert status == 202
+    body = json.loads(text)
+    assert body["follow_up"]["action"] == "queue"
+    assert [(row["content"], row["steering"]) for row in body["queue"]] == [("Too soon", False)]
+    contents = [row["content"] for row in agent_db.list_messages(conversation_id)]
     assert "Too soon" not in contents
+    agent_db.take_queued(conversation_id)
     ask(client, "post", f"{API}/chat/{start['run_id']}/cancel")
     drain(response, chunks)
+    assert wait_until(lambda: engine_run.running() == [], 15)
 
 
 # ---------------------------------------------------------------------------
@@ -1381,12 +1470,11 @@ def test_a_refused_claim_stores_no_question(app, client, engines, ready):
 # ---------------------------------------------------------------------------
 
 
-def test_an_engine_row_never_becomes_the_default(client, engines, ready):
+def test_an_engine_row_becomes_the_default_only_when_the_trader_makes_it_one(
+    client, engines, ready
+):
     set_knobs(engines.home, "claude", turn="test-report")
     assert agent_db.get_default_model() is None
-
-    status, body = ask(client, "post", f"{API}/models/{ready['id']}/default")
-    assert status == 409 and body["message"] == agent_db.ENGINE_NOT_DEFAULT
 
     status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
     assert status == 200 and body["ok"] is True
@@ -1403,15 +1491,16 @@ def test_with_only_an_engine_the_chat_opens_and_other_surfaces_say_why(client, e
     status, body = ask(client, "get", f"{API}/status")
     assert status == 200 and body["configured"] is True and body["default_model_id"] is None
 
-    status, _response, text = send(client, None, surface="chart")
+    status, _response, text = send(client, None, surface="voice")
     assert status == 409
     assert json.loads(text)["message"] == (
-        "Engines answer only in the Agent chat. To ask here, add an API model and make it "
-        "the default."
+        "Engines answer in the Agent chat and the trading panel. To ask here, add an API "
+        "model and make it the default."
     )
-    status, _response, text = send(client, None)
-    assert status == 409
-    assert json.loads(text)["message"].startswith("No model is picked yet.")
+    for surface in ("chat", "chart"):
+        status, _response, text = send(client, None, surface=surface)
+        assert status == 409
+        assert json.loads(text)["message"].startswith("No model is picked yet.")
     assert agent_db.list_conversations(USER) == []
     assert turn_dumps(engines.home) == []
 
@@ -1536,7 +1625,8 @@ def test_an_engine_only_install_stays_configured_before_its_program_is_checked(c
 
 def test_an_engine_on_without_a_passed_test_is_not_added_as_a_model(client):
     """As an engine switched on under the M3 preview is: on, with no safety test."""
-    switch_on(client)
+    confine()
+    assert agent_engines_db.set_enabled("claude_code", True) is agent_engines_db.SwitchSaved.SAVED
     assert agent_engines_db.mark_untested("claude_code")
 
     status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
@@ -1747,6 +1837,31 @@ def test_deleting_a_chat_stops_its_running_reply(app, client, engines, ready):
     assert wait_until(lambda: open_streams() == 0, 15)
 
 
+def test_the_stopped_reply_of_a_deleted_chat_is_stored_in_no_later_chat(
+    app, client, engines, ready
+):
+    set_knobs(engines.home, "claude", turn="hang")
+    response, chunks, start = open_stream(app, ready["id"])
+    until_hanging(chunks)
+
+    status, _body = ask(client, "delete", f"{API}/conversations/{start['conversation_id']}")
+    response.close()
+    assert status == 200
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert wait_until(lambda: open_streams() == 0, 15)
+
+    set_knobs(engines.home, "claude")
+    status, _response, text = send(client, ready["id"])
+    assert status == 200, text
+    later = parse(text)[0]["conversation_id"]
+    rows = agent_db.db_session.query(agent_db.AgMessage).order_by(agent_db.AgMessage.id).all()
+    assert [(row.conversation_id, row.role, row.content) for row in rows] == [
+        (later, "user", "What moved NIFTY today?"),
+        (later, "assistant", ANSWER),
+    ]
+    assert wait_until(lambda: engine_run.running() == [], 15)
+
+
 # ---------------------------------------------------------------------------
 # Questions waiting for a reply to end
 # ---------------------------------------------------------------------------
@@ -1865,8 +1980,10 @@ def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
 
     body = steer(client, conversation_id, "And BANKNIFTY?")
 
-    assert body["steered"] is True and body["data"] == []
+    assert body["steered"] is True
+    assert [(row["content"], row["steering"]) for row in body["data"]] == [("And BANKNIFTY?", True)]
     frames = parse(seen) + drain(response, chunks)
+    assert agent_db.list_queued(conversation_id) == []
     steered = next(frame for frame in frames if frame["type"] == "steered")
     after = frames[frames.index(steered) + 1 :]
     assert steered["content"] == "And BANKNIFTY?"
@@ -1882,27 +1999,40 @@ def test_claude_takes_a_question_in_mid_answer_and_the_answer_splits_there(
         ("assistant", "Answering: And BANKNIFTY?"),
     ]
     assert (steered["answer_id"], steered["message_id"]) == (rows[1]["id"], rows[2]["id"])
+    assert [row["sent_mid_turn"] for row in rows] == [False, False, True, False]
     assert wait_until(lambda: engine_run.running() == [], 15)
 
 
-def test_a_question_claude_never_reads_is_reported_and_the_reply_ends(
+def test_a_question_claude_never_reads_is_reported_and_sent_as_the_next_turn(
     app, client, engines, ready, monkeypatch
 ):
     monkeypatch.setattr(claude_stream, "STEERED_START_GRACE_S", 0.2)
     set_knobs(engines.home, "claude", turn="steer-dropped")
     response, chunks, start = open_stream(app, ready["id"])
+    conversation_id = start["conversation_id"]
     seen = read_until(chunks, "Looking at NIFTY")
 
-    assert steer(client, start["conversation_id"], "And BANKNIFTY?")["steered"] is True
+    assert steer(client, conversation_id, "And BANKNIFTY?")["steered"] is True
+    set_knobs(engines.home, "claude")
 
     frames = parse(seen) + drain(response, chunks)
     assert {"type": "notice", "level": "warning", "message": claude_stream.NOT_TAKEN_IN} in frames
     assert "steered" not in kinds(frames)
     assert frames[-1] == {"type": "done", "reason": "stop"}
+    assert wait_until(
+        lambda: (
+            last_exchange(conversation_id) == [("user", "And BANKNIFTY?"), ("assistant", ANSWER)]
+        ),
+        30,
+    )
+    assert waiting(client, conversation_id) == []
+    assert wait_until(lambda: engine_run.running() == [], 15)
+    assert wait_until(lambda: open_streams() == 0, 15)
 
 
 def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(client, ready):
-    _status, _response, text = send(client, ready["id"])
+    status, _response, text = send(client, ready["id"])
+    assert status == 200, text
     conversation_id = parse(text)[0]["conversation_id"]
     agent_db.queue_message(conversation_id, USER, "Later")
     queued_id = agent_db.list_queued(conversation_id)[0]["id"]
@@ -1913,5 +2043,7 @@ def test_a_question_steered_after_the_reply_ended_is_sent_as_the_next_turn(clien
 
     assert status == 200 and body["steered"] is False
     assert body["started"] is True and body["data"] == []
-    assert wait_until(lambda: stored(conversation_id)[-1][0] == "assistant", 30)
-    assert [content for role, content in stored(conversation_id) if role == "user"][-1] == "Later"
+    assert wait_until(
+        lambda: last_exchange(conversation_id) == [("user", "Later"), ("assistant", ANSWER)], 30
+    )
+    assert wait_until(lambda: engine_run.running() == [], 15)

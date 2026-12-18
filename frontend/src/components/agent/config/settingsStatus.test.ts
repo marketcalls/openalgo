@@ -51,6 +51,13 @@ describe('engineStatus', () => {
       true,
     ],
     [
+      'a chat engine OpenAlgo is testing again after an update',
+      claudeSnapshot({ changed_since_test: true, retesting: true }),
+      { tone: null, text: 'Testing after an update' },
+      'Manage',
+      true,
+    ],
+    [
       'confined and off',
       claudeSnapshot({ confinement: 'confined' }),
       { tone: null, text: 'Off for chats' },

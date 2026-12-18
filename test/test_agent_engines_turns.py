@@ -30,13 +30,18 @@ import pytest
 from agent_engines_harness import (
     IS_WINDOWS,
     PROVIDER_KEYS,
+    asking_session,
     bound_marker_walk,
     calls,
+    decline_when_asked,
     isolate,
+    refusing_toolkit,
     sample_env_names,
     set_knobs,
+    statuses_of,
     wait_until,
 )
+from test_agent_engines_approvals import placed, switches  # noqa: F401
 
 from services.agent import prompts
 from services.agent import stream as agent_stream
@@ -503,6 +508,56 @@ class TestSpawnLine:
         assert log.stat().st_size <= 12
 
 
+class TestStderrLines:
+    def test_a_short_line_is_whole_and_the_end_of_the_stream_ends_the_last_one(self):
+        lines = engine_run._StderrLines()
+
+        first = lines.feed(b"one\r\ntw")
+
+        assert first == [engine_run.StderrLine(b"one")]
+        assert lines.feed(b"o") == []
+        assert lines.rest() == [engine_run.StderrLine(b"two")]
+        assert lines.rest() == []
+
+    def test_the_first_piece_of_an_overlong_line_never_ends_inside_a_key(self):
+        key = b"sk-ant-api03-" + b"k" * 80
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        head = b"x " * ((bound - 20) // 2) + key[:30]
+        lines = engine_run._StderrLines()
+
+        (line,) = lines.feed(head) + lines.feed(key[30:] + b" done\n")
+
+        assert len(line.head) <= bound
+        assert key[:30] not in line.head
+        assert line.read().endswith(key + b" done")
+
+    def test_one_run_longer_than_the_bound_is_cut_at_the_bound(self):
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        lines = engine_run._StderrLines()
+
+        assert lines.feed(b"z" * (bound + 10)) == []
+        assert lines.rest() == [engine_run.StderrLine(b"z" * bound, b"z" * 10)]
+
+    def test_an_overlong_line_read_in_4_kb_chunks_keeps_its_first_piece_and_end_only(self):
+        bound = engine_run.MAX_STDERR_LINE_BYTES
+        tail = engine_run.STDERR_TAIL_BYTES
+        line = b"start " + b"word " * (143 * 1024 // 5) + b"finish"
+        data = line + b"\nnext line\n"
+        lines = engine_run._StderrLines()
+        seen: list[engine_run.StderrLine] = []
+
+        for at in range(0, len(data), 4096):
+            seen += lines.feed(data[at : at + 4096])
+            assert len(lines._held) <= max(bound, tail) + 4096
+
+        long, short = seen
+        assert line.startswith(long.head) and bound - 5 <= len(long.head) <= bound
+        assert line.endswith(long.tail) and len(long.tail) == tail
+        assert len(long.head) + long.not_kept == len(line)
+        assert long.read() == long.head + b"\n" + long.tail
+        assert short == engine_run.StderrLine(b"next line")
+
+
 class TestConfinement:
     def test_a_tool_use_block_kills_the_tree_and_switches_the_engine_off(self, engines):
         set_knobs(engines.home, "claude", turn="tool-calls")
@@ -903,6 +958,21 @@ def mounted(engines, monkeypatch):
 
 
 class TestBridgeTurns:
+    def test_a_bare_bridge_token_claude_code_prints_is_logged_hidden(
+        self, engines, mounted, tmp_path
+    ):
+        from services.agent.engines import bridge_host
+
+        token = mounted.mcp_server["env"][bridge_host.TOKEN_ENV]
+        set_knobs(engines.home, "claude", stderr_first=[f"mcp server oa env {token}\n"])
+
+        frames, _ = play(request(bridge=mounted))
+
+        assert text(frames) == ANSWER
+        logged = b"".join(path.read_bytes() for path in (tmp_path / "log" / "engines").iterdir())
+        assert b"mcp server oa env [hidden]" in logged
+        assert token.encode() not in logged
+
     def test_a_bridge_call_is_tool_start_then_tool_end_and_the_bridge_closes(
         self, engines, mounted
     ):
@@ -989,6 +1059,20 @@ def held_call(mounted, monkeypatch):
     release.set()
 
 
+class SkippingClock:
+    """The ``time`` module ``run.py`` reads, with a monotonic clock a test moves
+    forward, so a cap passes at a chosen moment however slowly the CLI started."""
+
+    def __init__(self) -> None:
+        self._skipped = 0.0
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self._skipped
+
+    def skip(self, seconds: float) -> None:
+        self._skipped += seconds
+
+
 def child_pids(pid: int | None) -> list[int]:
     psutil = pytest.importorskip("psutil")
     assert pid is not None
@@ -996,6 +1080,28 @@ def child_pids(pid: int | None) -> list[int]:
         return [child.pid for child in psutil.Process(pid).children(recursive=True)]
     except psutil.NoSuchProcess:
         return []
+
+
+class TestLiveStatus:
+    """What Claude Code's own frames put on the live line under the answer."""
+
+    def test_its_thinking_is_the_phrase(self, engines):
+        set_knobs(engines.home, "claude", turn="reasoning")
+
+        frames, _ = play(request())
+
+        assert ("Thinking it through", "thinking") in statuses_of(frames)
+
+    def test_a_bridge_call_is_said_from_its_arguments(self, engines, mounted):
+        set_knobs(
+            engines.home, "claude", turn="bridge-call", args={"symbol": "INFY", "exchange": "NSE"}
+        )
+
+        frames, _run = play(request(bridge=mounted))
+
+        said = statuses_of(frames)
+        assert said[0] == ("Checking the INFY price", "prices")
+        assert all("get_quote" not in phrase for phrase, _step in said)
 
 
 class TestBridgeExits:
@@ -1068,9 +1174,11 @@ class TestBridgeExits:
         self.assert_all_gone(run, mounted, children)
 
     def test_the_turn_cap_mid_call(self, engines, mounted, held_call, monkeypatch):
-        monkeypatch.setattr(engine_run, "MAX_ENGINE_TURN_SECONDS", 2.0)
+        clock = SkippingClock()
+        monkeypatch.setattr(engine_run, "time", clock)
         run, thread, chunks, children = self.start_held(engines, mounted, held_call)
 
+        clock.skip(engine_run.MAX_ENGINE_TURN_SECONDS)
         thread.join(30)
 
         frames = parse(chunks)
@@ -1871,3 +1979,64 @@ def test_each_engine_module_imports_on_its_own(module):
     )
 
     assert result.returncode == 0, result.stderr[-2000:]
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """The ``viz`` toolkit swapped for one whose ``refuse_stub`` returns the real
+    broker rejection of an order; request it before ``mounted``."""
+    pytest.importorskip("agno")
+    from test_agent_failed_actions import broker_rejection
+
+    from services.agent.tools import TOOLKITS
+
+    said = broker_rejection(monkeypatch)
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", refusing_toolkit(said))
+    return said
+
+
+def test_a_refused_call_keeps_the_servers_mark_through_the_cli_and_the_bridge(
+    engines, refusing, mounted
+):
+    from test_agent_failed_actions import BROKER_SAID
+
+    set_knobs(
+        engines.home, "claude", turn="bridge-call", tool="refuse_stub", args={"symbol": "SBIN"}
+    )
+
+    frames, _ = play(request(bridge=mounted))
+
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "refuse_stub" and end["ok"] is True
+    assert end["failed"] is True and BROKER_SAID.rstrip(".") in end["reason"]
+
+
+@pytest.fixture
+def asking(engines, switches, placed):  # noqa: F811
+    """A bridge session whose orders wait for the trader, the order toolkit stubbed."""
+    from services.agent.engines import approvals, bridge_host
+
+    approvals.reset_state()
+    bridge_host.stop()
+    session = asking_session()
+    yield session
+    session.close()
+    bridge_host.stop()
+    approvals.reset_state()
+
+
+def test_a_declined_order_is_the_traders_choice_not_a_failure(engines, asking, placed):  # noqa: F811
+    from test_agent_engines_approvals import ORDER
+
+    set_knobs(engines.home, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+    trader = decline_when_asked()
+
+    frames, _ = play(request(bridge=asking))
+    trader.join(30)
+
+    resolved = [frame for frame in frames if frame["type"] == "engine_request_resolved"]
+    assert [(frame["decision"], frame["source"]) for frame in resolved] == [("deny", "user")]
+    (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+    assert end["name"] == "place_order" and end["ok"] is False and placed == []
+    assert end["declined"] is True and end["failed"] is False and end["reason"] is None

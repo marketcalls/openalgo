@@ -45,7 +45,7 @@ Finally, put the chart back: load <ORIGIN>/trading?symbol=<recorded symbol>&exch
 
 Known to be fine (do not report)
 - Volume on the bar still forming stays at 0 until the chart's periodic history refresh. The live stream carries no volume.
-- NSE and BSE cash and index bars go flat from 15:15 to 15:30 (closing session). The NFO and BFO session runs to 15:40.
+- NSE and BSE cash and index bars go flat from 15:15 to 15:30 on days up to 4 December 2026 (the closing session then); from 7 December 2026 cash trades continuously to 15:30. The NFO and BFO session runs to 15:45, and an index future or option stops at 15:30 on its expiry day, so its bars that day end there.
 - The open of the bar still forming may jump once when the history refresh fixes it.
 - Weekly, monthly and yearly charts of a recently listed futures contract have only a few bars.
 

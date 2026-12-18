@@ -645,7 +645,7 @@ export default function PythonStrategyGuide() {
             </div>
             <p className="text-xs text-muted-foreground mt-2">
               Windows are read live from the market calendar DB, so an exchange timing change (for
-              example the F&O close moving to 15:40) shows up here on its own. Per-date overrides
+              example the F&O close moving to 15:45) shows up here on its own. Per-date overrides
               (partial holidays, special sessions) come from the same DB and are applied by the
               scheduler.
             </p>

@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import { type EngineKind, engineQueryKeys } from '@/api/agentEngines'
 import { useSocketContext } from '@/components/socket/SocketProvider'
+import { isStatusStep, putChatStep } from './liveStatus'
 
 /** The events `services/agent/events.py` pushes; each names what changed, never the data. */
 export const AGENT_EVENTS = {
@@ -15,7 +16,19 @@ export const AGENT_EVENTS = {
   watches: 'agent_watches',
   inbox: 'agent_inbox',
   channels: 'agent_channels',
+  queue: 'agent_queue',
+  status: 'agent_status',
 } as const
+
+/**
+ * What `agent_conversations` carries: the chat, whether a turn runs in it, and
+ * `written: 'report'` once a routine's report was written into it outside a turn.
+ */
+export interface ConversationsEvent {
+  conversation_id?: unknown
+  running?: unknown
+  written?: unknown
+}
 
 function isConversationList(key: readonly unknown[]): boolean {
   return (
@@ -28,7 +41,13 @@ function isConversationList(key: readonly unknown[]): boolean {
 
 function signInKey(provider: unknown): readonly unknown[] | null {
   if (provider === 'chatgpt') return agentQueryKeys.chatgpt()
-  if (provider === 'claude_code' || provider === 'codex' || provider === 'grok') {
+  if (
+    provider === 'claude_code' ||
+    provider === 'codex' ||
+    provider === 'grok' ||
+    provider === 'opencode' ||
+    provider === 'antigravity'
+  ) {
     return engineQueryKeys.signIn(provider as EngineKind)
   }
   return null
@@ -36,27 +55,45 @@ function signInKey(provider: unknown): readonly unknown[] | null {
 
 function listen(client: QueryClient) {
   return {
-    engines: () => void client.invalidateQueries({ queryKey: engineQueryKeys.list() }),
-    conversations: () =>
-      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) }),
+    engines: () => {
+      void client.invalidateQueries({ queryKey: engineQueryKeys.list() })
+      void client.invalidateQueries({ queryKey: agentQueryKeys.models() })
+    },
+    conversations: (payload?: ConversationsEvent) => {
+      if (typeof payload?.conversation_id === 'number' && typeof payload.running === 'boolean') {
+        putChatStep(payload.conversation_id, null)
+      }
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
+    },
+    status: (payload?: { conversation_id?: unknown; step?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number' || !isStatusStep(payload.step)) return
+      putChatStep(payload.conversation_id, payload.step)
+    },
     signIn: (payload?: { provider?: unknown }) => {
       const key = signInKey(payload?.provider)
       if (key) void client.invalidateQueries({ queryKey: key })
     },
     bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
     checkBacks: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: agentQueryKeys.activeCheckBacks() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({
         queryKey: agentQueryKeys.checkBacks(payload.conversation_id),
       })
     },
     watches: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: agentQueryKeys.activeWatches() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({ queryKey: agentQueryKeys.watches(payload.conversation_id) })
     },
     routines: () => void client.invalidateQueries({ queryKey: agentQueryKeys.routines() }),
     inbox: () => void client.invalidateQueries({ queryKey: agentQueryKeys.inbox() }),
     channels: () => void client.invalidateQueries({ queryKey: agentQueryKeys.channels() }),
+    queue: (payload?: { conversation_id?: unknown }) => {
+      if (typeof payload?.conversation_id !== 'number') return
+      void client.invalidateQueries({ queryKey: agentQueryKeys.queue(payload.conversation_id) })
+      void client.invalidateQueries({ predicate: (query) => isConversationList(query.queryKey) })
+    },
     caughtUp: () => void client.invalidateQueries({ queryKey: agentQueryKeys.all }),
   }
 }
@@ -82,6 +119,8 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.watches, on.watches)
     socket.on(AGENT_EVENTS.inbox, on.inbox)
     socket.on(AGENT_EVENTS.channels, on.channels)
+    socket.on(AGENT_EVENTS.queue, on.queue)
+    socket.on(AGENT_EVENTS.status, on.status)
     socket.on('connect', on.caughtUp)
     return () => {
       socket.off(AGENT_EVENTS.engines, on.engines)
@@ -93,6 +132,8 @@ export function useAgentEvents(): void {
       socket.off(AGENT_EVENTS.watches, on.watches)
       socket.off(AGENT_EVENTS.inbox, on.inbox)
       socket.off(AGENT_EVENTS.channels, on.channels)
+      socket.off(AGENT_EVENTS.queue, on.queue)
+      socket.off(AGENT_EVENTS.status, on.status)
       socket.off('connect', on.caughtUp)
     }
   }, [socket, client])

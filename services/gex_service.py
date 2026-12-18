@@ -2,14 +2,16 @@
 GEX (Gamma Exposure) Service
 Computes Gamma Exposure across strikes using live option chain data + Black-76 model.
 
-GEX = gamma * open_interest * lot_size
+GEX = gamma * open interest in the units the price is quoted in
 Net GEX = Call GEX - Put GEX
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from services.oi_tracker_service import _get_nearest_futures_price
-from services.option_chain_service import get_option_chain
+from services.oi_units import contract_expiry, oi_unit, oi_units
+from services.option_chain_service import _forward_from_chain, get_option_chain
 from services.option_greeks_service import calculate_greeks
 from utils.logging import get_logger
 
@@ -22,8 +24,8 @@ def get_gex_data(
     """
     Get Gamma Exposure data for all strikes.
 
-    Fetches option chain, computes gamma for each CE/PE using Black-76,
-    then calculates GEX = gamma * OI * lotsize.
+    Fetches option chain, computes gamma for each CE/PE using Black-76 off the
+    chain's forward, then calculates GEX = gamma * open interest in units.
 
     Returns OI walls (raw CE/PE OI) and Net GEX per strike.
 
@@ -63,6 +65,18 @@ def get_gex_data(
         elif options_exchange in ("BSE_INDEX", "BSE"):
             options_exchange = "BFO"
 
+        forward_price = spot_price
+        if atm_strike is not None:
+            expiry_ts = chain_response.get("expiry_ts")
+            forward_price = _forward_from_chain(
+                full_chain,
+                atm_strike,
+                spot_price,
+                expiry_dt=datetime.fromtimestamp(expiry_ts, tz=UTC) if expiry_ts else None,
+            )
+
+        chain_underlying = chain_response.get("underlying", underlying)
+        chain_expiry = contract_expiry(chain_response.get("expiry_date"))
         lot_size = None
         gex_chain = []
 
@@ -73,8 +87,8 @@ def get_gex_data(
 
             ce_oi = 0
             pe_oi = 0
-            ce_gex = 0
-            pe_gex = 0
+            ce_gex: float = 0
+            pe_gex: float = 0
             ce_gamma = 0
             pe_gamma = 0
             current_lotsize = 1
@@ -92,13 +106,19 @@ def get_gex_data(
                         ok, greeks_resp, _ = calculate_greeks(
                             option_symbol=ce["symbol"],
                             exchange=options_exchange,
-                            spot_price=spot_price,
+                            spot_price=forward_price,
                             option_price=ce_ltp,
                         )
                         if ok and greeks_resp.get("status") == "success":
                             greeks = greeks_resp.get("greeks", {})
                             ce_gamma = greeks.get("gamma", 0) or 0
-                            ce_gex = ce_gamma * ce_oi * current_lotsize
+                            ce_gex = ce_gamma * oi_units(
+                                ce_oi,
+                                options_exchange,
+                                current_lotsize,
+                                underlying=chain_underlying,
+                                expiry=chain_expiry,
+                            )
                     except Exception as e:
                         logger.warning(f"Failed to calculate greeks for CE {ce.get('symbol')}: {e}")
 
@@ -115,13 +135,19 @@ def get_gex_data(
                         ok, greeks_resp, _ = calculate_greeks(
                             option_symbol=pe["symbol"],
                             exchange=options_exchange,
-                            spot_price=spot_price,
+                            spot_price=forward_price,
                             option_price=pe_ltp,
                         )
                         if ok and greeks_resp.get("status") == "success":
                             greeks = greeks_resp.get("greeks", {})
                             pe_gamma = greeks.get("gamma", 0) or 0
-                            pe_gex = pe_gamma * pe_oi * current_lotsize
+                            pe_gex = pe_gamma * oi_units(
+                                pe_oi,
+                                options_exchange,
+                                current_lotsize,
+                                underlying=chain_underlying,
+                                expiry=chain_expiry,
+                            )
                     except Exception as e:
                         logger.warning(f"Failed to calculate greeks for PE {pe.get('symbol')}: {e}")
 
@@ -154,16 +180,17 @@ def get_gex_data(
         total_ce_gex = sum(item["ce_gex"] for item in gex_chain)
         total_pe_gex = sum(item["pe_gex"] for item in gex_chain)
         total_net_gex = sum(item["net_gex"] for item in gex_chain)
-        pcr_oi = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
+        pcr_oi = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else None
 
         return (
             True,
             {
                 "status": "success",
-                "underlying": chain_response.get("underlying", underlying),
+                "underlying": chain_underlying,
                 "spot_price": spot_price,
                 "futures_price": futures_price,
                 "lot_size": lot_size or 1,
+                "oi_unit": oi_unit(options_exchange),
                 "atm_strike": atm_strike,
                 "expiry_date": expiry_date,
                 "pcr_oi": pcr_oi,

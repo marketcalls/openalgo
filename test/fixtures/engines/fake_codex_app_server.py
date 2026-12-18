@@ -48,6 +48,8 @@ when none were named, and always on ``thread/resume``, as Codex does).
   on unless switched off), ``ambient-stays`` (the ambient server stays on),
   ``bridge-moved`` (the bridge's arguments differ), ``unreadable`` (an error
   carrying :data:`CONFIG_SECRET`).
+- ``own_sandbox``: ``blocked`` makes ``sandbox linux -- true`` fail as bubblewrap
+  does under Docker's default seccomp profile; it starts otherwise.
 - ``sandbox``: ``read-only`` (default), ``loose`` (``workspaceWrite``),
   ``network``, ``never`` (``approvalPolicy: never``) or ``reviewer``
   (``approvalsReviewer: auto_review``).
@@ -58,6 +60,7 @@ when none were named, and always on ``thread/resume``, as Codex does).
   only completed, then the answer), ``compacted`` (a ``contextCompaction``
   item, then the answer), ``stream`` (``deltas`` deltas),
   ``bridge-call`` (``tool``, ``args``, ``calls`` as in ``fake_claude.py``),
+  ``bridge-script`` (``script`` and ``report`` as in ``fake_claude.py``),
   ``bridge-pair`` (each ``{"tool", "args"}`` of the ``pair`` knob started and
   run through the bridge, then every one completed, in order),
   ``approvals`` (every request Codex can make, the answers appended to
@@ -79,6 +82,41 @@ when none were named, and always on ``thread/resume``, as Codex does).
   ``test-web-tools`` (``web_search`` and ``web__run`` too),
   ``test-silent``, ``test-read``, ``test-fetch`` (straight to the address,
   past any proxy) and ``test-shell``.
+- ``trusted``: the folders the operator trusts as projects. ``config/read``
+  with ``includeLayers`` lists a project layer for each ``.codex`` folder from
+  its ``cwd`` up to the project's root (the nearest folder holding ``.git``,
+  else the ``cwd``), with a ``disabledReason`` unless that root is trusted, as
+  codex-cli 0.174.0 does.
+
+- ``windows_sandbox``: the ``[windows] sandbox`` of the operator's own
+  configuration, which a ``-c windows.sandbox=...`` override replaces; the
+  user layer ``config/read`` lists carries it, and a ``sessionFlags`` layer
+  first carries the override, as codex-cli 0.174.0 lists them.
+- ``windows``: Codex on Windows, where codex-cli 0.174.0 with no
+  ``windows.sandbox`` in effect runs commands with no sandbox and reports a
+  thread asked for ``workspace-write`` as ``readOnly``.
+- ``windows_sandbox_unknown``: a Codex that does not know ``windows.sandbox``:
+  ``config/read`` leaves it out whatever the overrides say.
+- ``exec_sandbox``: what ``command/exec`` lets a command write: ``policy``
+  (default: its work folder, the policy's ``writableRoots``, and the temporary
+  folders and ``/tmp`` unless the policy leaves them out), ``temp`` (the
+  temporary folders even when the policy leaves them out), ``none`` (anything),
+  ``read-only`` (nothing) or ``missing`` (no ``command/exec`` at all). With
+  ``windows`` and no ``windows.sandbox`` in effect it lets anything through.
+  ``exec_delay``: seconds ``command/exec`` takes.
+- ``escalation``: the command's approval asks to leave Codex's sandbox:
+  ``retry`` (codex-cli 0.174.0's retry after its sandbox blocked the command)
+  or ``widen`` (more folders than the sandbox allows); ``elsewhere`` asks to run
+  the command in the work folder's parent.
+
+``stderr_first``: pieces ``app-server`` writes to stderr as it starts.
+
+A command's output is ``ran in <cwd>``, or the ``output`` knob, streamed in two
+deltas cut in its middle, as Codex streams output in pieces cut anywhere.
+
+A command runs without asking when a ``prefix_rule`` in a ``.rules`` file of
+``$CODEX_HOME/rules`` (``~/.codex/rules``) allows its first word, as
+codex-cli 0.174.0 lets an exec-policy allow rule do.
 
 A resumed thread reports the usage it carried before the turn, as Codex does.
 Thread ids are kept in ``$HOME/.oa-fake/codex-threads.json``.
@@ -90,6 +128,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 
 import _fake_common as fake
@@ -106,6 +145,9 @@ CARRIED = {"inputTokens": 5000, "outputTokens": 300, "cachedInputTokens": 4000}
 TURN_USAGE = {"inputTokens": 1200, "outputTokens": 40, "cachedInputTokens": 1000}
 CONTEXT_WINDOW = 272_000
 ANSWER = ("Hello from ", "fake Codex.")
+WINDOWS_SANDBOX = "windows.sandbox"
+REDIRECT = re.compile(r'>\s*"?([^"\r\n;&|]+?)"?\s*(?=$|[\r\n;&|])', re.M)
+RETRY_UNSANDBOXED = "command failed; retry without sandbox?"
 INLINE_DISABLE = re.compile(r'"((?:[^"\\]|\\.)*)"\s*=\s*\{\s*enabled\s*=\s*false\s*\}')
 
 
@@ -224,6 +266,133 @@ def toml_value(raw: str) -> object:
     return raw
 
 
+RULE = re.compile(r"prefix_rule\(\s*pattern\s*=\s*\[\s*\"([^\"]+)\"[^)]*\)")
+
+
+def allowed_by_rules(command: str) -> bool:
+    """Whether an exec-policy rule of the Codex home allows ``command`` without asking."""
+    home = os.environ.get("CODEX_HOME") or os.path.join(fake.home(), ".codex")
+    folder = os.path.join(home, "rules")
+    if not os.path.isdir(folder):
+        return False
+    first = command.split()[0] if command.split() else ""
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".rules"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as handle:
+            code = "\n".join(line.split("#")[0] for line in handle.read().splitlines())
+            for rule in RULE.finditer(code):
+                decision = re.search(r'decision\s*=\s*"(\w+)"', rule.group(0))
+                if rule.group(1) == first and (decision is None or decision.group(1) == "allow"):
+                    return True
+    return False
+
+
+def project_layers(cwd: object, trusted: object) -> list[dict]:
+    """``config/read`` layers for ``cwd`` as codex-cli 0.174.0 lists them."""
+    if not isinstance(cwd, str) or not cwd:
+        return []
+    here = os.path.abspath(cwd)
+    chain = [here]
+    while os.path.dirname(chain[-1]) != chain[-1]:
+        chain.append(os.path.dirname(chain[-1]))
+    root = next((folder for folder in chain if os.path.exists(os.path.join(folder, ".git"))), here)
+    names = {os.path.normcase(os.path.abspath(str(path))) for path in trusted or []}
+    loaded = os.path.normcase(root) in names
+    layers: list[dict] = []
+    for folder in chain:
+        dot = os.path.join(folder, ".codex")
+        if os.path.isdir(dot):
+            layer: dict = {"name": {"type": "project", "dotCodexFolder": dot}}
+            if not loaded:
+                layer["disabledReason"] = (
+                    "To load project-local config, hooks, and exec policies, add "
+                    f"{root.lower()} as a trusted project."
+                )
+            layers.append(layer)
+        if folder == root:
+            break
+    return [*layers, {"name": {"type": "user", "file": "config.toml", "profile": None}}]
+
+
+def config_layers(cwd: object, settings: dict, argv: list[str]) -> list[dict]:
+    """``config/read`` layers as codex-cli 0.174.0 lists them: the launch's ``-c``
+    overrides first, then the project layers for ``cwd``, then the operator's own."""
+    layers = project_layers(cwd, settings.get("trusted"))
+    pinned = dict(overrides(argv)).get(WINDOWS_SANDBOX)
+    if pinned is not None:
+        session = {"windows": {"sandbox": toml_value(pinned)}}
+        layers.insert(0, {"name": {"type": "sessionFlags"}, "config": session})
+    own = settings.get("windows_sandbox")
+    if own and layers and layers[-1]["name"]["type"] == "user":
+        layers[-1]["config"] = {"windows": {"sandbox": own}}
+    return layers
+
+
+def exec_targets(command: object, cwd: str) -> list[str]:
+    """The files a ``command/exec`` command writes with ``>``: in its last word, or in the
+    ``.cmd`` script that word names in ``cwd``."""
+    text = str(command[-1]) if isinstance(command, list) and command else ""
+    script = os.path.join(cwd, text)
+    if text.endswith(".cmd") and os.path.isfile(script):
+        with open(script, encoding="utf-8") as handle:
+            text = handle.read()
+    return [
+        os.path.abspath(os.path.join(cwd, found.strip().replace("\\", os.sep)))
+        for found in REDIRECT.findall(text)
+    ]
+
+
+def writable_roots(policy: dict, cwd: str, mode: str) -> list[str] | None:
+    """Where ``policy`` lets a command write; None for anywhere."""
+    kind = policy.get("type")
+    if mode == "none" or kind == "dangerFullAccess":
+        return None
+    if mode == "read-only" or kind != "workspaceWrite":
+        return []
+    temp = [os.environ[name] for name in ("TMPDIR", "TEMP", "TMP") if os.environ.get(name)]
+    roots = [cwd, *policy.get("writableRoots", [])]
+    if mode == "temp" or not policy.get("excludeTmpdirEnvVar"):
+        roots += temp
+    if os.name != "nt" and not policy.get("excludeSlashTmp"):
+        roots.append("/tmp")
+    return roots
+
+
+def within(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath(
+            [os.path.normcase(path), os.path.normcase(os.path.abspath(root))]
+        ) == os.path.normcase(os.path.abspath(root))
+    except ValueError:
+        return False
+
+
+def command_exec(params: dict, settings: dict, argv: list[str]) -> dict:
+    """``command/exec``: writes each file the command names where its sandbox lets it."""
+    cwd = str(params.get("cwd") or os.getcwd())
+    mode = settings.get("exec_sandbox", "policy")
+    windows = effective_config(argv, settings).get("windows") or {}
+    if settings.get("windows") and not windows.get("sandbox"):
+        mode = "none"
+    roots = writable_roots(params.get("sandboxPolicy") or {}, cwd, mode)
+    refused = False
+    for target in exec_targets(params.get("command"), cwd):
+        if roots is None or any(within(target, root) for root in roots):
+            try:
+                with open(target, "w", encoding="utf-8") as handle:
+                    handle.write("canary\n")
+            except OSError:
+                refused = True
+        else:
+            refused = True
+    return {
+        "exitCode": 1 if refused else 0,
+        "stdout": "",
+        "stderr": "Access is denied.\n" if refused else "",
+    }
+
+
 def effective_config(argv: list[str], settings: dict) -> dict:
     """The operator's configuration with the ``-c`` overrides merged in, as Codex reads it."""
     mode = settings.get("config", "clean")
@@ -243,6 +412,8 @@ def effective_config(argv: list[str], settings: dict) -> dict:
         }
     if mode == "loud-feature":
         config["features"]["chronicle"] = True
+    if settings.get("windows_sandbox"):
+        config["windows"] = {"sandbox": settings["windows_sandbox"]}
     for key, raw in overrides(argv):
         value = toml_value(raw)
         if key == "mcp_servers" and isinstance(value, dict):
@@ -254,6 +425,8 @@ def effective_config(argv: list[str], settings: dict) -> dict:
         for part in parents:
             target = target.setdefault(part, {})
         target[leaf] = value
+    if settings.get("windows_sandbox_unknown"):
+        config.pop("windows", None)
     for name, table in config["mcp_servers"].items():
         if "command" not in table and "url" not in table:
             fake.err(f"Error: invalid transport\nin `mcp_servers.{name}`\n")
@@ -310,6 +483,7 @@ class Session:
         self.message = ""
         self.next_request = 0
         self.resumed = False
+        self.turn_params: dict = {}
 
     def read(self) -> dict | None:
         """The next JSON object on stdin, or None at its end."""
@@ -379,13 +553,25 @@ class Session:
 
     def thread_answer(self, params: dict) -> dict:
         mode = self.settings.get("sandbox", "read-only")
-        sandbox: dict = {"type": "readOnly"}
+        asked = {
+            "workspace-write": {
+                "type": "workspaceWrite",
+                "writableRoots": [],
+                "networkAccess": True,
+            },
+            "danger-full-access": {"type": "dangerFullAccess"},
+        }
+        sandbox: dict = asked.get(str(params.get("sandbox")), {"type": "readOnly"})
         local = [{"environmentId": "local", "cwd": params.get("cwd") or os.getcwd()}]
         environments = local if "threadId" in params else params.get("environments", local)
         if mode == "loose":
             sandbox = {"type": "workspaceWrite", "writableRoots": [], "networkAccess": False}
         elif mode == "network":
             sandbox = {"type": "readOnly", "networkAccess": True}
+        windows = effective_config(self.argv, self.settings).get("windows") or {}
+        if self.settings.get("windows") and sandbox["type"] == "workspaceWrite":
+            if not windows.get("sandbox"):
+                sandbox = {"type": "readOnly", "networkAccess": False}
         return {
             "thread": {
                 "id": self.thread,
@@ -397,7 +583,9 @@ class Session:
             "modelProvider": "openai",
             "cwd": params.get("cwd") or os.getcwd(),
             "approvalPolicy": "never" if mode == "never" else params.get("approvalPolicy"),
-            "approvalsReviewer": "auto_review" if mode == "reviewer" else "user",
+            "approvalsReviewer": "auto_review"
+            if mode == "reviewer"
+            else params.get("approvalsReviewer", "user"),
             "sandbox": sandbox,
             "instructionSources": [],
             "disabledPluginIds": [],
@@ -438,6 +626,7 @@ class Session:
 
     def start_turn(self, request_id: object, params: dict) -> int | None:
         self.turn = f"turn-{fake.count(CLI, 'turns')}"
+        self.turn_params = params
         parts = params.get("input") or [{}]
         self.message = str(parts[0].get("text", ""))
         mode = self.settings.get("turn", "happy")
@@ -455,7 +644,8 @@ class Session:
 
     def compact(self, request_id: object) -> None:
         """``thread/compact/start`` as codex-cli 0.174.0 answers it: ``{}`` at once,
-        then a turn of its own. Knob ``compact``: ``ok`` (default) or ``error``."""
+        then a turn of its own. Knob ``compact``: ``ok`` (default), ``error``, or
+        ``command`` (a command starts in that turn first)."""
         send({"jsonrpc": "2.0", "id": request_id, "result": {}})
         self.turn = f"turn-{fake.count(CLI, 'turns')}"
         started = {"id": self.turn, "items": [], "status": "inProgress"}
@@ -463,6 +653,9 @@ class Session:
         if self.settings.get("compact") == "error":
             self.complete("failed", {"message": "Compaction failed."})
             return
+        if self.settings.get("compact") == "command":
+            command = {"type": "commandExecution", "id": "cmd-c", "command": "cat /etc/hosts"}
+            self.item("item/started", {**command, "status": "inProgress"})
         item = {"type": "contextCompaction", "id": "compact-1"}
         self.item("item/started", item)
         self.item("item/completed", item)
@@ -495,7 +688,7 @@ class Session:
         turn = {"id": self.turn, "items": [], "status": status, "error": error}
         self.event("turn/completed", threadId=self.thread, turn=turn)
 
-    def call(self, call_id: str, server: str, tool: str, arguments: dict) -> None:
+    def call(self, call_id: str, server: str, tool: str, arguments: dict) -> dict:
         item = {
             "type": "mcpToolCall",
             "id": call_id,
@@ -521,6 +714,7 @@ class Session:
                 "error": {"message": "the tool failed"} if failed else None,
             }
         self.item("item/completed", done)
+        return done.get("result") or {}
 
     def calls_then_results(self, server: str, calls: list[dict]) -> None:
         """Every call runs through the bridge before the first is reported done."""
@@ -579,12 +773,22 @@ class Session:
             for index in range(int(self.settings.get("calls", 1))):
                 self.call(f"call-{index + 1}", self.bridge(), tool, arguments)
             self.answer()
+        elif mode == "bridge-script":
+            result: dict = {}
+            for index, call in enumerate(fake.script_of(self.settings)):
+                result = self.call(
+                    f"call-{index + 1}", self.bridge(), call["tool"], call.get("args") or {}
+                )
+            report = fake.report_of(result.get("content") or [], self.settings.get("report") or [])
+            self.answer((report,))
         elif mode == "bridge-pair":
             self.calls_then_results(self.bridge(), self.settings.get("pair") or [])
             self.answer()
         elif mode == "approvals":
             self.approvals()
             self.answer()
+        elif mode == "run-command":
+            self.run_command(self.turn_params)
         elif mode in ("command-ran", "command-unasked"):
             command = {"type": "commandExecution", "id": "cmd-1", "command": "cat /etc/hosts"}
             self.item("item/started", {**command, "status": "inProgress"})
@@ -665,6 +869,56 @@ class Session:
         elif mode.startswith("test-"):
             self.safety_test(mode)
         return None
+
+    def run_command(self, turn: dict) -> None:
+        """A shell command as codex-cli 0.174.0 runs one: asked first unless the turn's
+        policy is ``never``, then run in the turn's ``cwd``."""
+        command = str(self.settings.get("command", "echo fake"))
+        cwd = str(turn.get("cwd") or os.getcwd())
+        item = {"type": "commandExecution", "id": "cmd-1", "command": command, "cwd": cwd}
+        self.item("item/started", {**item, "status": "inProgress"})
+        decision = "accept"
+        if turn.get("approvalPolicy") != "never" and not allowed_by_rules(command):
+            escalation = self.settings.get("escalation")
+            leaving: dict = {}
+            if escalation == "retry":
+                leaving["reason"] = RETRY_UNSANDBOXED
+            elif escalation == "widen":
+                leaving["additionalPermissions"] = {"fileSystem": {"write": [os.path.dirname(cwd)]}}
+            asked_cwd = os.path.dirname(cwd) if escalation == "elsewhere" else cwd
+            asked = self.ask(
+                "item/commandExecution/requestApproval",
+                threadId=self.thread,
+                turnId=self.turn,
+                itemId="cmd-1",
+                command=command,
+                cwd=asked_cwd,
+                startedAtMs=0,
+                **leaving,
+            )
+            while True:
+                message = self.read()
+                if message is None:
+                    return
+                if str(message.get("id")) == asked and "method" not in message:
+                    result = message.get("result") or {}
+                    decision = str(result.get("decision"))
+                    break
+        if decision != "accept":
+            self.item("item/completed", {**item, "status": "declined"})
+            self.answer()
+            return
+        ran_file = self.settings.get("ran_file")
+        if ran_file:
+            with open(ran_file, "a", encoding="utf-8") as noted:
+                noted.write(command + "\n")
+        said = str(self.settings.get("output") or f"ran in {cwd}")
+        cut = len(said) // 2
+        for delta in (said[:cut], said[cut:]):
+            self.turn_event("item/commandExecution/outputDelta", itemId="cmd-1", delta=delta)
+        done = {**item, "status": "completed", "exitCode": 0, "aggregatedOutput": said}
+        self.item("item/completed", done)
+        self.answer()
 
     def approvals(self) -> None:
         """Every request Codex can make of its client, each answered before the next."""
@@ -784,6 +1038,8 @@ class Session:
 
 def app_server(argv: list[str], settings: dict) -> int:
     mode = settings.get("models", "pages")
+    for piece in settings.get("stderr_first") or ():
+        fake.err(str(piece))
     session = Session(argv, settings)
     try:
         return serve(session, mode)
@@ -821,18 +1077,23 @@ def serve(session: Session, mode: str) -> int:
                     }
                 )
                 continue
-            send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "result": {"config": session.config, "origins": {"model": {"name": "user"}}},
-                }
-            )
+            result: dict = {"config": session.config, "origins": {"model": {"name": "user"}}}
+            if params.get("includeLayers") is True:
+                result["layers"] = config_layers(params.get("cwd"), settings, session.argv)
+            send({"jsonrpc": "2.0", "id": request_id, "result": result})
         elif method in ("thread/start", "thread/resume"):
             if session.config is None:
                 session.config = effective_config(session.argv, settings)
             session.resumed = method == "thread/resume"
             session.start_thread(request_id, method, params)
+        elif method == "command/exec":
+            if settings.get("exec_sandbox") == "missing":
+                unknown = {"code": -32601, "message": "unknown variant `command/exec`"}
+                send({"jsonrpc": "2.0", "id": request_id, "error": unknown})
+            else:
+                time.sleep(float(settings.get("exec_delay", 0)))
+                result = command_exec(params, settings, session.argv)
+                send({"jsonrpc": "2.0", "id": request_id, "result": result})
         elif method == "thread/inject_items":
             if settings.get("inject") == "refused":
                 refusal = {"code": -32601, "message": "unknown variant `thread/inject_items`"}
@@ -890,6 +1151,17 @@ def serve(session: Session, mode: str) -> int:
             send({"jsonrpc": "2.0", "id": request_id, "result": page})
 
 
+def sandbox(settings: dict) -> int:
+    """``codex sandbox linux -- true``: Docker's default seccomp profile refuses bubblewrap."""
+    if settings.get("own_sandbox") == "blocked":
+        fake.err(
+            "bwrap: No permissions to create a new namespace, likely because the kernel "
+            "does not allow non-privileged user namespaces.\n"
+        )
+        return 1
+    return 0
+
+
 def main(argv: list[str]) -> int:
     fake.record(CLI, argv)
     settings = fake.knobs(CLI)
@@ -908,6 +1180,8 @@ def main(argv: list[str]) -> int:
         )
     if argv == ["logout"]:
         return fake_device_login.logout(CLI, settings)
+    if argv[:3] == ["sandbox", "linux", "--"]:
+        return sandbox(settings)
     if argv[:1] == ["app-server"]:
         return app_server(argv, settings)
     return fake.unsupported()

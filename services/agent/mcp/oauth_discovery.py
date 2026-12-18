@@ -32,6 +32,7 @@ from urllib.parse import SplitResult, urlsplit, urlunsplit
 from services.agent.mcp import oauth_http
 
 __all__ = [
+    "CLIENT_CREDENTIALS",
     "AuthMetadata",
     "GetJson",
     "discover",
@@ -40,8 +41,12 @@ __all__ = [
     "is_bearer_challenge",
     "is_microsoft_identity_issuer",
     "origin_of",
+    "public_https_origin",
     "resource_metadata_url",
 ]
+
+#: RFC 6749 section 4.4: an app gets its own access with its client ID and secret.
+CLIENT_CREDENTIALS = "client_credentials"
 
 #: ``get_json(url) -> dict | None``. Injected in tests.
 GetJson = Callable[[str], Mapping[str, Any] | None]
@@ -71,7 +76,8 @@ class AuthMetadata:
     Attributes:
         issuer: The authorization server, as its metadata names it. A
             callback's ``iss`` is compared with this (RFC 9207).
-        authorization_endpoint: Where the browser signs in.
+        authorization_endpoint: Where the browser signs in; empty when the
+            server offers no browser sign-in OpenAlgo can use.
         token_endpoint: Where a code or a refresh token is exchanged.
         registration_endpoint: RFC 7591 dynamic registration, if offered.
         revocation_endpoint: RFC 7009 revocation, if offered.
@@ -80,6 +86,8 @@ class AuthMetadata:
             client ID metadata document instead of registering them.
         token_endpoint_auth_methods: RFC 8414 ``token_endpoint_auth_methods_supported``;
             None when absent, which means ``client_secret_basic``.
+        grant_types: RFC 8414 ``grant_types_supported``; None when absent,
+            which means ``authorization_code`` and ``implicit``.
         resource: The connector URL, sent as the RFC 8707 ``resource``.
         source: ``protected-resource`` when an RFC 9728 document named the
             authorization server, ``origin`` when the server's own origin was
@@ -96,6 +104,17 @@ class AuthMetadata:
     scopes: tuple[str, ...] = ()
     client_id_metadata_document: bool = False
     token_endpoint_auth_methods: tuple[str, ...] | None = None
+    grant_types: tuple[str, ...] | None = None
+
+    @property
+    def browser(self) -> bool:
+        """The server signs a person in in the browser, with PKCE."""
+        return bool(self.authorization_endpoint)
+
+    @property
+    def client_credentials(self) -> bool:
+        """The server says it gives an app its own access with a client ID and secret."""
+        return self.grant_types is not None and CLIENT_CREDENTIALS in self.grant_types
 
 
 def _split(value: Any) -> SplitResult | None:
@@ -170,6 +189,21 @@ def _is_odd_number(host: str) -> bool:
     except ValueError:
         return True
     return False
+
+
+def public_https_origin(value: Any) -> str | None:
+    """``value``'s origin when it is https at a public name or address, else None.
+
+    A server on the internet can fetch a document from there; it cannot from
+    this computer, a private network or a name that only resolves locally.
+    """
+    parts = _split(value)
+    if parts is None or parts.scheme != "https":
+        return None
+    host = _host(parts)
+    if _is_odd_number(host) or _is_loopback_name(host) or not _is_public_host(host):
+        return None
+    return origin_of(value)
 
 
 def is_allowed_discovery_url(value: Any, trusted_origin: str) -> bool:
@@ -308,16 +342,19 @@ def discover(
 
     authorization_endpoint = metadata.get("authorization_endpoint")
     token_endpoint = metadata.get("token_endpoint")
-    if not isinstance(authorization_endpoint, str) or not is_allowed_discovery_url(
-        authorization_endpoint, origin
-    ):
-        return None
     if not isinstance(token_endpoint, str) or not is_allowed_discovery_url(token_endpoint, origin):
         return None
     challenge_methods = _strings(metadata.get("code_challenge_methods_supported"))
-    if (challenge_methods is None or "S256" not in challenge_methods) and (
-        challenge_methods is not None or not is_microsoft_identity_issuer(issuer)
-    ):
+    pkce = (challenge_methods is not None and "S256" in challenge_methods) or (
+        challenge_methods is None and is_microsoft_identity_issuer(issuer)
+    )
+    browser = (
+        isinstance(authorization_endpoint, str)
+        and is_allowed_discovery_url(authorization_endpoint, origin)
+        and pkce
+    )
+    grant_types = _strings(metadata.get("grant_types_supported"))
+    if not browser and (grant_types is None or CLIENT_CREDENTIALS not in grant_types):
         return None
     listed_issuer = metadata.get("issuer")
     # RFC 8414 section 3.3: the metadata must be for the issuer it was fetched for.
@@ -341,13 +378,14 @@ def discover(
         # RFC 9207: a callback's iss is compared with this, which may differ
         # from the listed issuer by a trailing slash.
         issuer=listed_issuer if isinstance(listed_issuer, str) else issuer,
-        authorization_endpoint=authorization_endpoint,
+        authorization_endpoint=str(authorization_endpoint) if browser else "",
         token_endpoint=token_endpoint,
         registration_endpoint=optional_endpoint(metadata.get("registration_endpoint")),
         revocation_endpoint=optional_endpoint(metadata.get("revocation_endpoint")),
         scopes=scopes,
         client_id_metadata_document=metadata.get("client_id_metadata_document_supported") is True,
         token_endpoint_auth_methods=auth_methods or None,
+        grant_types=grant_types,
         resource=urlunsplit(target._replace(fragment="")),
         source=SOURCE_ORIGIN if named is None else SOURCE_PROTECTED_RESOURCE,
     )

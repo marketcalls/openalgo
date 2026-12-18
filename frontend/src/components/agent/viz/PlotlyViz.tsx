@@ -59,6 +59,7 @@ import {
   useState,
 } from 'react'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { CAPTURE_SCALE, useCardSnapshots } from '@/lib/agent/cardImage'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
@@ -270,11 +271,8 @@ interface VizTheme {
 }
 
 function useVizTheme(): VizTheme {
-  const { mode, appMode } = useThemeStore()
-  const isAnalyzer = appMode === 'analyzer'
-  // Analyzer mode is the dark purple theme, so it reads as dark regardless of
-  // the light and dark setting. PayoffChart and CodeArtifact do the same.
-  const isDark = mode === 'dark' || isAnalyzer
+  const isAnalyzer = useThemeStore((state) => state.appMode === 'analyzer')
+  const isDark = useIsDarkTheme()
 
   return useMemo(
     () => ({

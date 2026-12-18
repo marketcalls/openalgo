@@ -18,7 +18,7 @@ from agno.exceptions import RetryAgentRun
 from database import agent_db
 from database.agent_db import MemoryState
 from services.agent import bots, builder, memory, prompts
-from services.agent.tools import ToolContext
+from services.agent.tools import ToolContext, engine_keys
 from services.agent.tools.memory import MemoryToolkit
 
 store = bot_tests.store
@@ -338,7 +338,7 @@ class TestTheTool:
         assert len(calls) == 2
 
     def test_engines_are_offered_it(self) -> None:
-        assert memory.TOOLKIT in builder.ENGINE_TOOLKITS
+        assert memory.TOOLKIT in engine_keys()
 
 
 @pytest.mark.usefixtures("store")
