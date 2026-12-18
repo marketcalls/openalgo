@@ -858,7 +858,10 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Check if symbol has active subscription(s). Avoid exact correlation-id checks,
             # since mode upgrades and depth-level suffixes can cause false negatives.
             if not active_modes:
-                self.logger.warning(
+                # XTS keeps a token's subscriptions across sockets, so ticks can
+                # arrive for symbols this adapter holds no record of (a client
+                # left, or the adapter was rebuilt). Per tick, so debug only.
+                self.logger.debug(
                     f"No active subscription found for {symbol}.{exchange}, but publishing anyway"
                 )
 
