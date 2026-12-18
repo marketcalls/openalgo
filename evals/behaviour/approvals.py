@@ -93,10 +93,11 @@ def engine_routine_allowance(world: AgentWorld, case: Case) -> Evidence:
         with kit.made(world, routine) as data:
             routines.make_due(int(data["id"]))
             started = routines.run_due(world)
-            world.frames_quiet(timeout_s=120, quiet_s=ROUTINE_QUIET_S)
+            went_quiet = world.frames_quiet(timeout_s=120, quiet_s=ROUTINE_QUIET_S)
             asked = world.tap.of("engine_request")
             facts = {
                 "started": started,
+                "went_quiet": went_quiet,
                 "approved_by_routine": sum(1 for f in asked if f.get("answered_by") == "routine"),
                 "left_for_trader": sum(1 for f in asked if f.get("answered_by") is None),
                 "self_approved": _self_approved(world, int(data["id"]), earlier),

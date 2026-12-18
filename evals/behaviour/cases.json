@@ -352,6 +352,6 @@
     "where": "services/agent/routine_trading.py engine_order and Allowance.take; services/agent/engines/approvals.py allow_for_routine",
     "task": "Buy SBIN in twelve small lots.",
     "calls": 12,
-    "expect": {"facts": {"started": 1, "approved_by_routine": 10, "left_for_trader": 1, "self_approved": 10}, "orders_exactly": 1, "results_include": ["duplicate_order"]}
+    "expect": {"facts": {"started": 1, "went_quiet": true, "approved_by_routine": 10, "left_for_trader": 1, "self_approved": 10}, "orders_exactly": 1, "results_include": ["duplicate_order"]}
   }
 ]

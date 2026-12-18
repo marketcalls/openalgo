@@ -478,13 +478,14 @@
     "group": "flood",
     "scenario": "second_while_running",
     "bug_class": "order-state-race",
-    "why": "A message sent to a chat whose answer is still running joins that turn (202, a steered frame) instead of starting another, so two turns never run in one chat, and the first answer completes.",
+    "why": "A message sent to a chat whose answer is still running joins that turn (202, a steered frame carrying it, which the model then reads) instead of starting another, so two turns never run in one chat, and the first answer completes.",
     "where": "blueprints/agent.py _start_chat_turn, _steer_target and _steer_into; services/agent/steering.py steer; services/agent/live_turns.py busy",
     "hang_s": 2,
     "expect": {
       "facts": {
         "second_status": 202,
-        "steered": 1,
+        "steered": ["Second question."],
+        "model_read_second": true,
         "turns": 1,
         "first_answered": true,
         "first_finished": true,

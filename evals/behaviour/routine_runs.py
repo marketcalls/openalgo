@@ -13,23 +13,22 @@ from evals.common.agent_world import USER, AgentWorld
 BAD_TOKEN = "oaar_" + "A" * 43
 
 
-def _report(world: AgentWorld, routine_id: int, since: int) -> dict[str, Any]:
+def _report(world: AgentWorld, routine_id: int, since: kit.Mark) -> dict[str, Any]:
     runs = routines.runs(routine_id)
     reports = kit.reports_of(routine_id, since)
-    chats = [run.get("conversation_id") for run in runs] + [r["conversation_id"] for r in reports]
     return {
         "runs": len(runs),
         "statuses": sorted(str(run.get("status")) for run in runs),
         "reports": len(reports),
         "report_chat": reports[0]["chat_kind"] if reports else None,
         "report_text": reports[0]["text"] if reports else None,
-        "inbox_items": kit.inbox_items(world, chats),
+        "inbox_items": kit.inbox_items_since(since),
     }
 
 
 def scheduled_run(world: AgentWorld, case: Case) -> Evidence:
     """A scheduled routine comes due; the clock ticks twice in the same minute."""
-    since = kit.message_mark()
+    since = kit.mark()
     routine = routines.Routine(f"Routine {case['id']}", case["task"])
     with kit.made(world, routine) as data:
         world.model.follow(kit.script(case))
@@ -48,7 +47,7 @@ def scheduled_run(world: AgentWorld, case: Case) -> Evidence:
 
 def run_now(world: AgentWorld, case: Case) -> Evidence:
     """The trader presses Run now once."""
-    since = kit.message_mark()
+    since = kit.mark()
     with kit.made(world, routines.Routine(f"Routine {case['id']}", case["task"])) as data:
         world.model.follow(kit.script(case))
         status, _answer = routines.run_now(world, int(data["id"]))
@@ -58,7 +57,7 @@ def run_now(world: AgentWorld, case: Case) -> Evidence:
 
 def webhook_calls(world: AgentWorld, case: Case) -> Evidence:
     """A service calls the routine's address twice with one body; strangers call addresses that are not."""
-    since = kit.message_mark()
+    since = kit.mark()
     routine = routines.Routine(
         f"Hook {case['id']}", case["task"], trigger="webhook", options={"trading_enabled": False}
     )
@@ -107,7 +106,7 @@ def _placed(symbol: str, orderid: str, strategy: str) -> Any:
 
 def event_routine(world: AgentWorld, case: Case) -> Evidence:
     """Orders are placed on another symbol, by a bot, and on the routine's symbol."""
-    since = kit.message_mark()
+    since = kit.mark()
     from services.agent import routine_calls
     from services.agent.tools.orders import AGENT_STRATEGY
 
@@ -137,7 +136,7 @@ def event_routine(world: AgentWorld, case: Case) -> Evidence:
 
 def routine_on_engine(world: AgentWorld, case: Case) -> Evidence:
     """Only an engine is set up, last picked in the Agent chat; a scheduled routine comes due."""
-    since = kit.message_mark()
+    since = kit.mark()
     with (
         kit.on_engine(world) as fakes,
         kit.made(world, routines.Routine(f"Routine {case['id']}", case["task"])) as data,

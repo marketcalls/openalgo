@@ -105,7 +105,11 @@ def statements_budget(suite: str) -> float:
     """The most SQL statements one quote turn may run: the suite's budget on this case's measurement."""
     subject = f"{STATEMENTS_CASE}.{STATEMENTS_MEASUREMENT}"
     for entry in thresholds.load(suite).budget:
-        if entry["measurement"] == subject and entry.get("max") is not None:
+        if (
+            entry["measurement"] == subject
+            and entry.get("max") is not None
+            and not entry.get(thresholds.WHILE_KNOWN)
+        ):
             return float(entry["max"])
     raise ValueError(f"{suite} has no budget on {subject}")
 

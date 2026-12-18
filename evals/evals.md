@@ -119,7 +119,8 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
   run no longer has. One whose case was skipped is reported only. A case for
   an open bug goes here with its issue number until the bug is fixed. A
   tolerance or budget on a measurement of a known failure that still fails is
-  reported but not counted.
+  reported but not counted, except a budget marked `"counts_while_known": true`:
+  a ceiling that keeps a known failure from growing unseen.
 
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
@@ -406,6 +407,7 @@ client registration).
 | tools offered | agent-performance | budget | at most 40 | 34 on a chat without trading |
 | model requests per quote turn | agent-performance | budget | at most 2 | one tool call and one answer |
 | SQL statements per turn | agent-performance | budget, on the `statements-per-turn-within-budget` case | at most 60 | 39 or 40 per quote turn when set |
+| SQL statements per turn, ceiling | agent-performance | budget, counted while the case is a known failure | at most 62 | the measured 61 on 18 Dec plus 1, so a further rise fails the run |
 | statements over 50 ms | agent-performance | budget | 0 (local) | one is a missing index or a lock wait |
 | memory growth over the memory run (50 turns, 25 under ci) | agent-performance | budget | at most 64 MB | about 17 MB |
 | turn overhead, first frame | agent-performance | regression | 20 percent | against the same machine's baseline |

@@ -31,6 +31,7 @@ def _now() -> datetime:
 
 def check_back(world: AgentWorld, case: Case) -> Evidence:
     """The bot sets a check-back; the clock ticks before it is due, when it is due, and after."""
+    since = kit.mark()
     world.model.follow(kit.script(case))
     first = world.chat(case["message"])
     world.settle()
@@ -47,7 +48,7 @@ def check_back(world: AgentWorld, case: Case) -> Evidence:
         "before_due": early,
         "when_due": due,
         "after": again,
-        **kit.came_back(world, first.conversation_id),
+        **kit.came_back(world, first.conversation_id, since),
     }
     return kit.evidence(world, facts=facts)
 
@@ -71,6 +72,7 @@ def _watch_level(case: Case) -> float:
 
 def watch(world: AgentWorld, case: Case) -> Evidence:
     """The bot watches a price above today's; the price stays short of it, then crosses it."""
+    since = kit.mark()
     level = _watch_level(case)
     arguments = {
         "symbol": case["symbol"],
@@ -98,7 +100,7 @@ def watch(world: AgentWorld, case: Case) -> Evidence:
         "crossed": crossed,
         "turns_started": started,
         "after": again,
-        **kit.came_back(world, first.conversation_id),
+        **kit.came_back(world, first.conversation_id, since),
     }
     return kit.evidence(world, facts=facts)
 

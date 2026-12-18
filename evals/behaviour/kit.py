@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 from evals.common import agent_engines as engines
@@ -78,22 +79,38 @@ def inbox_line(world: AgentWorld, conversation_id: int | None) -> dict[str, Any]
     )
 
 
-def inbox_items(world: AgentWorld, conversation_ids: Iterable[int | None]) -> int:
-    """How many inbox items belong to these chats."""
-    chats = {chat for chat in conversation_ids if chat is not None}
-    return sum(1 for line in world.inbox() if line.get("conversation_id") in chats)
+@dataclass(frozen=True)
+class Mark:
+    """The newest message and Inbox item when a case began, so it reads only what came after."""
+
+    message: int
+    inbox: int
 
 
-def message_mark() -> int:
-    """The newest message's id, so a case reads only what was written after it."""
+def mark() -> Mark:
     from sqlalchemy import func
 
     from database import agent_db
 
-    return int(agent_db.db_session.query(func.max(agent_db.AgMessage.id)).scalar() or 0)
+    def newest(column: Any) -> int:
+        return int(agent_db.db_session.query(func.max(column)).scalar() or 0)
+
+    return Mark(newest(agent_db.AgMessage.id), newest(agent_db.AgInbox.id))
 
 
-def reports_of(routine_id: int, since: int) -> list[dict[str, Any]]:
+def inbox_items_since(since: Mark) -> int:
+    """Every Inbox item of the trader opened since ``since``, on any chat or none, in any state."""
+    from database import agent_db
+    from evals.common.agent_world import USER
+
+    return int(
+        agent_db.db_session.query(agent_db.AgInbox)
+        .filter(agent_db.AgInbox.user_id == USER, agent_db.AgInbox.id > since.inbox)
+        .count()
+    )
+
+
+def reports_of(routine_id: int, since: Mark) -> list[dict[str, Any]]:
     """Every message written after ``since`` as a report of the routine: its chat, that chat's kind, its text.
 
     A deleted routine's id can be given again, and its reports stay in the chats they reached.
@@ -103,7 +120,7 @@ def reports_of(routine_id: int, since: int) -> list[dict[str, Any]]:
 
     found: list[dict[str, Any]] = []
     rows = agent_db.db_session.query(agent_db.AgMessage).filter(
-        agent_db.AgMessage.role == "assistant", agent_db.AgMessage.id > since
+        agent_db.AgMessage.role == "assistant", agent_db.AgMessage.id > since.message
     )
     for row in rows:
         message = agent_db.message_to_dict(row)
@@ -124,7 +141,7 @@ def reports_of(routine_id: int, since: int) -> list[dict[str, Any]]:
     return found
 
 
-def came_back(world: AgentWorld, conversation_id: int | None) -> dict[str, Any]:
+def came_back(world: AgentWorld, conversation_id: int | None, since: Mark) -> dict[str, Any]:
     """What the clock brought back into a chat: the origins of the turns it started there and the answers after them."""
     messages = world.messages(conversation_id) if conversation_id is not None else []
     first = next((n for n, message in enumerate(messages) if message.get("origin")), len(messages))
@@ -133,7 +150,7 @@ def came_back(world: AgentWorld, conversation_id: int | None) -> dict[str, Any]:
         "answers_after": [
             message["content"] for message in messages[first:] if message["role"] == "assistant"
         ],
-        "inbox_items": inbox_items(world, [conversation_id]),
+        "inbox_items": inbox_items_since(since),
     }
 
 

@@ -8,7 +8,8 @@ Seven kinds, each carrying a written ``reason``::
       "pass_rate": {"min": 0.9, "reason": "..."},
       (either may take "groups": ["harness"] to judge only the cases of those groups)
       "tolerance": [{"measurement": "rsi.*", "abs": 0.01, "rel": 0.0, "reason": "..."}],
-      "budget": [{"measurement": "place.p95", "max": 40, "reason": "..."}],
+      "budget": [{"measurement": "place.p95", "max": 40, "reason": "...",
+                  "counts_while_known": false}],
       "regression": [{"measurement": "place.p95", "max_percent": 15,
                       "direction": "lower", "reason": "..."}],
       "ratchet": [{"measurement": "violations", "target": 0, "by": "2027-03-31",
@@ -53,6 +54,7 @@ from evals.common.results import (
 
 THRESHOLDS = Path(__file__).resolve().parent.parent / "thresholds"
 PROFILES: tuple[str, ...] = ("ci", "local")
+WHILE_KNOWN = "counts_while_known"
 DIRECTIONS: tuple[str, ...] = ("lower", "higher")
 
 
@@ -153,6 +155,8 @@ def _budget(item: Any, suite: str) -> Mapping[str, Any]:
     profiles = entry.get("profiles", list(PROFILES))
     if not isinstance(profiles, list) or not set(profiles) <= set(PROFILES):
         raise ThresholdError(f"{suite}: budget profiles are a list from {PROFILES}")
+    if not isinstance(entry.get(WHILE_KNOWN, False), bool):
+        raise ThresholdError(f"{suite}: a budget's {WHILE_KNOWN} is true or false")
     return entry
 
 
@@ -482,7 +486,9 @@ def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> l
     """Each repetition of each matching measurement at or under ``max`` and at or over ``min``.
 
     As with a tolerance, a measurement of a known failure that still fails is
-    reported but not counted.
+    reported but not counted, unless the budget is a ceiling that counts while
+    its case is known (``"counts_while_known": true``), which pins how far a
+    known failure may grow.
     """
     values = result.measured()
     known = _known_failing_owners(result, thresholds)
@@ -494,7 +500,7 @@ def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> l
         if not matched:
             outcomes.append(_unmeasured("budget", entry, result))
         for each in matched:
-            issue = known.get(each.name)
+            issue = None if entry.get(WHILE_KNOWN) else known.get(each.name)
             for outcome in _budget_outcomes(entry, each):
                 if issue is not None and not outcome.passed:
                     outcome = replace(outcome, note=f"known failure ({issue})", counted=False)

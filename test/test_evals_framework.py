@@ -209,6 +209,46 @@ class TestThresholds:
         within = Measurement("statements", 40.0, "statements")
         assert failing(evaluate(suite(case("y", measurements=[within])), rule)) == ["y"]
 
+    def test_a_ceiling_that_counts_while_known_fails_a_known_failure_that_grew(self):
+        rule = rules(
+            gate=REASON,
+            budget=[
+                {"measurement": "y.statements", "max": 60, **REASON},
+                {"measurement": "y.statements", "max": 62, "counts_while_known": True, **REASON},
+            ],
+            known_failures=[{"id": "y", "issue": "#9", **REASON}],
+        )
+
+        def run(value: float) -> list[str]:
+            measured = Measurement("statements", value, "statements")
+            return failing(evaluate(suite(case("y", passed=False, measurements=[measured])), rule))
+
+        assert run(61.0) == []
+        assert run(62.0) == []
+        assert run(63.0) == ["y.statements max"]
+        assert run(600.0) == ["y.statements max"]
+
+    def test_counts_while_known_must_be_true_or_false(self):
+        with pytest.raises(thresholds.ThresholdError, match="counts_while_known"):
+            rules(budget=[{"measurement": "x", "max": 1, "counts_while_known": "yes", **REASON}])
+
+    def test_a_known_failure_hides_only_its_own_measurement_from_a_shared_budget(self):
+        rule = rules(
+            gate=REASON,
+            budget=[{"measurement": "*.statements", "max": 60, **REASON}],
+            known_failures=[{"id": "y", "issue": "#9", **REASON}],
+        )
+        over = Measurement("statements", 61.0, "statements")
+        result = suite(
+            case("y", passed=False, measurements=[over]),
+            case("z", measurements=[over]),
+            metrics=[Measurement("db.statements", 61.0, "statements")],
+        )
+        outcomes = evaluate(result, rule)
+        assert sorted(failing(outcomes)) == ["db.statements max", "z.statements max"]
+        hidden = [o for o in outcomes if o.kind == "budget" and not o.counted]
+        assert [o.subject for o in hidden] == ["y.statements max"]
+
     def test_a_budget_on_a_measurement_the_run_did_not_make_fails_unless_cases_were_filtered(self):
         rule = rules(budget=[{"measurement": "p95", "max": 40, **REASON}])
         assert failing(evaluate(suite(), rule)) == ["p95"]

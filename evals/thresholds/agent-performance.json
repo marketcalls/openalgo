@@ -55,6 +55,12 @@
       "reason": "39 or 40 SQL statements per quote turn when first measured; 60 means a new query per tool call or per frame."
     },
     {
+      "measurement": "statements-per-turn-within-budget.db.statements_per_turn_max",
+      "max": 62,
+      "counts_while_known": true,
+      "reason": "A ceiling that counts while the 60 budget is a known failure: the measured 61 on 18 Dec plus 1, so a further rise fails the run instead of reading as known."
+    },
+    {
       "measurement": "db.slow_statements",
       "max": 0,
       "profiles": ["local"],
