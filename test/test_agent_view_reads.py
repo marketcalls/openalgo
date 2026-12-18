@@ -476,7 +476,6 @@ class TestOneReadAtATime:
         assert answers[0].data == answers[1].data
 
 
-
 def _order_events() -> list[type[OrderEvent]]:
     found: list[type[OrderEvent]] = []
     kinds: list[type[OrderEvent]] = [OrderEvent]

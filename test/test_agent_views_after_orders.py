@@ -120,13 +120,19 @@ PATHS = [
     OrderPath(
         "cancel all orders",
         lambda: cancel_all_order_service.cancel_all_orders_with_auth(
-            {"apikey": KEY, "strategy": "views"}, TOKEN, BROKER, {"apikey": KEY, "strategy": "views"}
+            {"apikey": KEY, "strategy": "views"},
+            TOKEN,
+            BROKER,
+            {"apikey": KEY, "strategy": "views"},
         ),
     ),
     OrderPath(
         "close all positions",
         lambda: close_position_service.close_position_with_auth(
-            {"apikey": KEY, "strategy": "views"}, TOKEN, BROKER, {"apikey": KEY, "strategy": "views"}
+            {"apikey": KEY, "strategy": "views"},
+            TOKEN,
+            BROKER,
+            {"apikey": KEY, "strategy": "views"},
         ),
     ),
 ]
