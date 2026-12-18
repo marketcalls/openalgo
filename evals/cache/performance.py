@@ -130,6 +130,9 @@ def locked_cache_latency(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
     new = [f"new-{index}" for index in range(calls)]
     record(verdict, "hit", timed(ctx, case, lambda i: cache.get(present[i % size]), count, batch))
     record(verdict, "miss", timed(ctx, case, lambda i: cache.get(absent[i % size]), count, batch))
+    verdict.expect(
+        len(cache) == size, f"{len(cache) - size} keys were filled before the fills were timed"
+    )
     next_new = itertools.count()
     fills = timed(
         ctx, case, lambda i: cache.get_or_load(new[next(next_new)], lambda: i), count, batch

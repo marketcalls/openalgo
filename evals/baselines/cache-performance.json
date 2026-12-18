@@ -1,9 +1,9 @@
 {
  "suite": "cache-performance",
- "recorded": "2026-12-09",
+ "recorded": "2026-12-18",
  "machine": "windows-88a1605f1a",
  "python": "3.14.0",
- "commit": "03ab82ce0",
+ "commit": "be7063ee1",
  "reason": "First cache baseline: freshness, inventory, correctness and performance on the reference Windows machine at the cache suite's first full run; ratchets start at today's counts (2 unguarded fills, 5 silent events, 7 unbounded and 6 unlocked caches, 6 symbol rows lost, 2 position keys without product) and latencies, memory and hit ratios are the reference for local regressions. On 2026-12-18 the four locked-cache-latency.fill values were recorded again on the same machine: the earlier ones timed cache hits, because the warm-up had already filled every key, and each measured fill now stores a new key.",
  "cases": {
   "locked-cache-latency": true,
