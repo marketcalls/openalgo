@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Verify a claim before stating it, and verify a test before trusting it. Use before asserting that a security control holds, that a pattern is safe, that a bug is fixed, or that a test guards a fix. Also use when reporting audit or scanner findings, when a grep "found nothing", when a lint or test count looks clean, and before telling a user that something is or is not a vulnerability.
+description: Verify a claim before stating it, and verify a test before trusting it. Use before asserting that a security control holds, that a pattern is safe, that a bug is fixed, or that a test guards a fix. Also use when reporting audit or scanner findings, when a grep "found nothing", when a lint or test count looks clean, and before telling a user that something is or is not a vulnerability. Also use before calling a change done: run the app in an instance of its own and exercise the change.
 ---
 
 # Verify before claiming
@@ -160,6 +160,30 @@ source, expect false positives and triage each one:
 If a tool times out, is not installed, or is skipped, say so and treat the area
 as unverified. `detect-secrets` timing out means secret scanning did not happen,
 regardless of the exit code of the run that contained it.
+
+## Rule 7 - run the app before you call a change done
+
+A change a trader can see or reach (a page, an API route, the agent, a broker
+call, a background job) is checked in a running OpenAlgo, not only in tests.
+Run it in an instance of its own, never in a trader's install or data.
+
+1. Work in a fresh clone or git worktree in a temporary folder, so its `db/`
+   and `.env` are its own.
+2. `cp .sample.env .env`, then pick ports nothing else uses: `FLASK_PORT`,
+   `HOST_SERVER`, `WEBSOCKET_PORT` and `ZMQ_PORT`. Port 5000 is usually a
+   trader's own install. The app fills in its placeholder keys on first start.
+3. `uv sync`, then `uv run app.py`. Wait until the page answers HTTP 200 and the
+   log has no traceback.
+4. Create the admin at `/setup` with test credentials. No broker is logged in,
+   so an order goes to analyzer (sandbox) mode, never to a broker.
+5. For each change: exercise the part that changed, try one thing that should
+   fail and see it refused, and show the output, the log lines or a
+   screenshot.
+6. Stop the instance and remove the temporary folder.
+
+Use the evals' throwaway worlds (`evals/common/agent_world.py`) for the agent:
+they run the real chat route with a scripted model and fake brokers,
+connectors and chat apps.
 
 ## When you are wrong
 
