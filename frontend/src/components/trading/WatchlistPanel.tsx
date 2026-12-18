@@ -1108,7 +1108,6 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                 {/* Out of flow: at rest the grip costs the symbol column no
                     width at all, which is the column under the most pressure. */}
                 <GripVertical className="pointer-events-none absolute left-0 top-1/2 h-3 w-3 -translate-y-1/2 text-transparent transition-colors group-hover:text-muted-foreground/50" />
-
                 {/* The name outranks the exchange tag. The cell is one line
                     high and wraps, so a tag with no room beside the whole name
                     drops to a second line that is clipped away, and comes back
@@ -1116,8 +1115,25 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                     place the name paid for every column added, and NIFTY read
                     "NI..." beside a complete NSE_INDEX. The letter and the name
                     are one item so they can never be the part that wraps. */}
-                <span className="pointer-events-none relative flex h-[18px] min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden leading-[18px]">
+                 <span className="pointer-events-none relative flex h-[18px] min-w-0 items-center gap-x-1.5 overflow-hidden leading-[18px]">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(item.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => {
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(item.id)) next.delete(item.id)
+                        else next.add(item.id)
+                        return next
+                      })
+                      setAnchorId(item.id)
+                    }}
+                    aria-label={`Select ${item.symbol} on ${item.exchange}`}
+                    className="pointer-events-auto relative z-10 h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"
+                  />
                   <span className="flex h-[18px] min-w-0 max-w-full items-center gap-1.5">
+
                     {display.logo && (
                       <span
                         className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold leading-none text-white"
