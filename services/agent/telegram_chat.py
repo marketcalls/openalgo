@@ -107,6 +107,14 @@ def _bot_token() -> str | None:
     return (get_bot_config() or {}).get("bot_token") or None
 
 
+def _stop_pressed() -> bool:
+    """Whether Stop was pressed for the bot running in this process, whose stopped
+    state is saved only once its thread has ended."""
+    from services.telegram_bot_service import telegram_bot_service
+
+    return telegram_bot_service.stopping
+
+
 class TelegramMessenger:
     """Sends a bot's words to one Telegram chat as plain text, laid out for a phone."""
 
@@ -118,12 +126,27 @@ class TelegramMessenger:
     def _token(self) -> str | None:
         return _bot_token()
 
-    def _call(self, method: str, payload: dict) -> bool:
-        """Whether Telegram took the call."""
+    def _address(self, method: str, what: str) -> str | None:
+        """The Bot API address of ``method``, or None while there is no bot token or the
+        bot is stopped, checked at each send so a turn running at the Stop sends
+        nothing more."""
+        from services.telegram_alert_service import telegram_alert_service
+
+        log = logger.debug if what == "typing" else logger.warning
         if not self._token:
-            logger.warning("No Telegram bot token, so an agent reply was not sent")
+            log("No Telegram bot token, so an agent's %s was not sent", what)
+            return None
+        if not telegram_alert_service.is_bot_active() or _stop_pressed():
+            log("The Telegram bot is stopped, so an agent's %s was not sent", what)
+            return None
+        return f"{API_BASE}/bot{self._token}/{method}"
+
+    def _call(self, method: str, payload: dict, what: str = "reply") -> bool:
+        """Whether Telegram took the call."""
+        address = self._address(method, what)
+        if address is None:
             return False
-        response = self._client.post(f"{API_BASE}/bot{self._token}/{method}", json=payload)
+        response = self._client.post(address, json=payload)
         if response.status_code != 200:
             logger.warning("Telegram %s answered %s", method, response.status_code)
             return False
@@ -131,14 +154,14 @@ class TelegramMessenger:
 
     def _upload(self, method: str, field: str, media: media_store.Stored) -> bool:
         """Whether Telegram took the file, sent as a multipart upload."""
-        if not self._token:
-            logger.warning("No Telegram bot token, so an agent's media was not sent")
+        address = self._address(method, "media")
+        if address is None:
             return False
         data = {"chat_id": self.chat_id, "caption": media.alt[:CAPTION_CHARS]}
         try:
             with media.path.open("rb") as handle:
                 response = self._client.post(
-                    f"{API_BASE}/bot{self._token}/{method}",
+                    address,
                     data=data,
                     files={field: (media.path.name, handle, media.mime)},
                     timeout=UPLOAD_TIMEOUT_S,
@@ -174,7 +197,7 @@ class TelegramMessenger:
         return self._upload("sendAudio", "audio", media)
 
     def working(self) -> None:
-        self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})
+        self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"}, "typing")
 
     def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         approve = {"text": "Approve once", "callback_data": f"{APPROVE_PREFIX}{token}"}
@@ -183,8 +206,9 @@ class TelegramMessenger:
         always = {"text": "Always allow", "callback_data": f"{ALWAYS_PREFIX}{token}"}
         deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
         *before, last = chat_markdown.pieces(text, MESSAGE_CHARS) or [""]
+        card = "approval card"
         for piece in before:
-            if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}):
+            if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}, card):
                 last, can_approve = PART_LOST, False
                 break
         self._call(
@@ -196,6 +220,7 @@ class TelegramMessenger:
                     "inline_keyboard": [_buttons(approve, always, deny, can_approve, can_save)]
                 },
             },
+            card,
         )
 
 
