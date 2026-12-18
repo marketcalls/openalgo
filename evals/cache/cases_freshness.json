@@ -54,7 +54,7 @@
       "services/agent/view_reads.py:_cache",
       "services/agent/view_reads.py:_account_cache"
     ],
-    "why": "Agent view answers fill through the cache's generation, so an answer in flight cannot put back what clear_cache or an order dropped."
+    "why": "Agent view answers of the account fill through _account_cache's generation, so an answer in flight cannot put back what clear_cache or an order dropped. _cache holds external answers, which the guard skips, and is listed so a change to what it holds is judged here."
   },
   {
     "id": "guard.discovery-turn-passed",
