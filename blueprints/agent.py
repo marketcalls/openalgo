@@ -157,6 +157,7 @@ from services.agent.frames import (
     Question,
     QuickModel,
     Steered,
+    prose_after_step,
     sse,
 )
 from services.agent.providers import litellm_model_id, pdf_capable, reasoning_capable
@@ -6148,6 +6149,7 @@ class _TurnRecorder:
     __slots__ = (
         "_calls",
         "_open",
+        "_step_since_text",
         "_usage",
         "_viz",
         "confirm",
@@ -6175,6 +6177,7 @@ class _TurnRecorder:
         self.confirm: dict[str, Any] | None = None
         self._open: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, dict[str, Any]] = {}
+        self._step_since_text = False
         self._usage: dict[str, Any] | None = None
         self.spent: dict[str, Any] | None = None
 
@@ -6186,7 +6189,11 @@ class _TurnRecorder:
         """
         kind = payload.get("type")
         if kind == "token":
-            self.text.append(str(payload.get("delta") or ""))
+            delta = str(payload.get("delta") or "")
+            if delta and self._step_since_text:
+                delta = prose_after_step(self.content(), delta)
+                self._step_since_text = False
+            self.text.append(delta)
         elif kind == "ui":
             if self._drawn("ui") < MAX_STORED_VIEWS:
                 self._viz.append(_stored_view(payload))
@@ -6203,6 +6210,7 @@ class _TurnRecorder:
             if payload.get("writes") is True:
                 entry["writes"] = True
             self.tools.append(entry)
+            self._step_since_text = True
             self._open[str(payload.get("id"))] = entry
             self._calls[str(payload.get("id"))] = entry
         elif kind == "tool_end":

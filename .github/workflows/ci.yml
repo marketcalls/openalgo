@@ -201,6 +201,8 @@ jobs:
             test/test_agent_mcp_oauth_sign_in_methods.py \
             test/test_agent_inline_media.py \
             test/test_agent_mcp_apps.py \
+            test/test_agent_connector_call_size.py \
+            test/test_agent_prose_after_steps.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
             test/test_migrate_agent_mcp_connectors.py \
@@ -1153,17 +1155,31 @@ jobs:
       # and nothing else may run; a later turn resumes the session with a new
       # bridge, which OpenCode must list before it answers. A run that skips
       # the check fails the step. The sign-in install-docker.sh prints for it,
-      # read in the image, must be 1.x's.
+      # read in the image, must be 1.x's. OpenCode's installer offers 2.x only
+      # since 2026-12-17; 1.x stays on npm as opencode-linux-<arch>, pinned
+      # here by the sha512 npm records for it.
       - name: OpenCode confinement inside the image (real program, offline)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
         env:
           OPENCODE_VERSION: "1.19.0"
+          OPENCODE_SHA512_X64: f941719f601b3aa284212043aab5a4e671ec66b3d604c559e07f51eed6e7aedd7e9d8bc419e8e983db72b7e40cae904f6193fb17e0f7626d2f65b65c17b8124b
+          OPENCODE_SHA512_ARM64: 5c3d6a7153788c489a607aadc78d29f1c10f27105cd66701f7d92c810f356a466c186c1c345c86e861fce7b8d512995b1a07735a25b10c2ad28a2e7ab078e645
         run: |
-          docker run --rm -e OPENCODE_VERSION --entrypoint bash "$IMAGE" -c '
+          docker run --rm -e OPENCODE_VERSION -e OPENCODE_SHA512_X64 -e OPENCODE_SHA512_ARM64 \
+            --entrypoint bash "$IMAGE" -c '
           set -u -o pipefail
-          curl -fsSL https://opencode.ai/install | bash -s -- --version "$OPENCODE_VERSION" --no-modify-path > /tmp/install.log 2>&1 \
-            || { cat /tmp/install.log; echo "::error::the OpenCode installer failed"; exit 1; }
+          case "$(uname -m)" in
+            x86_64) package=opencode-linux-x64; sum=$OPENCODE_SHA512_X64 ;;
+            aarch64) package=opencode-linux-arm64; sum=$OPENCODE_SHA512_ARM64 ;;
+            *) echo "::error::no pinned OpenCode for $(uname -m)"; exit 1 ;;
+          esac
           OPENCODE="$HOME/.opencode/bin/opencode"
+          { curl -fsSL -o /tmp/opencode.tgz \
+              "https://registry.npmjs.org/$package/-/$package-$OPENCODE_VERSION.tgz" \
+            && echo "$sum  /tmp/opencode.tgz" | sha512sum -c --quiet - \
+            && tar -xzf /tmp/opencode.tgz -C /tmp package/bin/opencode \
+            && install -D -m 755 /tmp/package/bin/opencode "$OPENCODE"; } \
+            || { echo "::error::OpenCode $OPENCODE_VERSION could not be installed from npm"; exit 1; }
           "$OPENCODE" --version
           OA_REAL_OPENCODE="$OPENCODE" /app/.venv/bin/python -m pytest \
             test/test_agent_engines_acp.py::test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them \
