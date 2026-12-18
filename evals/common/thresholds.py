@@ -6,8 +6,10 @@ Seven kinds, each carrying a written ``reason``::
       "suite": "orders-performance",
       "gate": {"hard": true, "reason": "..."},
       "pass_rate": {"min": 0.9, "reason": "..."},
+      (either may take "groups": ["harness"] to judge only the cases of those groups)
       "tolerance": [{"measurement": "rsi.*", "abs": 0.01, "rel": 0.0, "reason": "..."}],
-      "budget": [{"measurement": "place.p95", "max": 40, "reason": "..."}],
+      "budget": [{"measurement": "place.p95", "max": 40, "reason": "...",
+                  "counts_while_known": false}],
       "regression": [{"measurement": "place.p95", "max_percent": 15,
                       "direction": "lower", "reason": "..."}],
       "ratchet": [{"measurement": "violations", "target": 0, "by": "2027-03-31",
@@ -37,7 +39,7 @@ from __future__ import annotations
 import fnmatch
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -52,6 +54,7 @@ from evals.common.results import (
 
 THRESHOLDS = Path(__file__).resolve().parent.parent / "thresholds"
 PROFILES: tuple[str, ...] = ("ci", "local")
+WHILE_KNOWN = "counts_while_known"
 DIRECTIONS: tuple[str, ...] = ("lower", "higher")
 
 
@@ -152,6 +155,8 @@ def _budget(item: Any, suite: str) -> Mapping[str, Any]:
     profiles = entry.get("profiles", list(PROFILES))
     if not isinstance(profiles, list) or not set(profiles) <= set(PROFILES):
         raise ThresholdError(f"{suite}: budget profiles are a list from {PROFILES}")
+    if not isinstance(entry.get(WHILE_KNOWN, False), bool):
+        raise ThresholdError(f"{suite}: a budget's {WHILE_KNOWN} is true or false")
     return entry
 
 
@@ -184,6 +189,16 @@ def _ratchet(item: Any, suite: str) -> Mapping[str, Any]:
     return entry
 
 
+def _groups(entry: Mapping[str, Any], kind: str, suite: str) -> None:
+    groups = entry.get("groups")
+    if groups is not None and (
+        not isinstance(groups, list)
+        or not groups
+        or not all(isinstance(group, str) and group for group in groups)
+    ):
+        raise ThresholdError(f"{suite}: {kind} groups is a list of case group names")
+
+
 def _known(item: Any, suite: str) -> KnownFailure:
     entry = _reasoned(item, "known_failures", suite)
     if not isinstance(entry.get("id"), str) or not str(entry.get("issue", "")).strip():
@@ -196,21 +211,47 @@ def parse(raw: Mapping[str, Any], suite: str) -> Thresholds:
     if raw.get("suite") != suite:
         raise ThresholdError(f"thresholds for {suite} name suite {raw.get('suite')!r}")
     gate = _reasoned(raw["gate"], "gate", suite) if raw.get("gate") is not None else None
+    if gate is not None:
+        _groups(gate, "gate", suite)
     rate = raw.get("pass_rate")
     if rate is not None:
         rate = _reasoned(rate, "pass_rate", suite)
         if not isinstance(rate.get("min"), int | float) or not 0 <= rate["min"] <= 1:
             raise ThresholdError(f"{suite}: pass_rate min is a fraction from 0 to 1")
+        _groups(rate, "pass_rate", suite)
+    known = tuple(_known(item, suite) for item in raw.get("known_failures", []))
+    budget = tuple(_budget(item, suite) for item in raw.get("budget", []))
+    _ceilings_on_known(budget, known, suite)
     return Thresholds(
         suite=suite,
         gate=gate,
         pass_rate=rate,
         tolerance=tuple(_tolerance(item, suite) for item in raw.get("tolerance", [])),
-        budget=tuple(_budget(item, suite) for item in raw.get("budget", [])),
+        budget=budget,
         regression=tuple(_regression(item, suite) for item in raw.get("regression", [])),
         ratchet=tuple(_ratchet(item, suite) for item in raw.get("ratchet", [])),
-        known_failures=tuple(_known(item, suite) for item in raw.get("known_failures", [])),
+        known_failures=known,
     )
+
+
+def _ceilings_on_known(
+    budget: Sequence[Mapping[str, Any]], known: Sequence[KnownFailure], suite: str
+) -> None:
+    """Refuse a ceiling that counts while known on a measurement no known failure owns.
+
+    Such a ceiling exists only to cap a known failure, so once its case leaves
+    the known failures the run fails until the ceiling is removed.
+    """
+    ids = {item.id for item in known}
+    for entry in budget:
+        if not entry.get(WHILE_KNOWN):
+            continue
+        owner = str(entry["measurement"]).split(".", 1)[0]
+        if owner not in ids:
+            raise ThresholdError(
+                f"{suite}: the {WHILE_KNOWN} budget on {entry['measurement']} needs its case"
+                f" {owner} among the known failures; remove the budget once the case passes"
+            )
 
 
 def load(suite: str, folder: Path = THRESHOLDS) -> Thresholds:
@@ -260,8 +301,14 @@ def matching_repetitions(
     ]
 
 
-def _counted_cases(result: SuiteResult) -> list[CaseResult]:
-    return [case for case in result.cases if case.skipped is None]
+def _in_groups(case: CaseResult, entry: Mapping[str, Any] | None) -> bool:
+    groups = None if entry is None else entry.get("groups")
+    return groups is None or case.group in groups
+
+
+def _counted_cases(result: SuiteResult, entry: Mapping[str, Any] | None = None) -> list[CaseResult]:
+    """The cases that ran, within the entry's ``groups`` when it names some."""
+    return [case for case in result.cases if case.skipped is None and _in_groups(case, entry)]
 
 
 def _filtered(result: SuiteResult) -> bool:
@@ -277,17 +324,23 @@ def _found_nothing(kind: str, subject: str, reason: str, result: SuiteResult, wh
 
 
 def check_gate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
-    """Every case passes, a known failure aside; one outcome per failing case and one summary."""
+    """Every case passes, a known failure aside; one outcome per failing case and one summary.
+
+    With ``groups``, only the cases of those groups are judged.
+    """
     if thresholds.gate is None:
         return []
     reason = str(thresholds.gate["reason"])
-    cases = _counted_cases(result)
+    cases = _counted_cases(result, thresholds.gate)
     if not cases:
         return [_found_nothing("gate", "every case passes", reason, result, "no case ran")]
     failing = [
         (name, case)
         for name, case in each_repetition(result.case_repetitions())
-        if case.skipped is None and not case.passed and thresholds.known(case.id) is None
+        if case.skipped is None
+        and _in_groups(case, thresholds.gate)
+        and not case.passed
+        and thresholds.known(case.id) is None
     ]
     outcomes = [
         Outcome("gate", f"case {name}", False, reason, note="; ".join(case.misses)[:300])
@@ -346,7 +399,7 @@ def check_known_failures(result: SuiteResult, thresholds: Thresholds) -> list[Ou
 def check_pass_rate(result: SuiteResult, thresholds: Thresholds) -> list[Outcome]:
     if thresholds.pass_rate is None:
         return []
-    cases = _counted_cases(result)
+    cases = _counted_cases(result, thresholds.pass_rate)
     reason = str(thresholds.pass_rate["reason"])
     if not cases:
         return [_found_nothing("pass_rate", "cases passed", reason, result, "no case ran")]
@@ -453,8 +506,15 @@ def _not_measured(
 
 
 def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> list[Outcome]:
-    """Each repetition of each matching measurement at or under ``max`` and at or over ``min``."""
+    """Each repetition of each matching measurement at or under ``max`` and at or over ``min``.
+
+    As with a tolerance, a measurement of a known failure that still fails is
+    reported but not counted, unless the budget is a ceiling that counts while
+    its case is known (``"counts_while_known": true``), which pins how far a
+    known failure may grow.
+    """
     values = result.measured()
+    known = _known_failing_owners(result, thresholds)
     outcomes = []
     for entry in thresholds.budget:
         if profile not in entry.get("profiles", PROFILES):
@@ -463,7 +523,11 @@ def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> l
         if not matched:
             outcomes.append(_unmeasured("budget", entry, result))
         for each in matched:
-            outcomes.extend(_budget_outcomes(entry, each))
+            issue = None if entry.get(WHILE_KNOWN) else known.get(each.name)
+            for outcome in _budget_outcomes(entry, each):
+                if issue is not None and not outcome.passed:
+                    outcome = replace(outcome, note=f"known failure ({issue})", counted=False)
+                outcomes.append(outcome)
     return outcomes
 
 

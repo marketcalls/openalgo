@@ -93,12 +93,24 @@ installed package disagree, test against the package (section 18).
 | Request chain | TrafficLogger -> SecurityMiddleware -> CSP -> Flask (CSRF, session) -> API key auth -> service -> broker |
 | Production server | gunicorn, one worker, eventlet by default; gthread opt-in via `OPENALGO_WORKER_CLASS='gthread'` (64 threads) |
 | Dev server | `uv run app.py` (Flask-SocketIO, plain threading); on the box run it under `script` for a TTY |
-| Session expiry | Indian brokers about 3:00 AM IST (`SESSION_EXPIRY_TIME='03:00'`); a logged-in crypto broker does not expire, because OpenAlgo reads its type from the plugin (`utils/session.py`); `DISABLE_SESSION_EXPIRY='true'` only forces no expiry for every broker |
+| Session expiry | Indian brokers about 3:00 AM IST (`SESSION_EXPIRY_TIME='03:00'`), so only they need the daily login (7:00 AM IST routine on the box); a logged-in crypto broker does not expire, because OpenAlgo reads its type from the plugin (`utils/session.py`); `DISABLE_SESSION_EXPIRY='true'` only forces no expiry for every broker |
 | Secrets | `APP_KEY` (sessions, CSRF), `API_KEY_PEPPER` (password and API key hashing, Fernet KDF input), `FERNET_SALT` (Fernet KDF salt); pepper and salt never change after the account exists |
 | Security stack | Argon2 passwords, Fernet plus PBKDF2 token encryption, TOTP 2FA, rate limits, manual IP ban (security page, route `/logs/security`), CSP/CORS/CSRF, ORM only |
 | Rate limits (`.sample.env`) | `API_RATE_LIMIT` 100/s, `ORDER_RATE_LIMIT` 10/s, `SMART_ORDER_RATE_LIMIT` 10/s, `WEBHOOK_RATE_LIMIT` 100/min, `STRATEGY_RATE_LIMIT` 200/min, login 5/min and 25/hour |
 | Logs | console; `LOG_TO_FILE` writes to `log/`; errors in `log/errors.jsonl` |
 | Health | `GET /auth/app-info` (name, version); `POST /api/v1/ping` (needs API key and a live broker session) |
+
+**Historify as a fallback.** When the broker history API fails (often in a
+burst, with the broker's error text or `Expecting value`), daily bars can come
+from Historify instead: SDK or REST `history(..., source="db")` first, which
+reads through the app. The app writes `db/historify.duckdb` during downloads
+and scheduled jobs, so copy it (and any `.wal` beside it) for a direct read
+only while no job runs (`GET /historify/api/jobs`) or with the app stopped; a
+copy taken mid-write can fail to open or miss bars. Open the copy read-only.
+Table `market_data`
+(`symbol, exchange, interval, timestamp, open, high, low, close, volume, oi`;
+daily `interval` is `D`, `timestamp` is epoch seconds). It holds only what the
+watchlist downloaded, so check the last date and say which source was used.
 
 Tech stack (README): Flask 3, SQLAlchemy 2, Flask-SocketIO, ZeroMQ,
 Argon2-CFFI, cryptography, Agno and LiteLLM (agent); React 19, TypeScript,
@@ -504,7 +516,9 @@ Use the `openscript` skill to write, validate and install scripts.
 - Production must stay correct under eventlet; no asyncio in request code.
 - Conventional Commits; a changelog entry ships with every publish.
 - Upgrades: `git pull`, `uv sync`, `cd upgrade && uv run migrate_all.py`; keep
-  `.env` (never copy `.sample.env` over it); compare `ENV_CONFIG_VERSION`.
+  `.env` (never copy `.sample.env` over it); compare `ENV_CONFIG_VERSION`. On
+  the box: restart only the app, and leave the broker login to the daily
+  routine.
 
 ## 18. Known conflicts between docs and code
 

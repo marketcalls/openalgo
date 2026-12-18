@@ -3,6 +3,8 @@
 # Reference: XTS Interactive API - Regular Order Margin (POST /orders/margindetails)
 
 import json
+import threading
+import time
 
 from broker.rmoney.baseurl import INTERACTIVE_URL
 from broker.rmoney.mapping.margin_data import parse_margin_response, transform_margin_positions
@@ -10,6 +12,34 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+# RMoney's margin calculator answers HTTP 429 to a second request inside about
+# a second, although the rate-limit table in its docs lists 10 per second
+# (measured live: calls 0.6s apart alternate 200 and 429, 1.2s apart all pass).
+# Requests are spaced out here, in every thread, and one 429 is retried.
+MARGIN_MIN_INTERVAL = 1.1
+_margin_lock = threading.Lock()
+_next_margin_slot = [0.0]
+
+
+def _wait_for_slot():
+    """Book the next free slot under the lock, then wait for it outside the lock."""
+    with _margin_lock:
+        now = time.monotonic()
+        start = max(now, _next_margin_slot[0])
+        _next_margin_slot[0] = start + MARGIN_MIN_INTERVAL
+    if start > now:
+        time.sleep(start - now)
+
+
+def _post_margin(client, url, headers, body):
+    """POST to the margin calculator no faster than it accepts, retrying one 429."""
+    for attempt in (1, 2):
+        _wait_for_slot()
+        response = client.post(url, headers=headers, content=body)
+        if response.status_code != 429 or attempt == 2:
+            return response
+        logger.warning("RMoney margin calculator answered 429; retrying once")
 
 
 def calculate_margin_api(positions, auth):
@@ -59,10 +89,11 @@ def calculate_margin_api(positions, auth):
     client = get_httpx_client()
 
     try:
-        response = client.post(
+        response = _post_margin(
+            client,
             f"{INTERACTIVE_URL}/orders/margindetails",
-            headers=headers,
-            content=json.dumps(margin_request),
+            headers,
+            json.dumps(margin_request),
         )
 
         # Add status attribute for compatibility with the existing codebase
@@ -80,6 +111,12 @@ def calculate_margin_api(positions, auth):
 
         # Parse and standardize the response
         standardized_response = parse_margin_response(response_data)
+        if response.status_code == 429:
+            standardized_response = {
+                "status": "error",
+                "message": "RMoney's margin calculator is rate limited to about one request "
+                "per second; try again shortly",
+            }
 
         return response, standardized_response
 

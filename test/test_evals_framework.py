@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import os
+import socket
 import subprocess
 import sys
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
+import httpx
 import pytest
 
 from evals.common import baseline as baselines
-from evals.common import cli, registry, scorecard, thresholds
+from evals.common import case_where, cli, fake_wars, offline, registry, scorecard, thresholds, world
 from evals.common.issues import bug_classes
 from evals.common.node import playwright_cases, vitest_cases
 from evals.common.redact import find, forms, marker, scrub
@@ -131,6 +135,31 @@ class TestThresholds:
         )
         assert failing(evaluate(suite(case("a"), case("b", False)), rule)) == ["cases passed"]
 
+    def test_a_gate_and_a_pass_rate_may_each_judge_their_own_case_groups(self):
+        def grouped(case_id, group, passed):
+            found = case(case_id, passed)
+            found.group = group
+            return found
+
+        rule = rules(
+            gate={"groups": ["harness"], "hard": True, **REASON},
+            pass_rate={"min": 0.5, "groups": ["model"], **REASON},
+        )
+        held = suite(
+            grouped("h1", "harness", True),
+            grouped("m1", "model", False),
+            grouped("m2", "model", True),
+        )
+        assert failing(evaluate(held, rule)) == []
+        broken = suite(grouped("h1", "harness", False), grouped("m1", "model", False))
+        assert failing(evaluate(broken, rule)) == ["case h1", "every case passes", "cases passed"]
+
+    def test_groups_must_name_case_groups(self):
+        with pytest.raises(thresholds.ThresholdError, match="groups"):
+            rules(gate={"groups": "harness", **REASON})
+        with pytest.raises(thresholds.ThresholdError, match="groups"):
+            rules(pass_rate={"min": 0.5, "groups": [], **REASON})
+
     def test_a_tolerance_takes_its_absolute_and_relative_parts_together(self):
         rule = rules(tolerance=[{"measurement": "*.rsi", "abs": 0.01, "rel": 0.001, **REASON}])
         near = case("x", measurements=[Measurement("rsi", 41.05, "", expected=41.0)])
@@ -162,6 +191,74 @@ class TestThresholds:
         result = suite(metrics=[Measurement("p95", 41.0, "ms"), Measurement("ticks", 900.0, "/s")])
         assert failing(evaluate(result, rule, profile="local")) == ["p95 max", "ticks min"]
         assert failing(evaluate(result, rule, profile="ci")) == ["p95 max"]
+
+    def test_a_budget_on_a_known_failures_measurement_is_reported_but_not_counted(self):
+        rule = rules(
+            gate=REASON,
+            budget=[{"measurement": "y.statements", "max": 60, **REASON}],
+            known_failures=[{"id": "y", "issue": "#9", **REASON}],
+        )
+        over = Measurement("statements", 61.0, "statements")
+        outcomes = evaluate(suite(case("y", passed=False, measurements=[over])), rule)
+        assert failing(outcomes) == []
+        reported = next(o for o in outcomes if o.kind == "budget")
+        assert not reported.passed and not reported.counted and "#9" in reported.note
+        assert failing(evaluate(suite(case("y", measurements=[over])), rule)) == [
+            "y",
+            "y.statements max",
+        ]
+        within = Measurement("statements", 40.0, "statements")
+        assert failing(evaluate(suite(case("y", measurements=[within])), rule)) == ["y"]
+
+    def test_a_ceiling_that_counts_while_known_fails_a_known_failure_that_grew(self):
+        rule = rules(
+            gate=REASON,
+            budget=[
+                {"measurement": "y.statements", "max": 60, **REASON},
+                {"measurement": "y.statements", "max": 62, "counts_while_known": True, **REASON},
+            ],
+            known_failures=[{"id": "y", "issue": "#9", **REASON}],
+        )
+
+        def run(value: float) -> list[str]:
+            measured = Measurement("statements", value, "statements")
+            return failing(evaluate(suite(case("y", passed=False, measurements=[measured])), rule))
+
+        assert run(61.0) == []
+        assert run(62.0) == []
+        assert run(63.0) == ["y.statements max"]
+        assert run(600.0) == ["y.statements max"]
+
+    def test_a_ceiling_that_counts_while_known_needs_its_case_among_the_known_failures(self):
+        ceiling = {"measurement": "y.statements", "max": 62, "counts_while_known": True, **REASON}
+        known = {"id": "y", "issue": "#9", **REASON}
+
+        assert rules(budget=[ceiling], known_failures=[known]).budget
+        with pytest.raises(thresholds.ThresholdError, match="y among the known failures"):
+            rules(budget=[ceiling])
+        with pytest.raises(thresholds.ThresholdError, match="y among the known failures"):
+            rules(budget=[ceiling], known_failures=[{**known, "id": "z"}])
+
+    def test_counts_while_known_must_be_true_or_false(self):
+        with pytest.raises(thresholds.ThresholdError, match="counts_while_known"):
+            rules(budget=[{"measurement": "x", "max": 1, "counts_while_known": "yes", **REASON}])
+
+    def test_a_known_failure_hides_only_its_own_measurement_from_a_shared_budget(self):
+        rule = rules(
+            gate=REASON,
+            budget=[{"measurement": "*.statements", "max": 60, **REASON}],
+            known_failures=[{"id": "y", "issue": "#9", **REASON}],
+        )
+        over = Measurement("statements", 61.0, "statements")
+        result = suite(
+            case("y", passed=False, measurements=[over]),
+            case("z", measurements=[over]),
+            metrics=[Measurement("db.statements", 61.0, "statements")],
+        )
+        outcomes = evaluate(result, rule)
+        assert sorted(failing(outcomes)) == ["db.statements max", "z.statements max"]
+        hidden = [o for o in outcomes if o.kind == "budget" and not o.counted]
+        assert [o.subject for o in hidden] == ["y.statements max"]
 
     def test_a_budget_on_a_measurement_the_run_did_not_make_fails_unless_cases_were_filtered(self):
         rule = rules(budget=[{"measurement": "p95", "max": 40, **REASON}])
@@ -562,6 +659,129 @@ class TestRedaction:
         assert "sk-" not in scrub("key sk-abcdefghijklmnopqrstu end", {})
 
 
+class TestCaseWhere:
+    def test_where_names_each_file_with_its_functions_and_drops_notes(self):
+        where = "a/b.py Kit.one, two and three (a note); c.py"
+        assert case_where.places(where) == [("a/b.py", ["Kit.one", "two", "three"]), ("c.py", [])]
+
+    def test_a_missing_file_or_function_is_named(self, tmp_path):
+        (tmp_path / "m.py").write_text("class Kit:\n    async def run(self):\n        pass\n")
+        assert case_where.problems("m.py Kit.run and Kit", tmp_path) == []
+        assert case_where.problems("m.py gone; n.py", tmp_path) == [
+            "m.py has no gone",
+            "n.py does not exist",
+        ]
+
+    def test_only_a_failing_case_ends_with_where_to_look(self):
+        case = {"where": "m.py run"}
+        assert case_where.with_where(case, []) == []
+        assert case_where.with_where(case, ["sent twice"]) == [
+            "sent twice",
+            "where to look: m.py run",
+        ]
+
+    def test_the_failure_report_lists_failing_cases_and_thresholds_not_known_ones(self, tmp_path):
+        card = {
+            "suites": [
+                {
+                    "suite": "demo",
+                    "outcomes": [
+                        {"kind": "gate", "subject": "case a", "passed": False, "reason": "r"},
+                        {
+                            "kind": "budget",
+                            "subject": "x max",
+                            "passed": False,
+                            "reason": "slow",
+                            "note": "",
+                            "counted": True,
+                        },
+                        {
+                            "kind": "known_failure",
+                            "subject": "k",
+                            "passed": False,
+                            "reason": "bug",
+                            "counted": False,
+                        },
+                    ],
+                    "result": {
+                        "cases": [
+                            {
+                                "id": "a",
+                                "passed": False,
+                                "misses": ["sent twice", "where to look: m.py run"],
+                                "why": "once",
+                            },
+                            {"id": "k", "passed": False, "misses": ["known"], "why": "w"},
+                        ]
+                    },
+                }
+            ]
+        }
+        path = tmp_path / "scorecard.json"
+        path.write_text(json.dumps(card))
+        assert case_where.failure_report(path, "printed").splitlines() == [
+            "demo: budget x max",
+            "  rule: slow",
+            "demo: case a failed",
+            "  sent twice",
+            "  where to look: m.py run",
+            "  rule: once",
+        ]
+        assert case_where.failure_report(tmp_path / "none.json", "printed") == "printed"
+
+
+class TestOffline:
+    def test_the_whatsapp_client_cannot_be_imported_and_the_fake_leaves_it_blocked(
+        self, monkeypatch
+    ):
+        monkeypatch.delitem(sys.modules, "wars", raising=False)
+        offline.without_native_network_clients()
+        with pytest.raises(ImportError):
+            importlib.import_module("wars")
+        with fake_wars.served_by(fake_wars.WhatsAppServer()) as served:
+            assert importlib.import_module("wars").WhatsApp is served
+        assert sys.modules["wars"] is None
+
+    def test_a_broker_call_is_answered_503_and_loopback_reaches_the_apps_transport(
+        self, monkeypatch
+    ):
+        from utils import httpx_client
+        from utils.lazy import LazyInit
+
+        def app_client():
+            return httpx.Client(
+                transport=httpx.MockTransport(lambda _: httpx.Response(200, text="app"))
+            )
+
+        monkeypatch.setattr(httpx_client, "_build_client", app_client)
+        monkeypatch.setattr(httpx_client, "_client", LazyInit(app_client, name="httpx-client"))
+        offline.broker_calls_answered_here()
+        offline.broker_calls_answered_here()
+        client = httpx_client.get_httpx_client()
+        broker = client.get("https://broker.invalid/funds")
+        assert broker.status_code == 503
+        assert broker.json() == offline.NO_BROKER_ANSWER
+        for url in ("http://127.0.0.1:9/mcp", "http://localhost:9/mcp", "http://[::1]:9/mcp"):
+            assert client.post(url).text == "app"
+        httpx_client.cleanup_httpx_client()
+
+
+class TestNetworkGuard:
+    def test_a_lookup_of_another_host_is_refused_and_recorded(self):
+        guard = world.NetworkGuard()
+        lookup = world._guarded_lookup(lambda host, *args, **kwargs: [host], guard)
+        with pytest.raises(socket.gaierror):
+            lookup("example.com", None)
+        assert guard.blocked == ["lookup example.com"]
+
+    def test_loopback_and_this_computers_own_name_stay_open(self):
+        guard = world.NetworkGuard()
+        lookup = world._guarded_lookup(lambda host, *args, **kwargs: [host], guard)
+        for host in ("localhost", "127.0.0.1", socket.gethostname(), socket.gethostname().upper()):
+            assert lookup(host, None) == [host]
+        assert guard.blocked == []
+
+
 class TestTiming:
     def test_percentiles_interpolate_between_ranks(self):
         assert percentile([1, 2, 3, 4], 50) == 2.5
@@ -588,6 +808,136 @@ class TestSqlCounter:
                 conn.execute(text("select 2"))
         assert counter.total("turn") == 2
         assert counter.slow and all("canary-value" not in q.statement for q in counter.slow)
+
+
+class _Source:
+    """A value store and a read-through cache over it, with and without a fill generation."""
+
+    def __init__(self) -> None:
+        self.value = "old"
+        self.cache: dict[str, str] = {}
+        self.generation = 0
+
+    def load(self) -> str:
+        return self.value
+
+    def read_naive(self) -> str:
+        if "k" in self.cache:
+            return self.cache["k"]
+        value = self.load()
+        self.cache["k"] = value
+        return value
+
+    def read_guarded(self) -> str:
+        if "k" in self.cache:
+            return self.cache["k"]
+        generation = self.generation
+        value = self.load()
+        if generation == self.generation:
+            self.cache["k"] = value
+        return value
+
+    def write(self, value: str) -> None:
+        self.value = value
+        self.cache.clear()
+        self.generation += 1
+
+
+class TestStaging:
+    def test_a_write_staged_between_load_and_fill_shows_a_naive_cache_stale(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_naive)
+            source.write("new")
+            assert stage.finish() == "old"
+        assert source.read_naive() == "old"
+
+    def test_a_generation_refuses_the_staged_fill(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_guarded)
+            source.write("new")
+            assert stage.finish() == "old"
+        assert source.read_guarded() == "new"
+
+    def test_only_the_reader_is_held_and_the_seam_is_put_back(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        original = source.load
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_naive)
+            assert source.load() == "old"
+            stage.finish()
+        assert source.load == original
+
+    def test_a_read_that_never_loads_is_reported(self):
+        from evals.common.staging import StagingError, stage_call
+
+        source = _Source()
+        source.cache["k"] = "cached"
+        with stage_call(source, "load") as stage, pytest.raises(StagingError):
+            stage.start(source.read_naive)
+
+    def test_a_staged_query_holds_after_its_statement_and_others_read_through(self):
+        from sqlalchemy import Column, Integer, String, create_engine
+        from sqlalchemy.orm import declarative_base, scoped_session, sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from evals.common.staging import stage_query
+
+        engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
+        session = scoped_session(sessionmaker(bind=engine))
+        base: Any = declarative_base()
+        base.query = session.query_property()
+
+        class Row(base):
+            __tablename__ = "rows"
+            id = Column(Integer, primary_key=True)
+            mode = Column(String)
+
+        base.metadata.create_all(engine)
+        session.add(Row(id=1, mode="auto"))
+        session.commit()
+        with stage_query(Row, copy=lambda row: row.mode) as stage:
+            stage.start(lambda: Row.query.filter_by(id=1).first())
+            Row.query.filter_by(id=1).first().mode = "semi_auto"
+            session.commit()
+            assert stage.finish() == "auto"
+        assert "query" not in vars(Row)
+        assert Row.query.filter_by(id=1).first().mode == "semi_auto"
+        session.remove()
+
+
+class TestChildWorld:
+    def test_a_child_keeps_the_parents_ports_and_reads_no_env_file(self, tmp_path):
+        script = (
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "from evals.common.world import enter_child_world\n"
+            "guard = enter_child_world(Path(sys.argv[1]))\n"
+            "import dotenv\n"
+            "print(json.dumps({'port': os.environ['ZMQ_PORT'], 'dotenv': dotenv.load_dotenv(),"
+            " 'guarded': guard is not None}))\n"
+        )
+        env = {**os.environ, "ZMQ_PORT": "41234"}
+        finished = subprocess.run(
+            [sys.executable, "-c", script, str(tmp_path)],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        seen = json.loads(finished.stdout.strip().splitlines()[-1])
+        assert seen == {"port": "41234", "dotenv": False, "guarded": True}
 
 
 class TestNodeReports:
@@ -870,6 +1220,18 @@ class TestPortIsolation:
         )
         assert world["WEBSOCKET_URL"] == f"ws://127.0.0.1:{world['WEBSOCKET_PORT']}"
         assert world["MCP_LOOPBACK_URL"] is None
+
+    def test_a_world_drops_inherited_broker_keys_and_keeps_the_order_feed_off(
+        self, tmp_path, restored_environ
+    ):
+        from evals.common.world import BROKER_KEYS, scratch_environment
+
+        for name in BROKER_KEYS:
+            os.environ[name] = "left-by-another-test"
+        os.environ["ORDER_UPDATES_ENABLED"] = "TRUE"
+        scratch_environment(tmp_path)
+        assert [name for name in BROKER_KEYS if name in os.environ] == []
+        assert os.environ["ORDER_UPDATES_ENABLED"] == "FALSE"
 
     def test_two_worlds_never_share_a_port(self, tmp_path, restored_environ):
         from evals.common.world import scratch_environment

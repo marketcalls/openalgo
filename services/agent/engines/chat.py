@@ -1096,7 +1096,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None
     try:
-        sections = tuple(builder.tool_prompt_sections(context, approvals=ask_trader))
+        sections = tuple(builder.tool_prompt_sections(context, approvals=ask_trader, own_web=web))
         told = builder.switches_told(context)
     except BaseException:
         bridge.close()
@@ -1117,7 +1117,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
         analyzer_mode=bool(context.analyzer_mode),
         paper=context.paper,
         web=web,
-        toolkits=context.toolkits,
+        toolkits=context.offered_toolkits,
         switches=told,
         surface=context.surface,
         tool_prefix=prefix.format(server=bridge.name),

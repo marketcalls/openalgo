@@ -14,6 +14,7 @@ import test_agent_whatsapp_chat as whatsapp_tests
 from test_agent_check_backs import wait_until
 
 from services.agent import chat_bridge, telegram_chat, whatsapp_chat
+from services.telegram_alert_service import telegram_alert_service
 
 USER = chat_tests.USER
 store = chat_tests.store
@@ -145,6 +146,7 @@ class TestTelegram:
     def test_a_savable_command_gets_three_buttons(self, monkeypatch: pytest.MonkeyPatch) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         sender = telegram_chat.TelegramMessenger("42", chat_tests.telegram_api(posted))
 
         sender.ask("Run git status?", "tok", True, True)

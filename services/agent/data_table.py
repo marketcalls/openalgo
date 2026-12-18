@@ -10,6 +10,7 @@ read only this table.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -19,6 +20,7 @@ from typing import Any, TypeGuard
 from zoneinfo import ZoneInfo
 
 __all__ = [
+    "BROKER_READS",
     "MAX_ROWS",
     "NUMBER",
     "TEXT",
@@ -26,7 +28,10 @@ __all__ = [
     "Column",
     "Named",
     "Table",
+    "axis_labels",
     "cell_kind",
+    "currency_of",
+    "exchange_of",
     "figure_format",
     "is_change",
     "is_number",
@@ -60,6 +65,34 @@ _NAMES_A_THING = re.compile(
     r"(?:^|_)(?:id|orderid|tradeid|token|code|isin|symbol|tradingsymbol|scrip)$", re.I
 )
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_CURRENCY_CODE = re.compile(r"[A-Za-z]{3}")
+#: What an Indian broker's read is in, unless it says otherwise.
+RUPEES = "INR"
+#: The exchange code of reads in another currency (Delta Exchange's crypto contracts).
+_NOT_RUPEES = frozenset({"CRYPTO"})
+#: The platform's reads of an Indian broker, whose money is in rupees unless they say otherwise.
+BROKER_READS = frozenset(
+    {
+        "get_funds",
+        "get_positions",
+        "get_holdings",
+        "get_orderbook",
+        "get_tradebook",
+        "get_open_position",
+        "get_order_status",
+        "get_quote",
+        "get_quotes",
+        "get_depth",
+        "get_history",
+        "get_option_chain",
+        "get_option_greeks",
+        "get_synthetic_future",
+        "scan_symbols",
+        "compute_indicator",
+        "compute_indicators_batch",
+        "run_backtest",
+    }
+)
 
 #: Whole words of a key that say what its figure is. A key's words are split at
 #: underscores, dots and camel case (``totalTradedVolume``); brokers also glue
@@ -183,10 +216,14 @@ class Table:
 
 @dataclass(frozen=True)
 class Named:
-    """One source's table and the name its series or row is shown under."""
+    """One source's table, the name its series or row is shown under, and its money's currency."""
 
     name: str
     table: Table
+    #: The three-letter code its money figures are in, None when the read does not say.
+    currency: str | None = None
+    #: The exchange its figures trade on, whose session says when a period is still running.
+    exchange: str | None = None
 
 
 def is_number(value: Any) -> bool:
@@ -278,19 +315,63 @@ def time_value(value: Any) -> float | None:
     return None
 
 
-def time_labels(seconds: Sequence[float]) -> list[str]:
-    """Times as the labels a time axis reads: a month, a date, or a date and an IST clock."""
+#: The latest day of a month its first trading day falls on.
+_FIRST_TRADING_DAY_BY = 7
+MONTHLY = "month"
+DAILY = "day"
+INTRADAY = "moment"
+
+
+def time_step(seconds: Sequence[float]) -> str:
+    """Whether times are whole months, whole days or moments within a day, all read in IST."""
     moments = [datetime.fromtimestamp(second, IST) for second in seconds]
-    if len(moments) > 1 and all(
-        (moment.day, moment.hour, moment.minute) == (1, 0, 0) for moment in moments
-    ):
-        return [moment.strftime("%b %Y") for moment in moments]
+    if _monthly(moments):
+        return MONTHLY
     daily = len({(moment.hour, moment.minute) for moment in moments}) <= 1 and (
         len(moments) < 2 or (seconds[-1] - seconds[0]) / max(1, len(moments) - 1) >= 20 * 3600
     )
-    if daily:
+    return DAILY if daily else INTRADAY
+
+
+def _monthly(moments: Sequence[datetime]) -> bool:
+    """One bar a month at one clock time, each dated within its month's first days.
+
+    A broker dates a monthly bar on the month's first trading day, which a
+    weekend and a holiday can push past the 1st.
+    """
+    if len(moments) < 2 or len({(moment.hour, moment.minute) for moment in moments}) > 1:
+        return False
+    months = [moment.year * 12 + moment.month for moment in moments]
+    return all(moment.day <= _FIRST_TRADING_DAY_BY for moment in moments) and all(
+        later > earlier for earlier, later in itertools.pairwise(months)
+    )
+
+
+def time_labels(seconds: Sequence[float]) -> list[str]:
+    """Times as text reads them: a month, a date, or a date and an IST clock."""
+    moments = [datetime.fromtimestamp(second, IST) for second in seconds]
+    step = time_step(seconds)
+    if step == MONTHLY:
+        return [moment.strftime("%b %Y") for moment in moments]
+    if step == DAILY:
         return [moment.strftime("%Y-%m-%d") for moment in moments]
     return [moment.strftime("%Y-%m-%d %H:%M") for moment in moments]
+
+
+def axis_labels(seconds: Sequence[float]) -> list[str]:
+    """Times as the dashboard library reads them as dates: ``2025-11``, ``2026-12-07``, or an ISO moment in IST.
+
+    @openuidev/dashboard-library 1.1.1 reads a year and month only as ``YYYY-MM``
+    and a moment only as ISO text; a moment without its offset is read in the
+    browser's own zone.
+    """
+    moments = [datetime.fromtimestamp(second, IST) for second in seconds]
+    step = time_step(seconds)
+    if step == MONTHLY:
+        return [moment.strftime("%Y-%m") for moment in moments]
+    if step == DAILY:
+        return [moment.strftime("%Y-%m-%d") for moment in moments]
+    return [moment.isoformat(timespec="seconds") for moment in moments]
 
 
 def cell_kind(key: str, cells: Sequence[Any]) -> str:
@@ -310,6 +391,50 @@ def cell_kind(key: str, cells: Sequence[Any]) -> str:
     if all(isinstance(cell, str) and _ISO_DATE.match(cell) for cell in present):
         return TIME
     return TEXT
+
+
+def currency_of(
+    table: Table, answer: Any, tool: str, arguments: Mapping[str, Any] | None = None
+) -> str | None:
+    """The currency a read's money is in: the one it states, else rupees for a broker read.
+
+    Args:
+        table: The read as a table.
+        answer: The read's answer, whose own ``currency`` and ``exchange`` fields
+            state them for every row.
+        tool: The tool that read it; any read but one of :data:`BROKER_READS`
+            that states no currency has none.
+        arguments: What the read was asked, whose ``exchange`` names the market.
+
+    Returns:
+        A three-letter code, or None when the read states none or several, or
+        holds a crypto contract.
+    """
+    exchanges = list(table.values("exchange"))
+    if isinstance(answer, Mapping):
+        exchanges.append(answer.get("exchange"))
+    if arguments is not None:
+        exchanges.append(arguments.get("exchange"))
+    if any(str(cell).strip().upper() in _NOT_RUPEES for cell in exchanges if cell):
+        return None
+    stated = {cell for cell in table.values("currency") if isinstance(cell, str) and cell}
+    if isinstance(answer, Mapping) and isinstance(answer.get("currency"), str):
+        stated.add(answer["currency"])
+    if not stated:
+        return RUPEES if tool in BROKER_READS else None
+    if len(stated) != 1:
+        return None
+    code = stated.pop().strip()
+    return code.upper() if _CURRENCY_CODE.fullmatch(code) else None
+
+
+def exchange_of(table: Table, arguments: Mapping[str, Any]) -> str | None:
+    """The one exchange a read is on: the one it was asked for, else the one all its rows name."""
+    asked = arguments.get("exchange")
+    if isinstance(asked, str) and asked.strip():
+        return asked.strip().upper()
+    named = {str(cell).strip().upper() for cell in table.values("exchange") if cell}
+    return named.pop() if len(named) == 1 else None
 
 
 def _scalar(value: Any) -> bool:

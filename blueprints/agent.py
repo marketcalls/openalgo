@@ -149,6 +149,7 @@ from services.agent.frames import (
     SSE_HEADERS,
     BackupModel,
     Compaction,
+    Confirm,
     ErrorKind,
     McpApp,
     Media,
@@ -6378,6 +6379,11 @@ def _record_stream(
     generator that produced the chunks cancels the run server-side on the same
     unwind.
 
+    A ``confirm`` frame, and everything after it, goes out only once the turn
+    is stored and ``on_recorded`` has run, which opens its Inbox item: a card a
+    chat app or the page shows can be approved the moment it appears. Held
+    frames go out even when the stream or the store fails after them.
+
     Args:
         chunks: The SSE text iterator from ``services/agent/stream.py``.
         recorder: The recorder to fold each frame into.
@@ -6391,6 +6397,8 @@ def _record_stream(
         Each chunk exactly as it arrived.
     """
     status = live_status.TurnStatus(conversation_id)
+    holding = False
+    held: list[str] = []
     try:
         for chunk in chunks:
             said = None
@@ -6401,6 +6409,7 @@ def _record_stream(
                         chunk = _store_steer(recorder, conversation_id, payload)
                     else:
                         recorder.observe(payload)
+                    holding = holding or payload.get("type") == Confirm.FRAME_TYPE
                     said = status.observe(payload)
                 except (ValueError, TypeError):
                     # A frame the recorder cannot read still reaches the client.
@@ -6408,6 +6417,9 @@ def _record_stream(
                     logger.exception("Could not record an agent frame")
             else:
                 said = status.tick()
+            if holding:
+                held.extend(part for part in (chunk, said) if part is not None)
+                continue
             yield chunk
             if said is not None:
                 yield said
@@ -6421,10 +6433,13 @@ def _record_stream(
                 run_id=recorder.run_id,
             )
         finally:
-            if on_recorded is not None:
-                on_recorded()
-            if ticket is not None:
-                ticket.release()
+            try:
+                if on_recorded is not None:
+                    on_recorded()
+                if ticket is not None:
+                    ticket.release()
+            finally:
+                yield from held
 
 
 def _with_stream_slot(
@@ -6562,7 +6577,7 @@ def _stream_response(
             leave_items()
         else:
             approved.append(calls)
-        turn.mark_answered()
+        turn.mark_answered(paused=recorder.paused, asked=bool(recorder.questions()))
         if on_recorded is not None:
             on_recorded()
 
@@ -7317,7 +7332,9 @@ def _build_context(
     extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
     extras[data_results.KEY] = data_results.TurnResults()
-    if body.get(CHAT_APP_FIELD) is not True:
+    if body.get(CHAT_APP_FIELD) is True:
+        extras[tools_module.CHAT_APP_KEY] = True
+    else:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
         if body.get(report_delivery.SENT_AS_TEXT) is not True:
             extras[mcp_views.KEY] = True

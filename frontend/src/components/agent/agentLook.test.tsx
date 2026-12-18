@@ -67,6 +67,7 @@ describe('the agent pages move as designed', () => {
       '.mascot-in',
       '.side-panel',
       '.chevron-turn',
+      '.data-view-skel',
     ]) {
       expect(still, selector).toContain(selector)
     }
