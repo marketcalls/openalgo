@@ -120,7 +120,9 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
   an open bug goes here with its issue number until the bug is fixed. A
   tolerance or budget on a measurement of a known failure that still fails is
   reported but not counted, except a budget marked `"counts_while_known": true`:
-  a ceiling that keeps a known failure from growing unseen.
+  a ceiling that keeps a known failure from growing unseen. Such a ceiling
+  needs its case among the known failures: once the case passes and leaves
+  them, the thresholds refuse to load until the ceiling is removed.
 
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.

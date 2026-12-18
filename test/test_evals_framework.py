@@ -228,6 +228,16 @@ class TestThresholds:
         assert run(63.0) == ["y.statements max"]
         assert run(600.0) == ["y.statements max"]
 
+    def test_a_ceiling_that_counts_while_known_needs_its_case_among_the_known_failures(self):
+        ceiling = {"measurement": "y.statements", "max": 62, "counts_while_known": True, **REASON}
+        known = {"id": "y", "issue": "#9", **REASON}
+
+        assert rules(budget=[ceiling], known_failures=[known]).budget
+        with pytest.raises(thresholds.ThresholdError, match="y among the known failures"):
+            rules(budget=[ceiling])
+        with pytest.raises(thresholds.ThresholdError, match="y among the known failures"):
+            rules(budget=[ceiling], known_failures=[{**known, "id": "z"}])
+
     def test_counts_while_known_must_be_true_or_false(self):
         with pytest.raises(thresholds.ThresholdError, match="counts_while_known"):
             rules(budget=[{"measurement": "x", "max": 1, "counts_while_known": "yes", **REASON}])

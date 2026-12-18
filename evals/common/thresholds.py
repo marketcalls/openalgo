@@ -219,16 +219,39 @@ def parse(raw: Mapping[str, Any], suite: str) -> Thresholds:
         if not isinstance(rate.get("min"), int | float) or not 0 <= rate["min"] <= 1:
             raise ThresholdError(f"{suite}: pass_rate min is a fraction from 0 to 1")
         _groups(rate, "pass_rate", suite)
+    known = tuple(_known(item, suite) for item in raw.get("known_failures", []))
+    budget = tuple(_budget(item, suite) for item in raw.get("budget", []))
+    _ceilings_on_known(budget, known, suite)
     return Thresholds(
         suite=suite,
         gate=gate,
         pass_rate=rate,
         tolerance=tuple(_tolerance(item, suite) for item in raw.get("tolerance", [])),
-        budget=tuple(_budget(item, suite) for item in raw.get("budget", [])),
+        budget=budget,
         regression=tuple(_regression(item, suite) for item in raw.get("regression", [])),
         ratchet=tuple(_ratchet(item, suite) for item in raw.get("ratchet", [])),
-        known_failures=tuple(_known(item, suite) for item in raw.get("known_failures", [])),
+        known_failures=known,
     )
+
+
+def _ceilings_on_known(
+    budget: Sequence[Mapping[str, Any]], known: Sequence[KnownFailure], suite: str
+) -> None:
+    """Refuse a ceiling that counts while known on a measurement no known failure owns.
+
+    Such a ceiling exists only to cap a known failure, so once its case leaves
+    the known failures the run fails until the ceiling is removed.
+    """
+    ids = {item.id for item in known}
+    for entry in budget:
+        if not entry.get(WHILE_KNOWN):
+            continue
+        owner = str(entry["measurement"]).split(".", 1)[0]
+        if owner not in ids:
+            raise ThresholdError(
+                f"{suite}: the {WHILE_KNOWN} budget on {entry['measurement']} needs its case"
+                f" {owner} among the known failures; remove the budget once the case passes"
+            )
 
 
 def load(suite: str, folder: Path = THRESHOLDS) -> Thresholds:
