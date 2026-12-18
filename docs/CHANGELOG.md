@@ -106,6 +106,11 @@ volume for the engines (Action needed below).
 - **Flattrade**: an order book is treated as empty only when the broker says
   exactly that, so a real failure is no longer logged out of sight on the
   order-book poll (#2250).
+- **Zerodha**: currency ticks on the live feed show the right price. Every
+  price was divided by 100, so a USDINR tick at 83.2575 showed as 8325750;
+  prices are now scaled by the contract's segment as Kite sends them (CDS,
+  BCD and NCO), and NSE, NFO, BSE, BFO, MCX and index ticks are unchanged
+  (#2829).
 
 ### Security
 
@@ -159,6 +164,7 @@ volume for the engines (Action needed below).
 - **@Kalaiviswa**: the CoinDCX broker (#2843), the RMoney login, feed,
   history, margin and order updates (#2849), and the Nubra master contract,
   history, quotes, websocket and margin fixes (#2798, #2810).
+- **@Abhinav25625**: Zerodha currency prices on the live feed (#2829).
 
 ### Agent: a connector's own view in the chat (MCP Apps)
 
