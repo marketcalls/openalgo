@@ -1650,3 +1650,15 @@
     transition: none;
   }
 }
+
+/* A progress bar with no known end slides a segment across its track, so the
+   trader can tell work is still going. With reduced motion it rests in the
+   middle (progress.tsx). */
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(312.5%);
+  }
+}
