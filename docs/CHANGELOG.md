@@ -182,8 +182,9 @@ volume for the engines (Action needed below).
 - **@marketcalls**: the OpenCode and Antigravity engines, the model menu,
   charts and data cards, web figures and sources, connector views and MCP
   sign-in, messages while the bot works, bot commands and the Codex
-  sandbox, skills per bot and the backtesting skill, the built-in bot, export and import, the composer and live status,
-  the update check, engines in Docker, CI and the release.
+  sandbox, skills per bot and the backtesting skill, the built-in bot,
+  export and import, the composer and live status, the update check,
+  engines in Docker, CI and the release.
 - **@Kalaiviswa**: the CoinDCX broker (#2843), the RMoney login, feed,
   history, margin and order updates (#2849), and the Nubra master contract,
   history, quotes, websocket and margin fixes (#2798, #2810).
