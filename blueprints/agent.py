@@ -149,6 +149,7 @@ from services.agent.frames import (
     SSE_HEADERS,
     BackupModel,
     Compaction,
+    Confirm,
     ErrorKind,
     McpApp,
     Media,
@@ -6378,6 +6379,10 @@ def _record_stream(
     generator that produced the chunks cancels the run server-side on the same
     unwind.
 
+    A ``confirm`` frame, and everything after it, goes out only once the turn
+    is stored and ``on_recorded`` has run, which opens its Inbox item: a card a
+    chat app or the page shows can be approved the moment it appears.
+
     Args:
         chunks: The SSE text iterator from ``services/agent/stream.py``.
         recorder: The recorder to fold each frame into.
@@ -6391,27 +6396,13 @@ def _record_stream(
         Each chunk exactly as it arrived.
     """
     status = live_status.TurnStatus(conversation_id)
-    try:
-        for chunk in chunks:
-            said = None
-            if chunk.startswith("data: "):
-                try:
-                    payload = json.loads(chunk[6:])
-                    if payload.get("type") == Steered.FRAME_TYPE:
-                        chunk = _store_steer(recorder, conversation_id, payload)
-                    else:
-                        recorder.observe(payload)
-                    said = status.observe(payload)
-                except (ValueError, TypeError):
-                    # A frame the recorder cannot read still reaches the client.
-                    # The transcript is worth less than the answer.
-                    logger.exception("Could not record an agent frame")
-            else:
-                said = status.tick()
-            yield chunk
-            if said is not None:
-                yield said
-    finally:
+    stored = False
+
+    def store() -> None:
+        nonlocal stored
+        if stored:
+            return
+        stored = True
         try:
             _persist_turn(recorder, conversation_id, username)
             usage_ledger.book(
@@ -6425,6 +6416,39 @@ def _record_stream(
                 on_recorded()
             if ticket is not None:
                 ticket.release()
+
+    holding = False
+    held: list[str] = []
+    try:
+        for chunk in chunks:
+            said = None
+            if chunk.startswith("data: "):
+                try:
+                    payload = json.loads(chunk[6:])
+                    if payload.get("type") == Steered.FRAME_TYPE:
+                        chunk = _store_steer(recorder, conversation_id, payload)
+                    else:
+                        recorder.observe(payload)
+                    holding = holding or payload.get("type") == Confirm.FRAME_TYPE
+                    said = status.observe(payload)
+                except (ValueError, TypeError):
+                    # A frame the recorder cannot read still reaches the client.
+                    # The transcript is worth less than the answer.
+                    logger.exception("Could not record an agent frame")
+            else:
+                said = status.tick()
+            if holding:
+                held.extend(part for part in (chunk, said) if part is not None)
+                continue
+            yield chunk
+            if said is not None:
+                yield said
+        try:
+            store()
+        finally:
+            yield from held
+    finally:
+        store()
 
 
 def _with_stream_slot(
