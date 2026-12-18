@@ -583,7 +583,7 @@ keys name; and each of those stays cheap.
 
 The world (`evals/login/world.py`) is a scratch install with one owner (a
 password, a TOTP secret, an API key) and saved keys for fake Zerodha, Dhan and
-RMoney logins (`fakes.py`: only the broker's side is fake, every check of its
+CompositEdge logins (`fakes.py`: only the broker's side is fake, every check of its
 answer is OpenAlgo's). The app holds the sign-in blueprints with `create_app`'s
 own cookie and CSRF settings and request hooks, read from `app.py`
 (`evals/common/app_hooks.py`), so no scheduler or strategy folder starts. Each

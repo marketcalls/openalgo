@@ -22,7 +22,6 @@
     "blueprints/brlogin.py _broker_callback login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
     "blueprints/brlogin.py _broker_callback shoonya_login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
     "blueprints/brlogin.py _broker_callback tradesmart_login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
-    "blueprints/brlogin.py _broker_callback xts_login_url('rmoney', os.getenv('BROKER_API_KEY') or '', callback_url, state_for('rmoney'))": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
     "blueprints/brlogin.py _broker_callback zebu_login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
     "blueprints/brlogin.py _refuse_login login_error_address(code)": "login_error_address builds a path on this site from a fixed error code.",
     "blueprints/mcp_oauth.py _oauth_redirect target": "The OAuth client's redirect_uri, exact matched against the URIs that client registered before any redirect.",

@@ -52,7 +52,6 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ),
     ("blueprints/brlogin.py", "_broker_callback", "userid"): BROKER_CLIENT_CODE,
     ("blueprints/brlogin.py", "_broker_callback", "userId"): BROKER_CLIENT_CODE,
-    ("blueprints/brlogin.py", "_broker_callback", "userID"): BROKER_CLIENT_CODE,
     ("blueprints/brlogin.py", "_broker_callback", "uid"): BROKER_CLIENT_CODE,
     ("blueprints/python_strategy.py", "verify_strategy_ownership", "user_id"): (
         "the owner stored in the strategy's config file, compared with session['user']"

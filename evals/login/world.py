@@ -33,7 +33,16 @@ PASSWORD = "Evals-Owner-Pass-1!"
 NEW_PASSWORD = "Evals-New-Pass-2@"
 HOST_SERVER = "http://127.0.0.1:5000"
 #: The brokers a login case uses, then those whose key layout the credential case checks.
-BROKERS = ("zerodha", "dhan", "rmoney", "flattrade", "fivepaisa", "shoonya", "tradesmart", "zebu")
+BROKERS = (
+    "zerodha",
+    "dhan",
+    "compositedge",
+    "flattrade",
+    "fivepaisa",
+    "shoonya",
+    "tradesmart",
+    "zebu",
+)
 HOOKS = ("drop_ended_sessions", "check_session_expiry", "csrf_error")
 _SAMPLE_LIMITS = (
     "LOGIN_RATE_LIMIT_MIN",

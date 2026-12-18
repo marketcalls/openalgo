@@ -306,7 +306,7 @@
     "group": "broker-login",
     "why": "An XTS session for another account than the market data keys is refused and the post-back gets no sign-in.",
     "given": {
-      "market_data_account": "RM0002"
+      "market_data_account": "XT0002"
     }
   },
   {

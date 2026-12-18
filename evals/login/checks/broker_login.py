@@ -152,10 +152,10 @@ def dhan_other_account(world: LoginWorld, case: Mapping[str, Any], seen: Seen) -
 
 
 def _xts_post(world: LoginWorld, state: str | None, address: str) -> tuple[Browser, Any]:
-    """RMoney's site posting the session back: no cookie, the state on the return address."""
+    """CompositEdge's site posting the session back: no cookie, the state on the return address."""
     poster = world.browser(address)
-    session = json.dumps({"token": "evals-rmoney-session-token", "userID": "RM0001"})
-    path = "/rmoney/callback" + (f"?state={state}" if state else "")
+    session = json.dumps({"accessToken": "evals-xts-access-token"})
+    path = "/compositedge/callback" + (f"?state={state}" if state else "")
     answer = poster.post(
         path, data=f"session={session}", content_type="application/x-www-form-urlencoded"
     )
@@ -165,8 +165,8 @@ def _xts_post(world: LoginWorld, state: str | None, address: str) -> tuple[Brows
 @check("xts-login-for-another-account-refused")
 def xts_other_account(world: LoginWorld, case: Mapping[str, Any], seen: Seen) -> None:
     browser = _password_only(world, "198.51.100.107")
-    _, state = world.start_broker_login(browser, "rmoney")
-    world.fakes.rmoney_feed_account = str(case["given"]["market_data_account"])
+    _, state = world.start_broker_login(browser, "compositedge")
+    world.fakes.xts_feed_account = str(case["given"]["market_data_account"])
     poster, answer = _xts_post(world, state, "198.51.100.107")
     seen.note(f"another account: {answer.status_code} {answer.headers.get('Location', '')}")
     seen.expect(
@@ -182,7 +182,7 @@ def xts_other_account(world: LoginWorld, case: Mapping[str, Any], seen: Seen) ->
 @check("xts-post-without-cookie-needs-its-state")
 def xts_post_without_cookie(world: LoginWorld, case: Mapping[str, Any], seen: Seen) -> None:
     browser = _password_only(world, "198.51.100.108")
-    _, state = world.start_broker_login(browser, "rmoney")
+    _, state = world.start_broker_login(browser, "compositedge")
     poster, answer = _xts_post(world, None, "198.51.100.108")
     seen.expect(
         not _stored_token(), f"a post-back with no state stored a session ({answer.status_code})"
