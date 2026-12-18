@@ -621,6 +621,10 @@ def test_a_stop_loss_exit_refused_for_an_unreadable_mode_keeps_the_stop_for_the_
 REPO = Path(__file__).resolve().parent.parent
 NOT_APPLICATION_CODE = {".git", ".venv", "node_modules", "frontend", "test", "docs", "db", "log"}
 MODE_READERS = {
+    "evals/cache/accounts.py": "empties the mode cache so a cache eval case starts cold, and sends no order",
+    "evals/cache/events.py": "checks that a mode switch reaches the next mode read, and sends no order",
+    "evals/cache/performance.py": "times the mode read on the cache eval's replay of order requests, and sends no order",
+    "evals/cache/stale_fill.py": "stages a mode read across a mode switch to prove the cache is not refilled stale, and sends no order",
     "database/auth_db.py": "defines get_order_mode and owns its cache",
     "services/order_router_service.py": "the helper every order path reads the mode through",
     "blueprints/apikey.py": "shows the mode on the API Key page and sends no order",
@@ -712,6 +716,8 @@ def test_every_mode_read_is_keyed_by_the_user():
             keys[relative] = reads
 
     assert keys == {
+        "evals/cache/events.py": [("account.name", None)],
+        "evals/cache/performance.py": [("name", None)],
         "services/order_router_service.py": [("user_id", "verify_api_key(api_key)")],
         "blueprints/apikey.py": [("login_username", "session['user']")],
         "evals/security/identity.py": [("OTHER", None)],
