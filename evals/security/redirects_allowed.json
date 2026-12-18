@@ -1,0 +1,33 @@
+{
+  "scan_folders": [
+    "blueprints",
+    "restx_api",
+    "utils",
+    "services",
+    "mcp"
+  ],
+  "scan_files": [
+    "app.py"
+  ],
+  "admin_limit": {
+    "blueprint": "admin_bp",
+    "method": "POST",
+    "url": "/admin/api/freeze/upload",
+    "tries": 12
+  },
+  "targets": {
+    "blueprints/auth.py configure_smtp url_for('auth.change_password') + '?tab=smtp'": "A fixed path on this site with a fixed tab.",
+    "blueprints/auth.py reset_password_email f'/reset-password?token={token}&email={reset_email}&verified=true'": "A path on this site: the email link's own token and address are carried to the React reset page, never a host.",
+    "blueprints/brlogin.py _broker_callback aliceblue_login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
+    "blueprints/brlogin.py _broker_callback login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
+    "blueprints/brlogin.py _broker_callback shoonya_login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
+    "blueprints/brlogin.py _broker_callback tradesmart_login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
+    "blueprints/brlogin.py _broker_callback xts_login_url('rmoney', os.getenv('BROKER_API_KEY') or '', callback_url, state_for('rmoney'))": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
+    "blueprints/brlogin.py _broker_callback zebu_login_url": "The broker's own sign-in page, built from the configured broker API key and callback, not from the request.",
+    "blueprints/brlogin.py _refuse_login login_error_address(code)": "login_error_address builds a path on this site from a fixed error code.",
+    "blueprints/mcp_oauth.py _oauth_redirect target": "The OAuth client's redirect_uri, exact matched against the URIs that client registered before any redirect.",
+    "blueprints/python_strategy.py new_strategy request.url": "The page the form was posted to, reloaded after a refused upload; request.url is this site's own address for the request.",
+    "utils/auth_utils.py _refused_login login_error_address(code, broker)": "login_error_address builds a path on this site from a fixed error code and the configured broker.",
+    "utils/auth_utils.py handle_auth_failure login_error_address('login_failed')": "login_error_address builds a path on this site from a fixed error code."
+  }
+}

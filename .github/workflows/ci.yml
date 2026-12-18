@@ -124,6 +124,7 @@ jobs:
             test/test_broker_credential_logging.py \
             test/test_option_symbol_service_validation.py \
             test/test_fyers_hsm_price_precision.py \
+            test/test_zerodha_currency_price_divisor.py \
             test/test_graceful_shutdown.py \
             test/test_flattrade_data_silence_watchdog.py \
             test/test_requirements_parity.py \
@@ -143,6 +144,7 @@ jobs:
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
+            test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
@@ -183,10 +185,19 @@ jobs:
             test/test_agent_chatgpt_wiring.py \
             test/test_agent_model_catalog.py \
             test/test_agent_litellm_tokenizers.py \
+            test/test_eval_login.py \
             test/test_eval_trading.py \
+            test/test_eval_cache.py \
+            test/test_eval_cache_inventory.py \
+            test/test_eval_cache_correctness.py \
             test/test_eval_views.py \
             test/test_eval_math.py \
             test/test_evals_framework.py \
+            test/test_eval_security.py \
+            test/test_eval_security_ssrf.py \
+            test/test_eval_security_secrets.py \
+            test/test_eval_security_injection.py \
+            test/test_eval_security_hygiene.py \
             test/test_chatgpt_sign_in_tool.py \
             test/test_agent_litellm_import_race.py \
             test/test_migrate_chatgpt_plan_sign_in.py \
@@ -199,8 +210,11 @@ jobs:
             test/test_agent_mcp_oauth_refresh.py \
             test/test_agent_mcp_oauth_connectors.py \
             test/test_agent_mcp_oauth_sign_in_methods.py \
+            test/test_agent_mcp_oauth_sdk_servers.py \
             test/test_agent_inline_media.py \
             test/test_agent_mcp_apps.py \
+            test/test_agent_connector_call_size.py \
+            test/test_agent_prose_after_steps.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
             test/test_migrate_agent_mcp_connectors.py \
@@ -278,6 +292,7 @@ jobs:
             test/test_agent_reports.py \
             test/test_agent_report_delivery.py \
             test/test_agent_chat_apps.py \
+            test/test_agent_chat_app_stop.py \
             test/test_agent_whatsapp_chat.py \
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
@@ -314,6 +329,13 @@ jobs:
           uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
             test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
             test/test_nubra_margin.py \
+            -v --timeout=60
+      - name: Run the RMoney broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_rmoney_auth.py test/test_rmoney_feed_session.py \
+            test/test_rmoney_history_slices.py test/test_rmoney_margin_api.py \
+            test/test_rmoney_master_contract.py test/test_rmoney_order_adapter.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -598,10 +620,18 @@ jobs:
           test/test_agent_chatgpt_oauth.py
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
+          test/test_eval_login.py
           test/test_eval_trading.py
+          test/test_eval_cache_inventory.py
+          test/test_eval_cache_correctness.py
           test/test_eval_views.py
           test/test_eval_math.py
           test/test_evals_framework.py
+          test/test_eval_security.py
+          test/test_eval_security_ssrf.py
+          test/test_eval_security_secrets.py
+          test/test_eval_security_injection.py
+          test/test_eval_security_hygiene.py
           test/test_chatgpt_sign_in_tool.py
           test/test_migrate_chatgpt_plan_sign_in.py
           test/test_agent_mcp_connectors.py
@@ -681,6 +711,7 @@ jobs:
           test/test_agent_reports.py
           test/test_agent_report_delivery.py
           test/test_agent_chat_apps.py
+          test/test_agent_chat_app_stop.py
           test/test_agent_whatsapp_chat.py
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py

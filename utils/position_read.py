@@ -43,6 +43,7 @@ BROKER_DISPLAY_NAMES = {
     "aliceblue": "Alice Blue",
     "angel": "Angel One",
     "arrow": "Arrow",
+    "coindcx": "CoinDCX",
     "compositedge": "CompositEdge",
     "definedge": "Definedge",
     "deltaexchange": "Delta Exchange",

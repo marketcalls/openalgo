@@ -39,6 +39,7 @@ from services.agent.backtest import card as backtest_card
 from services.agent.channel_approvals import Waiting
 from services.agent.commands import asking as command_asking
 from services.agent.engines import approvals as engine_approvals
+from services.agent.frames import prose_after_step
 from services.agent.tools import flow_gen, openscript_gen, skill_card, strategy_gen
 from services.agent.tools.mcp import CONNECTOR_CARD, MCP_ACTION_TOOL
 from services.agent.tools.orders import MUTATING_TOOLS
@@ -172,6 +173,7 @@ class Reading:
     error: str | None = None
     told: bool = False
     drawn: bool = False
+    step_since_text: bool = False
 
     def flush(self, messenger: Messenger) -> None:
         """Send the words so far, so what comes next reads after them."""
@@ -459,7 +461,13 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
     for frame in frames:
         kind = frame.get("type")
         if kind == "token":
-            reading.text.append(str(frame.get("delta") or ""))
+            delta = str(frame.get("delta") or "")
+            if delta and reading.step_since_text:
+                delta = prose_after_step("".join(reading.text), delta)
+                reading.step_since_text = False
+            reading.text.append(delta)
+        elif kind == "tool_start":
+            reading.step_since_text = True
         elif kind == "question":
             reading.questions.append(question_lines(frame))
         elif kind in ("confirm", "engine_request"):

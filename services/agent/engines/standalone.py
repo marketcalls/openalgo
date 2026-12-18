@@ -43,6 +43,8 @@ CHUNK_BYTES = 1 << 20
 CONNECT_TIMEOUT_S = 30.0
 READ_TIMEOUT_S = 60.0
 MAX_REDIRECTS = 5
+CODESIGN = "/usr/bin/codesign"
+CODESIGN_TIMEOUT_S = 120.0
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
@@ -126,6 +128,67 @@ def _digest_of(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+def run_codesign(args: list[str]) -> int | None:
+    """``codesign``'s exit status for ``args``, None when it could not run. Real threads only."""
+    try:
+        cwd, _tmp = procs.probe_dirs()
+    except procs.ScratchRootError:
+        return None
+    env = procs.child_env(None, "path_probe", search_path="/usr/bin", tmp_dir=None)
+    answer = procs.run_probe(
+        [CODESIGN, *args], env=env, cwd=cwd, timeout=CODESIGN_TIMEOUT_S, purpose="path_probe"
+    )
+    return None if answer.timed_out or answer.error else answer.returncode
+
+
+def _signer_requirement(team: str) -> str:
+    return " and ".join(
+        (
+            "=anchor apple generic",
+            "certificate 1[field.1.2.840.113635.100.6.2.6] exists",
+            "certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+            f'certificate leaf[subject.OU] = "{team}"',
+        )
+    )
+
+
+_signers: dict[tuple[int, int, int, int, int], bool] = {}
+_signers_lock = real_threading.Lock()
+
+
+def forget_signers() -> None:
+    """Ask ``codesign`` again for every program, as at a start of OpenAlgo."""
+    with _signers_lock:
+        _signers.clear()
+
+
+def _signed_by_maker(release: Release, platform_key: str, program: Path) -> bool:
+    """Whether ``program`` may run on this platform: off macOS, or with no team
+    pinned, always; on macOS only while ``codesign`` finds the pinned team's
+    Developer ID on it, asked once per start of OpenAlgo for the same unchanged
+    file, wherever it moved. A ``codesign`` that could not run refuses the
+    program this time and is asked again at the next use."""
+    team = release.mac_team_id
+    if team is None or not platform_key.startswith("darwin-"):
+        return True
+    try:
+        info = os.lstat(program)
+    except OSError:
+        return False
+    key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    with _signers_lock:
+        known = _signers.get(key)
+    if known is not None:
+        return known
+    code = run_codesign(["--verify", "--strict", "-R", _signer_requirement(team), str(program)])
+    if code is None:
+        return False
+    signed = code == 0
+    with _signers_lock:
+        _signers[key] = signed
+    return signed
+
+
 def _pinned(release: Release, platform_key: str) -> set[str]:
     asset = release.assets.get(platform_key)
     pinned = {asset.program_sha256} if asset is not None else set()
@@ -153,7 +216,7 @@ def verified_program(spec: EngineSpec, source: Mapping[str, str] | None = None) 
     pinned = _pinned(release, platform_key)
     for version in _versions(programs_root(source) / spec.kind):
         program = version / "bin" / program_name(spec, platform_key)
-        if _digest_of(program) in pinned:
+        if _digest_of(program) in pinned and _signed_by_maker(release, platform_key, program):
             return program
     return None
 
@@ -262,7 +325,9 @@ def install(
     if release is None or asset is None:
         raise InstallRefused(f"OpenAlgo has no {spec.title} of its own for this system.")
     target = program_path(spec, release.version, source)
-    if _digest_of(target) == asset.program_sha256:
+    if _digest_of(target) == asset.program_sha256 and _signed_by_maker(
+        release, release_platform(), target
+    ):
         return target
     kind_folder = programs_root(source) / spec.kind
     try:
@@ -288,6 +353,10 @@ def install(
             _take_program(archive, asset, program)
             if not procs.IS_WINDOWS:
                 os.chmod(program, 0o755)
+            if not _signed_by_maker(release, release_platform(), program):
+                raise InstallRefused(
+                    f"The downloaded {spec.title} is not signed by its maker, so nothing was installed."
+                )
             final = target.parent.parent
             if final.exists():
                 shutil.rmtree(final)

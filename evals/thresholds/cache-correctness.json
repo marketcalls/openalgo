@@ -1,0 +1,46 @@
+{
+  "suite": "cache-correctness",
+  "gate": {
+    "hard": false,
+    "reason": "A cache keyed by part of an identity or answering a stale or unbounded quote misleads a trader, but none of these places or routes an order by itself; the hard gates for caches are in cache-freshness."
+  },
+  "ratchet": [
+    {
+      "measurement": "position-keys-carry-product.keys_without_product",
+      "target": 0,
+      "reason": "Position, trade and holding containers keyed without product (#2180); the known failure stays until PR 2181 lands, and the count may not grow meanwhile."
+    },
+    {
+      "measurement": "symbol-cache-load-invariant.entries_lost",
+      "target": 0,
+      "reason": "Rows a token-keyed index of the symbol cache loses on the collision fixture (#1778); it may not grow while PR 1798 is open."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "symbol-cache-load-invariant",
+      "issue": "#1778 (PR 1798 open)",
+      "reason": "database/token_db_enhanced.py _build_snapshot still fills primary (snap.symbols) and by_token keyed by token alone, so 6 of 12 rows sharing tokens are lost from both, and BrokerSymbolCache.get_symbol_data looks a row up by token alone."
+    },
+    {
+      "id": "position-keys-carry-product",
+      "issue": "#2180 (PR 2181 open)",
+      "reason": "blueprints/pnltracker.py get_pnl_data groups trades (line 371) and current positions (line 267) by symbol and exchange without product, so a carried NRML position and an MIS round trip on one contract merge."
+    },
+    {
+      "id": "ltp-age-limit",
+      "issue": "no issue yet: found by the cache-correctness suite",
+      "reason": "services/market_data_service.py get_ltp returns the cached LTP whatever its age; only the cleanup loop drops an entry, after 3600 s idle on a 300 s cycle, so an LTP up to about 65 minutes old is served as current."
+    },
+    {
+      "id": "market-data-cache-bounded",
+      "issue": "no issue yet: found by the cache-correctness suite",
+      "reason": "MarketDataService.market_data_cache and MarketDataValidator.last_known_prices are plain dicts with no bound and no TTL; every symbol ever ticked stays until the hourly cleanup, whatever its subscribers."
+    },
+    {
+      "id": "mode-superset-fan-out",
+      "issue": "#1453 class ws-subscription-state-drift; no issue for quote subscribers yet",
+      "reason": "services/market_data_service.py _mode_to_event_types(3) returns depth and ltp but not quote, so a depth packet never reaches a quote subscriber, priority or legacy, although depth includes quote."
+    }
+  ]
+}

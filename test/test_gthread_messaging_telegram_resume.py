@@ -328,7 +328,7 @@ def test_flood_control_at_boot_waits_as_long_as_telegram_says(store, fake, start
     boot(svc)
     wait_until(lambda: svc.is_running, "the bot to resume")
 
-    assert 36 < waits[0] <= 37
+    assert 36 < waits[0] <= 37 + FLOAT_SLACK_S
     assert (
         "Telegram bot was running before the restart and was told by Telegram to wait "
         "before connecting (attempt 1). Trying again in 37 s, as Telegram asked."
@@ -485,15 +485,21 @@ def _seconds_left_in_flood_answer(message):
     return int(answer.group(1))
 
 
-def _start_told_to_wait(svc):
-    """Start Bot's answer and the whole seconds it may name: the wait left, rounded up as the
-    answer rounds it, at some moment while Start Bot ran."""
+def _told_the_wait_left(svc, call):
+    """What ``call`` returns and the whole seconds it may name: the wait left, rounded up as the
+    service rounds it, at some moment while ``call`` ran."""
     before = time.monotonic()
-    ok, message = svc.start_bot()
+    said = call()
     after = time.monotonic()
     retry_at = svc._retry_wait.retry_at
-    assert retry_at - after <= LONG_WAIT_S + FLOAT_SLACK_S, "the wait outlasts Telegram's"
-    return ok, message, range(math.ceil(retry_at - after), math.ceil(retry_at - before) + 1)
+    assert retry_at - after <= LONG_WAIT_S + FLOAT_SLACK_S, "the wait outlasts the one asked for"
+    return said, range(math.ceil(retry_at - after), math.ceil(retry_at - before) + 1)
+
+
+def _start_told_to_wait(svc):
+    """Start Bot's answer and the whole seconds it may name."""
+    (ok, message), left = _told_the_wait_left(svc, svc.start_bot)
+    return ok, message, left
 
 
 def test_start_bot_during_flood_control_keeps_the_wait_and_says_how_long(store, fake, started):
@@ -928,12 +934,13 @@ def test_the_status_route_says_when_the_next_attempt_is(store, fake, started, mo
 
     view = inspect.unwrap(telegram_bp.bot_status)
     with Flask(__name__).test_request_context("/telegram/bot/status"):
-        data = view().get_json()["data"]
+        data, left = _told_the_wait_left(svc, lambda: view().get_json()["data"])
 
     assert data["is_running"] is False
     assert data["connection"]["state"] == "retrying"
     assert data["connection"]["attempt"] == 1
-    assert 0 < data["connection"]["retry_in_seconds"] <= LONG_WAIT_S
+    assert data["connection"]["retry_in_seconds"] in left
+    assert 0 < data["connection"]["retry_in_seconds"]
 
 
 NETWORK_WAIT = reconnect.RetryWait(attempt=3, retry_at=141.2)

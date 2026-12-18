@@ -10,6 +10,7 @@ import sys
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import pytest
@@ -590,6 +591,136 @@ class TestSqlCounter:
         assert counter.slow and all("canary-value" not in q.statement for q in counter.slow)
 
 
+class _Source:
+    """A value store and a read-through cache over it, with and without a fill generation."""
+
+    def __init__(self) -> None:
+        self.value = "old"
+        self.cache: dict[str, str] = {}
+        self.generation = 0
+
+    def load(self) -> str:
+        return self.value
+
+    def read_naive(self) -> str:
+        if "k" in self.cache:
+            return self.cache["k"]
+        value = self.load()
+        self.cache["k"] = value
+        return value
+
+    def read_guarded(self) -> str:
+        if "k" in self.cache:
+            return self.cache["k"]
+        generation = self.generation
+        value = self.load()
+        if generation == self.generation:
+            self.cache["k"] = value
+        return value
+
+    def write(self, value: str) -> None:
+        self.value = value
+        self.cache.clear()
+        self.generation += 1
+
+
+class TestStaging:
+    def test_a_write_staged_between_load_and_fill_shows_a_naive_cache_stale(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_naive)
+            source.write("new")
+            assert stage.finish() == "old"
+        assert source.read_naive() == "old"
+
+    def test_a_generation_refuses_the_staged_fill(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_guarded)
+            source.write("new")
+            assert stage.finish() == "old"
+        assert source.read_guarded() == "new"
+
+    def test_only_the_reader_is_held_and_the_seam_is_put_back(self):
+        from evals.common.staging import stage_call
+
+        source = _Source()
+        original = source.load
+        with stage_call(source, "load") as stage:
+            stage.start(source.read_naive)
+            assert source.load() == "old"
+            stage.finish()
+        assert source.load == original
+
+    def test_a_read_that_never_loads_is_reported(self):
+        from evals.common.staging import StagingError, stage_call
+
+        source = _Source()
+        source.cache["k"] = "cached"
+        with stage_call(source, "load") as stage, pytest.raises(StagingError):
+            stage.start(source.read_naive)
+
+    def test_a_staged_query_holds_after_its_statement_and_others_read_through(self):
+        from sqlalchemy import Column, Integer, String, create_engine
+        from sqlalchemy.orm import declarative_base, scoped_session, sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from evals.common.staging import stage_query
+
+        engine = create_engine(
+            "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
+        session = scoped_session(sessionmaker(bind=engine))
+        base: Any = declarative_base()
+        base.query = session.query_property()
+
+        class Row(base):
+            __tablename__ = "rows"
+            id = Column(Integer, primary_key=True)
+            mode = Column(String)
+
+        base.metadata.create_all(engine)
+        session.add(Row(id=1, mode="auto"))
+        session.commit()
+        with stage_query(Row, copy=lambda row: row.mode) as stage:
+            stage.start(lambda: Row.query.filter_by(id=1).first())
+            Row.query.filter_by(id=1).first().mode = "semi_auto"
+            session.commit()
+            assert stage.finish() == "auto"
+        assert "query" not in vars(Row)
+        assert Row.query.filter_by(id=1).first().mode == "semi_auto"
+        session.remove()
+
+
+class TestChildWorld:
+    def test_a_child_keeps_the_parents_ports_and_reads_no_env_file(self, tmp_path):
+        script = (
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "from evals.common.world import enter_child_world\n"
+            "guard = enter_child_world(Path(sys.argv[1]))\n"
+            "import dotenv\n"
+            "print(json.dumps({'port': os.environ['ZMQ_PORT'], 'dotenv': dotenv.load_dotenv(),"
+            " 'guarded': guard is not None}))\n"
+        )
+        env = {**os.environ, "ZMQ_PORT": "41234"}
+        finished = subprocess.run(
+            [sys.executable, "-c", script, str(tmp_path)],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        seen = json.loads(finished.stdout.strip().splitlines()[-1])
+        assert seen == {"port": "41234", "dotenv": False, "guarded": True}
+
+
 class TestNodeReports:
     def test_a_playwright_report_becomes_cases_with_measurements_and_artifacts(self):
         report = {
@@ -871,6 +1002,18 @@ class TestPortIsolation:
         assert world["WEBSOCKET_URL"] == f"ws://127.0.0.1:{world['WEBSOCKET_PORT']}"
         assert world["MCP_LOOPBACK_URL"] is None
 
+    def test_a_world_drops_inherited_broker_keys_and_keeps_the_order_feed_off(
+        self, tmp_path, restored_environ
+    ):
+        from evals.common.world import BROKER_KEYS, scratch_environment
+
+        for name in BROKER_KEYS:
+            os.environ[name] = "left-by-another-test"
+        os.environ["ORDER_UPDATES_ENABLED"] = "TRUE"
+        scratch_environment(tmp_path)
+        assert [name for name in BROKER_KEYS if name in os.environ] == []
+        assert os.environ["ORDER_UPDATES_ENABLED"] == "FALSE"
+
     def test_two_worlds_never_share_a_port(self, tmp_path, restored_environ):
         from evals.common.world import scratch_environment
 
@@ -943,3 +1086,97 @@ def test_the_runner_runs_the_trading_suite_and_writes_a_passing_scorecard(tmp_pa
     assert card["production_grade"] is None
     assert (tmp_path / "scorecard.md").read_text(encoding="utf-8").startswith("# Evals scorecard")
     assert (tmp_path / "evidence" / "trading" / "report.json").exists()
+
+
+class TestScratchWorldFolders:
+    def test_the_oauth_signing_keys_are_kept_in_the_world(self, tmp_path):
+        world = tmp_path / "world"
+        code = (
+            "import os, sys; from pathlib import Path; "
+            "from evals.common.world import scratch_environment; "
+            "scratch_environment(Path(sys.argv[1])); "
+            "from utils import oauth_keys; print(Path(oauth_keys.KEYS_DIR).resolve())"
+        )
+        finished = subprocess.run(
+            [sys.executable, "-c", code, str(world)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        assert Path(finished.stdout.strip().splitlines()[-1]) == (world / "oauth-keys").resolve()
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+class TestChildWorld:
+    def test_a_child_shares_the_world_and_has_no_network_or_dotenv(self, tmp_path, monkeypatch):
+        from evals.common.child import child_world
+
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{(tmp_path / 'shared.db').as_posix()}")
+        monkeypatch.setenv("API_KEY_PEPPER", "p" * 64)
+        out, port = tmp_path / "facts.json", _free_port()
+        target = "evals.fixtures.child_world:world_facts"
+        with child_world(
+            target, tmp_path, name="facts", args=(str(out), str(port)), port=port
+        ) as child:
+            assert child.running()
+            facts = json.loads(out.read_text(encoding="utf-8"))
+        assert not child.running()
+        assert facts["database"].endswith("shared.db") and facts["pepper"] == "p" * 64
+        assert "the network is closed" in facts["outside"]
+        assert facts["dotenv_loads"] is False
+
+    def test_a_child_that_exits_before_its_port_opens_is_a_failure_with_its_output(self, tmp_path):
+        from evals.common.child import ChildFailed, child_world
+
+        with pytest.raises(ChildFailed, match="No module named"):
+            with child_world(
+                "evals.no_such_module:run", tmp_path, name="broken", port=_free_port()
+            ):
+                pass
+
+
+class TestLiftedCreateApp:
+    def test_the_named_hooks_run_in_app_py_order_with_its_cookie_and_secret_settings(
+        self, monkeypatch
+    ):
+        from flask import Flask
+
+        from evals.common.app_hooks import lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "k" * 64)
+        monkeypatch.setenv("HOST_SERVER", "https://openalgo.example")
+        app = Flask("lifted")
+        names = lift_create_app(app, hook_names=["check_session_expiry", "drop_ended_sessions"])
+        assert names == ["drop_ended_sessions", "check_session_expiry"]
+        assert [hook.__name__ for hook in app.before_request_funcs[None]] == names
+        assert app.secret_key == "k" * 64
+        assert app.config["SESSION_COOKIE_SECURE"] is True
+        assert app.config["SESSION_COOKIE_NAME"] == "__Secure-session"
+        assert app.config["SESSION_COOKIE_SAMESITE"] == "Lax"
+
+    def test_create_apps_own_refusal_of_a_short_app_key_is_kept(self, monkeypatch):
+        from flask import Flask
+
+        from evals.common.app_hooks import lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "short")
+        with pytest.raises(RuntimeError, match="APP_KEY must be at least 32 characters"):
+            lift_create_app(Flask("short-key"))
+
+    def test_a_hook_app_py_does_not_have_is_refused(self, monkeypatch):
+        from flask import Flask
+
+        from evals.common.app_hooks import LiftError, lift_create_app
+
+        monkeypatch.setenv("APP_KEY", "k" * 64)
+        with pytest.raises(LiftError, match="no_such_hook"):
+            lift_create_app(Flask("missing"), hook_names=["no_such_hook"])

@@ -8,7 +8,9 @@ systemd unit, no browser install) for a checkout like the box's. It still
 stashes tracked changes on its own, its backup loop skips `health.db`, and it
 cannot restart the TTY-wrapped app, so the routine follows the same seven phases
 by hand. Sunday 6:00 AM IST is outside market hours, and the daily login routine
-(Indian brokers) runs at 8:00 AM afterwards.
+(Indian brokers) runs at 7:00 AM afterwards. The upgrade restarts only the
+OpenAlgo process, never the box, and never logs in to the broker: the daily
+routine does that.
 
 ## Steps
 
@@ -61,15 +63,15 @@ TS=$(date +%Y%m%d_%H%M%S)
    added, not their values.
 8. **Restart.** `nohup setsid script -qfec "uv run app.py" app.log >/dev/null 2>&1 &`,
    wait for `/auth/app-info`, check ports 5000 and 8765.
-9. **Re-login.** Indian broker: run the daily login steps
-   ([login-routines.md](login-routines.md)). Crypto broker: click
-   **Login with <Broker name>** on `/broker` once.
-10. **Verify** (from the upgrade procedure doc): new version in
-    `/auth/app-info`, dashboard shows the broker and master contract ready,
-    `POST /api/v1/ping` returns pong, a read-only quote works, a WebSocket
-    authenticate plus one subscribe on `ws://127.0.0.1:8765` succeeds, no new
-    entries in `log/errors.jsonl` if it exists, and the UI loads without
-    stale-chunk errors.
+9. **No broker login.** Leave the broker as the restart left it. Indian broker:
+   the 7:00 AM daily routine connects it ([login-routines.md](login-routines.md)).
+   Crypto broker: if the dashboard shows it disconnected, tell the user and
+   reconnect when they ask.
+10. **Verify** (from the upgrade procedure doc, without a broker session): new
+    version in `/auth/app-info`, ports 5000 and 8765 listening, migrations exited
+    0, no new entries in `log/errors.jsonl` if it exists, and the UI loads
+    without stale-chunk errors. The ping, quote and WebSocket subscribe checks
+    run after the daily login.
 11. **Companion packages.** Both are optional (install-and-run.md section 6), so
     update only the ones installed, each in a subshell so the working directory
     stays the checkout:
@@ -106,8 +108,8 @@ nohup setsid script -qfec "uv run app.py" app.log >/dev/null 2>&1 &
 Restore all stores and key folders together, never one selectively (the upgrade
 doc warns that a migration can change related state across stores). The reset is safe here only
 because step 1 refused to run on a dirty tree or another branch; if that check
-was skipped, stop and ask instead. Then log in again and report the exact error
-from the failed step.
+was skipped, stop and ask instead. Do not log in; report the exact error from
+the failed step and that the rollback completed.
 
 ## Routine prompt template
 
@@ -120,14 +122,13 @@ docs/design/30-upgrade-procedure/README.md for any change to the procedure.
 Stop and report without changing anything if the tree is dirty or not on main.
 Back up .env, keys/, db/agent-vault/, strategies/ and all six db stores before
 pulling. Never change APP_KEY, API_KEY_PEPPER, FERNET_SALT or broker
-credentials. On any failure after the backup and before the companion
-packages, roll back to the previous commit and backup, restart, and log in
-again. A companion package that fails is reported, not rolled back.
-After restart, reconnect the broker (daily login steps for an Indian broker,
-a single Login with <broker> for a crypto broker).
+credentials. Restart only the app, never the box. On any failure after the
+backup and before the companion packages, roll back to the previous commit and
+backup and restart the app. A companion package that fails is reported, not
+rolled back. Never log in to the broker; the 7:00 AM daily routine does that.
 
 Report to the user in a few lines: old and new OpenAlgo version, number of new
 commits, new .env keys added (names only), migrations result, SDK and
-openalgo-charts versions, broker connected yes/no. On failure: the step, the exact
+openalgo-charts versions. On failure: the step, the exact
 error, and confirmation that the rollback completed.
 ```

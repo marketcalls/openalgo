@@ -8,6 +8,7 @@ import {
   turnRefusal,
 } from '@/lib/agent/engines'
 import { modelProviders, RAIL_SECTIONS, type RailSection } from '@/lib/agent/modelProviders'
+import { typedMenuModel } from '@/lib/agent/typedModel'
 
 /** How many of an AI's models show before "Show all". */
 export const SUGGESTED = 4
@@ -40,6 +41,8 @@ export interface MenuAi {
   models: MenuModel[]
   /** Why none of its models can answer here now; null when one can. */
   refusal: string | null
+  /** How a model typed by hand is named, for an engine that runs models its list lacks. */
+  typed: CatalogAi['typed']
 }
 
 export interface MenuContext {
@@ -97,6 +100,7 @@ export function menuAis(
       section: provider.section,
       defaultName: null,
       models: provider.models.map((row) => fromRow(provider.key, row)),
+      typed: null,
     })
   }
   for (const ai of catalog ?? []) {
@@ -127,6 +131,7 @@ export function menuAis(
       section: ai.section,
       defaultName: ai.default,
       models: [...models, ...unlisted],
+      typed: ai.typed ?? null,
     })
   }
   const order = RAIL_SECTIONS.map((entry) => entry.section)
@@ -182,6 +187,8 @@ export function modelListing(
     const shown = ordered.filter((model) =>
       `${model.label} ${model.name}`.toLowerCase().includes(needle)
     )
+    const typed = typedMenuModel(ai, query)
+    if (typed) shown.push(typed)
     return { shown, hidden: 0, total, matches: shown.length }
   }
   if (expanded) return { shown: ordered, hidden: 0, total, matches: null }

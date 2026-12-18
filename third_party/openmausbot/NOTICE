@@ -109,6 +109,21 @@ The ported parts are:
   from src/components/McpAppsSwitch.tsx). The TypeScript parts stay
   TypeScript, changed to OpenAlgo's chat, theme, connector settings and
   Ask first rules.
+- OpenCode as an engine: its sign-ins and models shared with the trader's own
+  OpenCode, its permission and policy settings, its failure sentences, the
+  copy OpenAlgo installs for its own use with its checks and its macOS signer,
+  its model catalog read again on a schedule and a model typed by hand
+  (services/agent/engines/acp/opencode.py, services/agent/engines/standalone.py,
+  services/agent/engines/catalogs.py and the settle-and-list-again of
+  services/agent/engines/models.py, from server/drivers/acp/opencode-go.ts,
+  server/drivers/acp/opencode-unreached.ts,
+  server/drivers/acp/opencode-typed-model.ts,
+  server/drivers/acp/opencode-model-refresh.ts,
+  server/drivers/acp/opencode-probe.ts, server/drivers/acp/opencode-release.ts,
+  server/engine-standalone.ts, server/engine-install.ts and
+  shared/opencode-model-id.ts); and the menu row for a model typed by hand
+  (frontend/src/lib/agent/typedModel.ts, from shared/opencode-model-id.ts and
+  src/lib/model-choices.ts), which stays TypeScript.
 
 Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
 under the Apache License.

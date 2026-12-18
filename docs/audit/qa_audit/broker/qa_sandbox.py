@@ -4773,16 +4773,22 @@ def sec_margin(run: Runner) -> None:
 
     def margin_of(positions):
         d = run.ok(run.client.margin(positions=positions), "margin")["data"]
-        need_keys(d, ["total_margin_required", "span_margin", "exposure_margin"], "margin")
+        need_keys(d, ["total_margin_required"], "margin")
         return d
 
     def single():
         d = margin_of([leg(ce, "SELL")])
         need_nonzero(d["total_margin_required"], "total_margin_required")
-        for k in ("span_margin", "exposure_margin"):
-            as_num(d[k], k)
         run.note_limit("margin, 1 short option",
                        f"{as_num(d['total_margin_required'], 'm'):.0f}")
+        # A broker whose calculator returns one figure (RMoney's documents
+        # MarginRequired only) has no split to report: not a failure, and the
+        # missing fields are not invented.
+        absent = [k for k in ("span_margin", "exposure_margin") if k not in d]
+        if absent:
+            raise Warn(f"{run.env['broker']} returns a total only; no {', '.join(absent)}")
+        for k in ("span_margin", "exposure_margin"):
+            as_num(d[k], k)
 
     run.check("MG-01", single, endpoint="margin", exchange="NFO",
               expected="components present, total non-zero")

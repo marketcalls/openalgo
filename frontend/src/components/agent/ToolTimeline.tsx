@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/table'
 import {
   DECLINED_STEP_STATUS,
+  describeDrawing,
   describeRun,
   describeUsed,
   groupToolSteps,
@@ -381,6 +382,18 @@ const ToolRun = memo(function ToolRun({ tools, connector }: RunProps) {
   )
 }, sameRun)
 
+/** The one line a view shows while the model is still drawing it. */
+function DrawingLine({ connector, step }: { connector: string; step: number }) {
+  return (
+    <output className={PILL}>
+      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+      <span className="min-w-0 max-w-[480px] truncate font-medium leading-5">
+        {describeDrawing(connector, step)}
+      </span>
+    </output>
+  )
+}
+
 /**
  * A call's connector view, in place of its step, with the calls to the same
  * connector before it on one line. Where there is no chat to keep the view in,
@@ -397,21 +410,42 @@ function AppItem({ tool, app, used }: { tool: ToolCall; app: AgentMcpApp; used: 
   )
 }
 
+export interface McpAppCardsProps {
+  /** In dispatch order. */
+  tools: readonly ToolCall[]
+  /** True while the turn streams. */
+  live?: boolean
+  /** The answer's length so far, in UTF-16 code units. */
+  textLength?: number
+}
+
 /**
  * The turn's connector views alone, each under its line of the calls before
  * it, for a chat whose tool steps are hidden.
  *
  * @param tools - The turn's calls, in dispatch order.
+ * @param live - Whether the turn streams.
+ * @param textLength - The answer's length so far.
  */
-export function McpAppCards({ tools }: { tools: readonly ToolCall[] }) {
+export function McpAppCards({ tools, live = false, textLength = 0 }: McpAppCardsProps) {
   const { conversationId } = useViewHost()
-  const views = useMemo(() => groupToolSteps(tools).filter((item) => item.kind === 'app'), [tools])
+  const views = useMemo(
+    () =>
+      groupToolSteps(tools, live, textLength).filter(
+        (item) => item.kind === 'app' || item.kind === 'drawing'
+      ),
+    [tools, live, textLength]
+  )
   if (conversationId === null || views.length === 0) return null
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
-      {views.map((item) => (
-        <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
-      ))}
+      {views.map((item) =>
+        item.kind === 'app' ? (
+          <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
+        ) : item.kind === 'drawing' ? (
+          <DrawingLine key={item.id} connector={item.connector} step={item.step} />
+        ) : null
+      )}
     </div>
   )
 }
@@ -421,6 +455,8 @@ export interface ToolTimelineProps {
   tools: readonly ToolCall[]
   /** True while the turn streams, when an unfinished call is still running. */
   live?: boolean
+  /** The answer's length so far, in UTF-16 code units. */
+  textLength?: number
   className?: string
 }
 
@@ -429,14 +465,23 @@ export interface ToolTimelineProps {
  *
  * @param tools - In dispatch order.
  * @param live - Whether the turn is still streaming.
+ * @param textLength - The answer's length so far.
  */
-export function ToolTimeline({ tools, live = false, className }: ToolTimelineProps) {
-  const items = useMemo(() => groupToolSteps(tools), [tools])
+export function ToolTimeline({
+  tools,
+  live = false,
+  textLength = 0,
+  className,
+}: ToolTimelineProps) {
+  const items = useMemo(() => groupToolSteps(tools, live, textLength), [tools, live, textLength])
   if (items.length === 0) return null
   return (
     <div className={cn('flex min-w-0 flex-col items-start gap-1', className)}>
       {items.map((item) => {
         if (item.kind === 'run') return <ToolRun key={item.id} tools={item.tools} />
+        if (item.kind === 'drawing') {
+          return <DrawingLine key={item.id} connector={item.connector} step={item.step} />
+        }
         if (item.kind === 'app') {
           return <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
         }

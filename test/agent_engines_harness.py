@@ -282,6 +282,7 @@ def scratch_agent_db(monkeypatch, tmp_path: Path):
 
     from database import agent_db
     from services.agent import settings as agent_settings
+    from services.agent.engines import keys as engine_keys
 
     engine = create_engine(f"sqlite:///{(tmp_path / 'agent.db').as_posix()}", poolclass=NullPool)
     agent_db.Base.metadata.create_all(engine)
@@ -289,6 +290,7 @@ def scratch_agent_db(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(agent_db, "db_session", session)
     monkeypatch.setattr(agent_db, "engine", engine)
     agent_settings.invalidate_cache()
+    engine_keys.forget()
     agent_db.clear_agent_cache()
 
     def cleanup() -> None:

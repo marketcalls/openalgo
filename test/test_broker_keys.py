@@ -2476,29 +2476,41 @@ def test_an_iifl_capital_answer_without_its_state_never_completes(
     assert completed == []
 
 
-def test_an_rmoney_login_still_starts_at_the_callback(stores, environment, monkeypatch):
-    """RMoney's callback builds its sign-in address when opened with no answer,
-    which carries no state yet: the browser that pressed Connect gets in, with
-    its own state on the return address, and any other browser does not."""
-    from urllib.parse import parse_qs, unquote, urlparse
-
+def test_an_rmoney_login_starts_at_the_callback_with_saved_keys(
+    stores, environment, completed, monkeypatch
+):
+    """RMoney has no OAuth redirect: the callback signs in with the saved key and
+    secret, for the browser that pressed Connect and no other."""
     monkeypatch.setenv("VALID_BROKERS", "rmoney")
     keys_db.save_broker_keys("rmoney", {"api_key": "rm-app", "api_secret": "rm-sec"}, None)
     app = _app()
-    app.broker_auth_functions = {"rmoney_auth": lambda *args: (None, None)}
+    app.broker_auth_functions = {"rmoney_auth": lambda *args: ("tok", "feed", "AB1", None)}
     client = _signed_in(app)
     client.post("/auth/broker/login", json={"broker": "rmoney"})
 
     other = _signed_in(app).get("/rmoney/callback")
     start = client.get("/rmoney/callback")
 
-    return_url = unquote(parse_qs(urlparse(start.headers["Location"]).query)["returnURL"][0])
-    with client.session_transaction() as sess:
-        state = sess["broker_login"]["state"]
-    assert return_url.endswith(f"/rmoney/callback?state={state}")
+    assert start.get_data(as_text=True) == "logged in"
+    assert completed == [("tok", USER, "rmoney")]
     assert (
         other.headers["Location"].split("&broker=")[0].endswith("/broker?error=login_not_started")
     )
+
+
+def test_a_refused_rmoney_login_is_reported(stores, environment, completed, monkeypatch):
+    monkeypatch.setenv("VALID_BROKERS", "rmoney")
+    keys_db.save_broker_keys("rmoney", {"api_key": "rm-app", "api_secret": "rm-sec"}, None)
+    app = _app()
+    app.broker_auth_functions = {
+        "rmoney_auth": lambda *args: (None, None, None, "API error: Invalid appKey")
+    }
+    client = _signed_in(app)
+    client.post("/auth/broker/login", json={"broker": "rmoney"})
+
+    client.get("/rmoney/callback")
+
+    assert completed == []
 
 
 # --------------------------------------------------------------------------
@@ -3540,71 +3552,6 @@ def test_a_dhan_login_whose_account_dhan_did_not_confirm_is_refused(dhan, comple
         answer = dhan.client.post("/dhan/callback", data={"access_token": "x" * 200}, headers=JSON)
         assert answer.get_json()["code"] == "account_unverified"
     assert completed == []
-
-
-def _rmoney_login(monkeypatch, profile, feed_user, label):
-    import broker.rmoney.api.auth_api as rmoney
-
-    monkeypatch.setenv("VALID_BROKERS", "rmoney")
-    keys_db.save_broker_keys(
-        "rmoney",
-        {"api_key": "app", "api_secret": "s", "api_key_market": "m", "api_secret_market": "ms"},
-        None,
-    )
-    asked = []
-
-    def get(url, headers=None, **kwargs):
-        asked.append((url, headers.get("authorization")))
-        return SimpleNamespace(status_code=200, json=lambda: profile)
-
-    monkeypatch.setattr(rmoney, "get_httpx_client", lambda: SimpleNamespace(get=get))
-    monkeypatch.setattr(rmoney, "get_feed_token", lambda: ("feed-token", feed_user, None))
-    app = _app()
-    app.broker_auth_functions = {"rmoney_auth": rmoney.authenticate_broker}
-    client = _signed_in(app)
-    client.post("/auth/broker/login", json={"broker": "rmoney"})
-    answer = client.post(
-        f"/rmoney/callback?state={_state_of(client)}",
-        data="session=" + json.dumps({"token": "token-for-A", "userID": label}),
-        content_type="application/x-www-form-urlencoded",
-    )
-    return answer, asked
-
-
-def test_an_rmoney_token_is_held_to_the_account_rmoney_names_for_it(
-    stores, environment, completed, monkeypatch
-):
-    """AUDIT N05. The account compared with the market data keys was the label
-    posted beside the token: a token of account A labelled B passed."""
-    profile = {"type": "success", "result": {"ClientId": "A"}}
-
-    forged, asked = _rmoney_login(monkeypatch, profile, feed_user="B", label="B")
-
-    assert asked and asked[0][0].endswith("/user/profile") and asked[0][1] == "token-for-A"
-    assert forged.headers["Location"] == "/broker?error=account_mismatch&broker=rmoney"
-    assert completed == []
-
-
-def test_an_rmoney_token_whose_account_is_not_named_is_refused(
-    stores, environment, completed, monkeypatch
-):
-    answer, _ = _rmoney_login(
-        monkeypatch, {"type": "error", "description": "Invalid token"}, feed_user="A", label="A"
-    )
-
-    assert answer.headers["Location"] == "/broker?error=account_unverified&broker=rmoney"
-    assert completed == []
-
-
-def test_an_rmoney_login_for_the_market_data_account_completes(
-    stores, environment, completed, monkeypatch
-):
-    answer, _ = _rmoney_login(
-        monkeypatch, {"type": "success", "result": {"ClientId": "A"}}, feed_user="A", label=""
-    )
-
-    assert answer.get_data(as_text=True) == "logged in"
-    assert completed == [("token-for-A", USER, "rmoney")]
 
 
 def test_the_session_identity_comes_from_one_read_of_the_stored_row(stores, commit):

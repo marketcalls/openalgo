@@ -7,10 +7,12 @@ import pandas as pd
 import pytz
 from flask import session
 
-from broker.rmoney.api.auth_api import get_feed_token as refresh_feed_token
+from broker.rmoney.api.auth_api import current_feed_token
+from broker.rmoney.api.auth_api import shared_feed_token as refresh_feed_token
 from broker.rmoney.baseurl import MARKET_DATA_URL
 from broker.rmoney.database.master_contract_db import SymToken, db_session
 from database.auth_db import get_feed_token
+from database.market_calendar_db import get_market_timings_for_date
 from database.token_db import get_br_symbol, get_brexchange, get_oa_symbol
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
@@ -79,11 +81,119 @@ def get_api_response(endpoint, auth, method="GET", payload="", feed_token=None, 
         raise
 
 
+#: Index history follows its exchange's session in the market calendar.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
+
+
+def _session_window(day, exchange, cache):
+    """The exchange's session on `day` as epoch seconds, from OpenAlgo's market calendar.
+
+    None when the calendar has no session that day or cannot be read: no
+    session time is assumed here.
+    """
+    key = (day, exchange)
+    if key not in cache:
+        window = None
+        calendar_exchange = _CALENDAR_EXCHANGE.get(exchange, exchange)
+        try:
+            for row in get_market_timings_for_date(day) or []:
+                if (
+                    row.get("exchange") == calendar_exchange
+                    and row.get("start_time")
+                    and row.get("end_time")
+                ):
+                    window = (int(row["start_time"]) // 1000, int(row["end_time"]) // 1000)
+                    break
+        except Exception:
+            logger.exception(f"Market timings for {day} could not be read")
+        cache[key] = window
+    return cache[key]
+
+
+def _bar_starts(stamps, interval_seconds, exchange):
+    """Start of each intraday bar, on the grid anchored at the session open.
+
+    RMoney stamps a finished bar with its last second (11:14:59 for the 11:13
+    to 11:14:59 two-minute bar) and the bar still forming with the time of its
+    latest tick. Rounding both down to the clock gave 2m, 10m and 30m bars off
+    the open's grid (NSE opens 09:15, so 30m bars start 09:15 and 09:45, not
+    09:30) and put the finished bar and the forming one on one label, a
+    duplicate timestamp /trading cannot draw. A finished bar is placed by its
+    start, the forming one by its stamp, both on the grid. A day the calendar
+    does not cover falls back to the clock.
+
+    Args:
+        stamps: Series of datetimes (IST wall time as UTC) as sent.
+        interval_seconds: The bar length.
+        exchange: OpenAlgo exchange, for the calendar.
+
+    Returns:
+        Series of datetimes, the bar starts.
+    """
+    windows = {}
+    out = []
+    for ts in stamps:
+        epoch = int(ts.value // 10**9)
+        finished = epoch % 60 == 59
+        inside = epoch + 1 - interval_seconds if finished else epoch
+        # `ts` is already shifted to IST wall time minus 5:30 = UTC; the calendar
+        # day is the IST day.
+        day = (ts + pd.Timedelta(hours=5, minutes=30)).date()
+        window = _session_window(day, exchange, windows)
+        anchor = window[0] if window and window[0] <= inside else 0
+        start = anchor + ((inside - anchor) // interval_seconds) * interval_seconds
+        out.append(pd.Timestamp(start, unit="s"))
+    return pd.Series(out, index=stamps.index)
+
+
+def _fit_to_session(df, exchange):
+    """Fold bars at or after the session close into the day's last session bar.
+
+    /trading builds 2m, 45m, 3h and 4h from the broker's own bars by session
+    and refuses the whole history over one bar outside it ("Unknown source
+    candle boundaries"). RMoney sends bars after the close: NSE and BSE cash
+    1m bars at 15:38 and 15:39, and index bars from 15:30. Their trades are
+    kept, in the last bar of the session (high, low, close, volume). A day
+    the calendar does not cover keeps every bar as sent.
+    """
+    if df.empty:
+        return df
+    days = (
+        pd.to_datetime(df["timestamp"], unit="s", utc=True).dt.tz_convert("Asia/Kolkata").dt.date
+    )
+    windows = {}
+    rows = []
+    last_index = {}
+    outside = 0
+    for row, day in zip(df.to_dict("records"), days, strict=True):
+        window = _session_window(day, exchange, windows)
+        stamp = int(row["timestamp"])
+        if window is None or stamp < window[1]:
+            rows.append(row)
+            last_index[day] = len(rows) - 1
+            continue
+        outside += 1
+        i = last_index.get(day)
+        if i is None:
+            continue
+        last = rows[i]
+        last["high"] = max(last["high"], row["high"])
+        last["low"] = min(last["low"], row["low"])
+        last["close"] = row["close"]
+        last["volume"] = last["volume"] + row["volume"]
+    if not outside:
+        return df
+    logger.info(f"HISTORY API - Folded {outside} bar(s) after the {exchange} close into the session")
+    return pd.DataFrame(rows, columns=df.columns)
+
+
 class BrokerData:
     def __init__(self, auth_token, feed_token=None, user_id=None):
         """Initialize RMoney XTS data handler with authentication token"""
         self.auth_token = auth_token
-        self.feed_token = feed_token
+        # The shared market-data session wins over the token stored at login,
+        # which a later login has usually replaced.
+        self.feed_token = current_feed_token() or feed_token
         self.user_id = user_id
 
         # Map common timeframe format to RMoney XTS intervals
@@ -103,7 +213,7 @@ class BrokerData:
     def _refresh_feed_token(self):
         """Refresh the feed token when it expires"""
         try:
-            new_feed_token, user_id, error = refresh_feed_token()
+            new_feed_token, user_id, error = refresh_feed_token(stale=self.feed_token)
             if error:
                 logger.error(f"Failed to refresh feed token: {error}")
                 return False
@@ -642,8 +752,20 @@ class BrokerData:
             dfs = []
             current_start = from_date
 
+            # RMoney answers a long window in one request (30 years of daily bars
+            # in 0.1s; a year of 1m bars in 1s), so the old 7-day slices only
+            # multiplied calls: 30 years of D took ~1,500 requests and 85s, and
+            # the /trading Y chart gave up. Daily goes in one request; intraday
+            # in 90-day slices, well inside what was tried.
+            slice_days = 90
+
             while current_start <= to_date:
-                current_end = min(current_start + timedelta(days=6), to_date)
+                if compression_value == "D":
+                    # The whole window, ending at 23:59:59: RMoney refuses a
+                    # window whose end equals its start (a single day).
+                    current_end = to_date
+                else:
+                    current_end = min(current_start + timedelta(days=slice_days - 1), to_date)
 
                 # RMoney expects MMM DD YYYY HHMMSS in IST
                 from_str = current_start.strftime("%b %d %Y %H%M%S")
@@ -811,6 +933,11 @@ class BrokerData:
                         )
                     else:
                         raise Exception("No Touchline data in quote")
+            if not dfs:
+                # Nothing traded in the window: an empty series, not an error.
+                return pd.DataFrame(
+                    columns=["timestamp", "open", "high", "low", "close", "volume"]
+                )
             final_df = pd.concat(dfs, ignore_index=True)
 
             # Sort by timestamp and remove duplicates
@@ -832,10 +959,16 @@ class BrokerData:
                 # For intraday data, subtract 5:30 hours to get to IST
                 final_df["timestamp"] = final_df["timestamp"] - pd.Timedelta(hours=5, minutes=30)
 
-                # Round timestamps down to the start of each candle interval
+                # Label each bar with its start, on the grid the session opens on.
                 interval_minutes = int(compression_value) // 60 if compression_value != "D" else 0
                 if interval_minutes > 0:
-                    final_df["timestamp"] = final_df["timestamp"].dt.floor(f"{interval_minutes}min")
+                    final_df["timestamp"] = _bar_starts(
+                        final_df["timestamp"], int(compression_value), exchange
+                    )
+                    # A bar is sent once per start; the newest wins.
+                    final_df = final_df.drop_duplicates("timestamp", keep="last").reset_index(
+                        drop=True
+                    )
 
             # Convert back to Unix timestamp
             final_df["timestamp"] = final_df["timestamp"].astype("int64") // 10**9
@@ -843,6 +976,28 @@ class BrokerData:
             # Ensure numeric columns are properly typed
             numeric_columns = ["open", "high", "low", "close", "volume"]
             final_df[numeric_columns] = final_df[numeric_columns].apply(pd.to_numeric)
+
+            # Drop candles that cannot be drawn: a price at or below zero, or a
+            # wick that excludes the open or close. RMoney sends the previous
+            # day's close as the close of some index daily bars (NIFTY 2025-08-18:
+            # close 24631.30 against a 1m last close of 24884.05), and one such
+            # bar makes /trading refuse the whole series.
+            prices = final_df[["open", "high", "low", "close"]]
+            invalid = (
+                (prices <= 0).any(axis=1)
+                | prices.isna().any(axis=1)
+                | (final_df["high"] < final_df[["open", "close"]].max(axis=1))
+                | (final_df["low"] > final_df[["open", "close"]].min(axis=1))
+            )
+            if invalid.any():
+                logger.warning(
+                    f"RMoney sent {int(invalid.sum())} undrawable {timeframe} candles for "
+                    f"{exchange}:{symbol}; dropped"
+                )
+                final_df = final_df[~invalid].reset_index(drop=True)
+
+            if compression_value != "D":
+                final_df = _fit_to_session(final_df, exchange)
 
             # Log sample timestamps for verification
             sample_time = pd.to_datetime(final_df["timestamp"].iloc[0], unit="s")
@@ -936,7 +1091,16 @@ class BrokerData:
             logger.debug("Using feed token" if feed_token else "No feed token available")
 
             # Exchange segment mapping
-            exchange_segment_map = {"NSE": 1, "NFO": 2, "CDS": 3, "BSE": 11, "BFO": 12, "MCX": 51}
+            exchange_segment_map = {
+                "NSE": 1,
+                "NSE_INDEX": 1,  # indices share the cash segment
+                "NFO": 2,
+                "CDS": 3,
+                "BSE": 11,
+                "BSE_INDEX": 11,
+                "BFO": 12,
+                "MCX": 51,
+            }
 
             # Convert symbol to broker format
             br_symbol = get_br_symbol(symbol, exchange)

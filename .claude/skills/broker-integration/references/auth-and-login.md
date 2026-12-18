@@ -229,7 +229,7 @@ constructor that takes a third argument (the XTS plugins declare
 `feed_token=None, user_id=None`); quotes and history never do, so give it a
 default.
 
-Note the OAuth-with-no-session case handled for `compositedge`, `rmoney`, and
+Note the OAuth-with-no-session case handled for `compositedge` and
 `iiflcapital`: the broker posts back from its own site, which never carries the
 cookie, so the shared tail looks up the admin user from the DB. If your
 broker's callback can arrive cold, it must be in `BROKER_SITE_POST_BROKERS` and
