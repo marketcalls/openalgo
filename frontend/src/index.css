@@ -3,6 +3,27 @@
 
 @custom-variant dark (&:is(.dark *, .analyzer *));
 
+/* Both families ship with the app: the content security policy allows fonts from
+   this origin only, so a font CDN would fail silently and draw the fallback.
+   Mona Sans carries a width axis because the type scale narrows micro labels to
+   90% and widens titles to 112.5%. */
+@font-face {
+  font-family: 'Mona Sans';
+  src: url('./assets/fonts/mona-sans-variable.woff2') format('woff2');
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./assets/fonts/geist-mono-variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Base styles */
 @layer base {
   :root {
@@ -123,6 +144,8 @@
 }
 
 @theme inline {
+  --font-sans: 'Mona Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -754,8 +777,7 @@
 
 /* Monospace data display */
 .mono-data {
-  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-  @apply tracking-tight tabular-nums;
+  @apply font-mono tracking-tight tabular-nums;
 }
 
 /* Buy/Sell badges */
