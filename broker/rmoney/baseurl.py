@@ -1,10 +1,14 @@
-"""RMoney broker base URLs configuration."""
+"""RMoney broker base URLs configuration.
+
+RMoney publishes these hosts without a port (xts.rmoneyindia.co.in). The
+HostLookup on :4000 no longer answers.
+"""
 
 # HostLookup URL for RMoney XTS
-HOSTLOOKUP_URL = "https://xts.rmoneyindia.co.in:4000/hostlookup"
+HOSTLOOKUP_URL = "https://xts.rmoneyindia.co.in/hostlookup"
 
 # Base URL for RMoney XTS Interactive API endpoints
-BASE_URL = "https://xts.rmoneyindia.co.in:3000"
+BASE_URL = "https://xts.rmoneyindia.co.in"
 
 # Base URL for RMoney XTS Market Data API (binary market data)
 # Uses the same host but the market data API path is /apibinarymarketdata

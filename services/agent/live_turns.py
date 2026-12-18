@@ -147,8 +147,16 @@ class LiveTurn:
         """Whether its answer is stored, though the drive may not have ended yet."""
         return self._answered or self._finished_at is not None
 
-    def mark_answered(self) -> None:
-        """Note that the recorder stored the answer."""
+    def mark_answered(self, *, paused: bool = False, asked: bool = False) -> None:
+        """Note that the recorder stored the answer, and whether it ended on a card for the trader.
+
+        The card's frame reaches the tape after this, so a turn that ``paused``
+        or ``asked`` already reads as waiting on the trader from here on.
+        """
+        if paused:
+            self._paused = True
+        if asked:
+            self._asked = True
         self._answered = True
         self._stored.set()
         self._tell_ended()

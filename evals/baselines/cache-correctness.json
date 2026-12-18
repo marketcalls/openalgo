@@ -1,0 +1,29 @@
+{
+ "suite": "cache-correctness",
+ "recorded": "2026-12-09",
+ "machine": "windows-88a1605f1a",
+ "python": "3.14.0",
+ "commit": "03ab82ce0",
+ "reason": "First cache baseline: freshness, inventory, correctness and performance on the reference Windows machine at the cache suite's first full run; ratchets start at today's counts (2 unguarded fills, 5 silent events, 7 unbounded and 6 unlocked caches, 6 symbol rows lost, 2 position keys without product) and latencies, memory and hit ratios are the reference for local regressions.",
+ "cases": {
+  "symbol-cache-every-row-reachable": true,
+  "symbol-cache-load-invariant": false,
+  "position-keys-carry-product": false,
+  "greeks-batch-keys-carry-exchange": true,
+  "ltp-age-limit": false,
+  "market-data-cache-bounded": false,
+  "depth-tick-feeds-ltp-consumers": true,
+  "mode-superset-fan-out": false
+ },
+ "measurements": {
+  "ltp-age-limit.oldest_served_s": 3599.0,
+  "market-data-cache-bounded.entries_kept": 2000.0,
+  "market-data-cache-bounded.entries_peak": 2000.0,
+  "market-data-cache-bounded.price_history_kept": 2000.0,
+  "position-keys-carry-product.files_scanned": 1279.0,
+  "position-keys-carry-product.keys_without_product": 2.0,
+  "symbol-cache-every-row-reachable.paths_checked": 17.0,
+  "symbol-cache-every-row-reachable.rows_checked": 612.0,
+  "symbol-cache-load-invariant.entries_lost": 6.0
+ }
+}

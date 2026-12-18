@@ -51,7 +51,7 @@ Use Historify's own scheduler rather than a cron or routine:
 - The schedule is stored in the app's database and survives app restarts. It
   only runs while the app is running, and a run may start a few minutes late.
 - Broker data must be available at run time, so the broker session must be live
-  (Indian brokers: the 8:00 AM IST login covers the 18:00 run).
+  (Indian brokers: the 7:00 AM IST login covers the 18:00 run).
 
 ## 4. Reading DuckDB safely
 
