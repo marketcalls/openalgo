@@ -19,6 +19,7 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
+from utils.xts_order_data import open_position_quantity
 
 logger = get_logger(__name__)
 
@@ -121,25 +122,14 @@ def _invalidate_position_cache(auth):
 
 
 def get_open_position(tradingsymbol, exchange, producttype, auth):
-    # Convert Trading Symbol from OpenAlgo Format to Broker Format Before Search in OpenPosition
-
-    tradingsymbol = get_br_symbol(tradingsymbol, exchange)
     positions_data = _get_cached_positions(auth)
-
-    net_qty = "0"
-
-    if positions_data and positions_data.get("status") and positions_data.get("data"):
-        for position in positions_data["data"]:
-            if (
-                position.get("tradingsymbol") == tradingsymbol
-                and position.get("exchange") == exchange
-                and position.get("producttype") == producttype
-            ):
-                net_qty = position.get("Quantity", "0")
-                # logger.debug(f"Net Quantity: {net_qty}")
-                break  # Assuming you need the first match
-
-    return net_qty
+    return open_position_quantity(
+        positions_data,
+        get_token(tradingsymbol, exchange),
+        get_br_symbol(tradingsymbol, exchange),
+        exchange,
+        producttype,
+    )
 
 
 def place_order_api(data, auth):
