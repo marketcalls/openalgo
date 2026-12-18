@@ -143,6 +143,7 @@ jobs:
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_sandbox_reconnect.py \
+            test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
@@ -183,6 +184,7 @@ jobs:
             test/test_agent_chatgpt_wiring.py \
             test/test_agent_model_catalog.py \
             test/test_agent_litellm_tokenizers.py \
+            test/test_eval_login.py \
             test/test_eval_trading.py \
             test/test_eval_views.py \
             test/test_eval_math.py \
@@ -608,6 +610,7 @@ jobs:
           test/test_agent_chatgpt_oauth.py
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
+          test/test_eval_login.py
           test/test_eval_trading.py
           test/test_eval_views.py
           test/test_eval_math.py

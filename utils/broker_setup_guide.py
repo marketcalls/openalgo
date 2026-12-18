@@ -190,6 +190,29 @@ GUIDES = {
         "sign in.",
         "redirect_hint": "",
     },
+    "coindcx": {
+        "name": "CoinDCX",
+        "sign_in": "saved_keys",
+        "fields": (
+            {
+                "hint": "An API key from your CoinDCX account (Settings > API Dashboard).",
+                "key": "api_key",
+                "label": "API Key",
+                "required": True,
+                "secret": False,
+            },
+            {
+                "hint": "The secret of that API key.",
+                "key": "api_secret",
+                "label": "API Secret",
+                "required": True,
+                "secret": True,
+            },
+        ),
+        "banner": "Login with CoinDCX signs you in with one click using the "
+        "API key and secret you saved; there is nothing to type.",
+        "redirect_hint": "",
+    },
     "deltaexchange": {
         "name": "Delta Exchange",
         "sign_in": "saved_keys",
