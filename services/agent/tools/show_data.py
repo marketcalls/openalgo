@@ -221,7 +221,7 @@ def _named_columns(asked: Mapping[str, Any]) -> list[str]:
 def _named(kept: data_results.Kept, columns: Sequence[str], elsewhere: str) -> Named:
     """The kept read as a named table, with the currency its money is in and its exchange."""
     table = _table(kept, columns, elsewhere)
-    currency = currency_of(table, _answer(kept), kept.tool)
+    currency = currency_of(table, _answer(kept), kept.tool, kept.arguments)
     return Named(kept.name, table, currency, exchange_of(table, kept.arguments))
 
 

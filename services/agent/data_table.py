@@ -393,20 +393,29 @@ def cell_kind(key: str, cells: Sequence[Any]) -> str:
     return TEXT
 
 
-def currency_of(table: Table, answer: Any, tool: str) -> str | None:
+def currency_of(
+    table: Table, answer: Any, tool: str, arguments: Mapping[str, Any] | None = None
+) -> str | None:
     """The currency a read's money is in: the one it states, else rupees for a broker read.
 
     Args:
         table: The read as a table.
-        answer: The read's answer, whose own ``currency`` field states it for every row.
+        answer: The read's answer, whose own ``currency`` and ``exchange`` fields
+            state them for every row.
         tool: The tool that read it; any read but one of :data:`BROKER_READS`
             that states no currency has none.
+        arguments: What the read was asked, whose ``exchange`` names the market.
 
     Returns:
         A three-letter code, or None when the read states none or several, or
         holds a crypto contract.
     """
-    if any(str(cell).upper() in _NOT_RUPEES for cell in table.values("exchange")):
+    exchanges = list(table.values("exchange"))
+    if isinstance(answer, Mapping):
+        exchanges.append(answer.get("exchange"))
+    if arguments is not None:
+        exchanges.append(arguments.get("exchange"))
+    if any(str(cell).strip().upper() in _NOT_RUPEES for cell in exchanges if cell):
         return None
     stated = {cell for cell in table.values("currency") if isinstance(cell, str) and cell}
     if isinstance(answer, Mapping) and isinstance(answer.get("currency"), str):

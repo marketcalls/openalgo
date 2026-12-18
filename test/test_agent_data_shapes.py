@@ -1513,6 +1513,12 @@ class TestMoneyCarriesItsCurrency:
                 [{"symbol": "BTCUSD", "exchange": "CRYPTO", "pnl": 1.0}],
                 None,
             ),
+            (
+                "get_history",
+                {"exchange": "CRYPTO", "data": []},
+                [{"timestamp": 1765000000, "close": 91000.0}],
+                None,
+            ),
             ("call_mcp_tool", {"rows": []}, [{"symbol": "AAPL", "pnl": 1.0}], None),
             ("web_fetch", {"data": []}, [{"symbol": "AAPL", "pnl": 1.0}], None),
             ("top_movers", {"data": []}, [{"symbol": "AAPL", "pnl": 1.0}], None),
@@ -1528,3 +1534,12 @@ class TestMoneyCarriesItsCurrency:
         assert table is not None
 
         assert data_table.currency_of(table, answer, tool) == expected
+
+    def test_a_read_asked_of_the_crypto_exchange_has_no_currency(self) -> None:
+        table = read_table([{"timestamp": 1765000000, "close": 91000.0}])
+        assert table is not None
+
+        assert (
+            data_table.currency_of(table, {"data": []}, "get_history", {"exchange": "crypto"})
+            is None
+        )
