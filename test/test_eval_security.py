@@ -186,8 +186,25 @@ def _run_suite(name: str, out: Path) -> dict:
         timeout=900,
         check=False,
     )
-    assert finished.returncode == 0, finished.stdout[-4000:] + finished.stderr[-2000:]
+    assert finished.returncode == 0, _unexpected_failures(name, out) + finished.stdout[-4000:]
     return json.loads((out / "suites" / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _unexpected_failures(name: str, out: Path) -> str:
+    """Each failing case that is not a known failure, with its misses, for the assertion message."""
+    from evals.common import thresholds
+
+    path = out / "suites" / f"{name}.json"
+    if not path.exists():
+        return ""
+    known = {item.id for item in thresholds.load(name).known_failures}
+    cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    lines = [
+        f"{case['id']}: {'; '.join(case['misses'])[:600]}"
+        for case in cases
+        if not case["passed"] and not case.get("skipped") and case["id"] not in known
+    ]
+    return "\n".join(lines) + "\n"
 
 
 @pytest.mark.timeout(900)
