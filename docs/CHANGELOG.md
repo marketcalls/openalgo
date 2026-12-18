@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### Agent Engines, Charts and Bots Release
 
-68 commits since 2.0.4.2, excluding automated frontend build commits and
+69 commits since 2.0.4.2, excluding automated frontend build commits and
 including this release. Full notes:
 [version-2.0.4.3-released.md](releases/version-2.0.4.3-released.md).
 Run `cd upgrade && uv run migrate_all.py`: it runs four new migrations, for
@@ -164,6 +164,10 @@ volume for the engines (Action needed below).
   SDK operations (#2241), and its daily login, weekly upgrade and box setup
   match practice (#2254).
 - CI runs the CoinDCX plugin tests (#2847).
+- Claude Code setup: a shorter `CLAUDE.md` that keeps only what the code
+  cannot show, deny rules for what cannot be undone, `scripts/check.sh` run
+  by a Stop hook, `REVIEW.md`, `CODEOWNERS`, and a page on how OpenAlgo is
+  built with Claude Code (#2856).
 - The views evals: 48 scripted cases, the web sources group among them
   (#2826, #2828).
 

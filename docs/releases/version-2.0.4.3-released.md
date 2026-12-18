@@ -4,7 +4,7 @@
 
 **This release adds two engines, OpenCode and Google Antigravity, beside Claude Code and Codex, and one model menu over every AI you have connected. Bots become easier to control: skills, automations, alerts and chat links switch per bot, the built-in bot is a bot like any other, bots can run commands once you allow it, and you can send messages while a bot works. Figures a tool read are drawn as the chart their shape calls for, and a connector can show its own view in the chat. A newer OpenAlgo release now shows in the header, your whole agent can be exported and imported, and the engines install in Docker too. CoinDCX joins as a crypto broker, RMoney logs in with one click, and Nubra streams NIFTY and SENSEX again.**
 
-This is the first release after 2.0.4.2, with 68 commits since that release, excluding automated frontend build commits and including this release. Most of it is the Agent:
+This is the first release after 2.0.4.2, with 69 commits since that release, excluding automated frontend build commits and including this release. Most of it is the Agent:
 - **Engines:** OpenCode (1.x and 2.x, on your own OpenCode sign-ins and any plan) and Google Antigravity answer chats, bots, routines and the /trading panel, and every engine installs in Docker.
 - **Bots:** skills, automations, alerts and chat links switch per bot; the built-in bot is a bot like any other; bots run commands when you turn it on; you can steer, queue and stop while a bot works.
 - **Charts and views:** figures a tool read show as the chart their shape calls for, drawn exactly as OpenUI draws them in lakh, crore and IST, company figures from the web are charted with their source, and a connector's own view shows in the chat, once per drawing.
@@ -46,10 +46,11 @@ To upgrade:
 - **RMoney (#2849)**: logs in with one click from the saved Interactive key and secret, in place of the XTS redirect. The REST calls and the live feed share one market-data session, so they no longer log each other out; history fetches a long range in one request; margin calls are spaced and retried once on HTTP 429; and order updates stream from RMoney's Interactive socket.
 - **Zerodha currency prices (#2829)**: currency ticks on the live feed show the right price (a USDINR tick at 83.2575 used to show as 8325750). Other segments are unchanged.
 - **Flattrade (#2250)**: a real order-book failure is no longer logged out of sight as an empty book.
+- **How OpenAlgo is built (#2856)**: the repository now carries its Claude Code setup: a shorter `CLAUDE.md`, deny rules for what cannot be undone, a fast check run before Claude stops, review guidance in `REVIEW.md`, and a page on how OpenAlgo is built with Claude Code.
 
 **Contributors**
 
-- **@marketcalls**: the engines, the model menu, data cards, connector views and sign-in, the bot features, the update check, Docker, CI and the release.
+- **@marketcalls**: the engines, the model menu, charts and data cards, connector views and sign-in, the bot features, the update check, Docker, CI and the release.
 - **@Kalaiviswa**: the CoinDCX broker (#2843), the RMoney login and feed (#2849), and Nubra fixes (#2798, #2810).
 - **@Abhinav25625**: Zerodha currency prices on the live feed (#2829).
 
