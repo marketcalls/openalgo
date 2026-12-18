@@ -311,6 +311,9 @@ def test_a_chat_uses_the_engines_own_web_and_never_openalgos(client, engines, re
     assert bridge_tools(dump) and not bridge_tools(dump) & OPENALGO_WEB_TOOLS
     assert dump["proxy_env"]["HTTPS_PROXY"].startswith("http://127.0.0.1:")
     assert prompts.ENGINE_WEB_LINE in dump["system_prompt"]
+    sources = dump["system_prompt"].split("WHERE TO LOOK FOR COMPANY FIGURES", 1)[1]
+    assert sources.index("https://www.screener.in/company/") < sources.index("BSE's quote page")
+    assert "News, blogs, LinkedIn and Wikipedia never give a figure" in sources
 
 
 def test_a_chat_with_the_web_off_has_no_web_at_all(client, engines, ready):
@@ -324,6 +327,7 @@ def test_a_chat_with_the_web_off_has_no_web_at_all(client, engines, ready):
     assert not bridge_tools(dump) & OPENALGO_WEB_TOOLS
     assert "HTTPS_PROXY" not in dump["proxy_env"]
     assert prompts.ENGINE_WEB_LINE not in dump["system_prompt"]
+    assert "WHERE TO LOOK FOR COMPANY FIGURES" not in dump["system_prompt"]
 
 
 def test_a_second_turn_resumes_the_session_the_first_reported(client, engines, ready):

@@ -20,17 +20,23 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
-import { readView, SourceBook, type SourceEntry, type ViewReadError } from '@/lib/agent/viewData'
+import {
+  passingFailure,
+  readView,
+  SourceBook,
+  type SourceEntry,
+  type ViewReadError,
+} from '@/lib/agent/viewData'
 import { useViewScope, useViewShown } from '@/lib/agent/viewScope'
 import { MARKET_SCOPE_STYLE, viewTokens } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, type WebPage, webPage } from '@/lib/agent/webSources'
 import { returnTone } from '@/lib/trading/returnTone'
+import { AgentChart } from './AgentChart'
 import { CandleViz } from './CandleViz'
 import { LiveComboCard } from './LiveComboCard'
-import { TrendLine } from './live'
 import { LiveQuotesCard } from './LiveQuotesCard'
+import { TrendLine } from './live'
 import { PayoffCard } from './PayoffCard'
-import { ViewChart } from './ViewChart'
 
 function asString(value: unknown): string {
   if (value === null || value === undefined) return ''
@@ -197,7 +203,36 @@ function WebPageList({ pages, named }: { pages: readonly WebPage[]; named: boole
   )
 }
 
-/** Where the view's numbers came from, and any read that failed, under the view. */
+const RETRY_STYLE = {
+  marginLeft: 8,
+  padding: '0 6px',
+  border: `1px solid ${viewTokens.border}`,
+  borderRadius: 6,
+  background: 'transparent',
+  color: viewTokens.ink,
+  font: 'inherit',
+  cursor: 'pointer',
+} as const
+
+/** Reads the failed Queries again, as `@Run` would. */
+function RetryReads({ queries }: { queries: string[] }) {
+  const trigger = useTriggerAction()
+  return (
+    <button
+      type="button"
+      style={RETRY_STYLE}
+      onClick={() =>
+        void trigger('', undefined, {
+          steps: queries.map((statementId) => ({ type: 'run', statementId, refType: 'query' })),
+        })
+      }
+    >
+      Retry
+    </button>
+  )
+}
+
+/** Where the view's numbers came from, and any read that failed, with a retry, under the view. */
 export function ViewSources() {
   const scope = useViewScope()
   const sources = useDataSources()
@@ -217,6 +252,13 @@ export function ViewSources() {
   for (const entry of scope.sources.cards()) add(entry)
   const labels = [...new Set(entries.map((entry) => entry.label))]
   const problems = entries.filter((entry) => entry.problem)
+  const failed = drawnQueries(sources).filter((id) => {
+    const query = sources?.queries[id]
+    const entry = query?.toolName
+      ? scope.sources.get(SourceBook.key(query.toolName, query.args))
+      : undefined
+    return Boolean(entry?.problem) && passingFailure(entry?.state)
+  })
   const pages = scope.sources.webPages()
   const typed = hasTypedNumbers(sources) ? typedLabel(pages) : ''
   if (labels.length === 0 && !typed && pages.length === 0) return null
@@ -245,6 +287,7 @@ export function ViewSources() {
         {labels.length > 0 ? `Sources: ${labels.join(', ')}` : null}
         {labels.length > 0 && typed ? '. ' : null}
         {typed}
+        {failed.length > 0 ? <RetryReads queries={failed} /> : null}
       </p>
       {pages.length > 0 ? (
         <WebPageList pages={pages} named={typed.startsWith(FROM_THE_WEB)} />
@@ -623,7 +666,7 @@ const VIEW_RENDERERS: ViewRenderers = {
   LiveCombo,
   WebSources,
   Sparkline,
-  Chart: ViewChart,
+  Chart: AgentChart,
 }
 
 /** The library views are drawn with in the browser. */

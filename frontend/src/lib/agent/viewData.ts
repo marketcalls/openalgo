@@ -27,8 +27,8 @@ import {
 } from '@/lib/MarketDataManager'
 import type { ViewRegistry, ViewToolEntry } from './openuiViews'
 import { AGENT_API_BASE } from './stream'
-import { type WebPage, webPage } from './webSources'
 import registryJson from './viewTools.generated.json'
+import { type WebPage, webPage } from './webSources'
 
 export const VIEW_REGISTRY = registryJson as ViewRegistry
 
@@ -515,6 +515,11 @@ export class ViewVisibility {
 
 /** Failures where the last figures are still the latest the trader can have. */
 const TRANSIENT: ReadonlySet<ViewReadState> = new Set(['rate_limited', 'failed', 'waiting'])
+
+/** Whether a read that went this way may answer if it is read again. */
+export function passingFailure(state: ViewReadState | undefined): boolean {
+  return state !== undefined && TRANSIENT.has(state)
+}
 
 /**
  * A view's tool provider: what its `Query` statements call.

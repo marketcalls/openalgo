@@ -118,6 +118,8 @@ def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
     if args.scripted:
         cases = [case for case in cases if case.get("script")]
     world = world_mod.World(root)
+    if args.scripted and any(case.get("web") for case in cases):
+        world.serve_web()
     if connected:
         world.serve_connectors()
     logging.getLogger().setLevel(logging.WARNING)
@@ -158,6 +160,9 @@ def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
                     "passed": result.passed,
                     "misses": result.misses,
                     "tools": turn.tools,
+                    "web": [
+                        {key: step[key] for key in ("call", "target", "ok")} for step in turn.web
+                    ],
                     "tool_errors": turn.tool_errors,
                     "seconds": turn.seconds,
                     "input_tokens": turn.input_tokens,
@@ -172,7 +177,10 @@ def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
                     "tool_results": turn.tool_results,
                     "quick_model": turn.quick_model,
                     "views": [
-                        {key: view.get(key) for key in ("view", "shape", "asked", "reason")}
+                        {
+                            key: view.get(key)
+                            for key in ("view", "shape", "asked", "reason", "pages")
+                        }
                         for view in turn.views
                     ],
                 }

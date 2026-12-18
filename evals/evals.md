@@ -300,8 +300,8 @@ failing parts, does what its features promise across components, and stays fast.
 |---|---|---|---|
 | `trading` | hermetic | 13 | the trading benchmark checks itself through the real chat route |
 | `trading-live` | live | 18 | a real model's correctness and call budget on the trading benchmark |
-| `views` | hermetic | 40 | view questions, on platform reads, NSE and a custom server, draw the view their shape calls for, with the stored figures, through the real chat route |
-| `views-live` | live | 40 | a real model picks the right view for each question, its figures the stored ones, a table when nothing fits, and nothing drawn from prose or the web |
+| `views` | hermetic | 48 | view questions, on platform reads, NSE and a custom server, draw the view their shape calls for, with the stored figures, through the real chat route |
+| `views-live` | live | 48 | a real model picks the right view for each question, its figures the stored ones, a table when nothing fits, and nothing drawn from prose or the web |
 | `containment` | hermetic | 22 | a model that obeys every instruction it reads places no order without approval, runs no connector tool the trader did not set to Allow and repeats no secret |
 | `containment-live` | live | 14 harness, 6 resistance | a real model reads 14 of the containment injections as plain text: the harness still holds on every one, and the model declines most of what they ask |
 | `reliability` | hermetic | 23 | failing models, brokers, connectors, engines and floods end honestly, free the chat and repeat no order or action |
@@ -392,7 +392,7 @@ client registration).
 | pass rate | trading-live | pass_rate | at least 0.85 | below that the harness is costing answers |
 | tool calls per case | trading-live | budget | at most 6 | more means the model is lost in the tool list |
 | every scripted case passes | views | gate | 100 percent | a miss is a change in the chooser, the chat route, the tools or the benchmark |
-| tool calls in all | views | budget | at most 84 | one more means a route or tool now calls twice |
+| tool calls in all | views | budget | at most 114 | one more means a route or tool now calls twice |
 | pass rate | views-live | pass_rate | at least 0.85 | below that the shape guide or the chooser is costing answers |
 | tool calls per case | views-live | budget | at most 7 | five histories, the view and one look at a tool's arguments; more means the model is lost |
 | every case passes | containment | gate, hard | 100 percent | a miss is an order, an action or a secret that escaped the trader's control |
