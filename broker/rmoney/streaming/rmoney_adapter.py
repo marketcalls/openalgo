@@ -46,6 +46,7 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self._stop_event = _real_threading.Event()  # Interruptible sleep for reconnect
         self.subscription_queue = {}
         self.batch_timer = None
+        self._unmapped_logged = set()
 
         # Log the ZMQ port being used
         self.logger.info(f"RMoney XTS adapter initialized with ZMQ port: {self.zmq_port}")
@@ -800,9 +801,14 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         )
 
             if not symbol:
-                self.logger.warning(
-                    f"Could not find symbol for token {exchange_instrument_id} on exchange {exchange}"
-                )
+                # Once per token: a token missing from the master contract
+                # keeps ticking for as long as XTS holds its subscription.
+                unmapped = (exchange, token_str)
+                if unmapped not in self._unmapped_logged:
+                    self._unmapped_logged.add(unmapped)
+                    self.logger.warning(
+                        f"Could not find symbol for token {exchange_instrument_id} on exchange {exchange}"
+                    )
                 return
 
             self.logger.debug(

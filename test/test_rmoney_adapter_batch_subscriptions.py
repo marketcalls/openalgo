@@ -264,3 +264,18 @@ def test_unsubscribing_leaves_the_market_data_socket_up(monkeypatch):
     adapter.ws_client.unsubscribe.assert_called_once()
     adapter.disconnect.assert_not_called()
     assert adapter.connected is True
+
+
+def test_a_token_missing_from_the_master_contract_is_logged_once(monkeypatch):
+    from unittest.mock import MagicMock
+
+    adapter = RMoneyWebSocketAdapter()
+    adapter.logger = MagicMock()
+    monkeypatch.setattr(adapter_module, "get_symbol", lambda token, exchange: None)
+    tick = {"ExchangeSegment": 2, "ExchangeInstrumentID": 99999999, "MessageCode": 1501}
+
+    for _ in range(50):
+        adapter._process_json_data(tick)
+
+    unmapped = [c for c in adapter.logger.warning.call_args_list if "Could not find symbol" in str(c)]
+    assert len(unmapped) == 1
