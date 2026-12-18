@@ -93,6 +93,8 @@ Antigravity) or two-factor codes. Signing in is always done by a person.
    tries to end its turn. A failure sends Claude back with the output, up to
    three times. It runs in cloud sessions by default; on your own machine set
    `OPENALGO_CHECK_ON_STOP=1` to turn it on.
+   Both run on Linux, macOS (its built-in bash 3.2 is enough) and Windows
+   (Git Bash, which Claude Code itself requires there).
 4. **Run the app.** The `verify` skill starts OpenAlgo in an instance of its own
    (a fresh worktree, its own `.env`, database and ports, never a trader's
    install), exercises the change, tries something that should be refused, and
