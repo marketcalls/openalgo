@@ -108,6 +108,19 @@ export function lotsFor(quantity: number | undefined, lotSize: number): number {
   return Math.max(1, Math.round(quantity / lotSize))
 }
 
+/**
+ * The largest child order a split may send, in units: the exchange freeze
+ * quantity rounded down to whole lots, since every child must itself be a
+ * whole number of lots (NIFTY's 1800 over a 65-unit lot is 27 lots, 1755).
+ * 0 when no limit is known, or when the limit is under one lot, which no
+ * split can satisfy; the order then goes as one, as it always has.
+ */
+export function freezeSplitSize(freezeQty: number, lotSize: number): number {
+  if (!Number.isFinite(freezeQty) || freezeQty <= 0) return 0
+  const lot = lotSize > 1 ? lotSize : 1
+  return Math.floor(freezeQty / lot) * lot
+}
+
 // Tick size validation helpers
 function roundToTick(price: number, tickSize: number): number {
   if (tickSize <= 0) return price
@@ -335,6 +348,48 @@ export function PlaceOrderDialog({
       }
 
       if (!apiKey) throw new Error('API key not found. Please set up your API key.')
+
+      // The exchange rejects a derivatives order above the freeze quantity
+      // outright, so one that large goes to the split endpoint in whole-lot
+      // pieces, as the scalping terminal's exits do. A lookup that fails
+      // leaves the order whole, which is what it did before.
+      let splitSize = 0
+      if (isFnOExchange(exchange_)) {
+        try {
+          const freeze = await tradingApi.getFreezeQty(apiKey, symbol, exchange_)
+          splitSize = freezeSplitSize(freeze, lotSize)
+        } catch {
+          splitSize = 0
+        }
+      }
+      if (splitSize > 0 && formQuantity > splitSize) {
+        const split = await tradingApi.splitOrder({
+          apikey: apiKey,
+          strategy,
+          ...order,
+          splitsize: splitSize,
+        })
+        const results = split.results ?? []
+        const placed = results.filter((r) => r.status === 'success' && r.orderid)
+        const failed = results.filter((r) => r.status !== 'success')
+        if (split.status === 'success' && placed.length > 0 && failed.length === 0) {
+          onSuccess?.(placed[0].orderid as string)
+          onOpenChange(false)
+          return
+        }
+        const reason = failed[0]?.message || split.message || 'Order placement failed'
+        const errorMsg =
+          placed.length > 0
+            ? `${placed.length} of ${results.length} orders were placed. The rest were not: ${reason}`
+            : reason
+        showToast.error(errorMsg, 'orders')
+        onError?.(errorMsg)
+        // Some pieces are already at the broker; closing keeps the trader
+        // from sending the whole quantity again by pressing the button twice.
+        if (placed.length > 0) onOpenChange(false)
+        return
+      }
+
       const response = await tradingApi.placeOrder({ apikey: apiKey, strategy, ...order })
 
       // Response structure: { status: "success", orderid: "..." } or { status: "error", message: "..." }

@@ -88,6 +88,27 @@ export interface BasketOrderResponse {
   mode?: 'live' | 'analyze'
 }
 
+export interface SplitOrderRequest extends PlaceOrderRequest {
+  splitsize: number
+}
+
+export interface SplitOrderResult {
+  order_num: number
+  quantity: number
+  status: 'success' | 'error'
+  orderid?: string
+  message?: string
+}
+
+export interface SplitOrderResponse {
+  status: 'success' | 'error'
+  message?: string
+  total_quantity?: number
+  split_size?: number
+  results?: SplitOrderResult[]
+  mode?: 'live' | 'analyze'
+}
+
 export const tradingApi = {
   /**
    * Get real-time quotes for a symbol
@@ -200,6 +221,30 @@ export const tradingApi = {
   placeOrder: async (order: PlaceOrderRequest): Promise<ApiResponse<{ orderid: string }>> => {
     const response = await apiClient.post<ApiResponse<{ orderid: string }>>('/placeorder', order)
     return response.data
+  },
+
+  /**
+   * Place one order as several of at most `splitsize` units each. The
+   * response carries one entry per child order in `results[]`, so some may
+   * succeed while others fail.
+   */
+  splitOrder: async (order: SplitOrderRequest): Promise<SplitOrderResponse> => {
+    const response = await apiClient.post<SplitOrderResponse>('/splitorder', order)
+    return response.data
+  },
+
+  /**
+   * The exchange freeze quantity for a contract, in units, from the symbol
+   * endpoint. 0 means no limit is configured for its underlying.
+   */
+  getFreezeQty: async (apiKey: string, symbol: string, exchange: string): Promise<number> => {
+    const response = await apiClient.post<ApiResponse<{ freeze_qty?: number }>>('/symbol', {
+      apikey: apiKey,
+      symbol,
+      exchange,
+    })
+    const freeze = Number(response.data?.data?.freeze_qty ?? 0)
+    return Number.isFinite(freeze) && freeze > 0 ? freeze : 0
   },
 
   /**
