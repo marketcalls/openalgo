@@ -482,7 +482,7 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
     def unsubscribe(self, symbol: str, exchange: str, mode: int = 2) -> dict[str, Any]:
         """
-        Unsubscribe from market data and disconnect from XTS server
+        Unsubscribe from market data; the connection to the XTS server stays up
 
         Args:
             symbol: Trading symbol
@@ -554,12 +554,13 @@ class RMoneyWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         f"Unsubscribe may not be fully acknowledged for {symbol}.{exchange}"
                     )
 
-                # Always disconnect and perform cleanup after unsubscription
-                self.logger.info("Initiating disconnect and cleanup after unsubscription")
-                self.disconnect()
-
+                # The socket stays up. It used to be closed here after every
+                # unsubscribe, which ended the market-data stream for good the
+                # first time any client left: the proxy unsubscribes a departing
+                # client's symbols, then the next client's subscribes were
+                # acknowledged on a dead socket and no tick ever came.
                 return self._create_success_response(
-                    f"Unsubscribed from {symbol}.{exchange} and disconnected from XTS server",
+                    f"Unsubscribed from {symbol}.{exchange}",
                     symbol=symbol,
                     exchange=exchange,
                     mode=mode,
