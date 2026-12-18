@@ -22,9 +22,12 @@ Security invariants
   ``mcp:<connector>/<tool>`` passes the same name rules and permission the
   agent's own ``call_mcp_tool`` uses, and needs a reviewed ``read`` access, or
   for a custom connector the server's own ``readOnlyHint``.
-* **A read of the account never outlives an order.** Every order event drops
-  the kept reads of positions, funds, holdings and the books, and a read that
-  was running when the event came is returned but not kept.
+* **A kept read of the account ends with the next order event.** Every order
+  event drops the kept reads of positions, funds, holdings and the books, a
+  read that was running when the event came is returned but not kept, and for
+  :data:`ORDER_SETTLE_S` after an event no account read is kept. The bus
+  delivers the event on its own thread, so a read in the moment between an
+  order and its event can still be served the kept answer.
 """
 
 from __future__ import annotations
@@ -78,6 +81,9 @@ MAX_CACHE_ENTRIES = 512
 #: How long a read waits for the same read already running before it runs on
 #: its own.
 FLIGHT_WAIT_S = 30.0
+#: A broker reports an order before its fill reaches the position book and
+#: funds, so for this long after an order event an account read is not kept.
+ORDER_SETTLE_S = 10.0
 
 _WRAPPED = re.compile(r"^<tool_result[^>]*>\n(.*)\n</tool_result>$", re.DOTALL)
 _TAG = re.compile(r"</?[a-z_]+[^>]*>", re.IGNORECASE)
@@ -98,28 +104,40 @@ _account_cache: LockedTTLCache = LockedTTLCache(maxsize=MAX_CACHE_ENTRIES, ttl=6
 _flights = KeyedLocks(name="agent view reads")
 _hearing_orders = threading.Event()
 _hearing_lock = threading.Lock()
+_last_order_at = 0.0
 
 
 def clear_cache() -> None:
-    """Forget every kept answer."""
+    """Forget every kept answer and the last order event."""
+    global _last_order_at
+    _last_order_at = 0.0
     _cache.clear()
     _account_cache.clear()
 
 
 def forget_account() -> None:
-    """Forget every kept read of the account, and keep none that is running now."""
+    """Forget every kept read of the account, keep none that is running now, and
+    keep none for :data:`ORDER_SETTLE_S`."""
+    global _last_order_at
+    _last_order_at = time.time()
     _account_cache.invalidate()
 
 
+def _keeps(cache: LockedTTLCache) -> bool:
+    return cache is not _account_cache or time.time() - _last_order_at >= ORDER_SETTLE_S
+
+
 def _order_topics() -> set[str]:
-    from events import OrderEvent
+    """Every order event's topic. An alert re-raises an order event already heard."""
+    from events import AlertRaisedEvent, OrderEvent
 
     topics: set[str] = set()
     kinds: list[type[OrderEvent]] = [OrderEvent]
     while kinds:
         for kind in kinds.pop().__subclasses__():
-            kinds.append(kind)
-            topics.add(kind.topic)
+            if kind is not AlertRaisedEvent:
+                kinds.append(kind)
+                topics.add(kind.topic)
     return topics
 
 
@@ -186,7 +204,8 @@ def _read_once(
             return kept
         generation = cache.generation
         answer = load()
-        cache.fill(key, answer, generation)
+        if _keeps(cache):
+            cache.fill(key, answer, generation)
         return answer
 
 
