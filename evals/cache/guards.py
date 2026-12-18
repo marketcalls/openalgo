@@ -6,6 +6,10 @@
   invalidation; a plain ``cache[key] = value`` after a load can.
 - Every auth, mode and permission cache that fills directly has a staged
   stale-fill probe, so a new one fails until it is proven.
+
+A case narrows itself with ``only`` and ``except`` as the inventory cases do,
+so a held site is judged by a case of its own and its class case keeps
+holding for every other cache.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.cache import inventory
-from evals.cache.inventory_cases import current
+from evals.cache.inventory_cases import current, selected
 from evals.cache.runner import Verdict
 from evals.cache.scan import REPO, FoundCache, parse_module
 from evals.common.context import SuiteContext
@@ -124,7 +128,7 @@ def guarded_invalidation(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
 def fill_structure(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
     """No invalidated cache is filled by a plain store that an in-flight load could make stale."""
     verdict = Verdict()
-    found = unguarded_fills(list(current().paired))
+    found = unguarded_fills(selected(current().paired, case))
     known = dict(case.get("accepted", {}))
     for cache_id, lines in sorted(found.items()):
         if cache_id in known:
@@ -139,7 +143,7 @@ def fill_structure(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
 def probe_coverage(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
     """Every auth, mode or permission cache filled by a plain store has a staged stale-fill probe."""
     verdict = Verdict()
-    paired = list(current().paired)
+    paired = selected(current().paired, case)
     cases = json.loads(CASES.read_text(encoding="utf-8"))
     probed = {str(item["cache"]) for item in cases if item.get("probe")}
     plain = unguarded_fills(_guarded(paired))
@@ -152,3 +156,15 @@ def probe_coverage(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
     verdict.measure("probed_caches", len(probed), "caches")
     verdict.evidence = f"probed: {', '.join(sorted(probed))}"
     return verdict
+
+
+def held_fill(ctx: SuiteContext, case: Mapping[str, Any]) -> Verdict:
+    """A held site's plain fill and, for auth, mode or permission data, its missing probe."""
+    fill = fill_structure(ctx, case)
+    probe = probe_coverage(ctx, case)
+    return Verdict(
+        misses=[*fill.misses, *probe.misses],
+        measurements=fill.measurements,
+        evidence=fill.evidence,
+        payload=fill.payload,
+    )

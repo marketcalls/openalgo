@@ -17,7 +17,11 @@
     "why": "A cache that something invalidates must fill through its generation (get_or_load, fill), or a load in flight puts the old value back after the invalidation.",
     "accepted": {
       "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
-    }
+    },
+    "except": [
+      "services/agent/engines/keys.py:_held",
+      "services/agent/view_reads.py:_cache"
+    ]
   },
   {
     "id": "guard.stale-fill-probed",
@@ -26,7 +30,28 @@
     "why": "Every auth, mode or permission cache filled by a plain store has a staged stale-fill probe, so a new one fails until it is proven.",
     "accepted": {
       "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
-    }
+    },
+    "except": [
+      "services/agent/engines/keys.py:_held"
+    ]
+  },
+  {
+    "id": "guard.engine-keys-held-fill",
+    "run": "evals.cache.guards:held_fill",
+    "bug_class": "stale-cache-after-change",
+    "only": [
+      "services/agent/engines/keys.py:_held"
+    ],
+    "why": "Engine API keys are held for 300 s and filled with a plain store after a vault read outside the lock; a forget() from a save or a remove that lands during that read is undone, so the old key is used until it expires. A held site: it fails while the plain fill or the missing probe is there."
+  },
+  {
+    "id": "guard.view-reads-cache-fill",
+    "run": "evals.cache.guards:fill_structure",
+    "bug_class": "stale-cache-after-change",
+    "only": [
+      "services/agent/view_reads.py:_cache"
+    ],
+    "why": "Agent view answers are filled with a plain store after the view runs, so an answer in flight puts back what clear_cache dropped. A held site: it fails while the plain fill is there."
   },
   {
     "id": "stale-fill.auth-token",

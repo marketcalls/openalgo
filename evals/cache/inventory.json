@@ -159,6 +159,11 @@
    "why": "Backoff after a 429, per token."
   },
   {
+   "id": "broker/fyers/streaming/fyers_plan_limits.py:_budgets",
+   "role": "state",
+   "why": "Each account's one symbol budget against its Fyers plan, shared by the adapters in this process; the record itself, not a copy."
+  },
+  {
    "id": "broker/fyers/streaming/fyers_websocket_adapter.py:FyersWebSocketAdapter.last_data_cache",
    "role": "throttle",
    "why": "Drops a tick identical to the last one published."
@@ -655,6 +660,19 @@
    "crosses_processes": false
   },
   {
+   "id": "database/market_calendar_db.py:_session_windows",
+   "role": "cache",
+   "owner": "market calendar",
+   "holds": "settings",
+   "ttl_s": 60,
+   "maxsize": 1000,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "database/market_calendar_db.py:clear_market_calendar_cache"
+   ],
+   "crosses_processes": false
+  },
+  {
    "id": "database/market_calendar_db.py:_timings_cache",
    "role": "cache",
    "owner": "market calendar",
@@ -980,6 +998,11 @@
    "why": "Approvals waiting for an answer from a chat app."
   },
   {
+   "id": "services/agent/channel_approvals.py:_questions",
+   "role": "state",
+   "why": "The question each chat app holds open for a trader until it is answered."
+  },
+  {
    "id": "services/agent/channels.py:_codes",
    "role": "state",
    "why": "Open pairing codes, by digest."
@@ -1011,6 +1034,68 @@
    "crosses_processes": false
   },
   {
+   "id": "services/agent/chatgpt_models.py:_unavailable",
+   "role": "cache",
+   "owner": "ChatGPT plan models",
+   "holds": "external",
+   "ttl_s": 60,
+   "maxsize": 4,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "A failed model listing remembered for a minute so the page does not ask again at once."
+  },
+  {
+   "id": "services/agent/commands/codex_canary.py:_flights",
+   "role": "state",
+   "why": "The canary check running now for each engine and subject, which later callers share."
+  },
+  {
+   "id": "services/agent/commands/runner.py:_live",
+   "role": "state",
+   "why": "The commands running now for each run, so a stop reaches them."
+  },
+  {
+   "id": "services/agent/compaction.py:_fresh_starts",
+   "role": "state",
+   "why": "The newest fresh start of each chat, kept for its undo."
+  },
+  {
+   "id": "services/agent/compaction.py:_giving_back",
+   "role": "state",
+   "why": "The engine session each undo running now writes back."
+  },
+  {
+   "id": "services/agent/engines/acp/core.py:_given",
+   "role": "state",
+   "why": "What this process last gave each engine session, bounded to MAX_GIVEN; a record of what was sent, not a copy."
+  },
+  {
+   "id": "services/agent/engines/acp/core.py:_home_holders",
+   "role": "state",
+   "why": "Which turn holds each engine's home folder now."
+  },
+  {
+   "id": "services/agent/engines/acp/sessions.py:_awaited",
+   "role": "state",
+   "why": "The conversations whose turn the next sweep waits out."
+  },
+  {
+   "id": "services/agent/engines/acp/sessions.py:_held",
+   "role": "state",
+   "why": "The session mark files this process holds locked."
+  },
+  {
+   "id": "services/agent/engines/acp/sessions.py:_occupied",
+   "role": "state",
+   "why": "How many turns of this process run in each folder."
+  },
+  {
+   "id": "services/agent/engines/acp/sessions.py:_tries",
+   "role": "state",
+   "why": "How many sweeps found each left mark still unsettled."
+  },
+  {
    "id": "services/agent/engines/approvals.py:_answered",
    "role": "state",
    "why": "Engine approval requests already answered."
@@ -1026,9 +1111,19 @@
    "why": "Live bridge sessions."
   },
   {
+   "id": "services/agent/engines/chat.py:_default_refused",
+   "role": "state",
+   "why": "The last safety Test's refusal of each engine's default model."
+  },
+  {
    "id": "services/agent/engines/chat.py:_deleted",
    "role": "state",
    "why": "Conversations deleted lately."
+  },
+  {
+   "id": "services/agent/engines/chat.py:_test_models",
+   "role": "state",
+   "why": "The model the trader last chose for each engine's safety Test."
   },
   {
    "id": "services/agent/engines/chat.py:_unsaved",
@@ -1041,6 +1136,23 @@
    "why": "The instructions each codex thread was last given."
   },
   {
+   "id": "services/agent/engines/confinement.py:_digests",
+   "role": "cache",
+   "owner": "engine confinement",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": "one entry per engine program file, by its real path",
+   "lock": "_digests_lock",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Each entry carries the file's stat; a changed file is read again."
+  },
+  {
+   "id": "services/agent/engines/confinement.py:_tested",
+   "role": "state",
+   "why": "The fingerprint each engine's last Test in this process ran on."
+  },
+  {
    "id": "services/agent/engines/device_login.py:_sign_ins",
    "role": "registry",
    "why": "Engine sign-in operations under way."
@@ -1049,6 +1161,38 @@
    "id": "services/agent/engines/device_login.py:_sign_outs",
    "role": "registry",
    "why": "Engine sign-out operations under way."
+  },
+  {
+   "id": "services/agent/engines/discovery.py:_turn_passed",
+   "role": "throttle",
+   "why": "When a status answer last let each engine's turn start."
+  },
+  {
+   "id": "services/agent/engines/discovery.py:_windows_names",
+   "role": "cache",
+   "owner": "engine discovery",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": "one entry per engine program and search path; each check replaces them all",
+   "lock": "_names_lock",
+   "invalidated_by": [
+    "services/agent/engines/discovery.py:_learn_windows_names",
+    "services/agent/engines/discovery.py:_forget_windows_names"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/engines/keys.py:_held",
+   "role": "cache",
+   "owner": "engine keys",
+   "holds": "auth",
+   "ttl_s": null,
+   "maxsize": "one entry per engine kind, a closed set",
+   "lock": "_lock",
+   "invalidated_by": [
+    "services/agent/engines/keys.py:forget"
+   ],
+   "crosses_processes": false
   },
   {
    "id": "services/agent/engines/models.py:_kept",
@@ -1062,6 +1206,41 @@
     "services/agent/engines/models.py:forget"
    ],
    "crosses_processes": false
+  },
+  {
+   "id": "services/agent/engines/models.py:_listed_last",
+   "role": "cache",
+   "owner": "engine models",
+   "holds": "external",
+   "ttl_s": null,
+   "maxsize": "one entry per engine kind, a closed set",
+   "lock": "_kept_lock",
+   "invalidated_by": [
+    "services/agent/engines/models.py:forget",
+    "services/agent/engines/models.py:_forget_kind",
+    "services/agent/engines/models.py:_forget_other_sign_in"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/engines/retest.py:_attempted",
+   "role": "state",
+   "why": "The fingerprint each engine's automatic Test was last started on."
+  },
+  {
+   "id": "services/agent/engines/retest.py:_due_since",
+   "role": "state",
+   "why": "When each engine's Test came due, its place in line."
+  },
+  {
+   "id": "services/agent/engines/retest.py:_outcomes",
+   "role": "state",
+   "why": "Each engine's last automatic Test outcome."
+  },
+  {
+   "id": "services/agent/engines/retest.py:_refused",
+   "role": "throttle",
+   "why": "How long each engine's refused automatic Test waits before it is tried again."
   },
   {
    "id": "services/agent/engines/run.py:_conversations",
@@ -1084,6 +1263,52 @@
    "why": "Tripwire counts since start."
   },
   {
+   "id": "services/agent/engines/spec.py:_found_versions",
+   "role": "state",
+   "why": "The program versions the last engine check found, replaced whole by each check."
+  },
+  {
+   "id": "services/agent/engines/standalone.py:_digests",
+   "role": "cache",
+   "owner": "engine install",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": "one entry per engine program file, by path",
+   "lock": "_digests_lock",
+   "invalidated_by": [],
+   "crosses_processes": false,
+   "why_no_invalidation": "Each entry carries the file's size, change time and id; a changed file is read again."
+  },
+  {
+   "id": "services/agent/engines/standalone.py:_signers",
+   "role": "cache",
+   "owner": "engine install",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": "one entry per engine program file, by its stat",
+   "lock": "_signers_lock",
+   "invalidated_by": [
+    "services/agent/engines/standalone.py:forget_signers"
+   ],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/engines/standalone.py:_states",
+   "role": "state",
+   "why": "Each engine's install running or finished in this process."
+  },
+  {
+   "id": "services/agent/engines/win_access.py:this_account",
+   "role": "cache",
+   "owner": "Windows access",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
    "id": "services/agent/litellm_model.py:model_class",
    "role": "cache",
    "owner": "agent model",
@@ -1095,9 +1320,19 @@
    "crosses_processes": false
   },
   {
+   "id": "services/agent/live_turns.py:_reading",
+   "role": "state",
+   "why": "Each conversation's turns reading the chat before they register."
+  },
+  {
    "id": "services/agent/live_turns.py:_turns",
    "role": "state",
    "why": "Turns in progress per conversation."
+  },
+  {
+   "id": "services/agent/live_turns.py:_unstored",
+   "role": "state",
+   "why": "Each conversation's turns whose answer may not be stored yet."
   },
   {
    "id": "services/agent/mcp/adding.py:_pending",
@@ -1193,14 +1428,77 @@
    "crosses_processes": false
   },
   {
+   "id": "services/agent/mcp_app_approvals.py:_open",
+   "role": "state",
+   "why": "The MCP app approvals open now, bounded to MAX_OPEN and APPROVAL_TTL_S."
+  },
+  {
+   "id": "services/agent/media_links.py:_offered",
+   "role": "state",
+   "why": "The media links offered in each chat, for the chat to open again."
+  },
+  {
    "id": "services/agent/order_watches.py:_remembered",
    "role": "state",
    "why": "The last order state seen per watched order, to tell a change."
   },
   {
+   "id": "services/agent/report_delivery.py:_queued",
+   "role": "state",
+   "why": "How many reports wait for each channel."
+  },
+  {
    "id": "services/agent/routine_calls.py:_bot_orders",
    "role": "state",
    "why": "Orders a routine placed, so its later calls can name them."
+  },
+  {
+   "id": "services/agent/routine_keys.py:_keys",
+   "role": "state",
+   "why": "The run keys issued to running routines; the only record of them."
+  },
+  {
+   "id": "services/agent/routine_orders.py:_funds_of_runs",
+   "role": "state",
+   "why": "A routine run's funds as first read, kept as that run's budget until it ends."
+  },
+  {
+   "id": "services/agent/routine_trading.py:_answering",
+   "role": "state",
+   "why": "The allowance of the turn running in each routine run's chat."
+  },
+  {
+   "id": "services/agent/safety/audit.py:_environment_forms",
+   "role": "cache",
+   "owner": "secret audit",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 8,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/safety/audit.py:_named_scan",
+   "role": "cache",
+   "owner": "secret audit",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 256,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/safety/audit.py:secret_name_kind",
+   "role": "cache",
+   "owner": "secret audit",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 4096,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
   },
   {
    "id": "services/agent/safety/risk.py:_guards",
@@ -1244,6 +1542,16 @@
    "why": "Warns once per version of a broken skill."
   },
   {
+   "id": "services/agent/steering.py:_by_first_run",
+   "role": "state",
+   "why": "The steering of each running turn, by its first run."
+  },
+  {
+   "id": "services/agent/steering.py:_turns",
+   "role": "state",
+   "why": "The steering of each conversation's running turn."
+  },
+  {
    "id": "services/agent/stream.py:_RESUMING",
    "role": "state",
    "why": "Claims on paused runs being resumed."
@@ -1265,6 +1573,11 @@
    "crosses_processes": false
   },
   {
+   "id": "services/agent/tools/__init__.py:NOT_ON_CHART",
+   "role": "table",
+   "why": "The toolkits the chart surface goes without, written in the source."
+  },
+  {
    "id": "services/agent/tools/mcp.py:_results",
    "role": "cache",
    "owner": "MCP tool results",
@@ -1275,6 +1588,30 @@
    "invalidated_by": [],
    "crosses_processes": false,
    "why_no_invalidation": "Full results kept for paging a call that already ran."
+  },
+  {
+   "id": "services/agent/tools/openui.py:library",
+   "role": "cache",
+   "owner": "OpenUI views",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/tools/price_reference.py:_previous_closes",
+   "role": "cache",
+   "owner": "agent price reference",
+   "holds": "market-data",
+   "ttl_s": 21600,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/agent/tools/price_reference.py:forget_previous_closes"
+   ],
+   "crosses_processes": false
   },
   {
    "id": "services/agent/turn_context.py:_generation",
@@ -1299,6 +1636,19 @@
    "crosses_processes": false
   },
   {
+   "id": "services/agent/view_reads.py:_cache",
+   "role": "cache",
+   "owner": "agent view reads",
+   "holds": "account",
+   "ttl_s": 600,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/agent/view_reads.py:clear_cache"
+   ],
+   "crosses_processes": false
+  },
+  {
    "id": "services/agent/voice.py:_PAUSED_AT",
    "role": "state",
    "why": "When each paused run began waiting."
@@ -1307,6 +1657,28 @@
    "id": "services/agent/whatsapp_chat.py:_offers",
    "role": "state",
    "why": "Approval offers waiting in a WhatsApp chat."
+  },
+  {
+   "id": "services/agent/write_actions.py:_approved",
+   "role": "cache",
+   "owner": "agent write actions",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/write_actions.py:_own_writes",
+   "role": "cache",
+   "owner": "agent write actions",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
   },
   {
    "id": "services/alerts/channels/webhook.py:_lanes",
@@ -1494,6 +1866,11 @@
     "services/market_data_service.py:MarketDataService._cleanup_loop"
    ],
    "crosses_processes": false
+  },
+  {
+   "id": "services/oi_units.py:_warn_counted_by_lot_size",
+   "role": "throttle",
+   "why": "A log-once gate."
   },
   {
    "id": "services/openscript_instrument_service.py:_cache",

@@ -51,6 +51,88 @@ class TestDirectStores:
         assert direct_stores(ast.parse(source), "_memo", frozenset()) == [3]
 
 
+class TestHeldSites:
+    SOURCE = "{name} = {{}}\ndef read(key):\n    {name}[key] = load(key)\n"
+
+    def _pairs(self, root, monkeypatch):
+        from types import SimpleNamespace
+
+        from evals.cache import guards, inventory, inventory_cases, scan
+
+        pairs = []
+        for name in ("held", "fresh"):
+            path = root / "pkg" / f"{name}.py"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.SOURCE.format(name=name), encoding="utf-8")
+            (found,) = scan.scan(root, [path])
+            entry = {
+                "holds": "auth",
+                "invalidated_by": [f"pkg/{name}.py:forget"],
+            }
+            pairs.append(inventory.Classified(found, inventory.Entry(found.id, "cache", entry)))
+        state = SimpleNamespace(paired=tuple(pairs))
+        monkeypatch.setattr(guards, "current", lambda: state)
+        monkeypatch.setattr(guards, "REPO", root)
+        monkeypatch.setattr(inventory_cases, "current", lambda: state)
+        return guards
+
+    def test_a_held_site_leaves_its_class_case_and_a_new_site_still_fails_it(
+        self, tmp_path, monkeypatch
+    ):
+        guards = self._pairs(tmp_path, monkeypatch)
+        held = {"except": ["pkg/held.py:held"]}
+
+        fill = guards.fill_structure(None, held)
+        probe = guards.probe_coverage(None, held)
+
+        assert fill.misses == ["pkg/fresh.py:fresh is filled without a generation on lines [3]"]
+        assert [m.value for m in fill.measurements if m.name == "unguarded_fills"] == [1.0]
+        assert len(probe.misses) == 1 and probe.misses[0].startswith("pkg/fresh.py:fresh ")
+
+    def test_a_held_case_judges_only_its_site_for_both_the_fill_and_the_probe(
+        self, tmp_path, monkeypatch
+    ):
+        guards = self._pairs(tmp_path, monkeypatch)
+
+        verdict = guards.held_fill(None, {"only": ["pkg/held.py:held"]})
+
+        assert verdict.misses == [
+            "pkg/held.py:held is filled without a generation on lines [3]",
+            "pkg/held.py:held holds auth, mode or permission data, fills without a generation "
+            "and has no stale-fill probe",
+        ]
+
+    @pytest.mark.parametrize(
+        ("cases_file", "suite"),
+        [("cases_freshness.json", "cache-freshness"), ("cases_inventory.json", "cache-inventory")],
+    )
+    def test_every_held_case_is_a_known_failure_and_left_out_of_each_class_case(
+        self, cases_file, suite
+    ):
+        from evals.common import thresholds
+
+        cases = json.loads((FRESHNESS.parent / cases_file).read_text(encoding="utf-8"))
+        known = {item.id for item in thresholds.load(suite).known_failures}
+        checks = {
+            "evals.cache.guards:held_fill": {
+                "evals.cache.guards:fill_structure",
+                "evals.cache.guards:probe_coverage",
+            }
+        }
+        held = [case for case in cases if case.get("only")]
+        assert held
+        for case in held:
+            assert case["id"] in known, case["id"]
+            classes = [
+                other
+                for other in cases
+                if not other.get("only") and other["run"] in checks.get(case["run"], {case["run"]})
+            ]
+            assert classes, case["id"]
+            for other in classes:
+                assert set(case["only"]) <= set(other.get("except", [])), (case["id"], other["id"])
+
+
 class TestRolloverClock:
     def test_the_frozen_wall_clock_answers_in_ist_and_is_put_back(self):
         import datetime as dt

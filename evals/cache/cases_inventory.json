@@ -74,7 +74,8 @@
    2275
   ],
   "except": [
-   "broker/fyers/api/funds.py:_cache"
+   "broker/fyers/api/funds.py:_cache",
+   "services/agent/view_reads.py:_cache"
   ],
   "why": "A funds, positions or holdings cache read right after an order must not answer from before the fill; every order path that changes the account invalidates it."
  },
@@ -89,6 +90,15 @@
    "broker/fyers/api/funds.py:_cache"
   ],
   "why": "Fyers funds are cached for 60 s and no order clears them, so funds read right after a fill are the funds from before it (#2275)."
+ },
+ {
+  "id": "agent-view-reads-invalidated-by-orders",
+  "run": "evals.cache.inventory_cases:account_orders",
+  "bug_class": "stale-cache-after-change",
+  "only": [
+   "services/agent/view_reads.py:_cache"
+  ],
+  "why": "Agent views of positions, holdings, the order book, the trade book and funds are kept for their view TTL, 5 to 30 s, and no order path clears them, so a view read right after an order can answer from before it."
  },
  {
   "id": "documented-ttls",

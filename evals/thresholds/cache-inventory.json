@@ -43,6 +43,11 @@
       "id": "auth-cache-ttl-docs-match",
       "issue": "no issue yet; reported with the cache suite",
       "reason": "database/auth_db.py says broker_cache keeps 5 minutes (TTL 3000 s) and verified_api_key_cache 24 hours (TTL 36000 s), and the verify_api_key docstring says valid keys are cached for 1 hr."
+    },
+    {
+      "id": "agent-view-reads-invalidated-by-orders",
+      "issue": "no issue yet; reported with the cache suite on 2026-12-18",
+      "reason": "services/agent/view_reads.py keeps the positions, holdings, order book, trade book and funds view answers in _cache for each view's TTL (5 to 30 s) and no order path calls clear_cache, so an agent reading a view right after an order can see the account from before it (#2746)."
     }
   ]
 }
