@@ -1,5 +1,6 @@
 import type { AgentMcpApp, ToolCall } from '@/api/agent'
 import { connectorOf } from './mcpApps/app'
+import { stillDrawing, viewChains, viewKey } from './mcpApps/chains'
 
 type StepTool = Pick<ToolCall, 'name' | 'args'>
 
@@ -155,12 +156,25 @@ export function describeRun(tools: readonly StepTool[]): string {
 /**
  * Consecutive finished calls fold into one run; every other call stands alone.
  * A call that showed its connector's own view is that view, with the finished
- * calls to the same connector just before it as one line above it.
+ * calls to the same connector just before it as one line above it. Calls that
+ * draw one view in steps show as its last drawing, and as one `drawing` line
+ * while the model is still at it.
  */
 export type ToolStepItem =
   | { kind: 'step'; tool: ToolCall }
   | { kind: 'run'; id: string; tools: ToolCall[] }
   | { kind: 'app'; tool: ToolCall; app: AgentMcpApp; used: ToolCall[] }
+  | { kind: 'drawing'; id: string; connector: string; step: number; tools: ToolCall[] }
+
+/**
+ * The line a view shows while the model is still drawing it: `Drawing in Excalidraw, step 2`.
+ *
+ * @param connector - The connector's name.
+ * @param step - How many drawing calls it has made, the running one included.
+ */
+export function describeDrawing(connector: string, step: number): string {
+  return step > 1 ? `Drawing in ${connector}, step ${step}` : `Drawing in ${connector}`
+}
 
 /**
  * The line over a view for the calls it followed: `Used Excalidraw: Read me`.
@@ -181,20 +195,54 @@ export function describeUsed(connector: string, tools: readonly StepTool[]): str
  * Two or more calls in a row that succeeded become one run. A call that failed
  * or has not finished stays on its own, so it is never hidden behind a summary.
  * A call with its connector's view takes the calls to that connector just
- * before it.
+ * before it. Of a chain of calls drawing one view (`viewChains`), only the last
+ * shows its view, with the earlier ones on its line; while the turn streams and
+ * the model has not moved on from the chain, it shows as one `drawing` line.
  *
  * @param tools - The turn's calls, in dispatch order.
+ * @param live - Whether the turn streams.
+ * @param textLength - The answer's length so far, in UTF-16 code units.
  * @returns The items, in the same order.
  */
-export function groupToolSteps(tools: readonly ToolCall[]): ToolStepItem[] {
+export function groupToolSteps(
+  tools: readonly ToolCall[],
+  live = false,
+  textLength = 0
+): ToolStepItem[] {
   const items: ToolStepItem[] = []
+  const chains = viewChains(tools)
   let run: ToolCall[] = []
   const flush = () => {
     if (run.length > 1) items.push({ kind: 'run', id: `run:${run[0].id}`, tools: run })
     else for (const tool of run) items.push({ kind: 'step', tool })
     run = []
   }
-  for (const tool of tools) {
+  for (const [index, tool] of tools.entries()) {
+    const links = chains.get(index)?.links
+    if (links && links[links.length - 1] !== index) {
+      run.push(tool)
+      continue
+    }
+    if (links && tool.app && stillDrawing(tools, index, live, textLength)) {
+      const server = tool.app.server
+      let cut = run.length
+      while (cut > 0 && connectorOf(run[cut - 1]) === server) cut -= 1
+      const drawn = [...run.slice(cut), ...tools.slice(index)]
+      run = run.slice(0, cut)
+      flush()
+      const key = viewKey(tool)
+      const running = tools
+        .slice(index + 1)
+        .filter((later) => later.ok === undefined && viewKey(later) === key).length
+      items.push({
+        kind: 'drawing',
+        id: `drawing:${drawn[0].id}`,
+        connector: tool.app.server_title,
+        step: links.length + running,
+        tools: drawn,
+      })
+      return items
+    }
     if (tool.ok === true && tool.app) {
       const server = tool.app.server
       let cut = run.length
