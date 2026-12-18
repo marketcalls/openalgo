@@ -2,7 +2,7 @@
 
 **Date: not yet released**
 
-**This release adds two engines, OpenCode and Google Antigravity, beside Claude Code and Codex, and one model menu over every AI you have connected. Bots become easier to control: skills, automations, alerts and chat links switch per bot, the built-in bot is a bot like any other, bots can run commands once you allow it, and you can send messages while a bot works. Figures a tool read are drawn as the chart their shape calls for, and a connector can show its own view in the chat. A newer OpenAlgo release now shows in the header, your whole agent can be exported and imported, and the engines install in Docker too. Nubra streams NIFTY and SENSEX again.**
+**This release adds two engines, OpenCode and Google Antigravity, beside Claude Code and Codex, and one model menu over every AI you have connected. Bots become easier to control: skills, automations, alerts and chat links switch per bot, the built-in bot is a bot like any other, bots can run commands once you allow it, and you can send messages while a bot works. Figures a tool read are drawn as the chart their shape calls for, and a connector can show its own view in the chat. A newer OpenAlgo release now shows in the header, your whole agent can be exported and imported, and the engines install in Docker too. CoinDCX joins as a crypto broker, and Nubra streams NIFTY and SENSEX again.**
 
 This is the first release after 2.0.4.2, with <N> commits since that release, excluding automated frontend build commits and including this release. Most of it is the Agent:
 - **Engines:** OpenCode (1.x and 2.x, on your own OpenCode sign-ins and any plan) and Google Antigravity answer chats, bots, routines and the /trading panel, and every engine installs in Docker.
@@ -10,6 +10,7 @@ This is the first release after 2.0.4.2, with <N> commits since that release, ex
 - **Charts and views:** figures a tool read show as the chart their shape calls for, and a connector's own view shows in the chat, once per drawing.
 - **Connectors:** servers built on the MCP Python SDK sign in, and a failed sign-in names its step.
 - **Updates:** a newer OpenAlgo release shows in the header and on the chat apps, with the steps for this install.
+- **Brokers:** CoinDCX for crypto spot and perpetual futures, and Nubra fixes.
 
 To upgrade:
 - **Migrations:** run `cd upgrade && uv run migrate_all.py` (Docker runs it at start). It runs four new migrations: `migrate_agent_skills_per_bot.py` for skills per bot, `migrate_agent_builtin_bot.py` for the built-in bot's settings, `migrate_agent_commands.py` for bot commands, and `migrate_alert_openalgo_updates.py` for the OpenAlgo updates alert group. `migrate_agent.py` adds one table, and `migrate_agent_mcp_connectors.py` one column. Each is additive and safe to run twice.
@@ -17,6 +18,7 @@ To upgrade:
 - **Skills:** every skill now starts off, for every bot. An install that was in use gets one Inbox item offering to turn on OpenScript and Flow for a bot.
 - **Docker:** pull the new `docker-compose.yaml` (or the new `install/docker-run.sh` or `.bat`). It adds the `openalgo_home` volume for `/home/appuser`, so the engines you install in the container and their sign-ins survive an image update.
 - **Update check:** on by default. Set `OPENALGO_UPDATE_CHECK = 'False'` in `.env` to turn it off; then no request is made.
+- **CoinDCX:** to log in to CoinDCX on an existing install, add `coindcx` to `VALID_BROKERS` in `.env`. An install that leaves the list as it is works as before.
 
 **Highlights**
 
@@ -35,11 +37,12 @@ To upgrade:
 - **A newer release shows in the header (#2778)**: with the steps to update this install, and one message per release on Telegram and WhatsApp. The check sends nothing about your install and never downloads anything.
 - **Engines in Docker (#2787, #2799, #2817)**: Claude Code, Codex, Grok Build, Antigravity and OpenCode install in the container and keep their sign-ins across image updates.
 - **Fixes (#2789, #2792, #2781, #2821)**: the Telegram bot comes back after a restart when Telegram was unreachable at boot; market timings on India's clock on any server; a WhatsApp logout is announced on your other channels; a chat deleted mid-answer stays deleted.
+- **CoinDCX, a new crypto broker (#2843)**: spot and USDT perpetual futures on the CRYPTO exchange, logged in with an API key and secret. Market, limit and stop orders, quotes, depth, history and streaming. Perpetuals are named `{base}USDFUT` (for example `BTCUSDFUT`) and options use the Indian option format, so the option chain and Greeks tools work on CoinDCX underlyings. Funds show in rupees, with USDT valued at the live rate. Option orders are refused, because CoinDCX has no API for them, and option candles carry no volume.
 - **Nubra (#2798, #2810)**: the master contract keeps its symbols on a failed refresh, history and quotes are fixed, NIFTY and SENSEX stream again, and margin is in rupees.
 
 **Contributors**
 
 - **@marketcalls**: the engines, the model menu, data cards, connector views and sign-in, the bot features, the update check, Docker, CI and the release.
-- **@Kalaiviswa**: Nubra fixes (#2798, #2810).
+- **@Kalaiviswa**: the CoinDCX broker (#2843) and Nubra fixes (#2798, #2810).
 
 The full list of changes is in [CHANGELOG.md](../CHANGELOG.md).

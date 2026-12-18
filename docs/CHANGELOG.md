@@ -52,6 +52,9 @@ volume for the engines (Action needed below).
 - Claude Code, Codex, Grok Build, Antigravity and OpenCode in the Docker
   install (#2787, #2799, #2817).
 - A chat deleted mid-answer stays deleted (#2821).
+- CoinDCX joins as a crypto broker: spot and USDT perpetual futures orders,
+  quotes, depth, history and streaming, option market data, and funds in
+  rupees (#2843).
 - Nubra fixes: the master contract, history, quotes, margin in rupees, and
   NIFTY and SENSEX streaming again (#2798, #2810).
 
@@ -68,10 +71,19 @@ volume for the engines (Action needed below).
   and every 12 hours. The request sends nothing about your install, and
   OpenAlgo never downloads or installs anything. To turn it off, set
   `OPENALGO_UPDATE_CHECK = 'False'` in `.env`.
+- **CoinDCX:** to log in to CoinDCX on an existing install, add `coindcx` to
+  `VALID_BROKERS` in `.env`. An install that leaves the list as it is works
+  as before.
 
-### Broker fixes
+### Brokers
 
-- Nubra: a failed master contract refresh keeps the previous symbols; history
+- **CoinDCX (new)**: crypto spot and USDT perpetual futures on the CRYPTO
+  exchange, logged in with an API key and secret. Market, limit and stop
+  orders, quotes, depth, history and streaming; perpetuals are named
+  `{base}USDFUT`, and options use the Indian option format, so the option
+  chain and Greeks tools work. Funds show in rupees, with USDT at the live
+  rate. Option orders are refused, as CoinDCX has no API for them (#2843).
+- **Nubra**: a failed master contract refresh keeps the previous symbols; history
   leaves out pre-open and closing-session candles and carries open interest;
   quotes fill a missing previous close; indices stream under Nubra's short
   names, so NIFTY and SENSEX stream again; margin is returned in rupees, not
@@ -104,6 +116,11 @@ volume for the engines (Action needed below).
   #2837).
 - Production-grade rules and a self-review skill for agent-written code
   (#2793).
+- Login evals: 42 cases over every way into an account (password, second
+  factor, sessions, API keys, broker and device sign-in) and 4 on what a
+  sign-in costs (#2720).
+- The Grok Bot setup skill gains notes on Historify, analytics recipes and
+  SDK operations (#2241).
 
 ### Dependencies
 
@@ -122,8 +139,8 @@ volume for the engines (Action needed below).
   bot commands and the Codex sandbox, skills per bot and the backtesting
   skill, the built-in bot, export and import, the composer and live status,
   the update check, engines in Docker, CI and the release.
-- **@Kalaiviswa**: Nubra master contract, history, quotes, websocket and
-  margin fixes (#2798, #2810).
+- **@Kalaiviswa**: the CoinDCX broker (#2843), and the Nubra master
+  contract, history, quotes, websocket and margin fixes (#2798, #2810).
 
 ### Agent: a connector's own view in the chat (MCP Apps)
 
@@ -1191,6 +1208,32 @@ left it stopped until you pressed Start Bot.
   models are named and grouped by the sign-in they run on (#2803).
 - Chats, the safety Test and Stop work on OpenCode 2.5.1, with OpenCode 1.x
   unchanged (#2812).
+
+### Brokers: CoinDCX, crypto spot and perpetual futures
+
+- CoinDCX is a new crypto broker on the CRYPTO exchange. It logs in with the
+  API key and secret saved in Broker Configuration; there is no browser
+  login or daily token.
+- Spot and USDT margined perpetual futures orders: market and limit on spot,
+  market, limit, stop limit and stop market on futures, with modify, cancel,
+  cancel all, close all, smart orders and positions. Futures orders take the
+  leverage you set.
+- Quotes, depth, multiquotes, history and live streaming for spot, futures
+  and options. Perpetuals are named `{base}USDFUT` (for example
+  `BTCUSDFUT`), spot pairs keep CoinDCX's market name (`BTCINR`,
+  `BTCUSDT`), and options use the Indian option format
+  (`BTC17DEC2644250CE`), so the option chain, expiry and Greeks tools work
+  on CoinDCX underlyings.
+- Funds show in rupees: the INR and USDT wallets, spot and futures, added
+  together with USDT valued at the live USDTINR rate.
+- Option orders are refused, because CoinDCX has no API for them. Option
+  candles are mark prices without volume. Spot history comes in 1 minute,
+  15 minute, 1 hour and daily candles from CoinDCX; the other intraday
+  intervals are built from those.
+- **Upgrade from 2.0.4.2.** No migration. A new install lists `coindcx` in
+  `VALID_BROKERS`; an existing `.env` keeps its own list, so add `coindcx`
+  to it to log in to CoinDCX. Nothing changes for an install that does not
+  (#2843).
 
 ## [2.0.4.2] - 2026-12-13
 
