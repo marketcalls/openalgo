@@ -1,3 +1,4 @@
+import os
 """
 Shared httpx client module with connection pooling support for all broker APIs
 with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
@@ -227,6 +228,43 @@ class _BrokerTransport(httpx.HTTPTransport):
             lost.append(f"{request.method} {request.url.host}")
 
 
+
+def _get_static_proxy_url() -> str:
+    return os.getenv("OPENALGO_STATIC_PROXY", "").strip()
+
+
+def should_use_static_proxy(url: str) -> bool:
+    proxy = _get_static_proxy_url()
+    if not proxy:
+        return False
+    if os.getenv("OPENALGO_STATIC_PROXY_ALL", "FALSE").strip().upper() == "TRUE":
+        return True
+    raw_patterns = os.getenv(
+        "OPENALGO_STATIC_PROXY_MATCH",
+        "PlaceOrder,ModifyOrder,CancelOrder,ExitSNOOrder,Login,QuickAuth",
+    )
+    patterns = [p.strip().lower() for p in raw_patterns.split(",") if p.strip()]
+    url_lower = url.lower()
+    return any(p in url_lower for p in patterns)
+
+
+class _SelectiveProxyTransport(httpx.BaseTransport):
+    """Routes matching URLs through OPENALGO_STATIC_PROXY and sends others direct."""
+
+    def __init__(self, direct_transport: _BrokerTransport, proxy_transport: _BrokerTransport):
+        self._direct = direct_transport
+        self._proxy = proxy_transport
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        if should_use_static_proxy(str(request.url)):
+            return self._proxy.handle_request(request)
+        return self._direct.handle_request(request)
+
+    def close(self) -> None:
+        self._direct.close()
+        self._proxy.close()
+
+
 class _BrokerClient(httpx.Client):
     """HTTPX client using the broker transport while retaining env proxy mounts."""
 
@@ -242,6 +280,26 @@ class _BrokerClient(httpx.Client):
     ):
         if transport is not None:
             return transport
+        static_proxy = _get_static_proxy_url()
+        if static_proxy:
+            direct = _BrokerTransport(
+                verify=verify,
+                cert=cert,
+                trust_env=False,
+                http1=http1,
+                http2=http2,
+                limits=limits,
+            )
+            proxied = _BrokerTransport(
+                verify=verify,
+                cert=cert,
+                trust_env=False,
+                http1=http1,
+                http2=http2,
+                limits=limits,
+                proxy=static_proxy,
+            )
+            return _SelectiveProxyTransport(direct, proxied)
         return _BrokerTransport(
             verify=verify,
             cert=cert,
