@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -497,6 +498,25 @@ def clock(monkeypatch):
     return now
 
 
+@pytest.fixture
+def unheard(monkeypatch):
+    """No order event heard yet, as at app start before the subscribers are wired."""
+    topics = sorted(view_reads._order_topics())
+    was_heard = view_reads._hearing_orders.is_set()
+
+    def deaf() -> None:
+        for topic in topics:
+            bus.unsubscribe(topic, view_reads._on_order)
+
+    deaf()
+    monkeypatch.setattr(view_reads, "_hearing_orders", threading.Event())
+    yield
+    deaf()
+    if was_heard:
+        for topic in topics:
+            bus.subscribe(topic, view_reads._on_order, name="AgentViewReads", critical=True)
+
+
 def _fresh(name: str, args: dict[str, Any] | None = None) -> bool:
     return not view_reads.read(_context(), BUILTIN, name, args or {}).cached
 
@@ -557,6 +577,32 @@ class TestAnOrderMakesTheAccountReadsFresh:
 
         clock.at += 1
         assert [_fresh("positions"), _fresh("positions")] == [True, False]
+
+    def test_a_read_that_waited_on_another_while_an_order_landed_is_not_kept(
+        self, broker, clock, monkeypatch
+    ):
+        held = view_reads._flights.try_hold
+
+        @contextmanager
+        def order_lands_while_waiting(key: str, timeout: float):
+            view_reads.forget_account()
+            with held(key, timeout=timeout) as first:
+                yield first
+
+        monkeypatch.setattr(view_reads._flights, "try_hold", order_lands_while_waiting)
+        assert _fresh("holdings")
+        monkeypatch.setattr(view_reads._flights, "try_hold", held)
+
+        clock.at += view_reads.ORDER_SETTLE_S
+        assert [_fresh("holdings"), _fresh("holdings")] == [True, False]
+
+    def test_an_order_before_the_first_account_read_is_heard(self, broker, clock, unheard):
+        view_reads.hear_orders()
+
+        bus.publish(OrderPlacedEvent(symbol="SBIN", exchange="NSE", orderid="1001"))
+
+        assert wait_until(lambda: view_reads._last_order_at == clock.at, 5)
+        assert [_fresh("holdings"), _fresh("holdings")] == [True, True]
 
     @pytest.mark.parametrize("forget", ["forget_account", "clear_cache"])
     def test_a_read_running_when_the_account_changed_is_not_kept(self, broker, clock, forget):

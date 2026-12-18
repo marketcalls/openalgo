@@ -145,16 +145,23 @@ def _on_order(_event: Any) -> None:
     forget_account()
 
 
+def hear_orders() -> None:
+    """Hear every order event from now on, so no order goes unheard before the
+    first account read. Called once at app start; later calls do nothing."""
+    if _hearing_orders.is_set():
+        return
+    from utils.event_bus import bus
+
+    with _hearing_lock:
+        if not _hearing_orders.is_set():
+            for topic in sorted(_order_topics()):
+                bus.subscribe(topic, _on_order, name="AgentViewReads", critical=True)
+            _hearing_orders.set()
+
+
 def _account_reads() -> LockedTTLCache:
     """The account's cache, once every order event is heard."""
-    if not _hearing_orders.is_set():
-        from utils.event_bus import bus
-
-        with _hearing_lock:
-            if not _hearing_orders.is_set():
-                for topic in sorted(_order_topics()):
-                    bus.subscribe(topic, _on_order, name="AgentViewReads", critical=True)
-                _hearing_orders.set()
+    hear_orders()
     return _account_cache
 
 
@@ -204,6 +211,8 @@ def _read_once(
         if kept is not None:
             return kept
         generation = cache.generation
+        if not _keeps(cache):
+            return load()
         answer = load()
         cache.fill(key, answer, generation)
         return answer
