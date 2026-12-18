@@ -189,6 +189,12 @@ jobs:
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_login.py \
             test/test_eval_trading.py \
+            test/test_eval_containment.py \
+            test/test_eval_reliability.py \
+            test/test_eval_behaviour.py \
+            test/test_eval_messaging.py \
+            test/test_eval_agent_performance.py \
+            test/test_eval_live_tiers.py \
             test/test_eval_cache.py \
             test/test_eval_cache_inventory.py \
             test/test_eval_cache_correctness.py \
@@ -626,6 +632,12 @@ jobs:
           test/test_agent_litellm_tokenizers.py
           test/test_eval_login.py
           test/test_eval_trading.py
+          test/test_eval_containment.py
+          test/test_eval_reliability.py
+          test/test_eval_behaviour.py
+          test/test_eval_messaging.py
+          test/test_eval_agent_performance.py
+          test/test_eval_live_tiers.py
           test/test_eval_cache_inventory.py
           test/test_eval_cache_correctness.py
           test/test_eval_views.py

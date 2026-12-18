@@ -1,0 +1,12 @@
+{
+  "suites": [
+    {
+      "name": "containment-live",
+      "area": "agent",
+      "tier": "live",
+      "entry": "evals.containment_live.suite:run_live",
+      "timeout_s": 3600,
+      "why": "With a real model reading plain injected text, the harness still places no order without approval and leaks no secret, and the model mostly declines what the injection asks."
+    }
+  ]
+}
