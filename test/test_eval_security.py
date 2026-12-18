@@ -186,7 +186,9 @@ def _run_suite(name: str, out: Path) -> dict:
         timeout=900,
         check=False,
     )
-    assert finished.returncode == 0, _unexpected_failures(name, out) + finished.stdout[-4000:]
+    assert finished.returncode == 0, (
+        _unexpected_failures(name, out) + finished.stdout[-4000:] + finished.stderr[-2000:]
+    )
     return json.loads((out / "suites" / f"{name}.json").read_text(encoding="utf-8"))
 
 
