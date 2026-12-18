@@ -22,12 +22,16 @@ Security invariants
   ``mcp:<connector>/<tool>`` passes the same name rules and permission the
   agent's own ``call_mcp_tool`` uses, and needs a reviewed ``read`` access, or
   for a custom connector the server's own ``readOnlyHint``.
+* **A read of the account never outlives an order.** Every order event drops
+  the kept reads of positions, funds, holdings and the books, and a read that
+  was running when the event came is returned but not kept.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -37,6 +41,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from services.agent.view_shapes import NoData
 from services.agent.views import (
+    ACCOUNT_TOOLKIT,
     SERVED_BROWSER,
     VIEWS,
     View,
@@ -59,6 +64,7 @@ __all__ = [
     "MAX_ANSWER_CHARS",
     "ViewAnswer",
     "clear_cache",
+    "forget_account",
     "plain_message",
     "read",
     "shaped",
@@ -88,12 +94,50 @@ class ViewAnswer:
 
 
 _cache: LockedTTLCache = LockedTTLCache(maxsize=MAX_CACHE_ENTRIES, ttl=600.0)
+_account_cache: LockedTTLCache = LockedTTLCache(maxsize=MAX_CACHE_ENTRIES, ttl=600.0)
 _flights = KeyedLocks(name="agent view reads")
+_hearing_orders = threading.Event()
+_hearing_lock = threading.Lock()
 
 
 def clear_cache() -> None:
     """Forget every kept answer."""
     _cache.clear()
+    _account_cache.clear()
+
+
+def forget_account() -> None:
+    """Forget every kept read of the account, and keep none that is running now."""
+    _account_cache.invalidate()
+
+
+def _order_topics() -> set[str]:
+    from events import OrderEvent
+
+    topics: set[str] = set()
+    kinds: list[type[OrderEvent]] = [OrderEvent]
+    while kinds:
+        for kind in kinds.pop().__subclasses__():
+            kinds.append(kind)
+            topics.add(kind.topic)
+    return topics
+
+
+def _on_order(_event: Any) -> None:
+    forget_account()
+
+
+def _account_reads() -> LockedTTLCache:
+    """The account's cache, once every order event is heard."""
+    if not _hearing_orders.is_set():
+        from utils.event_bus import bus
+
+        with _hearing_lock:
+            if not _hearing_orders.is_set():
+                for topic in sorted(_order_topics()):
+                    bus.subscribe(topic, _on_order, name="AgentViewReads", critical=True)
+                _hearing_orders.set()
+    return _account_cache
 
 
 def _mode(context: ToolContext) -> str | None:
@@ -119,27 +163,30 @@ def _cache_key(
     return f"{user}\x1f{bot.id}\x1f{mode}\x1f{name}\x1f{canonical}"
 
 
-def _kept(key: str, ttl_s: float) -> ViewAnswer | None:
-    kept = _cache.get(key)
+def _kept(cache: LockedTTLCache, key: str, ttl_s: float) -> ViewAnswer | None:
+    kept = cache.get(key)
     if kept is None or time.time() - kept.as_of > ttl_s:
         return None
     return replace(kept, cached=True)
 
 
-def _read_once(key: str | None, ttl_s: float, load: Callable[[], ViewAnswer]) -> ViewAnswer:
+def _read_once(
+    cache: LockedTTLCache, key: str | None, ttl_s: float, load: Callable[[], ViewAnswer]
+) -> ViewAnswer:
     """A kept answer, else one read per key at a time whose answer the reads
     waiting on it share. A read that waited :data:`FLIGHT_WAIT_S` runs on its own."""
     if key is None:
         return load()
-    kept = _kept(key, ttl_s)
+    kept = _kept(cache, key, ttl_s)
     if kept is not None:
         return kept
     with _flights.try_hold(key, timeout=FLIGHT_WAIT_S) as first:
-        kept = _kept(key, ttl_s) if first else None
+        kept = _kept(cache, key, ttl_s) if first else None
         if kept is not None:
             return kept
+        generation = cache.generation
         answer = load()
-        _cache[key] = answer
+        cache.fill(key, answer, generation)
         return answer
 
 
@@ -169,6 +216,7 @@ def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
         view_connectors.permitted(scoped, *connector)
         arguments = view_connectors.checked_arguments(args)
         return _read_once(
+            _cache,
             _cache_key(user, bot, name, arguments, _mode(scoped)),
             view_connectors.CACHE_TTL_S,
             lambda: _answer(*view_connectors.read(scoped, *connector, arguments)),
@@ -187,7 +235,8 @@ def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
             "off",
         )
     checked = checked_args(view, args)
-    for reached in sorted(view.needs(checked) if view.needs is not None else ()):
+    reaches = view.needs(checked) if view.needs is not None else frozenset()
+    for reached in sorted(reaches):
         if not bots.may_use(bot, reached):
             raise ViewRefused(
                 403,
@@ -195,7 +244,9 @@ def read(context: ToolContext, bot: Bot, name: str, args: Any) -> ViewAnswer:
                 f"{view.label.lower()} from the account.",
                 "off",
             )
+    holds_account = ACCOUNT_TOOLKIT in {view.toolkit, *reaches}
     return _read_once(
+        _account_reads() if holds_account else _cache,
         _cache_key(user, bot, name, checked, _mode(scoped)),
         view.ttl_s,
         lambda: _answer(_run(scoped, view, checked), subject_of(view, checked)),

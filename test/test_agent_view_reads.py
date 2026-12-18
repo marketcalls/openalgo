@@ -18,12 +18,15 @@ from typing import Any
 
 import pytest
 from agent_engines_harness import wait_until
+from events import OrderEvent
+from events.order_events import OrderPlacedEvent
 from sqlalchemy.exc import OperationalError
 
 from services.agent import bots, view_reads, views, viz_sink
 from services.agent.frames import Viz
 from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available, snapshot_cards
 from services.agent.tools.market import IST
+from utils.event_bus import bus
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -471,6 +474,100 @@ class TestOneReadAtATime:
         assert len(_called(broker, "get_funds")) == 1
         assert sorted(answer.cached for answer in answers) == [False, True]
         assert answers[0].data == answers[1].data
+
+
+
+def _order_events() -> list[type[OrderEvent]]:
+    found: list[type[OrderEvent]] = []
+    kinds: list[type[OrderEvent]] = [OrderEvent]
+    while kinds:
+        for kind in kinds.pop().__subclasses__():
+            found.append(kind)
+            kinds.append(kind)
+    return sorted(found, key=lambda kind: kind.topic)
+
+
+@pytest.fixture
+def still_clock(monkeypatch):
+    """A kept answer never ages out, so only an order can make a read fresh."""
+    monkeypatch.setattr(view_reads, "time", SimpleNamespace(time=lambda: 1_000_000.0))
+
+
+def _fresh(name: str, args: dict[str, Any] | None = None) -> bool:
+    return not view_reads.read(_context(), BUILTIN, name, args or {}).cached
+
+
+class TestAnOrderMakesTheAccountReadsFresh:
+    """Positions, funds and the books change with every order, so a kept read of
+    them ends with the next order event; a market read is kept on."""
+
+    def test_the_order_events_a_trader_meets_are_all_heard(self):
+        topics = {kind.topic for kind in _order_events()}
+        assert {
+            "order.placed",
+            "order.modified",
+            "order.cancelled",
+            "orders.all_cancelled",
+            "position.closed",
+            "basket.completed",
+            "split.completed",
+            "options.completed",
+            "multiorder.completed",
+            "order.update",
+            "sandbox.order_filled",
+            "sandbox.auto_squareoff",
+            "gtt.triggered",
+        } <= topics
+
+    @pytest.mark.parametrize("kind", _order_events(), ids=lambda kind: kind.topic)
+    def test_every_order_event_ends_the_kept_positions(self, broker, still_clock, kind):
+        view_reads.read(_context(), BUILTIN, "positions", {})
+        assert not _fresh("positions")
+
+        bus.publish(kind())
+
+        assert wait_until(lambda: _fresh("positions"), 5)
+
+    def test_every_account_read_ends_and_market_reads_stay(self, broker, still_clock):
+        account = ["positions", "holdings", "order_book", "trade_book", "funds"]
+        with_positions = {"legs": [LEG], "include_open_positions": True}
+        for name in account:
+            view_reads.read(_context(), BUILTIN, name, {})
+        view_reads.read(_context(), BUILTIN, "payoff", with_positions)
+        view_reads.read(_context(), BUILTIN, "payoff", {"legs": [LEG]})
+        view_reads.read(_context(), BUILTIN, "quotes", INFY)
+
+        bus.publish(OrderPlacedEvent(symbol="SBIN", exchange="NSE", orderid="1001"))
+
+        assert wait_until(lambda: _fresh("positions"), 5)
+        assert [_fresh(name) for name in account[1:]] == [True] * 4
+        assert _fresh("payoff", with_positions)
+        assert not _fresh("payoff", {"legs": [LEG]})
+        assert not _fresh("quotes", INFY)
+
+    @pytest.mark.parametrize("forget", ["forget_account", "clear_cache"])
+    def test_a_read_running_when_the_account_changed_is_not_kept(self, broker, forget):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_funds(**_: Any) -> dict[str, Any]:
+            entered.set()
+            assert release.wait(10)
+            return ANSWERS["get_funds"]
+
+        broker.answers["get_funds"] = slow_funds
+        running = threading.Thread(target=lambda: view_reads.read(_context(), BUILTIN, "funds", {}))
+        running.start()
+        try:
+            assert entered.wait(10)
+            getattr(view_reads, forget)()
+        finally:
+            release.set()
+            running.join(10)
+
+        broker.answers["get_funds"] = ANSWERS["get_funds"]
+        assert _fresh("funds")
+        assert len(_called(broker, "get_funds")) == 2
 
 
 NO_ACCOUNT = replace(BUILTIN, toolkits=frozenset({"option_viz", "market", "options"}))
