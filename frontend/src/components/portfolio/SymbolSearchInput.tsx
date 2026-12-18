@@ -32,7 +32,13 @@ export function SymbolSearchInput({
   const box = useRef<HTMLDivElement>(null)
 
   // Follow the value when the parent changes it (Distribute Equally, presets).
-  useEffect(() => setQuery(value), [value])
+  // Adjusted during render rather than in an effect, so the box never shows
+  // the old text for a frame first.
+  const [followed, setFollowed] = useState(value)
+  if (value !== followed) {
+    setFollowed(value)
+    setQuery(value)
+  }
 
   useEffect(() => {
     if (!open) return

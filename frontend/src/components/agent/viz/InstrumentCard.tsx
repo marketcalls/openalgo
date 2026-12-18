@@ -61,7 +61,7 @@ import { Button } from '@/components/ui/button'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { prefillComposer, useComposerPrefill } from '@/lib/agent/composer'
-import { fmtPrice } from '@/lib/trading/format'
+import { fmtShownPrice, quoteTick } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { CandleViz } from './CandleViz'
 import {
@@ -72,6 +72,7 @@ import {
   type FeedState,
   percent,
   plain,
+  RangeBar,
   Stat,
   signed,
   TONE,
@@ -79,6 +80,7 @@ import {
   toneOf,
   whole,
 } from './cards'
+import { type NearMonth, nearMonthHeading, readNearMonths } from './nearMonth'
 import { asNumber, asRecord, asText, type DepthRow, nonZero, parseBars, parseLevels } from './spec'
 
 /** Most position legs listed before the rest are dropped. */
@@ -136,6 +138,9 @@ interface Intraday {
   interval: string
   bars: Bar[]
   barsOmitted?: number
+  /** The server's reference for the day's colour, and which rule chose it. */
+  referenceClose?: number
+  referenceSource?: string
 }
 
 interface Week52 {
@@ -196,6 +201,7 @@ interface InstrumentSpec {
   position?: Position
   missing: Missing[]
   notices: string[]
+  nearMonths: NearMonth[]
 }
 
 function parseQuote(value: unknown): Quote | null {
@@ -240,6 +246,8 @@ function parseIntraday(value: unknown): Intraday | undefined {
     interval: asText(row.interval) ?? '',
     bars,
     barsOmitted: nonZero(row.bars_omitted),
+    referenceClose: nonZero(row.reference_close),
+    referenceSource: asText(row.reference_source) ?? undefined,
   }
 }
 
@@ -376,6 +384,7 @@ function parseInstrumentSpec(value: unknown): InstrumentSpec | null {
     position: parsePosition(root.position),
     missing: parseMissing(root.unavailable, isIndex),
     notices: parseNotices(root.notices),
+    nearMonths: readNearMonths(root.resolved),
   }
 }
 
@@ -413,65 +422,13 @@ function pnlLabel(value: number): string {
  */
 function orderRequest(side: 'Buy' | 'Sell', spec: InstrumentSpec): string {
   const lot = spec.details?.lotSize
-  const size = spec.isDerivative && lot && lot > 1 ? `1 lot (${whole(lot)} quantity)` : '1 share'
+  const size = spec.isDerivative && lot && lot > 1 ? `1 lot (${whole(lot)} units)` : '1 share'
   return `${side} ${size} of ${spec.symbol} on ${spec.exchange} at market.`
 }
 
 // ---------------------------------------------------------------------------
 // Pieces
 // ---------------------------------------------------------------------------
-
-interface RangeBarProps {
-  label: string
-  low: number
-  high: number
-  value: number
-  format: (value: number) => string
-  note?: string
-}
-
-/**
- * Where the last price sits between two extremes.
- *
- * This is the one thing a range tells a trader that its two numbers do not: a
- * stock a rupee off its low and one a rupee off its high read identically as
- * "1,302 to 1,316" and are not the same instrument to hold. The marker is
- * clamped rather than allowed to leave the track, because a live tick can and
- * does breach a served high.
- */
-function RangeBar({ label, low, high, value, format, note }: RangeBarProps) {
-  const span = high - low
-  const raw = span > 0 ? ((value - low) / span) * 100 : 50
-  const at = Math.min(Math.max(raw, 0), 100)
-  return (
-    <div className="min-w-0">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[10px] leading-4 tracking-wide text-muted-foreground uppercase">
-          {label}
-        </span>
-        {note && <span className="truncate text-[10px] text-muted-foreground">{note}</span>}
-      </div>
-      <div
-        className="relative mt-1.5 h-1.5 rounded-full bg-muted"
-        role="img"
-        aria-label={`${label}: ${format(low)} to ${format(high)}, last ${format(value)}`}
-      >
-        <div
-          className="absolute inset-y-0 left-0 rounded-full bg-foreground/20"
-          style={{ width: `${at}%` }}
-        />
-        <span
-          className="absolute top-1/2 h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground"
-          style={{ left: `${at}%` }}
-        />
-      </div>
-      <div className="mt-1 flex justify-between gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">
-        <span className="truncate">{format(low)}</span>
-        <span className="truncate">{format(high)}</span>
-      </div>
-    </div>
-  )
-}
 
 interface DepthSideProps {
   title: string
@@ -556,11 +513,12 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
   })
 
   // The chart's spec is a `candles` payload built once from the frame, so the
-  // engine is not torn down and rebuilt as ticks arrive. Nothing live reaches
-  // it: the served session is a finished series, and the price above it is
-  // where the current number belongs.
+  // engine is not torn down and rebuilt as ticks arrive. Only the live price
+  // reaches it, to colour the day against its reference in place; the served
+  // session is a finished series.
   const chartSpec = useMemo(() => {
     if (!parsed?.intraday) return null
+    const { referenceClose, referenceSource } = parsed.intraday
     return {
       symbol: parsed.symbol,
       exchange: parsed.exchange,
@@ -569,6 +527,11 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
       timezone: parsed.timezone,
       bars: parsed.intraday.bars,
       indicators: [],
+      ...(referenceClose !== undefined
+        ? { reference_close: referenceClose, reference_source: referenceSource }
+        : parsed.quote.prevClose
+          ? { reference_close: parsed.quote.prevClose, reference_source: 'previous_close' }
+          : {}),
     }
   }, [parsed])
 
@@ -584,7 +547,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
     return (
       <figure
         className={cn(
-          'my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
+          '@container my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
           className
         )}
         aria-label={asText(title) ?? 'Instrument'}
@@ -598,9 +561,9 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
   }
 
   const { quote, details, week52 } = parsed
-  const tick = details?.tickSize
+  const tick = details?.tickSize ?? quoteTick(parsed.exchange)
   const ltp = live.data.ltp ?? quote.ltp
-  const price = (value: number) => fmtPrice(value, tick, ltp)
+  const price = (value: number) => fmtShownPrice(value, tick, ltp)
 
   const prevClose = live.data.close ?? quote.prevClose
   // Derived from the price on screen rather than taken from the feed's own
@@ -690,7 +653,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
   return (
     <figure
       className={cn(
-        'my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
+        '@container my-3 min-w-0 overflow-hidden rounded-lg border border-border bg-card',
         className
       )}
       aria-label={label}
@@ -700,7 +663,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono text-[13px] font-semibold text-foreground">
-              {parsed.symbol}
+              {nearMonthHeading(parsed.nearMonths, parsed.symbol, parsed.exchange)}
             </span>
             <Chip>{parsed.exchange}</Chip>
             {details?.instrumentType && <Chip>{details.instrumentType}</Chip>}
@@ -749,6 +712,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
             title={`${parsed.symbol} ${parsed.exchange}`}
             source={source}
             variant="inline"
+            last={ltp}
           />
           <p className="px-3 pb-2 text-[11px] text-muted-foreground">
             {parsed.intraday?.interval ? `${parsed.intraday.interval} bars, ` : ''}
@@ -783,7 +747,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
 
       {/* Statistics */}
       {stats.length > 0 && (
-        <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border px-3 py-2.5 @md:grid-cols-4">
           {stats.map((stat) => (
             <Stat key={stat.label} label={stat.label} value={stat.value} />
           ))}
@@ -797,8 +761,8 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
             className={cn(
               'rounded-md border px-2.5 py-2',
               pnlTone === 'down'
-                ? 'border-red-500/40 bg-red-500/5'
-                : 'border-emerald-500/40 bg-emerald-500/5'
+                ? 'border-[#d42f34]/40 bg-[#d42f34]/5 dark:border-[#f0525f]/40 dark:bg-[#f0525f]/5'
+                : 'border-[#00855d]/40 bg-[#00855d]/5 dark:border-[#14b887]/40 dark:bg-[#14b887]/5'
             )}
           >
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -813,7 +777,7 @@ export function InstrumentCard({ spec, title, source, className }: InstrumentCar
                 </Chip>
               )}
             </div>
-            <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
+            <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-2 @md:grid-cols-3">
               {position.quantity !== undefined && (
                 <Stat label="Quantity" value={whole(position.quantity)} />
               )}

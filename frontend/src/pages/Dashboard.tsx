@@ -1,5 +1,5 @@
 import { BarChart3, BookOpen, FileText, GraduationCap, Search, Zap } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -142,18 +142,19 @@ export default function Dashboard() {
     }
   }, [])
 
+  const masterContractRef = useRef(masterContract)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    masterContractRef.current = masterContract
+  })
   useEffect(() => {
     checkMasterContractStatus()
 
     // Poll every 5 seconds until successful
     const interval = setInterval(() => {
-      setMasterContract((prev) => {
-        if (prev.status === 'success') {
-          return prev // Don't check again if already successful
-        }
-        checkMasterContractStatus()
-        return prev
-      })
+      if (masterContractRef.current.status === 'success') return // Don't check again
+      checkMasterContractStatus()
     }, 5000)
 
     return () => clearInterval(interval)

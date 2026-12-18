@@ -117,6 +117,14 @@ export const useThemeStore = create<ThemeStore>()(
           const csrfResponse = await fetch('/auth/csrf-token', {
             credentials: 'include',
           })
+          // Without a token the switch would be refused for a reason the
+          // trader cannot see, so stop here with one they can act on.
+          if (!csrfResponse.ok) {
+            return {
+              success: false,
+              message: 'Could not switch mode. Refresh the page and try again.',
+            }
+          }
           const csrfData = await csrfResponse.json()
 
           const response = await fetch('/auth/analyzer-toggle', {

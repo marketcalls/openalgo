@@ -1,0 +1,1 @@
+function e(e,t,n){return Math.round(n===`lots`?e:e/(t||1))}export{e as t};

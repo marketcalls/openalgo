@@ -10,7 +10,7 @@ import {
 describe('Navigation Config', () => {
   describe('navItems', () => {
     it('contains the expected main navigation items', () => {
-      expect(navItems).toHaveLength(9)
+      expect(navItems).toHaveLength(10)
 
       const labels = navItems.map((item) => item.label)
       expect(labels).toContain('Dashboard')
@@ -25,6 +25,7 @@ describe('Navigation Config', () => {
       // just its presence, is the point: it is where the user expects to find
       // it, and a later insertion that pushed it elsewhere should fail here.
       expect(labels.indexOf('Strategies')).toBe(labels.indexOf('Platforms') + 1)
+      expect(labels.indexOf('Agent')).toBe(labels.indexOf('Trading') + 1)
     })
 
     it('all items have required properties', () => {
@@ -64,6 +65,7 @@ describe('Navigation Config', () => {
       expect(sheetLabels).toContain('Trading')
       expect(sheetLabels).toContain('Platforms')
       expect(sheetLabels).toContain('Logs')
+      expect(sheetLabels).toContain('Agent')
     })
   })
 
@@ -77,6 +79,7 @@ describe('Navigation Config', () => {
       // positioned right after API Key.
       expect(labels).toContain('Action Center')
       expect(labels.indexOf('Action Center')).toBe(labels.indexOf('API Key') + 1)
+      expect(labels).not.toContain('Agent')
     })
   })
 

@@ -13,14 +13,23 @@
  * compile error:
  *
  * - **A source with no program is a strategy that cannot run.** It saves, it
- *   opens in the editor, it appears in the list, and starting it is refused a
- *   minute later in a log with "has no compiled program yet".
+ *   opens in the editor and it appears in the list. A Start is refused with
+ *   "has no compiled program yet", and a scheduled start is skipped with only a
+ *   warning in the server log.
  * - **A source whose program was built from different text is worse.** A
  *   program records the hash of the source it came from, so the platform
  *   refuses the pair on save; but a pair written past that route would leave a
  *   run executing one script while a trader reads another.
  *
- * So the two files are written together, from one compile, or neither is.
+ * So the two files are written together, from one compile, or neither is, in
+ * the order the platform's own save uses (`write_script` in
+ * services/openscript_store.py): a replaced source is kept as `.bak`, both files
+ * are staged in the folder, the old program is removed, then each is renamed
+ * into place. A failure part way leaves a source with no program, never a
+ * program built from other text.
+ *
+ * The folder is this checkout's `strategies/openscript/`. An app run from
+ * another folder, or in Docker with `strategies/` on a volume, never sees it.
  *
  * ## What a pass means and what it does not
  *
@@ -36,7 +45,18 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -51,6 +71,9 @@ const CACHE_ROOT = join(import.meta.dirname, '.cache')
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\.oscript$/
 /** What the compiled program is called, beside its source. */
 const PROGRAM_SUFFIX = '.program.json'
+/** The largest source and program the platform stores. Restated from services/openscript_store.py. */
+const MAX_SOURCE_BYTES = 256 * 1024
+const MAX_PROGRAM_BYTES = 512 * 1024
 
 // ---------------------------------------------------------------------------
 // Finding the compiler, without making anyone run `npm install`
@@ -296,19 +319,69 @@ if (recorded !== expected) {
   process.exit(1)
 }
 
+const sourceBytes = Buffer.from(source, 'utf8')
+const programBytes = Buffer.from(canonical, 'utf8')
+if (sourceBytes.length > MAX_SOURCE_BYTES || programBytes.length > MAX_PROGRAM_BYTES) {
+  console.log('')
+  console.log(`FAILED: the source is ${sourceBytes.length} bytes and its program ${programBytes.length}.`)
+  console.log(`The platform stores a source of at most ${MAX_SOURCE_BYTES} bytes and a program of`)
+  console.log(`at most ${MAX_PROGRAM_BYTES}. Nothing was installed.`)
+  process.exit(1)
+}
+
 mkdirSync(INSTALL_DIR, { recursive: true })
 const sourceAt = join(INSTALL_DIR, target)
 const programAt = join(INSTALL_DIR, target + PROGRAM_SUFFIX)
 const replacing = existsSync(sourceAt)
 
-writeFileSync(sourceAt, source, 'utf8')
-writeFileSync(programAt, canonical, 'utf8')
+/** Bytes on disk in the install folder under a temporary name, so the move after is a rename. */
+function stage(kind, bytes) {
+  const at = join(INSTALL_DIR, `.${target}.${process.pid}.${kind}.partial`)
+  const fd = openSync(at, 'wx')
+  let written = false
+  try {
+    writeFileSync(fd, bytes)
+    fsyncSync(fd)
+    written = true
+  } finally {
+    closeSync(fd)
+    if (!written) rmSync(at, { force: true })
+  }
+  return at
+}
+
+const staged = []
+let failure = null
+try {
+  if (replacing) copyFileSync(sourceAt, sourceAt + '.bak')
+  staged.push(stage('source', sourceBytes))
+  staged.push(stage('program', programBytes))
+  rmSync(programAt, { force: true })
+  renameSync(staged[0], sourceAt)
+  renameSync(staged[1], programAt)
+  staged.length = 0
+} catch (cause) {
+  failure = cause
+} finally {
+  for (const leftover of staged) rmSync(leftover, { force: true })
+}
+if (failure) {
+  console.log('')
+  console.log(`FAILED: ${failure.message}`)
+  console.log('The previous source, if there was one, is untouched or kept beside it as .bak.')
+  console.log('If the program is missing now, the script will not run until it is installed')
+  console.log('or saved again.')
+  process.exit(1)
+}
 
 console.log('')
-console.log(`${replacing ? 'Replaced' : 'Installed'}:`)
+console.log(`${replacing ? 'Replaced (the previous source is kept as .bak)' : 'Installed'}:`)
 console.log(`  ${sourceAt}`)
 console.log(`  ${programAt}`)
 console.log('')
-console.log('It is in the editor at /trading now. A study can be added to a chart from the')
-console.log('indicator list; a strategy is deployed on an instrument from the Strategies')
-console.log('panel, which is what decides the instrument, the timeframe and the product.')
+console.log('An app run from this checkout lists it in the editor at /trading now. A study')
+console.log('can be added to a chart from the indicator list; a strategy is deployed on an')
+console.log('instrument from the Strategies panel, which is what decides the instrument, the')
+console.log('timeframe and the product. A Docker install, or an app run from another folder,')
+console.log('reads its own strategies/openscript/ and will not see these files: paste the')
+console.log('script into the editor at /trading there and save it.')

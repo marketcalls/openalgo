@@ -10,6 +10,8 @@
  * Both bars are labelled. Labelling only the portfolio made a row read as
  * "-7.5%" when the story was the gap to a benchmark that fell twice as far.
  */
+import { formatDate } from '@/lib/trading/format'
+
 interface CrisisPeriod {
   key: string
   label: string
@@ -28,14 +30,6 @@ interface CrisisPeriod {
 interface Props {
   periods: CrisisPeriod[]
 }
-
-const fmtDate = (iso: string) =>
-  new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: '2-digit',
-    timeZone: 'UTC',
-  })
 
 const humanSpan = (days?: number) => {
   if (!days || days < 1) return '1 day'
@@ -99,7 +93,7 @@ export function CrisisChart({ periods }: Props) {
                 )}
               </div>
               <div className="text-[11px] text-muted-foreground">
-                {fmtDate(p.start)} → {fmtDate(p.end)} · {humanSpan(p.days)}
+                {formatDate(p.start)} → {formatDate(p.end)} · {humanSpan(p.days)}
                 {p.sessions ? ` · ${p.sessions} sessions` : ''}
               </div>
             </div>

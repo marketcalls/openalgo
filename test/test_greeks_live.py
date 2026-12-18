@@ -8,13 +8,15 @@ Prerequisites:
     1. OpenAlgo must be running at http://127.0.0.1:5000
     2. Any broker must be connected
     3. Markets should be open
+    4. OPENALGO_API_KEY holds that instance's API key
 
 Usage:
     cd openalgo
-    uv run python test/test_greeks_live.py
+    OPENALGO_API_KEY=<your key> uv run python test/test_greeks_live.py
 """
 
 import json
+import os
 import sys
 import time
 
@@ -25,7 +27,7 @@ import requests
 
 # Configuration
 BASE_URL = "http://127.0.0.1:5000"
-API_KEY = "7653f710c940cdf1d757b5a7d808a60f43bc7e9c0239065435861da2869ec0fc"
+API_KEY = os.environ.get("OPENALGO_API_KEY", "")
 
 # Underlying and expiry — update as needed
 UNDERLYING = "NIFTY"
@@ -68,6 +70,9 @@ def build_symbols(atm, strike_count=10):
 
 
 if __name__ == "__main__":
+    if not API_KEY:
+        sys.exit("OPENALGO_API_KEY is required before running this manual script")
+
     print("\n" + "=" * 70)
     print("  Multi Option Greeks — Live Test")
     print(f"  Server: {BASE_URL}")

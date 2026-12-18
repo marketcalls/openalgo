@@ -1,6 +1,6 @@
 # The shapes a strategy takes
 
-Six worked files sit in `examples/`, and every one of them compiles: that is
+Seven worked files sit in `examples/`, and every one of them compiles: that is
 checked, not claimed. This page is the map between what somebody asks for and
 which file answers it, plus the decisions each shape forces.
 
@@ -9,9 +9,10 @@ which file answers it, plus the decisions each shape forces.
 | long only | `long-only.oscript` | when to be out, since there is no short to flip into |
 | short only | `short-only.oscript` | the same, mirrored, and the borrow is not modelled |
 | stop and reverse | `stop-and-reverse.oscript` | the size of the turning order |
-| a stop and a target | `stop-and-target.oscript` | distances, and the size that makes the stop cost what you meant |
-| intraday, flat by the close | `intraday-session.oscript` | the window is not the session |
+| a stop and a target | `stop-and-target.oscript` | distances, and the size that makes the stop cost what you meant (backtest only: see below) |
+| intraday, flat by the close | `intraday-session.oscript` | the window is not the session (its square off is backtest only: see below) |
 | a study, no orders | `study-bands.oscript` | whether this should be placing orders at all |
+| another timeframe, labels on a crossing | `mtf-ema-crossover.oscript` | which bars the average runs on, and when a coarse bar counts |
 
 Read the file. Each carries its reasoning in comments, at the line the reasoning
 is about, because that is where somebody changing it will be standing.
@@ -35,9 +36,9 @@ strategy can plot.
 
 ## What `/trading` draws of a study
 
-Two things are drawn on `/trading` with openalgo-script 0.8.1 that were not
-with 0.5.0, because the platform now tells the chart adapter which chart
-version it draws on:
+From openalgo-script 0.8.0 (the pin is 0.9.0), `/trading` draws two things
+0.5.0 did not, because the platform tells the chart adapter which chart version
+it draws on:
 
 - **A band whose colour is computed per bar.** The band in
   `study-bands.oscript` is one (`shade ? aqua : none`), and so is a colour that
@@ -131,6 +132,11 @@ order.bracket("Break", loss = stopDistance, profit = targetDistance)
 `profit` and `loss` are **distances from the entry**, in the instrument's own
 price units. There is no `stop` or `target` argument on this call.
 
+This is a backtest shape. The server runner cannot send a stop and a target as
+one order, so it will not start a strategy that calls `order.bracket` or `exit`
+(see the list below). A strategy meant to run live checks its stop and its
+target on each bar and calls `close(tag)` itself.
+
 Then size from the risk, rather than fixing the quantity and letting the loss be
 whatever the stop distance makes it:
 
@@ -154,6 +160,16 @@ if session.isLastBar                   // the INSTRUMENT's own session
 `session.isLastBar` is true on the last bar of the **scheduled** session even
 when trading stopped early, and it does not wait for a new bar to appear, which
 would arrive after the close. It is a value, not a call.
+
+It works on `/trading` and in a backtest, and the server runner refuses it in
+this version: the runner states `session.isFirstBar` only. For a strategy that
+is deployed, square off on the script's own clock, which the runner serves,
+with a window that ends before the session does:
+
+```
+if not session.isIn("0915-1515")       // the 15:15 bar and after
+    close()
+```
 
 Put the square off first and leave it unconditional. `close()` on a flat
 position sends nothing, so no test is needed before it, and every test added
@@ -184,6 +200,34 @@ should be there:
 
 The full marked list is in [`library.md`](./library.md), and it is generated
 from the compiler, so it is right for the version actually installed.
+
+## What the server runner will not start
+
+A strategy deployed on an instrument runs in the platform's own runner, not on
+the chart, and that runner refuses some programs that compile and backtest on
+`/trading`. It refuses them when the strategy is started, before any order, with
+a line in the run log:
+
+- **`exit` and `order.bracket`.** The runner cannot send a stop and a target as
+  one order, and will not send the entry without them.
+- **`session.isLastBar`**, and any session fact but `session.isFirstBar`. Square
+  off on a `session.isIn` window instead. `session.isFirstBar` itself is refused
+  on an exchange the market calendar holds no session for.
+- **`req.symbol`**: the runner serves no other instrument (`OS6006`).
+- **Drawings and tables in a strategy.** A `draw.*` call or a `table` needs a
+  capability the runner does not serve (`OS6006`). Plots, fills and `signal`
+  markers are fine.
+- **A quantity in cash or a share of equity** (`qtyType` other than `units` or
+  `lots`). The runner sends a count of units or lots.
+- **`product = "overnight"`** with no product chosen on the deployment: choose
+  `CNC` or `NRML` on the deployment.
+- **An intraday read that is not a whole multiple of the deployment's
+  interval**: `OS6015` for a coarser one, `OS6002` for a finer one. The log
+  gives the code, not the read or the interval.
+
+Where the list gives a code, the run log gives only that code and asks for the
+script to be saved again, which does not fix it. The others are refused with a
+sentence saying why. Change the script, or keep it for backtests.
 
 ---
 

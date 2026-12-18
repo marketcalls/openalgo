@@ -69,6 +69,7 @@ export function TradesTable({ trades, activeSymbol, onPick, isLoading }: Props) 
             <tr
               // A partial fill reports the same order id twice, so the key
               // needs the time and the position in the list as well.
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- order id and time repeat across partial fills, so no field is unique; the row and SymbolCell hold no state, so a shifted position only redraws text
               key={`${t.orderid}-${t.timestamp}-${i}`}
               className={cn(ROW, active && ROW_ACTIVE)}
               onClick={(e) => {

@@ -2,12 +2,12 @@
 
 Indian broker sessions expire daily at about 3:00 AM IST (`CLAUDE.md`;
 `SESSION_EXPIRY_TIME = '03:00'` in `.sample.env`). After that every surface
-(API, `/trading`, Flow, Python strategies) needs a fresh broker connect.
+(API, `/trading`, Flow, Python strategies) needs a fresh broker login.
 
 | Market | Daily login | What to do |
 | --- | --- | --- |
-| Indian broker | Required | Manual connect each day, or the 8:00 AM IST routine below |
-| Crypto broker (Delta Exchange) | Not required | Set `DISABLE_SESSION_EXPIRY = 'true'` and `CRYPTO_MASTER_CONTRACT_CUTOFF_TIME = '00:00'`, connect once, no routine |
+| Indian broker | Required | Manual login each day, or the 8:00 AM IST routine below |
+| Crypto broker (Delta Exchange) | Not required | No `.env` change: OpenAlgo skips the daily logout for a crypto broker by itself (`utils/session.py`). Log in once, no routine |
 
 The per-broker answer is in the "Market" and "Daily login needed" columns of
 [brokers.md](brokers.md). Never create the daily routine for a crypto broker.
@@ -19,7 +19,8 @@ The per-broker answer is in the "Market" and "Daily login needed" columns of
 | `/setup` | One-time account creation |
 | `/login` | OpenAlgo login (username, password) |
 | `/auth/logout` | Log out (used to test the routine) |
-| `/broker` | Broker selection and **Connect Account** |
+| `/broker` | Select Broker: one card per broker with a search box; the card's button is **Login with <Broker name>**, **Open Dashboard** (that broker is already live) or **Configure** (no keys saved) |
+| `/broker/config` | Broker Configuration: save a broker's keys in OpenAlgo instead of `.env` |
 | `/broker/<code>/totp` | OpenAlgo's own login form for form-based brokers |
 | `/dashboard` | Success page: broker badge, Live or Analyze badge, funds |
 | `/apikey` | OpenAlgo API key |
@@ -30,18 +31,26 @@ The per-broker answer is in the "Market" and "Daily login needed" columns of
    start it if not ([install-and-run.md](install-and-run.md)).
 2. In the box browser (browser subagent), open `http://127.0.0.1:5000/login` and
    log in to OpenAlgo.
-3. Open `/broker`, select the broker, click **Connect Account**.
+3. Open `/broker`, find the broker's card (search box at the top) and click
+   **Login with <Broker name>**. If the card shows **Open Dashboard**, the
+   session is already live: click that instead and skip to step 6. If it shows
+   **Configure**, the broker's keys are missing: save them at `/broker/config`
+   first.
 4. At the broker step, either:
    - hand the user the screen and let them type their credentials and TOTP or OTP
      themselves, or
    - ask for the one-time code through a secure in-chat form and type it the
      moment it arrives. Codes last about 30 seconds.
 5. Submit. If the page does not auto-submit after the code, click the button
-   (Kite needed a manual click on Continue).
+   (Kite needed a manual click on Continue). The broker step must finish within
+   10 minutes of the click, or the callback refuses it with "This broker login
+   was not started from OpenAlgo, or it took longer than 10 minutes"; start
+   again from `/broker`.
 6. Confirm `/dashboard` shows the broker connected, then tell the user in one line.
 
 Brokers with an SMS or email OTP (Nubra, Definedge) can only be done this way:
-OpenAlgo triggers the OTP on Connect and the user must read it from their phone.
+OpenAlgo triggers the OTP on **Login with <Broker name>** and the user must read
+it from their phone.
 
 ## Automated mode (Indian brokers with TOTP)
 
@@ -106,7 +115,8 @@ chat.
 1. App running, else start it and wait for `/auth/app-info`.
 2. `/login`: OpenAlgo username and password. If already logged in, the page
    redirects onward; continue.
-3. `/broker`: select the broker, **Connect Account**.
+3. `/broker`: on the broker's card click **Login with <Broker name>** (or
+   **Open Dashboard** if that broker is already live, then go to step 5).
 4. Broker step. Two shapes:
    - **OpenAlgo form** (`/broker/<code>/totp`, for example Angel One, Kotak,
      Motilal Oswal, mStock, IndMoney, Firstock, 5paisa, Tradejini): fill the
@@ -120,10 +130,14 @@ chat.
 6. Optional API check: `POST /api/v1/ping` with the API key returns `pong` and the
    broker name.
 
-### Zerodha (verified on the box, Oct 17, 2026)
+### Zerodha (verified on the box on 2.0.2.8, Oct 17, 2026)
 
-OpenAlgo `/login` -> `/broker` -> Zerodha -> **Connect Account** -> Kite login page
-(`kite.trade/connect/login?api_key=...`) -> Kite **User ID** and **Password** ->
+The steps are named as the current `/broker` page labels them and have not been
+re-run on the box on the current version: prove them once with the user.
+
+OpenAlgo `/login` -> `/broker` -> **Login with Zerodha** -> Kite login page
+(`kite.zerodha.com/connect/login?v=3&api_key=...`, carrying the state the
+callback checks on return) -> Kite **User ID** and **Password** ->
 **External TOTP** field -> click **Continue** if it does not auto-submit ->
 redirect to `http://127.0.0.1:5000/zerodha/callback` -> `/dashboard` with zerodha
 in Live mode and the master contract loaded (about 1.1 lakh symbols).
@@ -150,7 +164,11 @@ Daily OpenAlgo login for <broker display name> (<broker code>), Indian broker.
 2. Read credentials from /workspace/secrets/<broker code>.env. Never print them.
 3. In the box browser: open http://127.0.0.1:5000/login and log in to OpenAlgo
    as OPENALGO_USERNAME.
-4. Open /broker, select <broker display name>, click Connect Account.
+4. Open /broker, find the <broker display name> card and click
+   Login with <broker display name>. If the card shows Open Dashboard, the
+   session is already live: click it and go to step 6. If it shows Configure,
+   stop and report that the broker keys are missing. Finish step 5 within
+   10 minutes of the click, or OpenAlgo refuses the login.
 5. <Broker-specific step, for Zerodha: enter BROKER_USER_ID and BROKER_PASSWORD
    on the Kite page, then at the External TOTP field run
    cd /workspace/pyenv && uv run python /workspace/secrets/totp.py /workspace/secrets/zerodha.env

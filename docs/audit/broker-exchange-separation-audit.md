@@ -387,7 +387,7 @@ const DEFAULT_UNDERLYINGS = {
 | **Straddle Chart** | ATM straddle price, spot, synthetic | IST time labels | UTC time labels |
 | **Straddle PnL** | Simulated P&L, trade log | Indian index lot sizes, adjustment points | **N/A - stock only** |
 | **Vol Surface** | 3D IV matrix (strike x expiry) | Multiple monthly/weekly expiries | Different expiry structure |
-| **GEX Dashboard** | Gamma exposure, OI walls | `gamma x OI x lotsize` | Same formula, different scale |
+| **GEX Dashboard** | Gamma exposure, OI walls | `gamma x open interest in units` | Same formula, different scale |
 | **IV Smile** | Call/Put IV curves, skew | 25-delta skew reference | Same concept applies |
 | **OI Profile** | Futures OHLC + OI butterfly | NSE/BSE futures | Crypto perpetual futures |
 

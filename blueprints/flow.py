@@ -1625,9 +1625,10 @@ def _sorted_expiry_codes(raw_dates: list) -> list[str]:
     return sorted(dict.fromkeys(codes), key=sort_key)
 
 
-#: Strikes returned either side of ATM. Enough to reach a deep-ITM or far-OTM
-#: leg without shipping a whole chain into a sidebar dropdown.
-OPTION_STRIKE_WINDOW = 25
+#: Strikes returned either side of ATM: the executor's full ITM50/OTM50 range,
+#: so every offset the editor offers has a strike row to confirm it. The chain
+#: is built without quotes, so the wider window costs no broker calls.
+OPTION_STRIKE_WINDOW = 50
 
 
 @flow_bp.route("/api/option-strikes", methods=["GET"])

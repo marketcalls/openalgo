@@ -442,9 +442,9 @@ def test_the_telegram_auto_start_has_one_entry_point():
         if isinstance(node, ast.FunctionDef) and node.name == "_init_databases_and_schedulers":
             body = ast.get_source_segment(source, node)
     assert body is not None
-    start = body.index("Auto-start Telegram bot")
+    assert body.count("telegram_bot_service.") == 1
+    start = body.index("telegram_bot_service.resume_after_restart()")
     block = body[start:]
-    assert "initialize_bot_sync" in block
     assert "new_event_loop" not in block
     assert "use_sync_initialization" not in block
     assert "sys.modules" not in block

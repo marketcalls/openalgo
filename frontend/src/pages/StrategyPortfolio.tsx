@@ -718,6 +718,7 @@ export default function StrategyPortfolio() {
                                     const qty = leg.lots * leg.lotSize
                                     const pnl = legPnl(leg, currentLtp)
                                     return (
+                                      // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a saved strategy's legs are shown in saved order, never reordered or filtered, and the rows hold no state; legs saved before ids existed have none, so the leg's place is its identity
                                       <tr key={i} className={cn(isClosed && 'bg-rose-500/5')}>
                                         <td className="px-4 py-2 font-medium">
                                           <div className="flex flex-col">

@@ -1,0 +1,42 @@
+# Rules for Python files a branch adds. scripts/lint_changed.py applies this to
+# new files only, so the existing tree is not held to it until it is cleaned up.
+extend = "pyproject.toml"
+
+# Ruff (0.16) applies these on top of the select and ignore in pyproject.toml,
+# so a rule the base ignores (B008, F401) is enabled here by selecting it again.
+[lint]
+extend-select = [
+    "F401",    # unused import
+    "B008",    # function call in an argument default
+    "T20",     # print
+    "BLE001",  # blind except
+    "ERA001",  # commented-out code
+    "C901",    # complexity
+    "PLR0912", # too many branches
+    "PLR0913", # too many arguments
+    "PLR0915", # too many statements
+    "ANN001",  # argument without a type
+    "ANN201",  # public function without a return type
+    "TID251",  # banned API
+]
+
+[lint.mccabe]
+max-complexity = 12
+
+[lint.pylint]
+max-branches = 12
+max-args = 6
+max-statements = 60
+
+[lint.flake8-annotations]
+mypy-init-return = true
+
+[lint.flake8-tidy-imports.banned-api]
+"traceback.print_exc".msg = "Use logger.exception() from utils/logging.py."
+"traceback.format_exc".msg = "Use logger.exception() from utils/logging.py."
+"traceback.print_exception".msg = "Use logger.exception() from utils/logging.py."
+
+[lint.per-file-ignores]
+"test/**" = ["ANN001", "ANN201", "PLR0913", "PLR0915"]
+"scripts/**" = ["T20"]
+"upgrade/**" = ["T20"]

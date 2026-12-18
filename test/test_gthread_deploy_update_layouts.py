@@ -469,3 +469,23 @@ def test_secrets_stay_owner_only_after_an_update(box, layout):
         assert _mode(database) == 0o600, f"{database.name} left at {oct(_mode(database))}"
     assert _mode(path / "keys") == 0o700
     assert _mode(path / "app.py") == 0o755, "the application code is no longer readable"
+
+
+def test_a_database_the_migrations_create_is_owner_only(box):
+    """The migrations create sandbox.db or historify.duckdb when it is missing,
+    after step 6 has already closed the db folder's files."""
+    path = box.simple()
+    (box.seed / "upgrade" / "migrate_all.py").write_text(
+        "import os\n"
+        "os.umask(0o022)\n"
+        "with open(os.path.join('db', 'sandbox.db'), 'wb') as handle:\n"
+        "    handle.write(b'data')\n"
+    )
+    box.advance()
+
+    result = box.run(path / "install" / "update.sh", cwd=path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    created = path / "db" / "sandbox.db"
+    assert created.exists(), result.stdout + result.stderr
+    assert _mode(created) == 0o600, f"sandbox.db left at {oct(_mode(created))}"

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useInsertionEffect, useRef } from 'react'
 import { applyChartDialogMetrics, buildChartTheme, isLightTheme } from '@/lib/trading/chartTheme'
 import type { BottomBarPane, TradingBottomBar } from '@/lib/trading/bottomBar'
 import { useThemeStore } from '@/stores/themeStore'
@@ -40,9 +40,13 @@ export function ChartBottomBar({
   const rootRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<TradingBottomBar | null>(null)
   const paneRef = useRef(pane)
-  paneRef.current = pane
   const panesRef = useRef(panes)
-  panesRef.current = panes
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    paneRef.current = pane
+    panesRef.current = panes
+  })
   const { mode, appMode } = useThemeStore()
 
   useEffect(() => {

@@ -1,80 +1,122 @@
 # services/order_router_service.py
 
+from collections.abc import Callable
 from typing import Any
 
 from database.action_center_db import create_pending_order
 from database.auth_db import get_order_mode, verify_api_key
+from database.order_mode import OrderMode
 from extensions import emit_from_any_thread
 from utils.logging import get_logger
 
 # Initialize logger
 logger = get_logger(__name__)
 
-# Operations that should NEVER be queued
-# Note: closeposition, cancelorder, cancelallorder, modifyorder are blocked in semi-auto mode
-# The remaining operations (status checks, data retrieval) always execute immediately
-IMMEDIATE_EXECUTION_OPERATIONS = {
-    "closeallpositions",
-    "closeposition",
-    "cancelorder",
-    "cancelallorder",
-    "modifyorder",
-    "orderstatus",
-    "orderbook",
-    "tradebook",
-    "positions",
-    "holdings",
-    "funds",
-    "openposition",
-    # GTT: place is queueable; modify/cancel bypass the queue because a stale
-    # queued action against an already-triggered GTT is unsafe (Phase 0.3).
-    "modifygttorder",
-    "cancelgttorder",
-    "gttorderbook",
-}
+ORDER_MODE_UNREADABLE_MESSAGE = (
+    "OpenAlgo could not read whether this account needs your approval for orders, "
+    "so nothing was sent. Try again in a moment."
+)
+INVALID_API_KEY_MESSAGE = "Invalid openalgo apikey"
+
+OrderResponse = tuple[bool, dict[str, Any], int]
 
 
-def should_route_to_pending(api_key: str, api_type: str | None = None) -> bool:
-    """
-    Check if orders should be routed to Action Center (pending orders)
+def order_mode_for_api_key(api_key: str) -> OrderMode | None:
+    """The order mode of the account an API key belongs to.
+
+    Every order path reads the mode through this function, by way of
+    ``hold_for_approval`` or ``refuse_unless_auto``, so none can take a
+    failed read for Auto.
 
     Args:
-        api_key: OpenAlgo API key
-        api_type: Type of operation (e.g., 'placeorder', 'closeposition', etc.)
+        api_key: The request's OpenAlgo API key.
 
     Returns:
-        bool: True if orders should be queued, False if they should execute immediately
+        The account's mode, UNKNOWN when it could not be read, or None when
+        the key belongs to no account. ``verify_api_key`` also answers None
+        when it could not check the key, so None is refused like an invalid
+        key rather than let through to a broker token read that may succeed.
     """
-    try:
-        # Operations that should always execute immediately (never queue)
-        if api_type and api_type.lower() in IMMEDIATE_EXECUTION_OPERATIONS:
-            logger.debug(
-                f"Operation '{api_type}' will execute immediately (immediate execution operation)"
-            )
-            return False
+    user_id = verify_api_key(api_key)
+    if not user_id:
+        return None
+    return get_order_mode(user_id)
 
-        # Verify API key and get user ID
-        user_id = verify_api_key(api_key)
-        if not user_id:
-            return False
 
-        # Get order mode for user
-        order_mode = get_order_mode(user_id)
+def _invalid_api_key() -> OrderResponse:
+    return False, {"status": "error", "message": INVALID_API_KEY_MESSAGE}, 403
 
-        # Route to pending if semi_auto mode
-        is_semi_auto = order_mode == "semi_auto"
 
-        if is_semi_auto:
-            logger.debug(
-                f"Order will be routed to Action Center for user {user_id} (semi_auto mode)"
-            )
+def hold_for_approval(
+    api_key: str, order_data: dict[str, Any], api_type: str
+) -> OrderResponse | None:
+    """Queue an order that needs the trader's approval, or refuse one that cannot be checked.
 
-        return is_semi_auto
+    For the orders the Action Center can execute after approval: place,
+    smart, basket, split, options, options multi-leg and place GTT.
 
-    except Exception as e:
-        logger.exception(f"Error checking order routing: {e}")
-        # Default to auto mode on error (execute immediately)
-        return False
+    Args:
+        api_key: The request's OpenAlgo API key.
+        order_data: The order as received, queued as is in Semi-Auto mode.
+        api_type: The Action Center order type.
+
+    Returns:
+        None when the account sends its orders at once and the caller goes
+        on to send this one; otherwise the response to return instead: the
+        queued order in Semi-Auto mode, or a refusal when the mode or the key
+        could not be read. Nothing is queued when the mode is unknown: the
+        queue needs the same database.
+    """
+    mode = order_mode_for_api_key(api_key)
+    if mode is OrderMode.AUTO:
+        return None
+    if mode is OrderMode.SEMI_AUTO:
+        logger.debug(f"{api_type} routed to the Action Center (semi_auto mode)")
+        return queue_order(api_key, order_data, api_type)
+    if mode is None:
+        return _invalid_api_key()
+    logger.warning(f"{api_type} refused: the order mode could not be read")
+    return False, {"status": "error", "message": ORDER_MODE_UNREADABLE_MESSAGE}, 503
+
+
+def refuse_unless_auto(
+    api_key: str,
+    api_type: str,
+    semi_auto_message: str,
+    publish_refusal: Callable[[dict[str, Any]], None],
+    unreadable_message: str = ORDER_MODE_UNREADABLE_MESSAGE,
+) -> OrderResponse | None:
+    """Refuse an action Semi-Auto mode blocks unless the account runs in Auto mode.
+
+    For modify, cancel, cancel all, close, modify GTT and cancel GTT, which
+    Semi-Auto mode refuses rather than queues, and for the analyzer switch,
+    which only the trader may make in Semi-Auto mode.
+
+    Args:
+        api_key: The request's OpenAlgo API key.
+        api_type: The action, for the log.
+        semi_auto_message: What the trader reads when Semi-Auto mode blocks it.
+        publish_refusal: Publishes the action's failure event with the
+            refusal. A key that belongs to no account is refused without it,
+            as every route refuses an invalid key without a log entry.
+        unreadable_message: What the trader reads when the mode is unknown.
+
+    Returns:
+        None when the action may go ahead, otherwise the refusal to return.
+    """
+    mode = order_mode_for_api_key(api_key)
+    if mode is OrderMode.AUTO:
+        return None
+    if mode is None:
+        return _invalid_api_key()
+    if mode is OrderMode.SEMI_AUTO:
+        logger.warning(f"{api_type} blocked (semi_auto mode)")
+        refusal, status = {"status": "error", "message": semi_auto_message}, 403
+    else:
+        logger.warning(f"{api_type} refused: the order mode could not be read")
+        refusal, status = {"status": "error", "message": unreadable_message}, 503
+    publish_refusal(refusal)
+    return False, refusal, status
 
 
 def queue_order(

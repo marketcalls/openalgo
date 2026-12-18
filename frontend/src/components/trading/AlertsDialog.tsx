@@ -20,7 +20,7 @@
  */
 
 import { Loader2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -109,7 +109,7 @@ function Choice({
   )
 }
 
-/** The four ways to be told, in the order the dialog draws them. */
+/** The six ways to be told, in the order the dialog draws them. */
 const DELIVERY_CHOICES: readonly {
   readonly key: keyof AlertDelivery
   readonly label: string
@@ -119,6 +119,8 @@ const DELIVERY_CHOICES: readonly {
   { key: 'notify', label: 'Desktop notification', means: 'Shown only while this tab is hidden' },
   { key: 'telegram', label: 'Telegram', means: 'Needs the bot running and your account linked' },
   { key: 'whatsapp', label: 'WhatsApp', means: 'Needs a paired device' },
+  { key: 'slack', label: 'Slack', means: 'Needs a webhook saved on the Slack page' },
+  { key: 'discord', label: 'Discord', means: 'Needs a webhook saved on the Discord page' },
 ]
 
 interface Props {
@@ -140,7 +142,7 @@ export function AlertsDialog({ handle, onClose }: Props) {
     (alertId?: string): AlertDraft => {
       const existing = alertId ? handle?.alerts.list().find((one) => one.id === alertId) : undefined
       if (!handle) {
-        // No chart yet. The effect below only runs with a handle, so this is
+        // No chart yet. The seeding below only runs with a handle, so this is
         // unreachable in practice and typed rather than asserted.
         return draftFor({
           chart: { indicators: () => [], primaryBars: () => [], timezone: () => zone },
@@ -166,12 +168,22 @@ export function AlertsDialog({ handle, onClose }: Props) {
    * A new handle is a new opening, whether it came from the toolbar, from a
    * right-click on a study's plot, or from a row in the rail's list. The three
    * differ only in what the draft starts as, which `seed` already knows.
+   *
+   * Seeded while rendering, when the handle or `seed` differs from the last
+   * render's, rather than in an effect, which would first paint the previous
+   * opening's draft for a frame. `seed` only reads the chart.
    */
-  useEffect(() => {
-    if (!handle) return
-    setDraft(seed(handle.editAlertId))
-    setProblem(null)
-  }, [handle, seed])
+  const [seededFor, setSeededFor] = useState<{
+    handle: AlertsHandle | null
+    seed: typeof seed
+  } | null>(null)
+  if (seededFor === null || seededFor.handle !== handle || seededFor.seed !== seed) {
+    setSeededFor({ handle, seed })
+    if (handle) {
+      setDraft(seed(handle.editAlertId))
+      setProblem(null)
+    }
+  }
 
   const patch = (next: Partial<AlertDraft>) =>
     setDraft((previous) => (previous === null ? previous : { ...previous, ...next }))
@@ -474,8 +486,8 @@ export function AlertsDialog({ handle, onClose }: Props) {
               </div>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
                 Sound and the desktop notification reach you with the tab behind another window and
-                never leave this machine. Telegram and WhatsApp send the message out, and each needs
-                to be set up on its own page first.
+                never leave this machine. Telegram, WhatsApp, Slack and Discord send the message
+                out, and each needs to be set up on its own page first.
               </p>
             </div>
 

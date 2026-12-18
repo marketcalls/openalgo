@@ -35,6 +35,7 @@ import importlib
 import os
 import sys
 import weakref
+from collections.abc import Callable
 from types import ModuleType
 from typing import Any
 
@@ -119,6 +120,23 @@ def original(name: str) -> ModuleType:
     if is_monkey_patched(_PATCH_KEY.get(name, name)):
         return sys.modules["eventlet.patcher"].original(name)
     return importlib.import_module(name)
+
+
+def spawn_background(work: Callable[[], None], name: str) -> None:
+    """Run ``work`` alongside the caller, to its end.
+
+    Under eventlet it is a green thread on the hub, so it may wait on what the
+    worker's greenlets do; anywhere else it is a daemon OS thread called
+    ``name``.
+
+    Args:
+        work: What to run. An exception it raises ends it and is not seen here.
+        name: The OS thread's name.
+    """
+    if is_monkey_patched():
+        sys.modules["eventlet"].spawn_n(work)
+        return
+    original("threading").Thread(target=work, name=name, daemon=True).start()
 
 
 def register_gunicorn_worker(worker: Any) -> None:

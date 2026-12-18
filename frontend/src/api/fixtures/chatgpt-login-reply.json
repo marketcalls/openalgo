@@ -1,0 +1,14 @@
+{
+  "authorization_url": "https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&ext_agent_host_id=urn%3Auuid%3A7b1c0a52-8f43-4b6e-9a51-2f0c6d1e9b11&agent_name_hint=openalgo&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&scope=openid+profile+email+offline_access+resource.invoke+chatgpt.tokens.use.direct&resource=https%3A%2F%2Fapi.openai.com%2Fv1&state=fixture-state&nonce=fixture-nonce&code_challenge_method=S256&code_challenge=fixture-code-challenge",
+  "data": {
+    "expires_at": 1796338251.5463502,
+    "flow_id": "fixture-flow",
+    "message": "",
+    "started_at": 1796337351.5463502,
+    "state": "pending"
+  },
+  "expires_at": 1796338251.5463502,
+  "flow_id": "fixture-flow",
+  "reused": false,
+  "status": "success"
+}

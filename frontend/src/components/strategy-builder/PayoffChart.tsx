@@ -2,6 +2,7 @@ import type * as PlotlyTypes from 'plotly.js'
 import { useId, useMemo } from 'react'
 import Plot from '@/lib/Plot2D'
 import { lognormalPriceBand, type PayoffResult, type ScenarioState } from '@/lib/strategyMath'
+import { formatIndian, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 
 export interface PayoffChartProps {
@@ -269,7 +270,7 @@ export function PayoffChart({
       y: 1.06,
       xref: 'x',
       yref: 'paper',
-      text: `<b>${spot.toFixed(2)}</b>`,
+      text: `<b>${formatIndian(spot, 2)}</b>`,
       showarrow: false,
       yanchor: 'bottom',
       font: { size: 12, color: colors.spotLine },
@@ -364,6 +365,7 @@ export function PayoffChart({
       xaxis: {
         title: { text: 'Underlying Price', font: { color: colors.text, size: 12 } },
         tickfont: { color: colors.text, size: 10 },
+        tickformat: ',',
         gridcolor: colors.grid,
         zeroline: false,
         // Deliberately autoranged rather than pinned to [xs[0], xs.at(-1)].
@@ -380,6 +382,7 @@ export function PayoffChart({
       yaxis: {
         title: { text: 'Profit / Loss', font: { color: colors.text, size: 12 } },
         tickfont: { color: colors.text, size: 10 },
+        tickformat: ',',
         gridcolor: colors.grid,
         zeroline: true,
         zerolinecolor: colors.zeroLine,
@@ -393,6 +396,7 @@ export function PayoffChart({
       data: traces,
       layout: chartLayout,
       config: {
+        ...PLOTLY_INDIAN_LOCALE,
         displayModeBar: true,
         displaylogo: false,
         modeBarButtonsToRemove: ['pan2d', 'select2d', 'lasso2d', 'autoScale2d', 'toggleSpikelines'],

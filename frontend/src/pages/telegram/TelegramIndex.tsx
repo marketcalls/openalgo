@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { telegramApi } from '@/api/telegram'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,6 +39,36 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import type { CommandStats, TelegramBotStatus, TelegramUser } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
+
+/** How often the page reads the bot status while the bot is reaching Telegram or stopping. */
+const STATUS_REFRESH_MS = 2000
+
+function isSettling(status: TelegramBotStatus): boolean {
+  const state = status.connection?.state
+  return (
+    state === 'connecting' ||
+    state === 'retrying' ||
+    state === 'flood_control' ||
+    state === 'stopping'
+  )
+}
+
+function connectionLine(status: TelegramBotStatus): string {
+  const connection = status.connection
+  if (connection?.state === 'stopping') return 'Stopping the bot...'
+  if (status.is_running) return 'Bot is running'
+  if (connection?.state === 'retrying') {
+    return `Reconnecting to Telegram. Next attempt in ${connection.retry_in_seconds ?? 0} s; Start Bot tries now.`
+  }
+  if (connection?.state === 'flood_control') {
+    return `Telegram asked the bot to wait. Next attempt in ${connection.retry_in_seconds ?? 0} s.`
+  }
+  if (connection?.state === 'connecting') return 'Connecting to Telegram...'
+  if (connection?.state === 'token_rejected') {
+    return 'Telegram did not accept the bot token. Copy it again from BotFather, save it under Configuration, then press Start Bot.'
+  }
+  return 'Bot is stopped'
+}
 
 interface TelegramIndexData {
   bot_status: TelegramBotStatus
@@ -69,6 +100,34 @@ export default function TelegramIndex() {
     fetchData()
   }, [])
 
+  const settling = data !== null && isSettling(data.bot_status)
+  const stopping = data?.bot_status.connection?.state === 'stopping'
+
+  useEffect(() => {
+    if (!settling) return
+    let cancelled = false
+    let reading = false
+    const refresh = async () => {
+      if (reading) return
+      reading = true
+      try {
+        const status = await telegramApi.getBotStatus()
+        if (!cancelled) {
+          setData((current) => (current ? { ...current, bot_status: status } : current))
+        }
+      } catch {
+        // A missed read changes nothing on screen; the next one follows.
+      } finally {
+        reading = false
+      }
+    }
+    const interval = setInterval(refresh, STATUS_REFRESH_MS)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [settling])
+
   const fetchData = async () => {
     try {
       const response = await webClient.get<{ status: string; data: TelegramIndexData }>(
@@ -90,7 +149,6 @@ export default function TelegramIndex() {
       )
       if (response.data.status === 'success') {
         showToast.success(response.data.message || 'Bot started successfully', 'telegram')
-        fetchData()
       } else {
         showToast.error(response.data.message || 'Failed to start bot', 'telegram')
       }
@@ -100,6 +158,9 @@ export default function TelegramIndex() {
     } finally {
       setIsStarting(false)
     }
+    // A start that did not get through yet leaves the bot trying, which the
+    // status card shows.
+    fetchData()
   }
 
   const handleStopBot = async () => {
@@ -209,15 +270,16 @@ export default function TelegramIndex() {
           </p>
         </div>
         <div className="flex gap-2">
-          {bot_status.is_running ? (
-            <Button variant="destructive" onClick={handleStopBot} disabled={isStopping}>
-              <PowerOff className="h-4 w-4 mr-2" />
-              {isStopping ? 'Stopping...' : 'Stop Bot'}
-            </Button>
-          ) : (
+          {!bot_status.is_running && (
             <Button onClick={handleStartBot} disabled={isStarting || !bot_status.is_configured}>
               <Power className="h-4 w-4 mr-2" />
               {isStarting ? 'Starting...' : 'Start Bot'}
+            </Button>
+          )}
+          {(bot_status.is_running || settling) && !stopping && (
+            <Button variant="destructive" onClick={handleStopBot} disabled={isStopping}>
+              <PowerOff className="h-4 w-4 mr-2" />
+              {isStopping ? 'Stopping...' : 'Stop Bot'}
             </Button>
           )}
           <Link to="/telegram/config">
@@ -245,17 +307,21 @@ export default function TelegramIndex() {
                 <CardTitle>
                   {config.bot_username ? `@${config.bot_username}` : 'Bot Not Configured'}
                 </CardTitle>
-                <CardDescription>
-                  {bot_status.is_running ? 'Bot is running' : 'Bot is stopped'}
-                </CardDescription>
+                <CardDescription>{connectionLine(bot_status)}</CardDescription>
               </div>
             </div>
-            <Badge
-              variant={bot_status.is_running ? 'default' : 'secondary'}
-              className={bot_status.is_running ? 'bg-green-500 hover:bg-green-600' : ''}
-            >
-              {bot_status.is_running ? 'Online' : 'Offline'}
-            </Badge>
+            {settling ? (
+              <Badge variant="outline" className="border-amber-500 text-amber-600">
+                {stopping ? 'Stopping' : 'Reconnecting'}
+              </Badge>
+            ) : (
+              <Badge
+                variant={bot_status.is_running ? 'default' : 'secondary'}
+                className={bot_status.is_running ? 'bg-green-500 hover:bg-green-600' : ''}
+              >
+                {bot_status.is_running ? 'Online' : 'Offline'}
+              </Badge>
+            )}
           </div>
         </CardHeader>
         <CardContent>

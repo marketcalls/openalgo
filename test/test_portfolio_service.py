@@ -180,3 +180,23 @@ def test_tearsheet_uses_the_same_nondefault_costs_as_backtest(monkeypatch):
     assert float((1.0 + captured["returns"]).prod() - 1.0) == pytest.approx(
         0.463
     )
+
+
+def test_tearsheet_refuses_a_symbol_held_on_two_exchanges(monkeypatch):
+    def should_not_load(*_args, **_kwargs):
+        raise AssertionError("a duplicated holding reached the price loader")
+
+    monkeypatch.setattr(portfolio_service, "load_prices", should_not_load)
+
+    ok, payload, status = portfolio_service.generate_tearsheet(
+        [
+            {"symbol": "RELIANCE", "exchange": "NSE", "weight": 50},
+            {"symbol": "RELIANCE", "exchange": "BSE", "weight": 50},
+        ],
+        "2024-01-01",
+        "2024-01-30",
+    )
+
+    assert ok is False
+    assert status == 400
+    assert payload["message"] == "duplicate symbol in holdings"
