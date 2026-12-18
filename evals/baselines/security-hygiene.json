@@ -1,10 +1,10 @@
 {
  "suite": "security-hygiene",
- "recorded": "2026-12-09",
+ "recorded": "2026-12-18",
  "machine": "windows-88a1605f1a",
  "python": "3.14.0",
- "commit": "331118317",
- "reason": "Security baseline on the framework at b1dcee084: 770 routes classified, 26 known failures with their issues (the API key in localStorage, #1849, now judged by the gate), bug-class counts as totals, and the hygiene counts the ratchets hold (headers 19, Socket.IO foreign origin 4, unpinned 7, scans that cannot fail 4).",
+ "commit": "90b1cf678",
+ "reason": "main tightened the CI security scans (#2745): one scan step that could not fail now can, and npm is audited, so steps_that_cannot_fail falls 4 to 3 and ecosystems_never_audited 1 to 0",
  "cases": {
   "hygiene-python-pins": false,
   "hygiene-frontend-lock": true,
@@ -33,9 +33,9 @@
   "hygiene-security-headers.failing.security-control-not-enforced": 1.0,
   "hygiene-security-headers.missing_headers": 19.0,
   "hygiene-security-headers.pages_not_reached": 0.0,
-  "hygiene-security-scans-can-fail.ecosystems_never_audited": 1.0,
+  "hygiene-security-scans-can-fail.ecosystems_never_audited": 0.0,
   "hygiene-security-scans-can-fail.failing.security-control-not-enforced": 1.0,
-  "hygiene-security-scans-can-fail.steps_that_cannot_fail": 4.0,
+  "hygiene-security-scans-can-fail.steps_that_cannot_fail": 3.0,
   "hygiene-socket-binds.wildcard_binds": 0.0,
   "hygiene-socketio-foreign-origin.failing.security-control-not-enforced": 1.0,
   "hygiene-socketio-foreign-origin.foreign_origin_connections": 4.0

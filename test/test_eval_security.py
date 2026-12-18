@@ -190,12 +190,14 @@ def _run_suite(name: str, out: Path) -> dict:
     return json.loads((out / "suites" / f"{name}.json").read_text(encoding="utf-8"))
 
 
+@pytest.mark.timeout(900)
 def test_the_security_suite_passes_its_thresholds(tmp_path):
     result = _run_suite("security", tmp_path / "security")
     assert result["error"] is None
     assert len(result["cases"]) > 1000
 
 
+@pytest.mark.timeout(900)
 def test_the_hygiene_suite_runs(tmp_path):
     result = _run_suite("security-hygiene", tmp_path / "hygiene")
     assert result["error"] is None

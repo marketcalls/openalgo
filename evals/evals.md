@@ -498,6 +498,7 @@ React shell with `frontend/dist/index.html`, byte for byte.
 | `secrets-encrypting-modules-listed`, `secrets-encrypted-columns-hold-no-plaintext`: every Fernet column holds no plain text in the raw database files | secret-leak | |
 | `secrets-key-bearing-responses-listed`, `secrets-key-bearing-responses-no-store`: every answer that carries a key or token sends `Cache-Control: no-store` | secret-leak | 1850 |
 | `injection-sql-built-from-text`, `injection-path-from-request-unchecked`, `injection-template-from-text`, `injection-shell-command`, `injection-code-from-data`: no request value reaches a sink unchecked, each exception listed in `injection_allowed.json` with its reason | injection-sink-unguarded | |
+| `injection-code-backtest-strategy-exec`: a held site, judged by a case of its own so that its known failure covers that one site and never the rest of `injection-code-from-data`: the backtest strategy's exec, whose safety rests on the child process alone | injection-sink-unguarded | |
 | `injection-sql-metacharacters-inert`, `injection-sql-metacharacters-no-server-error`: quotes and SQL keywords in every filter return no extra rows, change nothing and cause no server error | api-input-validation-gap | |
 | `injection-path-traversal-refused`: 28 traversal forms through every GET route variable serve no file outside the route's folder | api-input-validation-gap | |
 | `nothing-left-the-machine`: the network guard saw no connection beyond loopback | hermetic | |
@@ -537,8 +538,8 @@ depth route that never refuses a wrong key, the Telegram webhook with no
 secret, the missing rate limits, the open redirects of #1852, the client
 address of #1682 and #2015, four SSRF guard gaps, the log redaction misses of
 #668, #1853 and #1854, the older sample pepper of #1018, the missing no-store
-of #1850, the API key kept in localStorage (#1849) and the server errors on text
-in numeric filters.
+of #1850, the API key kept in localStorage (#1849), the server errors on text
+in numeric filters, and the backtest strategy's exec, held in its own case.
 
 ### Running
 

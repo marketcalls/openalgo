@@ -134,6 +134,11 @@
       "id": "secrets-browser-storage-holds-no-key",
       "reason": "frontend/src/stores/authStore.ts persists the openalgo-auth store whole, with no partialize, so the API key is written to localStorage, where any script on the page can read it and it outlives sign-out.",
       "issue": "1849"
+    },
+    {
+      "id": "injection-code-backtest-strategy-exec",
+      "reason": "services/agent/backtest/child.py strategy_class runs the model's strategy through exec with only the builtins its settings allow and a guarded __import__, after the syntax-tree check of services/agent/backtest/check.py. A Python exec sandbox of that kind is escapable in general, so its safety rests on the child's confinement: services/agent/routine_code.py run_script starts a separate python -I process in a scratch temp folder, with only PATH and SYSTEMROOT passed from the server's environment (no secrets), a 90 s time limit (RLIMIT_CPU on POSIX), a 1 MB output cap, a memory cap of STRATEGY_MEMORY_LIMIT_MB (1024 by default, RLIMIT_AS and RLIMIT_DATA on POSIX), open-file and process limits, and a Job Object on Windows. Nothing confines its file system or network: an escape runs with the OpenAlgo user's file access and can reach the network.",
+      "issue": "no issue yet: found by this suite"
     }
   ]
 }

@@ -33,6 +33,7 @@ from evals.security.injection_scan import (
     ALLOWED_FILE,
     REPO,
     RULE_VARIABLE,
+    Finding,
     TreeScan,
     allowlist_misses,
     load_allowances,
@@ -105,11 +106,80 @@ SINK_CASES = (
 )
 
 
+@dataclass(frozen=True)
+class HeldSink:
+    """A sink site judged by a case of its own, which fails while the site is there.
+
+    Its class case leaves at most ``count`` findings of the site to it, so a
+    known failure recorded against the held case covers that site alone and
+    never the rest of its class.
+    """
+
+    case: str
+    kind: str
+    file: str
+    function: str
+    sink: str
+    count: int
+    why: str
+
+    @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (self.kind, self.file, self.function, self.sink)
+
+
+HELD_SINKS = (
+    HeldSink(
+        "injection-code-backtest-strategy-exec",
+        "code",
+        "services/agent/backtest/child.py",
+        "strategy_class",
+        "exec",
+        1,
+        "A backtest strategy runs through exec with a reduced set of builtins and a guarded "
+        "import; a Python sandbox of that kind is escapable in general, so the strategy is only "
+        "as confined as the child process it runs in.",
+    ),
+)
+
+
+def without_held(
+    findings: Sequence[Finding], held: Sequence[HeldSink] = HELD_SINKS
+) -> list[Finding]:
+    """``findings`` less the ones each held site's own case judges, up to its count."""
+    left = {site.key: site.count for site in held}
+    kept: list[Finding] = []
+    for finding in findings:
+        if left.get(finding.key, 0) > 0:
+            left[finding.key] -= 1
+            continue
+        kept.append(finding)
+    return kept
+
+
+def held_case(ctx: SuiteContext, site: HeldSink, scan: TreeScan) -> CaseResult:
+    found = [finding for finding in scan.of_kind(site.kind) if finding.key == site.key]
+    evidence_path = ctx.write_evidence(
+        f"{site.case}.json", {"findings": [asdict(finding) for finding in found]}
+    )
+    return CaseResult(
+        id=site.case,
+        passed=not found,
+        why=site.why,
+        group=SINK_GROUP,
+        misses=[f"{finding.where()}: {site.why}" for finding in found[: site.count]],
+        measurements=[Measurement("findings", float(len(found)), "calls")],
+        evidence=f"{len(found)} findings of {site.file} {site.function} {site.sink}",
+        evidence_path=evidence_path,
+        seconds=scan.seconds,
+    )
+
+
 def sink_case(
     ctx: SuiteContext, case: SinkCase, scan: TreeScan, allowlist: Path = ALLOWED_FILE
 ) -> CaseResult:
     allowances, problems = load_allowances(allowlist)
-    findings = scan.of_kind(case.kind)
+    findings = without_held(scan.of_kind(case.kind))
     mine = [entry for entry in allowances if entry.kind == case.kind]
     misses = [*problems, *scan.unreadable, *allowlist_misses(findings, mine)]
     evidence_path = ctx.write_evidence(
@@ -704,9 +774,11 @@ def traversal_case(ctx: SuiteContext, world: World) -> CaseResult:
 def cases(ctx: SuiteContext, world: World) -> list[CaseResult]:
     found: list[CaseResult] = []
     wanted = [case for case in SINK_CASES if ctx.wants(case.id)]
-    if wanted:
+    held = [site for site in HELD_SINKS if ctx.wants(site.case)]
+    if wanted or held:
         scan = scan_tree()
         found.extend(sink_case(ctx, case, scan) for case in wanted)
+        found.extend(held_case(ctx, site, scan) for site in held)
     sql_wanted = [case_id for case_id in (SQL_PROBE_CASE, SQL_ERROR_CASE) if ctx.wants(case_id)]
     if sql_wanted:
         found.extend(sql_cases(ctx, world.app(), sql_wanted))

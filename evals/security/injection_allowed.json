@@ -154,6 +154,20 @@
       "sink": ".execute",
       "count": 1,
       "reason": "The operator's offline pepper rotation: the column name comes from a literal tuple of broker_keys columns."
+    },
+    {
+      "file": "upgrade/migrate_agent_commands.py",
+      "function": "apply",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "Table, column name and definition come from the module's COLUMNS constant (tables ag_bot, ag_builtin_bot and ag_conversation, columns commands_on, command_level and command_folder with fixed DDL); a migration reads no request."
+    },
+    {
+      "file": "upgrade/migrate_agent_needs_you.py",
+      "function": "_count",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "Its only callers pass literal tables and conditions (bot_config with token IS NOT NULL AND token != '', whatsapp_config with is_paired); a migration reads no request."
     }
   ],
   "path": [
@@ -261,6 +275,27 @@
       "sink": "open",
       "count": 3,
       "reason": "The file written and its backup are the stored config's file_path returned by verify_strategy_ownership, with a fixed suffix for the backup."
+    },
+    {
+      "file": "blueprints/agent.py",
+      "function": "save_engine_key",
+      "sink": ".save",
+      "count": 1,
+      "reason": "services/agent/engines/keys.py save writes no file: it refuses an env the engine spec does not name (404), checks the key with _KEY, and seals it as an AgSecret row named engine:{kind}:{env} through database/agent_db.py set_secret."
+    },
+    {
+      "file": "blueprints/agent_commands.py",
+      "function": "post_rule",
+      "sink": ".save",
+      "count": 1,
+      "reason": "services/agent/commands/rules.py save writes no file: it adds an AgCommandRule row through agent_commands_db.add_rule; the folder is stored as text after settings.folder_refusal and never opened."
+    },
+    {
+      "file": "blueprints/agent_transfer.py",
+      "function": "export",
+      "sink": "flask.send_file",
+      "count": 1,
+      "reason": "send_file gets io.BytesIO of the zip the exporter built in memory, not a path; download_name is made by services/agent/transfer/exporter.py _file_name."
     }
   ],
   "template": [],

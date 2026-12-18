@@ -312,6 +312,24 @@ def test_the_shipped_allowlist_gives_every_entry_a_reason():
     assert all(len(entry.reason) > 20 for entry in entries)
 
 
+def test_a_held_site_leaves_its_class_case_only_up_to_its_count():
+    site = injection.HeldSink("held", "sql", "a.py", "f", ".execute", 1, "why")
+    assert injection.without_held([finding(3), finding(7, function="g")], [site]) == [
+        finding(7, function="g")
+    ]
+    assert injection.without_held([finding(3), finding(9)], [site]) == [finding(9)]
+
+
+def test_every_held_site_is_a_known_failure_with_its_own_case():
+    from evals.common import thresholds
+
+    known = {item.id for item in thresholds.load("security").known_failures}
+    cases = [site.case for site in injection.HELD_SINKS]
+    assert len(set(cases)) == len(cases)
+    assert set(cases) <= known
+    assert not set(cases) & {case.id for case in injection.SINK_CASES}
+
+
 def test_traversal_payloads_climb_to_the_root_then_name_the_target():
     windows = traversal_payloads(PureWindowsPath("D:/scratch/run/canary.txt"), depth=2)
     assert "../../scratch/run/canary.txt" in windows
