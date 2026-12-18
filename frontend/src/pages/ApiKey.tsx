@@ -31,6 +31,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { quotedName } from '@/lib/deviceText'
 import { readJsonReply } from '@/lib/jsonReply'
+import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
 export default function ApiKey() {
@@ -146,6 +147,9 @@ export default function ApiKey() {
 
       if (data.status !== 'error' && data.api_key) {
         setApiKey(data.api_key)
+        // The old key stops working the moment this one is issued; the order
+        // tickets and live quotes read the store's key, so move it too.
+        useAuthStore.getState().setApiKey(data.api_key)
         setHasApiKey(true)
         setShowApiKey(true)
         showToast.success('API key generated successfully', 'system')
