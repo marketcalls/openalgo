@@ -18,13 +18,12 @@ def _engine_model(world: AgentWorld) -> int:
     """
     from database import agent_db
     from services.agent.engines.chat import is_engine_row
-    from test.agent_engines_harness import confine
 
     rows = agent_db.db_session.query(agent_db.AgProviderModel).all()
     existing = next((row for row in rows if is_engine_row(row)), None)
     if existing is None:
         return engines.add_engine(world, engines.CLAUDE)
-    confine(engines.CLAUDE)
+    engines.harness().confine(engines.CLAUDE)
     return int(existing.id)
 
 

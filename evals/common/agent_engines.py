@@ -8,12 +8,15 @@ Its ``monkeypatch`` is a standalone ``pytest.MonkeyPatch``, undone on close.
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -23,6 +26,31 @@ from evals.common.agent_world import AgentWorld
 CLAUDE = "claude_code"
 CODEX = "codex"
 REFRESH_TIMEOUT_S = 60.0
+HARNESS = "agent_engines_harness"
+HARNESS_FILE = Path(__file__).resolve().parents[2] / "test" / f"{HARNESS}.py"
+
+
+def harness() -> ModuleType:
+    """``test/agent_engines_harness.py``, under the name the engine tests import it by.
+
+    Loaded from its file: ``test`` has no ``__init__.py``, and where Python
+    ships its own ``test`` package (Linux does) ``test.agent_engines_harness``
+    resolves there.
+    """
+    loaded = sys.modules.get(HARNESS)
+    if loaded is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location(HARNESS, HARNESS_FILE)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {HARNESS_FILE}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[HARNESS] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[HARNESS]
+        raise
+    return module
 
 
 @dataclass
@@ -34,14 +62,10 @@ class FakeEngines:
 
     def knobs(self, cli: str = "claude", **knobs: Any) -> None:
         """How the fake ``cli`` plays its next turns, such as ``turn="bridge-call"``."""
-        from test.agent_engines_harness import set_knobs
-
-        set_knobs(self.home, cli, **knobs)
+        harness().set_knobs(self.home, cli, **knobs)
 
     def calls(self, cli: str = "claude") -> list[dict[str, Any]]:
-        from test.agent_engines_harness import calls
-
-        return calls(self.home, cli)
+        return list(harness().calls(self.home, cli))
 
 
 def reset_state() -> None:
@@ -71,14 +95,14 @@ def _refreshed() -> None:
 def fake_engines(world: AgentWorld, fakes: tuple[str, ...] = ("claude",)) -> Iterator[FakeEngines]:
     """The fake CLIs as the only engines on this machine, for the block's length."""
     from services.agent.engines import discovery
-    from test.agent_engines_harness import bound_marker_walk, isolate
 
+    loaded = harness()
     patch = pytest.MonkeyPatch()
     world.root.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="engines-", dir=world.root))
     try:
-        isolated = isolate(patch, root, fakes=fakes)
-        bound_marker_walk(patch, root)
+        isolated = loaded.isolate(patch, root, fakes=fakes)
+        loaded.bound_marker_walk(patch, root)
         reset_state()
         _refreshed()
         yield FakeEngines(isolated.home, isolated.foreign)
@@ -96,9 +120,8 @@ def add_engine(world: AgentWorld, kind: str = CLAUDE, model: str | None = None) 
     """
     from database import agent_db
     from services.agent.engines.chat import EngineModelName
-    from test.agent_engines_harness import confine
 
-    confine(kind)
+    harness().confine(kind)
     status, answer = world.call("PUT", f"/engines/{kind}", {"enabled": True})
     if status != 200:
         raise RuntimeError(f"switching on {kind}: {status} {answer}")
