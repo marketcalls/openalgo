@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,8 +18,8 @@ from flask import has_request_context
 
 from database.agent_vault import SecretUnreadable
 from services.agent.engines.spec import EngineKey, EngineSpec
-from utils import real_threading
 from utils.db_sessions import session_cleanup
+from utils.thread_safe_cache import LockedTTLCache
 
 #: How long the keys read from the vault are used before it is read again.
 HELD_FOR_S = 300.0
@@ -42,11 +41,9 @@ class KeyRefused(Exception):
 class _Held:
     values: dict[str, str]
     unreadable: tuple[str, ...]
-    read_at: float
 
 
-_held: dict[str, _Held] = {}
-_lock = real_threading.Lock()
+_held = LockedTTLCache(maxsize=64, ttl=HELD_FOR_S)
 
 
 def key_of(spec: EngineSpec, env: str) -> EngineKey:
@@ -62,6 +59,13 @@ def key_of(spec: EngineSpec, env: str) -> EngineKey:
 
 
 def _read(spec: EngineSpec) -> _Held:
+    if has_request_context():
+        return _read_vault(spec)
+    with session_cleanup():
+        return _read_vault(spec)
+
+
+def _read_vault(spec: EngineSpec) -> _Held:
     from database import agent_db
 
     values: dict[str, str] = {}
@@ -74,33 +78,18 @@ def _read(spec: EngineSpec) -> _Held:
             continue
         if value:
             values[key.env] = value
-    return _Held(values, tuple(unreadable), time.monotonic())
+    return _Held(values, tuple(unreadable))
 
 
 def _held_for(spec: EngineSpec) -> _Held:
     if not spec.keys:
-        return _Held({}, (), 0.0)
-    with _lock:
-        held = _held.get(spec.kind)
-    if held is not None and time.monotonic() - held.read_at < HELD_FOR_S:
-        return held
-    if has_request_context():
-        held = _read(spec)
-    else:
-        with session_cleanup():
-            held = _read(spec)
-    with _lock:
-        _held[spec.kind] = held
-    return held
+        return _Held({}, ())
+    return _held.get_or_load(spec.kind, lambda: _read(spec))
 
 
 def forget(kind: str | None = None) -> None:
     """Read the vault again for ``kind``, or for every engine."""
-    with _lock:
-        if kind is None:
-            _held.clear()
-        else:
-            _held.pop(kind, None)
+    _held.invalidate(kind)
 
 
 def for_child(spec: EngineSpec, purpose: str) -> dict[str, str]:

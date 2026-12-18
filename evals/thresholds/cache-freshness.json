@@ -77,11 +77,6 @@
       "issue": "#1858"
     },
     {
-      "id": "guard.engine-keys-held-fill",
-      "reason": "services/agent/engines/keys.py _held_for reads the vault outside _lock and then stores the result with a plain _held[spec.kind] = held (line 93), with no generation and no stale-fill probe. A forget() from save or remove that lands during the read is undone, so a replaced or removed engine API key stays in use for up to HELD_FOR_S = 300 s (#2822).",
-      "issue": "no issue yet; reported with the cache suite on 2026-12-18"
-    },
-    {
       "id": "guard.view-reads-cache-fill",
       "reason": "services/agent/view_reads.py _read_once stores each answer with a plain _cache[key] = answer (line 142) after the view runs, with no generation, so an answer in flight puts back an entry clear_cache dropped (#2746).",
       "issue": "no issue yet; reported with the cache suite on 2026-12-18"

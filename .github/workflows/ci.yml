@@ -123,6 +123,7 @@ jobs:
             test/test_precompress_assets.py \
             test/test_broker_credential_logging.py \
             test/test_option_symbol_service_validation.py \
+            test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
             test/test_zerodha_currency_price_divisor.py \
             test/test_graceful_shutdown.py \
@@ -163,6 +164,7 @@ jobs:
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
+            test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
             test/test_agent_engines_acp.py \
@@ -187,6 +189,12 @@ jobs:
             test/test_agent_litellm_tokenizers.py \
             test/test_eval_login.py \
             test/test_eval_trading.py \
+            test/test_eval_containment.py \
+            test/test_eval_reliability.py \
+            test/test_eval_behaviour.py \
+            test/test_eval_messaging.py \
+            test/test_eval_agent_performance.py \
+            test/test_eval_live_tiers.py \
             test/test_eval_cache.py \
             test/test_eval_cache_inventory.py \
             test/test_eval_cache_correctness.py \
@@ -255,6 +263,7 @@ jobs:
             test/test_agent_openscript_tool.py \
             test/test_agent_openui_tool.py \
             test/test_agent_view_reads.py \
+            test/test_agent_views_after_orders.py \
             test/test_agent_data_shapes.py \
             test/test_agent_show_data.py \
             test/test_agent_order_limits.py \
@@ -600,6 +609,7 @@ jobs:
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
+          test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
           test/test_agent_engines_acp.py
@@ -622,6 +632,12 @@ jobs:
           test/test_agent_litellm_tokenizers.py
           test/test_eval_login.py
           test/test_eval_trading.py
+          test/test_eval_containment.py
+          test/test_eval_reliability.py
+          test/test_eval_behaviour.py
+          test/test_eval_messaging.py
+          test/test_eval_agent_performance.py
+          test/test_eval_live_tiers.py
           test/test_eval_cache_inventory.py
           test/test_eval_cache_correctness.py
           test/test_eval_views.py
@@ -674,6 +690,7 @@ jobs:
           test/test_agent_openscript_tool.py
           test/test_agent_openui_tool.py
           test/test_agent_view_reads.py
+          test/test_agent_views_after_orders.py
           test/test_agent_data_shapes.py
           test/test_agent_show_data.py
           test/test_agent_order_limits.py

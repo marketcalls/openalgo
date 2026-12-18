@@ -1220,9 +1220,9 @@
    "role": "cache",
    "owner": "engine keys",
    "holds": "auth",
-   "ttl_s": null,
-   "maxsize": "one entry per engine kind, a closed set",
-   "lock": "_lock",
+   "ttl_s": 300,
+   "maxsize": 64,
+   "lock": "intrinsic",
    "invalidated_by": [
     "services/agent/engines/keys.py:forget"
    ],
