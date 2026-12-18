@@ -102,6 +102,10 @@ Antigravity) or two-factor codes. Signing in is always done by a person.
    formula. A known failure names an open bug, and one that starts passing fails
    the run until it leaves the list. No eval may be weakened to make a change
    pass: no loosened assertion, no removed case, no raised limit.
+   How the Agent works on a real model (its prompts, tool descriptions,
+   skills, model and effort) is tuned against the live suites one change at a
+   time, on a train set, and a change is kept only if a held-out test set
+   improves too, so the Agent is never fitted to the cases.
 6. **CI** runs the backend suites on every supported Python, the gthread
    platforms (Windows, macOS, Linux ARM), the frontend build, tests and React
    checks, and the eval gates.

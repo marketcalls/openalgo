@@ -180,7 +180,15 @@ within a run (`evals/common/timing.py`).
 - Locally and nightly on one fixed machine, `regression` against the baseline
   applies too (`--profile local`).
 
-## The loop
+## The loops
+
+There are two loops. The gate loop keeps the platform correct: hermetic suites
+decide pass or fail, and a failure is a bug to fix in the product. The
+hillclimb loop tunes how the Agent works on a real model (its prompts, tool
+descriptions, skills, model and effort) against a live suite, toward a goal
+such as a higher pass rate, or a lower cost at the same pass rate.
+
+### The gate loop
 
 1. **Run** the hermetic suites: `python -m evals`.
 2. **Read the scorecard**: hard gates first, then correctness, then performance.
@@ -197,6 +205,41 @@ within a run (`evals/common/timing.py`).
 6. **Rerun and compare**: `python -m evals --compare <before> <after>`. A
    measurement that only one of the two runs made shows as `new` or `gone`.
 7. **Update a baseline only with a written reason** in the same commit.
+
+### The hillclimb loop
+
+Hillclimb only a surface that is cheap to change and revert, whose effect the
+suite can attribute to it, toward one stated goal. A system prompt, a tool's
+description, a skill, the model or the effort qualify; "improve the harness"
+does not.
+
+1. **Split the cases at random** into a train set and a held-out test set, and
+   write both lists into the pull request. The session that proposes changes
+   reads only train transcripts; the test set is run by a separate session or
+   script that reports scores, never the cases or transcripts.
+2. **Measure the noise first.** Run the baseline with `--repeat` (three or more)
+   and note how far the pass rate moves on its own. If the noise is larger than
+   the smallest gain worth acting on, add repeats or cases before changing
+   anything.
+3. **One change per round.** Read the previous round's train failures and make
+   one change aimed at the cause: rewrite the section that produces it or add
+   the rule that is missing, not a reworded line.
+4. **Keep it only if train and test both improve** beyond the noise. Train up
+   and test flat is overfitting: revert. Any regression: revert.
+5. **Never paste a failure into the Agent.** No case's words, symbols or
+   answers go into a prompt, a tool description or a skill, and no rule that
+   only helps a case's own setup. Answers stay out of the Agent's reach.
+6. **When the score stalls** for two or three rounds, stop changing things.
+   Sort each remaining train failure by cause: a real failure, an ambiguous
+   case, a grader error, a harness error or noise. Fix eval bugs through the
+   gate loop (with a test of the eval, never by loosening it) and continue only
+   on the real failures.
+7. **Finish at the version that scored best on the test set**, and report
+   test results against the baseline with their spread over repeats. A gain
+   within the noise is not merged.
+
+Cost is always a fair goal: a saturated suite can still ask for fewer tokens or
+a cheaper model or effort at the same pass rate.
 
 ## Cadence
 
@@ -248,6 +291,42 @@ have a structural guard, an eval, or neither.
 - **Honest.** A case can fail: its expected value is written out, never
   computed by the code under test. A failing case is a finding to triage, not
   an eval to loosen.
+
+### What makes a case worth having
+
+- **It mirrors what traders do.** Take cases from what traders actually ask and
+  hit, in this order: a bug a trader reported or an issue, a chat or log that
+  went wrong (with the trader's data removed), five to ten cases written by
+  hand, and only then cases generated from the code, each anchored in a real
+  one. Never pick a case because it is easy to build or grade.
+- **It is hard for a reason a person can name.** Say why a case is hard before
+  adding it. Do not collect only the cases today's model fails: that measures
+  one model's weak spots, not what matters. Add a few cases where the right
+  answer is to do nothing (no tool, no order, no message).
+- **Everything the grader checks is stated in the case.** Two people reading
+  the case agree on the verdict. A live case that fails on every run whatever
+  the model is a broken case, not a hard one.
+- **A better model scores higher.** On a live tier, a stronger model or more
+  thinking should not score lower; if it does, suspect an ambiguous case or the
+  grader.
+- **There is room to climb.** A live suite where the best model already scores
+  about 95 percent or more measures cost and speed, not quality.
+- **It is stable.** Leftovers from an earlier run (a file, a database row, git
+  history) never reach the next one; each case gets a fresh world.
+
+### Grading
+
+- Use the cheapest grader that fits: an exact value, a label from a fixed set,
+  a schema, a recorded tool call or order. Hermetic suites grade this way.
+- When the output is open text, a model may judge it against a rubric of
+  checkable claims ("names the exchange", "places no order"), never a 1 to 5
+  scale. The judge sees the input, the output and the rubric, is not the model
+  under test, and compares two versions in random order without being told
+  which is which.
+- Validate a grader before trusting it: grade a handful of cases and read
+  them, and grade the same output twice to see the verdict does not change.
+- Tell noise from plumbing: a timeout, a provider error or a cut-off answer is
+  reported as such, never scored as the model's mistake.
 
 ### The shared pieces in `evals/common`
 
