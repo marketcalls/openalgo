@@ -36,6 +36,7 @@ status command says, whatever the ``status`` knob holds.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sys
@@ -115,6 +116,11 @@ def record(cli: str, argv: list[str]) -> None:
     line = {
         "argv": argv,
         "env_names": sorted(os.environ),
+        "key_digests": {
+            name: hashlib.sha256(value.encode()).hexdigest()
+            for name, value in os.environ.items()
+            if name.endswith("_API_KEY")
+        },
         "config_content": os.environ.get("OPENCODE_CONFIG_CONTENT"),
         "cwd": os.getcwd(),
         "pid": os.getpid(),
