@@ -104,7 +104,10 @@ def add_engine(world: AgentWorld, kind: str = CLAUDE, model: str | None = None) 
         raise RuntimeError(f"switching on {kind}: {status} {answer}")
     name = EngineModelName(kind, model).model_name
     for row in agent_db.list_models():
-        if row.get("provider_kind") == agent_db.ENGINE_PROVIDER_KIND and row.get("model_name") == name:
+        if (
+            row.get("provider_kind") == agent_db.ENGINE_PROVIDER_KIND
+            and row.get("model_name") == name
+        ):
             return int(row["id"])
     status, answer = world.call("POST", f"/engines/{kind}/models", {"model": model})
     if status != 201:

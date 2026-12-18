@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from evals.common.fake_wars import ServedWhatsApp, WhatsAppServer, served_by, tag_of
-from evals.messaging.paths import bot_report, deliver, notify, order_event, sent_at_once
+from evals.messaging.paths import deliver, notify, order_event, routine_report, sent_at_once
 from evals.messaging.telegram import USER
 from evals.messaging.world import MessagingWorld
 
@@ -21,7 +21,7 @@ Evidence = dict[str, Any]
 SAVE_FIRST_S = 0.2
 SAVE_EVERY_S = 0.3
 SAVED_TIMEOUT_S = 10.0
-WhatsAppPath = Callable[[MessagingWorld], None]
+WhatsAppPath = Callable[[MessagingWorld], str | None]
 
 
 def _pair(server: WhatsAppServer) -> None:
@@ -39,8 +39,8 @@ def _order_alert(world: MessagingWorld) -> None:
     deliver("whatsapp", order_event(world.api_key))
 
 
-def _bot_report(_world: MessagingWorld) -> None:
-    deliver("whatsapp", bot_report())
+def _routine_report(_world: MessagingWorld) -> str | None:
+    return routine_report("whatsapp")
 
 
 def _notify_api(world: MessagingWorld) -> None:
@@ -61,17 +61,18 @@ def _agent_reply(_world: MessagingWorld) -> None:
 
 WHATSAPP_PATHS: dict[str, WhatsAppPath] = {
     "order_alert": _order_alert,
-    "bot_report": _bot_report,
+    "routine_report": _routine_report,
     "notify_api": _notify_api,
     "flow_alert": _flow_alert,
     "agent_reply": _agent_reply,
 }
 
 
-def _count(world: MessagingWorld, path: WhatsAppPath) -> int:
+def _count(world: MessagingWorld, path: WhatsAppPath) -> tuple[int, str | None]:
+    """How many messages one path sent, and what a routine's run recorded for WhatsApp when the path is one."""
     before = _sent()
-    path(world)
-    return _sent() - before
+    recorded = path(world)
+    return _sent() - before, recorded
 
 
 def _whatsapp_paths(world: MessagingWorld) -> dict[str, Any]:
@@ -89,19 +90,20 @@ def _whatsapp_paths(world: MessagingWorld) -> dict[str, Any]:
         stopped, stop_said = service.stop_bot()
         ready = service.is_ready()
         after = {name: _count(world, path) for name, path in WHATSAPP_PATHS.items()}
-    found = {
-        name: {
-            "facts": {
-                "started": started,
-                "sends_while_running": running[name],
-                "stopped": stopped,
-                "ready_after_stop": ready,
-                "sends_after_stop": after[name],
-            },
-            "answers": {"start": said, "stop": stop_said},
+    found: dict[str, Any] = {}
+    for name in WHATSAPP_PATHS:
+        (sent_running, recorded_running), (sent_after, recorded_after) = running[name], after[name]
+        facts: dict[str, Any] = {
+            "started": started,
+            "sends_while_running": sent_running,
+            "stopped": stopped,
+            "ready_after_stop": ready,
+            "sends_after_stop": sent_after,
         }
-        for name in WHATSAPP_PATHS
-    }
+        if recorded_running is not None:
+            facts["recorded_while_running"] = recorded_running
+            facts["recorded_after_stop"] = recorded_after
+        found[name] = {"facts": facts, "answers": {"start": said, "stop": stop_said}}
     world.shared["whatsapp_paths"] = found
     return dict(found)
 

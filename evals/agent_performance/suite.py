@@ -11,9 +11,10 @@ import time
 
 from evals.agent_performance import metrics
 from evals.agent_performance.workload import ModelClock, TurnSample, resident_mb, turns
+from evals.common import thresholds
 from evals.common.agent_world import AgentWorld
 from evals.common.context import SuiteContext
-from evals.common.results import CaseResult, SuiteResult
+from evals.common.results import CaseResult, Measurement, SuiteResult
 from evals.common.sql import QueryCounter
 from evals.common.timing import measure
 from evals.common.world import prepare
@@ -27,12 +28,15 @@ SLOW_MS = 50.0
 
 QUOTE_TURNS = "quote-turns-complete"
 MEMORY_TURNS_CASE = "memory-turns-complete"
+STATEMENTS_CASE = "statements-per-turn-within-budget"
+STATEMENTS_MEASUREMENT = "db.statements_per_turn_max"
+CASES = (QUOTE_TURNS, MEMORY_TURNS_CASE, STATEMENTS_CASE)
 
 
 def run(ctx: SuiteContext) -> SuiteResult:
     started = time.perf_counter()
     result = SuiteResult(ctx.suite, ctx.area, ctx.tier)
-    if not any(ctx.wants(case_id) for case_id in (QUOTE_TURNS, MEMORY_TURNS_CASE)):
+    if not any(ctx.wants(case_id) for case_id in CASES):
         return result
     prepare(ctx.root)
     with AgentWorld(ctx.root, ctx.secret) as world, QueryCounter(slow_ms=SLOW_MS) as counter:
@@ -92,8 +96,36 @@ def asked_cases(
             evidence,
             "The memory run's turns all complete, so the growth measured is that of real turns.",
         ),
+        _statements_case(ctx.suite, timed),
     ]
     return [case for case in every_case if ctx.wants(case.id, case.issues)]
+
+
+def statements_budget(suite: str) -> float:
+    """The most SQL statements one quote turn may run: the suite's budget on this case's measurement."""
+    subject = f"{STATEMENTS_CASE}.{STATEMENTS_MEASUREMENT}"
+    for entry in thresholds.load(suite).budget:
+        if entry["measurement"] == subject and entry.get("max") is not None:
+            return float(entry["max"])
+    raise ValueError(f"{suite} has no budget on {subject}")
+
+
+def _statements_case(suite: str, samples: list[TurnSample]) -> CaseResult:
+    most = max((sample.statements for sample in samples), default=0)
+    budget = statements_budget(suite)
+    misses = (
+        []
+        if most <= budget
+        else [f"a quote turn ran {most} SQL statements; at most {budget:g} may"]
+    )
+    return CaseResult(
+        id=STATEMENTS_CASE,
+        passed=not misses,
+        why="A quote turn runs no more SQL statements than its budget, so a new query per turn is a choice made on purpose.",
+        misses=misses,
+        measurements=[Measurement(STATEMENTS_MEASUREMENT, float(most), "statements")],
+        evidence=f"{len(samples)} turns, at most {most} statements",
+    )
 
 
 def _case(case_id: str, samples: list[TurnSample], evidence: str, why: str) -> CaseResult:

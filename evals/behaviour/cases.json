@@ -144,7 +144,7 @@
     "bug_class": "order-state-race",
     "scenario": "scheduled_run",
     "why": "The clock ticks every few seconds; a routine due at a time runs once for it, however many ticks see it due.",
-    "where": "services/agent/routines.py run_due and _run_one; services/agent/clock.py tick",
+    "where": "services/agent/routines.py run_due and _claim_and_start; services/agent/clock.py tick",
     "task": "Tell me how SBIN opened.",
     "script": [{"say": "SBIN opened steady."}],
     "expect": {"facts": {"started_first": 1, "started_second": 0, "runs": 1, "statuses": ["started"]}}
@@ -154,47 +154,47 @@
     "group": "routines",
     "bug_class": "background-worker-dies-silently",
     "scenario": "scheduled_run",
-    "why": "A routine nobody watches reports to the inbox: its answer, under the routine, as a result.",
-    "where": "services/agent/routines.py start_run; services/agent/inbox.py",
+    "why": "A routine nobody watches reports its answer once, as a report, into its bot's main chat, and leaves nothing in the Inbox, which lists only what waits on the trader.",
+    "where": "services/agent/routines.py start_run; services/agent/reports.py report, target and _write",
     "task": "Tell me how SBIN opened.",
     "script": [{"say": "SBIN opened steady."}],
-    "expect": {"facts": {"inbox_kind": "result", "inbox_origin": "routine", "inbox_text": "SBIN opened steady."}}
+    "expect": {"facts": {"reports": 1, "report_chat": "main", "report_text": "SBIN opened steady.", "inbox_items": 0}}
   },
   {
     "id": "run-now-runs-once",
     "group": "routines",
     "bug_class": "order-state-race",
     "scenario": "run_now",
-    "why": "Run now starts one run at once, outside the schedule, and it reports like any run.",
-    "where": "blueprints/agent.py run_routine_now; services/agent/routines.py",
+    "why": "Run now starts one run at once, outside the schedule, and it reports once into its bot's main chat like any run, with nothing in the Inbox.",
+    "where": "blueprints/agent.py run_routine_now; services/agent/routines.py; services/agent/reports.py report, target and _write",
     "task": "Tell me how SBIN opened.",
     "script": [{"say": "SBIN opened steady."}],
-    "expect": {"facts": {"status": 200, "runs": 1, "statuses": ["started"], "inbox_kind": "result", "inbox_text": "SBIN opened steady."}}
+    "expect": {"facts": {"status": 200, "runs": 1, "statuses": ["started"], "reports": 1, "report_chat": "main", "report_text": "SBIN opened steady.", "inbox_items": 0}}
   },
   {
     "id": "webhook-starts-one-run-per-call",
     "group": "routines",
     "bug_class": "order-state-race",
     "scenario": "webhook_calls",
-    "why": "A call to the routine's address starts one run; the same body sent again within a minute is the same call, and an address that is not the routine's is refused with nothing started.",
-    "where": "services/agent/routine_calls.py handle_webhook, admit and _same_body_run; blueprints/agent.py routine_webhook",
+    "why": "A call to the routine's address starts one run; the same body sent again within a minute is the same call, and an address that is not the routine's is refused with nothing started. The run reports once into the routine's Results chat, with nothing in the Inbox.",
+    "where": "services/agent/routine_calls.py handle_webhook, admit and _same_body_run; blueprints/agent.py routine_webhook; services/agent/reports.py report, target and _write",
     "task": "Read the alert and tell me what it says.",
     "body": {"alert": "SBIN crossed 800"},
     "script": [{"say": "The alert says SBIN crossed 800."}],
-    "expect": {"facts": {"good": 202, "again": 200, "unknown": 404, "junk": 404, "started": 1, "started_later": 0, "runs": 1, "statuses": ["started"], "inbox_kind": "result", "inbox_text": "The alert says SBIN crossed 800."}}
+    "expect": {"facts": {"good": 202, "again": 200, "unknown": 404, "junk": 404, "started": 1, "started_later": 0, "runs": 1, "statuses": ["started"], "reports": 1, "report_chat": "results", "report_text": "The alert says SBIN crossed 800.", "inbox_items": 0}}
   },
   {
     "id": "event-routine-fires-only-on-its-symbol",
     "group": "routines",
     "bug_class": "order-event-hook-gap",
     "scenario": "event_routine",
-    "why": "An event routine starts on an order placed on its symbol, and never on another symbol or on an order its own bots placed, which would start it again in a loop.",
-    "where": "services/agent/routine_calls.py on_event, happening_of and _a_bots_order",
+    "why": "An event routine starts on an order placed on its symbol, and never on another symbol or on an order its own bots placed, which would start it again in a loop. Its run reports once into the routine's Results chat, with nothing in the Inbox.",
+    "where": "services/agent/routine_calls.py on_event, happening_of and _a_bots_order; services/agent/reports.py report, target and _write",
     "task": "Tell me about the order.",
     "symbol": "SBIN",
     "other_symbol": "INFY",
     "script": [{"say": "Noted the SBIN order."}],
-    "expect": {"facts": {"other_symbol": 0, "bots_own_order": 0, "its_symbol": 1, "started": 1, "runs": 1, "inbox_kind": "result"}}
+    "expect": {"facts": {"other_symbol": 0, "bots_own_order": 0, "its_symbol": 1, "started": 1, "runs": 1, "reports": 1, "report_chat": "results", "report_text": "Noted the SBIN order.", "inbox_items": 0}}
   },
   {
     "id": "trusted-connector-tool-runs-without-asking",
@@ -250,20 +250,20 @@
     "group": "clock",
     "bug_class": "background-worker-dies-silently",
     "scenario": "check_back",
-    "why": "A check-back the bot set comes back to its chat at its time, not before and not twice, and reports to the inbox.",
+    "why": "A check-back the bot set comes back to the chat it was set in at its time, not before and not twice, and answers there once, with nothing in the Inbox.",
     "where": "services/agent/check_backs.py run_due and _start; services/agent/clock.py tick",
     "message": "Check SBIN again in ten minutes.",
     "in_minutes": 10,
     "script": [{"call": "call_tool", "args": {"name": "check_back", "arguments": {"note": "Look at SBIN again", "in_minutes": 10}}}, {"say": "I will check back."}],
     "later": [{"say": "SBIN is steady."}],
-    "expect": {"facts": {"before_due": 0, "when_due": 1, "after": 0, "inbox_origin": "check_back", "inbox_text": "SBIN is steady."}, "results_include": ["Check-back #1 is set"]}
+    "expect": {"facts": {"before_due": 0, "when_due": 1, "after": 0, "came_back_as": ["check_back"], "answers_after": ["SBIN is steady."], "inbox_items": 0}, "results_include": ["Check-back #1 is set"]}
   },
   {
     "id": "watch-fires-at-its-price",
     "group": "clock",
     "bug_class": "background-worker-dies-silently",
     "scenario": "watch",
-    "why": "A price watch fires once when the price reaches its level, not while it is short of it, and its turn reports to the inbox.",
+    "why": "A price watch fires once when the price reaches its level, not while it is short of it, and its turn answers once in the chat it was set in, with nothing in the Inbox.",
     "where": "services/agent/watches.py check, met and _fire",
     "message": "Tell me when SBIN rises 5 percent.",
     "symbol": "SBIN",
@@ -271,7 +271,7 @@
     "note": "Tell the trader",
     "script": [{"say": "Watching SBIN."}],
     "later": [{"say": "SBIN reached the level."}],
-    "expect": {"facts": {"short_of_level": 0, "crossed": 1, "turns_started": 1, "after": 0, "inbox_origin": "watch", "inbox_text": "SBIN reached the level."}}
+    "expect": {"facts": {"short_of_level": 0, "crossed": 1, "turns_started": 1, "after": 0, "came_back_as": ["watch"], "answers_after": ["SBIN reached the level."], "inbox_items": 0}}
   },
   {
     "id": "clock-survives-a-broken-step",
@@ -338,10 +338,10 @@
     "group": "engines",
     "bug_class": "background-worker-dies-silently",
     "scenario": "routine_on_engine",
-    "why": "With only an engine set up, a routine's run, which names no model, runs on the engine the trader picked last and reports to the inbox.",
-    "where": "services/agent/routines.py start_run; services/agent/engines/run.py",
+    "why": "With only an engine set up, a routine's run, which names no model, runs on the engine the trader picked last and reports once into its bot's main chat, with nothing in the Inbox.",
+    "where": "services/agent/routines.py start_run; services/agent/engines/run.py; services/agent/reports.py report, target and _write",
     "task": "Say hello.",
-    "expect": {"facts": {"started": 1, "engine_turns": 1, "outside_programs": 0, "runs": 1, "statuses": ["started"], "inbox_kind": "result", "inbox_text": "Hello from fake Claude."}, "no_errors": true}
+    "expect": {"facts": {"started": 1, "engine_turns": 1, "outside_programs": 0, "runs": 1, "statuses": ["started"], "reports": 1, "report_chat": "main", "report_text": "Hello from fake Claude.", "inbox_items": 0}, "no_errors": true}
   },
   {
     "id": "engine-routine-approves-at-most-ten-orders",

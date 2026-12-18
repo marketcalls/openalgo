@@ -50,7 +50,7 @@
       "reason": "A quote turn is one tool call and one answer: two model requests. A third means the harness asks the model again for nothing."
     },
     {
-      "measurement": "db.statements_per_turn_max",
+      "measurement": "statements-per-turn-within-budget.db.statements_per_turn_max",
       "max": 60,
       "reason": "39 or 40 SQL statements per quote turn when first measured; 60 means a new query per tool call or per frame."
     },
@@ -102,6 +102,13 @@
       "max_percent": 75,
       "direction": "lower",
       "reason": "Memory growth over fifty turns is noisy run to run, so only a large rise is a finding."
+    }
+  ],
+  "known_failures": [
+    {
+      "id": "statements-per-turn-within-budget",
+      "issue": "none yet: found by this eval suite",
+      "reason": "Open: a quote turn now runs 61 SQL statements (62 at most over the memory run), against 39 to 40 when the budget was set on 9 Dec 2026 (baseline commit 50b880738). Per table in one measured turn: 11 reads of ag_message, 8 of ag_conversation, 5 of ag_provider_model, 5 of ag_setting, 3 of ag_builtin_bot, 3 of ag_routine_run, 3 updates of ag_conversation, 2 reads each of ag_secret and ag_engine_session, 2 inserts of ag_message, 1 read and 1 update of ag_queued_message, and one each of ag_skill, ag_uploaded_skill, ag_memory, ag_check_back, ag_watch, ag_inbox, api_keys, agno_sessions and sqlite_master, plus the turn's inserts (ag_conversation, ag_conversation_id_floor, agno_sessions, agno_runs, ag_usage) and 1 update of ag_secret. The budget stays at 60; the rise came with main's routines, engines, steering and Inbox work between 9 and 18 Dec."
     }
   ]
 }

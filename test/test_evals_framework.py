@@ -191,6 +191,24 @@ class TestThresholds:
         assert failing(evaluate(result, rule, profile="local")) == ["p95 max", "ticks min"]
         assert failing(evaluate(result, rule, profile="ci")) == ["p95 max"]
 
+    def test_a_budget_on_a_known_failures_measurement_is_reported_but_not_counted(self):
+        rule = rules(
+            gate=REASON,
+            budget=[{"measurement": "y.statements", "max": 60, **REASON}],
+            known_failures=[{"id": "y", "issue": "#9", **REASON}],
+        )
+        over = Measurement("statements", 61.0, "statements")
+        outcomes = evaluate(suite(case("y", passed=False, measurements=[over])), rule)
+        assert failing(outcomes) == []
+        reported = next(o for o in outcomes if o.kind == "budget")
+        assert not reported.passed and not reported.counted and "#9" in reported.note
+        assert failing(evaluate(suite(case("y", measurements=[over])), rule)) == [
+            "y",
+            "y.statements max",
+        ]
+        within = Measurement("statements", 40.0, "statements")
+        assert failing(evaluate(suite(case("y", measurements=[within])), rule)) == ["y"]
+
     def test_a_budget_on_a_measurement_the_run_did_not_make_fails_unless_cases_were_filtered(self):
         rule = rules(budget=[{"measurement": "p95", "max": 40, **REASON}])
         assert failing(evaluate(suite(), rule)) == ["p95"]

@@ -10,6 +10,9 @@ from typing import Any
 from evals.messaging.telegram import USER
 from evals.messaging.world import MessagingWorld
 
+REPORT_SCHEDULE = {"kind": "daily", "at": "09:20", "days": "12345"}
+_reports_made = [0]
+
 
 def _waited(submit: Callable[..., Future[Any]]) -> Callable[..., Future[Any]]:
     def waited(fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
@@ -60,18 +63,38 @@ def order_event(api_key: str) -> Any:
     )
 
 
-def bot_report() -> Any:
-    """A bot's report of a routine it ran with nobody watching."""
-    from events.agent_events import BotReportEvent
+def routine_report(channel: str) -> str:
+    """A routine's run reports to ``channel``, its one "Also send to"; what the run recorded for it."""
+    from datetime import UTC, datetime
 
-    return BotReportEvent(
-        username=USER,
-        bot="Desk",
-        kind="result",
-        origin="routine",
-        subject="Check SBIN",
-        text="SBIN is steady.",
+    from database import agent_db
+    from services.agent import report_delivery, routines
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    _reports_made[0] += 1
+    values = routines.checked(
+        {
+            "name": f"Report to {channel} {_reports_made[0]}",
+            "task": "Check SBIN.",
+            "schedule": REPORT_SCHEDULE,
+            "options": {"send_to": [channel]},
+        },
+        creating=True,
+        now_utc=now,
     )
+    routine, failure = agent_db.create_routine(USER, None, values)
+    if routine is None:
+        raise RuntimeError(f"could not make the reporting routine: {failure}")
+    run_id = agent_db.claim_routine_run(
+        int(routine["id"]), USER, now, "started", manual=True, source="manual"
+    )
+    if run_id is None:
+        raise RuntimeError("could not record the routine's run")
+    report_delivery.deliver(run_id, routine, USER, "Check SBIN", "SBIN is steady.")
+    if not report_delivery.drain(10):
+        raise RuntimeError(f"the report to {channel} was still sending after 10 s")
+    runs = agent_db.routine_runs(int(routine["id"]), USER, limit=1) or [{}]
+    return str((runs[0].get("sent") or {}).get(channel, ""))
 
 
 def deliver(channel: str, event: Any) -> None:

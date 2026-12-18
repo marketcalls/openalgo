@@ -361,6 +361,21 @@ class AgentWorld:
             time.sleep(0.02)
         return False
 
+    def frames_quiet(self, timeout_s: float = 30.0, quiet_s: float = QUIET_S) -> bool:
+        """Wait until a frame has come and then none for ``quiet_s``, a turn waiting on the trader
+        included; True when that came in time."""
+        deadline = time.monotonic() + timeout_s
+        start = seen = self.tap.appended
+        quiet_since = time.monotonic()
+        while time.monotonic() < deadline:
+            count = self.tap.appended
+            if count == start or count != seen:
+                seen, quiet_since = count, time.monotonic()
+            elif time.monotonic() - quiet_since >= quiet_s:
+                return True
+            time.sleep(0.02)
+        return False
+
     def still_quiet(self) -> bool:
         """Whether no turn is open and no frame came since the last :meth:`settle` that came in time.
 

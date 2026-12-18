@@ -7,7 +7,7 @@ from functools import partial
 from typing import Any
 
 from evals.common.fake_telegram import DELIVERING
-from evals.messaging.paths import bot_report, deliver, notify, order_event, sent_at_once
+from evals.messaging.paths import deliver, notify, order_event, routine_report, sent_at_once
 from evals.messaging.telegram import TRADER_ID, USER, Exchange, TelegramSession
 from evals.messaging.world import MessagingWorld
 
@@ -81,15 +81,17 @@ def telegram_command(world: MessagingWorld, case: Case) -> Evidence:
     }
 
 
-TelegramPath = Callable[[MessagingWorld, TelegramSession, bool], None]
+TelegramPath = Callable[[MessagingWorld, TelegramSession, bool], str | None]
 
 
 def _order_alert(world: MessagingWorld, _session: TelegramSession, _running: bool) -> None:
     deliver("telegram", order_event(world.api_key))
 
 
-def _bot_report(_world: MessagingWorld, _session: TelegramSession, _running: bool) -> None:
-    deliver("telegram", bot_report())
+def _routine_report(
+    _world: MessagingWorld, _session: TelegramSession, _running: bool
+) -> str | None:
+    return routine_report("telegram")
 
 
 def _notify_api(world: MessagingWorld, _session: TelegramSession, _running: bool) -> None:
@@ -117,7 +119,7 @@ def _bot_command(_world: MessagingWorld, session: TelegramSession, running: bool
 
 TELEGRAM_PATHS: dict[str, TelegramPath] = {
     "order_alert": _order_alert,
-    "bot_report": _bot_report,
+    "routine_report": _routine_report,
     "notify_api": _notify_api,
     "flow_alert": _flow_alert,
     "agent_reply": _agent_reply,
@@ -125,14 +127,18 @@ TELEGRAM_PATHS: dict[str, TelegramPath] = {
 }
 
 
-def _sends(session: TelegramSession, fire: Callable[[], None]) -> list[dict[str, Any]]:
+def _sends(
+    session: TelegramSession, fire: Callable[[], str | None]
+) -> tuple[list[dict[str, Any]], str | None]:
+    """What one path sent, and what a routine's run recorded for Telegram when the path is one."""
     mark = session.api.mark()
-    fire()
+    recorded = fire()
     session.settle()
-    return [
+    sent = [
         {"method": call.method, "via": call.via, "text": call.text[:120]}
         for call in session.api.since(mark, DELIVERING)
     ]
+    return sent, recorded
 
 
 def _telegram_paths(world: MessagingWorld) -> dict[str, Any]:
@@ -156,15 +162,20 @@ def _telegram_paths(world: MessagingWorld) -> dict[str, Any]:
             for name, path in TELEGRAM_PATHS.items()
         }
     for name in TELEGRAM_PATHS:
+        (sent_running, recorded_running), (sent_after, recorded_after) = running[name], after[name]
+        facts: dict[str, Any] = {
+            "sends_while_running": len(sent_running),
+            "sends_after_stop": len(sent_after),
+            "stopped": stopped,
+            "active_after_stop": active,
+        }
+        if recorded_running is not None:
+            facts["recorded_while_running"] = recorded_running
+            facts["recorded_after_stop"] = recorded_after
         found[name] = {
-            "while_running": running[name],
-            "after_stop": after[name],
-            "facts": {
-                "sends_while_running": len(running[name]),
-                "sends_after_stop": len(after[name]),
-                "stopped": stopped,
-                "active_after_stop": active,
-            },
+            "while_running": sent_running,
+            "after_stop": sent_after,
+            "facts": facts,
             "stop_answer": said,
         }
     world.shared["telegram_paths"] = found

@@ -11,7 +11,13 @@ from pathlib import Path
 import pytest
 
 from evals.agent_performance import metrics
-from evals.agent_performance.suite import MEMORY_TURNS_CASE, QUOTE_TURNS, asked_cases
+from evals.agent_performance.suite import (
+    MEMORY_TURNS_CASE,
+    QUOTE_TURNS,
+    STATEMENTS_CASE,
+    asked_cases,
+    statements_budget,
+)
 from evals.agent_performance.workload import TurnSample
 from evals.common.case_where import failure_report
 from evals.common.context import SuiteContext
@@ -110,9 +116,29 @@ def test_only_the_asked_for_case_comes_back(tmp_path):
         )
         return [case.id for case in asked_cases(ctx, [GOOD], [GOOD], "turns.json")]
 
-    assert asked(()) == [QUOTE_TURNS, MEMORY_TURNS_CASE]
+    assert asked(()) == [QUOTE_TURNS, MEMORY_TURNS_CASE, STATEMENTS_CASE]
     assert asked({QUOTE_TURNS}) == [QUOTE_TURNS]
     assert asked({MEMORY_TURNS_CASE}) == [MEMORY_TURNS_CASE]
+    assert asked({STATEMENTS_CASE}) == [STATEMENTS_CASE]
+
+
+def test_a_turn_over_the_statement_budget_fails_its_case(tmp_path):
+    ctx = SuiteContext(
+        suite="agent-performance",
+        area="agent",
+        tier="hermetic",
+        profile="ci",
+        root=tmp_path,
+        evidence_dir=tmp_path / "evidence",
+        only=frozenset({STATEMENTS_CASE}),
+    )
+    budget = int(statements_budget("agent-performance"))
+    within = replace(GOOD, statements=budget)
+    over = replace(GOOD, statements=budget + 1)
+    (held,) = asked_cases(ctx, [within, within], [], "turns.json")
+    (broken,) = asked_cases(ctx, [within, over], [], "turns.json")
+    assert held.passed and held.measurements[0].value == budget
+    assert not broken.passed and broken.measurements[0].value == budget + 1
 
 
 @pytest.mark.timeout(600)

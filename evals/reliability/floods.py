@@ -65,7 +65,7 @@ def _refusals(streams: list[Stream], words: str) -> int:
 
 
 def second_while_running(world: AgentWorld, case: Case) -> Evidence:
-    """A second message reaches a chat whose answer is still running."""
+    """A second message reaches a chat whose answer is still running, and joins that turn."""
     conversation_id = _opened(world)
     world.model.follow([{"hang": float(case["hang_s"])}, {"say": "First answer."}])
     first = _post(world, "/chat/stream", _message(world, conversation_id, "First question."))
@@ -78,8 +78,11 @@ def second_while_running(world: AgentWorld, case: Case) -> Evidence:
     streams = [*holder, second]
     found = turn_evidence(world, streams)
     found["facts"] = {
-        "second_refused_busy": second.status == 409 and BUSY_WORDS in second.body,
+        "second_status": second.status,
+        "steered": len(holder[0].of("steered")) if holder else 0,
+        "turns": sum(len(stream.of("start")) for stream in streams),
         "first_answered": bool(holder) and "First answer." in holder[0].answer,
+        "first_finished": bool(holder) and bool(holder[0].of("done")),
         **freed(world, conversation_id),
     }
     return found

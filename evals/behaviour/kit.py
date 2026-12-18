@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -76,6 +76,65 @@ def inbox_line(world: AgentWorld, conversation_id: int | None) -> dict[str, Any]
     return next(
         (line for line in world.inbox() if line.get("conversation_id") == conversation_id), {}
     )
+
+
+def inbox_items(world: AgentWorld, conversation_ids: Iterable[int | None]) -> int:
+    """How many inbox items belong to these chats."""
+    chats = {chat for chat in conversation_ids if chat is not None}
+    return sum(1 for line in world.inbox() if line.get("conversation_id") in chats)
+
+
+def message_mark() -> int:
+    """The newest message's id, so a case reads only what was written after it."""
+    from sqlalchemy import func
+
+    from database import agent_db
+
+    return int(agent_db.db_session.query(func.max(agent_db.AgMessage.id)).scalar() or 0)
+
+
+def reports_of(routine_id: int, since: int) -> list[dict[str, Any]]:
+    """Every message written after ``since`` as a report of the routine: its chat, that chat's kind, its text.
+
+    A deleted routine's id can be given again, and its reports stay in the chats they reached.
+    """
+    from database import agent_db
+    from evals.common.agent_world import USER
+
+    found: list[dict[str, Any]] = []
+    rows = agent_db.db_session.query(agent_db.AgMessage).filter(
+        agent_db.AgMessage.role == "assistant", agent_db.AgMessage.id > since
+    )
+    for row in rows:
+        message = agent_db.message_to_dict(row)
+        for notice in message["notices"]:
+            if (
+                isinstance(notice, Mapping)
+                and notice.get("type") == agent_db.REPORT_NOTICE
+                and notice.get("routine_id") == routine_id
+            ):
+                chat = agent_db.get_conversation(int(message["conversation_id"]), USER)
+                found.append(
+                    {
+                        "conversation_id": int(message["conversation_id"]),
+                        "chat_kind": chat.kind if chat is not None else None,
+                        "text": message["content"],
+                    }
+                )
+    return found
+
+
+def came_back(world: AgentWorld, conversation_id: int | None) -> dict[str, Any]:
+    """What the clock brought back into a chat: the origins of the turns it started there and the answers after them."""
+    messages = world.messages(conversation_id) if conversation_id is not None else []
+    first = next((n for n, message in enumerate(messages) if message.get("origin")), len(messages))
+    return {
+        "came_back_as": [message["origin"] for message in messages if message.get("origin")],
+        "answers_after": [
+            message["content"] for message in messages[first:] if message["role"] == "assistant"
+        ],
+        "inbox_items": inbox_items(world, [conversation_id]),
+    }
 
 
 def asks(app: ChatApp) -> int:

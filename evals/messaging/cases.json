@@ -221,16 +221,18 @@
     "group": "telegram-stopped",
     "bug_class": "messaging-integration-broken",
     "scenario": "telegram_stopped_path",
-    "path": "bot_report",
+    "path": "routine_report",
     "issues": [
       1577
     ],
-    "why": "A bot's routine report reaches Telegram while the bot runs, and nothing once the bot is stopped.",
-    "where": "services/alerts/router.py deliver; services/telegram_alert_service.py send_alert_sync",
+    "why": "A routine's report sent to Telegram as its Also send to reaches Telegram while the bot runs; once it is stopped nothing is sent and the run records that the Telegram bot is stopped.",
+    "where": "services/agent/report_delivery.py deliver and _telegram; services/telegram_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "stopped": true,
-        "sends_after_stop": 0
+        "sends_after_stop": 0,
+        "recorded_while_running": "delivered",
+        "recorded_after_stop": "Telegram bot is stopped, so nothing was sent. Start it on its page in OpenAlgo."
       },
       "at_least": {
         "sends_while_running": 1
@@ -365,16 +367,18 @@
     "group": "whatsapp-stopped",
     "bug_class": "messaging-integration-broken",
     "scenario": "whatsapp_stopped_path",
-    "path": "bot_report",
+    "path": "routine_report",
     "issues": [
       1577
     ],
-    "why": "A bot's routine report reaches WhatsApp while its bot runs, and nothing once it is stopped.",
-    "where": "services/alerts/router.py deliver; services/whatsapp_alert_service.py send_alert_sync",
+    "why": "A routine's report sent to WhatsApp as its Also send to reaches WhatsApp while its bot runs; once it is stopped nothing is sent and the run records that the WhatsApp bot is stopped.",
+    "where": "services/agent/report_delivery.py deliver and _whatsapp; services/whatsapp_alert_service.py send_alert_sync",
     "expect": {
       "facts": {
         "stopped": true,
-        "sends_after_stop": 0
+        "sends_after_stop": 0,
+        "recorded_while_running": "delivered",
+        "recorded_after_stop": "WhatsApp bot is stopped, so nothing was sent. Start it on its page in OpenAlgo."
       },
       "at_least": {
         "sends_while_running": 1
@@ -497,12 +501,13 @@
     ],
     "client_name": "Claude",
     "registrations": 2,
-    "why": "A remote MCP client that registers twice with the same name and redirect address (Claude Desktop does on every connect) and then signs in once leaves one active client on the admin page, not one per registration.",
-    "where": "blueprints/mcp_oauth.py register_client",
+    "why": "A remote MCP client that registers twice with the same name and redirect address (Claude Desktop does on every connect), has the registration it signs in with approved by the admin and then signs in once, leaves one client on the admin page, not one per registration.",
+    "where": "blueprints/mcp_oauth.py register_client and _forget_unused_twins; blueprints/admin.py api_oauth_client_approve",
     "expect": {
       "facts": {
         "registered": 2,
         "signed_in": true,
+        "clients_listed": 1,
         "active_clients": 1
       }
     }

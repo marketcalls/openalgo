@@ -91,15 +91,18 @@ def _sign_in_with(client: Any, registered: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def mcp_one_client_per_login(world: MessagingWorld, case: Case) -> Evidence:
-    """Two registrations with the same name and address, one completed sign-in: the admin page counts clients."""
+    """Two registrations with the same name and address; the admin approves the one that signs in, which then signs in: the admin page counts clients."""
     client = _client(world)
     name = str(case.get("client_name", "Claude"))
     registrations = [_register(client, name) for _ in range(int(case.get("registrations", 2)))]
-    steps = _sign_in_with(client, registrations[-1][1])
+    signing_in = registrations[-1][1]
+    approved = client.post(f"/admin/api/oauth/clients/{signing_in.get('client_id', '')}/approve")
+    steps = _sign_in_with(client, signing_in)
     listing = client.get("/admin/api/oauth/clients").get_json(silent=True) or {}
     summary = listing.get("summary") or {}
     return {
         "registrations": [status for status, _body in registrations],
+        "approval": approved.status_code,
         "sign_in": steps,
         "clients": [
             {key: row.get(key) for key in ("client_name", "approved", "revoked_at", "last_used_at")}
@@ -108,6 +111,7 @@ def mcp_one_client_per_login(world: MessagingWorld, case: Case) -> Evidence:
         "facts": {
             "registered": sum(1 for status, _body in registrations if status == 201),
             "signed_in": steps["token_issued"],
+            "clients_listed": len(listing.get("clients") or []),
             "active_clients": summary.get("approved"),
         },
     }

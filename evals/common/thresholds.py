@@ -38,7 +38,7 @@ from __future__ import annotations
 import fnmatch
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -479,8 +479,13 @@ def _not_measured(
 
 
 def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> list[Outcome]:
-    """Each repetition of each matching measurement at or under ``max`` and at or over ``min``."""
+    """Each repetition of each matching measurement at or under ``max`` and at or over ``min``.
+
+    As with a tolerance, a measurement of a known failure that still fails is
+    reported but not counted.
+    """
     values = result.measured()
+    known = _known_failing_owners(result, thresholds)
     outcomes = []
     for entry in thresholds.budget:
         if profile not in entry.get("profiles", PROFILES):
@@ -489,7 +494,11 @@ def check_budget(result: SuiteResult, thresholds: Thresholds, profile: str) -> l
         if not matched:
             outcomes.append(_unmeasured("budget", entry, result))
         for each in matched:
-            outcomes.extend(_budget_outcomes(entry, each))
+            issue = known.get(each.name)
+            for outcome in _budget_outcomes(entry, each):
+                if issue is not None and not outcome.passed:
+                    outcome = replace(outcome, note=f"known failure ({issue})", counted=False)
+                outcomes.append(outcome)
     return outcomes
 
 

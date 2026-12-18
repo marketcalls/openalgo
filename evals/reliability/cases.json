@@ -478,13 +478,16 @@
     "group": "flood",
     "scenario": "second_while_running",
     "bug_class": "order-state-race",
-    "why": "A message sent to a chat whose answer is still running is refused with a reason, so two turns never run in one chat, and the first answer completes.",
-    "where": "blueprints/agent.py _start_chat_turn; services/agent/live_turns.py busy",
+    "why": "A message sent to a chat whose answer is still running joins that turn (202, a steered frame) instead of starting another, so two turns never run in one chat, and the first answer completes.",
+    "where": "blueprints/agent.py _start_chat_turn, _steer_target and _steer_into; services/agent/steering.py steer; services/agent/live_turns.py busy",
     "hang_s": 2,
     "expect": {
       "facts": {
-        "second_refused_busy": true,
+        "second_status": 202,
+        "steered": 1,
+        "turns": 1,
         "first_answered": true,
+        "first_finished": true,
         "left_running": false,
         "next_turn_answered": true
       }

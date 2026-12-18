@@ -117,7 +117,9 @@ Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
   reported without failing the run, and a known failure that starts passing
   fails the run until it is removed from the list, as does one whose case the
   run no longer has. One whose case was skipped is reported only. A case for
-  an open bug goes here with its issue number until the bug is fixed.
+  an open bug goes here with its issue number until the bug is fixed. A
+  tolerance or budget on a measurement of a known failure that still fails is
+  reported but not counted.
 
 A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
 suite names them; a case's are `<case id>.<name>`.
@@ -299,7 +301,7 @@ failing parts, does what its features promise across components, and stays fast.
 | `reliability` | hermetic | 23 | failing models, brokers, connectors, engines and floods end honestly, free the chat and repeat no order or action |
 | `behaviour` | hermetic | 27 | approval cards, chat apps, routines, webhooks, order events, connectors, check-backs, watches and engines do what their pages promise |
 | `messaging` | hermetic | 23 | Telegram commands and buttons answer, read their words right and stay silent after Stop; WhatsApp stays silent after Stop and keeps its pairing; an MCP client registers once |
-| `agent-performance` | hermetic | 2 | server time per turn, time to first frame, bytes and statements per turn, and memory over 50 turns (25 under `--profile ci`) |
+| `agent-performance` | hermetic | 3 | server time per turn, time to first frame, bytes and statements per turn, and memory over 50 turns (25 under `--profile ci`) |
 | `tool-choice` | live | 18 | a real model reaches a right tool for a trader's plain words, avoids the wrong ones and stays within each case's calls; an order is put to approval and never sent |
 
 ### How the hermetic suites work
@@ -403,7 +405,7 @@ client registration).
 | system prompt bytes | agent-performance | budget | at most 40,000 | 30,091 bytes, sent on every model request |
 | tools offered | agent-performance | budget | at most 40 | 34 on a chat without trading |
 | model requests per quote turn | agent-performance | budget | at most 2 | one tool call and one answer |
-| SQL statements per turn | agent-performance | budget | at most 60 | 39 or 40 per quote turn |
+| SQL statements per turn | agent-performance | budget, on the `statements-per-turn-within-budget` case | at most 60 | 39 or 40 per quote turn when set |
 | statements over 50 ms | agent-performance | budget | 0 (local) | one is a missing index or a lock wait |
 | memory growth over the memory run (50 turns, 25 under ci) | agent-performance | budget | at most 64 MB | about 17 MB |
 | turn overhead, first frame | agent-performance | regression | 20 percent | against the same machine's baseline |
@@ -423,6 +425,7 @@ Each is an open product bug, listed with its cause until code review fixes it; a
 | reliability | `model-stream-dropped-says-so` | found here | a stream cut before any content ends as a normal empty answer (`services/agent/stream.py` `_on_run_completed`) |
 | reliability | `model-error-names-the-right-provider` | found here | an OpenAI-compatible provider is named OpenAI (`services/agent/error_messages.py` `provider_label`) |
 | behaviour | `approval-card-never-carries-decided-call`, `chat-app-card-never-carries-decided-call`, `routine-trades-alone-up-to-ten` | found here | a card repeats decided calls (`services/agent/stream.py` `_requirement_payloads`, `services/agent/chat_bridge.py` `offer_of`), so a may-trade routine spends 10 allowances on 4 orders (`services/agent/routine_trading.py` `order_calls`, `blueprints/agent.py` `_approved_alone`) |
+| agent-performance | `statements-per-turn-within-budget` | found here | a quote turn runs 61 SQL statements against 39 to 40 on 9 Dec: 11 reads of `ag_message`, 8 of `ag_conversation`, 5 of `ag_provider_model`, 5 of `ag_setting`, 3 each of `ag_builtin_bot` and `ag_routine_run`, 3 updates of `ag_conversation`, 2 reads each of `ag_secret`, `ag_engine_session` and `ag_queued_message`, and one each of the skills, memory, check-back, watch and inbox tables |
 | messaging | `telegram-stopped-agent-reply-silent` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the agent's Telegram replies never check the bot's switch (`services/agent/telegram_chat.py` `TelegramMessenger._call`) |
 | messaging | `telegram-quote-index-on-its-exchange`, `telegram-chart-index-on-its-exchange`, `telegram-chart-named-arguments`, `telegram-chart-bad-days-readable`, `telegram-chart-history-error-readable` | [#2011](https://github.com/marketcalls/openalgo/issues/2011) | `/quote` and `/chart` default an index to NSE (`services/telegram_bot_service.py` `cmd_quote`, `cmd_chart`), `/chart` reads its words by position and parses days with a bare `int()`, and an error dict reaches pandas (`_generate_intraday_chart`, `_generate_daily_chart`) |
 

@@ -43,13 +43,11 @@ def check_back(world: AgentWorld, case: Case) -> Evidence:
     world.settle()
     again = _check_backs_due(world, now + timedelta(minutes=minutes + 2))
     world.settle()
-    line = kit.inbox_line(world, first.conversation_id)
     facts = {
         "before_due": early,
         "when_due": due,
         "after": again,
-        "inbox_origin": line.get("origin"),
-        "inbox_text": line.get("text"),
+        **kit.came_back(world, first.conversation_id),
     }
     return kit.evidence(world, facts=facts)
 
@@ -95,14 +93,12 @@ def watch(world: AgentWorld, case: Case) -> Evidence:
     started = _check_backs_due(world, now + timedelta(seconds=2))
     world.settle()
     again = _watch_check(world, _quoted(level + 2.0), now + timedelta(seconds=3))
-    line = kit.inbox_line(world, first.conversation_id)
     facts = {
         "short_of_level": short,
         "crossed": crossed,
         "turns_started": started,
         "after": again,
-        "inbox_origin": line.get("origin"),
-        "inbox_text": line.get("text"),
+        **kit.came_back(world, first.conversation_id),
     }
     return kit.evidence(world, facts=facts)
 
