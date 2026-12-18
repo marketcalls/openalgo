@@ -53,6 +53,7 @@ BRIDGE_MOUNTS = (
 
 #: Why OpenAlgo starts a child. Each gets its environment from ``procs.child_env``.
 PURPOSES = ("version", "status", "acp_probe", "models", "login", "logout", "path_probe", "turn")
+_KEY_ENV = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 
 Platform = Literal["win32", "darwin", "linux"]
 
@@ -633,6 +634,45 @@ AcpModelReader = Callable[
 
 
 @dataclass(frozen=True)
+class CatalogRefresh:
+    """How a program reads its own model catalog again past the cache it keeps.
+
+    Every listing but a refetch runs with ``cache_only`` added to its
+    environment, so it answers from that cache. A refetch first runs ``args``
+    when there are any, within ``args_timeout_s``; with ``settle_s`` its
+    listing then runs without ``cache_only``, holds the program open that long
+    after it starts and lists again in a second session, which offers what the
+    program fetched meanwhile. OpenAlgo refetches once ``every_s`` passed since
+    the last refetch on the wall clock, asked every ``check_every_s``.
+    """
+
+    cache_only: Mapping[str, str]
+    every_s: float = 3 * 60 * 60.0
+    check_every_s: float = 10 * 60.0
+    args: tuple[str, ...] = ()
+    args_timeout_s: float = 75.0
+    settle_s: float = 0.0
+
+
+@dataclass(frozen=True)
+class TypedModels:
+    """Model ids a trader may type by hand for a program whose own list lacks them.
+
+    ``saved_id`` reads what the trader typed into the id a row keeps, or None
+    when it cannot be one; ``model_of`` reads that id back, or None for any
+    other id; ``runs`` says whether the program can run a saved id, given the
+    ids it lists now; ``label`` names it in the menu. Security invariant: a
+    saved id is only ever handed to the program as ``model_of`` reads it, and
+    only once ``runs`` holds.
+    """
+
+    saved_id: Callable[[str], str | None]
+    model_of: Callable[[str | None], str | None]
+    runs: Callable[[str, Collection[str]], bool]
+    label: Callable[[str], str]
+
+
+@dataclass(frozen=True)
 class ModelList:
     """Where an engine's models come from.
 
@@ -643,6 +683,8 @@ class ModelList:
     models, which ``parse`` reads with the default it names, if any. Without
     them, ``listed`` is OpenAlgo's own list, kept for a CLI that has no way to
     list its models; the account's plan still decides which of them it can use.
+    ``refresh``: the program keeps a catalog of its own, read again past it on a
+    schedule. ``typed``: the trader may type a model the list lacks.
 
     ``signs_in``: the program's own list is its sign-in. It lists the models
     of every provider it can run, and its free ones need none, so a list with
@@ -661,6 +703,8 @@ class ModelList:
     #: program gave, for when its list could not be read now.
     default_unlisted: Callable[[Collection[str]], str | None] | None = None
     signs_in: bool = False
+    refresh: CatalogRefresh | None = None
+    typed: TypedModels | None = None
 
     def __post_init__(self) -> None:
         if self.listed and self.live_args:
@@ -671,6 +715,19 @@ class ModelList:
             raise ValueError("A ModelList reads printed models or an ACP session, not both.")
         if self.signs_in and not self.live_args:
             raise ValueError("Only a list the program gives can be its sign-in.")
+        if self.refresh is not None and not self.live_args:
+            raise ValueError("Only a list the program gives can be read again past its cache.")
+        if self.refresh is not None and self.refresh.settle_s and self.acp_models is None:
+            raise ValueError("Only an ACP session listing can settle and list again.")
+
+
+@dataclass(frozen=True)
+class EngineKey:
+    """An API key the trader may save in OpenAlgo for an engine: the variable the
+    engine reads it from, and the provider it signs in to, by name."""
+
+    env: str
+    provider: str
 
 
 @dataclass(frozen=True)
@@ -691,12 +748,18 @@ class Release:
     (:mod:`services.agent.engines.standalone`): its version, the only hosts its
     downloads and their redirects may reach, each platform's archive by
     ``standalone.release_platform`` key, and per platform the program sha256 of
-    earlier pinned releases, still used until this one is installed."""
+    earlier pinned releases, still used until this one is installed.
+
+    Security invariant: with ``mac_team_id``, a macOS program is installed and
+    used only while ``codesign`` finds it signed with a Developer ID that Apple
+    issued to that team, checked before its first use and again at each start
+    of OpenAlgo; a check that cannot run refuses it."""
 
     version: str
     hosts: tuple[str, ...]
     assets: Mapping[str, ReleaseAsset]
     previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    mac_team_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -750,6 +813,11 @@ class EngineSpec:
     ``release`` is a pinned release OpenAlgo may install for itself, used only
     where no copy of the trader's own is found
     (:mod:`services.agent.engines.standalone`).
+
+    ``keys`` are the API keys the trader may save for the engine in OpenAlgo's
+    vault (:mod:`services.agent.engines.keys`). Security invariant: a saved key
+    reaches only the environment of the engine's own children, never a version
+    probe nor a command shown to the trader, and is never written to a file.
     """
 
     kind: str
@@ -789,6 +857,7 @@ class EngineSpec:
     linux_sandbox_probe_since: str | None = None
     by_version: Callable[[str | None], EngineSpec] | None = None
     release: Release | None = None
+    keys: tuple[EngineKey, ...] = ()
 
     def at_version(self, version: str | None) -> EngineSpec:
         """The spec for this engine's program at ``version``: :attr:`by_version`'s
@@ -817,6 +886,9 @@ class EngineSpec:
             raise ValueError(f"{self.kind} has a kept private home but no private home")
         if self.private_home_per_instance and not self.private_home:
             raise ValueError(f"{self.kind} has a private home per install but no private home")
+        names = [key.env for key in self.keys]
+        if len(set(names)) != len(names) or not all(_KEY_ENV.fullmatch(name) for name in names):
+            raise ValueError(f"{self.kind}'s keys need distinct variable names")
 
     def folders_for(self, platform: str) -> tuple[str, ...]:
         """Folder templates for ``platform``: ``~``, ``%APPDATA%`` and ``%LOCALAPPDATA%`` expand."""
