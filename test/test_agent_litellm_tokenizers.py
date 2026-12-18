@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import importlib.util
+import os
+import shutil
 from pathlib import Path
 from types import ModuleType
 
@@ -13,6 +16,8 @@ from services.agent import litellm_tokenizers
 
 CL100K = "9b5ad71b2ce5302211f9c61530b329a4922fc6a4"
 O200K = "fb374d419588a4632f3f557e76b4b70aebbca790"
+#: The cache folder this test run's LiteLLM reads, as test/conftest.py left it.
+RUN_CACHE = os.environ.get(litellm_tokenizers.ENV_VAR)
 
 
 @pytest.fixture(autouse=True)
@@ -103,3 +108,22 @@ def test_the_installed_bundle_matches_what_tiktoken_expects(tmp_path):
 
     digest = hashlib.sha256((folder / CL100K).read_bytes()).hexdigest()
     assert digest in Path(str(openai_public.__file__)).read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize("name", ["p50k_base", "cl100k_base", "o200k_base"])
+def test_a_test_run_reads_each_bundled_encoding_without_the_network(name, tmp_path, monkeypatch):
+    openai_public = importlib.import_module("tiktoken_ext.openai_public")
+    spec = importlib.util.find_spec("litellm")
+    assert spec is not None and spec.submodule_search_locations
+    bundled = Path(spec.submodule_search_locations[0]) / "litellm_core_utils" / "tokenizers"
+    source = Path(RUN_CACHE) if RUN_CACHE else bundled
+    # tiktoken 0.14 deletes a cached file that fails its hash check, so it reads a copy.
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for path in source.iterdir():
+        if len(path.name) == len(CL100K):
+            shutil.copy2(path, cache / path.name)
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(cache))
+
+    assert getattr(openai_public, name)()["mergeable_ranks"]

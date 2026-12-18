@@ -24,10 +24,18 @@ export interface SettingSwitchRowProps {
   title: string
   /** Names the setting in a failure, as in "Could not change the {noun}". */
   noun: string
+  /** What the switch reads while the reply does not carry the setting. */
+  fallback?: boolean
   children: ReactNode
 }
 
-export function SettingSwitchRow({ setting, title, noun, children }: SettingSwitchRowProps) {
+export function SettingSwitchRow({
+  setting,
+  title,
+  noun,
+  fallback = false,
+  children,
+}: SettingSwitchRowProps) {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
 
@@ -53,7 +61,7 @@ export function SettingSwitchRow({ setting, title, noun, children }: SettingSwit
   const unread = settings.isError
     ? agentErrorMessage(settings.error, `Could not read the ${noun}`)
     : null
-  const enabled = settings.data?.data[setting] ?? false
+  const enabled = settings.data?.data[setting] ?? fallback
   const busy = settings.isLoading || settings.isError || save.isPending
   const shown = error ?? unread
 

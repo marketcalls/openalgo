@@ -1,0 +1,79 @@
+# GitHub-hosted macOS arm64 runners run out of capacity at times. A job that no
+# runner picks up ends cancelled with the annotation "The job was not acquired
+# by Runner of type hosted even after multiple attempts", and its CI run fails
+# though no test failed. This re-runs the failed jobs of such a run, up to
+# attempt 3, only when every job that failed or was cancelled never started and
+# carries that annotation. A job that ran and failed is never re-run.
+#
+# workflow_run runs from the default branch with a write token. So this job
+# checks out nothing and runs no code from the triggering branch, takes only
+# numeric ids from the event and only through env, and its token can do no more
+# than re-run workflows and read checks.
+name: CI runner retry
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun-unacquired-jobs:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+    steps:
+      - name: Re-run the jobs GitHub found no runner for
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+
+          unfinished=$(gh api --paginate \
+            "repos/$repo/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")
+              | "\(.id) \((.steps // []) | length)"')
+          if [ -z "$unfinished" ]; then
+            echo "Run $RUN_ID attempt $ATTEMPT has no failed or cancelled job. Nothing to re-run."
+            exit 0
+          fi
+
+          while read -r job steps; do
+            if [ "$steps" -ne 0 ]; then
+              echo "Job $job started on a runner and did not pass. Not re-running run $RUN_ID."
+              exit 0
+            fi
+            not_acquired=$(gh api --paginate "repos/$repo/check-runs/$job/annotations" \
+              --jq '.[].message | select(contains("was not acquired by Runner"))')
+            if [ -z "$not_acquired" ]; then
+              echo "Job $job never started, but not for want of a runner. Not re-running run $RUN_ID."
+              exit 0
+            fi
+            echo "Job $job: GitHub found no runner for it."
+          done <<< "$unfinished"
+
+          # A re-run joins the run's concurrency group, so re-running an older
+          # run would cancel a newer one and, on main, tag an older image.
+          newer=$(gh api "repos/$repo/actions/workflows/$WORKFLOW_ID/runs?per_page=100" --jq '
+            (env.RUN_ID | tonumber) as $run
+            | .workflow_runs as $runs
+            | ($runs[] | select(.id == $run)) as $this
+            | [$runs[] | select(.id > $run and .event == $this.event
+                and .head_branch == $this.head_branch
+                and .head_repository.full_name == $this.head_repository.full_name)]
+            | length')
+          if [ "$newer" != 0 ]; then
+            echo "A newer CI run for the same branch exists, or could not be ruled out. Not re-running run $RUN_ID."
+            exit 0
+          fi
+
+          echo "Re-running the failed jobs of run $RUN_ID (attempt $ATTEMPT)."
+          gh api --method POST "repos/$repo/actions/runs/$RUN_ID/rerun-failed-jobs"

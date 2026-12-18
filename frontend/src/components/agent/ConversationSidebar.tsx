@@ -33,9 +33,10 @@
  *   followed again by opening it. `busy` is only for work that leaving would
  *   lose.
  *
- * The search box above the bots finds a question or answer in any chat;
- * while it holds a search the list shows what it found, and choosing one
- * opens that chat on that message.
+ * The top row is one line of controls: collapse the sidebar, a Search pill
+ * (Ctrl+K), then icons for the Inbox, Automations and New chat. The pill finds
+ * a question or answer in any chat; while it holds a search the list shows
+ * what it found, and choosing one opens that chat on that message.
  *
  * The collapsed state is remembered per browser under an `oa-` key, and a
  * viewport too narrow to hold both the list and a readable answer starts
@@ -43,18 +44,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertCircle,
-  ChevronRight,
-  Loader2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Trash2,
-} from 'lucide-react'
+import { AlertCircle, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   type AgentSurface,
+  type AnyBot,
   agentErrorMessage,
   agentQueryKeys,
   type Bot,
@@ -62,6 +56,7 @@ import {
   type Conversation,
   deleteConversation,
   getConversation,
+  isOwnBot,
   type ListConversationsParams,
   listBots,
   listConversations,
@@ -78,17 +73,21 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
-import { BUILTIN_COLOR } from '@/lib/agent/mascot/palette'
+import { STEP_WORDS, useChatStep } from '@/lib/agent/liveStatus'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { useSearchShortcut } from '@/lib/agent/searchShortcut'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
 import { ArchivedBots } from './ArchivedBots'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { ChatSearch } from './ChatSearch'
-import { InboxButton } from './Inbox'
+import { SidebarTopRail, SidebarTopRow } from './SidebarTopRow'
+import { TradingTag } from './TradingTag'
+import { WorkingDots } from './WorkingDots'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -166,8 +165,10 @@ export interface ConversationSidebarProps {
   ) => void
   /** Bring a message of the conversation on screen into view, for a search result in it. */
   onFocusMessage?: (messageId: number) => void
-  /** Open a bot's settings, or a new bot's with null. Absent, bots are not edited here. */
-  onEditBot?: (bot: Bot | null) => void
+  /** Open a bot's settings, the built-in bot's too. Absent, bots are not edited here. */
+  onEditBot?: (bot: AnyBot) => void
+  /** Start a new bot. Absent, bots are not made here. */
+  onCreateBot?: () => void
   /** Open a bot's memory, the built-in bot's too. Absent, memory is not shown here. */
   onOpenMemory?: (bot: MemoryBot) => void
   /** Open a bot's journal, the built-in bot's too. Absent, the journal is not shown here. */
@@ -187,14 +188,14 @@ const CHATS_SHOWN = 6
 const NO_CHATS: Conversation[] = []
 
 /** What the list shows when the bots cannot be read: the built-in bot alone. */
-const NO_BOTS: BotListing = { bots: [], builtin: { id: null, name: 'OpenAlgo' }, toolkits: [] }
+const NO_BOTS: BotListing = { bots: [], builtin: builtinOf(undefined), toolkits: [] }
 
-/** A sidebar section: a bot, or the built-in bot with no row. */
+/** A sidebar section: one bot, the built-in bot first. */
 interface Section {
   id: number | null
   name: string
   color: string | null
-  bot: Bot | null
+  bot: AnyBot
 }
 
 function sectionKey(id: number | null): string {
@@ -234,6 +235,7 @@ export function ConversationSidebar({
   onSelect,
   onFocusMessage,
   onEditBot,
+  onCreateBot,
   onOpenMemory,
   onOpenJournal,
   onExportBot,
@@ -247,6 +249,7 @@ export function ConversationSidebar({
   const [openError, setOpenError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Conversation | null>(null)
+  const [query, setQuery] = useState('')
   const activeKey = sectionKey(activeBotId)
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeKey]))
   // The bot of the chat on screen is always open, so its row is never hidden.
@@ -273,13 +276,14 @@ export function ConversationSidebar({
   const botListing = listing.data ?? NO_BOTS
   const { bots, builtin } = botListing
   const sections = useMemo<Section[]>(
-    () => [
-      { id: null, name: builtin.name, color: BUILTIN_COLOR, bot: null },
-      ...bots
-        .filter((bot) => !bot.archived)
-        .map((bot) => ({ id: bot.id, name: bot.name, color: bot.color, bot })),
-    ],
-    [bots, builtin.name]
+    () =>
+      [builtin, ...bots.filter((bot) => !bot.archived)].map((bot) => ({
+        id: bot.id,
+        name: bot.name,
+        color: bot.color,
+        bot,
+      })),
+    [bots, builtin]
   )
 
   useRefreshOn(`${answering}:${activeId}:${busy}`)
@@ -298,7 +302,12 @@ export function ConversationSidebar({
       try {
         const detail = await getConversation(id, focus)
         if (openToken.current !== token) return
-        onSelect(id, hydrateMessages(detail.messages), detail.conversation, focus)
+        onSelect(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation,
+          focus
+        )
       } catch (cause) {
         if (openToken.current !== token) return
         setOpenError(agentErrorMessage(cause, 'Could not open that conversation'))
@@ -347,6 +356,34 @@ export function ConversationSidebar({
     },
   })
 
+  const searchBox = useRef<HTMLInputElement | null>(null)
+  const focusSearchOnExpand = useRef(false)
+  const searchRef = useCallback((node: HTMLInputElement | null) => {
+    searchBox.current = node
+    if (node && focusSearchOnExpand.current) {
+      focusSearchOnExpand.current = false
+      node.focus()
+    }
+  }, [])
+  const openSearch = useCallback(() => {
+    const box = searchBox.current
+    if (box) {
+      box.focus()
+      box.select()
+      return
+    }
+    focusSearchOnExpand.current = true
+    setCollapsed(false)
+  }, [])
+  const clearSearch = useCallback(() => {
+    setQuery('')
+    searchBox.current?.focus()
+  }, [])
+  useSearchShortcut(openSearch)
+
+  const openFromInbox = useCallback((id: number) => void handleOpen(id), [handleOpen])
+  const newChat = useCallback(() => startFresh(activeBotId), [activeBotId, startFresh])
+
   const toggle = useCallback((id: number | null) => {
     const key = sectionKey(id)
     setOpened((current) => {
@@ -359,33 +396,15 @@ export function ConversationSidebar({
 
   if (collapsed) {
     return (
-      <div
-        className={cn(
-          'flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border py-2.5',
-          className
-        )}
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setCollapsed(false)}
-          aria-label="Show conversations"
-          title="Show conversations"
-        >
-          <PanelLeftOpen className="h-4 w-4" aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => startFresh(activeBotId)}
-          disabled={busy}
-          aria-label="New chat"
-          title="New chat"
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-        </Button>
+      <div className={cn('flex w-12 shrink-0 flex-col border-r border-border py-2', className)}>
+        <SidebarTopRail
+          onExpand={() => setCollapsed(false)}
+          onSearch={openSearch}
+          bots={botListing}
+          busy={busy}
+          onOpenChat={openFromInbox}
+          onNewChat={newChat}
+        />
       </div>
     )
   }
@@ -395,33 +414,21 @@ export function ConversationSidebar({
       className={cn('flex w-64 shrink-0 flex-col border-r border-border', className)}
       aria-label="Conversations"
     >
-      <div className="flex shrink-0 items-center gap-1 px-2 py-2.5">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="min-w-0 flex-1 justify-start"
-          onClick={() => startFresh(activeBotId)}
-          disabled={busy}
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-          New chat
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setCollapsed(true)}
-          aria-label="Hide conversations"
-          title="Hide conversations"
-        >
-          <PanelLeftClose className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-
-      <InboxButton bots={botListing} busy={busy} onOpenChat={(id) => void handleOpen(id)} />
+      <SidebarTopRow
+        query={query}
+        onQuery={setQuery}
+        onClearSearch={clearSearch}
+        searchRef={searchRef}
+        onCollapse={() => setCollapsed(true)}
+        bots={botListing}
+        busy={busy}
+        onOpenChat={openFromInbox}
+        onNewChat={newChat}
+      />
 
       <ChatSearch
+        query={query}
+        onClear={() => setQuery('')}
         surface={surface}
         bots={botListing}
         activeId={activeId}
@@ -467,13 +474,13 @@ export function ConversationSidebar({
                 <span>{agentErrorMessage(listing.error, 'Could not load your bots')}</span>
               </p>
             )}
-            {onEditBot && (
+            {onCreateBot && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 className="w-full justify-start text-muted-foreground"
-                onClick={() => onEditBot(null)}
+                onClick={onCreateBot}
                 disabled={busy}
               >
                 <Plus className="h-4 w-4" aria-hidden />
@@ -579,7 +586,7 @@ interface BotSectionProps {
   busy: boolean
   onOpen: (id: number) => void
   onNewChat: (botId: number | null) => void
-  onEditBot?: (bot: Bot | null) => void
+  onEditBot?: (bot: AnyBot) => void
   onOpenMemory?: (bot: MemoryBot) => void
   onOpenJournal?: (bot: MemoryBot) => void
   onExportBot?: (bot: MemoryBot) => void
@@ -599,8 +606,8 @@ function SectionMascot({
   return (
     <BotAvatar
       color={section.color}
-      faceColor={section.bot?.face_color}
-      shape={section.bot?.shape}
+      faceColor={section.bot.face_color}
+      shape={section.bot.shape}
       size={26}
       state={chats.some((chat) => chat.running) ? 'working' : 'idle'}
     />
@@ -636,13 +643,14 @@ function SectionActions({
   menuOpen,
   onMenuOpenChange,
 }: SectionActionsProps) {
-  const bot = section.bot
+  const { bot } = section
+  const own = isOwnBot(bot) ? bot : null
   const opened = {
     id: section.id,
     name: section.name,
     color: section.color,
-    face_color: section.bot?.face_color ?? null,
-    shape: section.bot?.shape ?? null,
+    face_color: bot.face_color,
+    shape: bot.shape,
   }
   return (
     <>
@@ -660,12 +668,12 @@ function SectionActions({
         onOpenChange={onMenuOpenChange}
         className={ON_HOVER}
         busy={busy}
-        onEditProfile={onEditBot && bot ? () => onEditBot(bot) : undefined}
+        onEditProfile={onEditBot ? () => onEditBot(bot) : undefined}
         onOpenMemory={onOpenMemory ? () => onOpenMemory(opened) : undefined}
         onOpenJournal={onOpenJournal ? () => onOpenJournal(opened) : undefined}
         onExport={onExportBot ? () => onExportBot(opened) : undefined}
-        onArchive={onArchiveBot && bot ? () => onArchiveBot(bot) : undefined}
-        onDelete={onDeleteBot && bot ? () => onDeleteBot(bot) : undefined}
+        onArchive={onArchiveBot && own ? () => onArchiveBot(own) : undefined}
+        onDelete={onDeleteBot && own ? () => onDeleteBot(own) : undefined}
       />
     </>
   )
@@ -717,8 +725,8 @@ function SectionHeader({
   const [menuOpen, setMenuOpen] = useState(false)
   const { onOpenMemory, onOpenJournal, onExportBot, onEditBot, onDeleteBot, onArchiveBot } = actions
   const hasMenu =
-    Boolean(onOpenMemory || onOpenJournal || onExportBot) ||
-    Boolean(section.bot && (onEditBot || onDeleteBot || onArchiveBot))
+    Boolean(onOpenMemory || onOpenJournal || onExportBot || onEditBot) ||
+    Boolean(isOwnBot(section.bot) && (onDeleteBot || onArchiveBot))
   return (
     <div
       className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60"
@@ -853,6 +861,7 @@ function BotSection({
                 <ChatRow
                   key={conversation.id}
                   conversation={conversation}
+                  color={section.color}
                   active={conversation.id === activeId}
                   opening={openingId === conversation.id}
                   busy={busy}
@@ -881,6 +890,8 @@ function BotSection({
 
 interface ChatRowProps {
   conversation: Conversation
+  /** The colour of the bot the chat belongs to, for its working dots. */
+  color: string | null
   active: boolean
   opening: boolean
   busy: boolean
@@ -888,7 +899,30 @@ interface ChatRowProps {
   onDelete: (conversation: Conversation) => void
 }
 
-function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: ChatRowProps) {
+/** While a chat's turn runs: its bot's dots and what the bot is doing, in plain words. */
+function RunningLine({
+  conversation,
+  color,
+}: {
+  conversation: Conversation
+  color: string | null
+}) {
+  const step = useChatStep(conversation.id)
+  const doing = STEP_WORDS[step ?? 'thinking']
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1.5 text-[11px] leading-none text-muted-foreground"
+      data-testid="chat-row-status"
+    >
+      <WorkingDots color={color} size={4} />
+      <span className="truncate">
+        {conversation.queued ? `${doing} · ${conversation.queued} queued` : doing}
+      </span>
+    </span>
+  )
+}
+
+function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete }: ChatRowProps) {
   const label = titleOf(conversation)
   return (
     <li
@@ -916,16 +950,18 @@ function ChatRow({ conversation, active, opening, busy, onOpen, onDelete }: Chat
         >
           {label}
         </span>
-        {conversation.running ? (
-          <span className="flex items-center gap-1.5 text-[11px] leading-none text-primary">
-            <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden />
-            Answering
-          </span>
-        ) : (
-          <span className="text-[11px] leading-none text-muted-foreground">
-            {formatRelative(conversation.updated_at)}
-          </span>
-        )}
+        <span className="flex items-center gap-2">
+          {conversation.running ? (
+            <RunningLine conversation={conversation} color={color} />
+          ) : (
+            <span className="text-[11px] leading-none text-muted-foreground">
+              {conversation.queued
+                ? `${conversation.queued} queued`
+                : formatRelative(conversation.updated_at)}
+            </span>
+          )}
+          <TradingTag conversation={conversation} />
+        </span>
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (

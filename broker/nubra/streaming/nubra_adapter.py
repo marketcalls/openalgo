@@ -39,11 +39,26 @@ from .nubra_mapping import NubraCapabilityRegistry, NubraExchangeMapper
 # Import the existing working Nubra WebSocket client
 from broker.nubra.api.nubrawebsocket import (
     INDEX_NAME_MAP,
-    SUBSCRIPTION_MAP,
     NubraWebSocket,
 )
 
 logger = get_logger(__name__)
+
+
+def _epoch_ms(value: int | float | None) -> int:
+    """A feed timestamp as epoch milliseconds, which is what every client reads.
+
+    Nubra stamps its ticks in nanoseconds (1797249462000000000 on 14-12-2026).
+    Left as sent, a client that converts to a date fails on it. A missing stamp is
+    the time now.
+    """
+    if not value:
+        return int(time.time() * 1000)
+    value = int(value)
+    for unit in (10**6, 10**3):  # nanoseconds, then microseconds, to milliseconds
+        if value >= 10**11 * unit:
+            return value // unit
+    return value if value >= 10**11 else value * 1000
 
 
 class _StreamingNubraWebSocket(NubraWebSocket):
@@ -130,6 +145,9 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # adapted for Nubra's three call sites: subscribe_index,
         # subscribe_ohlcv, subscribe_orderbook.
         self.subscription_queue: list[dict] = []
+        # Unsubscribes wait in the same window and go out grouped too: three
+        # messages per symbol became three per exchange.
+        self.unsubscribe_queue: list[dict] = []
         self.batch_timer: threading.Timer | None = None
         self.batch_delay = 0.5  # seconds — fleet norm
 
@@ -218,7 +236,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         sections of _subscribe_via_index_channel and _subscribe_via_orderbook_channel.
         """
         self.subscription_queue.append(item)
-        if len(self.subscription_queue) == 1:
+        if self.batch_timer is None:
+            self._start_batch_timer()
+
+    def _enqueue_unsubscribe(self, item: dict) -> None:
+        """Queue an unsubscribe for the next flush. Caller MUST hold self.lock."""
+        self.unsubscribe_queue.append(item)
+        if self.batch_timer is None:
             self._start_batch_timer()
 
     def _start_batch_timer(self) -> None:
@@ -248,19 +272,25 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         the next subscribe() retry will re-enqueue.
         """
         with self.lock:
-            if not self.subscription_queue:
-                self.batch_timer = None
+            self.batch_timer = None
+            if not self.subscription_queue and not self.unsubscribe_queue:
                 return
             pending = list(self.subscription_queue)
+            pending_unsubscribes = list(self.unsubscribe_queue)
             self.subscription_queue.clear()
-            self.batch_timer = None
+            self.unsubscribe_queue.clear()
             ws_client = self.ws_client
 
         if not ws_client:
             self.logger.warning(
-                f"Dropping batch of {len(pending)} subscriptions — ws_client gone"
+                f"Dropping batch of {len(pending) + len(pending_unsubscribes)} "
+                "subscription changes — ws_client gone"
             )
             return
+
+        # Unsubscribes go first: a symbol unsubscribed and subscribed again
+        # inside one window must end up subscribed.
+        self._send_unsubscribes(ws_client, pending_unsubscribes)
 
         # Group: index/OHLCV by nubra_exchange, orderbook ref_ids in one bucket
         index_by_exchange: dict[str, list[str]] = {}
@@ -299,6 +329,42 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             except Exception as e:
                 self.logger.error(f"Batch orderbook subscribe failed: {e}")
 
+    def _send_unsubscribes(self, ws_client, pending: list[dict]) -> None:
+        """Send queued unsubscribes: one call per channel and exchange."""
+        index_by_exchange: dict[str, list[str]] = {}
+        ohlcv_by_exchange: dict[str, list[str]] = {}
+        ref_ids: list[int] = []
+        for item in pending:
+            if item["channel"] == "index":
+                index_by_exchange.setdefault(item["nubra_exchange"], []).append(item["sub_name"])
+            elif item["channel"] == "ohlcv":
+                ohlcv_by_exchange.setdefault(item["nubra_exchange"], []).append(item["sub_name"])
+            elif item["channel"] == "orderbook":
+                ref_ids.append(item["ref_id"])
+
+        for nubra_exchange, names in index_by_exchange.items():
+            try:
+                ws_client.unsubscribe_index(names, exchange=nubra_exchange)
+                self.logger.info(
+                    f"Batch unsubscribed {len(names)} symbols on index channel ({nubra_exchange})"
+                )
+            except Exception as e:
+                self.logger.error(f"Batch index unsubscribe failed for {nubra_exchange}: {e}")
+        for nubra_exchange, names in ohlcv_by_exchange.items():
+            try:
+                ws_client.unsubscribe_ohlcv(names, interval="1d", exchange=nubra_exchange)
+                self.logger.info(
+                    f"Batch unsubscribed {len(names)} symbols on OHLCV channel ({nubra_exchange})"
+                )
+            except Exception as e:
+                self.logger.error(f"Batch OHLCV unsubscribe failed for {nubra_exchange}: {e}")
+        if ref_ids:
+            try:
+                ws_client.unsubscribe_orderbook(ref_ids)
+                self.logger.info(f"Batch unsubscribed {len(ref_ids)} ref_ids on orderbook channel")
+            except Exception as e:
+                self.logger.error(f"Batch orderbook unsubscribe failed: {e}")
+
     def disconnect(self) -> dict[str, Any]:
         """Disconnect and clean up."""
         try:
@@ -312,6 +378,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     self.batch_timer.cancel()
                     self.batch_timer = None
                 self.subscription_queue.clear()
+                self.unsubscribe_queue.clear()
 
                 if self.ws_client:
                     self.ws_client.close()
@@ -416,20 +483,20 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
         """
         nubra_exchange = NubraExchangeMapper.to_nubra_exchange(exchange)
 
-        if is_index:
-            # For index symbols, use SUBSCRIPTION_MAP name (e.g., "Nifty 50")
-            sub_name = SUBSCRIPTION_MAP.get(symbol)
-            if not sub_name:
-                sub_name = get_br_symbol(symbol, exchange)
-                if not sub_name:
-                    return self._create_error_response(
-                        "SYMBOL_NOT_FOUND",
-                        f"No index mapping for {symbol}",
-                    )
-        else:
-            # For instruments, use the symbol name directly
-            # (API docs show "TCS", "RELIANCE" in the indexes array)
-            sub_name = symbol
+        # Both an index and an instrument are named on this channel by their Nubra
+        # symbol ("NIFTY", "SENSEX", "RELIANCE", "FUT_CRUDEOIL_20261218",
+        # "NIFTY26DECFUT"), which is the master contract's broker symbol. The
+        # display names ("Nifty 50") are rejected as an invalid request body, and a
+        # rejected name fails the whole batch it travels in. Nubra also
+        # acknowledges an unknown name and then sends nothing, so a symbol missing
+        # from the master contract is refused here instead of being reported as
+        # subscribed.
+        sub_name = get_br_symbol(symbol, exchange)
+        if not sub_name:
+            return self._create_error_response(
+                "SYMBOL_NOT_FOUND",
+                f"{symbol} is not listed on {exchange}",
+            )
 
         # Hold lock for entire subscribe + tracking to prevent race with callbacks
         with self.lock:
@@ -458,8 +525,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Register the subscription name for data routing
             self.index_name_to_sub[sub_name.upper()] = (symbol, exchange)
 
-            # For known indices, also register all name variations
+            # For known indices, also register all name variations. Nubra
+            # sends the tick under the short name ("NIFTY", "SENSEX", seen
+            # 14-12-2026), not the subscription name ("Nifty 50"), so the
+            # symbol itself is a name too; without it every index tick was
+            # dropped and the index never streamed.
             if is_index:
+                self.index_name_to_sub[symbol.upper()] = (symbol, exchange)
                 for ws_name, oa_sym in INDEX_NAME_MAP.items():
                     if oa_sym == symbol:
                         self.index_name_to_sub[ws_name] = (symbol, exchange)
@@ -477,7 +549,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "nubra_exchange": nubra_exchange,
             }
 
-        self.logger.info(
+        self.logger.debug(
             f"Subscribed to {exchange}:{symbol} via index channel "
             f"(sub_name: {sub_name}, mode: {mode})"
         )
@@ -567,7 +639,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "ref_id": ref_id,
             }
 
-        self.logger.info(
+        self.logger.debug(
             f"Subscribed to {exchange}:{symbol} via orderbook channel "
             f"(ref_id: {ref_id}, mode: {mode})"
         )
@@ -598,6 +670,20 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
                 sub_info = self.subscribed_symbols[key]
 
+                # A subscribe still waiting in the coalescing window would be
+                # sent to Nubra after this unsubscribe and leave the server
+                # streaming a symbol nobody holds.
+                if mode in self.symbol_modes.get(key, set()) and len(
+                    self.symbol_modes[key]
+                ) == 1:
+                    before = len(self.subscription_queue)
+                    self.subscription_queue[:] = [
+                        item for item in self.subscription_queue if item["key"] != key
+                    ]
+                    never_sent = len(self.subscription_queue) != before
+                else:
+                    never_sent = False
+
                 # Remove mode
                 if key in self.symbol_modes:
                     self.symbol_modes[key].discard(mode)
@@ -607,9 +693,6 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         del self.symbol_modes[key]
                         del self.subscribed_symbols[key]
 
-                        # Capture ws_client ref inside lock (safe from disconnect race)
-                        ws = self.ws_client
-
                         # Unsubscribe from index channel
                         if key in self.index_channel_subscribed:
                             sub_name = sub_info.get("sub_name", symbol)
@@ -617,9 +700,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 "nubra_exchange",
                                 NubraExchangeMapper.to_nubra_exchange(exchange),
                             )
-                            if ws:
-                                ws.unsubscribe_index(
-                                    [sub_name], exchange=nubra_exchange
+                            if not never_sent:
+                                self._enqueue_unsubscribe(
+                                    {
+                                        "channel": "index",
+                                        "sub_name": sub_name,
+                                        "nubra_exchange": nubra_exchange,
+                                    }
                                 )
                             self.index_channel_subscribed.discard(key)
 
@@ -630,11 +717,13 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                                 "nubra_exchange",
                                 NubraExchangeMapper.to_nubra_exchange(exchange),
                             )
-                            if ws:
-                                ws.unsubscribe_ohlcv(
-                                    [sub_name],
-                                    interval="1d",
-                                    exchange=nubra_exchange,
+                            if not never_sent:
+                                self._enqueue_unsubscribe(
+                                    {
+                                        "channel": "ohlcv",
+                                        "sub_name": sub_name,
+                                        "nubra_exchange": nubra_exchange,
+                                    }
                                 )
                             self.ohlcv_channel_subscribed.discard(key)
 
@@ -650,12 +739,14 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         # Unsubscribe from orderbook channel
                         ref_id = sub_info.get("ref_id")
                         if ref_id is not None:
-                            if ws:
-                                ws.unsubscribe_orderbook([ref_id])
+                            if not never_sent:
+                                self._enqueue_unsubscribe(
+                                    {"channel": "orderbook", "ref_id": ref_id}
+                                )
                             self.ref_id_to_symbol.pop(ref_id, None)
                             self.orderbook_subscribed.discard(ref_id)
 
-            self.logger.info(f"Unsubscribed from {exchange}:{symbol} (mode: {mode})")
+            self.logger.debug(f"Unsubscribed from {exchange}:{symbol} (mode: {mode})")
             return self._create_success_response(
                 f"Unsubscribed from {symbol}",
                 symbol=symbol,
@@ -717,7 +808,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Extract data from protobuf (no lock needed - read-only on obj)
             ltp = obj.index_value / 100.0 if obj.index_value else 0
             prev_close = obj.prev_close / 100.0 if obj.prev_close else 0
-            timestamp = obj.timestamp if obj.timestamp else int(time.time() * 1000)
+            timestamp = _epoch_ms(obj.timestamp)
 
             # Get open/close from OHLCV cache (already captured under lock)
             open_price = ohlcv.get("open", 0)
@@ -814,7 +905,7 @@ class NubraWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # Extract common data
             ltp = obj.ltp / 100.0 if obj.ltp else 0
             volume = obj.volume if obj.volume else 0
-            timestamp = obj.timestamp if obj.timestamp else int(time.time() * 1000)
+            timestamp = _epoch_ms(obj.timestamp)
 
             # The orderbook channel is the ONLY feed for non-index
             # instruments, so fan out every subscribed mode from it

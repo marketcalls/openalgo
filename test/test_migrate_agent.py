@@ -226,6 +226,43 @@ def test_table_that_predates_a_column_is_repaired_and_keeps_its_rows(tmp_path):
         engine.dispose()
 
 
+def test_a_chat_from_before_follow_ups_gains_them_and_keeps_its_messages(tmp_path):
+    engine = _engine(tmp_path, "follow_ups.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE ag_message DROP COLUMN sent_mid_turn")
+            connection.exec_driver_sql("ALTER TABLE ag_queued_message DROP COLUMN steer_group")
+            connection.exec_driver_sql("ALTER TABLE ag_queued_message DROP COLUMN held")
+            connection.exec_driver_sql(
+                "INSERT INTO ag_conversation (id, user_id, title, surface, created_at, updated_at) "
+                "VALUES (1, 'trader', 'Plan', 'chat', '2026-12-01 00:00:00', '2026-12-02 00:00:00')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO ag_message (conversation_id, role, content, created_at) "
+                "VALUES (1, 'user', 'How is NIFTY?', '2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO ag_queued_message (conversation_id, user_id, content, created_at) "
+                "VALUES (1, 'trader', 'And BANKNIFTY?', '2026-12-01 00:00:01')"
+            )
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            messages = connection.exec_driver_sql(
+                "SELECT content, sent_mid_turn FROM ag_message"
+            ).all()
+            waiting = connection.exec_driver_sql(
+                "SELECT content, steer_group, held FROM ag_queued_message"
+            ).all()
+        assert messages == [("How is NIFTY?", 0)]
+        assert waiting == [("And BANKNIFTY?", None, None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_memory_kept_before_forgetting_was_recorded_gains_it_and_keeps_its_notes(tmp_path):
     engine = _engine(tmp_path, "memory.db")
     try:
@@ -319,6 +356,131 @@ def test_a_store_from_before_bot_history_gains_it_and_keeps_its_bots(tmp_path):
         engine.dispose()
 
 
+def test_routines_from_before_daily_limits_gain_them_and_keep_their_runs(tmp_path):
+    engine = _engine(tmp_path, "routines.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 1, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine_run (routine_id, user_id, scheduled_for, status, "
+                "created_at) VALUES (1, 'trader', '2026-12-01 03:50:00', 'started', "
+                "'2026-12-01 03:50:00')"
+            )
+            for column in ("kind", "ai_runs_per_day", "capped_on", "runs_left"):
+                connection.exec_driver_sql(f"ALTER TABLE ag_routine DROP COLUMN {column}")
+            for column in ("times", "first_for", "started_at"):
+                connection.exec_driver_sql(f"ALTER TABLE ag_routine_run DROP COLUMN {column}")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, kind, ai_runs_per_day, capped_on, runs_left FROM ag_routine"
+            ).all()
+            run = connection.exec_driver_sql(
+                "SELECT status, times, first_for, started_at FROM ag_routine_run"
+            ).all()
+        assert routine == [("Open check", "ai", 24, None, None)]
+        assert run == [("started", 1, None, None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_routines_from_before_undo_gain_it_empty_and_keep_their_fields(tmp_path):
+    engine = _engine(tmp_path, "undo.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 0, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_routine DROP COLUMN undo")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, enabled, schedule, undo FROM ag_routine"
+            ).all()
+        assert routine == [("Open check", 0, '{"kind": "daily", "at": "09:20"}', None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_routines_from_before_due_from_gain_it_empty_and_keep_their_fields(tmp_path):
+    engine = _engine(tmp_path, "due_from.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 1, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql("ALTER TABLE ag_routine DROP COLUMN due_from")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, enabled, due_from FROM ag_routine"
+            ).all()
+        assert routine == [("Open check", 1, None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_routines_from_before_kinds_gain_them_and_their_runs_stay_ai_runs(tmp_path):
+    engine = _engine(tmp_path, "kinds.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine (id, user_id, name, task, schedule, enabled, failures, "
+                "created_at, updated_at) VALUES (1, 'trader', 'Open check', 'Check', "
+                '\'{"kind": "daily", "at": "09:20"}\', 1, 0, \'2026-12-01 00:00:00\', '
+                "'2026-12-01 00:00:00')"
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO ag_routine_run (routine_id, user_id, scheduled_for, status, "
+                "created_at) VALUES (1, 'trader', '2026-12-01 03:50:00', 'started', "
+                "'2026-12-01 03:50:00')"
+            )
+            for column in ("code", "check_spec", "check_state", "time_limit", "approved_code"):
+                connection.exec_driver_sql(f"ALTER TABLE ag_routine DROP COLUMN {column}")
+            for column in ("ai", "output", "errors", "duration_ms", "orders"):
+                connection.exec_driver_sql(f"ALTER TABLE ag_routine_run DROP COLUMN {column}")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            routine = connection.exec_driver_sql(
+                "SELECT name, kind, code, check_spec, check_state, time_limit, approved_code "
+                "FROM ag_routine"
+            ).all()
+            run = connection.exec_driver_sql(
+                "SELECT status, ai, output, errors, duration_ms, orders FROM ag_routine_run"
+            ).all()
+        assert routine == [("Open check", "ai", None, None, None, None, None)]
+        assert run == [("started", 1, None, None, None, None)]
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
 def test_a_store_from_before_learned_skills_gains_them_and_keeps_its_memory(tmp_path):
     engine = _engine(tmp_path, "skills.db")
     try:
@@ -338,6 +500,55 @@ def test_a_store_from_before_learned_skills_gains_them_and_keeps_its_memory(tmp_
         assert kept == [("kept",)]
         assert {"name", "body", "revision"} <= _columns(engine, "ag_skill")
         assert {"before", "after"} <= _columns(engine, "ag_skill_change")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_a_store_from_before_agent_files_gains_their_tables_and_keeps_its_bots(tmp_path):
+    engine = _engine(tmp_path, "transfer.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_bot (user_id, name, may_trade, paper, archived, automations_on, "
+                "position, created_at, updated_at) VALUES ('trader', 'Desk', 0, 0, 0, 1, 0, "
+                "'2026-12-07 00:00:00', '2026-12-07 00:00:00')"
+            )
+            connection.exec_driver_sql("DROP TABLE ag_transfer")
+            connection.exec_driver_sql("DROP TABLE ag_imported_call")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT name FROM ag_bot").all()
+        assert kept == [("Desk",)]
+        assert {"sha256", "kind", "bots", "counts"} <= _columns(engine, "ag_transfer")
+        assert {"tool", "line", "outcome", "transfer_id"} <= _columns(engine, "ag_imported_call")
+        assert "ix_ag_imported_call_owner_at" in _indexes(engine, "ag_imported_call")
+        assert migration.schema_drift(engine) == ([], [], [])
+    finally:
+        engine.dispose()
+
+
+def test_a_store_from_before_the_id_floor_gains_it_and_keeps_its_chats(tmp_path):
+    engine = _engine(tmp_path, "floor.db")
+    try:
+        assert migration.apply(engine)
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "INSERT INTO ag_conversation (id, user_id, surface, setting_up, created_at, "
+                "updated_at) VALUES (7, 'trader', 'chat', 0, '2026-12-07 00:00:00', "
+                "'2026-12-07 00:00:00')"
+            )
+            connection.exec_driver_sql("DROP TABLE ag_conversation_id_floor")
+
+        assert migration.apply(engine)
+
+        with engine.connect() as connection:
+            kept = connection.exec_driver_sql("SELECT id, user_id FROM ag_conversation").all()
+        assert kept == [(7, "trader")]
+        assert _columns(engine, "ag_conversation_id_floor") == {"id", "highest"}
         assert migration.schema_drift(engine) == ([], [], [])
     finally:
         engine.dispose()

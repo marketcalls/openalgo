@@ -216,7 +216,7 @@ function remainingDays(leg: StrategyLeg, daysElapsed: number, now: ValuationTime
   if (isFiniteNumber(leg.expiryTs) && leg.expiryTs > 0) {
     return Math.max(0, leg.expiryTs * 1000 - valuationMs) / DAY_MS
   }
-  return Math.max(daysToExpiry(leg.expiry, currentNow) - daysElapsed, 0)
+  return Math.max(daysToExpiry(leg.expiry, currentNow, leg.exchange) - daysElapsed, 0)
 }
 
 function remainingYears(leg: StrategyLeg, daysElapsed: number, now: ValuationTime): number {
@@ -1002,8 +1002,15 @@ export function probabilityOfProfit(
   return Number.isFinite(clampedProbability) ? clampedProbability : null
 }
 
-/** Days to expiry (approximate, at 15:30 IST expiry close). */
-export function parseExpiryDate(expiry: string): Date | null {
+/**
+ * A currency contract stops trading at 12:30 IST on its expiry day, on NSE and BSE
+ * alike: SEBI Master Circular for Stock Exchanges and Clearing Corporations,
+ * chapter 5, clauses 5.1.8 and 7.1.7.
+ */
+const CURRENCY_EXPIRY_EXCHANGES = new Set(['CDS', 'BCD'])
+
+/** The expiry cut-off of a DDMMMYY code, for a leg with no server timestamp. */
+export function parseExpiryDate(expiry: string, exchange?: string): Date | null {
   // Format: DDMMMYY e.g. 28APR26
   const m = /^(\d{1,2})([A-Z]{3})(\d{2})$/.exec(expiry)
   if (!m) return null
@@ -1025,12 +1032,18 @@ export function parseExpiryDate(expiry: string): Date | null {
     DEC: 11,
   }
   if (!(monthName in months)) return null
-  // 15:30 IST = 10:00 UTC for Indian markets.
-  return new Date(Date.UTC(year, months[monthName], day, 10, 0, 0))
+  // 15:30 IST (10:00 UTC) is when an option stops having time value, not when
+  // it stops trading. SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of
+  // 15 October 2026, para 4.9.1, settles expiring index and stock contracts on
+  // the VWAP of the last 30 minutes of continuous cash trading, which ends at
+  // 15:30. A stock option trades on to 15:45 on its expiry day (para 4.2.5)
+  // with its exercise already decided.
+  const utcHour = CURRENCY_EXPIRY_EXCHANGES.has(exchange?.toUpperCase() ?? '') ? 7 : 10
+  return new Date(Date.UTC(year, months[monthName], day, utcHour, 0, 0))
 }
 
-export function daysToExpiry(expiry: string, now: Date = new Date()): number {
-  const d = parseExpiryDate(expiry)
+export function daysToExpiry(expiry: string, now: Date = new Date(), exchange?: string): number {
+  const d = parseExpiryDate(expiry, exchange)
   if (!d) return 0
   const ms = d.getTime() - now.getTime()
   return Math.max(0, ms / (1000 * 60 * 60 * 24))

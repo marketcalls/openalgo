@@ -24,8 +24,9 @@ Knobs, all optional:
   app-server turn; see ``fake_codex_app_server.py``.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
-the environment's variable **names** (never values), cwd, pid, and whether the
-process leads its own session.
+the environment's variable **names** (never values; the one value kept is
+OpenCode's inline configuration, ``config_content``, which OpenAlgo writes and
+which holds no secret), cwd, pid, and whether the process leads its own session.
 
 A login or sign-out the fake plays writes ``in`` or ``out`` to
 ``$HOME/.oa-fake/<cli>-session``; while that file exists it decides what the
@@ -35,6 +36,7 @@ status command says, whatever the ``status`` knob holds.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import sys
@@ -42,6 +44,7 @@ import time
 from collections.abc import Iterator
 
 KNOBS = (
+    "own_sandbox",
     "version",
     "version_mode",
     "status",
@@ -66,6 +69,19 @@ KNOBS = (
 
 
 def home() -> str:
+    """The test's home, where ``.oa-fake`` is. OpenAlgo starts OpenCode 1.x with a
+    home of its own and the operator's data folder, ``<home>/.local/share``, as
+    ``XDG_DATA_HOME``, and OpenCode 2.x the same; the
+    tests set no ``XDG_DATA_HOME`` of their own, and ``APPDATA`` to
+    ``<home>/AppData/Roaming``."""
+    data, roaming = os.environ.get("XDG_DATA_HOME"), os.environ.get("APPDATA")
+    for value in (data, roaming):
+        if value:
+            found = os.path.dirname(os.path.dirname(value))
+            if os.path.isdir(os.path.join(found, ".oa-fake")):
+                return found
+    if data and os.path.normcase(data).endswith(os.path.normcase(os.path.join(".local", "share"))):
+        return os.path.dirname(os.path.dirname(data))
     return os.environ.get("HOME") or os.environ.get("USERPROFILE") or ""
 
 
@@ -100,6 +116,12 @@ def record(cli: str, argv: list[str]) -> None:
     line = {
         "argv": argv,
         "env_names": sorted(os.environ),
+        "key_digests": {
+            name: hashlib.sha256(value.encode()).hexdigest()
+            for name, value in os.environ.items()
+            if name.endswith("_API_KEY")
+        },
+        "config_content": os.environ.get("OPENCODE_CONFIG_CONTENT"),
         "cwd": os.getcwd(),
         "pid": os.getpid(),
         "session_leader": leader,
@@ -191,6 +213,33 @@ def err(text: str) -> None:
 def hang() -> None:
     while True:
         time.sleep(3600)
+
+
+def script_of(settings: dict) -> list[dict]:
+    """The ``script`` knob: each ``{"tool", "args"}`` call a ``bridge-script`` turn makes."""
+    script = settings.get("script") or []
+    if isinstance(script, str):
+        script = json.loads(script)
+    return [call for call in script if isinstance(call, dict)]
+
+
+def report_of(content: list, paths: list[str]) -> str:
+    """What a model writes from a tool's last result: each dotted path of its JSON, named.
+
+    ``content`` is the MCP result's content; its first text block holds the JSON.
+    """
+    text = next((block.get("text", "") for block in content if block.get("type") == "text"), "")
+    try:
+        found: object = json.loads(text)
+    except ValueError:
+        return "The tool answered no JSON."
+    said = []
+    for path in paths:
+        value = found
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        said.append(f"{path} {value}")
+    return "From the result: " + "; ".join(said) + "."
 
 
 def answer_version(settings: dict, line: str) -> int:

@@ -16,6 +16,7 @@ from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, MultiOrderCompletedEvent
 from services.option_symbol_service import (
+    NO_SPOT_EXCHANGES,
     construct_option_symbol,
     find_option_in_database,
     get_option_exchange,
@@ -115,6 +116,18 @@ def get_underlying_ltp(
     except Exception as e:
         logger.exception(f"Error fetching underlying LTP: {e}")
         return False, None, str(e)
+
+
+def legs_share_one_reference(underlying: str | None, exchange: str | None) -> bool:
+    """Whether one underlying price serves every leg of the order.
+
+    On an exchange with no spot, each expiry's options are written on their
+    own future, so a bare product has no single price: each leg is resolved
+    against the future of its own expiry. A futures contract named in
+    ``underlying`` is the reference the caller chose, for every leg.
+    """
+    _, embedded_expiry = parse_underlying_symbol(underlying or "")
+    return bool(embedded_expiry) or (exchange or "").upper() not in NO_SPOT_EXCHANGES
 
 
 def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dict[str, Any]:
@@ -599,9 +612,9 @@ def process_multiorder_with_auth(
     underlying_ltp = None
 
     # Fetch underlying LTP once (single quote fetch for all legs)
-    if legs:
-        underlying = common_data.get("underlying")
-        exchange = common_data.get("exchange")
+    underlying = common_data.get("underlying")
+    exchange = common_data.get("exchange")
+    if legs and legs_share_one_reference(underlying, exchange):
         success, ltp, error_msg = get_underlying_ltp(underlying, exchange, api_key)
         if success:
             underlying_ltp = ltp

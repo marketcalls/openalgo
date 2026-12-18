@@ -62,6 +62,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 __all__ = [
+    "AUTH_AUTO",
     "AUTH_HEADER",
     "AUTH_METHODS",
     "AUTH_NONE",
@@ -97,6 +98,7 @@ __all__ = [
     "secret_name",
     "seed_connector_rows",
     "set_enabled",
+    "set_show_views",
     "save_custom",
     "set_module_header",
     "set_permissions",
@@ -123,7 +125,10 @@ KEY_PATTERN = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 AUTH_OAUTH = "oauth"
 AUTH_HEADER = "header"
 AUTH_NONE = "none"
-AUTH_METHODS: tuple[str, ...] = (AUTH_OAUTH, AUTH_HEADER, AUTH_NONE)
+#: Auto-connect: OpenAlgo gets its own access with a client ID and secret the
+#: trader created at the service. No one signs in.
+AUTH_AUTO = "auto"
+AUTH_METHODS: tuple[str, ...] = (AUTH_OAUTH, AUTH_HEADER, AUTH_NONE, AUTH_AUTO)
 
 #: Keys no custom connector may take: OpenAlgo's own MCP server and NSE's two.
 #: Every loaded module server key is refused too, by :func:`_taken_keys`.
@@ -184,17 +189,18 @@ class ConnectorRow:
     last_test_message: str | None
     last_test_tools: tuple[Mapping[str, Any], ...] = field(default=(), compare=False)
     server_info: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    show_views: bool = True
 
     @property
     def signs_in(self) -> bool:
-        """Whether the connector may sign in with OAuth once its server asks.
+        """Whether the connector sends OAuth access it holds: a sign-in or Auto-connect.
 
         Security invariant: never while one of its own headers carries a key,
         so a bearer token is never sent beside a key the trader saved.
         """
         keyed = any(is_credential_header(name) for name in self.header_names)
         if self.auth_method is not None:
-            return self.auth_method == AUTH_OAUTH and not keyed
+            return self.auth_method in (AUTH_OAUTH, AUTH_AUTO) and not keyed
         return not keyed
 
     @property
@@ -286,6 +292,7 @@ def _snapshot(model: agent_db.AgMcpServer) -> ConnectorRow:
         last_test_message=model.last_test_message,
         last_test_tools=_tools(model.last_test_tools),
         server_info=dict(model.server_info) if isinstance(model.server_info, Mapping) else {},
+        show_views=model.show_views is not False,
     )
 
 
@@ -574,16 +581,22 @@ def _check_header_value(name: str, value: Any) -> str:
     return value
 
 
-#: Why a connector that signs in with OAuth takes no header that carries a key.
+#: Why a connector that sends OAuth access takes no header that carries a key.
 KEY_WITH_OAUTH = (
     "This connector signs in with OAuth, so it sends no key of its own. To use an API key "
     "instead, switch to API key on its Configuration tab."
 )
+KEY_WITH_AUTO = (
+    "This connector gets its own access with Auto-connect, so it sends no key of its own. To "
+    "use an API key instead, switch to API key on its Configuration tab."
+)
 
 
 def _refuse_key_with_oauth(method: str | None, names: Iterable[str]) -> None:
-    if method == AUTH_OAUTH and any(is_credential_header(name) for name in names):
-        raise StoreError(KEY_WITH_OAUTH, 409)
+    if method not in (AUTH_OAUTH, AUTH_AUTO):
+        return
+    if any(is_credential_header(name) for name in names):
+        raise StoreError(KEY_WITH_OAUTH if method == AUTH_OAUTH else KEY_WITH_AUTO, 409)
 
 
 def check_headers(raw: Any, *, saved: Sequence[str] = ()) -> dict[str, str | None]:
@@ -809,7 +822,7 @@ def _check_auth_method(raw: Any) -> str | None:
     if raw is None:
         return None
     if raw not in AUTH_METHODS:
-        raise StoreError("The sign-in method must be oauth, header or none.")
+        raise StoreError("The sign-in method must be oauth, auto, header or none.")
     return str(raw)
 
 
@@ -1099,6 +1112,20 @@ def set_enabled(key: str, enabled: bool) -> ConnectorRow:
     return _snapshot(_require(connector_key))
 
 
+def set_show_views(key: str, on: bool) -> ConnectorRow:
+    """Switch the chat's showing of a connector's views (MCP Apps) on or off.
+
+    Raises:
+        StoreError: The row is missing (404).
+    """
+    model = _require(str(key))
+    connector_key = model.key
+    model.show_views = None if on else False
+    _commit("switch the views of", connector_key)
+    _changed()
+    return _snapshot(_require(connector_key))
+
+
 def set_permissions(
     key: str,
     tools: Mapping[str, str | None],
@@ -1194,7 +1221,8 @@ def record_test(
         ok: Whether the server initialised and listed its tools.
         message: The sentence for the trader, already free of any header value.
         tools: ``[{name, title, description, read_only_hint, destructive_hint}]``
-            from a passing test.
+            from a passing test, with ``view`` for a tool that ships a view and
+            ``app_only`` for one only its view may call.
         server_info: What the server said about itself, already cleaned
             (:mod:`.server_info`). Kept only from a passing test.
 
@@ -1216,6 +1244,8 @@ def record_test(
                 "description": str(tool.get("description") or "")[:MAX_TESTED_DESCRIPTION_CHARS],
                 "read_only_hint": _hint(tool.get("read_only_hint")),
                 "destructive_hint": _hint(tool.get("destructive_hint")),
+                **({"view": True} if tool.get("view") is True else {}),
+                **({"app_only": True} if tool.get("app_only") is True else {}),
                 **({"withheld": True} if tool.get("withheld") is True else {}),
             }
             for tool in list(tools)[:MAX_TESTED_TOOLS]

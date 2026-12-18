@@ -5,8 +5,15 @@ is the smallest thing a trader decides about: "tell me on Slack when a GTT
 fires" is a sensible choice, "tell me about gtt.modified but not gtt.placed"
 is not one anybody makes.
 
-Bot reports are the one group that is not about an order: what a bot did
-on a routine, a watch or a check-back with nobody watching.
+Two groups are not about an order. Needs you is something that waits on the
+trader, such as a bot's order waiting for approval, a question it asked, a
+routine that failed, or an engine a safety test switched off. OpenAlgo updates
+is a newer OpenAlgo release, once per version. A routine's results are not a
+group: each routine picks the channels they also go to.
+
+One alert is not a group at all: WhatsApp logging OpenAlgo's linked device out
+(``ALERTS_STOPPED``). Every channel that is switched on receives it, whatever
+groups it has, as nobody would choose not to hear that their alerts stopped.
 
 Only events that report something that happened are here. Failures and
 validation errors (``order.failed``, ``analyzer.error`` and the like) have
@@ -18,9 +25,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from events.agent_events import BOT_REPORT_TOPIC
+from events.agent_events import NEEDS_YOU_TOPIC
+from events.channel_events import WHATSAPP_LOGGED_OUT_TOPIC
+from events.update_events import RELEASE_TOPIC
 
-BOT_REPORTS = "bot_reports"
+NEEDS_YOU = "needs_you"
+OPENALGO_UPDATES = "openalgo_updates"
+ALERTS_STOPPED = "alerts_stopped"
+#: The group before Needs you, which also carried every result; a stored one reads as Needs you.
+LEGACY_BOT_REPORTS = "bot_reports"
 
 
 @dataclass(frozen=True)
@@ -83,20 +96,30 @@ CATEGORIES: tuple[AlertCategory, ...] = (
         topics=("gtt.placed", "gtt.modified", "gtt.cancelled", "gtt.triggered", "gtt.expired"),
     ),
     AlertCategory(
-        id=BOT_REPORTS,
-        label="Bot reports",
-        description="What a bot found on a routine, a watch or a check-back, "
-        "a run that waits on your approval, and one that could not start.",
-        topics=(BOT_REPORT_TOPIC,),
+        id=NEEDS_YOU,
+        label="Needs you",
+        description="A bot's order or change waiting on your approval, a question it asked, "
+        "a routine that could not run, and an engine switched off.",
+        topics=(NEEDS_YOU_TOPIC,),
+    ),
+    AlertCategory(
+        id=OPENALGO_UPDATES,
+        label="OpenAlgo updates",
+        description="A newer OpenAlgo release, once per version, with how to update this install.",
+        topics=(RELEASE_TOPIC,),
     ),
 )
 
 #: Every group id, in the order the page shows them.
 CATEGORY_IDS: tuple[str, ...] = tuple(category.id for category in CATEGORIES)
 
-#: Which group a topic belongs to. A topic missing here raises no alert.
+#: Alerts every channel that is on receives, whatever its groups: not on the /alerts page.
+ALWAYS_SENT: frozenset[str] = frozenset({ALERTS_STOPPED})
+
+#: Which group a topic belongs to, or ALERTS_STOPPED. A topic missing here raises no alert.
 CATEGORY_BY_TOPIC: dict[str, str] = {
-    topic: category.id for category in CATEGORIES for topic in category.topics
+    **{topic: category.id for category in CATEGORIES for topic in category.topics},
+    WHATSAPP_LOGGED_OUT_TOPIC: ALERTS_STOPPED,
 }
 
 #: The topics that raise an alert, for the subscriber to register.

@@ -93,6 +93,7 @@ import { type ChartSyncSources, useChartSync } from '@/hooks/useChartSync'
 import { useChartWorkspaceCatalog } from '@/hooks/useChartWorkspaceCatalog'
 import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
+import { PANEL_CHAT_PARAM, readPanelChat } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { LAYOUTS, LayoutIcon, type LayoutPreset } from '@/lib/chart/layouts'
 import { clearLog, fetchLog, type LoggedFire } from '@/lib/trading/alertLog'
@@ -610,6 +611,31 @@ function TradingWorkspace({ account }: { account: string | null }) {
           Object.values(terminalsRef.current)[0] ??
           null),
     [focusedPane]
+  )
+
+  /**
+   * Put a backtest's fills on the chart, or clear them with an empty list.
+   *
+   * The marks live on one chart. Clearing goes to that chart, wherever focus
+   * has moved since; a new run on another chart takes the old marks down
+   * first, so none are left behind with nothing pointing at them. The
+   * Backtest panel and the assistant's backtest card share it, so the chart
+   * holds one run's marks at a time.
+   */
+  const markBacktest = useCallback(
+    (markers: readonly unknown[], owner?: { file: string; onCleared: () => void }) => {
+      const marked = backtestMarked.current
+      const target = markers.length > 0 ? panelTarget() : (marked ?? panelTarget())
+      if (marked && marked !== target) marked.setBacktestMarkers([])
+      const ok =
+        target?.setBacktestMarkers(
+          markers as never,
+          owner ? { indicatorId: idForScript(owner.file), onCleared: owner.onCleared } : null
+        ) ?? false
+      backtestMarked.current = ok && markers.length > 0 ? target : null
+      return ok
+    },
+    [panelTarget]
   )
 
   const focusPane = useCallback(
@@ -1404,6 +1430,18 @@ function TradingWorkspace({ account }: { account: string | null }) {
     handledChartQuery.current = query
     setSearchParams(withoutChartRequest(searchParams), { replace: true })
   })
+  /** A conversation of the agent panel the Inbox's link asked for, until the panel opens it. */
+  const [panelChat, setPanelChat] = useState<number | null>(null)
+  useEffect(() => {
+    const asked = readPanelChat(searchParams)
+    if (asked === null) return
+    setPanelChat(asked)
+    setPanel('agent')
+    const rest = new URLSearchParams(searchParams)
+    rest.delete(PANEL_CHAT_PARAM)
+    setSearchParams(rest, { replace: true })
+  }, [searchParams, setSearchParams])
+  const panelChatOpened = useCallback(() => setPanelChat(null), [])
   const workspaceMenu = (
     <WorkspaceMenu
       {...workspaceCatalog}
@@ -1973,6 +2011,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
                 getChartContext={readChartContext}
                 onChartCommand={applyChartCommands}
                 onCaptureChart={captureChart}
+                onMarkBacktest={markBacktest}
+                openConversation={panelChat}
+                onOpened={panelChatOpened}
               />
             </Suspense>
           )}
@@ -2024,24 +2065,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
               chartRevision={chartRevision}
               // The same pane helper every panel uses: the focused one, else any
               // that is up. A run marks the chart it was a run of.
-              onMarkChart={(markers, owner) => {
-                // The marks live on one chart. Clearing (an empty list) goes to
-                // that chart, wherever focus has moved since; a new run on
-                // another chart takes the old marks down first, so none are
-                // left behind with nothing pointing at them.
-                const marked = backtestMarked.current
-                const target = markers.length > 0 ? panelTarget() : (marked ?? panelTarget())
-                if (marked && marked !== target) marked.setBacktestMarkers([])
-                const ok =
-                  target?.setBacktestMarkers(
-                    markers as never,
-                    owner
-                      ? { indicatorId: idForScript(owner.file), onCleared: owner.onCleared }
-                      : null
-                  ) ?? false
-                backtestMarked.current = ok && markers.length > 0 ? target : null
-                return ok
-              }}
+              onMarkChart={markBacktest}
               runFile={backtestFile}
               onRan={() => setBacktestFile(null)}
             />

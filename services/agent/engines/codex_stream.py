@@ -23,14 +23,21 @@ environment is available, and reads nothing. The field holds for one turn
 only: a turn that leaves it out gets the local environment back, even on a
 thread started without one, and ``thread/resume`` reports the local
 environment whatever the turns get (codex-cli 0.174.0).
+``thread/compact/start`` takes only ``threadId``, experimental fields included
+(codex-cli 0.174.0's protocol schema), so a compaction cannot be told to run
+without one; a tool item in a compaction's turn is checked as in any other
+turn, and without commands it trips the breach.
 
 The exchange, one JSON message per line:
 
 1. ``initialize``, then ``initialized``.
 2. ``config/read``. Security invariant: only server names, ``enabled`` flags,
-   feature flags, ``notify``'s length, ``web_search`` and the provider are read
-   from the answer (:class:`ConfigFacts`), and nothing else of it is kept or
-   logged: it can hold a server's environment or headers. The turn is refused
+   feature flags, ``notify``'s length, ``web_search``, the provider and
+   ``windows.sandbox`` are read from the answer (:class:`ConfigFacts`), and of
+   its layers only their type, ``.codex`` folder, ``disabledReason``,
+   ``windows.sandbox`` and one feature flag (:mod:`~services.agent.commands.codex_turn`);
+   nothing else of it is kept or logged: it can hold a server's environment or
+   headers. The turn is refused
    unless every feature in :data:`FEATURES_OFF` reads off, the subagent tools
    read off, web search reads as the turn set it, ``notify`` is empty, the provider is
    ``openai`` and the bridge is mounted as OpenAlgo mounted it. An MCP server, or a feature outside
@@ -72,17 +79,28 @@ import json
 import re
 import time
 from collections import OrderedDict
-from collections.abc import Iterable, Mapping, MutableMapping
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
 from services.agent.catalog import input_window
+from services.agent.commands import codex_canary, codex_turn
+from services.agent.commands.levels import CODEX_POLICIES
 from services.agent.engines import bridge_calls, limits, procs
+from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.lines import decode_object
 from services.agent.engines.spec import EngineSpec
-from services.agent.engines.turn import Step, TurnRequest, Violation
+from services.agent.engines.turn import (
+    INTERRUPT_GRACE_S,
+    Launched,
+    Step,
+    TurnImage,
+    TurnRequest,
+    Violation,
+    never,
+)
 from services.agent.error_messages import trader_message
 from services.agent.frames import (
     BILLING_ENGINE,
@@ -336,7 +354,9 @@ def tools_missing(title: str) -> str:
 
 
 def steer_refused(title: str) -> str:
-    return f"{title} did not take the message you sent mid-answer. Send it again once it is done."
+    return (
+        f"{title} did not take the message you sent mid-answer. It is sent once this answer ends."
+    )
 
 
 def not_confined(title: str) -> str:
@@ -374,16 +394,25 @@ def launch_args(
     servers_off: Iterable[str] = (),
     features_off: Iterable[str] = (),
     web: bool = False,
+    shell: bool = False,
+    windows_sandbox: str | None = None,
 ) -> list[str]:
     """The arguments after the program: ``app-server`` and its overrides.
 
     ``call_timeout_s`` is how long Codex waits on one bridge call, the spec's
     ``mcp_call_timeout``; None keeps Codex's own. ``web`` turns OpenAI's
-    hosted web search on.
+    hosted web search on. ``shell`` keeps the shell tool on, for a turn whose bot
+    runs commands, and reads no project instructions from the folders it runs in.
+    ``windows_sandbox`` sets ``windows.sandbox`` (:func:`codex_turn.windows_sandbox`).
     """
     args = ["app-server"]
     for feature in (*FEATURES_OFF, *sorted(set(features_off) - set(FEATURES_OFF))):
-        args += ["-c", f"features.{feature}=false"]
+        on = shell and feature == codex_turn.SHELL_FEATURE
+        args += ["-c", f"features.{feature}={'true' if on else 'false'}"]
+    if shell:
+        args += codex_turn.SHELL_ARGS
+    if windows_sandbox is not None:
+        args += ["-c", f"{codex_turn.WINDOWS_SANDBOX}={json.dumps(windows_sandbox)}"]
     args += ["-c", SUBAGENTS_OFF, "-c", USER_INPUT_OFF]
     args += ["-c", f"web_search={json.dumps(web_search_mode(web))}", "-c", "notify=[]"]
     args += ["-c", f"model_provider={json.dumps(PROVIDER)}"]
@@ -423,6 +452,7 @@ class ConfigFacts:
         notify_empty: ``notify`` is absent or an empty list.
         web_search: ``web_search`` when it is a string.
         provider: ``model_provider`` when it is a string.
+        windows_sandbox: ``windows.sandbox`` when it is a string.
     """
 
     servers: Mapping[str, bool]
@@ -432,6 +462,7 @@ class ConfigFacts:
     notify_empty: bool
     web_search: str | None
     provider: str | None
+    windows_sandbox: str | None = None
 
     @classmethod
     def read(cls, config: object, bridge_name: str | None) -> ConfigFacts:
@@ -457,6 +488,8 @@ class ConfigFacts:
         notify = config.get("notify")
         web_search = config.get("web_search")
         provider = config.get("model_provider")
+        windows = config.get("windows")
+        sandbox = windows.get("sandbox") if isinstance(windows, dict) else None
         return cls(
             servers=servers,
             bridge=bridge,
@@ -467,6 +500,7 @@ class ConfigFacts:
             notify_empty=notify is None or (isinstance(notify, list) and not notify),
             web_search=web_search if isinstance(web_search, str) else None,
             provider=provider if isinstance(provider, str) else None,
+            windows_sandbox=sandbox if isinstance(sandbox, str) else None,
         )
 
     def foreign_servers(self, bridge_name: str | None) -> list[str]:
@@ -481,10 +515,18 @@ class ConfigFacts:
         )
 
     def refusal(
-        self, bridge_name: str | None, server: Mapping[str, Any] | None, *, web: bool = False
+        self,
+        bridge_name: str | None,
+        server: Mapping[str, Any] | None,
+        *,
+        web: bool = False,
+        shell: bool = False,
     ) -> str | None:
         """Why the configuration cannot run a confined turn, as a log reason, or None."""
-        still_on = [name for name in FEATURES_OFF if self.features.get(name) is True]
+        kept = {codex_turn.SHELL_FEATURE} if shell else set()
+        still_on = [
+            name for name in FEATURES_OFF if self.features.get(name) is True and name not in kept
+        ]
         if still_on:
             return f"features still on: {_names(still_on)}"
         if not self.subagents_off:
@@ -546,6 +588,10 @@ def _tool_text(item: Mapping[str, Any]) -> str:
     error = item.get("error")
     if isinstance(error, dict) and isinstance(error.get("message"), str):
         return str(error["message"])
+    return _content_text(item)
+
+
+def _content_text(item: Mapping[str, Any]) -> str:
     result = item.get("result")
     content = result.get("content") if isinstance(result, dict) else None
     if not isinstance(content, list):
@@ -575,6 +621,20 @@ def web_call(item: Mapping[str, Any]) -> tuple[str, dict[str, str]]:
     ]
     query = next((text for text in candidates if isinstance(text, str) and text.strip()), None)
     return bridge_calls.WEB_SEARCH, ({"query": query} if query else {})
+
+
+def web_pages(item: Mapping[str, Any]) -> list[str]:
+    """The pages a finished ``webSearch`` item returned or opened: each result's
+    URL, and a page read's address."""
+    action = item.get("action")
+    opened = action.get("url") if isinstance(action, dict) else None
+    results = item.get("results")
+    found = [
+        result.get("url")
+        for result in (results if isinstance(results, list) else ())
+        if isinstance(result, dict)
+    ]
+    return [url for url in (opened, *found) if isinstance(url, str) and url]
 
 
 def _web_text(item: Mapping[str, Any]) -> str:
@@ -630,7 +690,20 @@ class CodexStream:
         self._relaunched = False
         self._servers_off: list[str] = []
         self._features_off: list[str] = []
+        #: ``windows.sandbox`` of the trader's own configuration, once read.
+        self._trader_sandbox: str | None = None
+        #: ``windows.sandbox`` the running Codex was started with.
+        self._launched_sandbox: str | None = None
+        #: The check of Codex's sandbox this turn runs or waits for, and what it proves.
+        self._flight: codex_canary.Flight | None = None
+        self._subject: codex_canary.Subject | None = None
+        self._canary: codex_canary.Canary | None = None
+        self._check_until: float | None = None
         self._cwd = ""
+        self._codex_home = Path()
+        #: A turn with commands: the folders whose project layers are still to be read.
+        self._unread_folders: list[str] = []
+        self._facts: ConfigFacts | None = None
         self._next_id = 1
         self._waiting: dict[int, tuple[str, float]] = {}
         self._started = False
@@ -669,9 +742,18 @@ class CodexStream:
         #: Web searches started and not finished: item id to start. A search
         #: is shown once it ends, when its query is known.
         self._searches: dict[str, float] = {}
+        commands = request.commands if request.bridge is not None else None
+        self._commands = codex_turn.CodexCommands(commands) if commands is not None else None
+        self._policy = CODEX_POLICIES[commands.grant.level] if commands is not None else None
 
-    def launch(self, _run_folder: Path, env: MutableMapping[str, str]) -> list[str]:
-        self._cwd = str(procs.conversation_dir(self._request.conversation_id))
+    def launch(
+        self,
+        _run_folder: Path,
+        env: MutableMapping[str, str],
+        _cancelled: Callable[[], bool] = never,
+    ) -> list[str]:
+        self._cwd = codex_turn.long_path(str(procs.conversation_dir(self._request.conversation_id)))
+        self._codex_home = codex_turn.codex_home(env)
         self._next_id = 1
         self._waiting.clear()
         self._launched_at = time.monotonic()
@@ -679,6 +761,7 @@ class CodexStream:
         server = bridge.mcp_server if bridge is not None else None
         if server is not None:
             env.update(server["env"])
+        self._launched_sandbox = self._windows_sandbox()
         return launch_args(
             bridge.name if bridge is not None else None,
             server,
@@ -686,7 +769,12 @@ class CodexStream:
             servers_off=self._servers_off,
             features_off=self._features_off,
             web=bool(self._web),
+            shell=self._commands is not None,
+            windows_sandbox=self._launched_sandbox,
         )
+
+    def _windows_sandbox(self) -> str | None:
+        return codex_turn.windows_sandbox(self._policy, self._trader_sandbox)
 
     def opening(self) -> list[bytes]:
         return [
@@ -718,15 +806,37 @@ class CodexStream:
             return self._event(method, params)
         return self._reply(message)
 
+    def on_stderr(self, _line: bytes) -> Step:
+        return Step()
+
     def on_tick(self, now: float) -> Step:
         if self._ended:
             return Step()
+        answers = self._command_answers()
+        if answers:
+            return Step(send=answers)
+        if self._check_until is not None and self._canary is None and self._flight is not None:
+            result = codex_canary.outcome(self._flight)
+            if result is not None:
+                return self._sandbox_result(result)
+            if now >= self._check_until:
+                return self._sandbox_result(codex_canary.NOT_RUN)
+            return Step()
         late = next(
-            (method for method, deadline in self._waiting.values() if now >= deadline), None
+            (
+                (request_id, method)
+                for request_id, (method, deadline) in self._waiting.items()
+                if now >= deadline
+            ),
+            None,
         )
+        if late is not None and late[1] == "command/exec":
+            del self._waiting[late[0]]
+            logger.warning(f"{self._spec.title} did not answer OpenAlgo's check of its sandbox")
+            return self._check_unanswered()
         if late is not None:
             logger.warning(
-                f"{self._spec.title} did not answer {late} in time; the reply was stopped"
+                f"{self._spec.title} did not answer {late[1]} in time; the reply was stopped"
             )
             return self._refuse(
                 f"{self._spec.title} did not answer in time, so OpenAlgo stopped the reply. "
@@ -753,8 +863,17 @@ class CodexStream:
             )
         ]
 
-    def steer(self, text: str, now: float) -> list[bytes] | None:
-        if self._ended or self._stopping or self._thread_id is None or self._turn_id is None:
+    steers_images = False
+    interrupt_grace_s = INTERRUPT_GRACE_S
+
+    def steer(self, text: str, now: float, images: Sequence[TurnImage] = ()) -> list[bytes] | None:
+        if (
+            images
+            or self._ended
+            or self._stopping
+            or self._thread_id is None
+            or self._turn_id is None
+        ):
             return None
         request_id = self._take_id()
         self._steers[request_id] = text
@@ -768,6 +887,17 @@ class CodexStream:
                 {"jsonrpc": "2.0", "id": request_id, "method": "turn/steer", "params": params}
             )
         ]
+
+    def unfinished(self) -> Violation | None:
+        return None
+
+    def settle(self, _launched: Launched, _breached: bool) -> str | None:
+        return None
+
+    def close(self) -> None:
+        if self._canary is not None:
+            self._settle(codex_canary.judge_unanswered(self._canary))
+            self._canary = None
 
     def on_exit(self, returncode: int | None) -> list[Frame]:
         if self._ended:
@@ -805,8 +935,33 @@ class CodexStream:
         self._ended = self._explained = True
         return Step([Error(message=sentence, kind=kind), _incomplete()], finished=True, kill=True)
 
+    def _thread_as_asked(self, result: Mapping[str, Any]) -> bool:
+        if self._policy is not None:
+            return codex_turn.thread_as_asked(self._policy, result)
+        return (
+            _read_only(result.get("sandbox"))
+            and result.get("approvalPolicy") in ASKING_POLICIES
+            and result.get("approvalsReviewer", REVIEWER) == REVIEWER
+        )
+
+    def _decided(self, request_id: object, decision: str) -> bytes:
+        return self._line({"jsonrpc": "2.0", "id": request_id, "result": {"decision": decision}})
+
+    def _command_asked(self, request_id: object, params: Mapping[str, Any]) -> Step:
+        if self._commands is None:
+            return Step(send=[self._decided(request_id, "decline")])
+        decision = self._commands.asked(request_id, params)
+        return Step() if decision is None else Step(send=[self._decided(request_id, decision)])
+
+    def _command_answers(self) -> list[bytes]:
+        if self._commands is None:
+            return []
+        return [self._decided(*answered) for answered in self._commands.answers()]
+
     def _answer(self, request_id: object, method: str, params: Mapping[str, Any]) -> Step:
         """A request Codex made, answered by policy."""
+        if method == codex_turn.COMMAND_APPROVAL and self._commands is not None:
+            return self._command_asked(request_id, params)
         if method in DECLINED:
             logger.info(f"{self._spec.title} asked for {method}; declined")
             result: Mapping[str, Any] = DECLINED[method]
@@ -845,16 +1000,21 @@ class CodexStream:
         result = result if isinstance(result, dict) else {}
         if method == "initialize":
             self._started = True
+            self._facts = None
+            self._unread_folders = self._layer_folders()
             return Step(
                 send=[
                     self._line({"jsonrpc": "2.0", "method": "initialized"}),
-                    self._ask(
-                        "config/read", {"cwd": self._cwd, "includeLayers": False}, START_TIMEOUT_S
-                    ),
+                    self._ask("config/read", self._config_query(), START_TIMEOUT_S),
                 ]
             )
         if method == "config/read":
-            return self._configured(ConfigFacts.read(result.get("config"), self._bridge_name))
+            facts = ConfigFacts.read(result.get("config"), self._bridge_name)
+            if self._commands is None:
+                return self._configured(facts)
+            return self._commands_config(facts, result.get("layers"))
+        if method == "command/exec":
+            return self._checked()
         if method in ("thread/start", "thread/resume"):
             return self._thread_ready(result)
         if method == "thread/inject_items":
@@ -872,6 +1032,40 @@ class CodexStream:
         self._answer_items = set()
         return Step([Steered(content=text)])
 
+    def _layer_folders(self) -> list[str]:
+        """The folders a turn with commands runs Codex in: the work folder, then the chat's."""
+        if self._commands is None:
+            return []
+        folder = codex_turn.long_path(self._commands.commands.grant.folder)
+        return list(dict.fromkeys([folder, self._cwd]))
+
+    def _config_query(self) -> dict[str, Any]:
+        """``config/read`` for the folder the turn works in; a turn with commands asks for the
+        layers of each folder it runs Codex in, to see whether Codex loads a project's
+        settings there."""
+        if not self._unread_folders:
+            return {"cwd": self._cwd, "includeLayers": False}
+        return {"cwd": self._unread_folders.pop(0), "includeLayers": True}
+
+    def _commands_config(self, facts: ConfigFacts, layers: object) -> Step:
+        """A turn with commands starts only while no exec-policy rule of Codex's home allows a
+        command and no folder it runs in loads a project's settings."""
+        title = self._spec.title
+        allowing = codex_turn.allowing_rules(self._codex_home)
+        if allowing is not None:
+            logger.warning(f"{title} has exec-policy allow rules in {allowing}")
+            return self._refuse(codex_turn.rules_allow(title, allowing))
+        found = codex_turn.trusted_project(layers)
+        if found is not None:
+            logger.warning(f"{title} loads the project settings in {found}")
+            return self._refuse(codex_turn.project_trusted(title, found))
+        if self._facts is None:
+            self._facts = facts
+            self._trader_sandbox = codex_turn.trader_windows_sandbox(layers)
+        if self._unread_folders:
+            return Step(send=[self._ask("config/read", self._config_query(), START_TIMEOUT_S)])
+        return self._configured(self._facts)
+
     @property
     def _bridge_name(self) -> str | None:
         return self._bridge.name if self._bridge is not None else None
@@ -879,7 +1073,9 @@ class CodexStream:
     def _configured(self, facts: ConfigFacts) -> Step:
         title = self._spec.title
         server = self._bridge.mcp_server if self._bridge is not None else None
-        reason = facts.refusal(self._bridge_name, server, web=bool(self._web))
+        reason = facts.refusal(
+            self._bridge_name, server, web=bool(self._web), shell=self._commands is not None
+        )
         if reason is not None:
             logger.warning(f"{title}'s configuration refused the reply: {reason}")
             return self._refuse(not_confined(title))
@@ -887,26 +1083,116 @@ class CodexStream:
         if any(not _SIMPLE_NAME.fullmatch(name) for name in features):
             logger.warning(f"{title} switches on features OpenAlgo cannot name: {_names(features)}")
             return self._refuse(not_confined(title))
-        if servers or features:
+        sandbox = self._windows_sandbox()
+        if servers or features or sandbox != self._launched_sandbox:
             if self._relaunched:
                 logger.warning(
                     f"{title} kept servers {_names(servers)} and features {_names(features)} on "
-                    "after they were switched off; the reply was stopped"
+                    f"after they were switched off, Windows sandbox {sandbox}; the reply was "
+                    "stopped"
                 )
+                if not servers and not features:
+                    return self._refuse(codex_turn.sandbox_off(title))
                 return self._refuse(not_confined(title))
             logger.info(
-                f"{title}'s own configuration switches on servers {_names(servers)} and features "
-                f"{_names(features)}; starting it again with them off"
+                f"{title} starts again with servers {_names(servers)} and features "
+                f"{_names(features)} of its own configuration off, Windows sandbox {sandbox}"
             )
             self._servers_off, self._features_off = servers, features
             self._relaunched = True
             return Step(relaunch=True)
+        if sandbox is not None and facts.windows_sandbox != sandbox:
+            read = bounded_text(str(facts.windows_sandbox), MAX_NAME_CHARS)
+            logger.warning(
+                f"{title} reads its Windows sandbox as {read} after it was set to {sandbox}; "
+                "the reply was stopped"
+            )
+            return self._refuse(codex_turn.sandbox_off(title))
+        subject = self._sandbox_subject(sandbox)
+        if subject is None:
+            return self._open_thread()
+        if self._flight is not None:
+            return self._sandbox_result(codex_canary.outcome(self._flight) or codex_canary.NOT_RUN)
+        found = codex_canary.proof_for(self._spec.kind, subject)
+        if found is not None:
+            return self._sandbox_result(found)
+        return self._check_sandbox(subject)
+
+    def _sandbox_subject(self, sandbox: str | None) -> codex_canary.Subject | None:
+        """What this turn's check of Codex's sandbox proves; None for a turn that runs none."""
+        commands, policy = self._commands, self._policy
+        fingerprint = commands.commands.sandbox_fingerprint if commands is not None else None
+        if policy is None or fingerprint is None:
+            return None
+        return codex_canary.Subject(fingerprint, sandbox, codex_canary.policy_key(policy))
+
+    def _check_sandbox(self, subject: codex_canary.Subject) -> Step:
+        """Run OpenAlgo's check of Codex's sandbox (:mod:`codex_canary`), or wait for the
+        one another turn runs on the same subject."""
+        policy = self._policy
+        if policy is None:
+            return self._open_thread()
+        self._subject = subject
+        self._flight, runs = codex_canary.begin(self._spec.kind, subject)
+        if not runs:
+            self._check_until = time.monotonic() + codex_canary.WAIT_S
+            return Step()
+        try:
+            self._canary = codex_canary.prepare()
+        except OSError:
+            logger.exception(f"Could not prepare the check of {self._spec.title}'s sandbox")
+            return self._checked()
+        params = codex_canary.request(self._canary, policy)
+        return Step(send=[self._ask("command/exec", params, codex_canary.EXEC_WAIT_S)])
+
+    def _checked(self) -> Step:
+        """The end of this turn's own check: its result saved and given to waiting turns."""
+        result = codex_canary.NOT_RUN
+        if self._canary is not None:
+            result = codex_canary.judge(self._canary)
+            self._canary = None
+        self._settle(result)
+        return self._sandbox_result(result)
+
+    def _check_unanswered(self) -> Step:
+        result = codex_canary.NOT_RUN
+        if self._canary is not None:
+            result = codex_canary.judge_unanswered(self._canary)
+            self._canary = None
+        self._settle(result)
+        return self._sandbox_result(result)
+
+    def _settle(self, result: str) -> None:
+        flight, subject = self._flight, self._subject
+        if flight is not None and subject is not None:
+            codex_canary.settle(self._spec.kind, subject, flight, result)
+
+    def _sandbox_result(self, result: str) -> Step:
+        title = self._spec.title
+        self._check_until = None
+        if result == codex_canary.HELD:
+            return self._open_thread()
+        if result == codex_canary.ESCAPED:
+            logger.warning(
+                f"{title}'s sandbox let OpenAlgo's check command write outside its folder"
+            )
+            return self._refuse(codex_turn.sandbox_escaped(title))
+        if codex_turn.ON_WINDOWS:
+            logger.warning(f"OpenAlgo could not check {title}'s sandbox; the reply was stopped")
+            return self._refuse(codex_turn.sandbox_unproved(title))
+        logger.warning(
+            f"OpenAlgo could not check {title}'s sandbox; the reply goes on under its other checks"
+        )
+        return self._open_thread()
+
+    def _open_thread(self) -> Step:
+        policy = self._policy
         params: dict[str, Any] = {
             "cwd": self._cwd,
             "developerInstructions": self._request.system_prompt,
-            "approvalPolicy": APPROVAL_POLICY,
-            "approvalsReviewer": REVIEWER,
-            "sandbox": "read-only",
+            "approvalPolicy": policy.approval_policy if policy else APPROVAL_POLICY,
+            "approvalsReviewer": policy.reviewer if policy else REVIEWER,
+            "sandbox": policy.sandbox if policy else "read-only",
         }
         if self._request.model:
             params["model"] = self._request.model
@@ -914,17 +1200,16 @@ class CodexStream:
             params["threadId"] = self._request.session_id
             return Step(send=[self._ask("thread/resume", params, START_TIMEOUT_S)])
         params["ephemeral"] = False
-        params["environments"] = []
+        if policy is None:
+            params["environments"] = []
         return Step(send=[self._ask("thread/start", params, START_TIMEOUT_S)])
 
     def _thread_ready(self, result: Mapping[str, Any]) -> Step:
         title = self._spec.title
-        if (
-            not _read_only(result.get("sandbox"))
-            or result.get("approvalPolicy") not in ASKING_POLICIES
-            or result.get("approvalsReviewer", REVIEWER) != REVIEWER
-        ):
-            logger.warning(f"{title} did not start the thread read-only and asking")
+        if not self._thread_as_asked(result):
+            logger.warning(f"{title} did not start the thread with the sandbox and approvals asked")
+            if self._policy is not None and self._policy.sandboxed:
+                return self._refuse(codex_turn.sandbox_off(title))
             return self._refuse(not_confined(title))
         thread = result.get("thread")
         thread_id = thread.get("id") if isinstance(thread, dict) else None
@@ -1001,6 +1286,9 @@ class CodexStream:
             "sandboxPolicy": {"type": READ_ONLY},
             "environments": [],
         }
+        if self._policy is not None and self._commands is not None:
+            del params["environments"]
+            params |= codex_turn.turn_settings(self._policy, self._commands.commands.grant.folder)
         effort = EFFORTS.get(self._request.effort or "")
         if effort:
             params["effort"] = effort
@@ -1035,6 +1323,9 @@ class CodexStream:
             )
         if method == "thread/resume" and _THREAD_GONE.search(text):
             return self._refuse(SESSION_GONE, ErrorKind.PROVIDER)
+        if method == "command/exec":
+            logger.warning(f"{title} did not run OpenAlgo's check of its sandbox: {text[:200]}")
+            return self._checked()
         if method == "thread/inject_items":
             logger.warning(f"{title} refused the updated instructions: {text[:200]}")
             return self._refuse(
@@ -1048,6 +1339,12 @@ class CodexStream:
         """One notification: the bridge's start, the tripwire, or this turn's events."""
         if method == "mcpServer/startupStatus/updated":
             return self._server_status(params)
+        if self._commands is not None and method in (
+            codex_turn.COMMAND_OUTPUT,
+            codex_turn.FILE_OUTPUT,
+        ):
+            shown = method == codex_turn.COMMAND_OUTPUT
+            return Step(self._commands.output(params) if shown else [])
         ran = RAN_EVENTS.get(method)
         if ran is not None:
             return Step(violation=Violation(ran, (method,)))
@@ -1150,6 +1447,13 @@ class CodexStream:
             return Step()
         if kind == WEB_ITEM:
             return self._search_started(item)
+        if self._commands is not None and kind in codex_turn.COMMAND_ITEMS:
+            started = self._commands.started(item)
+            return (
+                Step(violation=Violation("tool", _names([kind])))
+                if started is None
+                else Step(started)
+            )
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
         return self._call_started(item)
@@ -1173,6 +1477,8 @@ class CodexStream:
         began = self._searches.pop(call_id)
         name, args = web_call(item)
         ok = not isinstance(item.get("error"), dict)
+        if ok and self._bridge is not None:
+            self._bridge.note_web(web_pages(item))
         return Step(
             [
                 ToolStart(id=call_id, name=name, args=agent_stream._safe_args(args)),
@@ -1222,6 +1528,11 @@ class CodexStream:
             return Step()
         if kind == WEB_ITEM:
             return self._search_completed(item)
+        if self._commands is not None and kind in codex_turn.COMMAND_ITEMS:
+            ended = self._commands.completed(item)
+            return (
+                Step(violation=Violation("tool", _names([kind]))) if ended is None else Step(ended)
+            )
         if kind != "mcpToolCall":
             return Step(violation=Violation("tool", _names([kind])))
         call_id = item.get("id")
@@ -1240,16 +1551,26 @@ class CodexStream:
             and not isinstance(item.get("error"), dict)
             and call_id not in self._not_offered
         )
+        content = _content_text(item)
+        loaded = not ok and call_id not in self._not_offered and is_details_answer(content)
+        bridged = str(call_id) in self._arguments
+        arguments = self._arguments.pop(str(call_id), None)
+        said = content if loaded else _tool_text(item)
         frames.append(
             ToolEnd(
                 id=str(call_id),
                 name=name,
                 ok=ok,
-                result=redact(_tool_text(item)),
+                result=redact(said),
                 duration=round(time.monotonic() - began, 3),
+                loaded=loaded,
+                declined=not ok
+                and bridged
+                and self._bridge is not None
+                and self._bridge.take_declined(name, arguments),
+                raw=said,
             )
         )
-        arguments = self._arguments.pop(str(call_id), None)
         if ok and self._bridge is not None:
             own = self._bridge.take_frames(name, arguments)
             frames.extend(for_call(own, str(call_id)))

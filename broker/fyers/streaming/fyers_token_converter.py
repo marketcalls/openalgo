@@ -23,6 +23,10 @@ except ImportError:
     get_symbol_info = None
     logging.warning("Database not available - falling back to manual conversion")
 
+# Symbols per /data/symbol-token POST. A chosen value: our local Fyers docs
+# give the endpoint no documented cap.
+SYMBOL_TOKEN_CHUNK = 100
+
 
 class FyersTokenConverter:
     """
@@ -182,73 +186,45 @@ class FyersTokenConverter:
 
             # Process ALL symbols with API conversion to get proper fytokens for live data
             # This ensures both NSE and non-NSE symbols get live data feeds
-            if brsymbols:
-                self.logger.debug(
-                    f"Processing all {len(brsymbols)} symbols with Fyers API conversion"
+            self.logger.debug(f"Processing all {len(brsymbols)} symbols with Fyers API conversion")
+            chunks = [
+                brsymbols[start : start + SYMBOL_TOKEN_CHUNK]
+                for start in range(0, len(brsymbols), SYMBOL_TOKEN_CHUNK)
+            ]
+            failed_chunks = 0
+            for chunk in chunks:
+                chunk_tokens, chunk_mappings, chunk_invalid, request_ok = (
+                    self._request_symbol_tokens(chunk, data_type)
                 )
-                try:
-                    # Call Fyers API to get fytokens for all symbols
-                    data = {"symbols": brsymbols}
-                    response = requests.post(
-                        url=self.symbols_token_api,
-                        headers={
-                            "Authorization": self.access_token,
-                            "Content-Type": "application/json",
-                        },
-                        json=data,
-                        timeout=10,
+                hsm_tokens.extend(chunk_tokens)
+                token_mappings.update(chunk_mappings)
+
+                if not request_ok:
+                    # Only this chunk's symbols go to manual conversion; the
+                    # other chunks keep the tokens Fyers returned.
+                    failed_chunks += 1
+                    fallback = chunk
+                elif not chunk_tokens:
+                    # Fyers answered but resolved nothing: try the symbols it
+                    # did not reject (depth + index ones are already rejected).
+                    fallback = [sym for sym in chunk if sym not in chunk_invalid]
+                else:
+                    fallback = []
+                invalid_symbols.extend(chunk_invalid)
+
+                if fallback:
+                    fallback_tokens, fallback_mappings, fallback_invalid = (
+                        self._manual_conversion(fallback, data_type)
                     )
+                    hsm_tokens.extend(fallback_tokens)
+                    token_mappings.update(fallback_mappings)
+                    invalid_symbols.extend(fallback_invalid)
 
-                    response_data = response.json()
-                    self.logger.debug(f"Fyers API response for all symbols: {response_data}")
-
-                    if response_data.get("s") == "ok":
-                        valid_symbols = response_data.get("validSymbol", {})
-                        api_invalid = response_data.get("invalidSymbol", [])
-
-                        self.logger.debug(
-                            f"API returned {len(valid_symbols)} valid symbols, {len(api_invalid)} invalid symbols"
-                        )
-
-                        # Process valid symbols with API tokens
-                        for symbol, fytoken in valid_symbols.items():
-                            hsm_token = self._convert_to_hsm_token(symbol, fytoken, data_type)
-                            if hsm_token:
-                                hsm_tokens.append(hsm_token)
-                                token_mappings[hsm_token] = symbol
-                                # self.logger.info(f"Converted: {symbol} -> {hsm_token} (fytoken: {fytoken})")
-                            else:
-                                invalid_symbols.append(symbol)
-                                self.logger.warning(
-                                    f"Failed to convert: {symbol} with fytoken: {fytoken}"
-                                )
-
-                        # Add API invalid symbols
-                        if api_invalid:
-                            invalid_symbols.extend(api_invalid)
-                            self.logger.warning(f"API invalid symbols: {api_invalid}")
-                    else:
-                        error_msg = response_data.get("message", "Unknown API error")
-                        self.logger.error(f"Fyers API error: {error_msg}")
-                        invalid_symbols.extend(brsymbols)
-
-                except requests.exceptions.RequestException as e:
-                    self.logger.error(f"API request failed: {e}")
-                    invalid_symbols.extend(brsymbols)
-
-            # If API conversion failed for all symbols, fall back to manual conversion
-            # But exclude symbols that were already processed and marked invalid (like depth+index)
-            remaining_symbols = [sym for sym in brsymbols if sym not in invalid_symbols]
-            if not hsm_tokens and remaining_symbols:
+            if failed_chunks:
                 self.logger.warning(
-                    "API conversion failed for all symbols, using manual conversion as fallback"
+                    f"Fyers symbol-token request failed for {failed_chunks} of {len(chunks)} "
+                    "chunks; their symbols used manual conversion as fallback"
                 )
-                fallback_tokens, fallback_mappings, fallback_invalid = self._manual_conversion(
-                    remaining_symbols, data_type
-                )
-                hsm_tokens.extend(fallback_tokens)
-                token_mappings.update(fallback_mappings)
-                invalid_symbols.extend(fallback_invalid)
 
             # self.logger.info(f"Conversion complete: {len(hsm_tokens)} HSM tokens generated")
             self.logger.debug(f"HSM tokens: {hsm_tokens}")
@@ -258,6 +234,64 @@ class FyersTokenConverter:
         except Exception as e:
             self.logger.error(f"Brsymbol to HSM conversion error: {e}")
             return [], {}, brsymbols
+
+    def _request_symbol_tokens(
+        self, brsymbols: list[str], data_type: str
+    ) -> tuple[list[str], dict[str, str], list[str], bool]:
+        """POST one chunk to /data/symbol-token.
+
+        Returns (hsm_tokens, token_mappings, invalid_symbols, request_ok);
+        request_ok is False when the request failed or Fyers answered an error,
+        in which case no symbol of the chunk is marked invalid here.
+        """
+        hsm_tokens: list[str] = []
+        token_mappings: dict[str, str] = {}
+        invalid_symbols: list[str] = []
+        try:
+            data = {"symbols": brsymbols}
+            response = requests.post(
+                url=self.symbols_token_api,
+                headers={
+                    "Authorization": self.access_token,
+                    "Content-Type": "application/json",
+                },
+                json=data,
+                timeout=10,
+            )
+
+            response_data = response.json()
+            self.logger.debug(f"Fyers API response for {len(brsymbols)} symbols: {response_data}")
+
+            if response_data.get("s") != "ok":
+                error_msg = response_data.get("message", "Unknown API error")
+                self.logger.error(f"Fyers API error: {error_msg}")
+                return [], {}, [], False
+
+            valid_symbols = response_data.get("validSymbol", {})
+            api_invalid = response_data.get("invalidSymbol", [])
+
+            self.logger.debug(
+                f"API returned {len(valid_symbols)} valid symbols, {len(api_invalid)} invalid symbols"
+            )
+
+            for symbol, fytoken in valid_symbols.items():
+                hsm_token = self._convert_to_hsm_token(symbol, fytoken, data_type)
+                if hsm_token:
+                    hsm_tokens.append(hsm_token)
+                    token_mappings[hsm_token] = symbol
+                else:
+                    invalid_symbols.append(symbol)
+                    self.logger.warning(f"Failed to convert: {symbol} with fytoken: {fytoken}")
+
+            if api_invalid:
+                invalid_symbols.extend(api_invalid)
+                self.logger.warning(f"API invalid symbols: {api_invalid}")
+
+        except requests.exceptions.RequestException as e:
+            self.logger.error(f"API request failed: {e}")
+            return [], {}, [], False
+
+        return hsm_tokens, token_mappings, invalid_symbols, True
 
     def _convert_to_hsm_token(self, symbol: str, fytoken: str, data_type: str) -> str | None:
         """

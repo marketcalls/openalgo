@@ -14,10 +14,12 @@ from services.agent.engines.spec import (
     EngineModel,
     EngineSpec,
     Install,
+    MissingTools,
     ModelList,
     SignIn,
     StatusCheck,
     npm,
+    script,
 )
 from services.agent.engines.status import parse_claude_auth_status
 
@@ -64,6 +66,7 @@ SPEC = EngineSpec(
         },
         docs_url="https://claude.com/claude-code",
         update_args=("update",),
+        native=script("https://claude.ai/install.sh"),
     ),
     sign_in=SignIn(
         kind="terminal",
@@ -118,6 +121,26 @@ SPEC = EngineSpec(
         loads_personal_instructions=False,
         web_tools=("WebSearch", "WebFetch"),
         lookup_tools=("ToolSearch",),
+        missing_tools=MissingTools(
+            # Claude Code's own tools are PascalCase (Bash, Read, Write, Edit,
+            # Glob, Grep, Task, WebFetch, ToolSearch and the rest, 2.1.346) and
+            # an MCP tool is mcp__<server>__<tool>, so neither has this shape.
+            shape=re.compile(r"(?!mcp__)[a-z][a-z0-9_]{0,127}"),
+            # Claude Code 2.1.346's tool_result, is_error true, for a name it
+            # has no tool for; the second is the form its own code matches for
+            # a tool still listed for the conversation.
+            refusals=(
+                "<tool_use_error>Error: No such tool available: {name}</tool_use_error>",
+                "<tool_use_error>Error: No such tool available: {name}. {name} is still listed "
+                "for this conversation</tool_use_error>",
+            ),
+            prefix="mcp__{server}__",
+            # The client tools of Anthropic's tool schema (bash, computer use,
+            # the text editor, memory), which a client may run under these names.
+            never=frozenset(
+                {"bash", "computer", "memory", "str_replace_based_edit_tool", "str_replace_editor"}
+            ),
+        ),
     ),
     models=MODELS,
 )

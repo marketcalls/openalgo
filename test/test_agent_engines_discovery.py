@@ -9,9 +9,12 @@ fakes in ``test/fixtures/engines``.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -29,10 +32,12 @@ from agent_engines_harness import (
     write_launcher,
 )
 
-from services.agent.engines import discovery
+from services.agent.engines import discovery, jsonrpc, procs
 from services.agent.engines.discovery import (
     CommandContext,
     CommandRefused,
+    EngineState,
+    command_prompt_forms,
     install_command,
     resolve_command,
     sign_in_command,
@@ -60,9 +65,11 @@ ROW_KEYS = {
     "install_command",
     "install_note",
     "update_command",
+    "sandbox_blocked",
     "sign_in_kind",
     "sign_in_command",
     "sign_out_command",
+    "command_prompt_forms",
     "docs_url",
     "models",
     "checked_at",
@@ -179,6 +186,114 @@ def test_a_wrong_program_earlier_on_the_path_is_passed_over(monkeypatch, tmp_pat
     assert len(state.candidates) == 2
 
 
+@pytest.mark.parametrize(("knob", "blocked"), [("blocked", True), ("starts", False)])
+def test_on_linux_codex_is_asked_whether_its_own_sandbox_starts(
+    engines, monkeypatch, knob, blocked
+):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", True)
+    set_knobs(engines.home, "codex", own_sandbox=knob)
+
+    codex = probe("codex")
+
+    assert codex.sandbox_blocked is blocked
+    assert ["sandbox", "linux", "--", "true"] in [c["argv"] for c in calls(engines.home, "codex")]
+    assert probe("claude_code").sandbox_blocked is False
+    row = discovery._row(get_spec("codex"), codex, discovery.command_context(remote_client=False))
+    assert row["sandbox_blocked"] is blocked
+
+
+def test_a_codex_older_than_the_sandbox_check_is_not_asked(engines, monkeypatch):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", True)
+    set_knobs(engines.home, "codex", own_sandbox="blocked", version="0.173.0")
+
+    codex = probe("codex")
+
+    assert codex.installed is True and codex.version == "0.173.0"
+    assert codex.sandbox_blocked is False
+    assert all(c["argv"][:1] != ["sandbox"] for c in calls(engines.home, "codex"))
+
+
+def test_off_linux_no_sandbox_is_asked_for(engines, monkeypatch):
+    monkeypatch.setattr(discovery.procs, "IS_LINUX", False)
+    set_knobs(engines.home, "codex", own_sandbox="blocked")
+
+    assert probe("codex").sandbox_blocked is False
+    assert all(c["argv"][:1] != ["sandbox"] for c in calls(engines.home, "codex"))
+
+
+REAL_CODEX = os.environ.get("OA_REAL_CODEX")
+
+
+@pytest.mark.skipif(not REAL_CODEX, reason="CI installs the real Codex in the image for this")
+def test_the_real_codex_sandbox_reads_as_it_runs(tmp_path):
+    spec = get_spec("codex")
+    started = subprocess.run(
+        [str(REAL_CODEX), *spec.linux_sandbox_probe], capture_output=True, timeout=60
+    )
+    env = discovery.procs.child_env(
+        spec, "version", search_path=os.environ.get("PATH", ""), tmp_dir=tmp_path
+    )
+    read = discovery.probe_version(
+        spec, [str(REAL_CODEX)], env=env, cwd=tmp_path, path=str(REAL_CODEX)
+    )
+    assert read.outcome == "ok", read.reason
+
+    blocked = discovery.own_sandbox_blocked(
+        spec, [str(REAL_CODEX)], version=read.version, env=env, cwd=tmp_path
+    )
+
+    assert blocked is (started.returncode != 0)
+    expected = os.environ.get("OA_REAL_CODEX_SANDBOX")
+    if expected:
+        assert blocked is (expected == "blocked"), started.stderr
+    print(f"real Codex sandbox blocked: {blocked}")
+
+
+REAL_GROK = os.environ.get("OA_REAL_GROK")
+#: grok serves ACP on stdin and stdout with `agent stdio`; --permission-mode is a
+#: global flag, so it goes first (grok 1.0.x).
+GROK_ACP = ("--permission-mode", "default", "agent", "stdio")
+ACP_INITIALIZE = {
+    "protocolVersion": 1,
+    "clientCapabilities": {
+        "fs": {"readTextFile": False, "writeTextFile": False},
+        "terminal": False,
+    },
+}
+
+
+@pytest.mark.skipif(not REAL_GROK, reason="CI installs the real Grok Build in the image for this")
+def test_the_real_grok_is_found_where_its_installer_puts_it_and_answers_acp_initialize():
+    spec = get_spec("grok")
+    state = discovery.probe_engine(spec, dirs=discovery.build_search_path(login_shell=False))
+
+    assert state.installed is True and not state.outdated, state.reason
+    assert os.path.realpath(state.path or "") == os.path.realpath(str(REAL_GROK))
+    assert state.sign_in is not None and state.sign_in.signed_in is False, state.sign_in
+
+    cwd, tmp = procs.probe_dirs()
+    env = procs.child_env(spec, "acp_probe", search_path=os.environ.get("PATH", ""), tmp_dir=tmp)
+    piped = procs.Stdio(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = procs.spawn([*state.argv, *GROK_ACP], env=env, cwd=cwd, purpose="acp_probe", stdio=piped)
+    answer: object
+    try:
+        answer = jsonrpc.Channel(proc, output_cap=1 << 20).request(
+            "initialize", ACP_INITIALIZE, deadline=time.monotonic() + 60
+        )
+    except (jsonrpc.ChannelClosed, jsonrpc.RpcError, TimeoutError) as failed:
+        answer = failed
+    finally:
+        reaped = procs.kill_tree(proc)
+        procs.kill_leftover_group(proc)
+    said = proc.stderr.read().decode("utf-8", "replace")[-2000:]
+
+    assert reaped, said
+    assert isinstance(answer, dict) and answer.get("protocolVersion") == 1, (answer, said)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(proc.pid, 0)
+    print(f"real Grok Build {state.version} answered ACP initialize in {sorted(answer)}")
+
+
 def test_the_wrong_program_knob_is_refused_too(engines):
     set_knobs(engines.home, "codex", version_mode="wrong-program")
     assert probe("codex").installed is False
@@ -246,6 +361,36 @@ def test_a_current_copy_later_on_the_path_wins_over_an_outdated_earlier_one(monk
     assert asked.count(["auth", "status", "--json"]) == 1
 
 
+def test_a_copy_is_held_to_the_floor_of_its_own_version(monkeypatch, tmp_path):
+    """OpenCode 2.x needs a later 2.x than 1.x needs of 1.x: an older 2.x first on
+    the path gives way to a current 2.x after it."""
+    older = launcher(install_fakes(tmp_path / "older", ["opencode"]), "opencode")
+    current = launcher(install_fakes(tmp_path / "current", ["opencode"]), "opencode")
+    iso = isolate(monkeypatch, tmp_path, fakes=(), extra_path=(older.parent, current.parent))
+    set_knobs(iso.home, "opencode", version="2.5.1")
+    versions = {norm(older): "2.4.0", norm(current): "2.5.1"}
+
+    def answer(spec, argv, *, env, cwd, path):
+        return discovery.VersionCheck("ok", version=versions[norm(path)])
+
+    monkeypatch.setattr(discovery, "probe_version", answer)
+
+    state = probe("opencode")
+
+    assert norm(state.path) == norm(current)
+    assert state.version == "2.5.1" and not state.outdated and state.reason is None
+
+
+def test_a_copy_checked_after_a_later_major_reads_its_own_floor(monkeypatch, tmp_path):
+    iso = isolate(monkeypatch, tmp_path, fakes=("opencode",))
+    set_knobs(iso.home, "opencode", version="1.19.6")
+    after_2x = get_spec("opencode").at_version("2.5.1")
+
+    state = discovery.probe_engine(after_2x, dirs=discovery.build_search_path(login_shell=False))
+
+    assert state.version == "1.19.6" and not state.outdated and state.reason is None
+
+
 def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
     first = claude_at(tmp_path / "first", "1.0.62")
     second = claude_at(tmp_path / "second", "2.1.100")
@@ -260,13 +405,26 @@ def test_when_every_copy_is_outdated_the_first_is_used(monkeypatch, tmp_path):
 
 
 def test_an_outdated_copy_before_a_slow_one_is_still_used(monkeypatch, tmp_path):
+    """Which copy is used depends on what each answered, not on how long it took:
+    the answers are given, so no runner is too slow for the outdated one."""
     old = claude_at(tmp_path / "old", "1.0.62")
-    slow = claude_at(tmp_path / "slow", "2.1.300", version_mode="slow", sleep="20")
+    slow = claude_at(tmp_path / "slow", "2.1.300")
     isolate(monkeypatch, tmp_path, fakes=(), extra_path=(old.parent, slow.parent))
-    monkeypatch.setattr(discovery, "VERSION_TIMEOUT_S", 5.0)
+    answers = {
+        norm(old): discovery.VersionCheck("ok", version="1.0.62"),
+        norm(slow): discovery.VersionCheck("timeout", reason="took longer than allowed"),
+    }
+    asked = []
+
+    def answer(spec, argv, *, env, cwd, path):
+        asked.append(norm(path))
+        return answers[norm(path)]
+
+    monkeypatch.setattr(discovery, "probe_version", answer)
 
     state = probe("claude_code")
 
+    assert asked == [norm(old), norm(slow)]
     assert norm(state.path) == norm(old)
     assert state.installed is True and state.outdated
 
@@ -806,6 +964,71 @@ def test_server_commands_carry_the_prefix_and_absolute_paths():
     assert sign_in_command(codex, "/x/codex", SERVER) == f"{PREFIX} /x/codex login --device-auth"
 
 
+DOCKER = CommandContext("linux", home="/home/appuser", container="openalgo-web")
+IN_DOCKER = "docker exec -it openalgo-web"
+
+
+def test_docker_commands_run_in_the_container_with_installers_that_need_no_node():
+    claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
+    claude_path, codex_path = "/home/appuser/.local/bin/claude", "/home/appuser/.local/bin/codex"
+    native_codex = f"{IN_DOCKER} sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'"
+
+    assert install_command(claude, DOCKER) == (
+        f"{IN_DOCKER} bash -c 'curl -fsSL https://claude.ai/install.sh | bash'",
+        None,
+    )
+    assert install_command(codex, DOCKER) == (native_codex, None)
+    assert install_command(grok, DOCKER) == (
+        f"{IN_DOCKER} bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash'",
+        None,
+    )
+    assert sign_in_command(claude, claude_path, DOCKER) == f"{IN_DOCKER} {claude_path} auth login"
+    assert sign_out_command(claude, claude_path, DOCKER) == f"{IN_DOCKER} {claude_path} auth logout"
+    assert update_command(claude, claude_path, DOCKER) == f"{IN_DOCKER} {claude_path} update"
+    assert update_command(codex, codex_path, DOCKER) == native_codex
+    assert update_command(claude, claude_path, DOCKER, in_place=False) == (
+        f"{IN_DOCKER} bash -c 'curl -fsSL https://claude.ai/install.sh | bash'"
+    )
+    assert sign_in_command(codex, codex_path, DOCKER) == (
+        f"{IN_DOCKER} {codex_path} login --device-auth"
+    )
+    grok_path = "/home/appuser/.grok/bin/grok"
+    assert (
+        sign_in_command(grok, grok_path, DOCKER) == f"{IN_DOCKER} {grok_path} login --device-auth"
+    )
+    assert sign_out_command(grok, grok_path, DOCKER) == f"{IN_DOCKER} {grok_path} logout"
+
+
+def test_an_engine_whose_vendor_ships_only_through_npm_says_so_in_docker():
+    claude = get_spec("claude_code")
+    npm_only = replace(claude, install=replace(claude.install, native=None))
+
+    command, note = install_command(npm_only, DOCKER)
+
+    assert command is None
+    assert note == "Claude Code installs with Node.js, which OpenAlgo's Docker image does not have."
+
+
+def test_inside_docker_commands_name_the_container_whoever_reads_them(monkeypatch):
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+
+    for remote in (False, True):
+        ctx = discovery.command_context(remote_client=remote, source={"HOME": "/home/appuser"})
+        assert ctx == DOCKER
+
+
+def test_inside_docker_commands_name_the_container_its_starter_named(monkeypatch):
+    monkeypatch.setattr(discovery, "in_docker", lambda: True)
+    named = {"HOME": "/home/appuser", discovery.CONTAINER_ENV: "desk-web"}
+
+    ctx = discovery.command_context(remote_client=False, source=named)
+
+    assert ctx == replace(DOCKER, container="desk-web")
+    assert install_command(get_spec("codex"), ctx)[0] == (
+        "docker exec -it desk-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh'"
+    )
+
+
 def test_local_commands_are_the_vendors_own_and_quote_paths():
     claude, grok = get_spec("claude_code"), get_spec("grok")
     local = CommandContext("darwin")
@@ -842,12 +1065,18 @@ def test_a_copy_this_account_cannot_write_is_updated_by_a_per_user_install():
     assert install_command(claude, local) == ("npm install -g @anthropic-ai/claude-code", None)
 
 
+WINDOWS_GROK = (
+    "OpenAlgo does not support Grok Build on Windows yet. "
+    "On this system OpenAlgo offers Claude Code, Codex, OpenCode and Antigravity."
+)
+
+
 def test_windows_commands_are_written_for_powershell_and_grok_has_none():
     claude, codex, grok = (get_spec(k) for k in ("claude_code", "codex", "grok"))
     windows = CommandContext("win32")
 
     assert windows.shell == "powershell" and CommandContext("linux").shell == "sh"
-    assert install_command(grok, windows) == (None, "Grok Build is not available on Windows.")
+    assert install_command(grok, windows) == (None, WINDOWS_GROK)
     assert install_command(claude, windows) == ("npm install -g @anthropic-ai/claude-code", None)
     assert sign_in_command(claude, r"C:\Users\a b\AppData\Roaming\npm\claude.cmd", windows) == (
         r"& 'C:\Users\a b\AppData\Roaming\npm\claude.cmd' auth login"
@@ -863,6 +1092,285 @@ def test_windows_commands_are_written_for_powershell_and_grok_has_none():
     )
     assert update_command(claude, r"C:\npm\claude.cmd", windows) == r"& 'C:\npm\claude.cmd' update"
     assert update_command(grok, None, windows) is None
+
+
+def program(folder: Path, *names: str) -> Path:
+    """Empty files named ``names`` in ``folder``; the first, as the program."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / name).write_text("", encoding="utf-8")
+    return folder / names[0]
+
+
+def login_forms(spec, path: str, ctx: CommandContext) -> dict[str, str]:
+    state = EngineState(spec.kind, installed=True, path=path)
+    forms = command_prompt_forms(spec, state, ctx)
+    return {shown: prompt for shown, prompt in forms.items() if shown.endswith(" login")}
+
+
+def test_a_windows_program_both_shells_run_by_name_from_path_is_shown_by_name(tmp_path):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=f"{tmp_path / 'empty'};{exe.parent}")
+    state = EngineState("claude_code", installed=True, path=str(exe), update_in_place=True)
+
+    assert sign_in_command(claude, str(exe), ctx) == "claude auth login"
+    assert sign_in_command(claude, str(exe), ctx, spoken=True) == "claude auth login"
+    assert sign_out_command(claude, str(exe), ctx) == "claude auth logout"
+    assert update_command(claude, str(exe), ctx) == "claude update"
+    assert command_prompt_forms(claude, state, ctx) == {}
+
+
+def test_an_npm_program_on_windows_is_shown_for_each_shell(tmp_path):
+    """npm writes a .ps1 next to the .cmd, and PowerShell runs that one by the bare name."""
+    opencode = get_spec("opencode")
+    cmd = program(tmp_path / "npm", "opencode.cmd", "opencode.ps1", "opencode")
+    ctx = CommandContext("win32", path_env=str(cmd.parent))
+    state = EngineState("opencode", installed=True, path=str(cmd), update_in_place=True)
+    powershell, prompt = f"& '{cmd}' auth login", f'"{cmd}" auth login'
+
+    assert sign_in_command(opencode, str(cmd), ctx) == powershell
+    assert sign_in_command(opencode, str(cmd), ctx, spoken=True) == (
+        f"{powershell} (PowerShell) or {prompt} (Command Prompt)"
+    )
+    assert command_prompt_forms(opencode, state, ctx) == {
+        powershell: prompt,
+        f"& '{cmd}' auth logout": f'"{cmd}" auth logout',
+        f"& '{cmd}' upgrade": f'"{cmd}" upgrade',
+    }
+
+
+def test_a_sentence_names_powershell_alone_for_a_command_only_it_runs(tmp_path):
+    claude = get_spec("claude_code")
+    named = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(named.parent))
+    login = claude.sign_in.terminal_args
+
+    assert discovery.shells_named(ctx, str(named), login) == "PowerShell or Command Prompt"
+    assert discovery.shells_named(ctx, str(tmp_path / "x y" / "claude.exe"), login) == (
+        "PowerShell or Command Prompt"
+    )
+    assert discovery.shells_named(ctx, r"C:\100%\claude.exe", login) == "PowerShell"
+    assert discovery.shells_named(ctx, None, login) == "PowerShell or Command Prompt"
+    assert discovery.shells_named(CommandContext("linux"), "/x/claude", login) == "a terminal"
+    assert discovery.shells_named(ctx, str(named), login, own_home=True) == "PowerShell"
+    assert discovery.shells_named(CommandContext("linux"), "/x/claude", login, own_home=True) == (
+        "a terminal"
+    )
+
+
+def test_the_search_path_is_looked_in_once_per_check(tmp_path, monkeypatch):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(exe.parent))
+    looked: list[str] = []
+    real_isfile = discovery.os.path.isfile
+    monkeypatch.setattr(
+        discovery.os.path, "isfile", lambda path: looked.append(path) or real_isfile(path)
+    )
+    discovery.reset_state()
+
+    first = sign_in_command(claude, str(exe), ctx)
+    after_first = len(looked)
+    again = sign_in_command(claude, str(exe), ctx), sign_out_command(claude, str(exe), ctx)
+
+    assert first == "claude auth login" and again == ("claude auth login", "claude auth logout")
+    assert after_first > 0 and len(looked) == after_first
+    discovery.reset_state()
+    sign_in_command(claude, str(exe), ctx)
+    assert len(looked) > after_first
+
+
+def test_a_check_learns_each_program_s_name_so_a_shown_command_looks_at_no_folder(
+    tmp_path, monkeypatch
+):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(exe.parent))
+    monkeypatch.setattr(discovery, "current_platform", lambda: "win32")
+    monkeypatch.setattr(discovery, "command_context", lambda **_: ctx)
+    discovery.reset_state()
+    discovery._learn_windows_names([EngineState("claude_code", installed=True, path=str(exe))])
+    looked: list[str] = []
+    monkeypatch.setattr(discovery.os.path, "isfile", lambda path: looked.append(path) or False)
+
+    assert sign_in_command(claude, str(exe), ctx) == "claude auth login"
+    assert looked == []
+
+
+def test_a_network_folder_on_the_search_path_is_never_looked_in(tmp_path, monkeypatch):
+    claude = get_spec("claude_code")
+    exe = program(tmp_path / "bin", "claude.exe")
+    share = r"\\fileserver\tools"
+    ctx = CommandContext("win32", path_env=f"{share};{exe.parent}")
+    looked: list[str] = []
+    real_isfile = discovery.os.path.isfile
+    monkeypatch.setattr(
+        discovery.os.path, "isfile", lambda path: looked.append(path) or real_isfile(path)
+    )
+    discovery.reset_state()
+
+    assert sign_in_command(claude, str(exe), ctx) == f"& '{exe}' auth login"
+    assert not any(path.startswith(share) for path in looked)
+
+
+@pytest.mark.parametrize("first", [("claude.exe",), ("claude.ps1",), ()])
+def test_a_windows_program_path_does_not_run_by_name_is_shown_for_each_shell(tmp_path, first):
+    claude = get_spec("claude_code")
+    if first:
+        program(tmp_path / "first", *first)
+    ours = program(tmp_path / "ours", "claude.exe")
+    ctx = CommandContext("win32", path_env=str(tmp_path / "first"))
+
+    assert sign_in_command(claude, str(ours), ctx) == f"& '{ours}' auth login"
+    assert login_forms(claude, str(ours), ctx) == {f"& '{ours}' auth login": f'"{ours}" auth login'}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"C:\Users\a b\npm\claude.cmd",
+        r"C:\Users\O'Brien\npm\claude.cmd",
+        "C:\\Users\\O\u2019Brien\\npm\\claude.cmd",
+        r"C:\tools\a`b;c&d(e)@f^g\claude.cmd",
+    ],
+)
+def test_a_command_prompt_form_double_quotes_the_path(path):
+    claude = get_spec("claude_code")
+    windows = CommandContext("win32")
+
+    assert login_forms(claude, path, windows) == {
+        sign_in_command(claude, path, windows): f'"{path}" auth login'
+    }
+
+
+@pytest.mark.parametrize("path", [r"C:\Users\%USERNAME%\npm\claude.cmd", r"C:\a!b\claude.cmd"])
+def test_a_path_command_prompt_would_expand_gets_no_command_prompt_form(path):
+    """Command Prompt expands %name%, and !name! with delayed expansion on, even
+    inside double quotes."""
+    claude = get_spec("claude_code")
+
+    assert login_forms(claude, path, CommandContext("win32")) == {}
+    assert sign_in_command(claude, path, CommandContext("win32"), spoken=True).startswith("& '")
+
+
+@pytest.mark.skipif(not IS_WINDOWS, reason="Command Prompt's own parser")
+def test_command_prompt_runs_each_form_as_the_program_and_its_arguments(tmp_path):
+    """A .cmd of the test's own in each awkward folder writes the arguments it
+    was given; no engine runs."""
+    claude = get_spec("claude_code")
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    cmd_exe = Path(root) / "System32" / "cmd.exe"
+    env = {"SYSTEMROOT": root, "WINDIR": root, "PATH": str(Path(root) / "System32")}
+    for name in ("a b", "O'Brien", "O\u2019Brien", "a`b;c&d(e)@f^g", "x & echo injected"):
+        folder = tmp_path / name
+        folder.mkdir()
+        script = folder / "claude.cmd"
+        script.write_text('@echo %*> "%~dp0args.txt"\r\n', encoding="ascii")
+        (prompt,) = login_forms(claude, str(script), CommandContext("win32")).values()
+
+        out = subprocess.run(
+            f'"{cmd_exe}" /d /s /c "{prompt}"',
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+        assert out.returncode == 0, (name, out.stdout, out.stderr)
+        assert "injected" not in out.stdout, name
+        assert (folder / "args.txt").read_text(encoding="ascii").strip() == "auth login", name
+
+
+def in_own_home(kind: str):
+    """``kind``'s spec, its terminal sign-in run in its own home, with switches of its
+    own for every child, for its sign-in alone and for its turns alone."""
+    base = get_spec(kind)
+    return replace(
+        base,
+        private_home=True,
+        sign_in=replace(base.sign_in, terminal_in_own_home=True, logout_args=("logout",)),
+        env_switches={
+            "*": {"EVERY_CHILD": "1"},
+            "login": {"SIGN_IN_ONLY": "a b"},
+            "turn": {"TURN_ONLY": "1"},
+        },
+    )
+
+
+TRADERS_DATA = "/data/trader"
+
+
+def set_for(spec, *switches: tuple[str, str]) -> list[tuple[str, str]]:
+    """``switches`` and the homes a child of ``spec`` is set, in the order its
+    shown commands set them, with the trader's data folder at ``TRADERS_DATA``."""
+    own = procs.private_home_path(spec)
+    homes = [
+        ("HOME", str(own / "home")),
+        ("USERPROFILE", str(own / "home")),
+        ("XDG_CONFIG_HOME", str(own / "config")),
+        ("XDG_DATA_HOME", TRADERS_DATA),
+    ]
+    return sorted([*switches, *homes])
+
+
+def test_a_command_shown_in_an_engines_own_home_sets_what_a_child_of_it_gets(monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", TRADERS_DATA)
+    spec = in_own_home("codex")
+    login = set_for(spec, ("EVERY_CHILD", "1"), ("SIGN_IN_ONLY", "a b"))
+    logout = set_for(spec, ("EVERY_CHILD", "1"))
+
+    assert sign_in_command(spec, "/x/codex", SERVER) == shlex.join(
+        [
+            *("sudo", "-u", "openalgo", "env"),
+            *(f"{name}={value}" for name, value in login),
+            *("/x/codex", "login", "--device-auth"),
+        ]
+    )
+    assert sign_out_command(spec, "/x/codex", DOCKER) == shlex.join(
+        [
+            *IN_DOCKER.split(),
+            "env",
+            *(f"{name}={value}" for name, value in logout),
+            *("/x/codex", "logout"),
+        ]
+    )
+
+
+def test_a_sign_in_in_an_engines_own_home_gets_no_command_prompt_form(tmp_path):
+    spec = in_own_home("codex")
+    cmd = program(tmp_path / "npm", "codex.cmd", "codex.ps1", "codex")
+    ctx = CommandContext("win32", path_env=str(cmd.parent))
+    state = EngineState("codex", installed=True, path=str(cmd), update_in_place=True)
+
+    forms = command_prompt_forms(spec, state, ctx)
+
+    assert not any(" login" in shown or " logout" in shown for shown in forms), forms
+    assert sign_in_command(spec, str(cmd), ctx).startswith("& { $before0")
+
+
+def powershell_block(names: list[tuple[str, str]], program: str) -> str:
+    kept = "; ".join(f"$before{i} = $env:{name}" for i, (name, _) in enumerate(names))
+    quoted = [(name, value.replace("'", "''")) for name, value in names]
+    given = "; ".join(f"$env:{name} = '{value}'" for name, value in quoted)
+    back = "; ".join(f"$env:{name} = $before{i}" for i, (name, _) in enumerate(names))
+    return f"& {{ {kept}; try {{ {given}; {program} }} finally {{ {back} }} }}"
+
+
+def test_on_windows_a_command_in_an_engines_own_home_sets_its_switches_for_it_alone(
+    monkeypatch,
+):
+    monkeypatch.setenv("XDG_DATA_HOME", TRADERS_DATA)
+    spec = in_own_home("codex")
+    windows = CommandContext("win32")
+
+    assert sign_in_command(spec, r"C:\npm\codex.cmd", windows) == powershell_block(
+        set_for(spec, ("EVERY_CHILD", "1"), ("SIGN_IN_ONLY", "a b")),
+        r"& 'C:\npm\codex.cmd' login --device-auth",
+    )
+    assert sign_out_command(spec, r"C:\npm\codex.cmd", windows) == powershell_block(
+        set_for(spec, ("EVERY_CHILD", "1")), r"& 'C:\npm\codex.cmd' logout"
+    )
 
 
 AWKWARD_WINDOWS_PATHS = (
@@ -943,8 +1451,8 @@ def test_grok_is_not_looked_for_or_started_on_windows(monkeypatch, engines):
     assert grok.folders_for("win32") == ()
     assert not any(".grok" in str(folder) for folder in discovery.known_folders(platform="win32"))
     assert state.available is False and state.installed is None
-    assert state.reason == "Grok Build is not available on Windows."
-    assert not check.ok and check.message == "Grok Build is not available on Windows."
+    assert state.reason == WINDOWS_GROK
+    assert not check.ok and check.message == WINDOWS_GROK
     assert calls(engines.home, "grok") == []
 
 
@@ -987,9 +1495,15 @@ def test_engine_rows_shape_and_values(engines):
 
     data = refreshed_rows()
 
-    assert data["available"] is True and data["checked_at"].endswith("Z")
+    assert "available" not in data and data["checked_at"].endswith("Z")
     rows = {row["kind"]: row for row in data["engines"]}
-    assert [row["kind"] for row in data["engines"]] == ["claude_code", "codex", "grok"]
+    assert [row["kind"] for row in data["engines"]] == [
+        "claude_code",
+        "codex",
+        "grok",
+        "opencode",
+        "antigravity",
+    ]
     for row in rows.values():
         assert set(row) == ROW_KEYS
         assert row["confinement"] == "untested"
@@ -1028,15 +1542,17 @@ def test_engine_rows_with_a_missing_cli(monkeypatch, tmp_path):
     assert rows["codex"]["sign_in_command"] is None
 
 
-def test_docker_has_no_engines_and_runs_nothing(monkeypatch, engines):
+def test_inside_docker_the_engines_are_found_and_checked_as_anywhere(monkeypatch, engines):
     monkeypatch.setattr(discovery, "in_docker", lambda: True)
     data = refreshed_rows()
 
-    assert data["available"] is False
-    for row in data["engines"]:
-        assert row["reason"] == discovery.DOCKER_REASON
-        assert row["install_command"] is None
-    assert all(calls(engines.home, cli) == [] for cli in ("claude", "codex", "grok"))
+    rows = {row["kind"]: row for row in data["engines"]}
+    for kind in ("claude_code", "codex"):
+        assert rows[kind]["installed"] is True, rows[kind]
+        assert rows[kind]["reason"] is None
+        assert rows[kind]["install_command"].startswith(f"{IN_DOCKER} ")
+        assert rows[kind]["sign_in_command"].startswith(f"{IN_DOCKER} ")
+    assert calls(engines.home, "claude") and calls(engines.home, "codex")
 
 
 def test_resolved_state_for_the_device_login(engines):

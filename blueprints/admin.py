@@ -8,6 +8,7 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 
 from database.market_calendar_db import (
     DEFAULT_MARKET_TIMINGS,
+    IST,
     SUPPORTED_EXCHANGES,
     Holiday,
     HolidayExchange,
@@ -28,6 +29,12 @@ from database.qty_freeze_db import (
 from database.qty_freeze_db import db_session as freeze_db_session
 from limiter import limiter
 from utils.logging import get_logger
+from utils.mcp_oauth_policy import (
+    approval_required,
+    is_known_ai_client_host,
+    order_placement_allowed,
+    redirect_host,
+)
 from utils.session import check_session_validity
 
 logger = get_logger(__name__)
@@ -473,6 +480,18 @@ def api_holiday_delete(id):
 # ============================================================================
 
 
+def _on_india_clock(timings: list[dict]) -> list[dict]:
+    """Each exchange's session as HH:MM in IST, whatever zone the server's clock is in."""
+    return [
+        {
+            "exchange": t["exchange"],
+            "start_time": datetime.fromtimestamp(t["start_time"] / 1000, IST).strftime("%H:%M"),
+            "end_time": datetime.fromtimestamp(t["end_time"] / 1000, IST).strftime("%H:%M"),
+        }
+        for t in timings
+    ]
+
+
 @admin_bp.route("/api/timings")
 @check_session_validity
 @limiter.limit(API_RATE_LIMIT)
@@ -481,21 +500,9 @@ def api_timings_list():
     try:
         timings_data = get_all_market_timings()
 
-        today = date.today()
+        today = datetime.now(IST).date()
         today_timings = get_market_timings_for_date(today)
-
-        # Convert epoch to readable time for today's timings (for display)
-        today_timings_formatted = []
-        for t in today_timings:
-            start_dt = datetime.fromtimestamp(t["start_time"] / 1000)
-            end_dt = datetime.fromtimestamp(t["end_time"] / 1000)
-            today_timings_formatted.append(
-                {
-                    "exchange": t["exchange"],
-                    "start_time": start_dt.strftime("%H:%M"),
-                    "end_time": end_dt.strftime("%H:%M"),
-                }
-            )
+        today_timings_formatted = _on_india_clock(today_timings)
 
         return jsonify(
             {
@@ -568,18 +575,7 @@ def api_timings_check():
         check_date = datetime.strptime(date_str, "%Y-%m-%d").date()
         check_timings = get_market_timings_for_date(check_date)
 
-        # Convert epoch to readable time
-        result_timings = []
-        for t in check_timings:
-            start_dt = datetime.fromtimestamp(t["start_time"] / 1000)
-            end_dt = datetime.fromtimestamp(t["end_time"] / 1000)
-            result_timings.append(
-                {
-                    "exchange": t["exchange"],
-                    "start_time": start_dt.strftime("%H:%M"),
-                    "end_time": end_dt.strftime("%H:%M"),
-                }
-            )
+        result_timings = _on_india_clock(check_timings)
 
         return jsonify({"status": "success", "date": date_str, "timings": result_timings})
     except Exception as e:
@@ -1413,6 +1409,7 @@ def _runtime_info():
         "thread_pool": None,
         "thread_budget": None,
         "streams": None,
+        "agent_background_runs": None,
         "websocket_proxy_mode": None,
         "websocket_proxy": None,
         "http_pool": None,
@@ -1447,6 +1444,12 @@ def _runtime_info():
         info["streams"] = stream_registry.snapshot()
     except Exception:
         pass
+    try:
+        from services.agent import run_queue
+
+        info["agent_background_runs"] = run_queue.status()
+    except Exception:
+        logger.exception("Could not read the agent's background runs")
     try:
         info["websocket_proxy_mode"] = _proxy_mode_hint()
     except Exception:
@@ -2182,10 +2185,13 @@ def _serialize_oauth_client(c) -> dict:
         redirects = json.loads(c.redirect_uris) if c.redirect_uris else []
     except (TypeError, ValueError, json.JSONDecodeError):
         redirects = []
+    hosts = sorted({redirect_host(uri) for uri in redirects if isinstance(uri, str)})
     return {
         "client_id": c.client_id,
         "client_name": c.client_name,
         "redirect_uris": redirects,
+        "redirect_hosts": hosts,
+        "unknown_redirect_hosts": [h for h in hosts if not is_known_ai_client_host(h)],
         "scopes_requested": (c.scopes_requested or "").split(),
         "is_public": c.client_secret_hash is None,
         "approved": bool(c.approved),
@@ -2567,8 +2573,8 @@ def _mcp_settings_payload() -> dict:
         "http_enabled": http_enabled,
         "public_url": public_url,
         "mcp_url": f"{public_url}/mcp" if public_url else "",
-        "require_approval": _read_env_bool("MCP_OAUTH_REQUIRE_APPROVAL", False),
-        "write_scope_enabled": _read_env_bool("MCP_OAUTH_WRITE_SCOPE_ENABLED", True),
+        "require_approval": approval_required(),
+        "write_scope_enabled": order_placement_allowed(),
     }
 
 

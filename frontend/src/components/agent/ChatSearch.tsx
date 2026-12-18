@@ -1,7 +1,7 @@
 /**
- * The sidebar's search box, and in place of the list under it while it holds
- * a search, the questions and answers in past chats that contain it, newest
- * first.
+ * What the sidebar's search finds: in place of the list while the Search pill
+ * holds a search, the questions and answers in past chats that contain it,
+ * newest first.
  *
  * Each row names its chat, who wrote the message and when, and shows the
  * line around the match with the match marked. Choosing one clears the search
@@ -9,7 +9,7 @@
  */
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { AlertCircle, Loader2, Search, X } from 'lucide-react'
+import { AlertCircle, Loader2 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import {
   type AgentSurface,
@@ -20,8 +20,6 @@ import {
   SEARCH_MIN_CHARS,
   searchMessages,
 } from '@/api/agent'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
 
@@ -46,6 +44,10 @@ function isSearching(query: string): boolean {
 }
 
 interface ChatSearchProps {
+  /** What the Search pill holds. */
+  query: string
+  /** Empty the Search pill, once a result is chosen. */
+  onClear: () => void
   surface: AgentSurface | readonly AgentSurface[]
   /** For the name of the bot that wrote an answer. */
   bots: BotListing
@@ -55,11 +57,13 @@ interface ChatSearchProps {
   /** Open a stored conversation far enough back to show `messageId`. */
   onOpenChat: (id: number, messageId: number) => void
   onFocusMessage?: (messageId: number) => void
-  /** What the list shows while the box holds no search. */
+  /** What the list shows while the pill holds no search. */
   children: ReactNode
 }
 
 export function ChatSearch({
+  query,
+  onClear,
   surface,
   bots,
   activeId,
@@ -68,7 +72,6 @@ export function ChatSearch({
   onFocusMessage,
   children,
 }: ChatSearchProps) {
-  const [query, setQuery] = useState('')
   const botName = useCallback(
     (botId: number | null) =>
       (botId === null ? null : bots.bots.find((bot) => bot.id === botId)?.name) ??
@@ -77,65 +80,24 @@ export function ChatSearch({
   )
   const open = useCallback(
     (hit: MessageHit) => {
-      setQuery('')
+      onClear()
       if (hit.conversation_id === activeId) onFocusMessage?.(hit.message_id)
       else onOpenChat(hit.conversation_id, hit.message_id)
     },
-    [activeId, onFocusMessage, onOpenChat]
+    [activeId, onClear, onFocusMessage, onOpenChat]
   )
   return (
-    <>
-      <SearchBox value={query} onChange={setQuery} />
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
-        {isSearching(query) ? (
-          <MessageSearchResults
-            query={query}
-            surface={surface}
-            botName={botName}
-            busy={busy}
-            onOpen={open}
-          />
-        ) : (
-          children
-        )}
-      </div>
-    </>
-  )
-}
-
-function SearchBox({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  return (
-    <div className="relative mx-2 mb-1.5 shrink-0">
-      <Search
-        className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-        aria-hidden
-      />
-      <Input
-        type="search"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && value) {
-            event.preventDefault()
-            onChange('')
-          }
-        }}
-        placeholder="Search chats"
-        aria-label="Search chats"
-        className="h-8 px-8 [&::-webkit-search-cancel-button]:hidden"
-      />
-      {value && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="absolute top-1/2 right-0.5 size-7 -translate-y-1/2 text-muted-foreground"
-          onClick={() => onChange('')}
-          aria-label="Clear the search"
-          title="Clear"
-        >
-          <X className="h-3.5 w-3.5" aria-hidden />
-        </Button>
+    <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
+      {isSearching(query) ? (
+        <MessageSearchResults
+          query={query}
+          surface={surface}
+          botName={botName}
+          busy={busy}
+          onOpen={open}
+        />
+      ) : (
+        children
       )}
     </div>
   )

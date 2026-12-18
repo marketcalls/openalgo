@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from database import agent_db
@@ -60,30 +61,50 @@ def conversation_engine(conversation_id: int) -> EngineSession | None:
     )
 
 
-def has_messages(conversation_id: int) -> bool:
-    """Whether any message is stored in ``conversation_id``.
+def has_turns(conversation_id: int) -> bool:
+    """Whether a model was asked or answered in ``conversation_id``.
+
+    Two messages are written outside any turn there: a routine's report, an
+    answer carrying its notice, and what a Code routine's run printed, the
+    opener of its run chat (``agent_db.CODE_RUN_ORIGIN``). The bot reads a
+    report as information from its run, and no model answers a Code run, so a
+    chat holding only these has had no turn and takes any model. An AI
+    routine's run opens its chat with the question of its own turn, which is a
+    turn from the moment it is stored.
 
     Raises:
         SQLAlchemyError: The table could not be read.
     """
-    found = (
-        agent_db.db_session.query(AgMessage.id)
-        .filter(AgMessage.conversation_id == conversation_id)
+    session = agent_db.db_session
+    asked = (
+        session.query(AgMessage.id)
+        .filter(
+            AgMessage.conversation_id == conversation_id,
+            AgMessage.role != "assistant",
+            or_(AgMessage.origin.is_(None), AgMessage.origin != agent_db.CODE_RUN_ORIGIN),
+        )
         .first()
     )
-    return found is not None
+    if asked is not None:
+        return True
+    answers = (
+        session.query(AgMessage.notices)
+        .filter(AgMessage.conversation_id == conversation_id, AgMessage.role == "assistant")
+        .all()
+    )
+    return not all(agent_db.carries_report(notices) for (notices,) in answers)
 
 
 def pin_conversation(conversation_id: int, engine_kind: str) -> EngineSession | None:
     """Pin ``conversation_id`` to ``engine_kind`` unless it is pinned already or has
-    API-model turns.
+    API-model turns (:func:`has_turns`).
 
     The caller holds the conversation's admission (``engine_chat``), so no
     other turn of this conversation stores a question or a pin meanwhile.
 
     Returns:
         The conversation's pin after the call, which is another engine's when
-        it was pinned before; None when it has messages and no pin, so it runs
+        it was pinned before; None when it has turns and no pin, so it runs
         on API models.
 
     Raises:
@@ -92,7 +113,7 @@ def pin_conversation(conversation_id: int, engine_kind: str) -> EngineSession | 
     pinned = conversation_engine(conversation_id)
     if pinned is not None:
         return pinned
-    if has_messages(conversation_id):
+    if has_turns(conversation_id):
         return None
     session = agent_db.db_session
     row = AgEngineSession(conversation_id=conversation_id, engine_kind=engine_kind)
@@ -103,6 +124,43 @@ def pin_conversation(conversation_id: int, engine_kind: str) -> EngineSession | 
         session.rollback()
         raise
     return EngineSession(engine_kind=engine_kind, session_id=None)
+
+
+def session_ids() -> set[str]:
+    """Every engine session a conversation goes on with.
+
+    Raises:
+        SQLAlchemyError: The rows could not be read.
+    """
+    rows = (
+        agent_db.db_session.query(AgEngineSession.engine_session_id)
+        .filter(AgEngineSession.engine_session_id.isnot(None))
+        .all()
+    )
+    return {row[0] for row in rows if row[0]}
+
+
+def replace_session_id(original: str, fork: str) -> int:
+    """Point every conversation that goes on with ``original`` at ``fork``.
+
+    Raises:
+        SQLAlchemyError: The write failed; it is rolled back.
+    """
+    session = agent_db.db_session
+    try:
+        updated = (
+            session.query(AgEngineSession)
+            .filter(AgEngineSession.engine_session_id == original)
+            .update(
+                {"engine_session_id": fork, "updated_at": agent_db.utcnow()},
+                synchronize_session=False,
+            )
+        )
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    return int(updated)
 
 
 def store_session_id(conversation_id: int, generation: int, session_id: str) -> bool:

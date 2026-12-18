@@ -316,7 +316,7 @@ def place_order_api(data, auth):
     # Get token (ref_id) for the symbol
     token = get_token(data["symbol"], data["exchange"])
 
-    logger.info(f"Nubra order - Symbol: {data['symbol']}, Exchange: {data['exchange']}, Token: {token}")
+    logger.debug(f"Nubra order - Symbol: {data['symbol']}, Exchange: {data['exchange']}, Token: {token}")
 
     if not token or not str(token).isdigit():
         msg = f"No numeric Nubra ref_id found for {data['symbol']} on {data['exchange']}."
@@ -340,7 +340,7 @@ def place_order_api(data, auth):
     # Transform OpenAlgo data to the Nubra V3 intent-order payload
     payload = json.dumps({"orders": [transform_data(data, token)]})
 
-    logger.info(f"Nubra place order payload: {payload}")
+    logger.debug(f"Nubra place order payload: {payload}")
 
     client = get_httpx_client()
 
@@ -376,7 +376,7 @@ def place_order_api(data, auth):
         response_data = {"error": "Failed to parse response"}
         return response, response_data, None
 
-    logger.info(f"Nubra place order response (status={response.status_code}): {response_data}")
+    logger.debug(f"Nubra place order response (status={response.status_code}): {response_data}")
 
     # V3 returns 201 Created with the accepted order(s) under "orders"
     orders = response_data.get("orders") if isinstance(response_data, dict) else None

@@ -401,10 +401,12 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
     def get_cas_phase(self, segment: str) -> str | None:
         """Current Closing Auction Session phase for a segment (e.g. "NSE_EQ").
 
-        One of CTS_CLOSE (~15:15, continuous trading ends), CAS_LM_START (~15:20,
-        auction opens to limit + market orders), CAS_M_STOP (~15:25, limit only),
-        CAS_STOP (15:28-15:30, randomised end of order entry), or None when no
-        CAS update has been received for that segment.
+        One of CTS_CLOSE (~15:30, continuous trading ends), CAS_LM_START (~15:31,
+        auction opens to limit + market orders), CAS_M_STOP (~15:36, limit only),
+        CAS_STOP (15:38-15:40, randomised end of order entry), or None when no
+        CAS update has been received for that segment. The times are the
+        auction's from 7 December 2026 (SEBI circular
+        HO/47/11/11(3)2025-MRD-POD2/I/23843/2026); matching follows to 15:45.
         """
         return self._phase_from_map("casMarketStatus", segment)
 
