@@ -500,7 +500,7 @@ class TestTurns:
         assert builtin_turn.trading_enabled is False
         sessions = [bridge_host.open_session(turn) for turn in (builtin_turn, bot_turn)]
         try:
-            offered, bots_offered = (set(session.allowed_tools) for session in sessions)
+            offered, bots_offered = (set(session.tool_names) for session in sessions)
         finally:
             for session in sessions:
                 session.close()

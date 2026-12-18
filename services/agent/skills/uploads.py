@@ -299,7 +299,12 @@ def checked_pack(file_name: str, data: bytes, *, replacing: str | None = None) -
     _checked_frontmatter(texts[SKILL_FILE], replacing)
     texts = {path: memory.mask(text) for path, text in texts.items()}
     name, description = _checked_frontmatter(texts[SKILL_FILE], replacing)
-    if replacing is not None and name != replacing and renamed_from(replacing, name):
+    if (
+        replacing is not None
+        and name != replacing
+        and name in registry.builtin_names()
+        and renamed_from(replacing, name)
+    ):
         texts = named(texts, replacing)
         name = replacing
     return pack_of(name, description, texts)

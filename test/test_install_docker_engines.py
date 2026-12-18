@@ -35,8 +35,8 @@ PROGRAMS = {
     "opencode": f"{HOME}/.opencode/bin/opencode",
     "antigravity": f"{HOME}/.local/bin/agy",
 }
-#: Whose sign-in depends on the release installed and on this install, so the
-#: container prints it (``scripts/engine_sign_in_command.py``).
+#: Whose sign-in the container prints for the program installed there
+#: (``scripts/engine_sign_in_command.py``).
 ASKED_IN_THE_CONTAINER = ("opencode",)
 ASK = "sudo docker exec openalgo-web /app/.venv/bin/python /app/scripts/engine_sign_in_command.py"
 #: A sign-in run in the engine's own home names that home, which a Windows server

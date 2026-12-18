@@ -11,7 +11,13 @@ One process per turn, one JSON message per line, protocol version 1:
    agent no longer has the session, ``session/new``, and the trader is told.
    On a first turn, ``session/new``.
 3. The model, through ``session/set_config_option``, when the trader chose
-   one: it must come back as the option's current value.
+   one: it must come back as the option's current value. Then each of the
+   spec's ``session_options`` the session does not hold, and the turn's
+   effort as the model's thinking level (``AcpLaunch.effort_option``), the
+   level the model offers nearest it, each echoed the same way. What the
+   turn wants is fixed once the model is held: every later echo must still
+   hold the chosen model and each option already set, and still offer the
+   rest, or the turn is refused before the prompt.
 4. With a bridge, the bridge must have been asked for its tool list by now,
    or the turn is refused: an agent that ignores an MCP server that failed
    to start would answer without OpenAlgo's tools (opencode 1.19.0 registers
@@ -46,8 +52,8 @@ import json
 import re
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -147,28 +153,70 @@ HOME_HOLD_S = 2 * START_TIMEOUT_S
 #: How often a turn waiting for its engine's home checks whether it was stopped.
 HOME_WAIT_SLICE_S = 0.25
 _homes = real_threading.Condition()
-_home_holders: dict[str, tuple[object, float]] = {}
 
 
-def _hold_home(kind: str, holder: object, cancelled: Callable[[], bool]) -> bool:
-    """Wait until no other turn holds ``kind``'s home, then hold it. False when the
-    turn was stopped first."""
-    with _homes:
-        while True:
-            if cancelled():
-                return False
+@dataclass
+class _Hold:
+    holder: object
+    until: float
+    gives_way: Callable[[], None] | None = None
+
+
+_home_holders: dict[str, _Hold] = {}
+_home_wanted: Counter[str] = Counter()
+
+
+def hold_home(
+    kind: str,
+    holder: object,
+    cancelled: Callable[[], bool],
+    *,
+    gives_way: Callable[[], None] | None = None,
+) -> bool:
+    """Wait until no other turn, nor the model listing, holds ``kind``'s home, then
+    hold it. False when ``cancelled`` said stop first.
+
+    A holder with ``gives_way`` (the model listing) waits for no one: it holds the
+    home only while no turn holds it or waits for it, and once a turn wants it,
+    ``gives_way`` is called, once, and must free it soon.
+    """
+    if gives_way is not None:
+        with _homes:
             now = time.monotonic()
             held = _home_holders.get(kind)
-            if held is None or held[0] is holder or held[1] <= now:
-                _home_holders[kind] = (holder, now + HOME_HOLD_S)
-                return True
-            _homes.wait(min(HOME_WAIT_SLICE_S, held[1] - now))
+            if _home_wanted[kind] or (held is not None and held.until > now):
+                return False
+            _home_holders[kind] = _Hold(holder, now + HOME_HOLD_S, gives_way)
+            return True
+    with _homes:
+        _home_wanted[kind] += 1
+    try:
+        while True:
+            with _homes:
+                if cancelled():
+                    return False
+                now = time.monotonic()
+                held = _home_holders.get(kind)
+                if held is None or held.holder is holder or held.until <= now:
+                    _home_holders[kind] = _Hold(holder, now + HOME_HOLD_S)
+                    return True
+                told, held.gives_way = held.gives_way, None
+                if told is None:
+                    _homes.wait(min(HOME_WAIT_SLICE_S, held.until - now))
+                    continue
+            told()
+    finally:
+        with _homes:
+            _home_wanted[kind] -= 1
+            if not _home_wanted[kind]:
+                del _home_wanted[kind]
 
 
-def _free_home(kind: str, holder: object) -> None:
+def free_home(kind: str, holder: object) -> None:
+    """Free ``kind``'s home if ``holder`` holds it."""
     with _homes:
         held = _home_holders.get(kind)
-        if held is not None and held[0] is holder:
+        if held is not None and held.holder is holder:
             del _home_holders[kind]
             _homes.notify_all()
 
@@ -259,9 +307,15 @@ def no_pictures(title: str) -> str:
 
 def other_agent(title: str) -> str:
     return (
-        f"{title} did not start with OpenAlgo's own agent, so OpenAlgo stopped the reply "
-        f"before {title} could use tools of its own. Try again."
+        f"OpenAlgo could not confirm that {title} runs OpenAlgo's own agent, so OpenAlgo "
+        f"stopped the reply before {title} could use tools of its own. Try again; if it "
+        "happens again, update OpenAlgo."
     )
+
+
+def _command_name(item: object) -> str | None:
+    name = item.get("name") if isinstance(item, dict) else None
+    return name if isinstance(name, str) else None
 
 
 @dataclass
@@ -307,6 +361,36 @@ def options_not_held(title: str) -> str:
     )
 
 
+def option_changed(title: str, name: str) -> str:
+    return (
+        f"{title} changed its {name} while OpenAlgo set up the reply, so OpenAlgo stopped "
+        "the reply before sending your message. Try again."
+    )
+
+
+def level_substituted(model: str, asked: str, used: str) -> str:
+    return f"{model} has no {asked} thinking level, so this reply uses {used}."
+
+
+#: Thinking levels from least to most, by the ids ACP agents give them; ``none``
+#: is no thinking, so it never stands in for an effort.
+LEVEL_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def nearest_level(effort: str, offered: Iterable[str]) -> str | None:
+    """``effort`` when offered, else the offered level of :data:`LEVEL_ORDER` nearest
+    it, the lower of two as near; None when none is offered."""
+    levels = [level for level in offered if level in LEVEL_ORDER]
+    if effort in levels:
+        return effort
+    if effort not in LEVEL_ORDER or not levels:
+        return None
+    asked = LEVEL_ORDER.index(effort)
+    return min(
+        levels, key=lambda level: (abs(LEVEL_ORDER.index(level) - asked), LEVEL_ORDER.index(level))
+    )
+
+
 def _content_text(update: Mapping[str, Any]) -> str:
     """A tool call's result as text: its content blocks, else its raw output."""
     parts: list[str] = []
@@ -335,11 +419,37 @@ def _incomplete() -> Done:
     return Done(reason=DoneReason.INCOMPLETE)
 
 
+def initialize_params() -> dict[str, Any]:
+    """What OpenAlgo says of itself in ``initialize``: no file system, no terminal."""
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
+        "clientCapabilities": {
+            "fs": {"readTextFile": False, "writeTextFile": False},
+            "terminal": False,
+        },
+    }
+
+
 def _model_option(options: object, option_id: str) -> Mapping[str, Any] | None:
     for option in options if isinstance(options, list) else ():
         if isinstance(option, dict) and option.get("id") == option_id:
             return option
     return None
+
+
+def _option_label(option: Mapping[str, Any], value: str) -> str:
+    """The name ``option`` gives ``value``, else ``value`` itself."""
+    for entry in option.get("options") or ():
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("value") == value and isinstance(entry.get("name"), str) and entry["name"]:
+            return bounded_text(entry["name"], MAX_MODEL_CHARS)
+        if isinstance(entry.get("options"), list):
+            named = _option_label(entry, value)
+            if named != value:
+                return named
+    return value
 
 
 def _offered(option: Mapping[str, Any]) -> list[str]:
@@ -364,6 +474,11 @@ class AcpStream:
         self._spec = spec
         self._launch: AcpLaunch = spec.launch
         self._request = request
+        self._wanted_model = (
+            self._launch.option_value(request.model)
+            if request.model and self._launch.option_value is not None
+            else request.model
+        )
         self._bridge = request.bridge
         self._prefix = tool_prefix_of(spec)
         self._instructions = hashlib.sha256(request.system_prompt.encode("utf-8")).hexdigest()
@@ -374,6 +489,9 @@ class AcpStream:
         self._initialize: Mapping[str, Any] = {}
         self._in_session = False
         self._setting: str | None = None
+        self._wanted: dict[str, str] | None = None
+        self._option_names: dict[str, str] = {}
+        self._switched: set[str] = set()
         self._session_id: str | None = None
         self._reported = request.session_id
         self._fork: str | None = None
@@ -424,7 +542,7 @@ class AcpStream:
             self._occupied = folder
         self._launched_at = time.monotonic()
         if self._launch.prepare is not None:
-            if not _hold_home(self._spec.kind, self, cancelled):
+            if not hold_home(self._spec.kind, self, cancelled):
                 return []
             self._holds_home = True
             try:
@@ -442,25 +560,12 @@ class AcpStream:
     def opening(self) -> list[bytes]:
         if self._request.compact:
             return []
-        return [
-            self._ask(
-                "initialize",
-                {
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
-                    "clientCapabilities": {
-                        "fs": {"readTextFile": False, "writeTextFile": False},
-                        "terminal": False,
-                    },
-                },
-                START_TIMEOUT_S,
-            )
-        ]
+        return [self._ask("initialize", initialize_params(), START_TIMEOUT_S)]
 
     def _free_home(self) -> None:
         if self._holds_home:
             self._holds_home = False
-            _free_home(self._spec.kind, self)
+            free_home(self._spec.kind, self)
 
     def _settled(self, step: Step) -> Step:
         """``step``, the engine's home freed once the session opened or the turn ended."""
@@ -498,7 +603,7 @@ class AcpStream:
         if hook is None or not self._reading_failures():
             return Step()
         return self._model_failed(
-            hook(line.decode("utf-8", "replace"), self._model or self._request.model)
+            hook(line.decode("utf-8", "replace"), self._model or self._wanted_model)
         )
 
     def _reading_failures(self) -> bool:
@@ -519,12 +624,13 @@ class AcpStream:
             kind, sentence = failure.final
             return self._give_up(kind, sentence, words)
         now = time.monotonic()
+        told = self._due_notice(now)
         self._failure = failure
         self._failures += 1
         self._failed_at = now
         if self._failing_since is None:
             self._failing_since = now
-        return Step()
+        return Step(told)
 
     def on_tick(self, now: float) -> Step:
         return self._settled(self._on_tick(now))
@@ -576,22 +682,39 @@ class AcpStream:
         silent; tell the trader about each try. None while the turn is fine."""
         failure = self._failure
         if failure is not None and self._failing_since is not None:
-            if now - self._failing_since >= RETRY_LIMIT_S:
+            ends_at = self._failing_since + RETRY_LIMIT_S
+            if now >= ends_at:
+                told = self._due_notice(ends_at)
                 kind, sentence = failure.gave_up
-                return self._give_up(kind, sentence, masked(failure.words))
-            if self._told < self._failures and now - self._failed_at >= RETRY_NOTICE_WAIT_S:
-                self._told = self._failures
-                notice = f"{failure.retrying} (attempt {self._failures})."
-                return Step([Notice(level=NoticeLevel.WARNING, message=notice)])
+                ended = self._give_up(kind, sentence, masked(failure.words))
+                return replace(ended, frames=[*told, *ended.frames])
+            told = self._due_notice(now)
+            if told:
+                return Step(told)
         heard = self._heard_at
         if heard is not None and not self._calls and now - heard >= NO_PROGRESS_S:
             logger.warning(f"{self._spec.title} sent nothing for {NO_PROGRESS_S:.0f} s")
             return self._give_up(ErrorKind.PROVIDER, self._silent_sentence(), self._last_said)
         return None
 
-    def _model_answered(self) -> None:
+    def _due_notice(self, now: float) -> list[Frame]:
+        """The notice of the try under way once it has failed for
+        :data:`RETRY_NOTICE_WAIT_S`, told once."""
+        failure = self._failure
+        if failure is None or self._told >= self._failures:
+            return []
+        if now - self._failed_at < RETRY_NOTICE_WAIT_S:
+            return []
+        self._told = self._failures
+        notice = f"{failure.retrying} (attempt {self._failures})."
+        return [Notice(level=NoticeLevel.WARNING, message=notice)]
+
+    def _model_answered(self) -> list[Frame]:
+        """Clear the failure a working call ends; the notice that fell due before it."""
+        told = self._due_notice(time.monotonic())
         self._failure = self._failing_since = None
         self._failures = self._told = 0
+        return told
 
     def _silent_sentence(self) -> str:
         span = (
@@ -621,7 +744,7 @@ class AcpStream:
         if hook is None:
             return
         try:
-            hook(model or self._model or self._request.model, reason)
+            hook(model or self._model or self._wanted_model, reason)
         except Exception:
             logger.exception(f"{self._spec.title}: recording how the turn ended failed")
 
@@ -656,7 +779,7 @@ class AcpStream:
         saved = self._fork
         doomed = [session, saved] if breached and saved is not None else [session]
         copy = None if breached or saved is not None else session
-        settled = sessions.settle(title, launched, doomed, fork=copy)
+        settled = sessions.settle(self._spec, launched, doomed, fork=copy)
         if session in settled.deleted:
             sessions.mark_settled(self._spec, session)
         else:
@@ -816,6 +939,7 @@ class AcpStream:
             logger.warning(f"{self._spec.title} forked a stopped session without a usable id")
             return self._cancelled()
         self._fork = fork
+        sessions.record_made(self._spec, fork)
         _copy_given(original, fork)
         self._session_id = self._reported = fork
         params = {"sessionId": original}
@@ -823,6 +947,8 @@ class AcpStream:
 
     def _deleted(self) -> Step:
         self._original_gone = True
+        if self._prompted is not None:
+            sessions.forget_made(self._spec, self._prompted)
         return self._cancelled()
 
     def _fork_failed(self, method: str, text: object) -> Step:
@@ -906,6 +1032,8 @@ class AcpStream:
             )
         self._session_id = session_id
         self._fresh = session_id != self._request.session_id
+        if self._fresh:
+            sessions.record_made(self._spec, session_id)
         step = Step(list(self._notices))
         self._notices = []
         if not _SESSION_ID.fullmatch(session_id):
@@ -917,7 +1045,7 @@ class AcpStream:
         found = _model_option(result.get("configOptions"), option) if option else None
         if found is not None and isinstance(found.get("currentValue"), str):
             self._model = bounded_text(found["currentValue"], MAX_MODEL_CHARS)
-        wanted = self._request.model
+        wanted = self._wanted_model
         if wanted and option:
             if found is None or wanted not in _offered(found):
                 return merge([step, self._refuse(model_not_offered(title, wanted))])
@@ -928,12 +1056,23 @@ class AcpStream:
         return merge([step, self._held_or_prompt(result.get("configOptions"))])
 
     def _held_or_prompt(self, options: object) -> Step:
-        """Switch the next of ``session_options`` the session does not hold, else prompt.
+        """Switch the next option the turn wants the session does not hold, else prompt.
 
-        An option that was switched and still differs in the echo, or that the
-        session does not report or offer, refuses the turn.
+        What the turn wants (:meth:`_wanted_options`) is fixed by the first echo
+        that holds the chosen model. An option that was switched and still differs
+        in its own echo, or that the session does not report or offer then,
+        refuses the turn, as does any change :meth:`_changed` finds in a later one.
         """
-        for option_id, wanted in self._launch.session_options.items():
+        said: list[Frame] = []
+        if self._wanted is None:
+            self._wanted, notice = self._wanted_options(options)
+            said = [notice] if notice is not None else []
+        else:
+            changed = self._changed(options)
+            if changed is not None:
+                logger.warning(f"{self._spec.title} changed its {changed} before the prompt")
+                return self._refuse(option_changed(self._spec.title, changed))
+        for option_id, wanted in self._wanted.items():
             found = _model_option(options, option_id)
             if found is not None and found.get("currentValue") == wanted:
                 continue
@@ -941,10 +1080,63 @@ class AcpStream:
                 logger.warning(f"{self._spec.title} did not hold its {option_id} option")
                 return self._refuse(options_not_held(self._spec.title))
             self._setting = option_id
+            self._switched.add(option_id)
             params = {"sessionId": self._session_id, "configId": option_id, "value": wanted}
-            return Step(send=[self._ask("session/set_config_option", params, RPC_TIMEOUT_S)])
+            ask = self._ask("session/set_config_option", params, RPC_TIMEOUT_S)
+            return Step(list(said), send=[ask])
         self._setting = None
-        return self._prompt()
+        return merge([Step(list(said)), self._prompt()])
+
+    def _changed(self, options: object) -> str | None:
+        """What a later echo changed: the chosen model when it is no longer the current
+        one, an option already set when it no longer holds its value, or one still
+        to set when it is gone or no longer offers it; None when nothing did. The
+        option the echo answers is checked by :meth:`_held_or_prompt`."""
+        option_id = self._launch.model_option
+        if self._wanted_model and option_id:
+            found = _model_option(options, option_id)
+            if found is None or found.get("currentValue") != self._wanted_model:
+                return "model"
+        for option_id, wanted in (self._wanted or {}).items():
+            if option_id == self._setting:
+                continue
+            found = _model_option(options, option_id)
+            gone = found is None or wanted not in _offered(found)
+            if gone or (option_id in self._switched and found.get("currentValue") != wanted):
+                return self._option_names.get(option_id, option_id.replace("_", " "))
+        return None
+
+    def _wanted_options(self, options: object) -> tuple[dict[str, str], Notice | None]:
+        """``session_options``, then the turn's effort as the level the session's model
+        offers nearest it, with a notice when that is not the effort itself."""
+        self._option_names = {
+            str(option["id"]): option["name"].lower()
+            for option in (options if isinstance(options, list) else ())
+            if isinstance(option, dict)
+            and isinstance(option.get("id"), str)
+            and isinstance(option.get("name"), str)
+            and option["name"]
+        }
+        wanted = dict(self._launch.session_options)
+        option_id, effort = self._launch.effort_option, self._request.effort
+        found = _model_option(options, option_id) if option_id and effort else None
+        level = nearest_level(effort or "", _offered(found)) if found is not None else None
+        if option_id is None or effort is None or level is None:
+            return wanted, None
+        wanted[option_id] = level
+        if level == effort:
+            return wanted, None
+        used = _option_label(found, level) if found is not None else level
+        message = level_substituted(self._model_label(options), effort.title(), used)
+        return wanted, Notice(level=NoticeLevel.INFO, message=message)
+
+    def _model_label(self, options: object) -> str:
+        option_id = self._launch.model_option
+        found = _model_option(options, option_id) if option_id else None
+        current = found.get("currentValue") if found is not None else None
+        if found is None or not isinstance(current, str):
+            return f"{self._spec.title}'s model"
+        return _option_label(found, current)
 
     def _configured(self, result: Mapping[str, Any]) -> Step:
         if self._setting is not None:
@@ -952,10 +1144,10 @@ class AcpStream:
         option = self._launch.model_option or ""
         found = _model_option(result.get("configOptions"), option)
         current = found.get("currentValue") if found is not None else None
-        if current != self._request.model:
+        if current != self._wanted_model:
             logger.warning(f"{self._spec.title} did not switch to the chosen model")
-            return self._refuse(model_not_offered(self._spec.title, self._request.model or ""))
-        self._model = self._request.model
+            return self._refuse(model_not_offered(self._spec.title, self._wanted_model or ""))
+        self._model = self._wanted_model
         return self._held_or_prompt(result.get("configOptions"))
 
     def _prompt_text(self) -> str:
@@ -1010,7 +1202,7 @@ class AcpStream:
         if method == "session/set_config_option" and self._setting is not None:
             return self._refuse(options_not_held(title))
         if method == "session/set_config_option":
-            return self._refuse(model_not_offered(title, self._request.model or ""))
+            return self._refuse(model_not_offered(title, self._wanted_model or ""))
         if method == "session/prompt" and self._stopping:
             unfinished = self.unfinished()
             if unfinished is not None:
@@ -1020,7 +1212,7 @@ class AcpStream:
             return self._fork_failed(method, text)
         self._ended = self._explained = True
         if method == "session/prompt" and self._launch.failure_of is not None:
-            reason = self._launch.failure_of(error, self._model or self._request.model)
+            reason = self._launch.failure_of(error, self._model or self._wanted_model)
             if reason is not None:
                 self._tell_outcome(reason)
         return Step(
@@ -1053,7 +1245,7 @@ class AcpStream:
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
 
     def _said(self, error: Mapping[str, Any]) -> tuple[str, str] | None:
-        model = self._model or self._request.model
+        model = self._model or self._wanted_model
         for hook in self._error_sentences():
             said = hook(error, model) if hook is not None else None
             if said is not None:
@@ -1079,18 +1271,19 @@ class AcpStream:
         if self._loading:
             return Step()
         if kind in ("tool_call", "tool_call_update"):
-            self._model_answered()
+            told = self._model_answered()
             title = update.get("title")
             if kind == "tool_call" and isinstance(title, str) and title:
                 self._last_said = f"The last thing it did was call {bounded_text(title, 64)}"
-            return self._tool(update) if self._agent_named() else self._call_before_commands(update)
+            step = self._tool(update) if self._agent_named() else self._call_before_commands(update)
+            return replace(step, frames=[*told, *step.frames])
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             return self._chunk(kind, update.get("content"))
         if kind == "session_info_update":
             hook = self._launch.info_failure
             if hook is None or not self._reading_failures():
                 return Step()
-            return self._model_failed(hook(update, self._model or self._request.model))
+            return self._model_failed(hook(update, self._model or self._wanted_model))
         if kind == "usage_update":
             used, size = _count(update.get("used")), _count(update.get("size"))
             if used or size:
@@ -1101,14 +1294,14 @@ class AcpStream:
         text = content.get("text") if isinstance(content, dict) else None
         if not isinstance(text, str) or not text:
             return Step()
-        self._model_answered()
+        told = self._model_answered()
         if kind == "agent_thought_chunk":
-            return Step([Reasoning(delta=text)])
+            return Step([*told, Reasoning(delta=text)])
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()
         self._reply_tail = (self._reply_tail + text)[-LAST_WORDS_CHARS:]
         self._last_said = f'The last thing it said was "{masked(self._reply_tail.strip())}"'
-        return Step([Token(delta=text)])
+        return Step([*told, Token(delta=text)])
 
     def _agent_named(self) -> bool:
         return self._launch.agent_commands is None or self._commands is not None
@@ -1127,16 +1320,15 @@ class AcpStream:
         return self._refuse(other_agent(title), ErrorKind.INTERNAL)
 
     def _offered_commands(self, offered: object) -> Step:
-        wanted = self._launch.agent_commands
-        if wanted is None:
+        if self._launch.agent_commands is None:
             return Step()
         items = offered if isinstance(offered, list) else []
-        names = [item.get("name") if isinstance(item, dict) else None for item in items]
-        if len(names) != len(wanted) or set(names) != wanted:
+        names = [_command_name(item) for item in items]
+        if not self._launch.offered_by_its_agent(names):
             shown = ", ".join(bounded_text(str(name), MAX_NAME_CHARS) for name in names[:16])
             logger.warning(
-                f"{self._spec.title} offered {len(names)} commands ({shown}) where OpenAlgo's "
-                f"agent offers {len(wanted)}; reply stopped"
+                f"{self._spec.title} offered {len(names)} commands ({shown}), which are not "
+                "those of OpenAlgo's agent; reply stopped"
             )
             return self._refuse(other_agent(self._spec.title), ErrorKind.INTERNAL)
         self._commands = tuple(str(name) for name in names)
@@ -1341,7 +1533,7 @@ class AcpStream:
             reasoning_tokens=_count(usage.get("thoughtTokens")),
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._request.model,
+            model=self._model or self._wanted_model,
             ttft_ms=ttft,
             context_tokens=context or None,
             context_window=window or None,

@@ -869,7 +869,7 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     expect(within(panel).queryByRole('button', { name: /^Delete/ })).toBeNull()
   })
 
-  it("runs on the built-in bot's own model until another is picked here", async () => {
+  it("follows the built-in bot's model, which the server reads, until another is picked here", async () => {
     models = [model(1, 'gpt-4.1', { is_default: true }), model(2, 'gpt-5.1')]
     builtin = builtinBot({ name: 'Ava', model_id: 2 })
     const user = userEvent.setup()
@@ -878,7 +878,7 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     const picker = await screen.findByRole('button', { name: /gpt-5\.1/ })
     await user.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
-    expect(streams[0].body.model_id).toBe(2)
+    expect(streams[0].body).not.toHaveProperty('model_id')
 
     await user.click(picker)
     expect(screen.getByRole('menuitemradio', { name: /Use Ava's model/ })).toBeChecked()
@@ -904,7 +904,7 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     await screen.findByRole('button', { name: /Claude Code/ })
     await userEvent.type(box(), 'read this chart{Enter}')
     await waitFor(() => expect(streams).toHaveLength(1))
-    expect(streams[0].body.model_id).toBe(5)
+    expect(streams[0].body).not.toHaveProperty('model_id')
     expect(streams[0].body.surface).toBe('chart')
   })
 })

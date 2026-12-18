@@ -8,6 +8,7 @@ the ones the real CLIs print, recorded in each fake's docstring.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import sys
@@ -148,6 +149,22 @@ def test_malformed_claude_json_from_the_cli_is_unknown_with_a_sentence(engines):
 def test_an_older_claude_without_auth_status_is_unknown(engines):
     set_knobs(engines.home, "claude", status="unsupported")
     assert status_of("claude_code", engines).signed_in is None
+
+
+def test_a_refused_cli_is_not_asked_and_its_answer_says_it_is_refused(tmp_path):
+    spec = get_spec("antigravity")
+    assert spec.status is not None
+    kept_off = dataclasses.replace(
+        spec, status=dataclasses.replace(spec.status, refuse=lambda: "Kept off.")
+    )
+
+    status = check_sign_in(kept_off, [str(tmp_path / "missing.exe")], env={}, cwd=tmp_path)
+
+    assert (status.signed_in, status.detail, status.refused) == (None, "Kept off.", True)
+
+
+def test_what_the_cli_answered_is_not_a_refusal():
+    assert parse_claude_auth_status(said(CLAUDE_OUT)).refused is False
 
 
 def test_a_status_timeout_is_unknown_never_signed_out(engines):

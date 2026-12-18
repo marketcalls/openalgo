@@ -77,7 +77,7 @@ Server code is written and reviewed with the `gthread` skill (`.claude/skills/gt
 ```bash
 uv run python scripts/gthread_gates.py path/to/changed.py ...   # seconds; also checks the reviewed lists for stale entries
 uv run python scripts/gthread_portable.py                        # the platform jobs' own file list and options, on any OS
-uv run python scripts/gthread_portable.py --part 2/3             # one CI part; --list prints the files
+uv run python scripts/gthread_portable.py --part 2/4             # one CI part; --list prints the files
 ```
 
 `scripts/lint_changed.py` and the pre-commit hook run the gates on every changed Python file and print the gate's own advice. In CI a finding fails `gthread-gates`, which scans the whole tree (`scripts/gthread_gates.py --tree`), and `backend-lint-changed` when it is in a changed file; a stale reviewed entry fails both. No test reads the real reviewed lists or scans the tree. Every past gthread CI failure, grouped by cause with its fix, is in the skill's `references/ci-failure-patterns.md`.

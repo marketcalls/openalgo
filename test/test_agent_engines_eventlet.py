@@ -307,6 +307,38 @@ def test_validating_a_saved_path_from_a_request_leaves_the_hub_ticking(engines):
     assert_ok(result)
 
 
+def test_installing_its_own_copy_from_a_request_leaves_the_hub_ticking(engines):
+    result = run_case(
+        engines,
+        """
+        from services.agent.engines import standalone
+
+        blocking_sleep = eventlet.patcher.original("time").sleep
+
+        def unpacking(spec, **_):
+            blocking_sleep(2)
+
+        standalone.install = unpacking
+        finished = []
+        g, ticks = hub_ticker()
+        eventlet.sleep(0.1)
+
+        start = time.monotonic()
+        assert standalone.start_install(get_spec("opencode"), lambda: finished.append(1))
+        while not finished:
+            eventlet.sleep(0.05)
+        end = time.monotonic()
+        g.kill()
+
+        assert end - start >= 2, end - start
+        gap = longest_gap(ticks, start, end)
+        assert gap < 0.5, f"the hub stalled for {gap:.2f}s while the copy was installed"
+        print("OK")
+        """,
+    )
+    assert_ok(result)
+
+
 def test_a_device_sign_in_from_a_request_leaves_the_hub_ticking(engines):
     """``start`` returns at once; the status check, the login child and its
     output are all on the ``engine-login-codex`` real thread, and the sign-out

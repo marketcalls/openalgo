@@ -60,6 +60,7 @@ import { failureOf } from './failedActions'
 import { putTurnStatus } from './liveStatus'
 import { readMcpApp } from './mcpApps/app'
 import { mergeMedia, readMedia } from './media'
+import { proseAfterStep } from './proseAfterStep'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import type { AgentReport } from './reports'
 import {
@@ -579,10 +580,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         }
-        case 'token':
-          draft.content += frame.delta
+        case 'token': {
+          const step = draft.tools[draft.tools.length - 1]
+          draft.content +=
+            step?.at === draft.content.length
+              ? proseAfterStep(draft.content, frame.delta)
+              : frame.delta
           scheduleFlush()
           break
+        }
         case 'reasoning':
           draft.reasoning += frame.delta
           scheduleFlush()

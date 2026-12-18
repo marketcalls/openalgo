@@ -10,9 +10,11 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import threading
 import time
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 from typing import IO
 
 import pytest
@@ -26,6 +28,7 @@ from agent_engines_harness import (
     my_sid,
     sample_env_names,
     take_from_parent,
+    wait_until,
 )
 
 from services.agent.engines import procs, win_access
@@ -760,6 +763,107 @@ class TestWindowsScratchRootIsThisAccountsAlone:
         assert access_entries(root, tmp_path) == (True, {SYSTEM_SID, my_sid()})
 
 
+class TestWindowsRootMadeSoAtAppStartOnAThreadOfItsOwn:
+    """App start hands an existing root's new list to a thread of its own: Windows passes
+    it down to every file the root holds, which on a root a release has filled takes long."""
+
+    @pytest.fixture
+    def slow(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        root = tmp_path / "base" / "engines"
+        root.mkdir(parents=True)
+        lists = {"now": SHARED}
+        began, release = threading.Event(), threading.Event()
+
+        def protect(path):
+            began.set()
+            assert release.wait(30)
+            lists["now"] = ITS_OWN
+
+        monkeypatch.setattr(procs, "IS_WINDOWS", True)
+        monkeypatch.setattr(win_access, "this_account", lambda: ME)
+        monkeypatch.setattr(win_access, "read", lambda path: lists["now"])
+        monkeypatch.setattr(win_access, "protect", protect)
+        yield SimpleNamespace(root=root, began=began, release=release, lists=lists)
+        release.set()
+        assert wait_until(lambda: procs.root_being_protected() is None, 30)
+
+    def test_app_start_goes_on_while_windows_passes_the_list_down(self, slow):
+        procs.protect_existing_root_in_background()
+
+        assert slow.began.wait(10)
+        assert procs.root_being_protected() == slow.root
+        slow.release.set()
+        assert wait_until(lambda: procs.root_being_protected() is None, 10)
+        assert slow.lists["now"] == ITS_OWN
+
+    def test_other_engines_use_the_root_as_it_is_meanwhile_without_waiting(self, slow):
+        procs.protect_existing_root_in_background()
+        assert slow.began.wait(10)
+        used: list[Path] = []
+        user = threading.Thread(
+            target=lambda: used.append(procs.scratch_root(check_markers=False)), daemon=True
+        )
+
+        user.start()
+        user.join(5)
+
+        assert used == [slow.root] and slow.lists["now"] == SHARED
+
+    def test_an_engine_that_needs_it_is_told_it_is_still_shared_meanwhile(self, slow):
+        procs.protect_existing_root_in_background()
+        assert slow.began.wait(10)
+        told: list[Path | None] = []
+        asker = threading.Thread(target=lambda: told.append(procs.root_left_shared()), daemon=True)
+
+        asker.start()
+        asker.join(5)
+
+        assert told == [slow.root]
+
+    def test_one_that_cannot_be_made_so_ends_the_wait_and_is_used_as_it_is(
+        self, monkeypatch, tmp_path, caplog
+    ):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        (tmp_path / "base" / "engines").mkdir(parents=True)
+        windows_lists(monkeypatch, SHARED, OSError(5, "Access is denied"))
+
+        procs.protect_existing_root_in_background()
+
+        assert wait_until(lambda: procs.root_being_protected() is None, 10)
+        assert caplog.text.count("could not be made this account's alone") == 1
+
+    def test_on_posix_app_start_starts_nothing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "IS_WINDOWS", False)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "base")
+        monkeypatch.setattr(win_access, "read", lambda path: pytest.fail("read on POSIX"))
+
+        procs.protect_existing_root_in_background()
+
+        assert procs.root_being_protected() is None
+
+    @WINDOWS_ONLY
+    def test_a_real_one_the_last_release_made_is_made_so_after_app_start(
+        self, monkeypatch, tmp_path
+    ):
+        base = tmp_path / "base"
+        base.mkdir()
+        let_in(base, passed_down=True)
+        root = base / "engines"
+        for index in range(200):
+            held = root / f"home-opencode/home/f{index // 20}"
+            held.mkdir(parents=True, exist_ok=True)
+            (held / f"{index}.txt").write_text("kept", encoding="utf-8")
+        monkeypatch.setattr(procs, "SCRATCH_BASE", base)
+
+        procs.protect_existing_root_in_background()
+
+        assert wait_until(lambda: procs.root_being_protected() is None, 60)
+        mine = {SYSTEM_SID, my_sid()}
+        assert access_entries(root, tmp_path) == (True, mine)
+        assert access_entries(root / "home-opencode/home/f9/199.txt", tmp_path) == (False, mine)
+
+
 def test_run_and_login_folder_names_are_checked(monkeypatch, tmp_path):
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path)
     with pytest.raises(ValueError):
@@ -1097,6 +1201,41 @@ def test_probe_worker_runs_an_urgent_call_between_the_steps_of_a_long_job():
     finally:
         release.set()
         worker.stop(timeout=5)
+
+
+def test_probe_worker_answers_an_urgent_call_while_a_job_waits_out_a_settle():
+    worker = ProbeWorker()
+    threading = __import__("threading")
+    waiting, waited = threading.Event(), []
+
+    def settling_job():
+        waiting.set()
+        started = time.monotonic()
+        worker.wait_serving_urgent(1.5)
+        waited.append(time.monotonic() - started)
+
+    try:
+        worker.submit(settling_job)
+        assert waiting.wait(10)
+        time.sleep(0.1)
+        started = time.monotonic()
+        assert worker.call(lambda: "checked", timeout=5) == "checked"
+        assert time.monotonic() - started < 1
+        finished = threading.Event()
+        worker.submit(finished.set)
+        assert finished.wait(10)
+        assert waited and waited[0] >= 1.5
+    finally:
+        worker.stop(timeout=5)
+
+
+def test_a_settle_off_the_probe_worker_just_waits():
+    worker = ProbeWorker()
+    started = time.monotonic()
+
+    worker.wait_serving_urgent(0.2)
+
+    assert time.monotonic() - started >= 0.2
 
 
 def test_probe_worker_call_raises_on_timeout_and_reraises_errors():

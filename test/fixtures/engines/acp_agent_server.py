@@ -51,6 +51,9 @@ Knobs (``_fake_common``):
   ``retry-free`` logs Zen's free usage limit to stderr and then says nothing
   until cancelled; ``retry-busy`` logs an overloaded service (or the
   ``message`` knob's words) twice, 1.5 s apart, then waits; ``retry-recovers`` logs it once and answers 1.5 s later;
+  with the ``after_notice`` knob, each of these two goes on instead once the
+  test has seen the notice of the try before, a line of
+  ``$HOME/.oa-fake/<cli>-told.jsonl``, or 30 s later;
   ``silent`` sends nothing at all until cancelled. The ``extra`` knob's words
   end each logged line. As opencode 2.5.1 does, ``retry-info`` reports a try it
   will make again as a ``session_info_update`` with ``_meta["opencode/retry"]``
@@ -610,15 +613,30 @@ class Agent:
     def retry_busy(self) -> None:
         words = str(self.settings.get("message") or OVERLOADED)
         self.stream_error(words)
-        time.sleep(1.5)
+        self.next_try(1)
         self.stream_error(words)
         self.wait_cancel()
 
     def retry_recovers(self) -> None:
         self.stream_error(OVERLOADED)
-        time.sleep(1.5)
+        self.next_try(1)
         self.answer()
         self.result()
+
+    def next_try(self, notices: int) -> None:
+        if not self.settings.get("after_notice"):
+            time.sleep(1.5)
+            return
+        until = time.monotonic() + 30
+        while time.monotonic() < until and self.notices_seen() < notices:
+            time.sleep(0.02)
+
+    def notices_seen(self) -> int:
+        try:
+            with open(self.path("told.jsonl"), encoding="utf-8") as handle:
+                return sum(1 for _ in handle)
+        except OSError:
+            return 0
 
     def prompt_error(self, code: int, message: str) -> None:
         name = str(self.settings.get("error_type", "APIError"))
@@ -681,6 +699,9 @@ class Agent:
 
     def authenticate(self, request_id: object, _params: dict) -> None:
         self.error(request_id, -32601, "Method not found")
+
+    def close_session(self, request_id: object, _params: dict) -> None:
+        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
 
     def set_option(self, request_id: object, params: dict) -> None:
         if params.get("configId") != "model" or params.get("value") not in self.models():
@@ -786,6 +807,8 @@ def serve(shape: Shape, settings: dict, agent: Agent | None = None) -> int:
                 agent.open_session(request_id, method, params)
             elif method == "session/set_config_option":
                 agent.set_option(request_id, params)
+            elif method == "session/close":
+                agent.close_session(request_id, params)
             elif method == "session/delete" and "delete" in shape.session_capabilities:
                 agent.delete(request_id, params)
             elif method == "session/fork" and "fork" in shape.session_capabilities:
