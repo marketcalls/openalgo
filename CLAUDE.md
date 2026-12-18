@@ -212,7 +212,7 @@ The rules:
   - Dashboard, the mode switch, the theme toggle and the profile menu stay visible at every width, outside the scrolling part; everything else collapses first, and the row fits at 1366 px (`Trading.test.tsx` pins the four).
   - Every glyph comes from the chart engine (`chromeIcons.ts`, `drawingToolMetadata.ts`, `ChromeIcon` in `lib/trading/glyphs.tsx`) at its line weight. The toolbar never imports `openalgo-charts/draw` for an icon, because that loads the drawing renderer with the toolbar.
   - The drawing rail follows the engine's reference host rail (`examples/yfinance/src/rail.js` in openalgo-charts); change both together or they drift.
-  - Live light, live dark and analyzer (violet accent) all come from the theme tokens through `lib/trading/chartTheme.ts` and `index.css`, with no palette in a component; check a visual change in all three, and keep the theme toggle disabled in analyzer as in the navbar.
+  - Live light, live dark and analyzer (cyan accent) all come from the theme tokens through `lib/trading/chartTheme.ts` and `index.css`, with no palette in a component; check a visual change in all three, and keep the theme toggle disabled in analyzer as in the navbar.
   - Keep the toolbar's `data-toolbar-pane` attribute, because the browser harness reads it.
 - Bumping `openalgo-charts` or `openalgo-script` updates its skill in the same change (the `version-bump` skill has both procedures).
 

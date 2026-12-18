@@ -1,7 +1,7 @@
 /**
  * Bridges the app's shadcn CSS theme tokens into an openalgo-charts `ChartTheme`
  * so the canvas chrome (background, grid, axes, crosshair) matches whatever
- * theme the app is in: live light, live dark, or the analyzer violet palette.
+ * theme the app is in: live light, live dark, or the analyzer petrol palette.
  *
  * Tokens are oklch, which the canvas color parser doesn't read; we resolve each
  * to a plain rgb() string by painting it onto a 1×1 canvas and reading the pixel
