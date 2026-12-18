@@ -119,12 +119,12 @@ def forget_account() -> None:
     """Forget every kept read of the account, keep none that is running now, and
     keep none for :data:`ORDER_SETTLE_S`."""
     global _last_order_at
-    _last_order_at = time.time()
+    _last_order_at = time.monotonic()
     _account_cache.invalidate()
 
 
 def _keeps(cache: LockedTTLCache) -> bool:
-    return cache is not _account_cache or time.time() - _last_order_at >= ORDER_SETTLE_S
+    return cache is not _account_cache or time.monotonic() - _last_order_at >= ORDER_SETTLE_S
 
 
 def _order_topics() -> set[str]:
@@ -192,8 +192,9 @@ def _read_once(
     cache: LockedTTLCache, key: str | None, ttl_s: float, load: Callable[[], ViewAnswer]
 ) -> ViewAnswer:
     """A kept answer, else one read per key at a time whose answer the reads
-    waiting on it share. A read that waited :data:`FLIGHT_WAIT_S` runs on its own."""
-    if key is None:
+    waiting on it share. A read that waited :data:`FLIGHT_WAIT_S` runs on its own,
+    and a read that will not be kept runs at once."""
+    if key is None or not _keeps(cache):
         return load()
     kept = _kept(cache, key, ttl_s)
     if kept is not None:
@@ -204,8 +205,7 @@ def _read_once(
             return kept
         generation = cache.generation
         answer = load()
-        if _keeps(cache):
-            cache.fill(key, answer, generation)
+        cache.fill(key, answer, generation)
         return answer
 
 

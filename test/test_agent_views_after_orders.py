@@ -177,7 +177,9 @@ def account(monkeypatch):
         monkeypatch.setattr(module, "get_analyze_mode", analyze_mode, raising=False)
         monkeypatch.setattr(module, "import_broker_module", lambda _broker: FAKE_BROKER)
     monkeypatch.setattr(sandbox_service, "sandbox_place_order", _sandbox_placed)
-    monkeypatch.setattr(view_reads, "time", SimpleNamespace(time=lambda: 1_000_000.0))
+    monkeypatch.setattr(
+        view_reads, "time", SimpleNamespace(time=lambda: 1e6, monotonic=lambda: 1e6)
+    )
     view_reads.clear_cache()
     yield state
     view_reads.clear_cache()

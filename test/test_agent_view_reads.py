@@ -491,7 +491,9 @@ def _order_events() -> list[type[OrderEvent]]:
 def clock(monkeypatch):
     """The time view reads see; it moves only when a test moves it."""
     now = SimpleNamespace(at=1_000_000.0)
-    monkeypatch.setattr(view_reads, "time", SimpleNamespace(time=lambda: now.at))
+    monkeypatch.setattr(
+        view_reads, "time", SimpleNamespace(time=lambda: now.at, monotonic=lambda: now.at)
+    )
     return now
 
 
