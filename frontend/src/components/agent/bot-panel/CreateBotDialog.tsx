@@ -158,7 +158,7 @@ function ImportFileButton({ onFile }: { onFile: (file: File) => void }) {
       <input
         ref={input}
         type="file"
-        accept=".json,application/json"
+        accept=".zip,.json,application/zip,application/json"
         aria-label="Bot file"
         className="hidden"
         onChange={(event) => {

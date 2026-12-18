@@ -16,6 +16,8 @@ dialog of the Connectors section.
 * :func:`add` with ``sign_in_later`` saves an OAuth connector switched on and
   not signed in, after the probe found the server and its sign-in. It offers
   no tool until the trader signs in.
+* :func:`add` with ``auto`` gets access with the trader's client ID and
+  secret, tests the connector with it, and saves both only when it answers.
 
 Security invariants
 -------------------
@@ -35,7 +37,8 @@ Security invariants
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -162,13 +165,15 @@ def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
 
     Returns:
         ``({url, host, detected, registration, client_id_metadata_document,
-        name, server_info}, metadata)``; the metadata is None unless the
-        server asked for a sign-in it describes. ``detected`` is ``oauth`` when
-        the server asked for a sign-in it describes, ``header`` when it refused
-        with a 401 or 403 for want of a credential otherwise, and ``none`` when
-        it answered. A 403 is looked into for a sign-in only when it offers
-        Bearer, so a key server's 403 starts no OAuth discovery. ``name`` is
-        the server's own title or name, else its host.
+        client_credentials, name, server_info}, metadata)``; the metadata is
+        None unless the server asked for a sign-in it describes. ``detected``
+        is ``oauth`` when the server asked for a browser sign-in it describes,
+        ``auto`` when it only gives apps their own access with a client ID and
+        secret, ``header`` when it refused with a 401 or 403 for want of a
+        credential otherwise, and ``none`` when it answered. A 403 is looked
+        into for a sign-in only when it offers Bearer, so a key server's 403
+        starts no OAuth discovery. ``name`` is the server's own title or name,
+        else its host.
 
     Raises:
         StoreError: The address is refused, or did not answer as MCP: any
@@ -180,6 +185,7 @@ def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
     detected = store.AUTH_NONE
     registration = False
     metadata_document = False
+    client_credentials = False
     meta = None
     if not check.ok:
         if not _refused_for_want_of_a_credential(check):
@@ -188,9 +194,10 @@ def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
         if meta is None:
             detected = store.AUTH_HEADER
         else:
-            detected = store.AUTH_OAUTH
-            registration = bool(meta.registration_endpoint)
-            metadata_document = bool(meta.client_id_metadata_document)
+            detected = store.AUTH_OAUTH if meta.browser else store.AUTH_AUTO
+            registration = meta.browser and bool(meta.registration_endpoint)
+            metadata_document = meta.browser and meta.client_id_metadata_document
+            client_credentials = meta.client_credentials
     info = dict(check.server_info)
     found = {
         "url": checked,
@@ -198,6 +205,7 @@ def look(url: Any) -> tuple[dict[str, Any], oauth.AuthMetadata | None]:
         "detected": detected,
         "registration": registration,
         "client_id_metadata_document": metadata_document,
+        "client_credentials": client_credentials,
         "name": info.get("title") or info.get("name") or host,
         "server_info": info,
     }
@@ -246,19 +254,49 @@ def _save_tested(draft: store.CustomDraft, check: mcp_client.ServerCheck) -> sto
     return row
 
 
+def _add_auto(body: Mapping[str, Any]) -> store.ConnectorRow:
+    draft = _draft(body, store.AUTH_AUTO)
+    client = oauth.own_client(body.get("client"))
+    if client is None or not client.secret:
+        raise StoreError(oauth.NEEDS_SECRET)
+    with _holding(draft.key):
+        if store.get_row(draft.key) is not None:
+            raise StoreError(f"A connector called {draft.key} already exists.", 409)
+        access = oauth.fetch_client_access(draft.url, client)
+        headers = {**draft.headers, "Authorization": access.authorization}
+        check = _check(draft.key, draft.title, draft.url, oauth_on=False, headers=headers)
+        if not check.ok:
+            raise StoreError(check.message or NOT_MCP, 422)
+        try:
+            oauth.save_client_access(draft.key, access)
+        except (StoreUnavailable, TimeoutError):
+            raise StoreError(
+                "OpenAlgo could not save the connector just now. Try again.", 503
+            ) from None
+        try:
+            return _save_tested(draft, check)
+        except StoreError:
+            oauth_store.delete(draft.key)
+            raise
+
+
 def add(body: Mapping[str, Any]) -> store.ConnectorRow:
-    """Add a connector that signs in with a key, not at all, or later.
+    """Add a connector that signs in with a key, not at all, later, or with Auto-connect.
 
     Args:
         body: ``{url, title?, key?, description?, use_for?, headers?,
-            auth_method, sign_in_later?}``. ``oauth`` needs ``sign_in_later``;
-            otherwise it goes through :func:`start_sign_in`.
+            auth_method, sign_in_later?, client?, client_id_metadata_document?}``.
+            ``oauth`` needs ``sign_in_later``; otherwise it goes through
+            :func:`start_sign_in`. ``auto`` needs ``client: {id, secret}``.
 
     Raises:
         StoreError: A field is refused, or the server did not answer; nothing
             was saved.
+        oauth.SignInError: Auto-connect got no access with that client.
     """
     method = _method(body)
+    if method == store.AUTH_AUTO:
+        return _add_auto(body)
     later = body.get("sign_in_later") is True
     if method == store.AUTH_OAUTH and not later:
         raise StoreError("Sign in first: a connector that signs in is saved once you have.", 409)
@@ -277,12 +315,16 @@ def add(body: Mapping[str, Any]) -> store.ConnectorRow:
         if draft.headers:
             raise StoreError("A connector that signs in later sends no header of its own yet.")
         client = oauth.own_client(body.get("client"))
+        document = body.get("client_id_metadata_document") is True
+        if client is not None and document:
+            raise StoreError("Choose one OAuth client.")
         store.save_custom(draft, enabled=True)
         try:
             oauth.require_sign_in(
                 draft.key,
                 draft.url,
                 client=client,
+                client_document=document,
                 issuer=meta.issuer,
                 token_endpoint=meta.token_endpoint,
             )
@@ -354,6 +396,16 @@ def _waiting_locked(key: str) -> bool:
 
 def _clean_slate(key: str) -> None:
     """Drop a sign-in left under a key no connector holds, such as one a restart cut short."""
+    with _holding(key):
+        pass
+
+
+@contextmanager
+def _holding(key: str) -> Iterator[None]:
+    """Hold ``key`` against every other add until the block ends.
+
+    A sign-in left under ``key`` by no connector is dropped first.
+    """
     _forget_where(_cannot_finish)
     with _lock:
         if key in _finishing:
@@ -369,12 +421,15 @@ def _clean_slate(key: str) -> None:
     try:
         if store.get_row(key) is None:
             oauth_store.delete(key)
+        yield
     finally:
         with _lock:
             _finishing.discard(key)
 
 
-def start_sign_in(body: Mapping[str, Any], *, owner: str, origin: str) -> dict[str, Any]:
+def start_sign_in(
+    body: Mapping[str, Any], *, owner: str, origin: str, client_document: str | None = None
+) -> dict[str, Any]:
     """Sign a new OAuth connector in before it is saved.
 
     Args:
@@ -383,6 +438,8 @@ def start_sign_in(body: Mapping[str, Any], *, owner: str, origin: str) -> dict[s
             client.
         owner: The browser session's sign-in owner token.
         origin: Where the browser comes back.
+        client_document: OpenAlgo's client ID metadata document address, to
+            sign in as that client.
 
     Returns:
         ``{key, sign_in}``: the key the connector will be saved under and the
@@ -396,9 +453,17 @@ def start_sign_in(body: Mapping[str, Any], *, owner: str, origin: str) -> dict[s
         raise StoreError("Only a connector that signs in with OAuth signs in before it is saved.")
     draft = _draft(body, store.AUTH_OAUTH)
     client = oauth.own_client(body.get("client"))
+    if client is not None and client_document:
+        raise StoreError("Choose one OAuth client.")
     _clean_slate(draft.key)
     status = oauth.start(
-        draft.key, draft.url, owner=owner, origin=origin, client=client, title=draft.title
+        draft.key,
+        draft.url,
+        owner=owner,
+        origin=origin,
+        client=client,
+        title=draft.title,
+        client_document=client_document,
     )
     with _lock:
         _pending[status["flow_id"]] = _Pending(

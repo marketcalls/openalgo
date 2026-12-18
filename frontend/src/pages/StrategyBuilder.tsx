@@ -64,6 +64,7 @@ import {
   contractPriceKey,
   type ListedOptionChainResponse,
   parseFinitePrice,
+  positionLegGreeks,
   resolveOptionContract,
 } from '@/lib/strategyContracts'
 import {
@@ -1016,8 +1017,8 @@ export default function StrategyBuilder() {
       return Math.max(0, activeChain.expiry_ts * 1000 - marketClock) / 86_400_000
     }
     const expiryCode = normalizeExpiryCode(selectedExpiry)
-    return daysToExpiry(expiryCode, new Date(marketClock))
-  }, [selectedExpiry, activeChain?.expiry_ts, marketClock])
+    return daysToExpiry(expiryCode, new Date(marketClock), optionExchangeFor(selectedExchange))
+  }, [selectedExpiry, selectedExchange, activeChain?.expiry_ts, marketClock])
 
   // For the payoff curve: "At Expiry" uses the NEAREST leg's days-to-expiry
   // so calendar / diagonal spreads render correctly (the far leg retains
@@ -1094,15 +1095,7 @@ export default function StrategyBuilder() {
       const snapshot = leg.exchange
         ? liveContractsByKey.get(contractPriceKey(leg.exchange, leg.symbol))
         : undefined
-      const contract = snapshot?.contract
-      greeks[leg.id] = {
-        legId: leg.id,
-        iv: contract?.implied_volatility ?? (leg.iv > 0 ? leg.iv : null),
-        delta: contract?.delta ?? leg.marketGreeks?.delta ?? null,
-        gamma: contract?.gamma ?? leg.marketGreeks?.gamma ?? null,
-        theta: contract?.theta ?? leg.marketGreeks?.theta ?? null,
-        vega: contract?.vega ?? leg.marketGreeks?.vega ?? null,
-      }
+      greeks[leg.id] = positionLegGreeks(leg, snapshot?.contract)
     }
     return greeks
   }, [legs, liveContractsByKey])

@@ -88,8 +88,11 @@ The script:
 5. `docker compose restart` for that instance — the container's
    `start.sh` runs `migrate_all.py` automatically before gunicorn
    comes back up, so schema changes apply
-6. Probes the discovery / JWKS / healthz endpoints over the configured
-   `MCP_PUBLIC_URL`
+6. If the nginx site named after the domain still denies `/.well-known/`,
+   backs it up, changes that one rule, checks it with `nginx -t` and
+   reloads nginx (the backup goes back if nginx refuses the change)
+7. Probes the discovery / JWKS / healthz endpoints over the configured
+   `MCP_PUBLIC_URL`; both discovery documents must answer 200
 
 **Multi-instance**: re-run for each domain. Each instance gets its
 own OAuth signing keys (under the per-container `keys/` volume), its
@@ -108,12 +111,45 @@ MCP_HTTP_CORS_ORIGINS = 'https://claude.ai,https://chatgpt.com'
 
 Then `cd /opt/openalgo/<domain> && docker compose restart`.
 
+### Docker: OAuth discovery answers 403
+
+Hosted clients read the OAuth metadata under `/.well-known/` before they
+connect. Some nginx sites written by `install-docker.sh` deny every path
+holding `/.`, which includes `/.well-known/`, and ChatGPT then says the
+server does not implement OAuth. Check from any machine:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://yourdomain.com/.well-known/oauth-protected-resource
+curl -s -o /dev/null -w '%{http_code}\n' https://yourdomain.com/.well-known/oauth-authorization-server
+```
+
+Both must print `200`. If they print `403`, open
+`/etc/nginx/sites-available/yourdomain.com` and change
+
+```
+location ~ /\. {
+```
+
+to
+
+```
+location ~ /\.(?!well-known/) {
+```
+
+then run `sudo nginx -t && sudo systemctl reload nginx`. `/.env`, `/.git`
+and other dot paths stay denied. Running `enable-remote-mcp-docker.sh`
+makes the same change, but it also sets the four MCP keys back to its
+defaults (approval on, order placement off).
+
 ### Steps for fresh installs
 
-The four install scripts in this folder don't yet ship with an
-inline "enable MCP at install time?" prompt — that's a follow-up.
-For now: run the appropriate enabler immediately after the install
-script completes. The enablers handle everything else.
+`install.sh`, `install-multi.sh` and `install-docker.sh` ask whether
+to enable Remote MCP. On a yes they ask one more question,
+"Allow AI clients connected through Remote MCP to place, modify and
+cancel live orders? (y/N)", and only a yes turns order placement on.
+Approval of new connectors stays on either way.
+`install-docker-multi-custom-ssl.sh` does not ask: run the Docker
+enabler after it completes.
 
 ### What's NOT enabled by default
 
@@ -121,9 +157,17 @@ script completes. The enablers handle everything else.
   default keeps order placement OFF even after the master switch is
   on. MCP starts read-only. Flip the env var only after reading the
   threat-model section below.
-- **DCR auto-approval** — `MCP_OAUTH_REQUIRE_APPROVAL=True` means the
+- **DCR auto-approval**: `MCP_OAUTH_REQUIRE_APPROVAL=True` means the
   admin must explicitly approve every newly registered MCP client
-  before it can complete the OAuth dance.
+  before it can complete the OAuth dance. Without it, anyone can
+  register a connector under any name that sends the sign-in to
+  their own site, then send the trader a link to approve it.
+  A registration with the same name and redirect URIs as a client
+  you approved is approved with it, so reconnecting does not wait.
+
+A `.env` without either key behaves the same way: the code treats
+a missing or unreadable value as approval on and order placement
+off.
 
 ---
 
@@ -266,7 +310,11 @@ This is **not** automated — but it's the same pattern as the existing
    - Open **Admin → Remote MCP** (`/admin/remote-mcp`)
    - The new client appears in the **Pending approvals** card with the
      name the hosted client supplied (e.g. *"ChatGPT MCP Connector"*)
-   - Verify the timestamp + name, then click **Approve**
+     and the address it sends the sign-in back to
+   - Verify the timestamp, the name and the address, then click
+     **Approve**. A card whose address is not Claude, ChatGPT,
+     OpenAI or your own computer carries a warning: approve it only
+     if you added this connector yourself in the last few minutes.
 
    The same page also lists already-approved clients, the audit log
    over `log/mcp.jsonl`, and a **Kill switch** that revokes every

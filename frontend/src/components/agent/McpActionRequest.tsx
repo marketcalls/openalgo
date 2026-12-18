@@ -31,7 +31,7 @@ export function McpActionRequest({ args }: { args: Record<string, unknown> }) {
       <p className="text-xs font-medium text-foreground">
         Send a request to {name || 'a connector'}
       </p>
-      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs">
+      <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
         <dt className="text-muted-foreground">Connector</dt>
         <dd className="break-all">
           {name || 'not named'}

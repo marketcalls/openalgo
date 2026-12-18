@@ -5,7 +5,8 @@
  * there were and what they were: `5 steps · Cm get equity stocks ×4, Get
  * quotes`. A call that failed or is still running stands on its own, so it is
  * never hidden behind a summary. Each step opens to its status, the tool it
- * ran, its input and its result.
+ * ran, its input and its result. A call made before the model had the tool's
+ * schema only loaded that schema: it stands on its own too, grey, not failed.
  *
  * A turn can make dozens of calls with large results while tokens stream in at
  * frame rate, so a step's details are built only once it is opened, a result is
@@ -14,12 +15,14 @@
  * Nothing here is trusted as markup. Every value is rendered as text, so a tool
  * result carrying HTML or a prompt-injection payload is displayed rather than
  * interpreted. The media a connector's answer carried shows under its result,
- * loaded from this server (`MediaItems`).
+ * loaded from this server (`MediaItems`). A call that showed its connector's
+ * own view is that view's card (`McpAppCard`), under one line for the calls to
+ * the same connector before it.
  */
 
-import { Check, ChevronRight, Circle, Loader2, X } from 'lucide-react'
+import { BookOpen, Check, ChevronRight, Circle, Loader2, Search, X } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
-import type { ToolCall } from '@/api/agent'
+import type { AgentMcpApp, ToolCall } from '@/api/agent'
 import {
   Table,
   TableBody,
@@ -28,9 +31,24 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { describeRun, groupToolSteps, toolStepLabel, toolStepName } from '@/lib/agent/toolStepLabel'
+import {
+  DECLINED_STEP_STATUS,
+  describeDrawing,
+  describeRun,
+  describeUsed,
+  groupToolSteps,
+  isDeclinedStep,
+  isLoadedStep,
+  isMisnamedStep,
+  LOADED_STEP_LABEL,
+  MISNAMED_STEP_LABEL,
+  toolStepLabel,
+  toolStepName,
+} from '@/lib/agent/toolStepLabel'
+import { useViewHost } from '@/lib/agent/viewScope'
 import { cn } from '@/lib/utils'
 import { MediaItems } from './MediaItems'
+import { McpAppCard } from './mcpApps/McpAppCard'
 
 /** Rows beyond this are not drawn: a step shows a result, it is not a report. */
 const MAX_TABLE_ROWS = 25
@@ -156,12 +174,29 @@ function TextBox({ text }: { text: string }) {
   )
 }
 
+/** The label of a call that ran nothing and is not a failure, or null for any other call. */
+function neutralLabel(tool: ToolCall): string | null {
+  if (isLoadedStep(tool)) return LOADED_STEP_LABEL
+  if (isMisnamedStep(tool)) return MISNAMED_STEP_LABEL
+  return null
+}
+
+/** A call that ran nothing and did not fail: neutral, whatever its `ok`. */
+function ranNothing(tool: ToolCall): boolean {
+  return neutralLabel(tool) !== null || isDeclinedStep(tool)
+}
+
 function stepStatus(tool: ToolCall, live: boolean): string {
   if (tool.ok === undefined) return live ? 'Running' : 'No result'
+  if (isDeclinedStep(tool)) return DECLINED_STEP_STATUS
+  if (neutralLabel(tool) !== null) return 'Nothing ran'
   return tool.ok ? 'Completed' : 'Failed'
 }
 
 function StatusIcon({ tool, live }: { tool: ToolCall; live: boolean }) {
+  if (isLoadedStep(tool)) return <BookOpen className="h-3.5 w-3.5" aria-hidden />
+  if (isMisnamedStep(tool)) return <Search className="h-3.5 w-3.5" aria-hidden />
+  if (isDeclinedStep(tool)) return <Circle className="h-3.5 w-3.5" aria-hidden />
   if (tool.ok === undefined) {
     return live ? (
       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
@@ -177,13 +212,21 @@ function StatusIcon({ tool, live }: { tool: ToolCall; live: boolean }) {
 
 function statusLine(tool: ToolCall, live: boolean): string {
   const status = stepStatus(tool, live)
-  const duration = tool.ok === undefined ? '' : formatDuration(tool.duration)
+  const duration = tool.ok === undefined || ranNothing(tool) ? '' : formatDuration(tool.duration)
   return duration ? `${status} in ${duration}` : status
 }
 
 function noResultText(tool: ToolCall, live: boolean): string {
   if (tool.ok !== undefined) return 'No output was recorded for this call.'
   return live ? 'Waiting for the tool to finish.' : 'No result'
+}
+
+function stepLabel(tool: ToolCall): string {
+  return neutralLabel(tool) ?? toolStepLabel(tool)
+}
+
+function failedStep(tool: ToolCall): boolean {
+  return tool.ok === false && !ranNothing(tool)
 }
 
 function StepResult({ tool, live }: StepProps) {
@@ -199,7 +242,7 @@ function StepDetails({ tool, label, live }: StepProps & { label: string }) {
   const name = toolStepName(tool)
   return (
     <div className="space-y-3 border-t border-border p-3 text-muted-foreground">
-      <div className={cn('text-[11px] font-medium', tool.ok === false && 'text-destructive')}>
+      <div className={cn('text-[11px] font-medium', failedStep(tool) && 'text-destructive')}>
         {statusLine(tool, live)}
       </div>
       {name !== label && (
@@ -244,18 +287,22 @@ function sameStep(a: StepProps, b: StepProps): boolean {
     a.tool.id === b.tool.id &&
     a.tool.name === b.tool.name &&
     a.tool.ok === b.tool.ok &&
+    a.tool.misnamed === b.tool.misnamed &&
+    a.tool.declined === b.tool.declined &&
+    a.tool.loaded === b.tool.loaded &&
     a.tool.duration === b.tool.duration &&
     a.tool.args === b.tool.args &&
     a.tool.result === b.tool.result &&
-    a.tool.media === b.tool.media
+    a.tool.media === b.tool.media &&
+    a.tool.app === b.tool.app
   )
 }
 
 const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
   const [open, setOpen] = useState(false)
-  const label = toolStepLabel(tool)
+  const label = stepLabel(tool)
   const status = stepStatus(tool, live)
-  const failed = tool.ok === false
+  const failed = failedStep(tool)
   return (
     <div
       className={cn(
@@ -290,10 +337,13 @@ const ToolStep = memo(function ToolStep({ tool, live }: StepProps) {
 
 interface RunProps {
   tools: readonly ToolCall[]
+  /** The connector whose view these calls led to: the line reads `Used <connector>: ...`. */
+  connector?: string
 }
 
 function sameRun(a: RunProps, b: RunProps): boolean {
   return (
+    a.connector === b.connector &&
     a.tools.length === b.tools.length &&
     a.tools.every((tool, index) =>
       sameStep({ tool, live: false }, { tool: b.tools[index], live: false })
@@ -301,9 +351,12 @@ function sameRun(a: RunProps, b: RunProps): boolean {
   )
 }
 
-const ToolRun = memo(function ToolRun({ tools }: RunProps) {
+const ToolRun = memo(function ToolRun({ tools, connector }: RunProps) {
   const [open, setOpen] = useState(false)
-  const summary = useMemo(() => describeRun(tools), [tools])
+  const summary = useMemo(
+    () => (connector === undefined ? describeRun(tools) : describeUsed(connector, tools)),
+    [connector, tools]
+  )
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
       <button
@@ -329,11 +382,81 @@ const ToolRun = memo(function ToolRun({ tools }: RunProps) {
   )
 }, sameRun)
 
+/** The one line a view shows while the model is still drawing it. */
+function DrawingLine({ connector, step }: { connector: string; step: number }) {
+  return (
+    <output className={PILL}>
+      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+      <span className="min-w-0 max-w-[480px] truncate font-medium leading-5">
+        {describeDrawing(connector, step)}
+      </span>
+    </output>
+  )
+}
+
+/**
+ * A call's connector view, in place of its step, with the calls to the same
+ * connector before it on one line. Where there is no chat to keep the view in,
+ * the calls show as steps.
+ */
+function AppItem({ tool, app, used }: { tool: ToolCall; app: AgentMcpApp; used: ToolCall[] }) {
+  const { conversationId } = useViewHost()
+  if (conversationId === null) return <ToolRun tools={[...used, tool]} />
+  return (
+    <>
+      {used.length > 0 && <ToolRun tools={used} connector={app.server_title} />}
+      <McpAppCard app={app} />
+    </>
+  )
+}
+
+export interface McpAppCardsProps {
+  /** In dispatch order. */
+  tools: readonly ToolCall[]
+  /** True while the turn streams. */
+  live?: boolean
+  /** The answer's length so far, in UTF-16 code units. */
+  textLength?: number
+}
+
+/**
+ * The turn's connector views alone, each under its line of the calls before
+ * it, for a chat whose tool steps are hidden.
+ *
+ * @param tools - The turn's calls, in dispatch order.
+ * @param live - Whether the turn streams.
+ * @param textLength - The answer's length so far.
+ */
+export function McpAppCards({ tools, live = false, textLength = 0 }: McpAppCardsProps) {
+  const { conversationId } = useViewHost()
+  const views = useMemo(
+    () =>
+      groupToolSteps(tools, live, textLength).filter(
+        (item) => item.kind === 'app' || item.kind === 'drawing'
+      ),
+    [tools, live, textLength]
+  )
+  if (conversationId === null || views.length === 0) return null
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-1">
+      {views.map((item) =>
+        item.kind === 'app' ? (
+          <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
+        ) : item.kind === 'drawing' ? (
+          <DrawingLine key={item.id} connector={item.connector} step={item.step} />
+        ) : null
+      )}
+    </div>
+  )
+}
+
 export interface ToolTimelineProps {
   /** In dispatch order. A call with no `ok` has not finished. */
   tools: readonly ToolCall[]
   /** True while the turn streams, when an unfinished call is still running. */
   live?: boolean
+  /** The answer's length so far, in UTF-16 code units. */
+  textLength?: number
   className?: string
 }
 
@@ -342,19 +465,28 @@ export interface ToolTimelineProps {
  *
  * @param tools - In dispatch order.
  * @param live - Whether the turn is still streaming.
+ * @param textLength - The answer's length so far.
  */
-export function ToolTimeline({ tools, live = false, className }: ToolTimelineProps) {
-  const items = useMemo(() => groupToolSteps(tools), [tools])
+export function ToolTimeline({
+  tools,
+  live = false,
+  textLength = 0,
+  className,
+}: ToolTimelineProps) {
+  const items = useMemo(() => groupToolSteps(tools, live, textLength), [tools, live, textLength])
   if (items.length === 0) return null
   return (
     <div className={cn('flex min-w-0 flex-col items-start gap-1', className)}>
-      {items.map((item) =>
-        item.kind === 'run' ? (
-          <ToolRun key={item.id} tools={item.tools} />
-        ) : (
-          <ToolStep key={item.tool.id} tool={item.tool} live={live} />
-        )
-      )}
+      {items.map((item) => {
+        if (item.kind === 'run') return <ToolRun key={item.id} tools={item.tools} />
+        if (item.kind === 'drawing') {
+          return <DrawingLine key={item.id} connector={item.connector} step={item.step} />
+        }
+        if (item.kind === 'app') {
+          return <AppItem key={item.tool.id} tool={item.tool} app={item.app} used={item.used} />
+        }
+        return <ToolStep key={item.tool.id} tool={item.tool} live={live} />
+      })}
     </div>
   )
 }

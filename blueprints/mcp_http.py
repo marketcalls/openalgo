@@ -60,6 +60,12 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 from limiter import limiter
 from utils import runtime, stream_registry
 from utils.logging import get_logger
+from utils.mcp_oauth_policy import (
+    ORDER_PLACEMENT_OFF_MESSAGE,
+    SCOPE_WRITE_ORDERS,
+    order_placement_allowed,
+    usable_scopes,
+)
 from utils.oauth_tokens import AccessTokenError, claims_have_scope, verify_access_token
 
 logger = get_logger(__name__)
@@ -741,7 +747,7 @@ def mcp_dispatch():
     if method == "tools/list":
         from utils.mcp_tool_registry import list_tools_for_scopes
 
-        names = list_tools_for_scopes(granted_scopes)
+        names = list_tools_for_scopes(usable_scopes(granted_scopes))
         tools = [_tool_descriptor(n) for n in names]
         return _jsonrpc_result(rpc_id, {"tools": tools})
 
@@ -836,6 +842,31 @@ def _tool_descriptor(name: str) -> dict[str, Any]:
     return descriptor
 
 
+def _audit_refused_call(
+    *,
+    jti: str | None,
+    client_id: str,
+    tool_name: str,
+    scope: str,
+    arguments: dict[str, Any],
+    outcome: str,
+) -> None:
+    """Record a tool call that was refused before it ran."""
+    _audit_log(
+        {
+            "ts": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+            "jti": jti,
+            "client_id": client_id,
+            "tool": tool_name,
+            "scope": scope,
+            "params_hash": _params_hash(arguments),
+            "duration_ms": 0,
+            "outcome": outcome,
+            "request_ip": request.remote_addr,
+        }
+    )
+
+
 def _dispatch_tool_call(
     *,
     rpc_id: Any,
@@ -866,6 +897,23 @@ def _dispatch_tool_call(
     needed = required_scope(tool_name)
     if needed is None:
         return _jsonrpc_error(rpc_id, -32601, f"Unknown tool: {tool_name}")
+    # Security invariant: the switch is read at every call, whatever the token
+    # says, so a token issued while order placement was on places nothing.
+    if needed == SCOPE_WRITE_ORDERS and not order_placement_allowed():
+        _audit_refused_call(
+            jti=jti,
+            client_id=client_id,
+            tool_name=tool_name,
+            scope=needed,
+            arguments=arguments,
+            outcome="order_placement_off",
+        )
+        return _jsonrpc_error(
+            rpc_id,
+            -32000,
+            "order_placement_off",
+            data={"reason": ORDER_PLACEMENT_OFF_MESSAGE, "retry_safe": False},
+        )
     if not claims_have_scope({"scope": " ".join(granted_scopes)}, needed):
         # Don't leak the required scope value back to the client beyond
         # the WWW-Authenticate challenge — fold it into the JSON-RPC
@@ -880,18 +928,13 @@ def _dispatch_tool_call(
     # the quota so a refused call does not use up the token's budget, and
     # before the pre-write notice so nothing reports an order that never ran.
     if not _claim_tool_call():
-        _audit_log(
-            {
-                "ts": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-                "jti": jti,
-                "client_id": client_id,
-                "tool": tool_name,
-                "scope": needed,
-                "params_hash": _params_hash(arguments),
-                "duration_ms": 0,
-                "outcome": "busy",
-                "request_ip": request.remote_addr,
-            }
+        _audit_refused_call(
+            jti=jti,
+            client_id=client_id,
+            tool_name=tool_name,
+            scope=needed,
+            arguments=arguments,
+            outcome="busy",
         )
         return _jsonrpc_error(
             rpc_id,
@@ -924,8 +967,6 @@ def _run_tool_call(
     jti: str | None,
 ):
     """Check the quota, run one tool and audit it. Holds a tool-call slot."""
-    from utils.mcp_tool_registry import SCOPE_WRITE_ORDERS
-
     # Per-token-per-scope rate limit (security review finding C-2).
     # The dispatcher-level @limiter.limit on mcp_dispatch caps the
     # gross rate per JTI; this adds a tighter cap specifically on

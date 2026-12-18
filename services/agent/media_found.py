@@ -1,9 +1,20 @@
-"""The images, videos and audio a connector's answer carries.
+"""The images, videos and audio a connector's answer carries, and the addresses it names.
 
 A connector that makes media (fal's image and video models, for one) answers a
-``tools/call`` with the media itself, as a base64 block, or with an address to
-fetch it from. This module finds both in the answer and nowhere else. It does
-no I/O: :mod:`services.agent.media_store` fetches and keeps what is found here.
+``tools/call`` with the media itself, as a base64 block, with a link the MCP
+structure marks as media, or with an address somewhere in its text. This module
+reads both kinds of answer and nowhere else. It does no I/O:
+:mod:`services.agent.media_store` fetches and keeps what is shown.
+
+What the server marks as media (:func:`in_answer`) is shown by itself: an
+``image`` or ``audio`` block with data, a ``resource`` with a media blob, and a
+``resource_link`` or ``resource`` address whose declared type, or else its
+ending, is one kept here. An address in the answer's text, in a resource's text
+or in ``structuredContent`` (:func:`links_in_answer`) is never shown by itself:
+a model's schema, a search result or a history listing names sample and
+thumbnail addresses beside the real output, and nothing in the text says which
+is which. Those addresses are only recorded, for the bot to choose from
+(:mod:`services.agent.media_links`).
 
 Security invariants
 -------------------
@@ -14,7 +25,8 @@ Security invariants
 * **An address the call itself sent is not taken back.** A server may echo its
   arguments (the prompt, an input image) in its answer, and those are the
   model's words. An address found in the answer whose scheme, host and path
-  appear in the call's arguments is dropped, whatever its query.
+  appear in the call's arguments is dropped, whatever its query, from what is
+  shown and from what is recorded.
 * **https only, and only the listed types.** No SVG, which can carry script.
 """
 
@@ -24,7 +36,7 @@ import base64
 import binascii
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -33,6 +45,7 @@ from urllib.parse import urlsplit
 __all__ = [
     "AUDIO",
     "IMAGE",
+    "MAX_LINKS_PER_ANSWER",
     "MAX_PER_ANSWER",
     "MEDIA_TYPES",
     "VIDEO",
@@ -40,7 +53,9 @@ __all__ = [
     "alt_text",
     "in_answer",
     "kind_of",
+    "links_in_answer",
     "media_type",
+    "one_line",
 ]
 
 IMAGE = "image"
@@ -75,7 +90,7 @@ _ALIASES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-#: The path endings an address in a text answer is taken for.
+#: The path endings an address is taken for when no type is declared for it.
 _EXTENSIONS: Mapping[str, str] = MappingProxyType(
     {
         ".png": "image/png",
@@ -92,6 +107,10 @@ _EXTENSIONS: Mapping[str, str] = MappingProxyType(
 #: Most items one answer may show. A history listing can name dozens of past
 #: generations, and every one would be a download.
 MAX_PER_ANSWER = 8
+
+#: Most addresses one answer's text may add to the chat's record. Recording one
+#: fetches nothing, but a listing can name hundreds.
+MAX_LINKS_PER_ANSWER = 32
 
 #: Strings looked through inside ``structuredContent``, and how deep.
 _MAX_STRINGS = 5000
@@ -215,46 +234,48 @@ def _in_text(text: str) -> Iterator[MediaRef]:
             yield MediaRef(MEDIA_TYPES[found], found, url=url)
 
 
-def _resource(item: Mapping[str, Any]) -> Iterator[MediaRef]:
+def _resource(item: Mapping[str, Any]) -> MediaRef | None:
     resource = item.get("resource")
     if not isinstance(resource, Mapping):
-        return
+        return None
     declared = resource.get("mimeType")
     if resource.get("blob") is not None:
-        found = _block_data(declared, resource.get("blob"))
-    else:
-        found = _linked(resource.get("uri"), declared)
-    if found is not None:
-        yield found
-    if isinstance(resource.get("text"), str):
-        yield from _in_text(resource["text"])
+        return _block_data(declared, resource.get("blob"))
+    return _linked(resource.get("uri"), declared)
 
 
-def _in_item(item: Mapping[str, Any]) -> Iterator[MediaRef]:
+def _marked(item: Mapping[str, Any]) -> MediaRef | None:
+    """The media one content item is, by its MCP type, or None."""
     kind = item.get("type")
-    if kind == "text" and isinstance(item.get("text"), str):
-        yield from _in_text(item["text"])
-    elif kind in (IMAGE, AUDIO):
+    if kind in (IMAGE, AUDIO):
         found = _block_data(item.get("mimeType"), item.get("data"))
-        if found is not None and found.kind == kind:
-            yield found
-    elif kind == "resource":
-        yield from _resource(item)
-    elif kind == "resource_link":
-        found = _linked(item.get("uri"), item.get("mimeType"))
-        if found is not None:
-            yield found
+        return found if found is not None and found.kind == kind else None
+    if kind == "resource":
+        return _resource(item)
+    if kind == "resource_link":
+        return _linked(item.get("uri"), item.get("mimeType"))
+    return None
 
 
-def _everything(content: Any, structured: Any) -> Iterator[MediaRef]:
+def _items(content: Any) -> Iterator[Mapping[str, Any]]:
     if isinstance(content, list):
-        for item in content:
-            if isinstance(item, Mapping):
-                yield from _in_item(item)
+        yield from (item for item in content if isinstance(item, Mapping))
+
+
+def _texts(content: Any, structured: Any) -> Iterator[str]:
+    """Every text an answer carries: its text items, its resources' text, its structured strings."""
+    for item in _items(content):
+        kind = item.get("type")
+        if kind == "text" and isinstance(item.get("text"), str):
+            yield item["text"]
+        elif kind == "resource" and isinstance(item.get("resource"), Mapping):
+            text = item["resource"].get("text")
+            if isinstance(text, str):
+                yield text
     for count, text in enumerate(_strings(structured)):
         if count >= _MAX_STRINGS:
             return
-        yield from _in_text(text)
+        yield text
 
 
 def _sent_addresses(arguments: Any) -> set[tuple[str, str, str]]:
@@ -272,32 +293,55 @@ def _sent_addresses(arguments: Any) -> set[tuple[str, str, str]]:
     return found
 
 
-def in_answer(content: Any, structured: Any, arguments: Any) -> tuple[MediaRef, ...]:
-    """The media a ``tools/call`` answer carries, in the order it gives them.
+def _first(found: Iterable[MediaRef], arguments: Any, most: int) -> tuple[MediaRef, ...]:
+    """Each address and each block once, none the call sent, at most ``most``."""
+    sent = _sent_addresses(arguments)
+    seen: set[str | bytes] = set()
+    kept: list[MediaRef] = []
+    for ref in found:
+        if ref.url and _address(ref.url) in sent:
+            continue
+        key: str | bytes = ref.url or ref.data
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(ref)
+        if len(kept) >= most:
+            break
+    return tuple(kept)
+
+
+def in_answer(content: Any, arguments: Any) -> tuple[MediaRef, ...]:
+    """The media a ``tools/call`` answer marks as media, in the order it gives them.
 
     Args:
         content: The answer's ``content`` list.
-        structured: Its ``structuredContent``, or None.
         arguments: The arguments the call sent. An address they name is
             never taken back from the answer.
 
     Returns:
         At most :data:`MAX_PER_ANSWER` items, each address and each block once.
     """
-    sent = _sent_addresses(arguments)
-    seen: set[str | bytes] = set()
-    kept: list[MediaRef] = []
-    for found in _everything(content, structured):
-        if found.url and _address(found.url) in sent:
-            continue
-        key: str | bytes = found.url or found.data
-        if key in seen:
-            continue
-        seen.add(key)
-        kept.append(found)
-        if len(kept) >= MAX_PER_ANSWER:
-            break
-    return tuple(kept)
+    marked = (_marked(item) for item in _items(content))
+    return _first((ref for ref in marked if ref is not None), arguments, MAX_PER_ANSWER)
+
+
+def links_in_answer(content: Any, structured: Any, arguments: Any) -> tuple[MediaRef, ...]:
+    """The media addresses an answer names in its text, never shown by themselves.
+
+    Args:
+        content: The answer's ``content`` list: its text items and its
+            resources' text are read.
+        structured: Its ``structuredContent``, or None: every string in it is read.
+        arguments: The arguments the call sent. An address they name is
+            never taken back from the answer.
+
+    Returns:
+        At most :data:`MAX_LINKS_PER_ANSWER` addresses whose path ends in a
+        kept type, each once, in the order the answer names them.
+    """
+    named = (ref for text in _texts(content, structured) for ref in _in_text(text))
+    return _first(named, arguments, MAX_LINKS_PER_ANSWER)
 
 
 def _prompt(value: Any, depth: int = 0) -> str:
@@ -320,6 +364,12 @@ def _prompt(value: Any, depth: int = 0) -> str:
     return ""
 
 
+def one_line(text: str) -> str:
+    """``text`` on one line, cut to at most :data:`MAX_ALT_CHARS` characters."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= MAX_ALT_CHARS else f"{flat[: MAX_ALT_CHARS - 3]}..."
+
+
 def alt_text(arguments: Any, kind: str, source: str) -> str:
     """What an item shows as its description: the call's prompt, else what and whose it is.
 
@@ -331,7 +381,5 @@ def alt_text(arguments: Any, kind: str, source: str) -> str:
     Returns:
         At most :data:`MAX_ALT_CHARS` characters on one line.
     """
-    prompt = " ".join(_prompt(arguments).split())
-    if prompt:
-        return prompt if len(prompt) <= MAX_ALT_CHARS else f"{prompt[: MAX_ALT_CHARS - 3]}..."
-    return f"{kind.capitalize()} from {source or 'a connector'}"
+    prompt = one_line(_prompt(arguments))
+    return prompt or f"{kind.capitalize()} from {source or 'a connector'}"

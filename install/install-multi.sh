@@ -159,6 +159,16 @@ ask_fail2ban() {
     return 0
 }
 
+ask_remote_mcp_orders() {
+    MCP_ALLOW_ORDERS="false"
+    local answer=""
+    read -r -p "Allow AI clients connected through Remote MCP to place, modify and cancel live orders? (y/N): " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) MCP_ALLOW_ORDERS="true" ;;
+    esac
+    return 0
+}
+
 # A real IP address, as Python's ipaddress module reads one
 fail2ban_valid_ip() {
     [ -n "$1" ] && command -v python3 >/dev/null 2>&1 \
@@ -298,6 +308,7 @@ ZMQ_PORT_BASE=5555
 # Arrays to store instance configurations
 declare -a DOMAINS
 declare -a MCP_ENABLED_LIST
+declare -a MCP_ORDERS_LIST
 
 # Collect information for all instances
 log_message "\n=== COLLECTING INSTANCE CONFIGURATIONS ===" "$YELLOW"
@@ -328,12 +339,16 @@ for ((i=1; i<=INSTANCES; i++)); do
     log_message "\nRemote MCP lets hosted AI clients (Claude.ai, ChatGPT) connect to OpenAlgo over HTTPS." "$BLUE"
     log_message "Skip this if you only use the local MCP server with Claude Desktop / Cursor." "$YELLOW"
     read -p "Enable Remote MCP for instance $i? (y/N): " enable_mcp_input
+    MCP_ALLOW_ORDERS="false"
     if [[ $enable_mcp_input =~ ^[Yy]$ ]]; then
         MCP_ENABLED_LIST+=("true")
         log_message "Remote MCP will be enabled at https://$domain/mcp" "$GREEN"
+        log_message "Each new AI connector waits for your approval under Admin > Remote MCP." "$YELLOW"
+        ask_remote_mcp_orders
     else
         MCP_ENABLED_LIST+=("false")
     fi
+    MCP_ORDERS_LIST+=("$MCP_ALLOW_ORDERS")
 
     log_message "Instance $i configuration collected" "$GREEN"
 done
@@ -376,6 +391,7 @@ for ((i=1; i<=INSTANCES; i++)); do
     idx=$((i-1))
     DOMAIN="${DOMAINS[$idx]}"
     ENABLE_REMOTE_MCP="${MCP_ENABLED_LIST[$idx]}"
+    MCP_ALLOW_ORDERS="${MCP_ORDERS_LIST[$idx]}"
 
     log_message "\n--- Installing Instance $i: $DOMAIN ---" "$BLUE"
 
@@ -522,12 +538,15 @@ for ((i=1; i<=INSTANCES; i++)); do
 
         # 11. Enable Remote MCP if the operator opted in for this instance.
         # Same-domain mode: /mcp and /oauth/* are served from the same nginx
-        # vhost as the dashboard. Other MCP_* keys (auto-approve, write scope,
-        # CORS allowlist) inherit their defaults from .sample.env — flip them
-        # later in the per-instance .env if you want stricter behavior.
+        # vhost as the dashboard. Approval of new connectors and the CORS
+        # allowlist keep their .sample.env values; order placement is on only
+        # after a yes.
         if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
             sudo sed -i "s|MCP_HTTP_ENABLED = 'False'|MCP_HTTP_ENABLED = 'True'|g" "$ENV_FILE"
             sudo sed -i "s|MCP_PUBLIC_URL = ''|MCP_PUBLIC_URL = 'https://$DOMAIN'|g" "$ENV_FILE"
+            if [ "$MCP_ALLOW_ORDERS" = "true" ]; then
+                sudo sed -i "s|^MCP_OAUTH_WRITE_SCOPE_ENABLED *=.*|MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'|" "$ENV_FILE"
+            fi
         fi
     fi
 
@@ -784,6 +803,11 @@ EOL
     log_message "   Service: $SERVICE_NAME" "$BLUE"
     if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
         log_message "   Remote MCP: Enabled at https://$DOMAIN/mcp" "$BLUE"
+        if sudo grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true['\"]?[[:space:]]*$" "$ENV_FILE"; then
+            log_message "   Remote MCP order placement: On" "$BLUE"
+        else
+            log_message "   Remote MCP order placement: Off (turn it on under Admin > Remote MCP)" "$BLUE"
+        fi
     else
         log_message "   Remote MCP: Disabled" "$BLUE"
     fi

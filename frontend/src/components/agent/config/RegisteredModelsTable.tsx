@@ -44,6 +44,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, ChevronDown, ChevronRight, Cpu, Loader2, Pencil, Trash2 } from 'lucide-react'
 import { Fragment, useState } from 'react'
+import { Link } from 'react-router'
 import {
   type AgentModel,
   type ApiKeyScope,
@@ -61,6 +62,7 @@ import {
   type UpdateModelPayload,
   updateModel,
 } from '@/api/agent'
+import { sectionPath } from '@/components/agent/config/sections'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -198,9 +200,6 @@ function subscriptionFingerprint(status: ChatGptStatus | undefined): string | nu
 /** Why the default radio is or is not available, said in the tooltip. */
 function defaultReason(model: AgentModel): string {
   if (model.is_default) return 'This is the default model'
-  if (model.provider_kind === 'engine') {
-    return 'An engine answers only in the Agent chat, so it cannot be the default model'
-  }
   if (!model.enabled) return 'Enable this model before making it the default'
   if (model.last_test_ok !== true) return 'Test this model before making it the default'
   return `Make ${model.display_name} the default model`
@@ -385,8 +384,7 @@ export function RegisteredModelsTable() {
               const detailOpen = Boolean(openDetails[model.id])
               const storedError = model.last_test_error?.trim() ?? ''
               const hasDetail = Boolean(rowError) || Boolean(fresh) || Boolean(storedError)
-              const canPromote =
-                model.enabled && model.last_test_ok === true && model.provider_kind !== 'engine'
+              const canPromote = model.enabled && model.last_test_ok === true
               const onPlan = isSubscriptionModel(model.model_name)
               const needsKey = !onPlan && NEEDS_KEY.includes(model.provider_kind)
 
@@ -420,6 +418,9 @@ export function RegisteredModelsTable() {
                           </Badge>
                         ) : null}
                       </div>
+                      {model.sign_in_needed ? (
+                        <SignInNeeded sentence={model.sign_in_needed} />
+                      ) : null}
                     </TableCell>
 
                     <TableCell className="text-sm text-muted-foreground">
@@ -709,10 +710,12 @@ export function RegisteredModelsTable() {
 
       <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
         The default model answers wherever no model is picked. It has to be enabled and to have
-        passed a test, and an engine cannot be the default: with no default, new chats, chat apps
-        and routines run on the model last picked in the Agent chat. Reasoning is how hard a model
-        thinks in a chat whose own reasoning is left on Auto. Keys are stored encrypted and are
-        never shown again: the fingerprint is enough to tell two keys apart.
+        passed a test, which for an engine is its safety test on the program installed now. An
+        engine as the default answers new chats, chat apps, routines and the chart assistant; only
+        voice still needs an API model. With no default, new chats, chat apps and routines run on
+        the model last picked in the Agent chat. Reasoning is how hard a model thinks in a chat
+        whose own reasoning is left on Auto. Keys are stored encrypted and are never shown again:
+        the fingerprint is enough to tell two keys apart.
       </p>
 
       {editing && (
@@ -756,8 +759,8 @@ export function RegisteredModelsTable() {
             </p>
           ) : removing?.is_default ? (
             <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm leading-relaxed text-amber-800 dark:text-amber-300">
-              This is the default model. The server hands the default to another enabled model that
-              has passed a test, and the agent is unconfigured until it has one.
+              This is the default model. The server hands the default to another enabled API model
+              that has passed a test, and the agent is unconfigured until it has one.
             </p>
           ) : null}
           {removing && rowErrors[removing.id] && (
@@ -787,6 +790,17 @@ export function RegisteredModelsTable() {
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+function SignInNeeded({ sentence }: { sentence: string }) {
+  return (
+    <Link
+      to={sectionPath('engines')}
+      className="mt-0.5 block text-xs text-amber-700 underline-offset-2 hover:underline dark:text-amber-400"
+    >
+      {sentence}
+    </Link>
   )
 }
 

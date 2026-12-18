@@ -36,15 +36,18 @@ class SignInStatus:
     """What the CLI said about its sign-in.
 
     ``account`` holds only ``email``, ``organization`` and ``method``
-    (``subscription`` or ``api_key``) when the CLI reported them. ``reported``
+    (``subscription``, ``api_key``, or ``free`` for a CLI that runs free models
+    with no sign-in stored) when the CLI reported them. ``reported``
     is False for a CLI that has no way to report. ``detail`` is a trader
-    sentence for an unknown answer.
+    sentence for an unknown answer. ``refused``: the spec's ``StatusCheck.refuse``
+    keeps the CLI off, and ``detail`` says why; the CLI was not asked.
     """
 
     signed_in: bool | None
     account: Mapping[str, str] = field(default_factory=dict)
     reported: bool = True
     detail: str | None = None
+    refused: bool = False
 
 
 def bounded_text(value: object, limit: int) -> str | None:
@@ -170,7 +173,10 @@ def check_sign_in(
     """
     if spec.status is None:
         return not_reported(spec)
-    limit = STATUS_TIMEOUT_S if timeout is None else timeout
+    refused = spec.status.refuse() if spec.status.refuse is not None else None
+    if refused is not None:
+        return SignInStatus(None, detail=refused, refused=True)
+    limit = timeout if timeout is not None else spec.status.timeout_s or STATUS_TIMEOUT_S
     answer = SignInStatus(None)
     for _ in range(max(1, spec.status.confirm_signed_out)):
         out = run_probe(
@@ -184,7 +190,7 @@ def check_sign_in(
             return _unknown(spec, out, limit)
         answer = spec.status.parse(out)
         if answer.signed_in is None:
-            return _unknown(spec, out, limit)
+            return answer if answer.detail else _unknown(spec, out, limit)
         if answer.signed_in is True:
             return answer
     return answer

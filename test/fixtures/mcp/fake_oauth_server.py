@@ -14,6 +14,14 @@ One real HTTP server answers both roles on one origin:
   then redirects to the redirect URI with a code (or ``access_denied``).
 * ``POST /register`` (RFC 7591), ``POST /token`` and ``POST /revoke``.
 
+With ``sdk_server`` on it is shaped like an authorization server built on the
+MCP Python SDK (``mcp.server.auth``, 1.x): MCP at the origin's root, its
+documents only at the root, the issuer and the resource listed with a
+trailing slash, no scopes, ``client_secret_post`` and
+``client_secret_basic`` but not ``none``, and a token endpoint that refuses a
+request without ``client_id`` in the form and proves a client only by the
+method it registered with.
+
 Import it by path, since ``test/fixtures`` is not a package. Every request
 is kept in ``requests`` as ``{"method", "path", "headers"}``. Knobs are
 attributes that may be changed while it runs; see :class:`FakeOAuthServer`.
@@ -89,6 +97,20 @@ class FakeOAuthServer:
       ``refresh_error``.
     - ``before_token``: an Event the token endpoint waits for before answering.
     - ``offline_access``: the authorization server lists ``offline_access``.
+    - ``client_credentials``: list the client credentials grant and issue
+      access for it to a client with a secret.
+    - ``browser``: offer a browser sign-in (default True); False leaves the
+      authorize endpoint and PKCE out of the metadata.
+    - ``client_credentials_status``: refuse every client credentials request
+      with this status and ``invalid_client``.
+    - ``sdk_server``: shaped like an MCP Python SDK authorization server; see
+      the module docstring.
+    - ``jwt_tokens``: issue access tokens shaped like a JWT.
+    - ``token_status``: answer every code exchange with this status and
+      ``token_error``.
+    - ``token_body``: answer every code exchange with 200 and this body.
+    - ``registration_names_method``: the registration answer names the
+      client's ``token_endpoint_auth_method`` (default True).
     """
 
     def __init__(self, **knobs: Any) -> None:
@@ -117,11 +139,29 @@ class FakeOAuthServer:
         self.refresh_error: str = knobs.pop("refresh_error", "temporarily_unavailable")
         self.before_token: threading.Event | None = knobs.pop("before_token", None)
         self.offline_access: bool = knobs.pop("offline_access", True)
+        self.client_credentials: bool = knobs.pop("client_credentials", False)
+        self.browser: bool = knobs.pop("browser", True)
+        self.client_credentials_status: int | None = knobs.pop("client_credentials_status", None)
+        self.sdk_server: bool = knobs.pop("sdk_server", False)
+        self.jwt_tokens: bool = knobs.pop("jwt_tokens", False)
+        self.token_status: int | None = knobs.pop("token_status", None)
+        self.token_error: dict[str, Any] = knobs.pop("token_error", {"error": "invalid_grant"})
+        self.token_body: dict[str, Any] | None = knobs.pop("token_body", None)
+        self.registration_names_method: bool = knobs.pop("registration_names_method", True)
+        if self.sdk_server and self.token_auth_methods is None:
+            self.token_auth_methods = ["client_secret_post", "client_secret_basic"]
         if knobs:
             raise TypeError(f"unknown knobs: {sorted(knobs)}")
 
         self.requests: list[dict[str, Any]] = []
-        self.counts = {"register": 0, "token": 0, "refresh": 0, "revoke": 0, "tools": 0}
+        self.counts = {
+            "register": 0,
+            "token": 0,
+            "refresh": 0,
+            "revoke": 0,
+            "tools": 0,
+            "client_credentials": 0,
+        }
         self.client_auths: list[str] = []
         self.registrations: list[dict[str, Any]] = []
         self.last_authorize: dict[str, str] = {}
@@ -140,7 +180,7 @@ class FakeOAuthServer:
         self._server = _Server(("127.0.0.1", 0), self._handler())
         self.port = self._server.server_address[1]
         self.base = f"http://127.0.0.1:{self.port}"
-        self.url = f"{self.base}/mcp"
+        self.url = self.base if self.sdk_server else f"{self.base}/mcp"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
@@ -158,7 +198,7 @@ class FakeOAuthServer:
 
     @property
     def issuer(self) -> str:
-        return self.base
+        return f"{self.base}/" if self.sdk_server else self.base
 
     def paths(self, method: str | None = None) -> list[str]:
         return [r["path"] for r in self.requests if method is None or r["method"] == method]
@@ -237,6 +277,8 @@ class FakeOAuthServer:
         return Handler
 
     def _get(self, parts: Any) -> Reply:
+        if self.sdk_server and parts.path == "/.well-known/oauth-protected-resource/mcp":
+            return _reply(404)
         if parts.path.startswith("/.well-known/oauth-protected-resource"):
             return _reply(200, self._protected_resource()) if self.metadata else _reply(404)
         if parts.path == "/.well-known/oauth-authorization-server":
@@ -246,7 +288,7 @@ class FakeOAuthServer:
         return _reply(404)
 
     def _post(self, path: str, headers: Any, body: bytes) -> Reply:
-        if path == "/mcp":
+        if path == ("/" if self.sdk_server else "/mcp"):
             return self._mcp(headers, body)
         form = {k: v[0] for k, v in parse_qs(body.decode("utf-8")).items()}
         if path == "/register":
@@ -262,6 +304,13 @@ class FakeOAuthServer:
         return _reply(404)
 
     def _protected_resource(self) -> dict[str, Any]:
+        if self.sdk_server:
+            return {
+                "resource": f"{self.base}/",
+                "authorization_servers": [self.authorization_server or self.issuer],
+                "scopes_supported": [],
+                "bearer_methods_supported": ["header"],
+            }
         return {
             "resource": self.url,
             "authorization_servers": [self.authorization_server or self.issuer],
@@ -284,12 +333,23 @@ class FakeOAuthServer:
             document["client_id_metadata_document_supported"] = True
         if self.token_auth_methods is not None:
             document["token_endpoint_auth_methods_supported"] = self.token_auth_methods
+        if self.sdk_server:
+            document["scopes_supported"] = []
+            document["grant_types_supported"] = ["authorization_code", "refresh_token"]
+            document.pop("revocation_endpoint")
+        if self.client_credentials:
+            grants = ["authorization_code", "refresh_token"] if self.browser else []
+            document["grant_types_supported"] = [*grants, "client_credentials"]
+        if not self.browser:
+            document.pop("authorization_endpoint")
+            document.pop("code_challenge_methods_supported")
         return document
 
     def _unauthorized(self, scheme: str = "Bearer") -> Reply:
         challenge = scheme
         if self.challenge and scheme == "Bearer":
-            metadata = f"{self.base}/.well-known/oauth-protected-resource/mcp"
+            suffix = "" if self.sdk_server else "/mcp"
+            metadata = f"{self.base}/.well-known/oauth-protected-resource{suffix}"
             challenge = f'Bearer resource_metadata="{metadata}"'
         return _reply(
             self.refuse_status,
@@ -364,16 +424,20 @@ class FakeOAuthServer:
                 answer["error_description"] = description
             return _reply(status, answer, headers)
         client_id = f"client-{next(self._ids)}"
+        default_method = "client_secret_post" if self.sdk_server else "none"
         client: dict[str, Any] = {
             "client_id": client_id,
             "redirect_uris": body.get("redirect_uris") or [],
-            "token_endpoint_auth_method": body.get("token_endpoint_auth_method", "none"),
+            "token_endpoint_auth_method": body.get("token_endpoint_auth_method") or default_method,
         }
         if self.register_confidential or client["token_endpoint_auth_method"] != "none":
             client["client_secret"] = secrets.token_urlsafe(24)
         with self._lock:
             self._clients[client_id] = client
-        return _reply(201, dict(client))
+        answer = dict(client)
+        if not self.registration_names_method:
+            answer.pop("token_endpoint_auth_method")
+        return _reply(201, answer)
 
     def _authorize(self, query: dict[str, list[str]]) -> Reply:
         params = {k: v[0] for k, v in query.items()}
@@ -404,7 +468,35 @@ class FakeOAuthServer:
             answer["iss"] = self.issuer + ("/" if self.list_issuer_with_slash else "")
         return _reply(302, None, {"Location": f"{redirect}?{urlencode(answer)}"})
 
+    def _sdk_client_of(self, headers: Any, form: dict[str, str]) -> dict | None:
+        """The MCP Python SDK's ``ClientAuthenticator``: ``client_id`` from the form, always."""
+        with self._lock:
+            client = self._clients.get(form.get("client_id", ""))
+        if client is None:
+            return None
+        method = client["token_endpoint_auth_method"]
+        value = headers.get("Authorization") or ""
+        secret = None
+        if method == "client_secret_basic":
+            if not value.startswith("Basic "):
+                return None
+            from urllib.parse import unquote
+
+            basic_id, _, secret = base64.b64decode(value[6:]).decode("utf-8").partition(":")
+            if unquote(basic_id) != client["client_id"]:
+                return None
+            secret = unquote(secret)
+        elif method == "client_secret_post":
+            secret = form.get("client_secret")
+        with self._lock:
+            self.client_auths.append(method)
+        if client.get("client_secret") and client["client_secret"] != secret:
+            return None
+        return client
+
     def _client_of(self, headers: Any, form: dict[str, str]) -> dict | None:
+        if self.sdk_server:
+            return self._sdk_client_of(headers, form)
         value = headers.get("Authorization") or ""
         if value.startswith("Basic "):
             raw = base64.b64decode(value[6:]).decode("utf-8")
@@ -426,8 +518,22 @@ class FakeOAuthServer:
             return None
         return client
 
+    def _access_token(self) -> str:
+        if not self.jwt_tokens:
+            return f"at-{secrets.token_urlsafe(24)}"
+        parts = [
+            {"alg": "RS256", "typ": "JWT"},
+            {"sub": "trader", "aud": f"{self.base}/", "jti": secrets.token_hex(8)},
+        ]
+        encoded = [
+            base64.urlsafe_b64encode(json.dumps(part).encode()).decode().rstrip("=")
+            for part in parts
+        ]
+        signature = base64.urlsafe_b64encode(secrets.token_bytes(64)).decode().rstrip("=")
+        return ".".join([*encoded, signature])
+
     def _issue(self, client_id: str) -> dict[str, Any]:
-        access = f"at-{secrets.token_urlsafe(24)}"
+        access = self._access_token()
         answer: dict[str, Any] = {"access_token": access, "token_type": "Bearer"}
         with self._lock:
             self._access.add(access)
@@ -446,12 +552,19 @@ class FakeOAuthServer:
             self.before_token.wait(10)
         client = self._client_of(headers, form)
         if client is None:
+            if self.sdk_server:
+                refusal = {"error": "unauthorized_client", "error_description": "Missing client_id"}
+                return _reply(401, refusal)
             return _reply(401, {"error": "invalid_client"})
         grant = form.get("grant_type")
         if grant == "authorization_code":
             with self._lock:
                 self.counts["token"] += 1
                 code = self._codes.pop(form.get("code", ""), None)
+            if self.token_status is not None:
+                return _reply(self.token_status, self.token_error)
+            if self.token_body is not None:
+                return _reply(200, self.token_body)
             verifier = form.get("code_verifier", "")
             digest = hashlib.sha256(verifier.encode("ascii")).digest()
             expected = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
@@ -482,5 +595,18 @@ class FakeOAuthServer:
                 else:
                     self._refresh.pop(answer.get("refresh_token", ""), None)
                     answer["refresh_token"] = sent
+            return _reply(200, answer)
+        if grant == "client_credentials" and self.client_credentials:
+            with self._lock:
+                self.counts["client_credentials"] += 1
+            if self.client_credentials_status is not None or not client.get("client_secret"):
+                return _reply(
+                    self.client_credentials_status or 401,
+                    {"error": "invalid_client", "error_description": "Unknown client."},
+                )
+            answer = self._issue(client["client_id"])
+            refresh = answer.pop("refresh_token", None)
+            with self._lock:
+                self._refresh.pop(refresh or "", None)
             return _reply(200, answer)
         return _reply(400, {"error": "unsupported_grant_type"})

@@ -302,3 +302,44 @@ def test_files_in_a_folder_ruff_excludes_are_named_as_not_checked(repo, capfd):
         in out
     )
     assert code == 0
+
+
+def test_a_changed_file_goes_through_the_gthread_gates_with_their_advice(repo, capfd):
+    _write(repo, "services/feed.py", "x = 1\n")
+    base = _commit(repo)
+    _write(
+        repo,
+        "services/feed.py",
+        "_client = None\n"
+        "\n"
+        "\n"
+        "def get_client() -> object:\n"
+        "    global _client\n"
+        "    if _client is None:\n"
+        "        _client = object()\n"
+        "    return _client\n",
+    )
+    _commit(repo)
+
+    code = lint_changed.main(["--base", base])
+
+    out = capfd.readouterr().out
+    assert "lazy-global _client" in out
+    assert "utils.lazy.LazyInit" in out
+    assert "services/feed.py::get_client::_client  # benign:" in out
+    assert code == 1
+
+
+def test_the_gthread_gates_pass_a_change_with_no_shared_state(repo, capfd):
+    _write(repo, "services/feed.py", "x = 1\n")
+    base = _commit(repo)
+    _write(repo, "services/feed.py", "x = 2\n")
+    _commit(repo)
+
+    code = lint_changed.main(["--base", base])
+
+    out = capfd.readouterr().out
+    assert "check-then-act: 1 files, 0 sites" in out
+    assert "sleep gate: 1 files, 0 sites, 0 failing" in out
+    assert "reviewed list:" in out
+    assert code == 0

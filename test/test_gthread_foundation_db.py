@@ -452,6 +452,8 @@ def blocking_download(monkeypatch):
     monkeypatch.setattr(auth_utils, "_master_contract_running", set())
     yield types.SimpleNamespace(started=started, release=release, runs=runs)
     release.set()
+    for broker in set(runs):
+        assert _wait_until_idle(broker), f"the fake {broker} download outlived its test"
 
 
 def test_a_second_start_while_one_runs_is_refused(blocking_download):
