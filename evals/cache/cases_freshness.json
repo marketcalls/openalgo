@@ -22,7 +22,6 @@
       "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
     },
     "except": [
-      "services/agent/view_reads.py:_cache",
       "services/agent/engines/discovery.py:_turn_passed"
     ]
   },
@@ -52,9 +51,10 @@
     "run": "evals.cache.guards:fill_structure",
     "bug_class": "stale-cache-after-change",
     "only": [
-      "services/agent/view_reads.py:_cache"
+      "services/agent/view_reads.py:_cache",
+      "services/agent/view_reads.py:_account_cache"
     ],
-    "why": "Agent view answers are filled with a plain store after the view runs, so an answer in flight puts back what clear_cache dropped. A held site: it fails while the plain fill is there."
+    "why": "Agent view answers fill through the cache's generation, so an answer in flight cannot put back what clear_cache or an order dropped."
   },
   {
     "id": "guard.discovery-turn-passed",

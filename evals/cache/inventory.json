@@ -1673,7 +1673,7 @@
    "id": "services/agent/view_reads.py:_cache",
    "role": "cache",
    "owner": "agent view reads",
-   "holds": "account",
+   "holds": "external",
    "ttl_s": 600,
    "maxsize": 512,
    "lock": "intrinsic",
@@ -1681,6 +1681,23 @@
     "services/agent/view_reads.py:clear_cache"
    ],
    "crosses_processes": false
+  },
+  {
+   "id": "services/agent/view_reads.py:_account_cache",
+   "role": "cache",
+   "owner": "agent view reads",
+   "holds": "account",
+   "ttl_s": 600,
+   "maxsize": 512,
+   "lock": "intrinsic",
+   "invalidated_by": [
+    "services/agent/view_reads.py:clear_cache",
+    "services/agent/view_reads.py:forget_account"
+   ],
+   "crosses_processes": false,
+   "writers": [
+    "services/agent/view_reads.py:_on_order"
+   ]
   },
   {
    "id": "services/agent/voice.py:_PAUSED_AT",
