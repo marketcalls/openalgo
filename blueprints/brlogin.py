@@ -750,6 +750,12 @@ def _broker_callback(broker, para=None):
             else:
                 logger.error(f"IndMoney authentication failed: {error_message}")
 
+    elif broker == "coindcx":
+        code = "coindcx"
+        logger.debug("CoinDCX broker - authentication initiated")
+        auth_token, error_message = auth_function(code)
+        forward_url = "broker.html"
+
     elif broker == "deltaexchange":
         code = "deltaexchange"
         logger.debug("DeltaExchange broker - authentication initiated")
