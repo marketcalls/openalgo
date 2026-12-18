@@ -102,6 +102,7 @@ jobs:
             test/test_lint_changed.py \
             test/test_ci_part.py \
             test/test_check_ci_test_files.py \
+            test/test_claude_setup_portable.py \
             test/test_ci_runner_retry.py \
             test/test_ci_security_scan.py \
             test/test_manual_scripts_not_collected.py \

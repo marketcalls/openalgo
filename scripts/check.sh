@@ -35,7 +35,11 @@ run "undefined names" uv run ruff check . --select F821
 run "every test file runs in CI or is listed" uv run python scripts/check_ci_test_files.py
 run "lint of the changed Python files" uv run python scripts/lint_changed.py --base "$merge_base"
 
-mapfile -t tests < <(changed 'test/test_*.py' | sort -u)
+# macOS ships bash 3.2, which has no mapfile.
+tests=()
+while IFS= read -r file; do
+  tests+=("$file")
+done < <(changed 'test/test_*.py' | sort -u)
 if [ "${#tests[@]}" -gt 0 ]; then
   run "changed test files" uv run pytest -q -p no:cacheprovider "${tests[@]}"
 fi

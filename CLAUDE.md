@@ -330,7 +330,9 @@ Adding a package is a decision the pull request explains: its licence is compati
 - Production servers and backend-only contributors need no Node.js, because a plain `git pull` from `main` brings the latest UI; this is the canonical upgrade path.
 - React developers run `cd frontend && npm install && npm run build` (or `npm run dev`) locally, since the local `.gitignore` will not track their output.
 - A feature branch CI has not built may carry a stale or missing `dist/`; build locally or rebase onto recent `main`.
-- A local build on a branch cut from `main` rewrites tracked files under `frontend/dist/`. Never stage them (`git add -A -- . ':!frontend/dist'`), and restore them with `git checkout -- frontend/dist`, because the commit carries source only; a user testing a branch with `uv run app.py` still needs that local build.
+- A local build on a branch cut from `main` rewrites tracked files under `frontend/dist/`, and the commit carries source only, so:
+  - To check that a change builds, build outside the repository: `npm --prefix frontend run build -- --outDir <scratch folder> --emptyOutDir`. `frontend/dist/` is never touched.
+  - To try a change in the app (`uv run app.py` serves only `frontend/dist/`), build in place, never stage it (`git add -A -- . ':!frontend/dist'`), and when done ask the person to run `git checkout -- frontend/dist`. Claude does not run it: the deny rules in `.claude/settings.json` leave commands that discard changes to a person.
 
 ## Configuration and first start
 

@@ -531,9 +531,10 @@ so a new broker appears there without a rebuild; but a `BrokerTOTP.tsx` field
 set or a new refusal sentence in `BrokerSelect.tsx` does not reach the page
 until you run `cd frontend && npm install && npm run build` locally, then
 hard-refresh the browser. `frontend/dist/` is tracked on `main`, so that build
-rewrites tracked files: never stage them (`git add -A -- . ':!frontend/dist'`)
-and restore them with `git checkout -- frontend/dist` before you push. CI
-builds the canonical dist after merge.
+rewrites tracked files: never stage them (`git add -A -- . ':!frontend/dist'`),
+and before you push ask the person to restore them with
+`git checkout -- frontend/dist` (the deny rules leave that command to a
+person). CI builds the canonical dist after merge.
 
 ## Env keys and saved keys
 
