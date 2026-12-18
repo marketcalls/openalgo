@@ -22,7 +22,6 @@
       "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
     },
     "except": [
-      "services/agent/engines/keys.py:_held",
       "services/agent/view_reads.py:_cache",
       "services/agent/engines/discovery.py:_turn_passed"
     ]
@@ -36,7 +35,6 @@
       "database/flow_db.py:_workflow_webhook_cache": "A hit is checked against the workflow's stored token before use, so an id filled from before a rotation is dropped on the next read."
     },
     "except": [
-      "services/agent/engines/keys.py:_held",
       "services/agent/engines/discovery.py:_turn_passed"
     ]
   },

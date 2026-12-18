@@ -709,7 +709,7 @@ this is right), and API key rotation (a bug: the proxy keeps the old key).
 | cache-freshness | `second-device.symbol-cache-kept`, `revoked.single-event` | stale-cache-after-change | #2533, #2086 |
 | cache-freshness | `strategy.kill-switch-takes-effect` (lock, release and token rotation with the lookup cache warm) | stale-cache-after-change | #1098 |
 | cache-freshness | `guard.auth-caches-invalidated`, `guard.fills-through-a-generation`, `guard.stale-fill-probed` | stale-cache-after-change | #431, #765, #851 |
-| cache-freshness | `guard.engine-keys-held-fill`, `guard.view-reads-cache-fill`, `guard.discovery-turn-passed`: held sites, each judged by a case of its own so that its known failure covers that one cache and the guard cases stay strict for every other | stale-cache-after-change | |
+| cache-freshness | `guard.view-reads-cache-fill`, `guard.discovery-turn-passed`: held sites (and `guard.engine-keys-held-fill`, which passes since the engine key fix), each judged by a case of its own so that its known failure covers that one cache and the guard cases stay strict for every other | stale-cache-after-change | |
 | cache-inventory | `inventory-complete`, `inventory-bounds-and-ttls`, `inventory-locks`, `inventory-invalidators`, `documented-ttls`, `auth-cache-ttl-docs-match`, `unbounded-and-unlocked` | | |
 | cache-inventory | `writers-invalidate`, `password-change-clears-login-cache`, `cross-process-writers-publish`, `api-key-rotation-reaches-the-proxy`, `account-caches-invalidated-by-orders`, `fyers-funds-invalidated-by-orders`, `agent-view-reads-invalidated-by-orders` | stale-cache-after-change | #851, #765, #1374, #2275 |
 | cache-correctness | `symbol-cache-every-row-reachable`, `symbol-cache-load-invariant`, `position-keys-carry-product`, `greeks-batch-keys-carry-exchange` | composite-key-incomplete | #1774, #1778, #2180, #1819 |
@@ -749,7 +749,6 @@ Each names its cause; the fix goes in its own pull request.
 | `rollover.ttl-outlives-rollover`, `rollover.api-after-rollover` | freshness | the auth TTL is a duration fixed at import, and nothing on the API path checks the rollover | #1858 |
 | `stale-fill.agent-settings`, `guard.fills-through-a-generation` | freshness | Agent settings (and openscript instrument facts) fill with a plain store, no generation | none yet |
 | `fyers-funds-invalidated-by-orders` | inventory | Fyers funds stay cached 60 s after an order | #2275 |
-| `guard.engine-keys-held-fill` | freshness | engine API keys fill with a plain store after an unlocked vault read and have no stale-fill probe: a save or remove that lands during the read keeps the old key for up to 300 s | none yet |
 | `guard.view-reads-cache-fill` | freshness | Agent view answers fill with a plain store, no generation | none yet |
 | `guard.discovery-turn-passed` | freshness | a passed engine sign-in or version check is kept 30 s and nothing in production clears it, so a sign-out or replaced engine still starts turns for up to 30 s | none yet |
 | `agent-view-reads-invalidated-by-orders` | inventory | Agent views of positions, holdings, orders, trades and funds stay cached 5 to 30 s after an order | none yet |

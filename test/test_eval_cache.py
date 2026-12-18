@@ -121,7 +121,7 @@ class TestHeldSites:
         ("cases_file", "suite"),
         [("cases_freshness.json", "cache-freshness"), ("cases_inventory.json", "cache-inventory")],
     )
-    def test_every_held_case_is_a_known_failure_and_left_out_of_each_class_case(
+    def test_a_held_case_is_left_out_of_each_class_case_only_while_it_is_known(
         self, cases_file, suite
     ):
         from evals.common import thresholds
@@ -142,7 +142,6 @@ class TestHeldSites:
         held = [case for case in cases if case.get("only")]
         assert held
         for case in held:
-            assert case["id"] in known, case["id"]
             classes = [
                 other
                 for other in cases
@@ -150,7 +149,11 @@ class TestHeldSites:
             ]
             assert classes, case["id"]
             for other in classes:
-                assert set(case["only"]) <= set(other.get("except", [])), (case["id"], other["id"])
+                left_out = set(case["only"]) & set(other.get("except", []))
+                if case["id"] in known:
+                    assert left_out == set(case["only"]), (case["id"], other["id"])
+                else:
+                    assert not left_out, (case["id"], other["id"])
 
 
 class TestRolloverClock:
