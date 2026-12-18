@@ -104,6 +104,39 @@ class TestWorldHelpers:
         }
 
 
+class TestRolloverClock:
+    def test_every_rollover_variant_falls_on_the_date_at_midday(self):
+        from evals.login.checks.sessions import at_midday, rollover_minutes_from_now
+
+        case = next(
+            case
+            for case in load_cases("cases.json")
+            if case["id"] == "rollover-stale-cookie-spares-a-fresher-device"
+        )
+        offsets = case["given"]["rollover_minutes_from_now"].values()
+        with at_midday():
+            assert sorted(rollover_minutes_from_now(int(m)) for m in offsets) == ["10:30", "13:30"]
+
+    def test_the_session_code_reads_midday_in_the_block_and_the_real_clock_after(self):
+        from datetime import datetime
+
+        import utils.session
+        from database import auth_db
+        from evals.login.checks.sessions import IST, at_midday
+
+        with at_midday():
+            assert utils.session.datetime.now(IST).strftime("%H:%M") == "12:00"
+            assert auth_db._now_ist().strftime("%H:%M") == "12:00"
+        assert utils.session.datetime is datetime
+        assert abs((auth_db._now_ist() - datetime.now(IST)).total_seconds()) < 60
+
+    def test_a_rollover_on_another_date_is_refused(self):
+        from evals.login.checks.sessions import at_midday, rollover_minutes_from_now
+
+        with at_midday(), pytest.raises(ValueError, match="another date"):
+            rollover_minutes_from_now(13 * 60)
+
+
 class TestCaseFiles:
     @pytest.mark.parametrize("name", ["cases.json", "performance.json"])
     def test_every_case_has_one_check(self, name):

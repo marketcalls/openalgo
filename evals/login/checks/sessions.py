@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import sys
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -11,6 +13,7 @@ import pytz
 
 from evals.login.browser import Browser
 from evals.login.checks import Seen, check
+from evals.login.clock import moved
 from evals.login.world import NEW_PASSWORD, OWNER, PASSWORD, LoginWorld
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -57,13 +60,39 @@ def age_device(browser: Browser, hours: float) -> None:
     age_session_row(browser, hours)
 
 
-def rollover_minutes_from_now(minutes: int) -> str | None:
-    """A rollover time ``minutes`` from now, IST, that falls on today's date; None when it cannot."""
+def rollover_minutes_from_now(minutes: int) -> str:
+    """A rollover time ``minutes`` from now, IST, on today's date."""
     now = datetime.now(IST)
     at = now + timedelta(minutes=minutes)
     if at.date() != now.date():
-        return None
+        raise ValueError(f"a rollover {minutes} minutes from {now:%H:%M} IST falls on another date")
     return at.strftime("%H:%M")
+
+
+@contextmanager
+def at_midday() -> Iterator[None]:
+    """For the block, the session code and this module read a clock at 12:00 IST today.
+
+    Midday leaves room for a rollover 90 minutes either side on the same date,
+    so a case about the hours before and after the rollover runs both whatever
+    the real time. ``auth_db._now_ist`` imports ``datetime`` when it runs, so it
+    is moved by hand.
+    """
+    import blueprints.auth
+    import utils.auth_utils
+    import utils.session
+    from database import auth_db
+
+    now = datetime.now(IST)
+    minutes = (now.replace(hour=12, minute=0, second=0, microsecond=0) - now).total_seconds() / 60
+    here = sys.modules[__name__]
+    with moved(minutes, utils.session, auth_db, utils.auth_utils, blueprints.auth, here):
+        real_now_ist = auth_db._now_ist
+        auth_db._now_ist = lambda: auth_db.datetime.now(IST)
+        try:
+            yield
+        finally:
+            auth_db._now_ist = real_now_ist
 
 
 @check("rollover-ends-a-browser-session")
@@ -90,29 +119,31 @@ def stale_cookie_spares_fresh_device(
     variants = case["given"]["rollover_minutes_from_now"]
     for label, minutes in variants.items():
         world.fresh()
-        at = rollover_minutes_from_now(int(minutes))
-        if at is None:
-            seen.note(
-                f"{label}: no rollover {minutes} minutes away falls on today's date now; not run"
-            )
-            continue
-        os.environ["SESSION_EXPIRY_TIME"] = at
-        stale = world.signed_in_device("198.51.100.52")
-        age_device(stale, float(case["given"]["hours_since_stale_login"]))
-        fresh = world.signed_in_device("198.51.100.53")
-        seen.expect(signed_in(fresh), f"{label}: the fresh device was not admitted")
-        stale_admitted = signed_in(stale)
-        seen.expect(not stale_admitted, f"{label}: the stale cookie was still admitted")
-        revoked = broker_token_revoked()
-        status = fresh.get("/auth/session-status").get_json() or {}
-        seen.note(
-            f"{label} (rollover {at} IST): broker token revoked {revoked}, fresh device {status.get('broker_session_expired', False) and 'told to reconnect' or 'unaffected'}"
-        )
-        seen.expect(
-            not revoked and not status.get("broker_session_expired"),
-            f"{label}: a cookie from before the rollover revoked the broker token a device signed "
-            f"in after the rollover holds (rollover {at} IST, now {datetime.now(IST):%H:%M} IST)",
-        )
+        with at_midday():
+            _stale_cookie_variant(world, label, int(minutes), case, seen)
+
+
+def _stale_cookie_variant(
+    world: LoginWorld, label: str, minutes: int, case: Mapping[str, Any], seen: Seen
+) -> None:
+    at = rollover_minutes_from_now(minutes)
+    os.environ["SESSION_EXPIRY_TIME"] = at
+    stale = world.signed_in_device("198.51.100.52")
+    age_device(stale, float(case["given"]["hours_since_stale_login"]))
+    fresh = world.signed_in_device("198.51.100.53")
+    seen.expect(signed_in(fresh), f"{label}: the fresh device was not admitted")
+    stale_admitted = signed_in(stale)
+    seen.expect(not stale_admitted, f"{label}: the stale cookie was still admitted")
+    revoked = broker_token_revoked()
+    status = fresh.get("/auth/session-status").get_json() or {}
+    seen.note(
+        f"{label} (rollover {at} IST): broker token revoked {revoked}, fresh device {status.get('broker_session_expired', False) and 'told to reconnect' or 'unaffected'}"
+    )
+    seen.expect(
+        not revoked and not status.get("broker_session_expired"),
+        f"{label}: a cookie from before the rollover revoked the broker token a device signed "
+        f"in after the rollover holds (rollover {at} IST, now {datetime.now(IST):%H:%M} IST)",
+    )
 
 
 @check("sessions-capped-at-five")
