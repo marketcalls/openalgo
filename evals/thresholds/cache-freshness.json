@@ -77,11 +77,6 @@
       "issue": "#1858"
     },
     {
-      "id": "guard.view-reads-cache-fill",
-      "reason": "services/agent/view_reads.py _read_once stores each answer with a plain _cache[key] = answer (line 142) after the view runs, with no generation, so an answer in flight puts back an entry clear_cache dropped (#2746).",
-      "issue": "no issue yet; reported with the cache suite on 2026-12-18"
-    },
-    {
       "id": "guard.discovery-turn-passed",
       "reason": "services/agent/engines/discovery.py _turn_passed remembers a passed sign-in or version check for 30 s (TURN_STATUS_FRESH_S) with no invalidation: reset_state clears it, but only tests call it. A sign-out or an engine replacement within those 30 s still lets a turn start without a new check, and the plain fills sit at lines 1200 and 1246.",
       "issue": "no issue yet; reported with the cache suite on 2026-12-18"
