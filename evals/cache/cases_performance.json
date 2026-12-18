@@ -1,0 +1,70 @@
+[
+  {
+    "id": "locked-cache-latency",
+    "run": "evals.cache.performance:locked_cache_latency",
+    "group": "latency",
+    "why": "Every auth, mode, settings and symbol-adjacent cache is a LockedTTLCache read on every request; a hit, a miss and a generation-checked fill must each stay around a microsecond.",
+    "entries": 1000,
+    "operations": 20000,
+    "batch": 100,
+    "repeats": {"ci": 3, "local": 5}
+  },
+  {
+    "id": "auth-token-latency",
+    "run": "evals.cache.performance:auth_token_latency",
+    "group": "latency",
+    "why": "Every broker call reads the broker token; from the cache it must be far cheaper than the database read and decrypt it saves.",
+    "hits": 2000,
+    "misses": 100,
+    "repeats": {"ci": 3, "local": 5}
+  },
+  {
+    "id": "api-key-latency",
+    "run": "evals.cache.performance:api_key_latency",
+    "group": "latency",
+    "why": "Every API call verifies its key; a cache hit must stay microseconds while the Argon2 miss it saves costs tens of milliseconds.",
+    "hits": 2000,
+    "misses": 5,
+    "repeats": {"ci": 3, "local": 5}
+  },
+  {
+    "id": "symbol-lookup-latency",
+    "run": "evals.cache.performance:symbol_lookup_latency",
+    "group": "latency",
+    "why": "Order, quote and history paths resolve symbols and tokens on every call against a master contract of about 100,000 rows; lookups must stay microseconds and a search interactive.",
+    "seed": 8,
+    "lookups": 5000,
+    "searches": ["EQ01234", "NIFTY", "CRUDEOIL 31DEC26", "USDINR CE", "SENSEX0042"],
+    "repeats": {"ci": 3, "local": 5}
+  },
+  {
+    "id": "symbol-cache-memory",
+    "run": "evals.cache.performance:symbol_memory",
+    "group": "memory",
+    "why": "The symbol cache holds the whole master contract in memory in a process that also runs the app and the feed; what 100,000 symbols keep, and the peak of a load, must stay within budget on a small server.",
+    "repeats": {"ci": 1, "local": 1}
+  },
+  {
+    "id": "symbol-fallback-after-rollover",
+    "run": "evals.cache.performance:symbol_fallback_after_rollover",
+    "group": "latency",
+    "why": "From the 03:00 session reset until the next login the symbol cache answers nothing and every lookup and search is a database query; that window's cost per lookup and its statements must stay bounded.",
+    "seed": 3,
+    "lookups": 500,
+    "searches": ["EQ01234", "NIFTY", "USDINR"],
+    "repeats": {"ci": 3, "local": 5}
+  },
+  {
+    "id": "replay-hit-ratio",
+    "run": "evals.cache.performance:replay_hit_ratio",
+    "group": "hit-ratio",
+    "why": "A replayed day of API traffic from three users, with a re-login and an order mode switch in it, must be answered from the caches almost every time; a fall in a hit ratio is a cache that stopped caching or an invalidation that clears too much.",
+    "seed": 42,
+    "per_exchange": 200,
+    "users": 3,
+    "requests": 3000,
+    "mix": {"quote": 6, "order": 3, "funds": 1},
+    "events": {"1000": "relogin", "2000": "order_mode"},
+    "repeats": {"ci": 1, "local": 1}
+  }
+]

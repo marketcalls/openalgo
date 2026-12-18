@@ -47,6 +47,7 @@ class SymToken(Base):
     lotsize = Column(Integer)
     instrumenttype = Column(String)
     tick_size = Column(Float)
+    contract_value = Column(Float)  # left NULL; keeps a fresh create_all() equal to the shared table
 
     # Define a composite index on symbol and exchange columns
     __table_args__ = (Index("idx_symbol_exchange", "symbol", "exchange"),)
@@ -89,9 +90,22 @@ def copy_from_dataframe(df):
         db_session.rollback()
 
 
+#: Segments loaded into symtoken. Each one must download and hold rows.
+REQUIRED_SEGMENTS = ["NSECM", "NSEFO", "BSECM", "BSEFO"]
+
+#: XTS InstrumentType of a calendar spread contract. It shares the underlying,
+#: expiry and FUT type of the real future, so it must not be stored.
+SPREAD_INSTRUMENT_TYPE = "4"
+
+
 def download_csv_compositedge_data(output_path):
+    """Download every segment file, or raise.
+
+    A refresh that went ahead with one segment missing would replace the table
+    without it, so a failed or empty download stops the whole refresh.
+    """
     logger.info("Downloading Master Contract CSV Files")
-    exchange_segments = ["NSECM", "NSEFO", "BSECM", "BSEFO"]
+    exchange_segments = REQUIRED_SEGMENTS
     headers_equity = "ExchangeSegment,ExchangeInstrumentID,InstrumentType,Name,Description,Series,NameWithSeries,InstrumentID,PriceBand.High,PriceBand.Low, FreezeQty,TickSize,LotSize,Multiplier,DisplayName,ISIN,PriceNumerator,PriceDenominator,DetailedDescription,ExtendedSurvIndicator,CautionIndicator,GSMIndicator\n"
     headers_fo = "ExchangeSegment,ExchangeInstrumentID,InstrumentType,Name,Description,Series,NameWithSeries,InstrumentID,PriceBand.High,PriceBand.Low,FreezeQty,TickSize,LotSize,Multiplier,UnderlyingInstrumentId,UnderlyingIndexName,ContractExpiration,StrikePrice,OptionType,DisplayName, PriceNumerator,PriceDenominator,DetailedDescription\n"
 
@@ -99,7 +113,13 @@ def download_csv_compositedge_data(output_path):
     client = get_httpx_client()
     headers = {"Content-Type": "application/json"}
 
-    downloaded_files = []
+    # Own folder, emptied first: a stale file from an earlier run must never
+    # load as today's, and another broker's download must not be touched.
+    os.makedirs(output_path, exist_ok=True)
+    for name in os.listdir(output_path):
+        if name.endswith(".csv"):
+            os.remove(os.path.join(output_path, name))
+
     for segment in exchange_segments:
         payload = json.dumps({"exchangeSegmentList": [segment]})
         response = client.post(
@@ -118,18 +138,18 @@ def download_csv_compositedge_data(output_path):
             header = headers_fo
 
         segment_output_path = f"{output_path}/{segment}.csv"
-        os.makedirs(output_path, exist_ok=True)
 
         csv_data = data["result"].split("\n")  # Convert result string to list of rows
         csv_data = [
             row.split("|") for row in csv_data if row.strip()
         ]  # Convert each row into a list
+        if not csv_data:
+            raise Exception(f"The {segment} instrument file had no rows")
 
-        with open(segment_output_path, "w", encoding="utf-8") as f:
+        with open(segment_output_path, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(header.strip().split(","))  # Write headers
             writer.writerows(csv_data)
-        downloaded_files.append(segment_output_path)
 
 
 def fetch_index_list():
@@ -140,6 +160,7 @@ def fetch_index_list():
     # Get the shared httpx client with connection pooling
     client = get_httpx_client()
     index_data = []
+    failed = False
 
     for segment in exchange_segments:
         url = f"{MARKET_DATA_URL}/instruments/indexlist?exchangeSegment={segment}"
@@ -149,6 +170,7 @@ def fetch_index_list():
             logger.error(
                 f"Failed to fetch index list for segment {segment}. Status: {response.status_code}"
             )
+            failed = True
             continue
 
         data = response.json()
@@ -156,6 +178,7 @@ def fetch_index_list():
 
         if "result" not in data or "indexList" not in data["result"]:
             logger.error(f"Invalid response format for segment {segment}: {data}")
+            failed = True
             continue
 
         for index_entry in data["result"]["indexList"]:
@@ -171,7 +194,7 @@ def fetch_index_list():
                 }
             )
 
-    return index_data
+    return index_data, failed
 
 
 def reformat_symbol_detail(s):
@@ -230,6 +253,25 @@ def normalize_bse_index_symbols(symbol_series: pd.Series) -> pd.Series:
     return normalized.str.replace(r"[\s\-]+", "", regex=True)
 
 
+def drop_spreads(df):
+    """Drop calendar spread contracts (XTS InstrumentType 4).
+
+    A spread such as NIFTY26DEC27JANFUT is listed as a future of the same
+    underlying and expiry as the real one, so it would take the real future's
+    OpenAlgo symbol and an order for the future could reach the spread.
+    """
+    return df[df["InstrumentType"].astype(str) != SPREAD_INSTRUMENT_TYPE].copy()
+
+
+def dedupe_symbols(df):
+    """Keep one row per (symbol, exchange): the newest listing (highest token)."""
+    if df.empty:
+        return df
+    df = df.assign(_tok=pd.to_numeric(df["token"], errors="coerce").fillna(-1))
+    df = df.sort_values("_tok").drop_duplicates(["symbol", "exchange"], keep="last")
+    return df.drop(columns="_tok")
+
+
 def process_compositedge_nse_csv(path):
     """
     Processes the compositedge CSV file to fit the existing database schema and performs exchange name mapping.
@@ -280,7 +322,10 @@ def process_compositedge_bse_csv(path):
     token_df["expiry"] = ""
     token_df["strike"] = 1.0
     token_df["lotsize"] = df["LotSize"]
-    token_df["instrumenttype"] = df["Series"]
+    # Every non-derivative cash row is EQ, as are the indices; the exchange
+    # (BSE / BSE_INDEX) is what tells them apart. The broker series is kept
+    # nowhere else, so nothing reads it.
+    token_df["instrumenttype"] = "EQ"
     token_df["tick_size"] = df["TickSize"]
 
     # Normalize BSE index short codes from SPOT rows to OpenAlgo index symbols
@@ -303,6 +348,7 @@ def process_compositedge_nfo_csv(path):
     df = pd.read_csv(
         file_path, dtype={"StrikePrice": str, " PriceNumerator": str}, low_memory=False
     )
+    df = drop_spreads(df)
 
     # Convert 'Expiry Date' column to datetime format
     df["ContractExpiration"] = pd.to_datetime(df["ContractExpiration"])
@@ -344,6 +390,7 @@ def process_compositedge_cds_csv(path):
     file_path = f"{path}/NSECD.csv"
 
     df = pd.read_csv(file_path)
+    df = drop_spreads(df)
 
     df = df.dropna(subset=["OptionType"])
 
@@ -406,6 +453,7 @@ def process_compositedge_bfo_csv(path):
     df = pd.read_csv(
         file_path, dtype={"StrikePrice": str, " PriceNumerator": str}, low_memory=False
     )
+    df = drop_spreads(df)
 
     # Convert 'Expiry Date' column to datetime format
     df["ContractExpiration"] = pd.to_datetime(df["ContractExpiration"])
@@ -446,6 +494,7 @@ def process_compositedge_mcx_csv(path):
     file_path = f"{path}/MCXFO.csv"
 
     df = pd.read_csv(file_path)
+    df = drop_spreads(df)
 
     # Drop rows where the 'Exch Seg' column has the value 'COMTDY'
     df = df[df["ContractExpiration"] != "1"]
@@ -527,7 +576,7 @@ def process_index_data(index_data):
     df["expiry"] = ""
     df["strike"] = 1.0
     df["lotsize"] = 1  # Default index lot size
-    df["instrumenttype"] = "INDEX"
+    df["instrumenttype"] = "EQ"
     df["tick_size"] = 0.05
 
     return df
@@ -544,57 +593,102 @@ def delete_compositedge_temp_data(output_path):
             logger.info(f"Deleted {file_path}")
 
 
+def replace_symtoken_table(frames):
+    """Swap the master contract in one transaction.
+
+    The delete and the insert commit together, so any failure rolls back to the
+    previous contract instead of leaving the table empty or half-filled. A row
+    is a duplicate only when its (exchange, token) was already taken: NSE and
+    BSE number their instruments separately, so the same token on two
+    exchanges is two instruments (26135 is a BSE index and an NSE index).
+    """
+    records = []
+    seen = set()
+    for _segment, df in frames:
+        for row in df.to_dict(orient="records"):
+            key = (row["exchange"], str(row["token"]))
+            if key in seen:
+                continue
+            seen.add(key)
+            records.append(row)
+
+    try:
+        SymToken.query.delete()
+        db_session.bulk_insert_mappings(SymToken, records)
+        db_session.commit()
+        logger.info(f"Replaced symtoken table with {len(records)} records")
+        return len(records)
+    except Exception:
+        db_session.rollback()
+        raise
+
+
+def stored_index_rows():
+    """The index rows now in symtoken, as records, to carry forward if the list fails."""
+    rows = SymToken.query.filter(SymToken.exchange.in_(["NSE_INDEX", "BSE_INDEX"])).all()
+    columns = [c.name for c in SymToken.__table__.columns if c.name != "id"]
+    return pd.DataFrame([{c: getattr(r, c) for c in columns} for r in rows])
+
+
 def master_contract_download():
     logger.info("Downloading Master Contract")
 
-    output_path = "tmp"
+    output_path = "tmp/rmoney"
     try:
+        # Download and process every segment before touching the stored
+        # contract. A failure anywhere up to the swap leaves it unchanged.
         download_csv_compositedge_data(output_path)
-        delete_symtoken_table()
 
-        # Process each segment with individual error handling
-        try:
-            token_df = process_compositedge_nse_csv(output_path)
-            copy_from_dataframe(token_df)
-        except Exception as e:
-            logger.error(f"Error processing NSE CSV: {e}")
+        processors = [
+            (process_compositedge_nse_csv, "NSE Cash"),
+            (process_compositedge_bse_csv, "BSE Cash"),
+            (process_compositedge_nfo_csv, "NSE F&O"),
+            (process_compositedge_bfo_csv, "BSE F&O"),
+        ]
 
-        try:
-            token_df = process_compositedge_bse_csv(output_path)
-            copy_from_dataframe(token_df)
-        except Exception as e:
-            logger.error(f"Error processing BSE CSV: {e}")
+        frames = []
+        for processor_func, name in processors:
+            try:
+                token_df = processor_func(output_path)
+            except Exception as e:
+                raise Exception(
+                    f"Could not read the RMoney {name} symbol file ({e}). "
+                    "Your existing symbols were kept; try the download again."
+                ) from e
+            token_df = dedupe_symbols(token_df)
+            if token_df.empty:
+                raise Exception(
+                    f"The RMoney {name} symbol file had no usable rows. "
+                    "Your existing symbols were kept; try the download again."
+                )
+            frames.append((name, token_df))
 
-        try:
-            token_df = process_compositedge_nfo_csv(output_path)
-            copy_from_dataframe(token_df)
-        except Exception as e:
-            logger.error(f"Error processing NFO CSV: {e}")
+        # The index list is a separate call: if it fails, keep yesterday's rows.
+        index_data, index_failed = fetch_index_list()
+        index_df = process_index_data(index_data) if index_data and not index_failed else None
+        if index_df is None or index_df.empty:
+            logger.warning("RMoney index list unavailable; keeping the stored index rows")
+            index_df = stored_index_rows()
+        else:
+            index_df = dedupe_symbols(index_df)
+        if not index_df.empty:
+            frames.append(("Index", index_df))
 
-        try:
-            token_df = process_compositedge_bfo_csv(output_path)
-            copy_from_dataframe(token_df)
-        except Exception as e:
-            logger.error(f"Error processing BFO CSV: {e}")
-
-        # Fetch and Process Index Data
-        try:
-            index_data = fetch_index_list()
-            if index_data:
-                index_df = process_index_data(index_data)
-                copy_from_dataframe(index_df)
-        except Exception as e:
-            logger.error(f"Error processing Index data: {e}")
-
+        total = replace_symtoken_table(frames)
         delete_compositedge_temp_data(output_path)
 
         return socketio.emit(
-            "master_contract_download", {"status": "success", "message": "Successfully Downloaded"}
+            "master_contract_download",
+            {"status": "success", "message": f"Successfully Downloaded {total} records"},
         )
 
     except Exception as e:
         logger.error(f"Master contract download failed: {e}")
-        return socketio.emit("master_contract_download", {"status": "error", "message": str(e)})
+        socketio.emit("master_contract_download", {"status": "error", "message": str(e)})
+        # Raise so the shared caller records the download as failed.
+        raise
+    finally:
+        db_session.remove()
 
 
 def search_symbols(symbol, exchange):

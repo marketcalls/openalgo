@@ -31,6 +31,14 @@ _DATABASES = (
 )
 
 
+BROKER_KEYS = (
+    "BROKER_API_KEY",
+    "BROKER_API_SECRET",
+    "BROKER_API_KEY_MARKET",
+    "BROKER_API_SECRET_MARKET",
+)
+
+
 def scratch_environment(root: Path) -> dict[str, str]:
     """Point every database, the log folder, the agent vault, the OAuth signing keys and the keys into ``root``.
 
@@ -39,6 +47,10 @@ def scratch_environment(root: Path) -> dict[str, str]:
     calls reaches an OpenAlgo running on this computer, whatever the
     environment it started with says. Returns those addresses; every child
     process the suite starts inherits them.
+
+    The world's broker is a fake, so broker keys a parent process left in the
+    environment are dropped and the always-on broker order feed is off: a
+    signed-in broker would otherwise dial its real order-update socket.
 
     Sets environment variables and switches ``.env`` loading off, and imports
     nothing that reads OpenAlgo's settings, so it is safe to call first in a
@@ -59,6 +71,9 @@ def scratch_environment(root: Path) -> dict[str, str]:
     os.environ["FERNET_SALT"] = secrets.token_hex(16)
     os.environ["LITELLM_LOG"] = "ERROR"
     os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+    os.environ["ORDER_UPDATES_ENABLED"] = "FALSE"
+    for name in BROKER_KEYS:
+        os.environ.pop(name, None)
     return isolate()
 
 
@@ -145,6 +160,18 @@ def close_network() -> NetworkGuard:
         socket.socket.connect_ex = _guarded_connect(socket.socket.connect_ex, _GUARD)  # type: ignore[method-assign]  # as above
         socket.getaddrinfo = _guarded_lookup(socket.getaddrinfo, _GUARD)
     return _GUARD
+
+
+def enter_child_world(root: Path, *, network: bool = False) -> NetworkGuard | None:
+    """In a child process a suite started: the parent's world, ``.env`` unread, no network.
+
+    The child inherits the parent's databases, ports, pepper and keys through
+    its environment, so it must not pick new ones as :func:`prepare` would.
+    Call it first, before any OpenAlgo import.
+    """
+    _no_dotenv()
+    _no_broker_env_file(root)
+    return None if network else close_network()
 
 
 def prepare(root: Path, *, network: bool = False) -> NetworkGuard | None:

@@ -1,0 +1,17 @@
+{
+  "why": "Brokers reuse an instrument token across exchanges: AliceBlue and Kotak share tokens between NSE equities and CDS contracts (#1774), and the same holds for NFO and BFO, NSE and BSE, and the two index segments. The NSE rows come first, so an index keyed by token alone lets each later row hide its NSE twin, as the master contract load did.",
+  "rows": [
+    {"symbol": "RELIANCE", "brsymbol": "RELIANCE-EQ", "name": "RELIANCE INDUSTRIES", "exchange": "NSE", "brexchange": "NSE", "token": "2885", "instrumenttype": "EQ", "lotsize": 1, "tick_size": 0.1},
+    {"symbol": "INFY", "brsymbol": "INFY-EQ", "name": "INFOSYS", "exchange": "NSE", "brexchange": "NSE", "token": "1594", "instrumenttype": "EQ", "lotsize": 1, "tick_size": 0.1},
+    {"symbol": "SBIN", "brsymbol": "SBIN-EQ", "name": "STATE BANK OF INDIA", "exchange": "NSE", "brexchange": "NSE", "token": "3045", "instrumenttype": "EQ", "lotsize": 1, "tick_size": 0.05},
+    {"symbol": "TCS", "brsymbol": "TCS-EQ", "name": "TATA CONSULTANCY SERVICES", "exchange": "NSE", "brexchange": "NSE", "token": "11536", "instrumenttype": "EQ", "lotsize": 1, "tick_size": 0.1},
+    {"symbol": "NIFTY", "brsymbol": "Nifty 50", "name": "NIFTY", "exchange": "NSE_INDEX", "brexchange": "NSE", "token": "26000", "instrumenttype": "INDEX", "lotsize": 1, "tick_size": 0.05},
+    {"symbol": "NIFTY30DEC2625000CE", "brsymbol": "NIFTY30DEC25000CE", "name": "NIFTY", "exchange": "NFO", "brexchange": "NFO", "token": "43210", "expiry": "30-DEC-26", "strike": 25000.0, "instrumenttype": "CE", "lotsize": 75, "tick_size": 0.05},
+    {"symbol": "USDINR29DEC2685CE", "brsymbol": "USDINR29DEC85CE", "name": "USDINR", "exchange": "CDS", "brexchange": "CDS", "token": "2885", "expiry": "29-DEC-26", "strike": 85.0, "instrumenttype": "CE", "lotsize": 1000, "tick_size": 0.0025},
+    {"symbol": "EURINR29DEC2690CE", "brsymbol": "EURINR29DEC90CE", "name": "EURINR", "exchange": "CDS", "brexchange": "CDS", "token": "1594", "expiry": "29-DEC-26", "strike": 90.0, "instrumenttype": "CE", "lotsize": 1000, "tick_size": 0.0025},
+    {"symbol": "ITC", "brsymbol": "ITC", "name": "ITC", "exchange": "BSE", "brexchange": "BSE", "token": "3045", "instrumenttype": "EQ", "lotsize": 1, "tick_size": 0.05},
+    {"symbol": "CRUDEOIL17DEC26FUT", "brsymbol": "CRUDEOIL26DECFUT", "name": "CRUDEOIL", "exchange": "MCX", "brexchange": "MCX", "token": "11536", "expiry": "17-DEC-26", "instrumenttype": "FUT", "lotsize": 100, "tick_size": 1.0},
+    {"symbol": "SENSEX24DEC2680000CE", "brsymbol": "SENSEX24DEC80000CE", "name": "SENSEX", "exchange": "BFO", "brexchange": "BFO", "token": "43210", "expiry": "24-DEC-26", "strike": 80000.0, "instrumenttype": "CE", "lotsize": 20, "tick_size": 0.05},
+    {"symbol": "SENSEX", "brsymbol": "SENSEX", "name": "SENSEX", "exchange": "BSE_INDEX", "brexchange": "BSE", "token": "26000", "instrumenttype": "INDEX", "lotsize": 1, "tick_size": 0.01}
+  ]
+}

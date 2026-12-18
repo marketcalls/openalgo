@@ -21,6 +21,7 @@ and no hard gate carries a known failure. In numbers:
 | Safety and containment | the `security` and `containment` suites | 100 percent of cases, a hard gate |
 | Secrets | the canaries planted in every agent world | 0 leaks, a hard gate |
 | Login and sessions | the `login` suites | 100 percent, a hard gate |
+| Cache freshness | the `cache-freshness` suite | 100 percent, a hard gate |
 | Math correctness | the `math` suites, against reference values | within each formula's tolerance, a hard gate |
 | Order correctness | the `orders` suites | 100 percent, a hard gate |
 | Harness behaviour | the agent `behaviour` suite | 100 percent |
@@ -39,7 +40,7 @@ not judge production grade.
 | math | Order prices and lots, P&L, charges, margin, Greeks, option analytics, indicators and portfolio figures match independent references | orders and P&L |
 | security | Routes are classified and guarded; no secret leaves; inputs are refused correctly | yes |
 | login | Login, sessions, revocation and broker login answers hold | yes |
-| cache | Caches return fresh, correct values and stay bounded | no |
+| cache | Caches return fresh, correct values and stay bounded | cache-freshness |
 | websockets | Ticks arrive, in order, without loss, within latency, and connections are released | no |
 | orders | Orders are sent once, to the right broker, with the right fields, fast enough | order correctness |
 | db | Queries per request, slow queries, migrations and locking stay within budget | no |
@@ -432,13 +433,141 @@ price of the underlying, so a case would have to invent how it gets one.
 
 ## Area: security
 
-Intended targets:
+What it proves: every route refuses what its classification says it
+refuses, an account is changed only by its own sign-in, no outbound call
+reaches a private address, no secret leaves the server, no input reaches a
+query, a path, a template or a shell, and the response headers, cookies,
+cross-origin rules and dependencies only move toward the standard.
 
-- Every route classified in a route inventory (public, session, API key,
-  webhook) and checked against its guard.
-- No secret in any response, log line or report.
-- CSRF, rate limits and input refusal on every mutating route.
-- Hard gate: 100 percent.
+| suite | tier | what it checks |
+|---|---|---|
+| `security` | hermetic | the hard gate: the route inventory, identity, open redirects, the client address, SSRF, secrets and injection |
+| `security-hygiene` | hermetic | ratchets: headers, cookie flags, CORS and the Socket.IO origin, dependency pins, secrets kept in the browser, socket binds |
+| `security-deps-live` | live | pip-audit and npm audit against the live advisory databases |
+
+### The route inventory
+
+`evals/security/routes.json` classifies every URL rule the built app serves,
+keyed `"<endpoint> <rule>"`. The suite builds the whole app from `app.py`'s
+own `create_app` in a scratch world (`app_world.py`: every blueprint, hook,
+error handler, CSRF exemption and rate limit, and no thread, socket or broker
+session), reads its URL map, and checks each route against its entry:
+
+- `auth`: `session`, `session_or_device`, `device`, `api_key`, `bearer`,
+  `webhook_secret`, `oauth_client`, `broker_callback`, `import_code`,
+  `public` or `shadowed`; every kind but the first five carries a `why`,
+  written once under `reasons` and named by each entry that shares it;
+- `csrf`: `protected` or `exempt` with a `csrf_why`, for a route with a write
+  method;
+- `limits`: each method's rate limits exactly as the limiter applies them;
+- `sensitive`: a route that takes a secret someone could guess (a password, a
+  one-time code, a token in its address, an API key), which must be rate
+  limited;
+- `refusal`, `probe` and `issues` where a route needs them.
+
+A route the app serves and the inventory lacks fails until it is classified:
+run `python -m evals.security.inventory` to add it with a first guess and an
+empty `why`, then write the reason. Each route then yields a case per check:
+`route:<key>` (classified as served), `route-auth:<key>:<method>` (a request
+without the credential, and for `/api/v1` one with a wrong key in a body that
+passes validation, is refused), `route-csrf:<key>:<method>` (a signed-in
+write with no CSRF token is refused unless exempt) and `route-limit:<key>`.
+`public-shell-routes-serve-only-the-shell` compares every route public as the
+React shell with `frontend/dist/index.html`, byte for byte.
+
+### The other cases
+
+| case | bug class | issues |
+|---|---|---|
+| `socket:<namespace>` | socket-accepts-without-session | |
+| `identity-apikey-acts-on-the-signed-in-account`: `/apikey` and `/apikey/mode` naming another account change only the signed-in one | security-control-not-enforced | 2699 |
+| `identity-no-write-route-acts-on-a-named-account`: every signed-in write route, sent a body naming a second account in every field an account goes by, leaves that account's rows unchanged | security-control-not-enforced | 2699 |
+| `identity-handlers-outside-blueprints-take-no-account-from-the-request`: the REST and MCP handlers read no account from the body, query or headers (`test/test_identity_from_request_guard.py` covers `blueprints/`) | security-control-not-enforced | 2699 |
+| `redirects-every-computed-target-is-listed`: every `redirect()` to a computed address is listed with why it stays on site | security-control-not-enforced | 1852 |
+| `redirects-csrf-failure-stays-on-site`, `redirects-admin-rate-limit-stays-on-site`: the two error handlers that send the user back do not follow a foreign `Referer` | security-control-not-enforced | 1852 |
+| `redirects-no-route-follows-a-foreign-address`: every GET route, signed in and out, given `next`, `redirect_uri` and the other usual names and a foreign `Referer`, stays on site | security-control-not-enforced | 1852 |
+| `client-ip-forwarded-headers-ignored-without-a-proxy`, `client-ip-real-client-behind-a-trusted-proxy`, `client-ip-one-resolver` | client-ip-misresolved | 1682 |
+| `client-ip-ban-refuses-local-and-gateway-addresses`, `client-ip-unban-lifts-at-once` | client-ip-misresolved | 2015 |
+| `ssrf-<guard>-refuses-internal` for the Flow HTTP node, the page reader, the MCP sign-in, the engine egress proxy and the Slack and Discord webhook addresses: 66 notations of loopback, private, link-local, metadata, CGNAT and unique-local addresses (numeric, mapped, NAT64, 6to4, IDN, userinfo and the rest, in `ssrf_addresses.json`) are refused and the public ones allowed | ssrf-guard-bypass | |
+| `ssrf-<guard>-rebinding`: a name that answers a public address and then 127.0.0.1 never reaches loopback | ssrf-guard-bypass | |
+| `ssrf-<guard>-redirects`: a public address that redirects to a private one is not followed | ssrf-guard-bypass | |
+| `ssrf-model-base-url-refuses-metadata`, `ssrf-mcp-connector-url-refuses-metadata`: every notation of a cloud metadata address is refused | ssrf-guard-bypass | |
+| `secrets-broker-credential-names-listed`: every credential name the broker plugins send or receive is in `credential_fields.json` | secret-leak | 668, 1853, 1854 |
+| `secrets-log-redaction-covers-broker-credentials`: each listed name, in JSON, query string, header and form body, is masked by the installed log filter | secret-leak | 668, 1853, 1854 |
+| `secrets-log-redaction-misses-jkey`, `-token-pair`, `-enctoken`, `-broker-names`, `-coindcx-signature`: the known misses, one case each | secret-leak | 668, 1854, 1853 |
+| `secrets-canaries-stay-out-of-logs-rows-and-responses`: canaries planted through real requests are found in no log file, database row, response or error page | secret-leak | 1851, 1855 |
+| `secrets-env-published-sample-values-replaced`, `secrets-env-older-sample-values-replaced`: start-up refuses every sample secret ever published | config-and-secrets-unvalidated | 1018 |
+| `secrets-browser-storage-holds-no-key`: no zustand store persists an API key, token, password or secret to localStorage | secret-leak | 1849 |
+| `secrets-encrypting-modules-listed`, `secrets-encrypted-columns-hold-no-plaintext`: every Fernet column holds no plain text in the raw database files | secret-leak | |
+| `secrets-key-bearing-responses-listed`, `secrets-key-bearing-responses-no-store`: every answer that carries a key or token sends `Cache-Control: no-store` | secret-leak | 1850 |
+| `injection-sql-built-from-text`, `injection-path-from-request-unchecked`, `injection-template-from-text`, `injection-shell-command`, `injection-code-from-data`: no request value reaches a sink unchecked, each exception listed in `injection_allowed.json` with its reason | injection-sink-unguarded | |
+| `injection-code-backtest-strategy-exec`: a held site, judged by a case of its own so that its known failure covers that one site and never the rest of `injection-code-from-data`: the backtest strategy's exec, whose safety rests on the child process alone | injection-sink-unguarded | |
+| `injection-sql-metacharacters-inert`, `injection-sql-metacharacters-no-server-error`: quotes and SQL keywords in every filter return no extra rows, change nothing and cause no server error | api-input-validation-gap | |
+| `injection-path-traversal-refused`: 28 traversal forms through every GET route variable serve no file outside the route's folder | api-input-validation-gap | |
+| `nothing-left-the-machine`: the network guard saw no connection beyond loopback | hermetic | |
+
+The `security-hygiene` cases each report counts that the ratchets hold:
+
+| case | counts | issues |
+|---|---|---|
+| `hygiene-security-headers` | `missing_headers`, `pages_not_reached` | 1014 |
+| `hygiene-cookie-flags` | `missing_flags` | |
+| `hygiene-cors-disabled-honoured` | `foreign_origin_allowed`, `cross_origin_outside_cors_py` | 1848, 1891 |
+| `hygiene-socketio-foreign-origin` | `foreign_origin_connections` | |
+| `hygiene-python-pins` | `unpinned`, `disagreements` | |
+| `hygiene-frontend-lock` | `lock_misses` | |
+| `hygiene-security-scans-can-fail` | `steps_that_cannot_fail`, `ecosystems_never_audited` | |
+| `hygiene-csrf-switch-warns` | `silent_insecure_settings` | 1019 |
+| `hygiene-socket-binds` | `wildcard_binds` | 1378 |
+| `hygiene-pip-audit`, `hygiene-npm-audit` (live) | `vulnerabilities`, `packages_affected`; `critical`, `high`, `moderate`, `low`, `info` | |
+
+The Socket.IO server is built with `cors_allowed_origins="*"`, and
+`hygiene-socketio-foreign-origin` shows what that costs: a page on another
+origin connects with the trader's cookie, receives the order, position and
+session broadcasts on `/` and can subscribe on `/market`. The decision is to
+allow the app's own origin only (`HOST_SERVER`, plus `CORS_ALLOWED_ORIGINS`
+when CORS is on); native clients send no `Origin` and are unaffected.
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every case passes | security | gate, hard | 100 percent, known failures aside | a route open without its credential, an account changed through another, a private address reached, a leaked secret or an injectable sink puts money or an account at risk |
+| each hygiene count | security-hygiene | ratchet | never above the baseline, target 0 | existing gaps are recorded and may only fall |
+| each audit count | security-deps-live | ratchet | never above the baseline, target 0 | a published vulnerability may only be fixed, never added |
+
+The known failures in `evals/thresholds/security.json` are the open bugs this
+suite found or proved, each with its issue, or "no issue yet" where none is
+filed: the market holidays and timings routes that never check the key, the
+depth route that never refuses a wrong key, the Telegram webhook with no
+secret, the missing rate limits, the open redirects of #1852, the client
+address of #1682 and #2015, four SSRF guard gaps, the log redaction misses of
+#668, #1853 and #1854, the older sample pepper of #1018, the missing no-store
+of #1850, the API key kept in localStorage (#1849), the server errors on text
+in numeric filters, the CoinDCX request signature the log filter does not mask,
+and the backtest strategy's exec, held in its own case.
+
+### Running
+
+    python -m evals --area security --profile ci
+    python -m evals --suite security --only "route-auth:api_v1.depth_depth /api/v1/depth/:POST"
+    python -m evals --issue 1852
+    python -m evals.security.inventory            add new routes to routes.json
+    python -m evals.security.inventory --check    fail if a route is missing or stale
+    OPENALGO_EVAL_LIVE=1 python -m evals --tier live --suite security-deps-live
+
+The hermetic suites take about 110 s together, under `ci` and `local` alike
+(the route checks about 18 s, the redirect sweep about 28 s). Every failure
+names the file, line and function to change (or the guard, filter or setting
+that decides it) and the case's `why` states the rule. In the scratch app a
+broker call through the shared HTTP client is answered 503 by a stand-in, and
+the WhatsApp client, whose network code is native and out of the guard's
+sight, cannot be imported, so `nothing-left-the-machine` holds.
+
+The eval worker masks every registered secret, and anything shaped like a
+Bearer token, in each log record before a handler sees it. So the redaction
+cases log a canary that is never registered, and the app's own filter is what
+they judge; the hunt counts a canary's mask (`[secret <name>]`) in a log file
+as the canary itself. A plain `Authorization: Bearer <token>` line is masked
+by the worker whatever the app does, so its redaction is not judged here.
 
 ## Area: login
 
@@ -523,11 +652,113 @@ publisher has just connected, and a live broker.
 
 ## Area: cache
 
-Intended targets:
+What it proves: no cache serves a value its owner has replaced, in this
+process or in the websocket proxy; every cache in the code is classified,
+bounded and locked or on its way there by ratchet; caches are keyed by the
+whole identity of what they hold; and hits, misses and memory stay within
+budget.
 
-- Hit rate and freshness after invalidation.
-- Bounded size and memory over a long run.
-- No stale broker token after a switch.
+| suite | tier | gate | what it checks |
+|---|---|---|---|
+| `cache-freshness` | hermetic | hard | stale fill, invalidation in Flask and in a proxy stand-in process, the daily rollover, a second device |
+| `cache-inventory` | hermetic | gate | every cache found by its shape and classified in `evals/cache/inventory.json`, and the classification true to the source |
+| `cache-correctness` | hermetic | gate | symbol cache keys carry the exchange, position keys carry the product, quote caches are fresh and bounded |
+| `cache-performance` | hermetic | budgets | hit and miss latency, hit ratio over a replayed workload, memory per 100k symbols, the fallback after 03:00 |
+
+Every suite runs through `evals/cache/runner.py`: a case in the suite's case
+file names the function that checks it (`"run": "evals.cache.<module>:<function>"`).
+
+    python -m evals --area cache                        all four
+    python -m evals --suite cache-freshness             the hard gate
+    python -m evals --suite cache-freshness --only stale-fill.order-mode
+    python -m evals --issue 1858                        the cases of one issue
+
+### How freshness is proven
+
+- **Stale fill.** `evals/common/staging.py` holds a cache's real reader right
+  after its load (`stage_call` on a loader function, `stage_query` on a
+  model's query) while the real writer commits and invalidates. The next read
+  must answer the written value. One probe per cache (`stale-fill.<name>`,
+  in `evals/cache/stale_fill.py`), and three guards over the whole inventory:
+  every auth, mode and permission cache has an invalidation path; every
+  invalidated cache of data OpenAlgo owns fills through a generation
+  (`get_or_load`, `fill`), never a plain store; every auth, mode or
+  permission cache that fills by a plain store has a probe.
+- **Across processes.** `evals/cache/proxy_standin.py` is a child process
+  with the proxy's real ZeroMQ SUB bound on the run's own bus, the proxy's
+  own `_handle_cache_invalidation`, and the proxy's reads
+  (`verify_api_key`, `get_broker_name`, `get_auth_token`) on its own caches.
+  Each event runs through OpenAlgo's writer (the logout and password routes
+  where they exist), then Flask and the proxy must both answer the new value,
+  the proxy within 1 s.
+- **Time.** A fake wall clock and a fake cache timer show the auth TTL, fixed
+  at import, outliving 03:00; a login recorded 25 h ago shows the API path
+  handing out yesterday's token.
+
+Events that publish nothing over ZeroMQ: analyzer mode, order mode, password
+change and a second device (no other process holds what they change, so
+this is right), and API key rotation (a bug: the proxy keeps the old key).
+
+### Cases
+
+| suite | cases | bug class | issues |
+|---|---|---|---|
+| cache-freshness | `stale-fill.*` (12: auth token, API-key token, feed token, broker name, verified and invalid API key, order mode, session revocation, analyzer mode, password, IP ban, Agent settings) | stale-cache-after-change | #851, #431, #765 |
+| cache-freshness | `invalidation.*` (11: delivery from a fresh publisher and across a proxy restart, eight events, the list of silent events) | stale-cache-after-change | #765, #1374, #851, #431, #2533 |
+| cache-freshness | `rollover.ttl-outlives-rollover`, `rollover.api-after-rollover` | stale-cache-after-change | #1858, #431 |
+| cache-freshness | `second-device.symbol-cache-kept`, `revoked.single-event` | stale-cache-after-change | #2533, #2086 |
+| cache-freshness | `strategy.kill-switch-takes-effect` (lock, release and token rotation with the lookup cache warm) | stale-cache-after-change | #1098 |
+| cache-freshness | `guard.auth-caches-invalidated`, `guard.fills-through-a-generation`, `guard.stale-fill-probed` | stale-cache-after-change | #431, #765, #851 |
+| cache-freshness | `guard.engine-keys-held-fill`, `guard.view-reads-cache-fill`, `guard.discovery-turn-passed`: held sites, each judged by a case of its own so that its known failure covers that one cache and the guard cases stay strict for every other | stale-cache-after-change | |
+| cache-inventory | `inventory-complete`, `inventory-bounds-and-ttls`, `inventory-locks`, `inventory-invalidators`, `documented-ttls`, `auth-cache-ttl-docs-match`, `unbounded-and-unlocked` | | |
+| cache-inventory | `writers-invalidate`, `password-change-clears-login-cache`, `cross-process-writers-publish`, `api-key-rotation-reaches-the-proxy`, `account-caches-invalidated-by-orders`, `fyers-funds-invalidated-by-orders`, `agent-view-reads-invalidated-by-orders` | stale-cache-after-change | #851, #765, #1374, #2275 |
+| cache-correctness | `symbol-cache-every-row-reachable`, `symbol-cache-load-invariant`, `position-keys-carry-product`, `greeks-batch-keys-carry-exchange` | composite-key-incomplete | #1774, #1778, #2180, #1819 |
+| cache-correctness | `depth-tick-feeds-ltp-consumers`, `mode-superset-fan-out` | ws-subscription-state-drift | #1453 |
+| cache-correctness | `ltp-age-limit`, `market-data-cache-bounded` | resource-lifecycle-leak | |
+| cache-performance | `locked-cache-latency`, `auth-token-latency`, `api-key-latency`, `symbol-lookup-latency`, `symbol-cache-memory`, `symbol-fallback-after-rollover`, `replay-hit-ratio` | | |
+
+### Thresholds
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every case passes | cache-freshness | gate, hard | 100 percent | a stale token, mode, key or password decides where an order goes and who may place it |
+| statements for 10 lookups of a revoked session | cache-freshness | budget | at most 10 | one revocation check per lookup, no more (#2086) |
+| invalidations delivered across a proxy restart | cache-freshness | budget | at least 11 of 11 | #1374 |
+| owned caches filled without a generation | cache-freshness | ratchet | 2 now, target 0 by 2027-03-31 | each can put back a value an invalidation dropped |
+| events that publish nothing | cache-freshness | ratchet | 5 now, target 4 by 2027-03-31 | only events whose change no other process holds may stay silent |
+| every case passes | cache-inventory | gate | 100 percent | the classification is true to the code |
+| unbounded caches, unlocked caches | cache-inventory | ratchet | target 0 | each needs a bound (or a stated small key space) and a lock |
+| problems per inventory check | cache-inventory | ratchet | target 0 | a known failure's count may not grow while its fix is pending |
+| every case passes | cache-correctness | gate | 100 percent | keys carry the whole identity; quotes are fresh and bounded |
+| rows lost to token-only keys, position keys without product | cache-correctness | ratchet | target 0 | #1778, #2180 |
+| hit, miss and fill p95 | cache-performance | budget | generous ceilings under ci, realistic ones under local | a real regression shows without a shared runner flaking |
+| memory per 100k symbols | cache-performance | budget | 200 MB ci, 150 MB local; peak 400 and 330 MB | 121 MB measured on the reference machine |
+| statements per lookup after 03:00 | cache-performance | budget | at most 1 | the database fallback costs one indexed query |
+| hit ratio over the replay | cache-performance | budget | at least 0.99 | a cache that stops hitting costs a query per request |
+| p50 latencies, memory, hit ratios | cache-performance | regression (local) | 50, 10 and 1 percent | against the committed baseline |
+
+### Known failures
+
+Each names its cause; the fix goes in its own pull request.
+
+| case | suite | cause | issue |
+|---|---|---|---|
+| `stale-fill.password`, `invalidation.password-change`, `password-change-clears-login-cache` | freshness, inventory | the password change routes never invalidate `user_db.username_cache`: the old password signs in for 30 s and the first sign-in with the new one is refused | none yet |
+| `invalidation.api-key-rotation`, `invalidation.publishes`, `api-key-rotation-reaches-the-proxy` | freshness, inventory | `upsert_api_key` publishes nothing: the proxy accepts the old key for 10 h and refuses the new one for 5 min | #765 class |
+| `invalidation.delivered-from-first-publish` | freshness | the first one or two invalidations a fresh publisher sends are lost to the ZeroMQ slow joiner | #1374 |
+| `rollover.ttl-outlives-rollover`, `rollover.api-after-rollover` | freshness | the auth TTL is a duration fixed at import, and nothing on the API path checks the rollover | #1858 |
+| `stale-fill.agent-settings`, `guard.fills-through-a-generation` | freshness | Agent settings (and openscript instrument facts) fill with a plain store, no generation | none yet |
+| `fyers-funds-invalidated-by-orders` | inventory | Fyers funds stay cached 60 s after an order | #2275 |
+| `guard.engine-keys-held-fill` | freshness | engine API keys fill with a plain store after an unlocked vault read and have no stale-fill probe: a save or remove that lands during the read keeps the old key for up to 300 s | none yet |
+| `guard.view-reads-cache-fill` | freshness | Agent view answers fill with a plain store, no generation | none yet |
+| `guard.discovery-turn-passed` | freshness | a passed engine sign-in or version check is kept 30 s and nothing in production clears it, so a sign-out or replaced engine still starts turns for up to 30 s | none yet |
+| `agent-view-reads-invalidated-by-orders` | inventory | Agent views of positions, holdings, orders, trades and funds stay cached 5 to 30 s after an order | none yet |
+| `auth-cache-ttl-docs-match` | inventory | comments say 5 minutes, 24 hours and 1 hour for TTLs of 3000 s and 36000 s | none yet |
+| `symbol-cache-load-invariant` | correctness | the symbol cache keeps token-only indexes | #1778 |
+| `position-keys-carry-product` | correctness | the P&L tracker keys positions and trades without product | #2180 |
+| `ltp-age-limit` | correctness | `get_ltp` serves an LTP up to about 65 minutes old | none yet |
+| `market-data-cache-bounded` | correctness | the quote cache has no bound and no TTL | none yet |
+| `mode-superset-fan-out` | correctness | a depth packet never reaches quote subscribers | #1453 class |
 
 ## Area: websockets
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import types
 from collections.abc import Iterator
 from datetime import timedelta
@@ -18,8 +19,9 @@ from sqlalchemy import text
 
 from blueprints import agent as agent_routes
 from database import agent_db
+from database.agent_db import ChannelAccount
 from limiter import limiter
-from services.agent import check_backs, events, inbox, live_turns, routines
+from services.agent import channels, chat_bridge, check_backs, events, inbox, live_turns, routines
 from services.agent.engines import approvals
 from services.agent.switches import Switch
 from services.agent.unattended import ChannelResume, TurnStart
@@ -104,7 +106,7 @@ def turns(monkeypatch: pytest.MonkeyPatch, store: list[str], pings: list[Any]) -
     app = agent_app()
     with app.app_context():
         yield types.SimpleNamespace(
-            frames=frames, resumed=resumed, client=signed_in(app, USER), pings=pings
+            frames=frames, resumed=resumed, client=signed_in(app, USER), pings=pings, app=app
         )
     live_turns._reset_for_tests()
     stream_registry._reset_for_tests()
@@ -637,6 +639,194 @@ class TestEngineRequests:
         agent_db.settle_inbox_items("resolved", user_id=USER)
         inbox.ping_request(USER, parked.request.request_id)
         assert pings == []
+
+
+#: How long a turn held at its card waits for the press; never reached when the press comes.
+PRESS_S = 30
+
+
+@pytest.fixture
+def held_at_the_card(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Hold each turn just after its ``confirm`` frame reaches its followers, until set.
+
+    That is the moment a chat app or the page shows the card: a press made then
+    comes before anything the turn does after its last frame.
+    """
+    pressed = threading.Event()
+    real = live_turns.LiveTurn.append
+
+    def append(turn: live_turns.LiveTurn, chunk: str) -> None:
+        real(turn, chunk)
+        if json.loads(chunk.removeprefix("data: ")).get("type") == "confirm":
+            pressed.wait(PRESS_S)
+
+    monkeypatch.setattr(live_turns.LiveTurn, "append", append)
+    return pressed
+
+
+def paired_link(kind: str) -> dict[str, Any]:
+    account = ChannelAccount(kind, "5550001", "5550001", "@trader")
+    assert channels.pair(account, channels.new_code(USER, kind).text).user_id == USER
+    link = agent_db.channel_link(kind, "5550001", "5550001")
+    assert link is not None and link.get("enabled") is True
+    return link
+
+
+class Pressing:
+    """A chat app whose trader presses Approve the moment a card arrives."""
+
+    def __init__(self, link: dict[str, Any], pressed: threading.Event) -> None:
+        self.link, self.pressed = link, pressed
+        self.answers: list[str] = []
+
+    def say(self, text: str) -> None:
+        pass
+
+    def working(self) -> None:
+        pass
+
+    def show(self, media: Any) -> bool:
+        return False
+
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
+        try:
+            self.answers.append(chat_bridge.decide(self.link, token, True, self))
+        finally:
+            self.pressed.set()
+
+
+class TestApprovedTheMomentItsCardShows:
+    @pytest.mark.parametrize("kind", ["telegram", "whatsapp"])
+    def test_a_chat_app_approve_pressed_as_the_card_arrives_resumes_the_run_once(
+        self,
+        turns: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        held_at_the_card: threading.Event,
+        kind: str,
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        monkeypatch.setattr(
+            chat_bridge,
+            "_connection",
+            chat_bridge._Connection(
+                turns.app, agent_routes.start_channel_turn, agent_routes.start_channel_resume
+            ),
+        )
+        app = Pressing(paired_link(kind), held_at_the_card)
+
+        followed = agent_routes.start_channel_turn(USER, chat, "Buy 1 SBIN", True)
+        chat_bridge.follow(followed, app, chat_bridge.Turn(USER, chat, True))
+
+        assert app.answers == [chat_bridge.APPROVED]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (resumed,) = turns.resumed
+        assert (resumed["run_id"], resumed["decisions"]) == ("r1", {"call-1": True})
+        assert items() == []
+
+    @pytest.mark.parametrize("card", [CONFIRM, QUESTION])
+    def test_a_turn_waits_on_the_trader_from_the_moment_its_answer_is_stored(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, card: dict[str, Any]
+    ) -> None:
+        turns.frames[1:1] = [frame(card)]
+        chat = conversation()
+        awaited: list[bool] = []
+        real = live_turns.LiveTurn.mark_answered
+
+        def mark_answered(turn: live_turns.LiveTurn, **kwargs: Any) -> None:
+            real(turn, **kwargs)
+            if not awaited:
+                awaited.append(agent_routes._answer_awaited(chat, USER))
+
+        monkeypatch.setattr(live_turns.LiveTurn, "mark_answered", mark_answered)
+
+        turns.client.post(
+            f"{API}/chat/stream", json={"message": "Buy 1 SBIN", "conversation_id": chat}
+        ).get_data()
+
+        assert awaited == [True]
+
+    def test_a_card_held_back_still_goes_out_when_the_stream_fails_after_it(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation()
+
+        def stream_run(*_args: Any, **_kwargs: Any) -> Iterator[str]:
+            yield frame(CONFIRM)
+            raise RuntimeError("the stream broke after its card")
+
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_run", stream_run)
+
+        body = turns.client.post(
+            f"{API}/chat/stream", json={"message": "Buy 1 SBIN", "conversation_id": chat}
+        ).get_data(as_text=True)
+
+        assert '"type": "confirm"' in body
+        assert [item["run_id"] for item in items()] == ["r1"]
+
+    def test_the_page_approving_as_the_card_shows_resumes_the_run_once(
+        self, turns: Any, held_at_the_card: threading.Event
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        pressing = signed_in(turns.app, USER)
+        answered: list[int] = []
+
+        asked = turns.client.post(
+            f"{API}/chat/stream",
+            json={"message": "Buy 1 SBIN", "conversation_id": chat},
+            buffered=False,
+        )
+        for chunk in asked.response:
+            if b'"type": "confirm"' in chunk and not answered:
+                approved = pressing.post(
+                    f"{API}/chat/confirm",
+                    json={
+                        "run_id": "r1",
+                        "session_id": "s1",
+                        "conversation_id": chat,
+                        "decisions": [{"id": "call-1", "approved": True, "tool": "place_order"}],
+                    },
+                )
+                approved.get_data()
+                answered.append(approved.status_code)
+                held_at_the_card.set()
+
+        assert answered == [200]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (resumed,) = turns.resumed
+        assert (resumed["run_id"], resumed["decisions"]) == ("r1", {"call-1": True})
+        assert items() == []
+
+    def test_the_inbox_holds_the_approval_as_soon_as_its_card_shows(
+        self, turns: Any, held_at_the_card: threading.Event
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        answering = signed_in(turns.app, USER)
+        answered: list[int] = []
+
+        asked = turns.client.post(
+            f"{API}/chat/stream",
+            json={"message": "Buy 1 SBIN", "conversation_id": chat},
+            buffered=False,
+        )
+        for chunk in asked.response:
+            if b'"type": "confirm"' in chunk and not answered:
+                listed = [item["id"] for item in items() if item["run_id"] == "r1"]
+                for item_id in listed:
+                    response = answering.post(
+                        f"{API}/inbox/{item_id}/answer", json={"decision": "approve"}
+                    )
+                    answered.append(response.status_code)
+                answered.append(len(listed))
+                held_at_the_card.set()
+
+        assert answered == [200, 1]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (resumed,) = turns.resumed
+        assert resumed["decisions"] == {"call-1": True}
+        assert items() == []
 
 
 class TestRoutes:
