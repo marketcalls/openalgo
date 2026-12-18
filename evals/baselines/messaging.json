@@ -4,7 +4,7 @@
  "machine": "windows-88a1605f1a",
  "python": "3.14.0",
  "commit": "c69c7ac78",
- "reason": "Main's merge brought the fix for issue 1727 (PR 2711), so registering an MCP client twice now leaves one client and that case passes. It also brought PR 2709, whose TelegramMessenger._upload (services/agent/telegram_chat.py) sends an agent's images and videos to Telegram without checking the bot's switch: a third sender, so both sender ratchets rise from 2 to 3 until one sender checks the switch.",
+ "reason": "Main's merge brought the fix for issue 1727 (PR 2711), so registering an MCP client twice now leaves one client and that case passes. It also brought PR 2709, whose TelegramMessenger._upload (services/agent/telegram_chat.py) sends an agent's images and videos to Telegram without checking the bot's switch. That sender is held by a case of its own, telegram-upload-checks-the-switch, recorded as a known failure, so both sender ratchets stay at the first baseline of 2 and any other new sender still raises them.",
  "cases": {
   "telegram-every-command-and-button-answers": true,
   "telegram-quote-stock": true,
@@ -19,8 +19,10 @@
   "telegram-stopped-notify-api-silent": true,
   "telegram-stopped-flow-alert-silent": true,
   "telegram-stopped-agent-reply-silent": false,
+  "telegram-stopped-agent-media-silent": false,
   "telegram-stopped-command-unanswered": true,
   "telegram-senders-check-the-switch": true,
+  "telegram-upload-checks-the-switch": false,
   "whatsapp-stopped-order-alert-silent": true,
   "whatsapp-stopped-bot-report-silent": true,
   "whatsapp-stopped-notify-api-silent": true,
@@ -31,24 +33,8 @@
   "mcp-registering-twice-leaves-one-client": true
  },
  "measurements": {
-  "telegram-senders-check-the-switch.senders": 3.0,
-  "telegram-senders-check-the-switch.senders_without_switch": 3.0,
+  "telegram-senders-check-the-switch.senders": 2.0,
+  "telegram-senders-check-the-switch.senders_without_switch": 2.0,
   "whatsapp-sends-only-from-the-bot-thread.send_sites_outside_sender": 0.0
- },
- "loosened": [
-  {
-   "kind": "raised",
-   "measurement": "telegram-senders-check-the-switch.senders",
-   "before": 2.0,
-   "after": 3.0,
-   "how": "raised with --raise-ratchet"
-  },
-  {
-   "kind": "raised",
-   "measurement": "telegram-senders-check-the-switch.senders_without_switch",
-   "before": 2.0,
-   "after": 3.0,
-   "how": "raised with --raise-ratchet"
-  }
- ]
+ }
 }

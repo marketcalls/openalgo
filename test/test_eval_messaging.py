@@ -13,7 +13,13 @@ from evals.common.agent_suite import EVERY_PULL_REQUEST
 from evals.common.case_where import failure_report, problems
 from evals.common.fake_telegram import FakeTelegramApi
 from evals.common.thresholds import load
-from evals.messaging.scan import telegram_senders, whatsapp_findings, whatsapp_send_sites
+from evals.messaging.scan import (
+    held_sender_findings,
+    telegram_findings,
+    telegram_senders,
+    whatsapp_findings,
+    whatsapp_send_sites,
+)
 from evals.messaging.score import GENERIC_ERROR, answer_misses, score
 from evals.messaging.suite import _scenarios, load_cases
 
@@ -177,6 +183,61 @@ def send(text):
 """
         (site,) = telegram_senders(source, "x.py")
         assert site.function == "send" and not site.checks_switch
+
+    MESSENGER = """
+class Messenger:
+    def _call(self, method):
+        return client.post(f"{BASE}/bot{token}/{method}")
+
+    def _upload(self, method):
+        return client.post(f"{BASE}/bot{token}/{method}", files={})
+"""
+
+    def test_a_held_sender_is_left_out_of_the_counts_and_has_its_own_finding(self) -> None:
+        senders = telegram_senders(self.MESSENGER, "chat.py")
+
+        counted = telegram_findings(senders, ["chat.py Messenger._upload"])
+        held = held_sender_findings(senders, "chat.py Messenger._upload")
+
+        assert counted["facts"] == {"senders": 1, "senders_without_switch": 1}
+        assert [site["function"] for site in counted["held"]] == ["Messenger._upload"]
+        assert held["facts"] == {"unchecked_sends": 1}
+
+    def test_any_other_new_unchecked_sender_still_counts_while_one_is_held(self) -> None:
+        source = (
+            self.MESSENGER
+            + """
+def broadcast(text):
+    return client.post(f"{BASE}/bot{token}/sendMessage")
+"""
+        )
+        counted = telegram_findings(
+            telegram_senders(source, "chat.py"), ["chat.py Messenger._upload"]
+        )
+
+        assert counted["facts"] == {"senders": 2, "senders_without_switch": 2}
+
+    def test_a_held_sender_that_moved_or_checks_the_switch_reads_as_fixed(self) -> None:
+        fixed = """
+class Messenger:
+    def _upload(self, method):
+        if not is_bot_active():
+            return False
+        return client.post(f"{BASE}/bot{token}/{method}", files={})
+"""
+        for source in (fixed, "def unrelated():\n    return 1\n"):
+            senders = telegram_senders(source, "chat.py")
+            assert held_sender_findings(senders, "chat.py Messenger._upload")["facts"] == {
+                "unchecked_sends": 0
+            }
+
+    def test_the_held_sender_has_a_case_recorded_as_a_known_failure(self) -> None:
+        cases = {case["id"]: case for case in load_cases(SUITE)}
+        known = {item.id for item in load("messaging").known_failures}
+        held = cases["telegram-senders-check-the-switch"]["held"]
+        holding = [case for case in cases.values() if case.get("sender") in held]
+        assert sorted(case["sender"] for case in holding) == sorted(held)
+        assert {case["id"] for case in holding} <= known
 
     def test_a_wars_send_outside_the_bot_thread_sender_is_counted(self) -> None:
         source = """

@@ -14,6 +14,11 @@ from evals.messaging.world import MessagingWorld
 Case = Mapping[str, Any]
 Evidence = dict[str, Any]
 STOPPED_WAIT_S = 1.0
+#: The smallest PNG there is: one transparent pixel.
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5f0000000049454e44ae426082"
+)
 
 
 def _words(command: str, arguments: Mapping[str, list[str]]) -> str:
@@ -110,6 +115,17 @@ def _agent_reply(_world: MessagingWorld, _session: TelegramSession, _running: bo
     TelegramMessenger(str(TRADER_ID)).say("Eval agent reply.")
 
 
+def _agent_media(world: MessagingWorld, _session: TelegramSession, _running: bool) -> None:
+    from services.agent import media_store
+    from services.agent.telegram_chat import TelegramMessenger
+
+    picture = world.root / "eval-chart.png"
+    picture.write_bytes(PNG)
+    TelegramMessenger(str(TRADER_ID)).show(
+        media_store.Stored(picture, "image/png", "image", "Eval chart.")
+    )
+
+
 def _bot_command(_world: MessagingWorld, session: TelegramSession, running: bool) -> None:
     if running:
         session.command("/status")
@@ -123,6 +139,7 @@ TELEGRAM_PATHS: dict[str, TelegramPath] = {
     "notify_api": _notify_api,
     "flow_alert": _flow_alert,
     "agent_reply": _agent_reply,
+    "agent_media": _agent_media,
     "bot_command": _bot_command,
 }
 

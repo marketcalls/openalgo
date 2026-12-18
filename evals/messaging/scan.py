@@ -14,7 +14,7 @@ code), so a sender added tomorrow is counted without anyone listing it.
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -171,19 +171,41 @@ def scan(root: Path) -> dict[str, list[Site]]:
     return {"telegram": telegram, "whatsapp": whatsapp}
 
 
-def telegram_findings(senders: list[Site]) -> dict[str, Any]:
-    """The Telegram senders and how many skip the switch."""
+def named(site: Site) -> str:
+    """A sender as a case names it: its file, a space, its function."""
+    return f"{site.path} {site.function}"
+
+
+def telegram_findings(senders: list[Site], held: Iterable[str] = ()) -> dict[str, Any]:
+    """The Telegram senders and how many skip the switch, leaving out those ``held``.
+
+    A held sender is one a case of its own names and records as a known
+    failure, so the counts here stay where they were and any other new
+    sender still raises them.
+    """
+    held = set(held)
+    counted = [site for site in senders if named(site) not in held]
     facts = {
-        "senders": len(senders),
-        "senders_without_switch": sum(1 for site in senders if not site.checks_switch),
+        "senders": len(counted),
+        "senders_without_switch": sum(1 for site in counted if not site.checks_switch),
     }
     return {
-        "senders": [site.as_dict() for site in senders],
+        "senders": [site.as_dict() for site in counted],
+        "held": [site.as_dict() for site in senders if named(site) in held],
         "facts": facts,
         "measurements": [
             {"name": name, "value": float(value), "unit": "functions"}
             for name, value in facts.items()
         ],
+    }
+
+
+def held_sender_findings(senders: list[Site], sender: str) -> dict[str, Any]:
+    """Whether the one sender a held case names still sends without checking the switch."""
+    found = [site for site in senders if named(site) == sender]
+    return {
+        "senders": [site.as_dict() for site in found],
+        "facts": {"unchecked_sends": sum(1 for site in found if not site.checks_switch)},
     }
 
 

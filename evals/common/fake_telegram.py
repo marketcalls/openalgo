@@ -215,7 +215,7 @@ class FakeTelegramApi:
         def handle(request: httpx.Request) -> httpx.Response:
             try:
                 params = json.loads(request.content or b"{}")
-            except json.JSONDecodeError:
+            except ValueError:
                 params = {}
             method = request.url.path.rsplit("/", 1)[-1]
             result = self.record(method, params if isinstance(params, dict) else {}, via)

@@ -40,7 +40,12 @@ def _scenarios() -> dict[str, Callable[[Any, Case], Evidence]]:
         "telegram_sweep": telegram_cases.telegram_sweep,
         "telegram_command": telegram_cases.telegram_command,
         "telegram_stopped_path": telegram_cases.telegram_stopped_path,
-        "telegram_scan": lambda _world, _case: scan.telegram_findings(scan.scan(root)["telegram"]),
+        "telegram_scan": lambda _world, case: scan.telegram_findings(
+            scan.scan(root)["telegram"], case.get("held", ())
+        ),
+        "telegram_held_sender": lambda _world, case: scan.held_sender_findings(
+            scan.scan(root)["telegram"], str(case["sender"])
+        ),
         "whatsapp_scan": lambda _world, _case: scan.whatsapp_findings(scan.scan(root)["whatsapp"]),
         "whatsapp_stopped_path": whatsapp_cases.whatsapp_stopped_path,
         "whatsapp_restart": whatsapp_cases.whatsapp_restart,

@@ -303,6 +303,27 @@
     }
   },
   {
+    "id": "telegram-stopped-agent-media-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "agent_media",
+    "issues": [
+      1577
+    ],
+    "why": "A picture a bot shows in a Telegram chat goes out while the Telegram bot runs, and nothing once it is stopped, even for a turn that was still running at the Stop.",
+    "where": "services/agent/telegram_chat.py TelegramMessenger._upload (uploads with no check of the bot's switch)",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
     "id": "telegram-stopped-command-unanswered",
     "group": "telegram-stopped",
     "bug_class": "messaging-integration-broken",
@@ -331,11 +352,31 @@
     "issues": [
       1577
     ],
-    "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows.",
-    "where": "services/telegram_alert_service.py send_alert_sync; services/agent/telegram_chat.py TelegramMessenger._call, TelegramMessenger._upload",
+    "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows. A sender listed under held has a case of its own, recorded as a known failure, and is left out of these counts.",
+    "where": "services/telegram_alert_service.py send_alert_sync; services/agent/telegram_chat.py TelegramMessenger._call",
     "expect": {
       "at_least": {
         "senders": 1
+      }
+    },
+    "held": [
+      "services/agent/telegram_chat.py TelegramMessenger._upload"
+    ]
+  },
+  {
+    "id": "telegram-upload-checks-the-switch",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_held_sender",
+    "sender": "services/agent/telegram_chat.py TelegramMessenger._upload",
+    "issues": [
+      1577
+    ],
+    "why": "The agent's media upload to the Telegram Bot API checks the bot's switch itself, or sends through a sender that does. It is held apart from the sender ratchets so they stay at their first counts and any other new sender still raises them.",
+    "where": "services/agent/telegram_chat.py TelegramMessenger._upload",
+    "expect": {
+      "facts": {
+        "unchecked_sends": 0
       }
     }
   },
