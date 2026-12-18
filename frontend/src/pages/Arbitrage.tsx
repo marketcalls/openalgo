@@ -210,6 +210,7 @@ export default function Arbitrage() {
 
   // Subscribe to all leg symbols in Depth mode for live bid/ask.
   // Re-subscribes only when the symbol set changes; managerRef/quotesRef are stable refs.
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the returned cleanup releases the state listener and every subscribe handle
   useEffect(() => {
     if (symbols.length === 0) return
 

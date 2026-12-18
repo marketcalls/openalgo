@@ -48,6 +48,16 @@ SPAN_MS = SPAN * 1000
 BAR = (1700000000000 // SPAN_MS) * SPAN_MS
 
 
+@pytest.fixture(autouse=True)
+def clock_before_every_stand_in_bar(monkeypatch):
+    """The stand-in bars are years old, and a bar the clock has passed is closed.
+
+    These tests are about the newest bar still forming, so the clock is put
+    before every stand-in bar.
+    """
+    monkeypatch.setattr(runner, "wall_clock_ms", lambda: 0)
+
+
 def feed(bar_seconds=SPAN, client=None, said=None):
     """A builder with no real socket behind it."""
     return live.LiveBars(

@@ -1,0 +1,4 @@
+[
+  {"id": "linked", "why": "A case linked to an issue, so --issue selects it.", "issues": [1591]},
+  {"id": "unlinked", "why": "A case linked to no issue, so --issue leaves it out."}
+]

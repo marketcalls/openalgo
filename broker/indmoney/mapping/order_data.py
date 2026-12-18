@@ -47,6 +47,10 @@ _EXCHANGE_BY_SEGMENT = {
     ("BSE", "EQUITY"): "BSE",
     ("NSE", "DERIVATIVE"): "NFO",
     ("BSE", "DERIVATIVE"): "BFO",
+    # MCX commodity: COMMODITY is valid only with MCX (docs 16-glossary).
+    ("MCX", "COMMODITY"): "MCX",
+    ("", "COMMODITY"): "MCX",
+    ("MCX", ""): "MCX",
 }
 
 # Legacy/alternate single-field forms some payloads have used.
@@ -61,6 +65,7 @@ _LEGACY_EXCHANGE_SEGMENTS = {
 
 _DERIVATIVE_CANDIDATES = ("NFO", "BFO")
 _EQUITY_CANDIDATES = ("NSE", "BSE")
+_COMMODITY_CANDIDATES = ("MCX",)
 
 # How the broker's order types map to OpenAlgo price types. The request
 # vocabulary for a stop is TRIGGER, but the order book reports the same order
@@ -94,11 +99,11 @@ def resolve_exchange(security_id, exchange, segment, default="NSE"):
             does not state the exchange.
         exchange: IndMoney `exchange` value ("NSE"/"BSE", possibly empty), or a
             legacy combined value such as "NSE_FNO".
-        segment: IndMoney `segment` value ("EQUITY"/"DERIVATIVE").
+        segment: IndMoney `segment` value ("EQUITY"/"DERIVATIVE"/"COMMODITY").
         default: Returned when the venue cannot be determined at all.
 
     Returns:
-        str: One of NSE, BSE, NFO, BFO (or `default`).
+        str: One of NSE, BSE, NFO, BFO, MCX (or `default`).
     """
     exch = str(exchange or "").strip().upper()
     seg = str(segment or "").strip().upper()
@@ -120,8 +125,10 @@ def resolve_exchange(security_id, exchange, segment, default="NSE"):
             candidates = _DERIVATIVE_CANDIDATES
         elif seg == "EQUITY":
             candidates = _EQUITY_CANDIDATES
+        elif seg == "COMMODITY":
+            candidates = _COMMODITY_CANDIDATES
         else:
-            candidates = _DERIVATIVE_CANDIDATES + _EQUITY_CANDIDATES
+            candidates = _DERIVATIVE_CANDIDATES + _EQUITY_CANDIDATES + _COMMODITY_CANDIDATES
 
         # A stated exchange still narrows the choice even when the segment did not.
         if exch in ("NSE", "BSE"):
@@ -430,7 +437,7 @@ def map_trade_data(trade_data):
     - trade_date: Timestamp of trade execution
     - trade_serial_no: Unique serial number for the trade
     - scrip_code: Security/instrument code
-    - segment: EQUITY or DERIVATIVE (added by get_trade_book)
+    - segment: EQUITY, DERIVATIVE or COMMODITY (added by get_trade_book)
 
     Parameters:
     - trade_data: A list of dictionaries, where each dictionary represents a trade.

@@ -41,6 +41,21 @@ function checkPasswordRequirements(password: string): PasswordRequirements {
   }
 }
 
+/** One password rule, ticked once it is met. */
+function RequirementItem({ met, children }: { met: boolean; children: React.ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'flex items-center gap-2 text-sm py-1 transition-colors',
+        met ? 'text-green-500' : 'text-muted-foreground'
+      )}
+    >
+      <Check className={cn('h-4 w-4', met ? 'opacity-100' : 'opacity-0')} />
+      <span>{children}</span>
+    </div>
+  )
+}
+
 export default function Setup() {
   const navigate = useNavigate()
   const [isLoading, setIsLoading] = useState(false)
@@ -94,17 +109,14 @@ export default function Setup() {
 
     try {
       // First, fetch CSRF token
-      const csrfResponse = await fetch('/auth/csrf-token', {
-        credentials: 'include',
-      })
-      const csrfData = await csrfResponse.json()
+      const setupCsrfToken = await fetchCSRFToken()
 
       const form = new FormData()
       form.append('username', formData.username)
       form.append('email', formData.email)
       form.append('password', formData.password)
       form.append('confirm_password', formData.confirmPassword)
-      form.append('csrf_token', csrfData.csrf_token)
+      form.append('csrf_token', setupCsrfToken)
 
       const response = await fetch('/setup', {
         method: 'POST',
@@ -141,18 +153,6 @@ export default function Setup() {
       setIsLoading(false)
     }
   }
-
-  const RequirementItem = ({ met, children }: { met: boolean; children: React.ReactNode }) => (
-    <div
-      className={cn(
-        'flex items-center gap-2 text-sm py-1 transition-colors',
-        met ? 'text-green-500' : 'text-muted-foreground'
-      )}
-    >
-      <Check className={cn('h-4 w-4', met ? 'opacity-100' : 'opacity-0')} />
-      <span>{children}</span>
-    </div>
-  )
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center py-12 px-4">

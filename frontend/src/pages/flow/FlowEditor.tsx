@@ -359,6 +359,11 @@ function FlowEditorContent() {
       setExecutionLogs([{ time: new Date().toISOString(), message: error.message, level: 'error' }])
       showToast.error(error.message, 'flow')
     },
+    // A run, finished or not, changes the last result the workflow list shows.
+    // Only the list: refetching this workflow would add nothing to the canvas.
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: flowQueryKeys.workflows(), exact: true })
+    },
   })
 
   // Keyboard shortcuts
@@ -773,10 +778,15 @@ function FlowEditorContent() {
               onChange={(e) => {
                 const file = e.target.files?.[0]
                 if (!file) return
-                file.text().then((text) => {
-                  setReplaceJson(text)
-                  setReplaceError(null)
-                })
+                file
+                  .text()
+                  .then((text) => {
+                    setReplaceJson(text)
+                    setReplaceError(null)
+                  })
+                  .catch(() => {
+                    setReplaceError('That file could not be read. Choose the file again.')
+                  })
               }}
             />
             <Textarea

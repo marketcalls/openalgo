@@ -123,10 +123,12 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
       const controller = new AbortController()
       inflight.current = controller
       setLoading(true)
-      const answered = await READ[which](deployment, controller.signal)
-      if (!controller.signal.aborted) {
-        setBook(answered)
-        setLoading(false)
+      try {
+        const answered = await READ[which](deployment, controller.signal)
+        if (!controller.signal.aborted) setBook(answered)
+      } finally {
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- the reset is in finally; it skips only a load that a newer one aborted, whose spinner belongs to the newer load
+        if (!controller.signal.aborted) setLoading(false)
       }
     },
     [deployment]

@@ -1,0 +1,14 @@
+{
+  "suite": "trading",
+  "gate": {
+    "hard": false,
+    "reason": "The scripted model answers every scripted case right, so a miss is a change in the chat route, the tools or the benchmark itself."
+  },
+  "budget": [
+    {
+      "measurement": "tool_calls",
+      "max": 14,
+      "reason": "The scripted cases make 14 tool calls in all, in each repetition of the run; one more means a route or tool now calls twice."
+    }
+  ]
+}

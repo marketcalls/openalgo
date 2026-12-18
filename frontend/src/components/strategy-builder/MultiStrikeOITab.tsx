@@ -13,7 +13,7 @@
 
 import type { SeriesApi } from 'openalgo-charts'
 import type { Widget } from 'openalgo-charts/widget'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import {
   type MultiStrikeOIData,
   type MultiStrikeOILeg,
@@ -170,8 +170,7 @@ export default function MultiStrikeOITab({
     [legs, optionExchange]
   )
 
-  const request = useRef<StrategyFeedRequest | null>(null)
-  request.current =
+  const feedRequest: StrategyFeedRequest | null =
     underlying && exchange
       ? {
           underlying,
@@ -181,6 +180,13 @@ export default function MultiStrikeOITab({
           legs: payloadLegs,
         }
       : null
+
+  const request = useRef(feedRequest)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    request.current = feedRequest
+  })
 
   const feed = useMemo(
     () =>
@@ -194,7 +200,6 @@ export default function MultiStrikeOITab({
     []
   )
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only; `interval` is read to seed a default and must not re-trigger the fetch
   useEffect(() => {
     let cancelled = false
     void (async () => {
@@ -208,9 +213,11 @@ export default function MultiStrikeOITab({
         ]
         if (all.length === 0) return
         setIntervals(all)
-        if (!all.includes(interval)) {
-          setInterval(all.includes('5m') ? '5m' : (all[0] ?? '5m'))
-        }
+        // Against the timeframe chosen by now, not the one at mount: a pick
+        // made while the list was loading stands if the broker serves it.
+        setInterval((current) =>
+          all.includes(current) ? current : all.includes('5m') ? '5m' : (all[0] ?? '5m')
+        )
       } catch {
         // Keep the defaults.
       }

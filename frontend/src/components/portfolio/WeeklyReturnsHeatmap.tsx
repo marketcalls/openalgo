@@ -9,18 +9,12 @@
  */
 import { useMemo, useState } from 'react'
 import type { CurvePoint } from '@/api/portfolio'
+import { formatDate } from '@/lib/trading/format'
 
 interface Props {
   /** Week-ending return points, one per calendar week, across the whole backtest. */
   series: CurvePoint[]
 }
-
-const formatWeekEnding = (iso: string) =>
-  new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', {
-    month: 'short',
-    day: '2-digit',
-    timeZone: 'UTC',
-  })
 
 export function WeeklyReturnsHeatmap({ series }: Props) {
   const years = useMemo(
@@ -67,7 +61,7 @@ export function WeeklyReturnsHeatmap({ series }: Props) {
         {rows.map((p) => (
           <div
             key={p.date}
-            title={`Week ending ${p.date}: ${(p.value * 100).toFixed(2)}%`}
+            title={`Week ending ${formatDate(p.date)}: ${(p.value * 100).toFixed(2)}%`}
             className="w-20 rounded-md border border-border/40 p-2 text-center"
             style={{ background: cell(p.value) }}
           >
@@ -75,7 +69,7 @@ export function WeeklyReturnsHeatmap({ series }: Props) {
               {(p.value * 100).toFixed(1)}
             </div>
             <div className="mt-0.5 text-[10px] text-muted-foreground">
-              {formatWeekEnding(p.date)}
+              {formatDate(p.date, false)}
             </div>
           </div>
         ))}

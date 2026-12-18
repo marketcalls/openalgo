@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -23,8 +22,8 @@ pytest.importorskip("agno.tools", reason="the agent module needs agno")
 from agno.exceptions import RetryAgentRun  # noqa: E402
 
 from services.agent import prompts  # noqa: E402
-from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS, IST  # noqa: E402
-from services.agent.skills import loader, registry  # noqa: E402
+from services.agent.builder import DEFAULT_MAX_PROMPT_CHARS  # noqa: E402
+from services.agent.skills import catalog, loader, registry  # noqa: E402
 from services.agent.skills.prompt import skills_section  # noqa: E402
 from services.agent.skills.registry import SkillSpec  # noqa: E402
 from services.agent.tools import (  # noqa: E402
@@ -112,7 +111,14 @@ def root(tmp_path, monkeypatch):
 
 
 def _toolkit(surface: str = SURFACE_CHAT) -> SkillsToolkit:
-    return SkillsToolkit(ToolContext(api_key="k", surface=surface, conversation_id=0))
+    """The skills toolkit of a bot with every registered skill turned on."""
+    on = frozenset(spec.name for spec in registry.SKILLS)
+    return SkillsToolkit(ToolContext(api_key="k", surface=surface, conversation_id=0, skills=on))
+
+
+def _section(surface: str):
+    """The skills section of a bot with every registered skill turned on."""
+    return skills_section(catalog.loaded(registry.builtin_names(), surface))
 
 
 # ---------------------------------------------------------------------------
@@ -377,7 +383,7 @@ class TestPaging:
 
 class TestPromptSection:
     def test_it_lists_each_skill_with_its_description_and_notes(self, root):
-        section = skills_section(SURFACE_CHAT)
+        section = _section(SURFACE_CHAT)
         text = section.render()
         assert section.key == "skills"
         assert "- demo: Build a demo thing. Use when asked for a demo." in text
@@ -386,11 +392,11 @@ class TestPromptSection:
         assert "get_skill_instructions" in text and "get_skill_reference" in text
 
     def test_a_surface_with_no_skills_gets_no_section(self, root):
-        assert skills_section(SURFACE_VOICE) is None
+        assert _section(SURFACE_VOICE) is None
 
     def test_a_surface_whose_skills_all_fail_gets_no_section(self, root):
         _write(root / ".claude" / "skills" / "demo" / "SKILL.md", "broken\n")
-        assert skills_section(SURFACE_CHART) is None
+        assert _section(SURFACE_CHART) is None
 
     @pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART, SURFACE_VOICE])
     @pytest.mark.parametrize("trading", [False, True])
@@ -398,12 +404,11 @@ class TestPromptSection:
     def test_every_surface_with_its_real_skills_renders_whole_inside_the_budget(
         self, surface, trading, analyzer
     ):
-        section = skills_section(surface)
+        section = _section(surface)
         kwargs = {
             "surface": surface,
             "trading_enabled": trading,
             "analyzer_mode": analyzer,
-            "now": datetime(2026, 10, 9, 10, 15, tzinfo=IST),
             "extra_sections": [section] if section else [],
         }
         whole = prompts.build_system_prompt(**kwargs)
@@ -440,8 +445,9 @@ class TestRealSkills:
         assert skill is not None and skill.description
         assert skill.references == ("reference/nodes.md",)
 
-    def test_flow_builder_is_not_offered_where_the_flow_tools_are_not(self):
-        assert registry.find_skill("flow-builder", SURFACE_CHART) is None
+    def test_a_skill_is_offered_where_its_tools_are_and_nowhere_else(self):
+        assert registry.find_skill("flow-builder", SURFACE_CHART) is not None
+        assert registry.find_skill("flow-builder", SURFACE_VOICE) is None
         assert registry.find_skill("openscript", SURFACE_VOICE) is None
 
     def test_the_largest_shipped_page_reads_to_the_end_through_the_tool(self):

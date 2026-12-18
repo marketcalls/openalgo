@@ -288,7 +288,9 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
       await expect.poll(async () => (await catalog()).autosave).toBe(true);
       await close();
       const before = await catalog();
-      const volume = before.workspaces.find(item => item.id === saved.id).panes[0].volume;
+      const savedWorkspace = before.workspaces.find(item => item.id === saved.id);
+      assert(savedWorkspace, 'The saved workspace must be in the catalogue');
+      const volume = savedWorkspace.panes[0].volume;
       // Queue a real configuration save, then enter replay in the same event turn.
       await live((terminals, volume) => {
         terminals[0].setVolumeVisible(!volume);
@@ -311,7 +313,7 @@ export async function checkTradingWorkspace({ page, check, expect, report, reloa
       assert.equal((await catalog()).revision, before.revision, 'Queued autosave must not persist during picking');
       await replayBar().getByRole('button', { name: 'Cancel replay', exact: true }).click();
       await expect(replayBar()).toHaveCount(0);
-      await expect.poll(async () => (await catalog()).workspaces.find(item => item.id === saved.id).panes[0].volume).toBe(!volume);
+      await expect.poll(async () => (await catalog()).workspaces.find(item => item.id === saved.id)?.panes[0].volume).toBe(!volume);
       assert.deepEqual(await live(terminals => terminals.map(t => [t.workspaceReplayLocked, t.replayPickingBar(), t.replayActive()])), [[false, false, false], [false, false, false]]);
       assert(await live(terminals => terminals.every(t => t.replayShades.every(shade => shade._opts.index === null))));
       await focus(0);

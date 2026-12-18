@@ -75,6 +75,12 @@ import { chartTimeframePreferences } from '@/lib/trading/timeframePreferences'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
+/**
+ * What a pane reads before its symbol is in the catalog. One shared set, so
+ * the intervals worked out from it are not rebuilt on every render.
+ */
+const NO_SOURCES: CatalogSymbol['sources'] = new Set()
+
 export interface PaneState {
   symbol: string
   exchange: string
@@ -138,7 +144,7 @@ export function HistorifyChartPane({
     () => symbols.find((s) => s.symbol === state.symbol && s.exchange === state.exchange) ?? null,
     [symbols, state.symbol, state.exchange]
   )
-  const stored = selected?.sources ?? new Set()
+  const stored = selected?.sources ?? NO_SOURCES
   const intervals = useMemo(() => availableIntervals(stored), [stored])
 
   /**

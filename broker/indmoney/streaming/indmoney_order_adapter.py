@@ -7,8 +7,8 @@ Auth: raw access token in the Authorization header (no "Bearer" prefix, per
 the INDstocks docs). Subscribe handshake (post-connect):
 {"action": "subscribe", "mode": "order_update"}.
 
-The documented sample frame does NOT match what the server sends. Observed live
-on 2026-08-06:
+Observed live on 2026-08-06, and documented in this shape since (08-websockets,
+"Order Updates Feed"):
 
     {"mode": "order_update", "timestamp": 1786000826536,
      "data": {"order_id": "96057848", "entity_name": "Yes Bank Ltd",
@@ -16,10 +16,12 @@ on 2026-08-06:
               "executed_price": 22.89, "elapsed_time": 23,
               "error_message": " ", "req_quantity": 1, "requested_lot": 1}}
 
-Differences from the docs: the payload is nested under "data" (docs show it
-flat), there is no "type" field, order_status is a single letter rather than the
-REST vocabulary, "order_type" is the BUY/SELL side rather than the price type,
-and there is no filled/pending split - only req_quantity.
+The payload is nested under "data", order_status is a short code (R, P, S, F,
+C, RJ, PF, PFC) rather than the REST vocabulary, "order_type" is the BUY/SELL
+side rather than the price type, and quantities come as req_quantity (units),
+requested_lot and, on an execution, lot (lots filled) - there is no
+filled/pending split in units. A field is omitted rather than sent at its
+default, so every field is read as optional.
 
 Symbol and exchange are not included (entity_name is a company name, not a
 tradable symbol), so those are left empty and consumers correlate by orderid.
@@ -141,11 +143,9 @@ class IndmoneyOrderUpdateAdapter(BaseOrderUpdateAdapter):
         return {"Authorization": self.access_token}
 
     def _handle_message(self, raw_message):
-        # Log every inbound frame before normalization. The base adapter drops a
-        # frame silently when normalize() returns None, so without this an
-        # unexpected payload shape is invisible - exactly the failure mode that
-        # made this stream look connected-but-dead.
-        self.logger.info(f">> RAW INDMONEY ORDER FRAME: {str(raw_message)[:500]}")
+        # Every inbound frame, at debug: normalize() already logs at info each
+        # update it publishes and each frame it cannot turn into one.
+        self.logger.debug(f"Raw IndMoney order frame: {str(raw_message)[:500]}")
         return super()._handle_message(raw_message)
 
     def on_open_extra(self, ws) -> None:
@@ -179,22 +179,38 @@ class IndmoneyOrderUpdateAdapter(BaseOrderUpdateAdapter):
     )
     _QUANTITY_KEYS = ("req_quantity", "quantity", "qty", "requested_qty")
 
-    # The live stream reports status as a single letter, not the REST
-    # vocabulary. Confirmed against real order flow on 2026-08-06:
-    #   R -> first frame emitted on place and on modify (received/requested)
-    #   P -> pending at the exchange (carries elapsed_time)
-    #   S -> executed (carries executed_price)
-    # The remaining codes are inferred from the usual Indian-broker convention
-    # and are logged when they fire so they can be confirmed against real
-    # rejections/cancellations.
-    _CONFIRMED_STATUS_CODES = {"R": "open", "P": "open", "S": "complete"}
-    _INFERRED_STATUS_CODES = {
-        "C": "cancelled",
-        "X": "cancelled",
+    # The stream reports status as a short code, not the REST vocabulary.
+    # The codes and their meanings are documented (08-websockets, "order_status
+    # values"); R, P and S were also confirmed against real order flow on
+    # 2026-08-06:
+    #   R   -> Received (first frame on place and on modify)
+    #   P   -> Pending at the exchange (carries elapsed_time)
+    #   S   -> Success, executed (carries lot and executed_price)
+    #   F   -> Failed
+    #   C   -> Cancelled
+    #   RJ  -> Rejected
+    #   PF  -> Partially filled (still working)
+    #   PFC -> Partially filled, remaining quantity cancelled
+    _CONFIRMED_STATUS_CODES = {
+        "R": "open",
+        "P": "open",
+        "S": "complete",
         "F": "rejected",
+        "C": "cancelled",
+        "RJ": "rejected",
+        "PF": "open",
+        "PFC": "cancelled",
+    }
+    # Codes the docs do not list. Kept so an older or undocumented frame still
+    # maps, and logged when they fire.
+    _INFERRED_STATUS_CODES = {
+        "X": "cancelled",
         "E": "rejected",
         "J": "rejected",
     }
+    # Codes after which part of the order may have filled. A frame with one of
+    # these carries `lot` (lots filled) when it reports a fill.
+    _PARTIAL_STATUS_CODES = frozenset({"PF", "PFC"})
 
     @staticmethod
     def _field(data, keys, default=None):
@@ -291,17 +307,29 @@ class IndmoneyOrderUpdateAdapter(BaseOrderUpdateAdapter):
             return None
 
         order_status = self._map_status(raw_status)
+        status_code = str(raw_status).strip().upper()
 
-        # The stream reports the requested quantity only; it carries no
-        # filled/pending split. Prefer explicit fields if they ever appear,
-        # otherwise derive the split from the status.
+        # The stream reports quantity in units (req_quantity) and lots
+        # (requested_lot), and a fill only in lots (lot). Prefer explicit unit
+        # fields if they ever appear, otherwise derive the split.
         quantity = self._as_int(self._field(data, self._QUANTITY_KEYS, 0))
         filled = self._field(data, self._FILLED_KEYS)
         remaining = self._field(data, self._REMAINING_KEYS)
 
         if filled is None and remaining is None:
+            filled_lots = self._field(data, ("lot",))
+            requested_lots = self._as_int(self._field(data, ("requested_lot",), 0))
             if order_status == "complete":
                 filled, remaining = quantity, 0
+            elif (
+                status_code in self._PARTIAL_STATUS_CODES
+                and filled_lots is not None
+                and requested_lots > 0
+                and quantity % requested_lots == 0
+            ):
+                # Units per lot = req_quantity / requested_lot.
+                filled = min(quantity, self._as_int(filled_lots) * (quantity // requested_lots))
+                remaining = 0 if status_code == "PFC" else quantity - filled
             else:
                 filled, remaining = 0, quantity
         else:

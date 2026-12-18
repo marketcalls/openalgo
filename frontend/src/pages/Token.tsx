@@ -1,5 +1,5 @@
 import { Check, ChevronDown, History, Info, Search, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { readJsonReply } from '@/lib/jsonReply'
 
 interface SearchResult {
   symbol: string
@@ -104,7 +105,6 @@ export default function Token() {
 
   // Refs for click-outside handling and request tracking
   const inputWrapperRef = useRef<HTMLDivElement>(null)
-  const fnoRequestIdRef = useRef(0)
 
   // FNO filter section is enabled only when a SINGLE exchange is selected and
   // it's an F&O exchange. Multi-exchange selections suppress these filters
@@ -143,8 +143,9 @@ export default function Token() {
       return
     }
 
-    // Increment request ID to invalidate stale responses
-    const requestId = ++fnoRequestIdRef.current
+    // Dropped when the exchange changes, including to one without F&O, so a
+    // late reply never fills the lists for an exchange no longer selected.
+    let cancelled = false
     setIsFnoLoading(true)
 
     const fetchData = async () => {
@@ -159,11 +160,11 @@ export default function Token() {
           fetch(`/search/api/expiries?exchange=${exchange}`, { credentials: 'include' }),
         ])
 
-        // Ignore if this is a stale request
-        if (requestId !== fnoRequestIdRef.current) return
+        if (cancelled) return
 
         if (underlyingsRes.ok) {
           const data = await underlyingsRes.json()
+          if (cancelled) return
           if (data.status === 'success' && Array.isArray(data.underlyings)) {
             setUnderlyings(data.underlyings)
           }
@@ -171,41 +172,50 @@ export default function Token() {
 
         if (expiriesRes.ok) {
           const data = await expiriesRes.json()
+          if (cancelled) return
           if (data.status === 'success' && Array.isArray(data.expiries)) {
             setExpiries(data.expiries)
           }
         }
       } catch (_error) {
       } finally {
-        if (requestId === fnoRequestIdRef.current) {
-          setIsFnoLoading(false)
-        }
+        if (!cancelled) setIsFnoLoading(false)
       }
     }
 
     fetchData()
+    return () => {
+      cancelled = true
+      setIsFnoLoading(false)
+    }
   }, [exchange, isFnoExchange, resetFnoFilters])
 
   // Fetch expiries when underlying changes
   useEffect(() => {
     if (!isFnoExchange || !underlying) return
 
+    // Dropped when the underlying changes, so the expiries of the one picked
+    // before can never replace those of the one picked now.
+    let cancelled = false
     const fetchExpiriesForUnderlying = async () => {
       try {
         const response = await fetch(
           `/search/api/expiries?exchange=${exchange}&underlying=${underlying}`,
           { credentials: 'include' }
         )
-        if (response.ok) {
-          const data = await response.json()
-          if (data.status === 'success' && Array.isArray(data.expiries)) {
-            setExpiries(data.expiries)
-          }
+        if (cancelled || !response.ok) return
+        const data = await response.json()
+        if (cancelled) return
+        if (data.status === 'success' && Array.isArray(data.expiries)) {
+          setExpiries(data.expiries)
         }
       } catch (_error) {}
     }
 
     fetchExpiriesForUnderlying()
+    return () => {
+      cancelled = true
+    }
   }, [underlying, exchange, isFnoExchange])
 
   // Debounced search for autocomplete
@@ -236,8 +246,10 @@ export default function Token() {
         const response = await fetch(`/search/api/search?${params}`, {
           credentials: 'include',
         })
-        const data = await response.json()
-        setSearchResults((data.results || []).slice(0, 10))
+        const data = await readJsonReply(response)
+        // A refused search shows no suggestions rather than a list built from
+        // the error body.
+        setSearchResults(data.status === 'error' ? [] : (data.results || []).slice(0, 10))
         setShowResults(true)
       } catch (_error) {
         setSearchResults([])
@@ -249,15 +261,20 @@ export default function Token() {
   )
 
   // Debounced input handler — fires ONLY when the user types in the Symbol
-  // box. Exchange and FNO filter changes do not trigger the dropdown.
+  // box. Exchange and FNO filter changes do not trigger the dropdown. The
+  // search is read as an effect event, so a filter change (which gives it a new
+  // identity) no longer restarts the timer and fires a search on its own.
+  const searchFromInput = useEffectEvent((query: string, exch: string) => {
+    performAutocompleteSearch(query, exch)
+  })
   useEffect(() => {
     const timer = setTimeout(() => {
       if (symbol.length >= 2) {
-        performAutocompleteSearch(symbol, exchange)
+        searchFromInput(symbol, exchange)
       }
     }, 300)
     return () => clearTimeout(timer)
-  }, [symbol, exchange, performAutocompleteSearch])
+  }, [symbol, exchange])
 
   // Click-outside handler to close dropdown
   useEffect(() => {
@@ -270,15 +287,19 @@ export default function Token() {
     return () => document.removeEventListener('click', handleClickOutside)
   }, [])
 
-  const persistToHistory = useCallback((entry: SearchHistoryEntry) => {
-    setHistory((prev) => {
+  // Both history writers run from a click or a submit, so the list on screen is
+  // the one to change, and saving stays out of the state updater, which React
+  // may run twice.
+  const persistToHistory = useCallback(
+    (entry: SearchHistoryEntry) => {
       const key = historyKey(entry)
-      const filtered = prev.filter((e) => historyKey(e) !== key)
+      const filtered = history.filter((e) => historyKey(e) !== key)
       const next = [entry, ...filtered].slice(0, HISTORY_MAX)
+      setHistory(next)
       saveHistory(next)
-      return next
-    })
-  }, [])
+    },
+    [history]
+  )
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -347,11 +368,9 @@ export default function Token() {
   }
 
   const removeHistoryEntry = (key: string) => {
-    setHistory((prev) => {
-      const next = prev.filter((e) => historyKey(e) !== key)
-      saveHistory(next)
-      return next
-    })
+    const next = history.filter((e) => historyKey(e) !== key)
+    setHistory(next)
+    saveHistory(next)
   }
 
   const clearHistory = () => {
@@ -424,9 +443,9 @@ export default function Token() {
                 {/* Autocomplete Results */}
                 {showResults && searchResults.length > 0 && (
                   <div className="absolute z-50 w-full mt-1 bg-background border rounded-lg shadow-lg max-h-96 overflow-y-auto">
-                    {searchResults.map((result, index) => (
+                    {searchResults.map((result) => (
                       <div
-                        key={index}
+                        key={`${result.exchange}:${result.symbol}:${result.token}`}
                         className="p-3 border-b last:border-b-0 hover:bg-muted cursor-pointer"
                         onClick={() => handleResultClick(result)}
                       >

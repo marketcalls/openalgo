@@ -31,6 +31,7 @@ from sqlalchemy.exc import NoInspectionAvailable
 import database.auth_db as auth_db
 import database.settings_db as settings_db
 from database.cache_restoration import restore_auth_cache
+from database.order_mode import OrderMode
 
 BROKER = "zerodha"
 
@@ -195,10 +196,10 @@ def test_a_switch_to_semi_auto_during_a_cache_fill_is_not_undone(user, monkeypat
     thread.join(10)
     monkeypatch.undo()
 
-    assert result["value"] == "auto"
+    assert result["value"] is OrderMode.AUTO
     # Before the fix 'auto' was stored after the clear, and orders skipped the
     # Action Center for the next 60 seconds.
-    assert auth_db.get_order_mode(user) == "semi_auto"
+    assert auth_db.get_order_mode(user) is OrderMode.SEMI_AUTO
 
 
 # --- core-04: the broker token ----------------------------------------------
@@ -249,7 +250,11 @@ def test_a_relogin_during_a_token_fill_is_not_undone(user, monkeypatch):
     release.set()
     thread.join(10)
 
-    assert result["token"] == "tok-1"
+    # The re-login landed between the reader's query and the pin of its keys,
+    # so the reader starts again and returns the new session rather than the
+    # one it had read (database.auth_db._read_coherently): a token is only
+    # ever handed out with its own broker's keys.
+    assert result["token"] == "tok-2"
     # Before the fix the superseded token was cached and every order after the
     # re-login went out with it, until the next clear or the session-long TTL.
     assert auth_db.get_auth_token(user) == "tok-2"

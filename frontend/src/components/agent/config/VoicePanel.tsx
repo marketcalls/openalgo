@@ -69,7 +69,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -315,363 +314,352 @@ export function VoicePanel() {
   const switchesBusy = saveSwitch.isPending
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Voice</CardTitle>
-        <CardDescription>
-          A spoken surface on the same agent. The speech model hears and speaks and decides nothing:
-          every answer it reads out is produced by the model you configured above, through the same
-          tools and the same limits a typed question goes through, and the full answer lands on
-          screen as an ordinary message. Audio goes from your browser straight to OpenAI; the only
-          thing this server does is mint the session with the key below.
-        </CardDescription>
-      </CardHeader>
+    <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">
+        Talk to the agent. The speech model only hears and speaks: every answer still comes from
+        your chosen model, through the same tools and limits, and lands on screen. Audio goes from
+        your browser straight to OpenAI.
+      </p>
+      {query.isLoading ? <VoiceSkeleton /> : null}
 
-      <CardContent className="space-y-6">
-        {query.isLoading ? <VoiceSkeleton /> : null}
+      {query.isError ? (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" aria-hidden />
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              {agentErrorMessage(query.error, 'The voice configuration could not be loaded.')}
+            </span>
+            <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
+              Retry
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
-        {query.isError ? (
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" aria-hidden />
-            <AlertDescription className="flex flex-wrap items-center gap-3">
-              <span>
-                {agentErrorMessage(query.error, 'The voice configuration could not be loaded.')}
-              </span>
-              <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
-                Retry
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : null}
+      {config && form ? (
+        <>
+          <div className="rounded-lg border border-border">
+            <div className="flex items-start gap-3 p-4">
+              <Switch
+                id={`${fieldId}-enabled`}
+                checked={config.voice_enabled}
+                disabled={switchesBusy}
+                onCheckedChange={(next) => saveSwitch.mutate({ voice_enabled: next })}
+                aria-describedby={`${fieldId}-enabled-help`}
+              />
+              <div className="min-w-0 flex-1">
+                <Label htmlFor={`${fieldId}-enabled`} className="text-sm font-medium">
+                  Let the agent listen and speak
+                </Label>
+                <p id={`${fieldId}-enabled-help`} className="mt-1 text-sm text-muted-foreground">
+                  {config.voice_enabled
+                    ? 'The microphone is offered in the chat composer. Nothing is heard until you press it.'
+                    : 'The microphone is not offered anywhere, so the voice surface cannot be started.'}
+                </p>
+                {config.voice_enabled && !config.key.has_value ? (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    No OpenAI key is stored yet, so a session cannot be minted. Add one below.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </div>
 
-        {config && form ? (
-          <>
-            <div className="rounded-lg border border-border">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-model`}>Speech model</Label>
+              <Input
+                id={`${fieldId}-model`}
+                value={form.model}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => setDraft({ ...form, model: event.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">
+                {defaults
+                  ? `The model that hears and speaks. Default ${defaults.voice_model}.`
+                  : 'The model that hears and speaks.'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-speaker`}>Voice</Label>
+              <Select
+                value={form.speaker}
+                onValueChange={(next) => setDraft({ ...form, speaker: next })}
+              >
+                <SelectTrigger id={`${fieldId}-speaker`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {config.speakers.map((speaker) => (
+                    <SelectItem key={speaker} value={speaker}>
+                      {speaker}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Which OpenAI voice speaks the answers. The list is advisory; your account decides
+                which of them it will actually serve.
+              </p>
+            </div>
+          </div>
+
+          <Separator />
+
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">What you call the agent</h3>
+              <p className="text-xs text-muted-foreground">
+                What you say to get the agent's attention. It carries no authority: an order is
+                approved by confirming it out loud after the agent has read it back, or by tapping
+                the card on screen.
+              </p>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-name`}>Name</Label>
+                <Input
+                  id={`${fieldId}-name`}
+                  value={form.agentName}
+                  maxLength={MAX_NAME_CHARS}
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(event) => setDraft({ ...form, agentName: event.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {`Letters and spaces, up to ${MAX_NAME_CHARS} characters.`}
+                  {defaults ? ` Leave it empty to restore ${defaults.voice_agent_name}.` : ''}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <Separator />
+
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">Placing orders by voice</h3>
+              <p className="text-xs text-muted-foreground">
+                Ships off. With it off the voice surface is read only: the agent answers questions
+                and draws charts, and the tools that place, modify or cancel an order are never
+                offered to it, so it declines rather than asking you to approve anything.
+              </p>
+            </div>
+
+            {/* Nested rather than beside the other controls, because this
+                  setting is an `and` with the agent's trading switch and never
+                  an `or`. Rendering it as a peer would show a switch that looks
+                  like it decides something on an instance where it decides
+                  nothing. */}
+            <div className="rounded-lg border border-border border-l-4 border-l-muted-foreground/40">
               <div className="flex items-start gap-3 p-4">
                 <Switch
-                  id={`${fieldId}-enabled`}
-                  checked={config.voice_enabled}
+                  id={`${fieldId}-voice-trading`}
+                  checked={config.voice_trading_enabled}
                   disabled={switchesBusy}
-                  onCheckedChange={(next) => saveSwitch.mutate({ voice_enabled: next })}
-                  aria-describedby={`${fieldId}-enabled-help`}
+                  onCheckedChange={(next) => saveSwitch.mutate({ voice_trading_enabled: next })}
+                  aria-describedby={`${fieldId}-voice-trading-help`}
                 />
-                <div className="min-w-0 flex-1">
-                  <Label htmlFor={`${fieldId}-enabled`} className="text-sm font-medium">
-                    Let the agent listen and speak
-                  </Label>
-                  <p id={`${fieldId}-enabled-help`} className="mt-1 text-sm text-muted-foreground">
-                    {config.voice_enabled
-                      ? 'The microphone is offered in the chat composer. Nothing is heard until you press it.'
-                      : 'The microphone is not offered anywhere, so the voice surface cannot be started.'}
+                <div className="min-w-0 flex-1 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Label htmlFor={`${fieldId}-voice-trading`} className="text-sm font-medium">
+                      Let a spoken request reach the order tools
+                    </Label>
+                    <Badge variant={config.trading_effective ? 'secondary' : 'outline'}>
+                      {config.trading_effective ? 'Reachable' : 'Not reachable'}
+                    </Badge>
+                  </div>
+                  <p id={`${fieldId}-voice-trading-help`} className="text-sm text-muted-foreground">
+                    Subject to the Trading switch in the section above. This one can only take
+                    capability away from the voice surface, never add it.
                   </p>
-                  {config.voice_enabled && !config.key.has_value ? (
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      No OpenAI key is stored yet, so a session cannot be minted. Add one below.
+
+                  {config.trading_enabled_master ? null : (
+                    <p className="rounded-md bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                      The agent's Trading switch is currently off, so turning this on has no effect.
+                      Order tools stay withheld on every surface, spoken or typed, until that switch
+                      is on.
                     </p>
-                  ) : null}
+                  )}
                 </div>
               </div>
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-model`}>Speech model</Label>
+                <Label htmlFor={`${fieldId}-window`}>Approval window, seconds</Label>
                 <Input
-                  id={`${fieldId}-model`}
-                  value={form.model}
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(event) => setDraft({ ...form, model: event.target.value })}
+                  id={`${fieldId}-window`}
+                  type="number"
+                  min={MIN_CONFIRM_WINDOW}
+                  max={MAX_CONFIRM_WINDOW}
+                  step={1}
+                  value={form.confirmWindow}
+                  onChange={(event) => setDraft({ ...form, confirmWindow: event.target.value })}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {defaults
-                    ? `The model that hears and speaks. Default ${defaults.voice_model}.`
-                    : 'The model that hears and speaks.'}
+                  {`${MIN_CONFIRM_WINDOW} to ${MAX_CONFIRM_WINDOW}.`}
+                  {defaults ? ` Default ${defaults.voice_confirm_window_seconds}.` : ''} It opens
+                  only after an order has been staged and read back, allows one attempt, and closes
+                  on the first thing said either way.
                 </p>
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-speaker`}>Voice</Label>
-                <Select
-                  value={form.speaker}
-                  onValueChange={(next) => setDraft({ ...form, speaker: next })}
-                >
-                  <SelectTrigger id={`${fieldId}-speaker`} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {config.speakers.map((speaker) => (
-                      <SelectItem key={speaker} value={speaker}>
-                        {speaker}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <Label htmlFor={`${fieldId}-idle`}>Stop after this much quiet, seconds</Label>
+                <Input
+                  id={`${fieldId}-idle`}
+                  type="number"
+                  min={MIN_IDLE_TIMEOUT}
+                  max={MAX_IDLE_TIMEOUT}
+                  step={10}
+                  value={form.idleTimeout}
+                  onChange={(event) => setDraft({ ...form, idleTimeout: event.target.value })}
+                />
                 <p className="text-xs text-muted-foreground">
-                  Which OpenAI voice speaks the answers. The list is advisory; your account decides
-                  which of them it will actually serve.
+                  {`${MIN_IDLE_TIMEOUT} to ${MAX_IDLE_TIMEOUT}.`}
+                  {defaults ? ` Default ${defaults.voice_idle_timeout_seconds}.` : ''} An open
+                  microphone is charged for as long as it is open, because silence is still audio
+                  being sent. This hangs up a session nobody is using. The thread and the transcript
+                  are kept, so starting again costs a button press.
                 </p>
               </div>
             </div>
 
-            <Separator />
-
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold">What you call the agent</h3>
-                <p className="text-xs text-muted-foreground">
-                  What you say to get the agent's attention. It carries no authority: an order is
-                  approved by confirming it out loud after the agent has read it back, or by tapping
-                  the card on screen.
-                </p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor={`${fieldId}-name`}>Name</Label>
-                  <Input
-                    id={`${fieldId}-name`}
-                    value={form.agentName}
-                    maxLength={MAX_NAME_CHARS}
-                    spellCheck={false}
-                    autoComplete="off"
-                    onChange={(event) => setDraft({ ...form, agentName: event.target.value })}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {`Letters and spaces, up to ${MAX_NAME_CHARS} characters.`}
-                    {defaults ? ` Leave it empty to restore ${defaults.voice_agent_name}.` : ''}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <Separator />
-
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold">Placing orders by voice</h3>
-                <p className="text-xs text-muted-foreground">
-                  Ships off. With it off the voice surface is read only: the agent answers questions
-                  and draws charts, and the tools that place, modify or cancel an order are never
-                  offered to it, so it declines rather than asking you to approve anything.
-                </p>
-              </div>
-
-              {/* Nested rather than beside the other controls, because this
-                  setting is an `and` with the agent's trading switch and never
-                  an `or`. Rendering it as a peer would show a switch that looks
-                  like it decides something on an instance where it decides
-                  nothing. */}
-              <div className="rounded-lg border border-border border-l-4 border-l-muted-foreground/40">
-                <div className="flex items-start gap-3 p-4">
-                  <Switch
-                    id={`${fieldId}-voice-trading`}
-                    checked={config.voice_trading_enabled}
-                    disabled={switchesBusy}
-                    onCheckedChange={(next) => saveSwitch.mutate({ voice_trading_enabled: next })}
-                    aria-describedby={`${fieldId}-voice-trading-help`}
-                  />
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Label htmlFor={`${fieldId}-voice-trading`} className="text-sm font-medium">
-                        Let a spoken request reach the order tools
-                      </Label>
-                      <Badge variant={config.trading_effective ? 'secondary' : 'outline'}>
-                        {config.trading_effective ? 'Reachable' : 'Not reachable'}
-                      </Badge>
-                    </div>
-                    <p
-                      id={`${fieldId}-voice-trading-help`}
-                      className="text-sm text-muted-foreground"
-                    >
-                      Subject to the Trading switch in the section above. This one can only take
-                      capability away from the voice surface, never add it.
-                    </p>
-
-                    {config.trading_enabled_master ? null : (
-                      <p className="rounded-md bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-                        The agent's Trading switch is currently off, so turning this on has no
-                        effect. Order tools stay withheld on every surface, spoken or typed, until
-                        that switch is on.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor={`${fieldId}-window`}>Approval window, seconds</Label>
-                  <Input
-                    id={`${fieldId}-window`}
-                    type="number"
-                    min={MIN_CONFIRM_WINDOW}
-                    max={MAX_CONFIRM_WINDOW}
-                    step={1}
-                    value={form.confirmWindow}
-                    onChange={(event) => setDraft({ ...form, confirmWindow: event.target.value })}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {`${MIN_CONFIRM_WINDOW} to ${MAX_CONFIRM_WINDOW}.`}
-                    {defaults ? ` Default ${defaults.voice_confirm_window_seconds}.` : ''} It opens
-                    only after an order has been staged and read back, allows one attempt, and
-                    closes on the first thing said either way.
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor={`${fieldId}-idle`}>Stop after this much quiet, seconds</Label>
-                  <Input
-                    id={`${fieldId}-idle`}
-                    type="number"
-                    min={MIN_IDLE_TIMEOUT}
-                    max={MAX_IDLE_TIMEOUT}
-                    step={10}
-                    value={form.idleTimeout}
-                    onChange={(event) => setDraft({ ...form, idleTimeout: event.target.value })}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {`${MIN_IDLE_TIMEOUT} to ${MAX_IDLE_TIMEOUT}.`}
-                    {defaults ? ` Default ${defaults.voice_idle_timeout_seconds}.` : ''} An open
-                    microphone is charged for as long as it is open, because silence is still audio
-                    being sent. This hangs up a session nobody is using. The thread and the
-                    transcript are kept, so starting again costs a button press.
-                  </p>
-                </div>
-              </div>
-
-              {/* Stated whether or not the switch is on. An operator deciding
+            {/* Stated whether or not the switch is on. An operator deciding
                   whether to turn it on is exactly the reader this paragraph is
                   for, and they read it before the switch, not after. */}
-              <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-                <p className="text-xs text-muted-foreground">
-                  What confirming out loud means: while that window is open, anyone within earshot
-                  who says yes can place the staged order. The agent cannot tell one voice from
-                  another. What stands in front of it is the read-back - the order is spoken back in
-                  full before anything is placed - and every limit above still applies afterwards.
-                </p>
-                <p className="mt-2">
-                  The on-screen confirmation card never goes away, so tapping still works and is the
-                  only way to approve once the window has closed. If your room is not one where that
-                  trade-off is acceptable, leave this off and tap.
-                </p>
-              </div>
+            <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
+                What confirming out loud means: while that window is open, anyone within earshot who
+                says yes can place the staged order. The agent cannot tell one voice from another.
+                What stands in front of it is the read-back - the order is spoken back in full
+                before anything is placed - and every limit above still applies afterwards.
+              </p>
+              <p className="mt-2">
+                The on-screen confirmation card never goes away, so tapping still works and is the
+                only way to approve once the window has closed. If your room is not one where that
+                trade-off is acceptable, leave this off and tap.
+              </p>
             </div>
+          </div>
 
-            {formError ? (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription>{formError}</AlertDescription>
-              </Alert>
-            ) : null}
+          {formError ? (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" aria-hidden />
+              <AlertDescription>{formError}</AlertDescription>
+            </Alert>
+          ) : null}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={submit} disabled={!dirty || saveSettings.isPending}>
-                {saveSettings.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                ) : null}
-                Save settings
-              </Button>
-              <Button
-                variant="ghost"
-                disabled={!dirty || saveSettings.isPending}
-                onClick={() => {
-                  setDraft(null)
-                  setFormError(null)
-                }}
-              >
-                Discard changes
-              </Button>
-              {dirty ? (
-                <span className="text-xs text-muted-foreground">
-                  Unsaved. The text above still describes what the agent does now.
-                </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={submit} disabled={!dirty || saveSettings.isPending}>
+              {saveSettings.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
               ) : null}
+              Save settings
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={!dirty || saveSettings.isPending}
+              onClick={() => {
+                setDraft(null)
+                setFormError(null)
+              }}
+            >
+              Discard changes
+            </Button>
+            {dirty ? (
+              <span className="text-xs text-muted-foreground">
+                Unsaved. The text above still describes what the agent does now.
+              </span>
+            ) : null}
+          </div>
+
+          <Separator />
+
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">OpenAI key</h3>
+              <p className="text-xs text-muted-foreground">
+                Used only to mint the speech session, and stored encrypted in this instance's own
+                database rather than in a configuration file. It is separate from any OpenAI model
+                key above on purpose: the intelligence can run on Claude, or on a local model, while
+                OpenAI supplies the ears and the mouth. The key is write only. It is never sent back
+                to this screen, so the field starts empty even when one is stored.
+              </p>
             </div>
 
-            <Separator />
-
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold">OpenAI key</h3>
-                <p className="text-xs text-muted-foreground">
-                  Used only to mint the speech session, and stored encrypted in this instance's own
-                  database rather than in a configuration file. It is separate from any OpenAI model
-                  key above on purpose: the intelligence can run on Claude, or on a local model,
-                  while OpenAI supplies the ears and the mouth. The key is write only. It is never
-                  sent back to this screen, so the field starts empty even when one is stored.
-                </p>
-              </div>
-
-              <div className="space-y-2 rounded-lg border p-4">
-                <Label htmlFor={`${fieldId}-key`} className="text-xs">
-                  API key
-                </Label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    id={`${fieldId}-key`}
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="max-w-md flex-1"
-                    placeholder={
-                      config.key.has_value
-                        ? 'Leave empty to keep the stored key'
-                        : 'Paste the OpenAI key'
-                    }
-                    value={keyDraft}
-                    onChange={(event) => setKeyDraft(event.target.value)}
-                  />
-                  <Button
-                    size="sm"
-                    disabled={keyDraft.trim() === '' || saveKey.isPending}
-                    onClick={() => saveKey.mutate(keyDraft)}
-                  >
-                    {saveKey.isPending ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                    ) : null}
-                    Save key
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!config.key.has_value || runTest.isPending}
-                    onClick={() => runTest.mutate()}
-                  >
-                    {runTest.isPending ? (
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                    ) : null}
-                    Test
-                  </Button>
-                  {config.key.has_value ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={removeKey.isPending}
-                      onClick={() => setClearingKey(true)}
-                    >
-                      Remove key
-                    </Button>
+            <div className="space-y-2 rounded-lg border p-4">
+              <Label htmlFor={`${fieldId}-key`} className="text-xs">
+                API key
+              </Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  id={`${fieldId}-key`}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="max-w-md flex-1"
+                  placeholder={
+                    config.key.has_value
+                      ? 'Leave empty to keep the stored key'
+                      : 'Paste the OpenAI key'
+                  }
+                  value={keyDraft}
+                  onChange={(event) => setKeyDraft(event.target.value)}
+                />
+                <Button
+                  size="sm"
+                  disabled={keyDraft.trim() === '' || saveKey.isPending}
+                  onClick={() => saveKey.mutate(keyDraft)}
+                >
+                  {saveKey.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
                   ) : null}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {config.key.has_value ? (
-                    <>
-                      Stored key <span className="font-mono">{config.key.fingerprint}</span>. Last
-                      used {formatUtc(config.key.last_used_at)}. Test mints one session and throws
-                      it away; no audio is involved.
-                    </>
-                  ) : (
-                    <>No key stored. Paste one and save it, then test it.</>
-                  )}
-                </p>
-
-                {test ? <TestResult test={test} /> : null}
+                  Save key
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!config.key.has_value || runTest.isPending}
+                  onClick={() => runTest.mutate()}
+                >
+                  {runTest.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                  ) : null}
+                  Test
+                </Button>
+                {config.key.has_value ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={removeKey.isPending}
+                    onClick={() => setClearingKey(true)}
+                  >
+                    Remove key
+                  </Button>
+                ) : null}
               </div>
+              <p className="text-xs text-muted-foreground">
+                {config.key.has_value ? (
+                  <>
+                    Stored key <span className="font-mono">{config.key.fingerprint}</span>. Last
+                    used {formatUtc(config.key.last_used_at)}. Test mints one session and throws it
+                    away; no audio is involved.
+                  </>
+                ) : (
+                  <>No key stored. Paste one and save it, then test it.</>
+                )}
+              </p>
+
+              {test ? <TestResult test={test} /> : null}
             </div>
-          </>
-        ) : null}
-      </CardContent>
+          </div>
+        </>
+      ) : null}
 
       <AlertDialog open={clearingKey} onOpenChange={(open) => !open && setClearingKey(false)}>
         <AlertDialogContent>
@@ -696,7 +684,7 @@ export function VoicePanel() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </div>
   )
 }
 

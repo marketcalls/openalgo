@@ -55,8 +55,10 @@ Use Historify's own scheduler rather than a cron or routine:
 
 ## 4. Reading DuckDB safely
 
-The running app holds the DuckDB file. For ad hoc analysis copy it first and
-read the copy:
+The simplest read is the SDK or REST history with `source="db"`, which serves
+Historify's bars through the running app. To query the DuckDB file itself, note
+that the running app holds it: for ad hoc analysis copy it (with any `.wal`
+beside it) first and read the copy:
 
 ```bash
 cp db/historify.duckdb /tmp/historify.duckdb

@@ -8,7 +8,7 @@ import {
   Filter,
   Users,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -82,12 +82,16 @@ export default function Analyzer() {
   const [selectedRequest, setSelectedRequest] = useState<ApiRequest | null>(null)
   const [showDetailsDialog, setShowDetailsDialog] = useState(false)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time data load on mount; subsequent fetches are triggered explicitly by the filter form
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time data load on mount; subsequent fetches are triggered explicitly by the filter form // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount, and fetchData lets only the newest request (dataRequest) fill the page, so a slow first load cannot overwrite a filter applied after it
   useEffect(() => {
     fetchData()
   }, [])
 
+  // Only the newest request may fill the page: a slow first load answering
+  // after a filter was applied would otherwise put the unfiltered list back.
+  const dataRequest = useRef(0)
   const fetchData = async (start?: string, end?: string) => {
+    const request = ++dataRequest.current
     setIsLoading(true)
     try {
       const params = new URLSearchParams()
@@ -102,13 +106,13 @@ export default function Analyzer() {
 
       if (response.ok) {
         const result = await response.json()
-        if (result.status === 'success') {
+        if (result.status === 'success' && request === dataRequest.current) {
           setData(result.data)
         }
       }
     } catch (_error) {
     } finally {
-      setIsLoading(false)
+      if (request === dataRequest.current) setIsLoading(false)
     }
   }
 
@@ -309,6 +313,7 @@ export default function Analyzer() {
                   </TableRow>
                 ) : (
                   requests.map((request, index) => (
+                    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a row holds no state: every cell renders from its request, and View is handed the request object itself, not the position
                     <TableRow key={index} className="hover:bg-muted/50">
                       <TableCell className="text-sm">{request.timestamp}</TableCell>
                       <TableCell>

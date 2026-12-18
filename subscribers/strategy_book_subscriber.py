@@ -26,7 +26,21 @@ _FILLABLE = {"complete", "filled", "partially filled", "partial"}
 
 
 def _user_id(event) -> str:
-    return _request_field(event, "user_id")
+    """The account that placed the order.
+
+    order.placed carries the API request body, which names no user, so the
+    owner of the event's API key stands in for it. Readers filter the book on
+    that username, and a tag stored without it is a leg they never find.
+    """
+    named = _request_field(event, "user_id")
+    if named:
+        return named
+    api_key = getattr(event, "api_key", "") or ""
+    if not api_key:
+        return ""
+    from database.auth_db import verify_api_key
+
+    return verify_api_key(api_key) or ""
 
 
 def _request_field(event, key: str) -> str:

@@ -96,7 +96,7 @@ export function useMarketData({
   }, [])
 
   // Subscribe to symbols when enabled
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-subscribe only when the symbol set (symbolsKey) or mode changes; depending on the `symbols` array identity would re-subscribe every render, and depending on connectionState would tear down/rebuild all subscriptions on each connect/pause flip. The auto-connect check intentionally reads current connectionState without re-firing.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-subscribe only when the symbol set (symbolsKey) or mode changes; depending on the `symbols` array identity would re-subscribe every render, and depending on connectionState would tear down/rebuild all subscriptions on each connect/pause flip. The auto-connect check intentionally reads current connectionState without re-firing. // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- each subscribe handle is kept in unsubscribes and called by the returned cleanup
   useEffect(() => {
     if (!enabled || symbols.length === 0) {
       // Clear data when disabled
@@ -141,6 +141,7 @@ export function useMarketData({
       // Unsubscribe from all symbols
       unsubscribes.forEach((unsub) => unsub())
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- re-subscribes only when the symbol set (symbolsKey) or mode changes; the symbols array identity changes every render, and the auto-connect check reads connectionState without re-firing
   }, [enabled, symbolsKey, mode])
 
   // Connect function (for manual connection)

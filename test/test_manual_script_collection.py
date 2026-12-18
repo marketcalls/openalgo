@@ -7,7 +7,25 @@ import re
 import runpy
 from pathlib import Path
 
+import dotenv
+import pytest
+import requests
+
 ROOT = Path(__file__).resolve().parents[1]
+LIVE_SCRIPTS = (
+    "test_all_order_types_execution.py",
+    "test_analyzer_toggle_restriction.py",
+    "test_broker.py",
+    "test_greeks_live.py",
+    "test_options_multiorder_api.py",
+    "test_telegram_charts.py",
+)
+SCRIPTS_THAT_CHANGE_THE_INSTANCE = (
+    "test_all_order_types_execution.py",
+    "test_analyzer_toggle_restriction.py",
+    "test_options_multiorder_api.py",
+    "test_telegram_charts.py",
+)
 
 
 def _assigned_string_list(tree: ast.Module, name: str) -> list[str]:
@@ -99,3 +117,40 @@ def test_live_websocket_script_is_ignored_and_has_no_embedded_api_key(
     namespace["main"]()
 
     assert any("OPENALGO_API_KEY is required" in message for message in messages)
+
+
+@pytest.mark.parametrize("script", LIVE_SCRIPTS)
+def test_live_script_has_no_embedded_api_key_and_stops_without_one(
+    monkeypatch, script
+) -> None:
+    script_path = ROOT / "test" / script
+    source = script_path.read_text(encoding="utf-8")
+    assert re.search(r"[0-9a-fA-F]{64}", source) is None
+    assert 'os.environ.get("OPENALGO_API_KEY", "")' in source
+
+    def unexpected_request(*_args, **_kwargs):
+        raise AssertionError("manual script called the API without an API key")
+
+    monkeypatch.delenv("OPENALGO_API_KEY", raising=False)
+    monkeypatch.setattr(requests, "post", unexpected_request)
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(script_path), run_name="__main__")
+
+    assert "OPENALGO_API_KEY is required" in str(stopped.value.code)
+
+
+@pytest.mark.parametrize("script", SCRIPTS_THAT_CHANGE_THE_INSTANCE)
+def test_a_script_that_changes_the_instance_is_never_collected(script) -> None:
+    conftest_tree = ast.parse((ROOT / "test" / "conftest.py").read_text())
+    assert script in _assigned_string_list(conftest_tree, "collect_ignore")
+
+
+def test_live_mstock_tests_skip_without_an_api_key(monkeypatch) -> None:
+    script_path = ROOT / "test" / "test_mstock.py"
+    assert re.search(r"[0-9a-fA-F]{64}", script_path.read_text(encoding="utf-8")) is None
+
+    monkeypatch.delenv("OPENALGO_API_KEY", raising=False)
+    monkeypatch.setattr(dotenv, "load_dotenv", lambda *_args, **_kwargs: False)
+    namespace = runpy.run_path(str(script_path), run_name="manual_mstock")
+
+    assert namespace["TestMstockBroker"].__unittest_skip__ is True

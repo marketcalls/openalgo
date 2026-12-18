@@ -2,6 +2,7 @@ import { Github, Monitor } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { useSessionStore } from '@/stores/sessionStore'
 
@@ -13,11 +14,12 @@ export function Footer({ className }: FooterProps) {
   const [version, setVersion] = useState<string>('')
   const activeSessionCount = useSessionStore((s) => s.activeSessionCount)
 
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no reply can race another, and a reply after unmount only sets state React ignores
   useEffect(() => {
     const fetchVersion = async () => {
       try {
         const response = await fetch('/auth/app-info')
-        const data = await response.json()
+        const data = await readJsonReply(response)
         if (data.status === 'success') {
           setVersion(data.version)
         }

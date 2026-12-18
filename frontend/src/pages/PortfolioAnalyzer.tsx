@@ -31,13 +31,13 @@ import {
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/lib/utils'
 import { healthGradeTone } from '@/lib/portfolioRequest'
+import { formatIndian } from '@/lib/trading/format'
 
-const inr = (v: number) =>
-  `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`
+const inr = (v: number) => `₹${formatIndian(v, 2)}`
 const pct = (v: number | null | undefined, dp = 2) =>
-  v === null || v === undefined ? '-' : `${(v * 100).toFixed(dp)}%`
+  v === null || v === undefined ? '-' : `${formatIndian(v * 100, dp)}%`
 const num = (v: number | null | undefined, dp = 2) =>
-  v === null || v === undefined ? '-' : v.toFixed(dp)
+  v === null || v === undefined ? '-' : formatIndian(v, dp)
 
 function Metric({
   label,
@@ -255,12 +255,12 @@ export default function PortfolioAnalyzer() {
                             {pct(h.weight, 1)}
                           </span>
                         </td>
-                        <td className="p-3 text-right tabular-nums">{h.quantity}</td>
+                        <td className="p-3 text-right tabular-nums">{formatIndian(h.quantity, 0)}</td>
                         <td className="p-3 text-right tabular-nums text-muted-foreground">
-                          {h.average_price > 0 ? h.average_price.toFixed(2) : '-'}
+                          {h.average_price > 0 ? formatIndian(h.average_price, 2) : '-'}
                         </td>
                         <td className="p-3 text-right tabular-nums">
-                          {h.last_price.toFixed(2)}
+                          {formatIndian(h.last_price, 2)}
                         </td>
                         <td className="p-3 text-right tabular-nums text-muted-foreground">
                           {h.invested > 0 ? inr(h.invested) : '-'}

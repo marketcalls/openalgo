@@ -228,7 +228,12 @@ which is exactly what a warmup gap should do.
 | `time` | wall-clock text (2.4.0) | `YYYY-MM-DD HH:MM` in the chart zone; `zonedStringToUtcSeconds` makes a bar time |
 
 Every input needs `key`, `type`, `label`, `default`. Valid sources: `open`,
-`high`, `low`, `close`, `hl2`, `hlc3`, `ohlc4`, `volume`.
+`high`, `low`, `close`, `hl2`, `hlc3`, `ohlc4`, `volume`. `/trading`'s dialog
+offers only the seven price sources in a `source` dropdown, though, so a
+`source` input defaulting to `volume` installs but shows no matching option,
+and once changed the user cannot pick volume again. For a study that may read
+volume, declare a `select` with explicit options (volume among them) and pass
+its value to `sourceValues`.
 
 **Those eight are all `/trading` takes** (six before 2.4.0). The library
 added `symbol`, `session`, `multiline`, `price` and `timestamp` in 2.5.4, but
@@ -241,8 +246,9 @@ yourself; a fixed set of choices is a `select`. `/trading`'s own dialog
 whitelists input types, so `interval` and `time` reach it only once it lists
 them; on an older host they are dropped the same silent way.
 
-Any input may also carry `tooltip` (2.2.1), help text the dialog renders as a
-focusable `?` beside the label. A label has to stay short enough for a dense
+Any input may also carry `tooltip` (2.2.1), help text that `/trading`'s dialog
+renders as a line under the input's row (the packaged widget shows it as a
+focusable `?` beside the label). A label has to stay short enough for a dense
 panel, so put the explanation here rather than in a parenthetical:
 
 ```js
@@ -296,7 +302,8 @@ Shade the area between two plots.
 fills: [{ between: ['upper', 'lower'], colorUp: '#4f8cff', colorDown: '#4f8cff', opacity: 0.08 }]
 ```
 
-Both keys must name real plots. `colorUp` applies where the first plot is above
+Each key names a plot or a column `calc` returns (2.5.4: an unplotted column
+uses the band's local scale). `colorUp` applies where the first plot is above
 the second, `colorDown` where it is below, so pointing them at two different
 colours makes the band recolour where the series cross. Point both at the same
 colour to keep one tint regardless.
@@ -332,21 +339,30 @@ Worked out in full in `examples/shaded_trend_zone.js`.
 ```js
 { time,                    // must equal a bar's time exactly
   position,                // 'aboveBar' | 'belowBar' | 'inBar' | 'atPrice'
+                           // | 'paneTop' | 'paneBottom' (pinned to the plot edge, no price)
   price,                   // required for 'atPrice'
   shape,                   // arrowUp arrowDown circle square triangleUp
                            // triangleDown diamond flag text labelUp labelDown
+                           // cross xcross
   size,                    // 'tiny' | 'small' | 'medium' | 'big'
-  color, text }
+  color, text,
+  overlay,                 // optional: true anchors the mark to the candles from a pane study
+  plot }                   // optional: a plot key whose series the mark anchors to
 ```
 
 Runs after every `calc` and is handed the values it just produced. Returning
 `[]` clears the layer, which is how a `showSignals` toggle should work.
 
-**Anchoring.** The renderer resolves `aboveBar` from `a.high` and `belowBar`
-from `a.low`, where `a` is a point of **the series the markers are attached to**.
-For an indicator that is its own plot, so on an overlay both resolve against your
-line, not the candle. `atPrice` uses `price` directly and adds no padding, so
-compute the gap yourself and scale it to the instrument.
+**Anchoring.** For a buy or sell mark on an overlay, declare
+`markerAnchor: 'price'` on the descriptor (2.4.6): `aboveBar` and `belowBar`
+then measure against the instrument's candles, above the high and below the
+low. From a study in its own pane, where `markerAnchor` is ignored, put
+`overlay: true` on the marker instead. Without either, the renderer resolves
+`aboveBar` from `a.high` and `belowBar` from `a.low`, where `a` is a point of
+**the series the markers are attached to**, which by default is the study's own
+first plot, so on an overlay both resolve against your line, not the candle.
+`atPrice` uses `price` directly and adds no padding, so it is for an explicit
+price: compute any gap yourself and scale it to the instrument.
 
 `labelUp` puts the plate below the anchor with the tail pointing up; `labelDown`
 puts it above with the tail pointing down. Plate text colour is automatic.
@@ -404,8 +420,10 @@ removed the tick-rate problem, so `calcTail` now only matters when a single pass
 over the loaded history is itself too slow, which means deep history rather than
 a fast feed.
 
-Twenty-three built-ins carry one (sixteen from 2.5.8, and the seven 2.6.0
-added), held as a property a spread does not copy (pitfall 24). For your own
+Many built-ins carry one (sixteen from 2.5.8, the seven 2.6.0 added, and more
+since; `registeredIndicators().filter((d) => typeof d.calcTail === 'function')`
+lists them on the pinned build), held as a property a spread does not copy
+(pitfall 24). For your own
 study, reach for it when your `calc` is heavy and the chart carries tens of
 thousands of bars, not by default. Return every column `calc` returns: from
 2.6.0 a tail that leaves one out is dropped for a full `calc`.

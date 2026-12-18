@@ -1,5 +1,5 @@
 import { Minus, Plus } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -65,13 +65,14 @@ export function TemplateDialog({
   const [strikeOverrides, setStrikeOverrides] = useState<Record<number, number>>({})
   const [isConfirming, setIsConfirming] = useState(false)
 
-  // Reset overrides when template changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: template?.id is an intentional reset trigger — the body only calls setters, but it MUST re-fire when the selected template changes to clear stale overrides
-  useEffect(() => {
+  // Reset when the template changes, while rendering, so its old strikes never paint.
+  const [shownTemplateId, setShownTemplateId] = useState(template?.id)
+  if (template?.id !== shownTemplateId) {
+    setShownTemplateId(template?.id)
     setStrikeOverrides({})
     setLots(1)
     setIsConfirming(false)
-  }, [template?.id])
+  }
 
   const strikes = useMemo(
     () =>
@@ -179,6 +180,7 @@ export function TemplateDialog({
               leg.optionType
             )
             return (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a row is the template's leg at that position: the template's legs never reorder and strikeOverrides is keyed by the same position
               <div key={idx} className="flex items-center gap-2 rounded-md border p-2 text-xs">
                 <span
                   className={cn(

@@ -1,5 +1,5 @@
 import { CheckCircle2, Send, XCircle } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { type BasketOrderItem, type BasketOrderResult, tradingApi } from '@/api/trading'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { isLegExecutable, type StrategyLeg } from '@/lib/strategyMath'
+import { type ExecutableStrategyLeg, isLegExecutable, type StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -126,6 +126,47 @@ function rowFromLeg(leg: StrategyLeg): RowState {
   }
 }
 
+/**
+ * Rows for an open basket after the market data under it changed: matched to
+ * the previous rows by exact contract, so a trader's edits and deselections
+ * stay with the contract they were made on.
+ */
+function reconcileRows(previous: RowState[], legs: ExecutableStrategyLeg[]): RowState[] {
+  const previousByContract = new Map(previous.map((row) => [row.contractKey, row]))
+  return legs.map((leg) => {
+    const existing = previousByContract.get(contractKey(leg))
+    if (!existing) return rowFromLeg(leg)
+    return {
+      ...existing,
+      // These are broker-owned metadata, not user choices.
+      lotSize: leg.lotSize,
+      tickSize: leg.tickSize,
+    }
+  })
+}
+
+/**
+ * The basket's rows, reset only for a fresh open. While open, market updates
+ * reconcile by the exact contract identity so edits and deselections are never
+ * silently lost. Done while rendering, as React allows for state that follows a
+ * prop, so a fresh open never shows the previous basket for a frame.
+ */
+function useBasketRows(open: boolean, legs: ExecutableStrategyLeg[], onFreshOpen: () => void) {
+  const [rows, setRows] = useState<RowState[]>([])
+  const [synced, setSynced] = useState({ open: false, legs })
+  if (synced.open !== open || (open && synced.legs !== legs)) {
+    const isFreshOpen = open && !synced.open
+    setSynced({ open, legs })
+    if (isFreshOpen) {
+      onFreshOpen()
+      setRows(legs.map(rowFromLeg))
+    } else if (open) {
+      setRows((previous) => reconcileRows(previous, legs))
+    }
+  }
+  return [rows, setRows] as const
+}
+
 export function ExecuteBasketDialog({
   open,
   onOpenChange,
@@ -135,43 +176,15 @@ export function ExecuteBasketDialog({
   apiKey,
 }: ExecuteBasketDialogProps) {
   const executableLegs = useMemo(() => legs.filter(isLegExecutable), [legs])
-  const [rows, setRows] = useState<RowState[]>([])
   const [product, setProduct] = useState<ProductType>('NRML')
   const [pricetype, setPricetype] = useState<PriceType>('LIMIT')
   const [submitting, setSubmitting] = useState(false)
   const [results, setResults] = useState<BasketOrderResult[] | null>(null)
-  const wasOpenRef = useRef(false)
-
-  // Reset only for a fresh open. While open, market updates reconcile by the
-  // exact contract identity so edits and deselections are never silently lost.
-  useEffect(() => {
-    if (!open) {
-      wasOpenRef.current = false
-      return
-    }
-    const isFreshOpen = !wasOpenRef.current
-    if (isFreshOpen) {
-      setResults(null)
-      setProduct('NRML')
-      setPricetype('LIMIT')
-    }
-    setRows((previous) => {
-      if (isFreshOpen) return executableLegs.map(rowFromLeg)
-      const previousByContract = new Map(previous.map((row) => [row.contractKey, row]))
-      return executableLegs.map((leg) => {
-        const key = contractKey(leg)
-        const existing = previousByContract.get(key)
-        if (!existing) return rowFromLeg(leg)
-        return {
-          ...existing,
-          // These are broker-owned metadata, not user choices.
-          lotSize: leg.lotSize,
-          tickSize: leg.tickSize,
-        }
-      })
-    })
-    wasOpenRef.current = true
-  }, [open, executableLegs])
+  const [rows, setRows] = useBasketRows(open, executableLegs, () => {
+    setResults(null)
+    setProduct('NRML')
+    setPricetype('LIMIT')
+  })
 
   const updateRow = (legId: string, patch: Partial<RowState>) =>
     setRows((prev) => prev.map((r) => (r.legId === legId ? { ...r, ...patch } : r)))

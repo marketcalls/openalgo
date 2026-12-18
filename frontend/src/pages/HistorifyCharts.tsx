@@ -25,6 +25,7 @@ import { layoutById } from '@/lib/chart/layouts'
 import { findCatalogSymbol, toCatalogSymbols } from '@/lib/historify/catalog'
 import { availableIntervals, isIntervalAvailable } from '@/lib/historify/intervals'
 import { createHistorifyTimeframes } from '@/lib/historify/timeframes'
+import { readJsonReply } from '@/lib/jsonReply'
 import {
   prepareSessionHours,
   sessionCalendar,
@@ -123,7 +124,7 @@ export default function HistorifyCharts() {
     queryKey: ['historify', 'calendar-key'],
     queryFn: async ({ signal }) => {
       const response = await fetch('/api/websocket/apikey', { signal })
-      const result = (await response.json()) as { status?: string; api_key?: string }
+      const result = await readJsonReply<{ status?: string; api_key?: string }>(response)
       if (result.status !== 'success' || !result.api_key) return null
       await prepareSessionHours(result.api_key, {
         symbol: '',

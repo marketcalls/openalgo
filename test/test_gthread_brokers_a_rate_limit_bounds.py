@@ -66,6 +66,8 @@ def _no_dotenv(script: str) -> str:
 
 BOUND = bp.BROKER_MAX_QUEUE_WAIT_SECONDS
 
+pytestmark = pytest.mark.usefixtures("offline")
+
 
 @pytest.fixture
 def gthread(monkeypatch):
@@ -229,6 +231,7 @@ def test_under_gthread_a_near_slot_is_still_just_paced(name, gthread, monkeypatc
     elif name == "dhan":
         monkeypatch.setitem(module._last_api_call_time, "quote", time.time())
     elif name == "fyers":
+        module.reset()  # the far test's booked slot sits in its category too
         monkeypatch.setattr(module, "_last_call_time", time.time())
     elif name == "angel":
         monkeypatch.setitem(module._last_call_ts, "history", time.time())
@@ -413,12 +416,58 @@ def test_a_refused_position_read_fails_the_smart_order_and_sends_nothing(
     _assert_trader_sentence(data["message"])
 
 
-def test_flattrade_refused_orders_are_reported_not_squared_off(gthread, monkeypatch):
+class _FlattradeQuotes:
+    """Flattrade's quote for a MARKET order's price protection, read before the order limiter."""
+
+    def __init__(self, auth_token):
+        pass
+
+    def get_quotes(self, symbol, exchange):
+        return {"ltp": 100.0, "bid": 99.95, "ask": 100.05, "tick_size": 0.05}
+
+
+class _StoppedClock:
+    """``time`` for Flattrade's limiter: its clock stands still and nothing sleeps on it,
+    so a slow test cannot age the slots it reserved."""
+
+    def __init__(self, now):
+        self.now = now
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        raise AssertionError(f"the order limiter slept {seconds} s instead of refusing")
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+@pytest.fixture
+def flattrade_orders_full(monkeypatch):
+    """Flattrade's order limiter with its minute's 38 orders taken, and every order post
+    recorded instead of sent; returns the posts."""
+    from broker.flattrade.api import order_api, rate_limit
+    from broker.flattrade.mapping import transform_data
+
+    clock = _StoppedClock(1_000_000.0)
+    monkeypatch.setattr(rate_limit, "time", clock)
+    limiter = rate_limit.SlidingWindowLimiter("order", 9, 38, kind="order")
+    limiter._reserved.extend([clock.now] * 38)
+    monkeypatch.setattr(order_api, "ORDER_LIMITER", limiter)
+    monkeypatch.setattr(transform_data, "BrokerData", _FlattradeQuotes)
+    sent = []
+    monkeypatch.setattr(
+        order_api, "get_httpx_client", lambda: SimpleNamespace(post=lambda *a, **k: sent.append(a))
+    )
+    return sent
+
+
+def test_flattrade_refused_orders_are_reported_not_squared_off(
+    gthread, monkeypatch, flattrade_orders_full
+):
     from broker.flattrade.api import order_api
 
-    limiter = order_api.ORDER_LIMITER.__class__("order", 9, 38, kind="order")
-    limiter._reserved.extend([time.time()] * 38)
-    monkeypatch.setattr(order_api, "ORDER_LIMITER", limiter)
     positions = [
         {"stat": "Ok", "netqty": "5", "token": "1", "exch": "NSE", "prd": "I"},
         {"stat": "Ok", "netqty": "-2", "token": "2", "exch": "NSE", "prd": "I"},
@@ -429,21 +478,17 @@ def test_flattrade_refused_orders_are_reported_not_squared_off(gthread, monkeypa
 
     body, status = order_api.close_all_positions("k", "tok")
 
+    assert flattrade_orders_full == []
     assert status == 429
     assert body["status"] == "error"
     assert body["message"].startswith("2 of 2 open positions were not squared off")
 
 
-def test_flattrade_order_placement_refusal_sends_nothing(gthread, monkeypatch):
+def test_flattrade_order_placement_refusal_sends_nothing(
+    gthread, monkeypatch, flattrade_orders_full
+):
     from broker.flattrade.api import order_api
 
-    limiter = order_api.ORDER_LIMITER.__class__("order", 9, 38, kind="order")
-    limiter._reserved.extend([time.time()] * 38)
-    monkeypatch.setattr(order_api, "ORDER_LIMITER", limiter)
-    sent = []
-    monkeypatch.setattr(
-        order_api, "get_httpx_client", lambda: SimpleNamespace(post=lambda *a, **k: sent.append(a))
-    )
     monkeypatch.setattr(order_api, "get_token", lambda symbol, exchange: "1")
 
     res, data, orderid = order_api.place_order_api(
@@ -461,7 +506,7 @@ def test_flattrade_order_placement_refusal_sends_nothing(gthread, monkeypatch):
         },
         "tok",
     )
-    assert sent == []
+    assert flattrade_orders_full == []
     assert (res.status, orderid) == (429, None)
     _assert_trader_sentence(data["message"])
 

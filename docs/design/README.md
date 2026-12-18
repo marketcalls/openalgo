@@ -1,8 +1,8 @@
 # OpenAlgo Design Documentation
 
-This directory describes the implemented architecture of OpenAlgo `2.0.1.4`. OpenAlgo is a self-hosted, single-user trading application with a Flask/Flask-RESTX backend, React 19 frontend, broker plugins, a separate WebSocket proxy, sandbox execution, hosted strategies, Flow automation, analytics tools, and optional local or remote MCP access.
+This directory describes the implemented architecture of the current OpenAlgo source tree. OpenAlgo is a self-hosted, single-user trading application with a Flask/Flask-RESTX backend, React 19 frontend, broker plugins, a separate WebSocket proxy, sandbox execution, hosted strategies, Flow automation, analytics tools, and optional local or remote MCP access.
 
-The current plugin inventory contains 36 broker directories with `plugin.json`. Broker capabilities are metadata-driven; a plugin's presence does not imply every optional broker operation is supported.
+The current plugin inventory contains 39 broker directories with `plugin.json`. Broker capabilities are metadata-driven; a plugin's presence does not imply every optional broker operation is supported.
 
 ## Documentation Policy
 
@@ -59,6 +59,8 @@ The current plugin inventory contains 36 broker directories with `plugin.json`. 
 | [42 Action Center](./42-action-center/) | Semi-auto order approval |
 | [54 Scalping Terminal](./54-scalping-terminal/) | Keyboard trading, charts, persisted stops, risk monitor |
 | [55 Agent](./55-agent/) | LLM agent on chat and chart: providers, tools, streaming, generators |
+| [59 Agent Inbox And Reports](./59-agent-inbox-and-reports/) | The Inbox as needs you, routine results in the bot's chat, per-routine delivery |
+| [61 Agent Background Run Queue](./61-agent-background-run-queue/) | The caps, order and wait bound for the runs the agent starts on its own |
 
 ## UI, Tools, And Integrations
 

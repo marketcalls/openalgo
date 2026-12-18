@@ -224,12 +224,15 @@ export default function ({
       const close = bars[last].close
       const diff = close - vwap
       const pct = vwap !== 0 ? (diff / vwap) * 100 : 0
+      // Every cell is a TableCell object: the table reads `cell.text`, so a
+      // row of bare strings cannot draw.
+      const row = (label, value) => [{ text: label }, { text: value, align: 'right' }]
       return {
         rows: [
-          ['VWAP', vwap.toFixed(2)],
-          ['Close', close.toFixed(2)],
-          ['Diff', `${diff >= 0 ? '+' : ''}${diff.toFixed(2)} (${pct.toFixed(2)}%)`],
-          ['Side', diff >= 0 ? 'Above' : 'Below'],
+          row('VWAP', vwap.toFixed(2)),
+          row('Close', close.toFixed(2)),
+          row('Diff', `${diff >= 0 ? '+' : ''}${diff.toFixed(2)} (${pct.toFixed(2)}%)`),
+          row('Side', diff >= 0 ? 'Above' : 'Below'),
         ],
       }
     },

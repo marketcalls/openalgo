@@ -35,6 +35,7 @@ export function DrawingLevelsEditor({ levels: source, onChange, onLabels }: Prop
   // Rows are keyed by a counter, not by ratio: two levels may share a ratio
   // while one is being retyped, and React must not merge them.
   const [keys, setKeys] = useState<number[]>(() => source.levels.map((_, i) => i))
+  // react-doctor-disable-next-line react-doctor/no-derived-useState -- the editor is a draft of the levels as they stood when the panel opened; DrawingStyleBar closes the panel, unmounting this editor, on any new selection
   const [labels, setLabels] = useState(source.showLabels)
 
   const commit = (next: FibLevel[], nextKeys = keys) => {
@@ -100,6 +101,7 @@ export function DrawingLevelsEditor({ levels: source, onChange, onLabels }: Prop
                 defaultValue={level.ratio}
                 className={field}
                 onBlur={(e) => {
+                  // react-doctor-disable-next-line react-doctor/no-unguarded-numeric-input-parse -- the next statement restores the last good ratio and returns when the field is blank or the value is not finite, before value is used
                   const value = Number(e.target.value)
                   // A blank or unreadable ratio keeps the last good one.
                   if (e.target.value.trim() === '' || !Number.isFinite(value)) {

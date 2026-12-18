@@ -7,6 +7,7 @@ while the index that lists the files must always be revalidated or a new or
 edited indicator would stay hidden.
 """
 
+import os
 import sys
 
 import pytest
@@ -57,3 +58,14 @@ def test_the_index_is_always_revalidated(indicators_client):
     assert res.status_code == 200
     assert res.headers["Cache-Control"] == "no-cache"
     assert [m["file"] for m in res.get_json()] == ["demo.js"]
+
+
+def test_a_save_within_the_same_second_changes_the_version(indicators_client, tmp_path):
+    demo = tmp_path / "indicators" / "demo.js"
+    second = 1_700_000_000 * 1_000_000_000
+    os.utime(demo, ns=(second + 100_000_000, second + 100_000_000))
+    first = indicators_client.get("/custom-indicators/index.json").get_json()[0]["mtime"]
+    os.utime(demo, ns=(second + 600_000_000, second + 600_000_000))
+    again = indicators_client.get("/custom-indicators/index.json").get_json()[0]["mtime"]
+    assert first != again
+    assert again < 2**53

@@ -1,0 +1,129 @@
+OpenMausBot
+Copyright 2026 Milind Soni and OpenMausBot contributors
+
+Parts of OpenAlgo's agent engines are ported from OpenMausBot,
+https://github.com/milind-soni/OpenMausBot, used under the Apache License,
+Version 2.0 (LICENSE in this folder). Each ported file names OpenMausBot in its
+first line and says it was changed: ported from TypeScript to Python and
+adapted to OpenAlgo.
+
+The ported parts are:
+
+- The engine child processes, their environment allowlist, private working
+  folders, bounded probes and process-tree kill (services/agent/engines/procs.py,
+  from server/procs.ts).
+- The engine search path, login-shell PATH probe, Windows command-shim
+  resolution and version probe (services/agent/engines/discovery.py, from
+  server/env-path.ts and server/drivers/acp/version-probe.ts).
+- The sign-in status parsers for Claude Code, Codex and Grok Build
+  (services/agent/engines/status.py, from server/drivers/claude-auth-status.ts,
+  server/drivers/codex-login.ts and server/drivers/acp/grok-sign-in.ts).
+- The sign-in link and code rules (services/agent/engines/spec.py, from
+  shared/device-sign-in.ts).
+- The vendor device sign-in and sign-out flow and its prompt reader
+  (services/agent/engines/device_login.py, from server/drivers/device-auth.ts,
+  server/drivers/codex-device-auth.ts, server/drivers/acp/grok.ts and
+  shared/device-sign-in.ts), and the device-login failure sentences in
+  services/agent/engines/codex.py and services/agent/engines/acp/grok.py.
+- The engine model lists: reading Codex's model/list
+  (services/agent/engines/models.py, from server/drivers/codex-catalog.ts) and
+  the Claude Code and Grok Build model ids (services/agent/engines/claude.py
+  and services/agent/engines/acp/grok.py, from
+  server/model-manifest/model-manifest.json).
+- The Claude Code stream-json turn: its spawn line and run files, the mapping
+  of its output lines, the sign-in and lost-session errors and the tool-use
+  checks (services/agent/engines/claude_stream.py, from
+  server/drivers/claude.ts, server/drivers/claude-auth-recovery.ts,
+  server/drivers/claude-background.ts and server/drivers/retry.ts).
+- The offline CLI fakes used by the tests (test/fixtures/engines/, from
+  server/testing/).
+- Sign in with ChatGPT: the loopback callback listener, PKCE, ID token
+  checks, the stored credential validation, single-flight refresh and
+  revocation (services/agent/chatgpt_oauth.py, from
+  server/drivers/chatgpt-plan-auth.ts), the same sign-in run on the trader's
+  own computer (scripts/chatgpt_sign_in.py) and the reading of the plan's live
+  model list (services/agent/chatgpt_models.py), from the same file.
+- The connector paste reader for a bare address, a claude mcp add line or an
+  mcpServers block, with its shell and name rules
+  (frontend/src/components/agent/config/mcpPaste.ts, from src/lib/mcp-paste.ts
+  and shared/mcp-name.ts). It stays TypeScript, changed to OpenAlgo's
+  connector rules.
+- The OpenAlgo bridge's MCP server over stdio: its initialize, ping,
+  tools/list and tools/call handling and its line limits
+  (services/agent/engines/bridge_child.py, from
+  server/drivers/agents-mcp.ts), changed to forward each request to OpenAlgo
+  over a loopback socket.
+- The Codex app-server turn: its launch settings, the tool surface and
+  sandbox it allows, the bridge's MCP mount and names, the approval checks
+  and the MCP start-up wait (services/agent/engines/codex_stream.py, from
+  server/drivers/codex.ts, server/drivers/codex-guest.ts,
+  server/drivers/codex-tool-surface.ts, server/drivers/codex-background-text.ts,
+  server/drivers/codex-mcp-names.ts, server/drivers/codex-mcp-mount.ts,
+  server/drivers/codex-approval-config.ts and
+  server/drivers/codex-mcp-startup.ts).
+- The Claude Code tool lookup: tool search on for a turn, the bridge's server
+  always loaded and its less used tools marked to wait for a lookup
+  (services/agent/engines/claude.py and services/agent/engines/bridge_tools.py,
+  from server/drivers/claude-tool-search.ts and
+  server/drivers/agents-claude-defer.ts).
+- The turn router: which message is simple, which model counts as quick and
+  of which vendor, and the share of the quick model's window a conversation
+  may use (services/agent/turn_route.py, from server/turn-route.ts), changed
+  to Python with trading and order words added and no effort or variant
+  handling.
+
+- Google Antigravity as an engine: its launch flags, private home and
+  settings lever, the session's system prompt and MCP servers, the sign-in
+  with Google's link and a pasted code and its failure lines, and the search
+  for a user-installed agy (services/agent/engines/acp/antigravity.py, the
+  pasted-code sign-in in services/agent/engines/device_login.py and the
+  link and pasted-line checks in services/agent/engines/spec.py, from
+  server/drivers/antigravity-acp.ts, server/drivers/antigravity.ts,
+  server/drivers/antigravity-native-login.ts and
+  server/drivers/antigravity-found-cli.ts). The sign-in link's and the
+  sign-in page's checks and the sign-in failure lines adapt T3 Code
+  (apps/server/src/provider/antigravityAuthSupport.ts,
+  apps/server/src/provider/antigravityCallback.ts and
+  apps/server/src/provider/AntigravityAuth.ts), Copyright (c) 2026 T3 Tools
+  Inc., used under the MIT License (third_party/t3-code/LICENSE).
+
+- A connector tool's own view in the chat (MCP Apps): which tools a view and
+  the model may call, the view's page and its declared hosts, and the input
+  and result a view is given (services/agent/mcp/apps.py, from
+  server/mcp-app-observer.ts, server/chat-apps-mcp.ts and
+  packages/phone-protocol/src/app.ts), changed to Python and OpenAlgo's
+  connector client; the host side of its bridge
+  (frontend/src/lib/agent/mcpApps/bridge.ts and bridge.test.ts, from
+  shared/app-frame/bridge.ts, shared/app-frame/bridge.test.ts and
+  packages/phone-protocol/src/app-rpc.ts); the page's policy from its declared
+  hosts (frontend/src/lib/agent/mcpApps/csp.ts and csp.test.ts, from
+  shared/app-frame/csp.ts, shared/app-frame/document.ts and their tests); the
+  view's frame (frontend/src/lib/agent/mcpApps/frameHost.ts, from
+  src/components/app/app-frame-host.ts) and the host context it is given
+  (frontend/src/lib/agent/mcpApps/hostContext.ts, from
+  src/components/app/app-host-context.ts); the card that shows it
+  (frontend/src/components/agent/mcpApps/McpAppCard.tsx, from
+  src/components/app/AppFrame.tsx, src/components/app/AppMessage.tsx and
+  src/components/app/AppChrome.tsx); and the switch that turns a connector's
+  views on or off (frontend/src/components/agent/config/McpViewsSwitch.tsx,
+  from src/components/McpAppsSwitch.tsx). The TypeScript parts stay
+  TypeScript, changed to OpenAlgo's chat, theme, connector settings and
+  Ask first rules.
+- OpenCode as an engine: its sign-ins and models shared with the trader's own
+  OpenCode, its permission and policy settings, its failure sentences, the
+  copy OpenAlgo installs for its own use with its checks and its macOS signer,
+  its model catalog read again on a schedule and a model typed by hand
+  (services/agent/engines/acp/opencode.py, services/agent/engines/standalone.py,
+  services/agent/engines/catalogs.py and the settle-and-list-again of
+  services/agent/engines/models.py, from server/drivers/acp/opencode-go.ts,
+  server/drivers/acp/opencode-unreached.ts,
+  server/drivers/acp/opencode-typed-model.ts,
+  server/drivers/acp/opencode-model-refresh.ts,
+  server/drivers/acp/opencode-probe.ts, server/drivers/acp/opencode-release.ts,
+  server/engine-standalone.ts, server/engine-install.ts and
+  shared/opencode-model-id.ts); and the menu row for a model typed by hand
+  (frontend/src/lib/agent/typedModel.ts, from shared/opencode-model-id.ts and
+  src/lib/model-choices.ts), which stays TypeScript.
+
+Nothing is taken from OpenMausBot's enterprise/ folder, which is not licensed
+under the Apache License.

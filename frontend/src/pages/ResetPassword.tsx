@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { readJsonReply } from '@/lib/jsonReply'
 import { showToast } from '@/utils/toast'
 
 type Step = 'email' | 'method' | 'totp' | 'email_sent' | 'password'
@@ -28,6 +29,17 @@ interface PasswordRequirements {
   lowercase: boolean
   number: boolean
   special: boolean
+}
+
+function RequirementItem({ met, label }: { met: boolean; label: string }) {
+  return (
+    <div
+      className={`flex items-center gap-2 text-sm transition-colors ${met ? 'text-green-500' : 'text-muted-foreground'}`}
+    >
+      <Check className={`h-4 w-4 ${met ? 'opacity-100' : 'opacity-0'}`} />
+      <span>{label}</span>
+    </div>
+  )
 }
 
 export default function ResetPassword() {
@@ -51,7 +63,6 @@ export default function ResetPassword() {
     special: false,
   })
   const [passwordStrength, setPasswordStrength] = useState(0)
-  const [passwordsMatch, setPasswordsMatch] = useState<boolean | null>(null)
 
   // Check URL params for email link verification
   useEffect(() => {
@@ -103,14 +114,8 @@ export default function ResetPassword() {
     setPasswordStrength(score)
   }, [password])
 
-  // Check password match
-  useEffect(() => {
-    if (confirmPassword === '') {
-      setPasswordsMatch(null)
-    } else {
-      setPasswordsMatch(password === confirmPassword)
-    }
-  }, [password, confirmPassword])
+  // Whether the two boxes agree; null until the second one has been typed in.
+  const passwordsMatch = confirmPassword === '' ? null : password === confirmPassword
 
   const allRequirementsMet = Object.values(requirements).every(Boolean)
   const canSubmitPassword = allRequirementsMet && passwordsMatch === true
@@ -139,7 +144,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: 'email', email }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setStep('method')
@@ -169,7 +174,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: `select_${method}`, email }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         if (method === 'totp') {
@@ -204,7 +209,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: 'totp', email, totp_code: totpCode }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setToken(data.token || '')
@@ -244,7 +249,7 @@ export default function ResetPassword() {
         }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setSuccess('Password reset successfully! Redirecting to login...')
@@ -261,15 +266,6 @@ export default function ResetPassword() {
       setLoading(false)
     }
   }
-
-  const RequirementItem = ({ met, label }: { met: boolean; label: string }) => (
-    <div
-      className={`flex items-center gap-2 text-sm transition-colors ${met ? 'text-green-500' : 'text-muted-foreground'}`}
-    >
-      <Check className={`h-4 w-4 ${met ? 'opacity-100' : 'opacity-0'}`} />
-      <span>{label}</span>
-    </div>
-  )
 
   return (
     <div className="min-h-[calc(100vh-8rem)] flex items-center justify-center p-4">

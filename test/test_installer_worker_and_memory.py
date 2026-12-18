@@ -394,6 +394,52 @@ def test_verify_worker_started(tmp_path, log_text, expected, rc):
     assert result["rc"] == rc
 
 
+def _health_stub(tmp_path, container_id, status):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    stub = bindir / "docker"
+    stub.write_text(
+        "#!/bin/bash\n"
+        f'if [ "$1" = "compose" ] && [ "$2" = "ps" ]; then echo "{container_id}"; exit 0; fi\n'
+        f'if [ "$1" = "inspect" ]; then echo "{status}"; exit 0; fi\n'
+        "exit 1\n"
+    )
+    stub.chmod(0o755)
+    (tmp_path / "opt" / "a.example.com").mkdir(parents=True)
+    return str(bindir)
+
+
+@pytest.mark.parametrize(
+    "container_id, status, rc",
+    [
+        ("abc123", "healthy", "0"),
+        ("abc123", "unhealthy", "1"),
+        # still starting at the limit, which is also where a restart loop stays
+        ("abc123", "starting", "2"),
+        ("", "", "2"),
+    ],
+)
+def test_wait_until_healthy(tmp_path, container_id, status, rc):
+    bindir = _health_stub(tmp_path, container_id, status)
+    result, _ = _run(
+        tmp_path,
+        """
+        VERIFY_POLL_SECONDS=1
+        wait_until_healthy "$INSTALL_BASE/a.example.com" 1
+        echo "RESULT rc=$?"
+        """,
+        path_prefix=bindir,
+    )
+    assert result["rc"] == rc
+
+
+def test_a_started_container_must_pass_its_health_check_before_it_counts():
+    text = SCRIPT.read_text()
+    up = text.index("if ! docker compose up -d $UP_FLAGS; then")
+    loop_end = text.index("# Restart Nginx to load new configs", up)
+    assert 'if ! wait_until_healthy "$INSTANCE_DIR"; then' in text[up:loop_end]
+
+
 def test_script_syntax_is_valid():
     assert subprocess.run(["bash", "-n", str(SCRIPT)]).returncode == 0
 

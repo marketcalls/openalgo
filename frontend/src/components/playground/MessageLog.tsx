@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Download, Search, Trash2 } from 'lucide-react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -86,11 +86,6 @@ interface MessageLogProps {
 export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set())
-  const scrollRef = useRef<HTMLDivElement>(null)
-
-  // Auto-scroll to top when new messages arrive
-  const prevMessagesLengthRef = useRef(messages.length)
-
   // Filter messages by search query
   const filteredMessages = useMemo(() => {
     if (!searchQuery.trim()) return messages
@@ -101,15 +96,6 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
       return jsonStr.includes(query)
     })
   }, [messages, searchQuery])
-
-  // Auto-scroll to top when new messages are added
-  if (messages.length !== prevMessagesLengthRef.current && scrollRef.current) {
-    prevMessagesLengthRef.current = messages.length
-    // Scroll to top to show newest messages
-    if (scrollRef.current.scrollTop === 0) {
-      scrollRef.current.scrollTop = 0
-    }
-  }
 
   const toggleExpanded = useCallback((id: string) => {
     setExpandedMessages((prev) => {
@@ -264,7 +250,7 @@ export function MessageLog({ messages, onClear, onExport }: MessageLogProps) {
 
       {/* Messages list */}
       <ScrollArea className="flex-1">
-        <div ref={scrollRef} className="p-2 space-y-1.5">
+        <div className="p-2 space-y-1.5">
           {filteredMessages.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <div className="text-muted-foreground/30 text-4xl mb-3">⋄</div>
