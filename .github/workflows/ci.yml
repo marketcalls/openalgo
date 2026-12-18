@@ -164,6 +164,7 @@ jobs:
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
+            test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
             test/test_agent_engines_acp.py \
@@ -602,6 +603,7 @@ jobs:
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
+          test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
           test/test_agent_engines_acp.py
