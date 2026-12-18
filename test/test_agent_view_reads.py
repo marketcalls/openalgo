@@ -596,6 +596,17 @@ class TestAnOrderMakesTheAccountReadsFresh:
         clock.at += view_reads.ORDER_SETTLE_S
         assert [_fresh("holdings"), _fresh("holdings")] == [True, False]
 
+    def test_the_app_hears_orders_from_its_start(self, monkeypatch):
+        import subscribers
+
+        heard: list[bool] = []
+        monkeypatch.setattr(bus, "subscribe", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(view_reads, "hear_orders", lambda: heard.append(True))
+
+        subscribers.register_all()
+
+        assert heard == [True]
+
     def test_an_order_before_the_first_account_read_is_heard(self, broker, clock, unheard):
         view_reads.hear_orders()
 
