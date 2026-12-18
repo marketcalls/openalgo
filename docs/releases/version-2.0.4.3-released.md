@@ -7,7 +7,7 @@
 This is the first release after 2.0.4.2, with <N> commits since that release, excluding automated frontend build commits and including this release. Most of it is the Agent:
 - **Engines:** OpenCode (1.x and 2.x, on your own OpenCode sign-ins and any plan) and Google Antigravity answer chats, bots, routines and the /trading panel, and every engine installs in Docker.
 - **Bots:** skills, automations, alerts and chat links switch per bot; the built-in bot is a bot like any other; bots run commands when you turn it on; you can steer, queue and stop while a bot works.
-- **Charts and views:** figures a tool read show as the chart their shape calls for, and a connector's own view shows in the chat, once per drawing.
+- **Charts and views:** figures a tool read show as the chart their shape calls for, drawn exactly as OpenUI draws them in lakh, crore and IST, company figures from the web are charted with their source, and a connector's own view shows in the chat, once per drawing.
 - **Connectors:** servers built on the MCP Python SDK sign in, and a failed sign-in names its step.
 - **Updates:** a newer OpenAlgo release shows in the header and on the chat apps, with the steps for this install.
 - **Brokers:** CoinDCX for crypto spot and perpetual futures; RMoney, Nubra, Zerodha and Flattrade fixes.
@@ -37,6 +37,9 @@ To upgrade:
 - **Move your agent (#2758)**: export everything to one file and import it on another install.
 - **A newer release shows in the header (#2778)**: with the steps to update this install, and one message per release on Telegram and WhatsApp. The check sends nothing about your install and never downloads anything.
 - **Engines in Docker (#2787, #2799, #2817)**: Claude Code, Codex, Grok Build, Antigravity and OpenCode install in the container and keep their sign-ins across image updates.
+- **Charts drawn exactly as OpenUI draws them (#2825, #2826, #2827, #2828)**: OpenUI's own Chart and the dashboard library's Card, Stat and sortable Table; up to 8 slices with the rest as Other, small charts for more than 8 series, axes from 0, the rupee sign with lakh and crore, and IST dates. Company figures from the web (shareholding, market cap) are charted again with a Sources line, screener.in first, on every model and in the /trading panel.
+- **Agent fixes from testing (#2844, #2845, #2846, #2848)**: account cards show an order made a moment ago; an approval card reaches Telegram and WhatsApp only once it is kept; Stop on the Telegram page silences the agent at once; and an engine key you save or remove is never undone by a read in flight.
+- **Straddle PnL Simulator (#2852)**: Simulate shows the chart again.
 - **Fixes (#2789, #2792, #2781, #2821)**: the Telegram bot comes back after a restart when Telegram was unreachable at boot; market timings on India's clock on any server; a WhatsApp logout is announced on your other channels; a chat deleted mid-answer stays deleted.
 - **CoinDCX, a new crypto broker (#2843)**: spot and USDT perpetual futures on the CRYPTO exchange, logged in with an API key and secret. Market, limit and stop orders, quotes, depth, history and streaming. Perpetuals are named `{base}USDFUT` (for example `BTCUSDFUT`) and options use the Indian option format, so the option chain and Greeks tools work on CoinDCX underlyings. Funds show in rupees, with USDT valued at the live rate. Option orders are refused, because CoinDCX has no API for them, and option candles carry no volume.
 - **Nubra (#2798, #2810)**: the master contract keeps its symbols on a failed refresh, history and quotes are fixed, NIFTY and SENSEX stream again, and margin is in rupees.
