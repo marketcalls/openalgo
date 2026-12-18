@@ -493,7 +493,7 @@ React shell with `frontend/dist/index.html`, byte for byte.
 | `ssrf-model-base-url-refuses-metadata`, `ssrf-mcp-connector-url-refuses-metadata`: every notation of a cloud metadata address is refused | ssrf-guard-bypass | |
 | `secrets-broker-credential-names-listed`: every credential name the broker plugins send or receive is in `credential_fields.json` | secret-leak | 668, 1853, 1854 |
 | `secrets-log-redaction-covers-broker-credentials`: each listed name, in JSON, query string, header and form body, is masked by the installed log filter | secret-leak | 668, 1853, 1854 |
-| `secrets-log-redaction-misses-jkey`, `-token-pair`, `-enctoken`, `-broker-names`: the known misses, one case each | secret-leak | 668, 1854, 1853 |
+| `secrets-log-redaction-misses-jkey`, `-token-pair`, `-enctoken`, `-broker-names`, `-coindcx-signature`: the known misses, one case each | secret-leak | 668, 1854, 1853 |
 | `secrets-canaries-stay-out-of-logs-rows-and-responses`: canaries planted through real requests are found in no log file, database row, response or error page | secret-leak | 1851, 1855 |
 | `secrets-env-published-sample-values-replaced`, `secrets-env-older-sample-values-replaced`: start-up refuses every sample secret ever published | config-and-secrets-unvalidated | 1018 |
 | `secrets-browser-storage-holds-no-key`: no zustand store persists an API key, token, password or secret to localStorage | secret-leak | 1849 |
@@ -541,7 +541,8 @@ secret, the missing rate limits, the open redirects of #1852, the client
 address of #1682 and #2015, four SSRF guard gaps, the log redaction misses of
 #668, #1853 and #1854, the older sample pepper of #1018, the missing no-store
 of #1850, the API key kept in localStorage (#1849), the server errors on text
-in numeric filters, and the backtest strategy's exec, held in its own case.
+in numeric filters, the CoinDCX request signature the log filter does not mask,
+and the backtest strategy's exec, held in its own case.
 
 ### Running
 

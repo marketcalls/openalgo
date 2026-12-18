@@ -139,6 +139,11 @@
       "id": "injection-code-backtest-strategy-exec",
       "reason": "services/agent/backtest/child.py strategy_class runs the model's strategy through exec with only the builtins its settings allow and a guarded __import__, after the syntax-tree check of services/agent/backtest/check.py. A Python exec sandbox of that kind is escapable in general, so its safety rests on the child's confinement: services/agent/routine_code.py run_script starts a separate python -I process in a scratch temp folder, with only PATH and SYSTEMROOT passed from the server's environment (no secrets), a 90 s time limit (RLIMIT_CPU on POSIX), a 1 MB output cap, a memory cap of STRATEGY_MEMORY_LIMIT_MB (1024 by default, RLIMIT_AS and RLIMIT_DATA on POSIX), open-file and process limits, and a Job Object on Windows. Nothing confines its file system or network: an escape runs with the OpenAlgo user's file access and can reach the network.",
       "issue": "no issue yet: found by this suite"
+    },
+    {
+      "id": "secrets-log-redaction-misses-coindcx-signature",
+      "reason": "utils/logging.py:264 SensitiveDataFilter (SENSITIVE_PATTERNS) has no pattern for X-AUTH-SIGNATURE, so the CoinDCX request signature (broker/coindcx/api/baseurl.py:56) keeps its value in every log form. Low severity: it is a per-request HMAC-SHA256 of the body and its timestamp, not the API secret, not reusable beyond CoinDCX's replay window, and no CoinDCX code logs its headers today.",
+      "issue": "no issue yet: found by this suite"
     }
   ]
 }
