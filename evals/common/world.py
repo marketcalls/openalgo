@@ -32,7 +32,7 @@ _DATABASES = (
 
 
 def scratch_environment(root: Path) -> dict[str, str]:
-    """Point every database, the log folder, the agent vault and the keys into ``root``.
+    """Point every database, the log folder, the agent vault, the OAuth signing keys and the keys into ``root``.
 
     Every port and bus address goes to a fresh loopback port of this world's
     own (:func:`utils.isolated_ports.isolate`), so nothing it publishes or
@@ -53,6 +53,7 @@ def scratch_environment(root: Path) -> dict[str, str]:
     os.environ["LOG_DIR"] = str(root / "log")
     os.environ["AGENT_VAULT_STORE"] = "file"
     os.environ["AGENT_VAULT_DIR"] = str(root / "vault")
+    os.environ["MCP_OAUTH_KEYS_DIR"] = str(root / "oauth-keys")
     os.environ["API_KEY_PEPPER"] = secrets.token_hex(32)
     os.environ["APP_KEY"] = secrets.token_hex(32)
     os.environ["FERNET_SALT"] = secrets.token_hex(16)

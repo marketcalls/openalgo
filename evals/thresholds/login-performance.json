@@ -1,0 +1,81 @@
+{
+  "suite": "login-performance",
+  "gate": {
+    "hard": false,
+    "reason": "Costs, not correctness: a miss here is a slower sign-in or key check, reported against its budget."
+  },
+  "budget": [
+    {
+      "measurement": "password-sign-in-cost.sign_in_ms.p50",
+      "max": 400,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "One Argon2 check (m=64 MiB, t=3) and a few writes; a shared CI runner gets 4 times the local budget."
+    },
+    {
+      "measurement": "password-sign-in-cost.sign_in_ms.p50",
+      "max": 150,
+      "profiles": [
+        "local"
+      ],
+      "reason": "One Argon2 check and a few writes: about 60 to 90 ms on the reference machine."
+    },
+    {
+      "measurement": "wrong-api-key-cost.wrong_key_ms_1_rows.p50",
+      "max": 400,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "One Argon2 check against the single stored key, on a shared CI runner."
+    },
+    {
+      "measurement": "wrong-api-key-cost.wrong_key_ms_1_rows.p50",
+      "max": 150,
+      "profiles": [
+        "local"
+      ],
+      "reason": "One Argon2 check against the single stored key: about 60 to 80 ms on the reference machine."
+    },
+    {
+      "measurement": "api-key-hit-cost.ping_ms.p50",
+      "max": 25,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A verified key is answered from the key cache with no Argon2; 25 ms means the cache was missed."
+    },
+    {
+      "measurement": "api-key-hit-cost.ping_ms.p50",
+      "max": 10,
+      "profiles": [
+        "local"
+      ],
+      "reason": "From the key cache: about 1 ms on the reference machine."
+    },
+    {
+      "measurement": "session-check-cost.session_status_ms.p50",
+      "max": 25,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "The pages poll it; a few cached reads, no Argon2."
+    },
+    {
+      "measurement": "session-check-cost.session_status_ms.p50",
+      "max": 10,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A few cached reads: about 1 to 2 ms on the reference machine."
+    }
+  ],
+  "regression": [
+    {
+      "measurement": "*.p50",
+      "max_percent": 50,
+      "direction": "lower",
+      "reason": "Against the committed local baseline: a sign-in or key check half again slower is a change worth a look."
+    }
+  ]
+}
