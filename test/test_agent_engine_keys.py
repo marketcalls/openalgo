@@ -4,7 +4,7 @@ their read from the vault."""
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -42,7 +42,7 @@ class HeldRead:
 
 
 @pytest.fixture
-def vault(monkeypatch) -> Iterator[HeldRead]:
+def vault(monkeypatch: pytest.MonkeyPatch) -> Iterator[HeldRead]:
     held = HeldRead()
     monkeypatch.setattr(agent_db, "read_secret", held.read_secret)
     engine_keys.forget()
@@ -50,7 +50,7 @@ def vault(monkeypatch) -> Iterator[HeldRead]:
     engine_keys.forget()
 
 
-def read_while(vault: HeldRead, change) -> dict[str, str]:
+def read_while(vault: HeldRead, change: Callable[[], None]) -> dict[str, str]:
     """What the read returns when ``change`` runs while it is in the vault."""
     got: dict[str, str] = {}
     reader = threading.Thread(
@@ -65,7 +65,7 @@ def read_while(vault: HeldRead, change) -> dict[str, str]:
     return got
 
 
-def test_a_key_saved_during_a_read_is_the_one_given_next(vault):
+def test_a_key_saved_during_a_read_is_the_one_given_next(vault: HeldRead) -> None:
     def save() -> None:
         vault.secrets[NAME] = NEW
         engine_keys.forget(SPEC.kind)
@@ -74,7 +74,7 @@ def test_a_key_saved_during_a_read_is_the_one_given_next(vault):
     assert engine_keys.for_child(SPEC, "turn")[ENV] == NEW
 
 
-def test_a_key_removed_during_a_read_is_not_given_again(vault):
+def test_a_key_removed_during_a_read_is_not_given_again(vault: HeldRead) -> None:
     def remove() -> None:
         del vault.secrets[NAME]
         engine_keys.forget()
@@ -83,7 +83,7 @@ def test_a_key_removed_during_a_read_is_not_given_again(vault):
     assert ENV not in engine_keys.for_child(SPEC, "turn")
 
 
-def test_a_read_with_nothing_saved_meanwhile_is_held(vault):
+def test_a_read_with_nothing_saved_meanwhile_is_held(vault: HeldRead) -> None:
     assert read_while(vault, lambda: None)[ENV] == OLD
     engine_keys.for_child(SPEC, "turn")
     engine_keys.signature(SPEC)
