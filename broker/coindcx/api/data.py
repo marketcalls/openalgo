@@ -112,6 +112,15 @@ def _snapshot(kind: str) -> dict:
     return snap
 
 
+def spot_last_price(market: str) -> float:
+    """Last traded price of a spot market. Raises when CoinDCX has none, so a
+    conversion never runs on a guessed rate."""
+    price = to_number((_snapshot("spot").get(market) or {}).get("last_price"))
+    if price is None or price <= 0:
+        raise CoinDCXError(f"No price for {market}, so the balance cannot be valued")
+    return price
+
+
 def _price_fields(info):
     """(ltp, high, low, change_pct, bid, ask) from the shared snapshot. Missing -> None."""
     if info.instrumenttype == "SPOT":

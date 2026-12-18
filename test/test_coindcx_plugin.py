@@ -677,13 +677,23 @@ def test_spot_range_inside_the_horizon_is_not_clamped(monkeypatch):
 
 # -- funds -------------------------------------------------------------------
 
+RATE = 100.0  # INR per USDT, so every expected figure is easy to check by eye
 
-def _funds(monkeypatch, wallets, spot, wallet_status=200):
+
+def _funds(monkeypatch, wallets, spot, wallet_status=200, rate=RATE):
     from broker.coindcx.api import funds
+    from broker.coindcx.api.client import CoinDCXError
+
+    def price(market):
+        if rate is None:
+            raise CoinDCXError("No price for USDTINR, so the balance cannot be valued")
+        assert market == "USDTINR"
+        return rate
 
     monkeypatch.setattr(funds, "private_request", lambda *a, **k: (wallet_status, wallets, ""))
     monkeypatch.setattr(funds, "_spot_balances", lambda auth: spot)
     monkeypatch.setattr(funds, "_futures_positions", lambda auth: [])
+    monkeypatch.setattr(funds, "spot_last_price", price)
     return funds
 
 
@@ -697,27 +707,44 @@ USDT_WALLET = {
 
 
 def test_funds_are_zero_when_the_account_holds_nothing(monkeypatch):
-    margin = _funds(monkeypatch, [], []).get_margin_data("K")
+    margin = _funds(monkeypatch, [], [], rate=None).get_margin_data("K")  # no rate is needed
     assert margin["availablecash"] == "0.00" and margin["utiliseddebits"] == "0.00"
 
 
-def test_funds_use_spot_usdt_when_there_is_no_futures_wallet(monkeypatch):
+def test_funds_value_spot_usdt_in_inr_when_there_is_no_futures_wallet(monkeypatch):
     spot = [{"currency": "USDT", "balance": "42.5", "locked_balance": "7"}]
-    margin = _funds(monkeypatch, [{"currency_short_name": "INR"}], spot).get_margin_data("K")
-    assert margin["availablecash"] == "42.50"
-    assert margin["utiliseddebits"] == "7.00"
+    margin = _funds(monkeypatch, [], spot).get_margin_data("K")
+    assert margin["availablecash"] == "4250.00"
+    assert margin["utiliseddebits"] == "700.00"
 
 
-def test_funds_add_spot_usdt_to_the_futures_wallet(monkeypatch):
-    spot = [{"currency": "USDT", "balance": "42.5", "locked_balance": "7"}]
+def test_funds_add_spot_inr_and_usdt_and_the_futures_wallet(monkeypatch):
+    spot = [
+        {"currency": "USDT", "balance": "42.5", "locked_balance": "7"},
+        {"currency": "INR", "balance": "396.8", "locked_balance": "20"},
+    ]
     margin = _funds(monkeypatch, [USDT_WALLET], spot).get_margin_data("K")
-    assert margin["availablecash"] == "142.50"
-    assert margin["utiliseddebits"] == "22.00"
+    assert margin["availablecash"] == "14646.80"  # (100 + 42.5) * 100 + 396.8
+    assert margin["utiliseddebits"] == "2220.00"  # (10 + 5 + 7) * 100 + 20
 
 
-def test_funds_ignore_spot_coins_other_than_usdt(monkeypatch):
-    spot = [{"currency": "INR", "balance": "9000"}, {"currency": "BTC", "balance": "1"}]
+def test_funds_count_an_inr_futures_wallet_without_a_rate(monkeypatch):
+    wallets = [{"currency_short_name": "INR", "balance": "1000", "locked_balance": "0"}]
+    margin = _funds(monkeypatch, wallets, [], rate=None).get_margin_data("K")
+    assert margin["availablecash"] == "1000.00"
+
+
+def test_funds_ignore_spot_coins_other_than_inr_and_usdt(monkeypatch):
+    spot = [{"currency": "BTC", "balance": "1"}, {"currency": "TRX", "balance": "3.5"}]
     assert _funds(monkeypatch, [], spot).get_margin_data("K")["availablecash"] == "0.00"
+
+
+def test_funds_fail_when_usdt_cannot_be_valued(monkeypatch):
+    from broker.coindcx.api.client import CoinDCXError
+
+    spot = [{"currency": "USDT", "balance": "1"}]
+    with pytest.raises(CoinDCXError, match="cannot be valued"):
+        _funds(monkeypatch, [], spot, rate=None).get_margin_data("K")
 
 
 @pytest.mark.parametrize("status,body", [(500, None), (200, {"message": "x"}), (401, [])])
