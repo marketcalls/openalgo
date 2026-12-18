@@ -1080,6 +1080,18 @@ class TestPortIsolation:
         assert world["WEBSOCKET_URL"] == f"ws://127.0.0.1:{world['WEBSOCKET_PORT']}"
         assert world["MCP_LOOPBACK_URL"] is None
 
+    def test_a_world_drops_inherited_broker_keys_and_keeps_the_order_feed_off(
+        self, tmp_path, restored_environ
+    ):
+        from evals.common.world import BROKER_KEYS, scratch_environment
+
+        for name in BROKER_KEYS:
+            os.environ[name] = "left-by-another-test"
+        os.environ["ORDER_UPDATES_ENABLED"] = "TRUE"
+        scratch_environment(tmp_path)
+        assert [name for name in BROKER_KEYS if name in os.environ] == []
+        assert os.environ["ORDER_UPDATES_ENABLED"] == "FALSE"
+
     def test_two_worlds_never_share_a_port(self, tmp_path, restored_environ):
         from evals.common.world import scratch_environment
 
