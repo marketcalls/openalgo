@@ -73,6 +73,7 @@ BROKER_NAMES = {
     "aliceblue": "Alice Blue",
     "angel": "Angel One",
     "arrow": "Arrow",
+    "coindcx": "CoinDCX",
     "compositedge": "CompositEdge",
     "dhan": "Dhan",
     "deltaexchange": "Delta Exchange",
