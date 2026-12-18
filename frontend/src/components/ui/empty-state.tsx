@@ -9,11 +9,14 @@ type EmptyStateProps = {
 
 function EmptyState({ icon: Icon, title, description, action }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center py-12 text-center">
-      <Icon className="h-12 w-12 text-muted-foreground/50 mb-4" />
-      <h3 className="text-lg font-medium">{title}</h3>
-      <p className="text-sm text-muted-foreground mt-1">{description}</p>
-      {action}
+    <div
+      data-slot="empty-state"
+      className="flex flex-col items-center justify-center px-6 py-8 text-center"
+    >
+      <Icon className="text-text-3 size-6" />
+      <h3 className="text-foreground pt-3 text-sm leading-5 font-medium">{title}</h3>
+      <p className="text-text-2 max-w-[440px] pt-1 text-xs leading-4">{description}</p>
+      {action ? <div className="flex pt-4">{action}</div> : null}
     </div>
   )
 }
