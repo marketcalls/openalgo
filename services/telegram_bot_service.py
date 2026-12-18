@@ -304,6 +304,15 @@ class TelegramBotService:
         self._active_flag_lock = real_threading.Lock()
 
     @property
+    def stopping(self) -> bool:
+        """Whether Stop was asked of the bot in this process. Stop saves the
+        stopped state only once the bot thread has ended, up to
+        ``BOT_STOP_JOIN_SECONDS`` later, so a send that must end at the Stop
+        asks this too."""
+        with self._lifecycle_lock:
+            return self._gen_stop.is_set()
+
+    @property
     def _stop_event(self):
         """The current generation's stop signal, set to ask the bot to stop."""
         return self._gen_stop
