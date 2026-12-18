@@ -28,6 +28,8 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useEffectEvent,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -139,7 +141,11 @@ export function IndicatorSettingsDialog({
     null
   )
   const pickingRef = useRef(picking)
-  pickingRef.current = picking
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    pickingRef.current = picking
+  })
   // A form closed mid-pick takes the pick with it.
   useEffect(() => () => pickingRef.current?.cancel(), [])
   const [barSource, setBarSource] = useState<BarSource | undefined>(undefined)
@@ -174,6 +180,9 @@ export function IndicatorSettingsDialog({
     setTab(req && req.inputs.length === 0 && req.barSource === undefined ? 'style' : 'inputs')
   }, [req, normalise])
 
+  // Escape calls the newest `onClose` without the listener being added again
+  // each time a parent passes a new one.
+  const close = useEffectEvent(onClose)
   // Attached before the form is painted. The form mounts on its first opening,
   // and a passive effect can run after the first paint, so an Escape pressed
   // the moment the form appeared went unheard.
@@ -183,11 +192,11 @@ export function IndicatorSettingsDialog({
       if (e.key !== 'Escape') return
       // Escape while picking puts the form back rather than closing it.
       if (pickingRef.current) pickingRef.current.cancel()
-      else onClose()
+      else close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [req, onClose])
+  }, [req])
 
   const fields: SettingsFieldShape[] = useMemo(() => {
     if (!req) return []

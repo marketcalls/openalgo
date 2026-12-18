@@ -93,7 +93,7 @@ def main() -> int:
 
     keys = [spec.key for spec in registered_servers()]
     if not keys:
-        print("No MCP servers are registered (services/agent/mcp/registry.py).")
+        print("No MCP connector is switched on. Switch one on in agent settings, Connectors.")
         return 0
     stale = sorted(key for key in SAMPLE_CALLS if server_by_key(key) is None)
     if stale:

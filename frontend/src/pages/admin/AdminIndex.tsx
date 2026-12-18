@@ -6,6 +6,7 @@ import {
   Clock,
   Gauge,
   Globe,
+  MonitorSmartphone,
   Settings,
   Shield,
   Snowflake,
@@ -111,6 +112,14 @@ export default function AdminIndex() {
       href: '/admin/remote-mcp',
       countLabel: 'AI clients',
       color: 'bg-teal-500',
+    },
+    {
+      title: 'Device sign-in',
+      description: 'Turn sign-in with a code on or off for the mobile and TV apps, and trading',
+      icon: MonitorSmartphone,
+      href: '/admin/device-sign-in',
+      countLabel: 'mobile and TV',
+      color: 'bg-sky-500',
     },
   ]
 

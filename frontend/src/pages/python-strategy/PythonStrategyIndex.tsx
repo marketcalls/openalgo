@@ -82,6 +82,7 @@ export default function PythonStrategyIndex() {
     } catch (_error) {
       if (!silent) showToast.error('Failed to load strategies', 'pythonStrategy')
     } finally {
+      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- the reset is in finally, under the same !silent condition that set the flag; an unconditional reset would let a silent refresh clear the spinner of a visible load still in flight
       if (!silent) setLoading(false)
     }
   }

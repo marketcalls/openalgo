@@ -136,21 +136,27 @@ def stop_bot():
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
+def _bot_status(config: dict) -> dict:
+    """The bot status both status routes answer with.
+
+    ``connection`` says where the bot stands with Telegram: still connecting,
+    waiting to try again and when, refused its token, running or stopped.
+    """
+    return {
+        "is_running": telegram_bot_service.is_running,
+        "is_configured": bool(config.get("bot_token")),
+        "bot_username": config.get("bot_username"),
+        "is_active": config.get("is_active", False),
+        "connection": telegram_bot_service.connection_status(),
+    }
+
+
 @telegram_bp.route("/bot/status", methods=["GET"])
 @check_session_validity
 def bot_status():
     """Get bot status"""
     try:
-        config = get_bot_config()
-
-        status = {
-            "is_running": telegram_bot_service.is_running,
-            "is_configured": bool(config.get("bot_token")),
-            "bot_username": config.get("bot_username"),
-            "is_active": config.get("is_active", False),
-        }
-
-        return jsonify({"status": "success", "data": status})
+        return jsonify({"status": "success", "data": _bot_status(get_bot_config())})
 
     except Exception as e:
         logger.exception(f"Error getting bot status: {str(e)}")
@@ -351,13 +357,7 @@ def api_index():
     """Get telegram index data for React frontend"""
     try:
         config = get_bot_config()
-
-        bot_status = {
-            "is_running": telegram_bot_service.is_running,
-            "bot_username": config.get("bot_username"),
-            "is_configured": bool(config.get("bot_token")),
-            "is_active": config.get("is_active", False),
-        }
+        bot_status = _bot_status(config)
 
         users = get_all_telegram_users()
         raw_stats = get_command_stats(days=7)

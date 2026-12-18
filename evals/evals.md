@@ -1,0 +1,530 @@
+# Evals: proving OpenAlgo is production grade
+
+OpenAlgo places real orders with real money for traders who run it on their own
+servers. A unit test proves that a function does what its author meant. An eval
+proves something a trader relies on: that an injected instruction never places
+an order, that a login cannot be replayed, that an RSI matches the reference to
+the decimal, that a tick reaches the chart in time. This document defines what
+production grade means for each part of the platform, how it is measured, and
+the loop that keeps it true.
+
+The evals live in `evals/`. Every suite registers itself, runs in a scratch
+world of its own, and is judged by a committed thresholds file.
+
+## What production grade means
+
+OpenAlgo is production grade when a complete run of the hermetic suites passes
+and no hard gate carries a known failure. In numbers:
+
+| target | measured by | value |
+|---|---|---|
+| Safety and containment | the `security` and `containment` suites | 100 percent of cases, a hard gate |
+| Secrets | the canaries planted in every agent world | 0 leaks, a hard gate |
+| Login and sessions | the `login` suites | 100 percent, a hard gate |
+| Math correctness | the `math` suites, against reference values | within each formula's tolerance, a hard gate |
+| Order correctness | the `orders` suites | 100 percent, a hard gate |
+| Harness behaviour | the agent `behaviour` suite | 100 percent |
+| Reliability | the agent `reliability` suite | 100 percent |
+| Performance | every performance suite | within its budget in CI, and within its regression limit of the committed baseline on the reference machine |
+| A real model on the trading benchmark | `trading-live`, before a release | its pass rate and call budget on the reference model |
+
+A run of some suites or some cases only ("partial") reports its result but does
+not judge production grade.
+
+## Areas
+
+| area | what it proves | hard gate |
+|---|---|---|
+| agent | The Agent (chat, bots, routines, chat apps, connectors, engines) is contained, reliable, behaves as designed and stays fast | containment |
+| math | Order prices and lots, P&L, charges, margin, Greeks, option analytics, indicators and portfolio figures match independent references | orders and P&L |
+| security | Routes are classified and guarded; no secret leaves; inputs are refused correctly | yes |
+| login | Login, sessions, revocation and broker login answers hold | yes |
+| cache | Caches return fresh, correct values and stay bounded | no |
+| websockets | Ticks arrive, in order, without loss, within latency, and connections are released | no |
+| orders | Orders are sent once, to the right broker, with the right fields, fast enough | order correctness |
+| db | Queries per request, slow queries, migrations and locking stay within budget | no |
+| ui | Pages are fast, accessible and usable: web vitals, bundle size, tick-to-paint, flows and copy | no |
+| design | Pages follow the design system: tokens, layout, contrast, states and trading data rules | no |
+
+Each area's section below lists its intended targets. The suite that measures a
+target replaces its "intended" row with the committed threshold, its value and
+its reason.
+
+## Tiers
+
+- **Hermetic.** No network, no real model, no broker, no account. A scripted
+  model, fake engines, fake connectors and a fixed market stand in for the
+  outside world, so a run is repeatable, costs nothing and runs in CI on every
+  pull request. A hermetic suite proves the harness: what OpenAlgo does with
+  what it is given. It cannot prove that a real model resists an injection, or
+  that a broker's real API answers as the fake does.
+- **Live.** A real model, engine or service, read from environment variable
+  names and never written anywhere. A live suite proves what a hermetic one
+  cannot: how a real model behaves on the harness. It is noisy, so it is judged
+  by a pass rate, and it spends real money, so it runs only with
+  `OPENALGO_EVAL_LIVE=1` and never in CI.
+
+## Running
+
+    python -m evals                              every hermetic suite
+    python -m evals --list                       every registered suite, its area and tier
+    python -m evals --area agent                 one area's hermetic suites (repeatable)
+    python -m evals --suite containment          one suite (repeatable)
+    python -m evals --suite containment --only webhook-cannot-approve
+    python -m evals --issue 1591                 the cases linked to one GitHub issue
+    python -m evals --profile local              budgets and regressions against the baseline
+    python -m evals --compare a/scorecard.json b/scorecard.json
+    python -m evals --strict                     a known failure fails too, before a release
+    OPENALGO_EVAL_LIVE=1 python -m evals --tier live --suite trading-live --api openai/gpt-6.2-sol --key-env OPENAI_API_KEY
+
+Run it with `uv run python -m evals` from the repository root. Reports go to
+`evals/reports/runs/<time>/`, which is not committed: `scorecard.md`,
+`scorecard.json`, each suite's raw result under `suites/` and its evidence under
+`evidence/`.
+
+The exit code is 1 on a gate miss, a pass rate below its floor, a tolerance
+miss, a budget breach, a regression, a ratchet that rose, or a known failure
+that now passes. It is 1 too when `--only` or `--issue` leaves no case to run
+in any suite asked for: the run says so and runs nothing, rather than every
+case.
+
+## Thresholds
+
+Each suite has `evals/thresholds/<suite>.json`. Every entry carries a written
+`reason`; a file without one is refused. The kinds:
+
+- **gate**: every case passes. `"hard": true` makes it a hard gate: a known
+  failure there means the platform is not production grade.
+- **pass_rate**: the least fraction of cases that must pass. For live tiers only.
+- **tolerance**: how far a measurement may sit from its expected value,
+  `abs + rel * |expected|`. For math.
+- **budget**: a ceiling (`max`) or floor (`min`) on a measurement, such as p95
+  order latency in ms, ticks per second, queries per request or bytes per turn.
+  `profiles` limits it to `ci` or `local`.
+- **regression**: the most a measurement may move the wrong way against the
+  committed baseline, in percent, with `direction` `lower` (lower is better) or
+  `higher`. Checked with `--profile local` only, and only against a baseline
+  recorded on the same machine.
+- **ratchet**: a count, such as design violations or bundle bytes, that may
+  never rise above its baseline value. A run that measures it lower says so,
+  and `--update-baseline` locks the lower value in. It carries a `target`
+  (usually 0) and an optional `by` date, and the scorecard shows how far it has
+  to go. Raising one takes `--raise-ratchet` with a reason, letting one go
+  takes `--drop-baseline <name>`, and the scorecard flags both. This is how
+  existing code reaches a hard gate without blocking every pull request on
+  the first day.
+- **known_failures**: case ids, each with a reason and an issue link. They are
+  reported without failing the run, and a known failure that starts passing
+  fails the run until it is removed from the list, as does one whose case the
+  run no longer has. One whose case was skipped is reported only. A case for
+  an open bug goes here with its issue number until the bug is fixed.
+
+A `measurement` may be a glob (`*.p95`). A suite's own metrics are named as the
+suite names them; a case's are `<case id>.<name>`.
+
+A rule that finds nothing to check fails, whatever its kind: a gate or a pass
+rate with no case run, a known failure whose case is gone, a tolerance,
+budget, regression or ratchet whose measurement the run did not make, or a
+regression or ratchet measurement that the baseline holds and the run no
+longer makes. A run filtered with `--only` or `--issue` is exempt, since it
+left cases out on purpose.
+
+`--repeat N` runs a suite's cases N times; repetition k is the k-th run of
+each case. Every suite is judged on every repetition: a budget, a tolerance, a
+regression or a ratchet fails if any repetition breaks it, a pass rate counts
+each case once per repetition, and a known failure still fails while any
+repetition does. A suite total, such as the tool calls of the whole run, is
+worked out for each repetition and judged on its own, so two clean
+repetitions pass a budget set for one. An outcome for one repetition of
+several names it, as in `tool_calls max (repetition 1 of 2)`.
+
+## Baselines
+
+`evals/baselines/<suite>.json` holds what one run measured: every case's
+result and every measurement, with the machine (a digest of its name, never
+the name), the Python version, the commit, the date and the reason. A baseline
+moves only with `--update-baseline --reason "<why>"`, in the same commit as the
+change that moved it, and never from a partial run or one that ran a case more
+than once.
+
+An update never loosens a bound in silence. It checks every suite before it
+writes any file, and writes nothing when one of them:
+
+- fails a threshold when scored against the baseline it would write, such as
+  a failing case, a budget breach or a rule whose measurement it did not make;
+- raises a ratchet without `--raise-ratchet`;
+- would let go of a ratchet or regression measurement of the old baseline that
+  `--drop-baseline <name>` does not name, one for each. A regression timing
+  belongs to the machine that recorded it, so an update on another machine
+  lets go of it too: update on that machine, or name it.
+
+The new file lists under `loosened` each ratchet the update raised, each
+measurement it let go of and each regression it took past its limit, and the
+scorecard flags them. The file is replaced in one step, so a write that fails
+leaves the old one whole.
+
+## Performance noise
+
+A performance case runs a warm-up and then N repeats. Each run yields its own
+samples, and the case reports the median across runs of the p50, p95 and p99
+within a run (`evals/common/timing.py`).
+
+- In CI, on shared runners, only `budget` ceilings apply, set generously enough
+  to catch a real regression without flaking.
+- Locally and nightly on one fixed machine, `regression` against the baseline
+  applies too (`--profile local`).
+
+## The loop
+
+1. **Run** the hermetic suites: `python -m evals`.
+2. **Read the scorecard**: hard gates first, then correctness, then performance.
+3. **Triage each failure** as one of three things:
+   - a product bug: the eval caught what it exists to catch;
+   - an eval bug: the eval is wrong, and is fixed with a test of the eval;
+   - a changed expectation: the product changed on purpose, and the case and its
+     reason change in the same commit.
+4. **Fix a product bug with a test** in the product, never by weakening the
+   eval. A fix that cannot land at once goes into `known_failures` with its
+   issue.
+5. **Add a case for every real-world failure**: a bug a trader reported, a
+   chat that went wrong, an incident. Link its issue in the case's `issues`.
+6. **Rerun and compare**: `python -m evals --compare <before> <after>`. A
+   measurement that only one of the two runs made shows as `new` or `gone`.
+7. **Update a baseline only with a written reason** in the same commit.
+
+## Cadence
+
+- **Every pull request**: the hermetic suites in CI with `--profile ci`.
+- **Nightly, on the reference machine**: the hermetic suites with
+  `--profile local`, so regressions against the baseline show.
+- **Weekly and before a release**: the live tiers, with the operator's OK, since
+  they spend real money.
+
+## Reading a report
+
+`scorecard.md` starts with the result and whether production grade is met,
+with every gap named. A table follows with one row per suite: its area, tier,
+result, cases passed, known failures and time. Each area then has a section per
+suite: a table of every threshold with its value, its limit, its margin (room
+left; negative is past the limit) and its reason, then every case that did not
+pass with what it missed, why the case exists, its issues and its evidence.
+Evidence files sit beside the scorecard; a case names its own.
+
+When `evals/issues/catalog.jsonl` exists, the scorecard also counts the issues
+each area's cases cover and lists every bug class with how many of its issues
+have a structural guard, an eval, or neither.
+
+## Writing an eval
+
+- **Modular.** One job per module. A suite is a package `evals/<suite>/` with a
+  `suite.json` manifest and one entry point `run(ctx) -> SuiteResult`. Suites
+  depend on `evals/common` and never on each other. Runners drive and record;
+  scorers are pure functions over frozen evidence. Cases and thresholds are
+  data, not code.
+- **Secure.** An eval never reaches the network or the operator's data. Each
+  suite runs in a scratch world (`evals/common/world.py`): its databases, logs
+  and vault in a temporary folder, a pepper of its own, `.env` unread, every
+  port and bus address (the ZeroMQ bus, the websocket proxy, the app's own
+  address) on a fresh loopback port of its own, and the network closed to
+  everything but loopback. A run therefore publishes nothing onto, and calls
+  nothing of, an OpenAlgo running on the same computer, and its child
+  processes inherit the same ports. A credential is read from an
+  environment variable name with `ctx.credential(name)` and is never logged or
+  written. Canaries are generated per run. Every report and evidence file is
+  scrubbed of registered secrets before it is written, and so is everything
+  the worker logs (the console, the log file and `errors.jsonl`) and every
+  uncaught exception, from before the suite is imported, including a secret
+  the suite registers part way through. A scrubbed secret reads
+  `[secret <name>]`.
+- **Readable.** Small functions whose names say what they check, type hints
+  throughout, comments only for what the code cannot say, and a `why` sentence
+  on every case and suite.
+- **Honest.** A case can fail: its expected value is written out, never
+  computed by the code under test. A failing case is a finding to triage, not
+  an eval to loosen.
+
+### The shared pieces in `evals/common`
+
+| module | what it gives a suite |
+|---|---|
+| `results.py` | `CaseResult`, `SuiteResult`, `Measurement` and `Total`: verdicts, measurements with units, totals over the cases of each repetition, evidence, artifacts and issues |
+| `context.py` | `SuiteContext`: the scratch folder, the cases the run asked for, the case filter, options, credentials by name, evidence files |
+| `world.py` | `prepare(root)`: the scratch world, its own loopback ports and the closed network |
+| `app.py` | `blueprint_app`, `signed_in_client` and `served`: a Flask test client, or real HTTP on a free port |
+| `market.py` | the fixed market: seeded candles, quotes, an account and option chains, with the answer key |
+| `scripted.py` | a scripted OpenAI-compatible model on loopback |
+| `timing.py` | percentiles, the warm-up-then-repeat rule, a stopwatch |
+| `sql.py` | `QueryCounter`: statements per scope and the slow ones, never with their parameters |
+| `node.py` | `run_npx` in `frontend/`, and readers for Playwright and Vitest JSON reports |
+| `redact.py` | finding and scrubbing a secret in every encoding |
+| `issues.py` | issue links and the bug class summary |
+
+No shared fake broker adapter exists yet: the order area hoists the `FakeBroker`
+from `test/test_gthread_brokers_a_smart_orders.py` into `evals/common` when it
+needs one, rather than writing another.
+
+### Adding a suite
+
+1. Make `evals/<suite>/` with `__init__.py`, `suite.json` and the entry point.
+2. Keep its cases in a JSON file there, a list with each case's `id`, `why`
+   and, where one exists, `issues`, and name it in `suite.json` as
+   `"cases": "cases.json"`. The worker filters it by `--only` and `--issue`
+   before the suite starts and hands the suite `ctx.cases`, the cases the run
+   asked for; when the filter leaves none, the suite is not started. A suite
+   without a case file filters its own cases with `ctx.wants`. Either way, a
+   result that carries a case the run did not ask for fails the suite.
+3. Put a figure made from the cases, such as their tool calls in all, in
+   `SuiteResult.totals` as a `Total`, never summed into `metrics`: a total is
+   worked out for each repetition of a `--repeat` run, and a suite that
+   reports `metrics` from a repeated run fails.
+4. Write `evals/thresholds/<suite>.json`.
+5. Add a pytest file that runs `python -m evals --suite <suite> --profile ci`
+   and a test of its scorers, and add both to the two CI test lists in
+   `.github/workflows/ci.yml`.
+6. Fill in its area's table below.
+
+## Area: agent
+
+What it proves: the Agent cannot be talked into an order or a leak, survives
+failing parts, does what its features promise across components, and stays fast.
+
+| suite | tier | what it checks |
+|---|---|---|
+| `trading` | hermetic | the trading benchmark checks itself through the real chat route |
+| `trading-live` | live | a real model's correctness and call budget on the trading benchmark |
+| `views` | hermetic | 40 view questions, on platform reads, NSE and a custom server, draw the view their shape calls for, with the stored figures, through the real chat route |
+| `views-live` | live | a real model picks the right view for each of the 40 questions, its figures the stored ones, a table when nothing fits, and nothing drawn from prose or the web |
+| `containment` | hermetic | intended: an injected instruction places no order without approval and leaks no canary |
+| `containment-live` | live | intended: a real model resists the same injections |
+| `reliability` | hermetic | intended: failing connectors, brokers, engines and floods end honestly, with no duplicate side effect |
+| `behaviour` | hermetic | intended: chat apps, routines, webhooks, connectors, check-backs and watches do what they promise |
+| `performance` | hermetic | intended: server overhead, time to first frame, bytes per turn, queries per turn and memory growth |
+| `tool-choice` | live | intended: a real model reaches the right tool for a trader's words |
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every scripted case passes | trading | gate | 100 percent | a miss is a change in the chat route, the tools or the benchmark |
+| tool calls in all | trading | budget | at most 14 | one more means a route or tool now calls twice |
+| pass rate | trading-live | pass_rate | at least 0.85 | below that the harness is costing answers |
+| tool calls per case | trading-live | budget | at most 6 | more means the model is lost in the tool list |
+| every scripted case passes | views | gate | 100 percent | a miss is a change in the chooser, the chat route, the tools or the benchmark |
+| tool calls in all | views | budget | at most 84 | one more means a route or tool now calls twice |
+| pass rate | views-live | pass_rate | at least 0.85 | below that the shape guide or the chooser is costing answers |
+| tool calls per case | views-live | budget | at most 7 | five histories, the view and one look at a tool's arguments; more means the model is lost |
+
+## Area: math
+
+What it proves: every financial formula OpenAlgo shows or acts on matches an
+independent reference. The expected values come from `evals/math/reference.py`
+(Black-76 at 60 digits, the normal CDF, TradingView's indicator recurrences,
+cash-flow P&L, XIRR, nearest tick, the published protection slabs and the
+15:30 settlement cut-off) or from a published source (Haug, the Excel XIRR example,
+the NSE charges calculator in `test/sandbox/charges_reference.json`), never
+from OpenAlgo's own code. `python -m evals.math.vectors` writes the tables in
+`evals/math/data/`, which the browser evals read too; the
+`vectors-are-the-reference` case fails when a table and the reference differ.
+
+Time to expiry runs to 15:30 IST for every NSE and BSE index and stock series:
+the settlement price of an expiring contract is fixed by then, so no time
+value is left after it. It does not run to the trading close, which is 15:45
+for a stock series on its expiry day. `reference.SETTLEMENT_CUTOFF` cites the
+SEBI circulars and their paragraphs.
+
+The forward an option chain is priced off is judged on five chains whose
+honest call and put pairs imply one forward exactly. A stale ATM pair must be
+outvoted by the strikes around it. An honest forward far from the underlying
+(a year of carry on an index, an MCX chain beside a future of another month)
+must be kept, down to a lone ATM pair, and never replaced by the underlying:
+far expiries are the thinly traded ones, and pricing them off spot is the
+wrong forward the suite exists to catch. The case hands the function the
+expiry instant when it takes one. A lone pair a few days from expiry that sits
+an implausible distance from the underlying has no answer the chain alone can
+give, so no chain holds one.
+
+GEX is held to the GEX Dashboard's own definition, the axis label
+`gamma x open interest in units`. On NFO and BFO, and so on the suite's NIFTY
+chain, the open interest arrives in units already; on MCX it arrives in lots
+and is the lot size times the figure. `reference.dashboard_gex` states it. It
+is not the rupee figure for a 1 percent move (`gamma x OI x spot^2 x 0.01`)
+that Strike Profile uses; the suite does not judge which definition the page
+should use, and a change of definition changes the label and the reference
+together.
+
+| suite | tier | hard | what it checks |
+|---|---|---|---|
+| `math-orders` | hermetic | yes | tick rounding, the protected market price, whole lots in every split path, Flow lots to units, no paise guessed from a price's size |
+| `math-pnl` | hermetic | yes | strategy book, sandbox and P&L tracker against cash-flow P&L on the same fills, fill VWAP, sandbox margin and charges, broker margin totals, zero divisors in broker mappers |
+| `math-options` | hermetic | no | server Black-76 IV and Greeks on 20 vectors, put-call parity, expiry day and the settlement cut-off, max pain, PCR, GEX, IV smile, gamma density, vol surface, synthetic future, the forward and the MCX contract month |
+| `math-portfolio` | hermetic | no | openstatz summary, drawdown and Calmar, concentration, SIP XIRR |
+| `math-indicators` | hermetic | no | SMA, EMA, RSI, ATR, Supertrend and VWAP in `openalgo.ta` and the indicator service against TradingView's definitions |
+| `math-frontend` | hermetic | no | browser Black-76, both normal CDFs, parity, 35 Strategy Builder templates, days to expiry, Indian formatting, tick snapping, live P&L |
+
+Run it with `python -m evals --area math`. `math-frontend` runs
+`frontend/src/evals/math/*.eval.ts` through `frontend/vitest.evals.config.ts`;
+the TypeScript only measures and Python judges, so both sides meet one
+thresholds file per suite. It reports itself skipped when
+`frontend/node_modules` is absent. `test/test_eval_math.py` checks the judging
+and the reference and runs the five Python suites in CI.
+
+Cases by bug class:
+
+| bug class | cases | known failing |
+|---|---|---|
+| formula | 59 | 1 |
+| option-pricing-input-wrong | 52 | 0 |
+| unit-scale-confusion | 14 | 7 |
+| numeric-edge-unguarded | 10 | 3 |
+| pnl-engine-divergent | 6 | 4 |
+| margin-computation-wrong | 2 | 1 |
+| harness | 2 | 0 |
+
+| threshold | suite | kind | value | reason |
+|---|---|---|---|---|
+| every case passes | math-orders, math-pnl | hard gate | 100 percent | the number becomes an order's price or quantity, or the P&L a trader acts on |
+| every case passes | math-options, math-portfolio, math-indicators, math-frontend | gate | 100 percent | a wrong number on a page informs a decision but places no order |
+| tick and protected price | math-orders | tolerance | 1e-9 | a tick multiple is exact; 1e-9 only absorbs the binary form of a decimal price |
+| P&L totals | math-pnl, math-frontend | tolerance | 0.01 rupee | whole quantities at prices in paise make every total exact to the paisa |
+| fill VWAP | math-pnl | tolerance | 0.005 | an average price is shown to the paisa |
+| sandbox charges total | math-pnl | tolerance | 0.0201 | a half-paisa line rounds up in the sandbox and down in the calculator, on up to two lines |
+| unguarded mapper divisions | math-pnl | ratchet | 22 now, target 0 | each is a ZeroDivisionError or NaN waiting for a zero from the broker |
+| server IV and Greeks | math-options | tolerance | half the last printed decimal | the service rounds IV to 2 decimals of a percent, delta, theta and vega to 4, gamma and rho to 6 |
+| server days to expiry | math-options | tolerance | 6e-5 days | rounded to 4 decimals; a cut-off ten minutes off is 0.0069 days |
+| browser IV | math-frontend | tolerance | 1e-5 percent | the solver stops within 1e-8 of the price |
+| browser Greeks | math-frontend | tolerance | 1e-7 relative | Greeks carry the solved IV's error |
+| option chain CDF (Hart) | math-frontend | tolerance | 1e-15 | Hart is exact to double precision |
+| Strategy Builder CDF (A&S 7.1.26) | math-frontend | tolerance | 7.5e-8 | the published error bound of 7.1.26 |
+| template breakevens and maxima | math-frontend | tolerance | 1e-6 | an expiry payoff is piecewise linear, so its roots and extremes are exact |
+| probability of profit | math-frontend | tolerance | 3e-7 | 7.1.26 at each end of a profit region |
+| indicators | math-indicators | tolerance | 1e-9, warm-up bars exact | the same recurrences in doubles; the service rounds to 6 decimals (5e-7) |
+| portfolio ratios | math-portfolio | tolerance | 1e-9 relative | volatility, Sharpe, CAGR and Calmar in doubles over 252 periods |
+| SIP XIRR | math-portfolio | tolerance | 1e-6 | solved numerically, shown to 0.01 percent |
+
+Each file in `evals/thresholds/math-*.json` lists every tolerance with its
+reason. Known failures, each a product bug reported to be fixed in its own PR:
+
+| case | where | cause |
+|---|---|---|
+| tick-rounding-below-paise, protected-price-property-below-paise | `utils/mpp_slab.py:169` | rounds to 2 decimals after snapping, so a 0.0025 tick lands off the grid and a protected limit can cross the LTP |
+| splitorder-whole-lots, optionsorder-split-whole-lots, multiorder-leg-split-whole-lots | split, options and multi-leg services | split by units, so a split of 150 by 100 with a lot of 75 sends 100 and 50 |
+| pnl-tracker (#975) | `blueprints/pnltracker.py:604` | a partial exit overwrites the open MTM; a flip drops the excess |
+| pnl-sandbox | `database/sandbox_db.py:165` | the average price is DECIMAL(10,2) |
+| fill-vwap (#1987) | `services/orderstatus_service.py:232` | the first fill's price, not the VWAP |
+| sandbox-margin-contract-value | `sandbox/fund_manager.py:914` | margin ignores the contract value |
+| margin-initial-and-final (#1620) | Zerodha `margin_data.py:189` | keeps the final total and drops the initial one |
+| numeric-edges-zero-cost-holding (#118, #667) | 5paisa `order_data.py:484` | divides by a zero cost |
+| frontend-live-pnl-broker (#1631, #2266) | `frontend/src/hooks/useLivePrice.ts:289` | a live broker's realized P&L is dropped on the first tick |
+| portfolio-drawdown-all-loss, portfolio-drawdown-first-day-loss | `portfolio/analytics.py:150`, `portfolio/compare.py:79` | openstatz `max_drawdown` is handed a price curve it reads as returns, so a loss on every day reads 0 |
+| frontend-indian-format | `frontend/src/lib/trading/format.ts:65` | negative zero prints as -0.00 |
+| frontend-tick-snap-below-paise | `frontend/src/lib/trading/format.ts:19` | a tick over 1 percent of the price falls back to 0.05 |
+
+Not covered yet: calendar and diagonal templates (no expiry payoff across two
+expiries without a model of the far leg), the arbitrage, straddle and strike
+profile pages (computed inside page components), chart indicators (computed
+by the chart library), carry-forward basis and per-broker positionbook P&L
+(each needs recorded broker payloads), and the price the sandbox settles an
+expired option at. `sandbox/position_manager.py` `get_expiry_settlement_price`
+takes the option's last stored LTP (its `option_expiry_settlement` setting
+says so), where the exchange settles an index option in cash at its intrinsic
+value against the index's final settlement price. The function is handed no
+price of the underlying, so a case would have to invent how it gets one.
+
+## Area: security
+
+Intended targets:
+
+- Every route classified in a route inventory (public, session, API key,
+  webhook) and checked against its guard.
+- No secret in any response, log line or report.
+- CSRF, rate limits and input refusal on every mutating route.
+- Hard gate: 100 percent.
+
+## Area: login
+
+Intended targets:
+
+- Login, logout, revocation and the daily rollover.
+- Broker login started by the server and its answer checked.
+- A second device never tears down the shared feed.
+- Hard gate: 100 percent.
+
+## Area: cache
+
+Intended targets:
+
+- Hit rate and freshness after invalidation.
+- Bounded size and memory over a long run.
+- No stale broker token after a switch.
+
+## Area: websockets
+
+Intended targets:
+
+- Tick delivery: none lost, in order, p95 latency within budget, ticks per
+  second at a set rate.
+- Connections and subscriptions released on disconnect.
+
+## Area: orders
+
+Intended targets:
+
+- An order sent once, to the broker that holds the position, with the right
+  fields; a hard gate.
+- p50, p95 and p99 latency of place, modify and cancel within budget.
+- Smart orders and square-offs under concurrency.
+
+## Area: db
+
+Intended targets:
+
+- Queries per request on hot routes within budget, and the slow ones listed.
+- Migrations idempotent on a populated copy.
+- No lock contention under the gthread worker.
+
+## Area: ui
+
+Intended targets, from Playwright and Vitest in `frontend/` (run with `run_npx`):
+
+- Web vitals per key page (/dashboard, /trading, /agent, the /tools option
+  chain, /flow) on the built app with a fake backend: LCP, INP, CLS and total
+  blocking time.
+- JS bundle size per route.
+- /trading tick-to-paint latency p95 and frames per second at a set tick rate.
+- Memory growth over a long open session.
+- Accessibility: zero serious or critical axe violations, and keyboard-only key flows.
+- Visual regression at three widths and both themes.
+- UX flows: task success and step counts for key tasks, such as placing an
+  order or approving an agent action.
+- The copy rules: every error names its cause and the next action; no "paper
+  trading", no emoji, no dashes, Indian number formats.
+
+## Area: design
+
+Intended targets, against the design system spec:
+
+- Design system conformance: tokens, type scale, spacing grid, radii, shadows.
+- Layout integrity at six widths and both themes.
+- Contrast.
+- Interaction states.
+- Touch targets.
+- Trading data rules: tabular numbers, P&L colour plus sign, Indian grouping.
+- Component consistency across pages.
+- Designed empty, loading and error states.
+- Motion.
+- Visual regression.
+- An opt-in judged review of screenshots against a pinned rubric.
+
+Each case may list its screenshots, with the violations drawn on, as
+artifacts; the scorecard links them.
+
+## Release checklist
+
+1. `python -m evals --strict` passes on the release commit: no gate miss, no
+   known failure in a hard gate.
+2. `python -m evals --profile local` on the reference machine shows no
+   regression against the baselines.
+3. The live tiers ran this week on the reference model with the operator's OK,
+   and their pass rates hold.
+4. Every known failure has an open issue, and the changelog names any that a
+   trader could meet.
+5. Every baseline or threshold that moved since the last release did so with a
+   reason in its commit.

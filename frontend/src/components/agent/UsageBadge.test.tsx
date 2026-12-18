@@ -74,6 +74,29 @@ describe('UsageBadge', () => {
     expect(screen.queryByText('$0.0123')).not.toBeInTheDocument()
   })
 
+  it('shows an engine turn as tokens alone, naming no cost and no account', () => {
+    const { container } = render(
+      <UsageBadge usage={usage({ cost_usd: null, billing: 'engine', model: 'claude-opus-5-5' })} />
+    )
+
+    expect(screen.getByText('1,024 in')).toBeInTheDocument()
+    expect(screen.getByText('180 out')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/billed|account/)
+    expect(screen.queryByText('-')).not.toBeInTheDocument()
+    expect(screen.queryByText('$0.00')).not.toBeInTheDocument()
+    const line = container.firstElementChild
+    expect(line).toHaveAttribute('title', expect.not.stringMatching(/Billing|Cost|billed/))
+  })
+
+  it('shows no stray cost on an engine turn', () => {
+    const { container } = render(
+      <UsageBadge usage={usage({ cost_usd: 0.0123, billing: 'engine' })} />
+    )
+
+    expect(screen.queryByText('$0.0123')).not.toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/billed/)
+  })
+
   it('reads an unknown billing value as metered rather than as a plan', () => {
     render(<UsageBadge usage={usage({ billing: 'free' as unknown as 'metered' })} />)
 
@@ -94,6 +117,17 @@ describe('sumUsage', () => {
     expect(totals.hasUnpricedTurn).toBe(false)
   })
 
+  it('counts engine turns apart, never as unpriced and never in the money', () => {
+    const totals = sumUsage([
+      usage({ cost_usd: null, billing: 'engine' }),
+      usage({ cost_usd: null, billing: 'engine' }),
+    ])
+
+    expect(totals.engineTurns).toBe(2)
+    expect(totals.costUsd).toBeNull()
+    expect(totals.hasUnpricedTurn).toBe(false)
+  })
+
   it('still marks a genuinely unpriced turn as unknown', () => {
     const totals = sumUsage([usage(), usage({ cost_usd: null })])
 
@@ -109,6 +143,35 @@ describe('ConversationUsageBadge', () => {
 
     expect(screen.getByText('included in your ChatGPT plan')).toBeInTheDocument()
     expect(screen.queryByText('-')).not.toBeInTheDocument()
+  })
+
+  it('shows a conversation an engine ran as its tokens alone', () => {
+    const totals = sumUsage([usage({ cost_usd: null, billing: 'engine' })])
+    const { container } = render(
+      <ConversationUsageBadge totals={totals} engineTitle="Claude Code" />
+    )
+
+    expect(screen.getByText('1,204 tokens')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/billed|account/)
+    expect(screen.queryByText('-')).not.toBeInTheDocument()
+  })
+
+  it('shows how many of its tokens were read from the cache beside the total', () => {
+    const totals = sumUsage([usage({ cached_tokens: 900 }), usage({ cached_tokens: 300 })])
+    render(<ConversationUsageBadge totals={totals} />)
+
+    expect(totals.cachedTokens).toBe(1200)
+    expect(screen.getByText('2,408 tokens')).toBeInTheDocument()
+    expect(screen.getByText('1,200 cached')).toBeInTheDocument()
+    expect(
+      screen.getByTitle(/2,408 tokens, 1,200 of them read from the provider's cache\./)
+    ).toBeInTheDocument()
+  })
+
+  it('says nothing about the cache when no token came from it', () => {
+    render(<ConversationUsageBadge totals={sumUsage([usage()])} />)
+
+    expect(screen.queryByText(/cached/)).not.toBeInTheDocument()
   })
 
   it('shows the money a mixed conversation spent, exactly rather than as a floor', () => {

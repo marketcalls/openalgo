@@ -2,12 +2,14 @@ import { AlertTriangle, ArrowLeft, ExternalLink, Loader2, Shield } from 'lucide-
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
+import { syncBrokerSession } from '@/components/auth/AuthSync'
 import { BrokerAuthSignOut } from '@/components/auth/BrokerAuthSignOut'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { readJsonReply } from '@/lib/jsonReply'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -259,6 +261,22 @@ const brokerFields: Record<string, BrokerConfig> = {
     ],
     callbackUrl: '/shoonya/callback',
   },
+  sahi: {
+    fields: [
+      {
+        name: 'totp',
+        label: 'TOTP code',
+        type: 'text',
+        placeholder: 'Enter 6-digit TOTP',
+        maxLength: 6,
+        pattern: '[0-9]{6}',
+        inputMode: 'numeric',
+        hint: 'For a TOTP key, the code your authenticator app shows. Leave it blank for a Regular key you approved in the Sahi API Dashboard today.',
+        optional: true,
+      },
+    ],
+    callbackUrl: '/sahi/callback',
+  },
   tradejini: {
     fields: [
       {
@@ -322,6 +340,7 @@ const brokerNames: Record<string, string> = {
   motilal: 'Motilal Oswal',
   mstock: 'MStock',
   nubra: 'Nubra (Nuvama)',
+  sahi: 'Sahi',
   samco: 'Samco',
   shoonya: 'Shoonya',
   tradejini: 'Tradejini',
@@ -400,10 +419,21 @@ export default function BrokerTOTP() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      // A sign-in succeeded only when the server says so: a reply can come back
+      // with status 200 and an error in its body, and a failed status is never
+      // a success whatever the body says.
+      const data = await readJsonReply(response)
 
-      if (data.status === 'success' || response.ok) {
+      if (data.status === 'success') {
         login(formData.userid || formData.mobile || '', broker || '')
+        // No page reload follows, so load the API key, capabilities and app
+        // mode now; without the key every order ticket stays disabled.
+        if (!(await syncBrokerSession())) {
+          setError(
+            'Signed in, but OpenAlgo could not load the session, so orders stay disabled. Reload the page to finish.'
+          )
+          return
+        }
         showToast.success('Authentication successful')
         navigate('/dashboard')
       } else {

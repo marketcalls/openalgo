@@ -40,6 +40,8 @@ import queue
 import sys
 import threading
 import time
+from contextvars import ContextVar
+from typing import Any
 
 from utils import runtime as _runtime
 from utils.runtime import is_monkey_patched
@@ -352,6 +354,32 @@ def start_hub_worker() -> bool:
     return True
 
 
+_carried: list[ContextVar[Any]] = []
+
+
+def carry_across_hub(var: ContextVar[Any]) -> None:
+    """Hand the caller's value of ``var`` to every call the hub runs for it.
+
+    The hub runs a queued call in its own green thread, which sees none of the
+    caller's context variables. ``var`` must have a default.
+    """
+    _carried.append(var)
+
+
+def _with_caller_values(fn):
+    values = [(var, var.get()) for var in _carried]
+
+    def call(*args, **kwargs):
+        tokens = [(var, var.set(value)) for var, value in values]
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            for var, token in reversed(tokens):
+                var.reset(token)
+
+    return call
+
+
 def run_on_hub(fn, *args, timeout, **kwargs):
     """Call ``fn(*args, **kwargs)`` in the green world and return its result.
 
@@ -381,6 +409,7 @@ def run_on_hub(fn, *args, timeout, **kwargs):
     if not _needs_marshal():
         return fn(*args, **kwargs)
 
+    run = _with_caller_values(fn)
     done = Event()
     state_lock = Lock()
     box = {"state": "queued"}
@@ -391,7 +420,7 @@ def run_on_hub(fn, *args, timeout, **kwargs):
                 return
             box["state"] = "running"
         try:
-            box["value"] = fn(*args, **kwargs)
+            box["value"] = run(*args, **kwargs)
         except BaseException as exc:  # noqa: BLE001 - re-raised in the caller
             box["error"] = exc
         finally:
@@ -430,9 +459,11 @@ def submit_to_hub(fn, *args, **kwargs) -> None:
         fn(*args, **kwargs)
         return
 
+    run = _with_caller_values(fn)
+
     def task():
         try:
-            fn(*args, **kwargs)
+            run(*args, **kwargs)
         except Exception:
             name = getattr(fn, "__qualname__", repr(fn))
             _log().exception(f"Background call {name} failed on the web server's main loop")

@@ -465,6 +465,37 @@ SPECS = {
         error={"error": "Invalid session"},
         patches={"resolve_position": lambda position: ("SBIN", "NSE")},
     ),
+    "nuvama": Spec(
+        path="/positions/net/",
+        br_symbol="INE062A01020",
+        auth="AUTH:::SOURCE:::APPID:::ACC01:::EQ:::KEY01",
+        # Nuvama answers an empty book with an error object (HTTP 222 in
+        # production) whose code says there are no positions.
+        book=lambda q: (
+            {
+                "error": {
+                    "actCd": "54",
+                    "errCd": "ETRD0004",
+                    "errMsg": "Seems like there are no positions in your account currently",
+                }
+            }
+            if q is None
+            else {
+                "data": {
+                    "pos": [
+                        {
+                            "sym": TOKEN,
+                            "trdSym": "INE062A01020",
+                            "exc": "NSE",
+                            "prdCode": "MIS",
+                            "ntQty": str(q),
+                        }
+                    ]
+                }
+            }
+        ),
+        error={"error": {"actCd": "52", "errCd": "EGN0011", "errMsg": "Session Expired"}},
+    ),
     "paytm": Spec(
         path="/orders/v1/position",
         book=lambda q: {
@@ -488,14 +519,24 @@ SPECS = {
     "pocketful": Spec(
         path="/api/v1/positions",
         br_symbol="SBIN-EQ",
+        auth="CLIENT01:::access-token",
         book=lambda q: {
             "status": "success",
+            "message": "",
             "data": []
             if q is None
-            else [{"tradingsymbol": "SBIN-EQ", "exchange": "NSE", "product": "MIS", "quantity": q}],
+            else [
+                {
+                    "trading_symbol": "SBIN-EQ",
+                    "instrument_token": 3045,
+                    "token": 3045,
+                    "exchange": "NSE",
+                    "product": "MIS",
+                    "net_quantity": q,
+                }
+            ],
         },
-        error={"status": "error", "message": "Invalid token"},
-        patches={"get_client_id": lambda auth: "CLIENT01"},
+        error={"status": "error", "message": "Request forbidden", "error_code": 40000, "data": {}},
     ),
     "rmoney": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "rupeezy": Spec(
@@ -1049,7 +1090,8 @@ def test_indmoney_derivative_order_refuses_on_a_failed_derivative_query(harness)
 
 def test_indmoney_book_with_a_failed_derivative_query_is_cached(harness):
     """An account without F&O reads its book once per second, as before, instead of
-    paying for all four queries on every equity smart order."""
+    paying for all six queries (equity, derivative and commodity) on every
+    equity smart order."""
     h = harness("indmoney", "held")
     h.serve(_indmoney_derivative_queries_fail)
 
@@ -1058,7 +1100,7 @@ def test_indmoney_book_with_a_failed_derivative_query_is_cached(harness):
         assert data["status"] == "success"
 
     assert h.orders == []
-    assert len(h.position_reads()) == 4, "one read of the four queries, then the cached book"
+    assert len(h.position_reads()) == 6, "one read of the six queries, then the cached book"
 
     # A derivative order in the same second is still refused from that book.
     h.spec = replace(SPECS["indmoney"], exchange="NFO")

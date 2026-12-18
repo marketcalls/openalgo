@@ -49,6 +49,7 @@ A comprehensive GitHub Actions-based pipeline that:
 | FR2.2 | Frontend Vitest unit tests | P0 |
 | FR2.3 | Frontend Playwright E2E tests | P1 |
 | FR2.4 | Coverage report generation | P1 |
+| FR2.5 | Real eventlet/gthread boot, fallback, source gates, complete migration suite and portable concurrency verification | P0 |
 
 ### FR3: Security
 
@@ -87,8 +88,8 @@ A comprehensive GitHub Actions-based pipeline that:
 │  Triggers: push to main, PR to main                             │
 │                                                                  │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │
-│  │ backend-lint │  │ frontend-    │  │    security-scan     │  │
-│  │    (Ruff)    │  │    lint      │  │ (Bandit, pip-audit)  │  │
+│  │ backend-lint │  │ frontend-    │  │ backend-lint-changed │  │
+│  │    (Ruff)    │  │    lint      │  │   (changed lines)    │  │
 │  └──────────────┘  │   (Biome)    │  └──────────────────────┘  │
 │                    └──────────────┘                              │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │
@@ -105,11 +106,13 @@ A comprehensive GitHub Actions-based pipeline that:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+The current workflow also includes `gunicorn-boot`, `eventlet-fallback`, `gthread-gates`, `gthread-migration`, `gthread-platforms`, and `chart-indicator-skill`; see the [workflows reference](ci-cd-workflows.md) for their current scope. The diagram above summarizes the original application/build lanes rather than every job. Bandit, pip-audit and npm audit run weekly in `security.yml`, not on every push; see [CI/CD security scanning](ci-cd-security.md).
+
 ## Quick Start
 
 ```bash
 # Install pre-commit hooks (one-time setup)
-pip install pre-commit
+uv tool install pre-commit
 pre-commit install
 
 # Run all checks locally before committing
@@ -131,6 +134,7 @@ cd frontend && npm run e2e
 .github/
   workflows/
     ci.yml              # Main CI workflow and conditional publish jobs
+    ci-runner-retry.yml # Re-runs CI jobs GitHub found no runner for
     security.yml        # Weekly security scan
   dependabot.yml        # Automated dependency updates
 

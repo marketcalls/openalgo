@@ -111,10 +111,14 @@ export function DrawingStyleBar({
   const [opacity, setOpacity] = useState<number | null>(null)
   const ref = useRef<HTMLDivElement>(null)
 
-  // A new selection closes whatever was open for the old one.
+  // A new selection closes whatever was open for the old one, during render so
+  // the old selection's panel is never drawn for the new one.
   const selId = sel?.id ?? null
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the selection id is the trigger
-  useEffect(() => setOpen(null), [selId])
+  const [openFor, setOpenFor] = useState(selId)
+  if (selId !== openFor) {
+    setOpenFor(selId)
+    setOpen(null)
+  }
   useEffect(() => {
     if (!open) return
     const close = (e: MouseEvent) => {

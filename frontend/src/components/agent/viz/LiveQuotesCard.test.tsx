@@ -344,13 +344,14 @@ describe('LiveQuotesCard subscriptions', () => {
   })
 
   it('bounds how many cards stream at once and says so on the one that is held', async () => {
-    const cards = Array.from({ length: MAX_LIVE_CARDS + 1 }, (_, index) => (
+    const symbols = Array.from({ length: MAX_LIVE_CARDS + 1 }, (_, index) => `SYM${index}`)
+    const cards = symbols.map((symbol) => (
       <LiveQuotesCard
-        key={index}
+        key={symbol}
         spec={{
           ...spec('LTP'),
-          instruments: [{ ...RELIANCE, symbol: `SYM${index}` }],
-          subscribe: [{ symbol: `SYM${index}`, exchange: 'NSE' }],
+          instruments: [{ ...RELIANCE, symbol }],
+          subscribe: [{ symbol, exchange: 'NSE' }],
         }}
       />
     ))

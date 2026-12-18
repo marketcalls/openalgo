@@ -72,6 +72,7 @@ export function usePageVisibility(): UsePageVisibilityReturn {
     }
   }, []) // No dependencies - uses refs instead
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the returned cleanup clears the pending timers and the interval and removes every listener
   useEffect(() => {
     // SSR guard
     if (typeof document === 'undefined') return

@@ -9,6 +9,7 @@ from flask import (
     abort,
     current_app,
     flash,
+    g,
     jsonify,
     make_response,
     redirect,
@@ -23,10 +24,14 @@ from database.settings_db import get_smtp_settings, set_smtp_settings
 from database.user_db import (  # Import the function
     User,
     authenticate_user,
+    clear_password_reset_grants,
     db_session,
     find_user_by_email,
     find_user_by_exact_username,
     find_user_by_username,
+    issue_password_reset_grant,
+    password_reset_grant_is_open,
+    reset_password_with_grant,
 )
 from extensions import socketio
 from limiter import limiter  # Import the limiter instance
@@ -35,7 +40,13 @@ from utils.email_debug import debug_smtp_connection
 from utils.email_utils import send_password_reset_email, send_test_email
 from utils.ip_helper import get_real_ip
 from utils.logging import get_logger
-from utils.session import check_session_validity, is_session_valid, revoke_user_tokens
+from utils.session import (
+    check_session_validity,
+    check_signed_in,
+    is_session_valid,
+    mark_signed_in,
+    revoke_user_tokens,
+)
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -102,6 +113,37 @@ def _clear_pending_totp() -> None:
     session.pop("pending_totp_started_at", None)
 
 
+def _stamp_password_check() -> None:
+    """Device approvals need a password check within 10 minutes; a login is one.
+
+    Best effort: without the stamp the approval page asks for the password.
+    """
+    try:
+        from utils.device_auth.freshness import stamp_password_verified
+
+        stamp_password_verified()
+    except Exception:
+        logger.exception("Could not record the password check for device approvals")
+
+
+@auth_bp.teardown_app_request
+def _drop_staged_broker_keys(exception=None):
+    """Every request, app-wide: drop a broker login's staged keys and slot, and any pin.
+
+    Even when a view did not reach its own cleanup: a pooled thread (gthread)
+    or a keep-alive greenlet (eventlet) serves the next request with the same
+    context, and must read the process's keys (utils.broker_keys).
+    """
+    try:
+        from utils.auth_utils import end_broker_login
+        from utils.broker_keys import clear_pin
+
+        end_broker_login()
+        clear_pin()
+    except Exception:
+        logger.exception("Could not drop a request's broker keys")
+
+
 @auth_bp.errorhandler(429)
 def ratelimit_handler(e):
     return jsonify(status="error", message="Too many login attempts. Please wait a minute and try again."), 429
@@ -114,43 +156,111 @@ def get_csrf_token():
     return jsonify({"csrf_token": token})
 
 
-@auth_bp.route("/broker-config", methods=["GET"])
-def get_broker_config():
-    """Return broker configuration for React SPA.
+@auth_bp.route("/broker/login", methods=["POST"])
+@limiter.limit(LOGIN_RATE_LIMIT_MIN)
+@limiter.limit(LOGIN_RATE_LIMIT_HOUR)
+def start_broker_login():
+    """Start a login to one broker and return the address that begins it.
 
-    broker_name is always returned (needed to display the broker login button).
-    broker_api_key and redirect_url are only returned when authenticated.
+    A CSRF-checked POST, so another site cannot start a login in the trader's
+    browser. The server checks the broker may be used now, reads its keys,
+    records a pending login for this browser and builds the broker's sign-in
+    address. The keys go into the environment only at the callback, under the
+    login slot. The callback accepts the broker's answer only for a login
+    started here.
+
+    Another broker may be logged in: its session ends when this login
+    completes, as in OpenAlgo Desktop. Refused up front while that broker
+    still runs Live automation (utils/broker_switch.py).
     """
-    REDIRECT_URL = os.getenv("REDIRECT_URL")
+    if "user" not in session:
+        return jsonify({"status": "error", "message": "Sign in to OpenAlgo first."}), 401
 
-    # Extract broker name from redirect URL
-    match = re.search(r"/([^/]+)/callback$", REDIRECT_URL)
-    broker_name = match.group(1) if match else None
+    from utils.broker_keys import BrokerKeysRefused, enabled_brokers, keys_for_login
+    from utils.broker_login import start_broker_login as begin_login
 
-    if not broker_name:
-        return jsonify({"status": "error", "message": "Broker not configured"}), 500
+    data = request.get_json(silent=True) or {}
+    broker = str(data.get("broker") or request.form.get("broker") or "").strip().lower()
+    if broker not in enabled_brokers():
+        return jsonify({"status": "error", "message": "Choose a broker from the list."}), 400
+    # A login asked for after Open Dashboard was refused: the broker ended the
+    # session this browser still holds, so it must not be sent back to it.
+    relogin = data.get("relogin", False)
+    if not isinstance(relogin, bool):
+        return jsonify({"status": "error", "message": "Choose a broker from the list."}), 400
 
-    # Return full config only for authenticated users
-    if "user" in session:
-        BROKER_API_KEY = os.getenv("BROKER_API_KEY")
+    if not relogin and session.get("broker") == broker and _browser_session_live():
+        return jsonify({"status": "success", "url": "/dashboard"})
+
+    try:
+        keys = keys_for_login(broker)
+    except BrokerKeysRefused as exc:
+        return jsonify({"status": "error", "message": str(exc)}), 409
+
+    # The broker logged in now, or last if a logout ended it while its
+    # automation kept running, must not be replaced under that automation.
+    from utils.broker_switch import refusal_for_login
+
+    refusal = refusal_for_login(broker, session["user"])
+    if refusal:
+        return jsonify({"status": "error", "message": refusal}), 409
+
+    from utils.broker_login import BrokerLoginRefused
+
+    try:
+        url = begin_login(keys)
+    except BrokerLoginRefused:
         return jsonify(
-            {
-                "status": "success",
-                "broker_name": broker_name,
-                "broker_api_key": BROKER_API_KEY,
-                "redirect_url": REDIRECT_URL,
-            }
-        )
+            {"status": "error", "message": "The broker login could not be started. Try again."}
+        ), 500
+    return jsonify({"status": "success", "url": url})
 
-    # Unauthenticated: return broker name only so the login button is visible
-    return jsonify(
-        {
-            "status": "success",
-            "broker_name": broker_name,
-            "broker_api_key": None,
-            "redirect_url": REDIRECT_URL,
-        }
-    )
+
+@auth_bp.route("/broker/resume", methods=["POST"])
+@limiter.limit(LOGIN_RATE_LIMIT_MIN)
+@limiter.limit(LOGIN_RATE_LIMIT_HOUR)
+def resume_broker_session():
+    """Join the broker session that is logged in now, from Select Broker.
+
+    Open Dashboard on the logged-in broker's card. That session may have been
+    opened on another device, so this browser joins it the way a sign-in does
+    (_try_resume_broker_session): the stored token is checked with the broker
+    first. A browser already on the session goes straight to the dashboard
+    only while that session is still live; a cookie left on a session that
+    was revoked is dropped and the stored session checked like any other.
+    A CSRF-checked POST.
+    """
+    if "user" not in session:
+        return jsonify({"status": "error", "message": "Sign in to OpenAlgo first."}), 401
+    if session.get("logged_in"):
+        if _browser_session_live():
+            return jsonify({"status": "success", "redirect": "/dashboard"})
+        session.pop("logged_in", None)
+        session.pop("broker", None)
+        session.pop("session_id", None)
+    resumed = _try_resume_broker_session(session["user"])
+    if resumed is None:
+        if g.get("broker_resume_outcome") == "unknown":
+            message = "The broker did not answer. Try again, or log in to the broker again."
+        else:
+            message = "That broker session has ended. Log in to the broker again."
+        return jsonify({"status": "error", "message": message}), 409
+    return resumed
+
+
+def _browser_session_live() -> bool:
+    """Whether this browser's broker session is the live one, with a token stored.
+
+    The cookie alone says only that this browser once joined a session: the
+    broker may have refused the token since, or the rollover ended it.
+    """
+    from database.auth_db import get_auth_token
+    from utils.broker_keys import live_broker
+
+    broker = session.get("broker")
+    if not session.get("logged_in") or not broker or live_broker() != broker:
+        return False
+    return bool(get_auth_token(session.get("user")))
 
 
 @auth_bp.route("/check-setup", methods=["GET"])
@@ -192,11 +302,27 @@ def _try_resume_broker_session(username):
     If so, validate it with a lightweight funds API call and resume
     the session without requiring broker OAuth re-authentication.
 
+    The resume holds the broker slot alone from the first read to the commit,
+    so no login starts or commits while the stored session is checked, and it
+    calls the broker with that broker's keys staged for this request only.
+    Before storing anything it re-reads the stored session: one that changed
+    while it was checked is not resumed.
+
+    A token the broker issued before the rollover is revoked without asking
+    the broker, and so is one the broker refuses: either way the session has
+    ended, and Select Broker must offer a login rather than Open Dashboard.
+    A check that fails without a refusal (a timeout, a rate limit, an outage)
+    keeps the token. ``g.broker_resume_outcome`` says which: "ended" or
+    "unknown" when None is returned.
+
     Returns a JSON response if session was resumed, or None to proceed
     with normal broker OAuth flow.
     """
-    from database.auth_db import Auth, decrypt_token, get_auth_token_dbquery
+    from database.auth_db import decrypt_token, get_auth_token_dbquery
+    from utils.auth_utils import begin_broker_login, end_broker_login
+    from utils.broker_keys import BrokerKeysRefused, publication_generation, token_still_current
 
+    g.pop("broker_resume_outcome", None)
     try:
         auth_obj = get_auth_token_dbquery(username)
         if not auth_obj or auth_obj.is_revoked:
@@ -211,30 +337,41 @@ def _try_resume_broker_session(username):
         feed_token = decrypt_token(auth_obj.feed_token) if auth_obj.feed_token else None
         user_id = auth_obj.user_id
 
-        # Validate token with a lightweight broker API call (funds)
-        import importlib
+        # The stored session's broker may not be the one whose keys the
+        # process holds (a restart, or keys saved in OpenAlgo), so its keys
+        # are staged for the check. Refused while any login holds the slot.
         try:
-            broker_module = importlib.import_module(f"broker.{broker}.api.funds")
-            if hasattr(broker_module, "test_auth_token"):
-                is_valid, error_message = broker_module.test_auth_token(auth_token)
-                if not is_valid:
-                    logger.info(
-                        f"Broker token expired or invalid for {username}: {error_message}"
-                    )
-                    return None
-            funds_data = broker_module.get_margin_data(auth_token)
-            failure_reason = _broker_validation_failure_reason(funds_data)
-            if failure_reason:
-                logger.info(
-                    f"Broker token expired or invalid for {username}: {failure_reason}"
-                )
-                return None
-            # get_margin_data returns {} on failure (doesn't raise) — treat empty as invalid
-            if not funds_data:
-                logger.info(f"Broker token expired or invalid for {username} (empty funds response)")
-                return None
-        except Exception as e:
-            logger.info(f"Broker token validation failed for {username}: {e}")
+            begin_broker_login(broker, exclusive=True)
+        except BrokerKeysRefused as exc:
+            logger.info(f"Not resuming the {broker} session for {username}: {exc}")
+            return None
+        g.broker_publish_if = publication_generation()
+        g.broker_login_is_resume = True
+        # A sign-out while the stored session is checked stops its commit.
+        g.broker_login_started_at = datetime.now(UTC)
+
+        if not token_still_current(username, broker):
+            # Issued before the rollover: dead at the broker, whoever resumed it today.
+            logger.info(f"The stored {broker} token of {username} is from before the rollover")
+            _revoke_dead_session(username, broker, auth_token, "token_expired")
+            g.broker_resume_outcome = "ended"
+            return None
+
+        outcome, detail = _token_check(broker, auth_token)
+        if outcome == "refused":
+            logger.info(f"{broker} refused the stored token of {username}: {detail}")
+            _revoke_dead_session(username, broker, auth_token, "broker_refused")
+            g.broker_resume_outcome = "ended"
+            return None
+        if outcome == "unknown":
+            logger.info(f"Could not check the stored {broker} token of {username}: {detail}")
+            g.broker_resume_outcome = "unknown"
+            return None
+
+        # The session checked must still be the one stored: a logout, a
+        # revoke or a new login meanwhile is not undone by resuming.
+        if not _stored_session_unchanged(username, broker, auth_token):
+            logger.info(f"Not resuming the {broker} session for {username}: it changed meanwhile")
             return None
 
         # Token is valid — resume the session via handle_auth_success
@@ -244,6 +381,7 @@ def _try_resume_broker_session(username):
         # Call handle_auth_success for its side effects (session setup, DB upsert,
         # master contract loading) but ignore its response format — the login
         # endpoint must always return JSON for the React frontend's fetch() call.
+        # Whether it stored the session is what it records in g.
         try:
             handle_auth_success(
                 auth_token=auth_token,
@@ -254,7 +392,8 @@ def _try_resume_broker_session(username):
             )
         except Exception as e:
             logger.error(f"handle_auth_success failed during resume: {e}", exc_info=True)
-            # Clear partial session state and fall through to OAuth
+        if not g.get("broker_login_completed"):
+            # Refused or failed: clear partial session state and fall through to OAuth
             session.pop("logged_in", None)
             session.pop("broker", None)
             session.pop("session_id", None)
@@ -271,6 +410,103 @@ def _try_resume_broker_session(username):
     except Exception as e:
         logger.error(f"Error trying to resume broker session: {e}", exc_info=True)
         return None
+    finally:
+        end_broker_login()
+
+
+def _stored_session_unchanged(username, broker, auth_token):
+    """Whether the stored broker session is still `broker` with `auth_token`, read afresh."""
+    from database.auth_db import Auth, decrypt_token
+
+    try:
+        row = Auth.query.populate_existing().filter_by(name=username).first()
+    except Exception:
+        logger.exception("Could not re-read the stored broker session")
+        return False
+    return bool(
+        row
+        and not row.is_revoked
+        and row.broker == broker
+        and row.auth
+        and decrypt_token(row.auth) == auth_token
+    )
+
+
+def _token_check(broker: str, auth_token: str) -> tuple[str, str]:
+    """Ask the broker whether ``auth_token`` still works, with a funds call.
+
+    The plugins return the same empty or error result for a refused token and
+    for a timeout or an outage, so the broker's own answers are watched
+    (utils.httpx_client.watch_for_refused_token): a failed check is a refusal
+    only when the broker said so.
+
+    Returns:
+        ("valid" | "refused" | "unknown", why the check failed).
+    """
+    import importlib
+
+    from utils.httpx_client import watch_for_refused_token
+
+    failure = None
+    with watch_for_refused_token() as refused:
+        try:
+            broker_module = importlib.import_module(f"broker.{broker}.api.funds")
+            if hasattr(broker_module, "test_auth_token"):
+                is_valid, error_message = broker_module.test_auth_token(auth_token)
+                if not is_valid:
+                    failure = str(error_message or "the token test failed")
+            if failure is None:
+                failure = _broker_validation_failure_reason(
+                    broker_module.get_margin_data(auth_token)
+                )
+        except Exception as e:
+            # A plugin raises whatever its client raised: a boundary.
+            logger.exception(f"Could not check the stored {broker} token")
+            failure = f"{type(e).__name__}: {e}"
+    if failure is None:
+        return "valid", ""
+    return ("refused" if refused else "unknown"), failure
+
+
+def _revoke_dead_session(username: str, broker: str, auth_token: str, reason: str) -> bool:
+    """Revoke a stored broker session the broker has ended, if it is still the one stored.
+
+    The check is the write's fence: a login that stored a new token since the
+    session was read is never revoked by this. The devices' session records go
+    with it, as at the daily expiry; no browser's sign-in ends, so the one
+    asking can go straight on to log in to the broker.
+
+    Returns:
+        bool: Whether the session was revoked.
+    """
+    from database.auth_db import AuthCommitRefused, clear_user_sessions, log_login_attempt
+
+    def fence() -> tuple[str, str] | None:
+        if _stored_session_unchanged(username, broker, auth_token):
+            return None
+        return "login_failed", "The broker session changed while it was checked."
+
+    try:
+        # The broker is kept on the row so the feed teardown finds its pool.
+        upsert_auth(username, "", broker, revoke=True, fence=fence)
+    except AuthCommitRefused:
+        logger.info(f"Not revoking the {broker} session of {username}: it changed meanwhile")
+        return False
+    except Exception:
+        logger.exception(f"Could not revoke the ended {broker} session of {username}")
+        return False
+    clear_user_sessions(username)
+    log_login_attempt(
+        username,
+        get_real_ip(),
+        request.headers.get("User-Agent", ""),
+        status="failed",
+        login_type="resume",
+        broker=broker,
+        failure_reason=reason,
+    )
+    logger.info(f"Revoked the ended {broker} session of {username} ({reason})")
+    return True
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -357,6 +593,8 @@ def login():
                 ), 200
 
             session["user"] = username  # Set the username in the session
+            mark_signed_in()
+            _stamp_password_check()
 
             # Try to resume existing broker session (skip OAuth if token still valid)
             resumed = _try_resume_broker_session(username)
@@ -454,6 +692,8 @@ def login_totp():
     # Promote the pending login to a real session.
     session["user"] = pending_username
     session["totp_verified_at"] = _utcnow_iso()
+    mark_signed_in()
+    _stamp_password_check()
     _clear_pending_totp()
 
     ip = get_real_ip()
@@ -575,6 +815,35 @@ def broker_login():
         return redirect("/broker")
 
 
+def _sign_out_devices(username):
+    """Sign every device of ``username`` out, because its password changed.
+
+    Called once the new password is stored, by each view that stores one
+    (docs/prd/device-auth.md, "Revocation"). Best effort: a failure is logged
+    and never undoes the change. It runs whether or not device sign-in is
+    turned on, because a device kept while it is off works again when it is
+    turned back on. A logout, the daily logout and a new API key never call
+    this: devices stay signed in through those.
+    """
+    try:
+        from sqlalchemy import inspect
+
+        from database import device_auth_db
+        from services.device_auth_service import sign_out_all
+
+        # An install that never created the device tables has no device.
+        if not inspect(device_auth_db.engine).has_table(device_auth_db.DeviceGrant.__tablename__):
+            return
+        signed_out = sign_out_all(username, reason="password_changed")
+        if signed_out:
+            logger.info(f"Password changed for {username}: signed {signed_out} device(s) out")
+    except Exception:
+        logger.exception(
+            "The password was changed, but the devices signed in to OpenAlgo could not be "
+            "signed out. Sign them out on Connected devices."
+        )
+
+
 @auth_bp.route("/reset-password", methods=["GET", "POST"])
 @limiter.limit(RESET_RATE_LIMIT)  # Password reset rate limit
 def reset_password():
@@ -642,6 +911,11 @@ def reset_password():
             try:
                 # Generate a secure token for the email reset
                 token = secrets.token_urlsafe(32)
+                # The server keeps its own record of the reset, so the link
+                # works once and lapses when the email says it does. Without
+                # the record no email is sent: its link could not be used.
+                if not issue_password_reset_grant(user.id, _hash_reset_token(token), "email"):
+                    raise RuntimeError("the password reset could not be recorded")
                 session["reset_token"] = _hash_reset_token(token)
                 session["reset_email"] = email
 
@@ -678,6 +952,16 @@ def reset_password():
         if user and user.verify_totp(totp_code):
             # Generate a secure token for the password reset
             token = secrets.token_urlsafe(32)
+            # Recorded on the server as well as in the cookie: the cookie is
+            # the browser's to keep and copy, so on its own it could not make
+            # the token single-use or let it lapse.
+            if not issue_password_reset_grant(user.id, _hash_reset_token(token), "totp"):
+                return jsonify(
+                    {
+                        "status": "error",
+                        "message": "The password reset could not be started. Please try again.",
+                    }
+                ), 500
             session["reset_token"] = _hash_reset_token(token)
             session["reset_email"] = email
 
@@ -713,18 +997,27 @@ def reset_password():
         if not is_valid:
             return jsonify({"status": "error", "message": error_message}), 400
 
+        # The cookie says this browser was approved. The server's own record
+        # says whether that approval is still open: it is used up here, in
+        # the same transaction that writes the password, so a copy of this
+        # cookie and token kept from before cannot set the password again,
+        # and of two requests arriving together one wins.
         user = find_user_by_email(email)
+        if user is not None and not reset_password_with_grant(user.id, submitted, password):
+            return jsonify({"status": "error", "message": "Invalid or expired reset token."}), 400
         if user:
-            user.set_password(password)
-            db_session.commit()
-
             # Security: a password reset means we cannot trust any other
             # active session for this account. Kick every device — the
             # operator (or attacker) chose the reset path because they
             # could prove control of the email/TOTP, not because every
             # logged-in browser is theirs. Force re-login everywhere.
-            from database.auth_db import clear_user_sessions
+            from database.auth_db import clear_user_sessions, revoke_all_sessions
             clear_user_sessions(user.username)
+            revoke_all_sessions(user.username)
+            # The phone and TV apps too: the email and authenticator paths
+            # both store the password here (reset_password_email only opens
+            # the form).
+            _sign_out_devices(user.username)
             socketio.emit("force_logout", {
                 "message": "Your password was reset. Please log in again with the new password.",
             })
@@ -767,6 +1060,13 @@ def reset_password_email(token):
         if not reset_email:
             flash("Reset session expired. Please start again.", "error")
             return redirect("/reset-password?error=session_expired")
+
+        # The link is good only while the server's record of the reset is
+        # open: not used already, and not past the hour the email promises.
+        user = find_user_by_email(reset_email)
+        if user is None or not password_reset_grant_is_open(user.id, stored_token):
+            flash("Invalid or expired reset link.", "error")
+            return redirect("/reset-password?error=expired_link")
 
         # Set up session for password reset (email verification counts as verified)
         session["email_reset_token"] = _hash_reset_token(token)
@@ -818,8 +1118,11 @@ def change_password():
             if not is_valid:
                 return jsonify({"status": "error", "message": error_message}), 400
 
+            user_id = user.id
             user.set_password(new_password)
             db_session.commit()
+            # A reset approved before this change would set another password.
+            clear_password_reset_grants(user_id)
 
             # Security: a password change is a strong signal of suspected
             # compromise (or routine rotation). Either way, every active
@@ -827,8 +1130,10 @@ def change_password():
             # devices — including the current one — and let the user log
             # in again with the new password. This prevents an attacker
             # who already has a valid cookie from continuing to hold it.
-            from database.auth_db import clear_user_sessions
+            from database.auth_db import clear_user_sessions, revoke_all_sessions
             clear_user_sessions(username)
+            revoke_all_sessions(username)
+            _sign_out_devices(username)
             socketio.emit("force_logout", {
                 "message": "Your password was changed. Please log in again with the new password.",
             })
@@ -846,7 +1151,7 @@ def change_password():
 
 
 @auth_bp.route("/smtp-config", methods=["POST"])
-@check_session_validity
+@check_signed_in
 def configure_smtp():
     if "user" not in session:
         # For AJAX requests, return JSON
@@ -911,7 +1216,7 @@ def configure_smtp():
 
 
 @auth_bp.route("/test-smtp", methods=["POST"])
-@check_session_validity
+@check_signed_in
 def test_smtp():
     if "user" not in session:
         return jsonify(
@@ -949,7 +1254,7 @@ def test_smtp():
 
 
 @auth_bp.route("/debug-smtp", methods=["POST"])
-@check_session_validity
+@check_signed_in
 def debug_smtp():
     if "user" not in session:
         return jsonify(
@@ -1015,9 +1320,18 @@ def get_session_status():
     """Return current session status for React SPA."""
     if "user" not in session:
         # Return 200 with authenticated: false instead of 401
-        # This prevents unnecessary console errors in the browser
+        # This prevents unnecessary console errors in the browser.
+        # session_needs_https: the session cookie is HTTPS-only on this install,
+        # so a page opened over plain http keeps no sign-in (the device approval
+        # page says to use the domain instead of looping on the login page).
         return jsonify(
-            {"status": "success", "message": "Not authenticated", "authenticated": False, "logged_in": False}
+            {
+                "status": "success",
+                "message": "Not authenticated",
+                "authenticated": False,
+                "logged_in": False,
+                "session_needs_https": bool(current_app.config.get("SESSION_COOKIE_SECURE")),
+            }
         ), 200
 
     # Refresh this device's liveness heartbeat on every poll (throttled).
@@ -1284,6 +1598,97 @@ def _is_foreign_initiated() -> bool:
     return site is not None and site not in ("same-origin", "none")
 
 
+def _end_broker_session(username, message):
+    """Log every device out: revoke the broker token and end every sign-in.
+
+    What a logout does once a broker is connected, and what choosing another
+    broker does to the live one (end_broker_session_for_switch).
+    """
+    # Clear cache entries before database update to prevent stale data
+    # access. Never a membership test then a delete: another thread can
+    # drop the entry between the two, and the KeyError used to escape
+    # here, after the browser session was cleared but before the broker
+    # token below was revoked. invalidate_user_auth_cache never raises.
+    invalidate_user_auth_cache(username)
+    logger.info(f"Cleared cached broker session for user: {username}")
+
+    try:
+        from database.master_contract_cache_hook import clear_cache_on_logout
+
+        clear_cache_on_logout()
+        logger.info("Cleared symbol cache on logout")
+    except Exception as cache_error:
+        logger.exception(f"Error clearing symbol cache on logout: {cache_error}")
+
+    inserted_id = upsert_auth(username, "", "", revoke=True)
+    if inserted_id is not None:
+        logger.info(f"Auth Revoked in the Database for user: {username}")
+    else:
+        logger.error(f"Failed to upsert auth token for user: {username}")
+
+    # Every device: the sign-ins end with the broker session.
+    from database.auth_db import clear_user_sessions, revoke_all_sessions
+
+    clear_user_sessions(username)
+    revoke_all_sessions(username)
+
+    socketio.emit("force_logout", {"message": message})
+    socketio.emit("active_sessions_update", {"count": 0, "sessions": []})
+
+
+def end_broker_session_keeping_this_browser(username, message):
+    """End the broker session on every device; this browser stays signed in.
+
+    The same teardown as a logout, for an end this browser asked for: the
+    trader goes on to log in to a broker, so only the other devices sign in
+    to OpenAlgo again.
+    """
+    _end_broker_session(username, message)
+    session.pop("logged_in", None)
+    session.pop("broker", None)
+    mark_signed_in()
+
+
+def end_broker_session_for_switch(username, live, chosen, after=None):
+    """Sign every other device out because a login to another broker completed.
+
+    As OpenAlgo Desktop does when the logged-in broker changes. Called inside
+    the login's commit (utils.auth_utils.handle_auth_success), once the new
+    broker's token is stored: that replaced the old token and handed back its
+    feed teardown, so nothing here revokes a token, which would revoke the new
+    one. The browser that logged in stays signed in: the commit stamps its
+    sign-in after this. The notices go into ``after``, run once the commit's
+    guard is released.
+    """
+    from database.auth_db import clear_user_sessions, revoke_all_sessions
+    from utils.broker_keys import broker_title
+
+    invalidate_user_auth_cache(username)
+    clear_user_sessions(username)
+    revoke_all_sessions(username)
+
+    def notify():
+        try:
+            from database.master_contract_cache_hook import clear_cache_on_logout
+
+            clear_cache_on_logout()
+        except Exception:
+            logger.exception("Error clearing the symbol cache on a broker switch")
+        socketio.emit(
+            "force_logout",
+            {
+                "message": f"OpenAlgo was logged out of {broker_title(live)} because a login to "
+                f"{broker_title(chosen)} completed."
+            },
+        )
+
+    if after is not None:
+        after.append(notify)
+    else:
+        notify()
+    logger.info(f"Ended the {live} broker session for {username}: {chosen} is logged in now")
+
+
 @auth_bp.route("/logout", methods=["GET", "POST"])
 def logout():
     # Checked before anything is torn down, so a rejected request leaves the
@@ -1303,48 +1708,15 @@ def logout():
     session.clear()
 
     if was_logged_in and username:
-        # Clear cache entries before database update to prevent stale data
-        # access. Never a membership test then a delete: another thread can
-        # drop the entry between the two, and the KeyError used to escape
-        # here, after the browser session was cleared but before the broker
-        # token below was revoked. invalidate_user_auth_cache never raises.
-        invalidate_user_auth_cache(username)
-        logger.info(f"Cleared cached broker session for user: {username}")
-
-        # Clear symbol cache on logout
-        try:
-            from database.master_contract_cache_hook import clear_cache_on_logout
-
-            clear_cache_on_logout()
-            logger.info("Cleared symbol cache on logout")
-        except Exception as cache_error:
-            logger.exception(f"Error clearing symbol cache on logout: {cache_error}")
-
-        # writing to database
-        inserted_id = upsert_auth(username, "", "", revoke=True)
-        if inserted_id is not None:
-            logger.info(f"Database Upserted record with ID: {inserted_id}")
-            logger.info(f"Auth Revoked in the Database for user: {username}")
-        else:
-            logger.error(f"Failed to upsert auth token for user: {username}")
-
-        # Clear ALL sessions for this user (logout means all devices)
-        from database.auth_db import clear_user_sessions
-        clear_user_sessions(username)
-
-        # Notify all connected devices to logout immediately
-        socketio.emit("force_logout", {
-            "message": "You have been logged out from another device.",
-        })
-
-        # Update session count to 0
-        socketio.emit("active_sessions_update", {
-            "count": 0,
-            "sessions": [],
-        })
-
-        # Clear entire session to ensure complete logout
+        _end_broker_session(username, "You have been logged out from another device.")
         logger.info(f"Session cleared for user: {username}")
+    elif username:
+        # A sign-in that never reached a broker login: a copy of its cookie
+        # must stop working too. The devices on the broker session stay.
+        from database.auth_db import revoke_pre_broker_sessions
+
+        revoke_pre_broker_sessions(username)
+        logger.info(f"Sign-in ended for user: {username}")
 
     # For POST requests (AJAX from React), return JSON
     if request.method == "POST":
@@ -1355,7 +1727,7 @@ def logout():
 
 
 @auth_bp.route("/profile-data", methods=["GET"])
-@check_session_validity
+@check_signed_in
 def get_profile_data():
     """Return profile data for React SPA."""
     if "user" not in session:
@@ -1420,7 +1792,7 @@ def get_profile_data():
 
 
 @auth_bp.route("/change-password", methods=["POST"])
-@check_session_validity
+@check_signed_in
 def change_password_api():
     """Change password API endpoint for React SPA."""
     if "user" not in session:
@@ -1450,16 +1822,21 @@ def change_password_api():
         return jsonify({"status": "error", "message": error_message}), 400
 
     try:
+        user_id = user.id
         user.set_password(new_password)
         db_session.commit()
+        # A reset approved before this change would set another password.
+        clear_password_reset_grants(user_id)
         logger.info(f"Password changed successfully for user: {username}")
 
         # Security: a password change should invalidate every active session
         # for this account, including the current browser. The user logs in
         # again with the new password — typical 5-second flow — and any
         # attacker holding a stolen cookie is kicked out at the same moment.
-        from database.auth_db import clear_user_sessions
+        from database.auth_db import clear_user_sessions, revoke_all_sessions
         clear_user_sessions(username)
+        revoke_all_sessions(username)
+        _sign_out_devices(username)
         socketio.emit("force_logout", {
             "message": "Your password was changed. Please log in again with the new password.",
         })

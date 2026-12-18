@@ -7,7 +7,7 @@ import {
   Sparkles,
   TrendingUp,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { apiClient } from '@/api/client'
 import { oiProfileApi } from '@/api/oi-profile'
@@ -64,6 +64,7 @@ import {
   contractPriceKey,
   type ListedOptionChainResponse,
   parseFinitePrice,
+  positionLegGreeks,
   resolveOptionContract,
 } from '@/lib/strategyContracts'
 import {
@@ -222,7 +223,11 @@ export default function StrategyBuilder() {
     [selectedExchange, selectedUnderlying, selectedExpiry]
   )
   const requestIdentityRef = useRef(requestIdentity)
-  requestIdentityRef.current = requestIdentity
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    requestIdentityRef.current = requestIdentity
+  })
 
   const liveEnabled =
     !isHydrating &&
@@ -759,15 +764,7 @@ export default function StrategyBuilder() {
   // live chain object refreshes while reading one coherent request snapshot at
   // invocation time. Otherwise every WebSocket tick looks like a new manual
   // selection and re-fetches/clears the contract currently shown.
-  const legResolverStateRef = useRef({
-    apiKey,
-    selectedUnderlying,
-    selectedExchange,
-    futureExpiries,
-    activeChain,
-    supplementalChains,
-  })
-  legResolverStateRef.current = {
+  const legResolverState = {
     apiKey,
     selectedUnderlying,
     selectedExchange,
@@ -775,6 +772,10 @@ export default function StrategyBuilder() {
     activeChain,
     supplementalChains,
   }
+  const legResolverStateRef = useRef(legResolverState)
+  useInsertionEffect(() => {
+    legResolverStateRef.current = legResolverState
+  })
 
   // Common strike step — try to detect from chain spacing
   const strikeStep = useMemo(() => {
@@ -914,6 +915,7 @@ export default function StrategyBuilder() {
   // replace metadata only when the canonical listing confirms that contract.
   // The generation plus selection key prevents a late response from a prior
   // identity from making a newly-selected strategy executable.
+  // react-doctor-disable-next-line react-doctor/no-set-state-after-await-in-effect -- a late reply is dropped by the generation check, which moves when the chain identity does, and lands only on a leg whose selection still matches; cancelling on each re-run would drop replies for legs already marked attempted and leave them unvalidated
   useEffect(() => {
     if (!activeChain) return
     const identityKey = chainIdentity(
@@ -1015,8 +1017,8 @@ export default function StrategyBuilder() {
       return Math.max(0, activeChain.expiry_ts * 1000 - marketClock) / 86_400_000
     }
     const expiryCode = normalizeExpiryCode(selectedExpiry)
-    return daysToExpiry(expiryCode, new Date(marketClock))
-  }, [selectedExpiry, activeChain?.expiry_ts, marketClock])
+    return daysToExpiry(expiryCode, new Date(marketClock), optionExchangeFor(selectedExchange))
+  }, [selectedExpiry, selectedExchange, activeChain?.expiry_ts, marketClock])
 
   // For the payoff curve: "At Expiry" uses the NEAREST leg's days-to-expiry
   // so calendar / diagonal spreads render correctly (the far leg retains
@@ -1093,15 +1095,7 @@ export default function StrategyBuilder() {
       const snapshot = leg.exchange
         ? liveContractsByKey.get(contractPriceKey(leg.exchange, leg.symbol))
         : undefined
-      const contract = snapshot?.contract
-      greeks[leg.id] = {
-        legId: leg.id,
-        iv: contract?.implied_volatility ?? (leg.iv > 0 ? leg.iv : null),
-        delta: contract?.delta ?? leg.marketGreeks?.delta ?? null,
-        gamma: contract?.gamma ?? leg.marketGreeks?.gamma ?? null,
-        theta: contract?.theta ?? leg.marketGreeks?.theta ?? null,
-        vega: contract?.vega ?? leg.marketGreeks?.vega ?? null,
-      }
+      greeks[leg.id] = positionLegGreeks(leg, snapshot?.contract)
     }
     return greeks
   }, [legs, liveContractsByKey])
@@ -1268,6 +1262,7 @@ export default function StrategyBuilder() {
         // Network failures shouldn't permanently disable — just clear for now.
         if (isCurrent()) setMarginRequired(null)
       } finally {
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- this is the finally; it is skipped only for a superseded request, whose newer run owns the flag and clears it itself
         if (isCurrent()) setIsMarginLoading(false)
       }
     }, 400)

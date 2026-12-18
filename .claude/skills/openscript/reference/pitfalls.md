@@ -1,6 +1,6 @@
 # What goes wrong, and what the compiler says about it
 
-Every entry here was hit while writing the six files in `examples/` or arrived
+Every entry here was hit while writing the files in `examples/` or arrived
 with a compiler upgrade. None is hypothetical, and each names the diagnostic
 code you will actually see, because a code is a promise and the wording around
 it is allowed to improve.
@@ -96,7 +96,105 @@ On bar 0 there is no `[1]`, so a flip test can read as true whichever way the
 trend happened to start, and the run opens a position on the first bar of every
 backtest. It is invisible in a long test and dominant in a short one.
 
+### A malformed `session.isIn` window compiles and never holds
+
+```
+canEnter = session.isIn("925-1500")    // compiles, and is absent on every bar
+canEnter = session.isIn("0925-1500")   // HHMM-HHMM, then an optional :12345
+```
+
+Nothing checks the spelling of a window, whether it is written as a literal or
+read from an input. A spec that is not `HHMM-HHMM` with an optional `:` and day
+digits 1 to 7, or that names a time not on a clock (an end of `2400` is
+allowed), is absent on every bar, so a strategy gated on it never enters and
+nothing says why. Read the spec by eye, then backtest it and check that the
+trade list has entries.
+
 ---
+
+### Any minute timeframe reads on a chart; a deployed strategy still needs a multiple
+
+```
+quarter = req.timeframe("15", close)   // on a 10 minute chart: built from 5 minute bars
+three   = req.timeframe("3", close)    // the last 3 minute bar closed by each chart bar
+```
+
+From openalgo-script 0.9.0 an intraday read is not limited to whole multiples
+of the chart's interval. On `/trading` charts and in backtests, fifteen and
+twenty five minutes on a ten minute chart, and three, are built from finer bars
+the terminal fetches. A strategy **deployed to run on the server** still reads
+whole multiples only: the runner serves no extra bars, so a fifteen minute read
+on a ten minute deployment, or a three minute one, is refused when it starts.
+The run log names only the engine's code (`strategies.md` lists them under "What
+the server runner will not start"), not the read or the interval, and its advice
+to save the script again does not help. Write a whole multiple of the interval
+the strategy will be deployed on if it is going to run live.
+
+The runner serves no other instrument either. A `req.symbol` read draws on a
+`/trading` chart and in a backtest, and a deployed strategy that makes one is
+refused when it starts.
+
+Since 0.9.0 an intraday read starts at the session open, 09:15 on NSE: a sixty
+minute read runs 09:15 to 10:15, as the broker's candles do. Before 0.9.0 it ran
+09:15 to 09:30 and then 09:30 to 10:30, so a study written earlier that reads
+10, 20, 30 or 60 minutes draws different values after the upgrade, and the new
+ones are the ones that match the chart.
+
+### The average goes inside the read
+
+```
+hourEma  = req.timeframe("1h", ema(close, 20))   // an EMA of 20 hourly closes
+notThat  = ema(req.timeframe("1h", close), 20)   // an EMA of 20 CHART bars
+```
+
+Inside the read, `close` is the hourly bar's and `ema` runs on hourly bars. The
+second line reads the hourly close first and then averages it over the chart's
+own bars: on a 5 minute chart, twenty bars of a value that changes once an
+hour. Both compile and both draw a smooth line near the price; only the first is
+the line an hourly chart shows. `examples/mtf-ema-crossover.oscript` is the
+shape.
+
+### A coarse bar counts from the chart bar after it closes
+
+The default mode is `"confirmed"`: a read holds the last coarse bar that has
+closed. On NSE the 09:15 to 10:15 hourly bar enters an hourly read on the
+10:15 chart bar, and from 09:15 to 10:15 the read holds the previous session's
+last hourly bar. That is the read refusing to show a bar that has not
+finished, which is what keeps it from repainting; the 09:15 bar is not skipped.
+`mode = "developing"` follows the forming bar instead, and repaints inside it.
+
+### On a 0.9.0 chart, a finer read whose interval the chart's divides draws nothing
+
+```
+lastMinute = req.timeframe("1m", close)   // on a 5 minute chart: absent on every bar
+lastMinute = req.timeframe("1", close)    // the same read, fetched and drawn
+```
+
+A read finer than the chart whose interval divides the chart's (`"1m"` on 5
+minutes, `"5m"` on 15, `"15m"` on an hour) is its own base. openalgo-script
+0.9.0's chart adapter decides whether to fold the chart's own bars by comparing
+the read's spelling with its base, so with the unit written out the two match,
+nothing is fetched, and the read is absent while `req.error` names the
+interval. A bare count of minutes is spelled differently and is fetched. A
+timeframe setting (`kind = "interval"`) stores the spelled form, so a trader who
+picks such an interval in the settings dialog meets this too. Backtests on
+`/trading` fetch these reads. The chart fix is in the openscript repository for
+its next release; delete this entry when the pin moves past 0.9.0.
+
+### A crossing level kept in `var` can be weeks old
+
+```
+var crossLevel: number = none
+if crossUp(fast, slow)
+    crossLevel = slow
+plot(crossLevel, "Level", lime, style = "step")   // holds the last crossing for ever
+```
+
+A `var` keeps its value until something replaces it, so on a trending
+instrument the last crossing can be weeks back and far from the price. The
+chart scales to show every plotted value, so one old level squashes the
+candles into a strip. Count the bars since the crossing and plot `none` past a
+limit, as `examples/mtf-ema-crossover.oscript` does with `sinceCross`.
 
 ## The warnings, which do not stop a thing
 
@@ -193,9 +291,10 @@ so write that:
 units = max(1, floor(risk / stopDistance))
 ```
 
-Whole families are planned: all of `leg.*`, all of `book.*`, most of `pos.*`
-beyond size and side (`pos.equity`, `pos.netProfit`, `pos.winRate`,
-`pos.barsHeld`), and most of `order.*` beyond `place`, `bracket` and `reverse`.
+Whole families are planned: all of `leg.*`, all of `book.*`, all of `pos.*`
+except `pos.size`, `pos.avgPrice`, `pos.isFlat`, `pos.isLong` and `pos.isShort`
+(so `pos.equity`, `pos.netProfit`, `pos.winRate` and `pos.barsHeld` are
+planned), and most of `order.*` beyond `place`, `bracket` and `reverse`.
 A strategy that wants to read its own equity mid-run cannot, in this version.
 
 **Do not reach for the nearest name that compiles.** A neighbour computes
@@ -319,6 +418,31 @@ lower = plot(l, "Lower", blue)
 fill(upper, lower, blue)          // correct
 ```
 
+### `OS1018`: `:=` is not an operator; a `var` is reassigned with `=`
+
+```
+var held = 0.0
+if close > open
+    held := close         // OS1018: Unexpected : after the end of this statement
+    held = close          // correct
+```
+
+`var` makes the name keep its value from bar to bar, and every later `=` writes
+it. There is no second assignment operator. A file full of these also warns
+that the plot is absent on every bar, because none of the assignments parsed:
+fix the `OS1018` lines and the warning goes with them.
+
+### `OS3008`: a `signal` shape is one of ten words
+
+```
+signal("BUY", color = lime, at = "below", shape = "labelUp")   // OS3008
+signal("BUY", color = lime, at = "below", shape = "label")     // correct
+```
+
+The shapes are `label`, `arrowUp`, `arrowDown`, `triangleUp`, `triangleDown`,
+`circle`, `square`, `diamond`, `cross` and `flag`. The side is `at`, never part
+of the shape's name, which is why `labelUp` and `labelDown` do not exist.
+
 ### `OS7001`: `pos`, `buy`, `sell`, `close(tag)` and `order.*` need a strategy
 
 A `study()` file has no position, so none of these exist in it. If the file is
@@ -333,11 +457,12 @@ get to place orders. There is no third thing.
 
 ```
 log("entered long")     // OS3011: log's x is number; string was given
+print("entered long")   // writes to the script's log
 ```
 
-There is no logging call in this version. `alert(message, id, title, frequency)`
-is how a script says something, and it goes to the platform's alert delivery,
-not to a console.
+The logging call is `print(value)`, which writes a value to the script's log
+with the bar's time. `alert(message, id, title, frequency)` is for telling
+somebody something: it goes to the platform's alert delivery, not to a log.
 
 ### There are nineteen colours, and `transparent` is not one of them
 

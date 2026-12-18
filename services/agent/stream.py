@@ -81,20 +81,33 @@ open `scoped_session`s. Those are thread-local, so the Flask
 ones this thread opened. It calls `remove_all_scoped_sessions()` in its own
 `finally` for exactly the reason `utils/db_sessions.py` exists.
 
+Engine turns
+------------
+
+An engine turn crosses the same way. :func:`_pump` takes a `start` callable
+that starts the producer thread and a `cancel` callable, so the agno run and
+an engine CLI's `engine-<kind>-out` thread share the green half: heartbeats,
+the burst yield, the server-stopping end and the cancel on a dropped
+connection.
+
 None of this can be reproduced on the dev server: `uv run app.py` patches
 nothing, so every primitive here behaves correctly whatever it is made of.
 """
 
 from __future__ import annotations
 
+import json
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from services.agent import chatgpt_oauth
-from services.agent.catalog import estimate_cost
-from services.agent.error_messages import trader_message
+from services.agent import approval_views, chatgpt_oauth, tool_directory
+from services.agent import steering as agent_steering
+from services.agent.catalog import estimate_cost, input_window
+from services.agent.commands import asking as command_asking
+from services.agent.engines.bridge_tools import is_details_answer
+from services.agent.error_messages import plan_error_sentence, trader_message
 from services.agent.frames import (
     Confirm,
     Done,
@@ -102,19 +115,29 @@ from services.agent.frames import (
     Error,
     ErrorKind,
     Frame,
+    Question,
     Reasoning,
     Start,
+    Steered,
     Token,
     ToolEnd,
     ToolStart,
     Usage,
+    for_call,
     heartbeat,
     sse,
 )
+from services.agent.live_frames import LiveFrames
 from services.agent.safety.audit import redact
+from services.agent.tools.mcp import MCP_ACTION_TOOL, approval_arguments
+from services.agent.tools.routines import approved_cards
+from services.agent.turn_watch import TurnWatch
 from utils import real_threading, runtime, stream_registry
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from services.agent.engines.run import EngineRun
 
 logger = get_logger(__name__)
 
@@ -138,6 +161,7 @@ EVENT_TOOL_CALL_ERROR = "ToolCallError"
 EVENT_REASONING_STEP = "ReasoningStep"
 EVENT_REASONING_CONTENT_DELTA = "ReasoningContentDelta"
 EVENT_MODEL_REQUEST_COMPLETED = "ModelRequestCompleted"
+EVENT_COMPRESSION_COMPLETED = "CompressionCompleted"
 
 # ---------------------------------------------------------------------------
 # Tuning. Every value here is a trade between latency, syscalls and safety.
@@ -152,6 +176,11 @@ DRAIN_POLL_SECONDS = 0.02
 #: default `proxy_read_timeout` is 60s and Cloudflare's is 100s; a reasoning
 #: model can easily be quiet for a minute before its first token.
 HEARTBEAT_SECONDS = 15.0
+
+#: One heartbeat this long after the last frame of a burst, so a frame that a
+#: reader of the stream held back for its pace (``live_status``) goes out
+#: while the model is quiet. Longer than ``live_status.FRAME_GAP_S``.
+SETTLE_SECONDS = 0.5
 
 #: How long the green side waits for the producer thread after the stream ends
 #: or the client disappears. A cancelled run usually stops within one event.
@@ -176,8 +205,9 @@ YIELD_EVERY_FRAMES = 64
 #: The longest one streamed turn may run under the gthread worker, where it
 #: holds a pool thread from first byte to last. A turn still running then is
 #: cancelled and ends with :data:`TURN_TOO_LONG_MESSAGE`; the partial answer is
-#: kept. Under eventlet and on the development server a turn has no limit, as
-#: before.
+#: kept. Under eventlet and on the development server a turn has no overall
+#: limit; in every runtime one that goes silent is ended by
+#: :class:`services.agent.turn_watch.TurnWatch`.
 MAX_TURN_SECONDS = 900.0
 
 #: What a turn cut off by :data:`MAX_TURN_SECONDS` ends with.
@@ -236,6 +266,33 @@ _INPUT_ERROR_NAMES: frozenset[str] = frozenset(
     {"InputCheckError", "LookupError", "OutputCheckError", "ValueError"}
 )
 
+_CONFIG_ERROR_NAMES: frozenset[str] = frozenset({"ChatGptOAuthError", "ChatGptPlanRequestError"})
+
+# agno 3.0.5 names a failure on its RunError event by the exception's `.type`
+# slug when it has one, and by its class name otherwise
+# (agno/utils/events.py error_type_of). LiteLLM and agno set these slugs on
+# their own exceptions (litellm/exceptions.py, agno/exceptions.py), so a
+# LiteLLM RateLimitError arrives as "throttling_error".
+_ERROR_SLUG_NAMES: dict[str, str] = {
+    "throttling_error": "RateLimitError",
+    "internal_server_error": "InternalServerError",
+    "invalid_request_error": "BadRequestError",
+    "model_provider_error": "ModelProviderError",
+    "model_authentication_error": "ModelAuthenticationError",
+    "remote_server_unavailable_error": "RemoteServerUnavailableError",
+    "agent_run_error": "AgentRunException",
+    "input_check_error": "InputCheckError",
+    "output_check_error": "OutputCheckError",
+}
+
+
+def _names_for_error_type(error_type: str) -> list[str]:
+    """The names a RunError event's `error_type` stands for, the slug's class name included."""
+    names = [error_type]
+    if error_type in _ERROR_SLUG_NAMES:
+        names.append(_ERROR_SLUG_NAMES[error_type])
+    return names
+
 
 def _kind_for_name(*names: str) -> str:
     """Classify a failure from the names of the exception classes involved.
@@ -251,6 +308,8 @@ def _kind_for_name(*names: str) -> str:
         most likely a bug in this module rather than the provider's fault.
     """
     for name in names:
+        if name in _CONFIG_ERROR_NAMES:
+            return ErrorKind.CONFIG
         if name in _PROVIDER_ERROR_NAMES:
             return ErrorKind.PROVIDER
         if name in _TOOL_ERROR_NAMES:
@@ -380,6 +439,12 @@ class _Totals:
         self.cached_tokens += other.cached_tokens
         self.reasoning_tokens += other.reasoning_tokens
 
+    def plus(self, other: _Totals) -> _Totals:
+        total = _Totals()
+        total.add(self)
+        total.add(other)
+        return total
+
     def replace(self, other: _Totals) -> None:
         """Adopt an authoritative run total in place of the accumulation."""
         self.input_tokens = other.input_tokens
@@ -410,6 +475,47 @@ def _int_or_zero(value: Any) -> int:
     except (TypeError, ValueError):
         return 0
     return number if number > 0 else 0
+
+
+#: The paused runs being resumed now, with when each resume began.
+#:
+#: A run waiting on approval can be answered from the chat page and from a
+#: paired chat app. Two answers resuming it at once could each confirm the same
+#: order before either stored its decision, so a resume first claims its run.
+#: A claim is taken with one ``setdefault`` of a value only its taker holds, as
+#: two claims can read the same clock, and given back when the resumed stream
+#: ends; one older than :data:`RESUME_CLAIM_STALE_SECONDS` belongs to a stream
+#: that never ran, and is taken over. A resume after another ended finds
+#: nothing awaiting a decision and stops in :func:`_resolve_requirements`.
+_RESUMING: dict[str, tuple[float, object]] = {}
+
+RESUME_CLAIM_STALE_SECONDS = 2 * MAX_TURN_SECONDS
+
+
+def claim_resume(run_id: str, now: float | None = None) -> bool:
+    """Take a paused run's one resume: False while another resume of it runs."""
+    now = time.monotonic() if now is None else now
+    mine = (now, object())
+    held = _RESUMING.setdefault(run_id, mine)
+    if held is mine:
+        return True
+    if now - held[0] < RESUME_CLAIM_STALE_SECONDS:
+        return False
+    _RESUMING[run_id] = mine
+    return True
+
+
+def release_resume(run_id: str) -> None:
+    """Give back a run's resume claim; an unclaimed run is ignored."""
+    _RESUMING.pop(run_id, None)
+
+
+def resuming(run_id: str, chunks: Iterator[str]) -> Iterator[str]:
+    """A claimed resume's stream, which gives the claim back when it ends."""
+    try:
+        yield from chunks
+    finally:
+        release_resume(run_id)
 
 
 def _close_voice_approval(run_id: Any) -> None:
@@ -498,10 +604,13 @@ class EventTranslator:
     attribute and the fields that event carries will do, with no provider, no
     agent and no database in sight.
 
-    Three measured agno behaviours are handled here rather than by the client:
+    Four measured agno behaviours are handled here rather than by the client:
 
     * a paused run **terminates the stream** with a `confirm` frame and no
       `done`, so nothing is synthesised to fill the gap;
+    * a resumed run's closing `metrics` (agno 3.0.5) still count the calls made
+      before its pause, which the paused answer has already reported, so a
+      resumed run reports only the calls it made itself;
     * a failed tool call is reported twice, as a `ToolCallCompleted` carrying an
       error and then a separate `ToolCallError`, so the second is suppressed;
     * an event this class does not name is ignored, so a later agno release
@@ -520,6 +629,9 @@ class EventTranslator:
         model: str | None = None,
         tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
         user_message_id: int | str = "",
+        resumed: bool = False,
+        live: LiveFrames | None = None,
+        steering: agent_steering.Steering | None = None,
     ) -> None:
         """Build a translator for one run.
 
@@ -534,8 +646,16 @@ class EventTranslator:
                 frames onto the wire without this module knowing those tools
                 exist. A hook that raises is logged and ignored; a broken
                 visualization must not kill the answer it belongs to.
+            resumed: True for a run continued after it paused for approval.
+            live: The turn's channel for frames a tool sends while it runs,
+                told which call is running.
+            steering: The turn's messages sent while it runs, when it takes
+                them: each is reported as a ``steered`` frame where the run
+                took it in, and one still waiting when a run ends carries the
+                turn on into another run (:meth:`take_follow_on`).
         """
         self.conversation_id = conversation_id
+        self._live = live
         self.user_message_id = user_message_id
         self.run_id: str = ""
         self.session_id: str = ""
@@ -551,12 +671,21 @@ class EventTranslator:
         # working signal, and this is where it survives.
         self._resolved_model = model
         self._tool_frames = tool_frames
+        self._resumed = resumed
+        self._steering = steering
+        self._asked = False
+        self._follow_on: list[str] = []
+        self._carrying_on = False
+        self._carried = _Totals()
+        self._current_run = ""
 
         self._started = False
         self._paused = False
         self._done_emitted = False
 
         self._totals = _Totals()
+        self._context_tokens: int | None = None
+        self._context_window = input_window(model)
         self._last_usage: tuple[Any, ...] | None = None
         self._ttft_ms: float | None = None
         self._provider_ttft_ms: float | None = None
@@ -578,6 +707,7 @@ class EventTranslator:
             EVENT_TOOL_CALL_COMPLETED: self._on_tool_call_completed,
             EVENT_TOOL_CALL_ERROR: self._on_tool_call_error,
             EVENT_MODEL_REQUEST_COMPLETED: self._on_model_request_completed,
+            EVENT_COMPRESSION_COMPLETED: self._on_steered,
             EVENT_RUN_PAUSED: self._on_run_paused,
             EVENT_RUN_ERROR: self._on_run_error,
             EVENT_RUN_CANCELLED: self._on_run_cancelled,
@@ -611,10 +741,52 @@ class EventTranslator:
         """
         name = getattr(event, "event", "") or ""
         frames = self._ensure_started(event)
+        self._note_run(event)
         handler = self._dispatch.get(name)
         if handler is not None:
             frames.extend(handler(event))
+        if any(isinstance(frame, Question) for frame in frames):
+            self._asked = True
         return frames
+
+    def take_follow_on(self) -> list[str]:
+        """The messages sent while the run wrote its answer, which the turn goes on with.
+
+        Empty unless the run completed with messages still to take in; once
+        taken the turn's ``done`` waits for the run of those messages.
+        """
+        texts, self._follow_on = self._follow_on, []
+        return texts
+
+    def follow_on_frames(self, texts: Sequence[str]) -> list[Frame]:
+        """What starts a follow-on run: a ``steered`` frame per message, or the
+        end of a turn stopped meanwhile."""
+        if self._steering is not None and self._steering.cancelled:
+            self._done_emitted = True
+            return [Done(reason=DoneReason.CANCELLED)]
+        self._carrying_on = True
+        return [Steered(content=text) for text in texts]
+
+    def stop_carried_on(self) -> list[Frame]:
+        """The end of a run the turn carried on into once the turn was stopped; nothing before.
+
+        A Stop that lands before that run reports its id cancels the run before
+        it, which has ended, so the run is ended here at its next event instead.
+        """
+        if (
+            not self._carrying_on
+            or self._steering is None
+            or not self._steering.cancelled
+            or self._done_emitted
+        ):
+            return []
+        self._done_emitted = True
+        return [Done(reason=DoneReason.CANCELLED)]
+
+    def end_steering(self) -> None:
+        """The run's thread is ending: the turn takes no more messages."""
+        if self._steering is not None:
+            agent_steering.end_turn(self._steering)
 
     def finalise(self) -> list[Frame]:
         """Close off a stream whose event iterator ended.
@@ -651,7 +823,11 @@ class EventTranslator:
         kind = _kind_for_name(*(cls.__name__ for cls in type(exc).__mro__))
         provider, status = _provider_status(exc)
         message = _message_for_trader(
-            kind, _exception_names(exc), exc, provider=provider, status=status
+            kind,
+            _exception_names(exc),
+            exc,
+            provider=self._plan_provider() or provider,
+            status=status,
         )
         return [
             Error(message=message, kind=kind),
@@ -674,6 +850,8 @@ class EventTranslator:
         self._started = True
         self.run_id = str(getattr(event, "run_id", "") or "")
         self.session_id = str(getattr(event, "session_id", "") or "")
+        if self._steering is not None:
+            agent_steering.name_turn(self._steering, self.run_id)
         return [
             Start(
                 run_id=self.run_id,
@@ -686,6 +864,18 @@ class EventTranslator:
     def _on_ignored(self, event: Any) -> list[Frame]:
         """Consume an event whose only contribution is the `start` frame."""
         return []
+
+    def _note_run(self, event: Any) -> None:
+        run_id = str(getattr(event, "run_id", "") or "")
+        if self._steering is not None and run_id and run_id != self._current_run:
+            self._current_run = run_id
+            self._steering.running(run_id)
+
+    def _on_steered(self, event: Any) -> list[Frame]:
+        """A ``steered`` frame per message the run just took in between rounds."""
+        if self._steering is None:
+            return []
+        return [Steered(content=text) for text in self._steering.taken()]
 
     def _note_first_output(self) -> None:
         """Record time to first token, measured from this side of the wire.
@@ -764,7 +954,10 @@ class EventTranslator:
             A tuple of `(call_id, tool_name, tool_execution_or_None)`.
         """
         execution = getattr(event, "tool", None)
-        name = str(getattr(execution, "tool_name", "") or "tool")
+        name, _arguments = tool_directory.shown(
+            str(getattr(execution, "tool_name", "") or "tool"),
+            getattr(execution, "tool_args", None),
+        )
 
         raw_id = getattr(execution, "tool_call_id", None)
         if raw_id:
@@ -811,13 +1004,13 @@ class EventTranslator:
         """Announce a dispatched tool call."""
         call_id, name, execution = self._tool_identity(event)
         self._tool_started_at[call_id] = time.monotonic()
-        return [
-            ToolStart(
-                id=call_id,
-                name=name,
-                args=_safe_args(getattr(execution, "tool_args", None)),
-            )
-        ]
+        if self._live is not None:
+            self._live.started(call_id)
+        _name, arguments = tool_directory.shown(
+            str(getattr(execution, "tool_name", "") or "tool"),
+            getattr(execution, "tool_args", None),
+        )
+        return [ToolStart(id=call_id, name=name, args=_safe_args(arguments))]
 
     def _on_tool_call_completed(self, event: Any) -> list[Frame]:
         """Report a finished tool call, successful or not.
@@ -827,6 +1020,8 @@ class EventTranslator:
         that follows can be dropped rather than shown as a second failure.
         """
         call_id, name, execution = self._tool_identity(event)
+        if self._live is not None:
+            self._live.ended()
         failed = bool(getattr(execution, "tool_call_error", False))
         if failed:
             self._errored_tools.add(call_id)
@@ -842,10 +1037,12 @@ class EventTranslator:
                 ok=not failed,
                 result=redact(result),
                 duration=self._tool_duration(call_id, execution),
+                loaded=failed and is_details_answer(result),
+                raw=result,
             )
         ]
         if not failed:
-            frames.extend(self._hook_frames(name, result))
+            frames.extend(for_call(self._hook_frames(name, result), call_id))
         return frames
 
     def _on_tool_call_error(self, event: Any) -> list[Frame]:
@@ -891,6 +1088,7 @@ class EventTranslator:
             self._totals.cached_tokens,
             self._totals.reasoning_tokens,
             self._model,
+            self._context_tokens,
         )
         if snapshot == self._last_usage:
             return []
@@ -917,6 +1115,8 @@ class EventTranslator:
                 billing=billing,
                 model=self._model,
                 ttft_ms=self._ttft(),
+                context_tokens=self._context_tokens,
+                context_window=self._context_window,
             )
         ]
 
@@ -935,6 +1135,8 @@ class EventTranslator:
             reasoning_tokens=_int_or_zero(getattr(event, "reasoning_tokens", 0)),
         )
         self._totals.add(call)
+        if call.input_tokens:
+            self._context_tokens = call.input_tokens + call.output_tokens
         self._note_provider_ttft(getattr(event, "time_to_first_token", None))
         return self._usage_frame(getattr(event, "model", None))
 
@@ -946,8 +1148,10 @@ class EventTranslator:
         one: the turn has not finished, it is waiting for a human.
         """
         self._paused = True
-        requirements = _requirement_payloads(event)
-        run_id = self.run_id or str(getattr(event, "run_id", "") or "")
+        if self._steering is not None:
+            self._steering.close()
+        requirements = _requirement_payloads(event, self.conversation_id)
+        run_id = str(getattr(event, "run_id", "") or "") or self._current_run or self.run_id
         # Stamps the spoken approval window. Best effort and never fatal: a run
         # that cannot be registered simply cannot be approved by voice, and the
         # confirmation card on screen is unaffected.
@@ -972,10 +1176,24 @@ class EventTranslator:
         class knows, and :meth:`finalise` writes `done(incomplete)` when it
         ends, which keeps "how did this turn end" answered by exactly one place.
         """
-        error_type = str(getattr(event, "error_type", "") or "")
-        kind = _kind_for_name(error_type)
-        message = _message_for_trader(kind, [error_type], getattr(event, "content", None))
+        names = _names_for_error_type(str(getattr(event, "error_type", "") or ""))
+        kind = _kind_for_name(*names)
+        content = getattr(event, "content", None)
+        plan = self._plan_provider()
+        if (
+            plan is not None
+            and kind == ErrorKind.INTERNAL
+            and plan_error_sentence(_message_for_wire(content)) is not None
+        ):
+            kind = ErrorKind.PROVIDER
+        message = _message_for_trader(kind, names, content, provider=plan)
         return [Error(message=message, kind=kind)]
+
+    def _plan_provider(self) -> str | None:
+        """``chatgpt`` when this turn runs on a ChatGPT plan, whose calls report ``openai``."""
+        if chatgpt_oauth.is_subscription_model(self._resolved_model):
+            return chatgpt_oauth.PROVIDER_ID
+        return None
 
     def _on_run_cancelled(self, event: Any) -> list[Frame]:
         """End a run that was cancelled, by the client or by an operator."""
@@ -995,10 +1213,12 @@ class EventTranslator:
         The event's `content` holds the whole answer, which has already been
         streamed delta by delta and is deliberately not re-sent. Its `metrics`
         hold the run total, which supersedes the per-call accumulation rather
-        than adding to it.
+        than adding to it, except on a resumed run, whose total also counts
+        the calls made before its pause.
         """
         frames: list[Frame] = []
-        metrics = getattr(event, "metrics", None)
+        follow_on = self._settle_steering()
+        metrics = None if self._resumed else getattr(event, "metrics", None)
         if metrics is not None:
             total = _Totals(
                 input_tokens=_int_or_zero(getattr(metrics, "input_tokens", 0)),
@@ -1008,18 +1228,37 @@ class EventTranslator:
                 reasoning_tokens=_int_or_zero(getattr(metrics, "reasoning_tokens", 0)),
             )
             if not total.is_empty():
-                self._totals.replace(total)
+                self._totals.replace(self._carried.plus(total))
 
             self._note_provider_ttft(getattr(metrics, "time_to_first_token", None))
             frames.extend(self._usage_frame(None))
-            frames = _apply_reported_cost(frames, metrics)
+            if self._carried.is_empty():
+                frames = _apply_reported_cost(frames, metrics)
         else:
             frames.extend(self._usage_frame(None))
 
+        if follow_on:
+            self._follow_on = follow_on
+            self._carried = self._totals.plus(_Totals())
+            self._resumed = False
+            return frames
         if not self._done_emitted:
             self._done_emitted = True
             frames.append(Done(reason=DoneReason.STOP))
         return frames
+
+    def _settle_steering(self) -> list[str]:
+        """The messages the turn goes on with once this run completes, or none.
+
+        A run that asked the trader a question ends the turn: a message sent
+        meanwhile waits rather than answering the question for them.
+        """
+        if self._steering is None:
+            return []
+        if self._asked:
+            self._steering.close()
+            return []
+        return self._steering.settle()
 
 
 def _apply_reported_cost(frames: list[Frame], metrics: Any) -> list[Frame]:
@@ -1070,7 +1309,7 @@ def _apply_reported_cost(frames: list[Frame], metrics: Any) -> list[Frame]:
     return patched
 
 
-def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
+def _requirement_payloads(event: Any, chat: object = None) -> list[dict[str, Any]]:
     """Describe what a paused run is waiting for, in wire-safe dicts.
 
     Agno gives the same information two ways: `requirements`, each wrapping one
@@ -1080,11 +1319,12 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
 
     Args:
         event: The `RunPaused` event.
+        chat: The conversation the run belongs to; a routine's card shows only
+            a routine of its trader and bot.
 
     Returns:
         One dict per pending decision, with the tool name and the arguments the
-        operator is being asked to approve. Arguments are redacted, because
-        this is model-supplied text on its way to a browser.
+        operator is being asked to approve, as :func:`_display_args` draws them.
     """
     payloads: list[dict[str, Any]] = []
 
@@ -1093,14 +1333,7 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
         if execution is None:
             continue
         payloads.append(
-            {
-                "id": str(getattr(requirement, "id", "") or ""),
-                "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
-                "tool_name": str(getattr(execution, "tool_name", "") or ""),
-                "args": _safe_args(getattr(execution, "tool_args", None)),
-                "missing": _missing_args(execution),
-                "kind": _requirement_kind(execution),
-            }
+            _requirement_payload(str(getattr(requirement, "id", "") or ""), execution, chat)
         )
 
     if payloads:
@@ -1109,17 +1342,42 @@ def _requirement_payloads(event: Any) -> list[dict[str, Any]]:
     for execution in getattr(event, "tools", None) or ():
         if not getattr(execution, "is_paused", False):
             continue
-        payloads.append(
-            {
-                "id": "",
-                "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
-                "tool_name": str(getattr(execution, "tool_name", "") or ""),
-                "args": _safe_args(getattr(execution, "tool_args", None)),
-                "missing": _missing_args(execution),
-                "kind": _requirement_kind(execution),
-            }
-        )
+        payloads.append(_requirement_payload("", execution, chat))
     return payloads
+
+
+def _requirement_payload(
+    requirement_id: str, execution: Any, chat: object = None
+) -> dict[str, Any]:
+    """One pending decision for the confirm frame."""
+    name = str(getattr(execution, "tool_name", "") or "")
+    args, unshown = _display_args(name, execution, chat)
+    missing = _missing_args(execution)
+    return {
+        "id": requirement_id,
+        "tool_call_id": str(getattr(execution, "tool_call_id", "") or ""),
+        "tool_name": name,
+        "args": args,
+        "missing": missing + [field for field in unshown if field not in missing],
+        "kind": _requirement_kind(execution),
+    }
+
+
+def _display_args(
+    name: str, execution: Any, chat: object = None
+) -> tuple[dict[str, Any], list[str]]:
+    """A paused call's arguments for the card, and the fields that cannot be sent.
+
+    A connector call (``request_mcp_action``) is shown exactly as it would be
+    sent, so the trader approves what leaves the machine; any other through
+    the view an engine's card uses too (``approval_views``): a routine's code
+    and a save exactly as they would be written, a routine's resume with the
+    routine as stored, anything else redacted and bounded.
+    """
+    raw = getattr(execution, "tool_args", None)
+    if name == MCP_ACTION_TOOL:
+        return approval_arguments(raw)
+    return approval_views.shown(name, raw, chat)
 
 
 def _requirement_kind(execution: Any) -> str:
@@ -1183,12 +1441,13 @@ class _RunHandle:
     taking one for.
     """
 
-    __slots__ = ("finished", "run_id", "session_id")
+    __slots__ = ("client_gone", "finished", "run_id", "session_id")
 
     def __init__(self) -> None:
         self.run_id: str = ""
         self.session_id: str = ""
         self.finished: bool = False
+        self.client_gone: bool = False
 
     def observe(self, event: Any) -> None:
         """Learn the run and session ids from an event, as early as possible.
@@ -1230,6 +1489,12 @@ def request_cancel(agent: Any, run_id: str) -> None:
     """
     if not run_id:
         return
+    current = agent_steering.run_to_cancel(run_id)
+    # Without blocking: a command's own thread kills its tree, and a command
+    # waiting for the trader is denied.
+    for each in {run_id, current}:
+        command_asking.stop_turn(each)
+    run_id = current
 
     def _cancel() -> None:
         try:
@@ -1265,8 +1530,9 @@ def _offer(queue: Any, item: Any, stop: Any) -> bool:
     `time.sleep` would be wrong here: eventlet has replaced it with a hub
     switch, and calling that from this thread spins up a second hub inside it.
 
-    There is exactly one producer, so `full()` followed by `put_nowait()` cannot
-    race with anybody: nothing else adds to this queue.
+    A tool's live frames (:mod:`services.agent.live_frames`) are a second
+    producer, so a full queue is learned from ``put_nowait`` itself rather than
+    from ``full()`` beforehand.
 
     Args:
         queue: The real queue shared with the green side.
@@ -1277,10 +1543,12 @@ def _offer(queue: Any, item: Any, stop: Any) -> bool:
         True if the item was queued, False if the run was asked to stop first.
     """
     while not stop.is_set():
-        if not queue.full():
+        try:
             queue.put_nowait(item)
-            return True
-        stop.wait(BACKPRESSURE_WAIT_SECONDS)
+        except real_threading.Full:
+            stop.wait(BACKPRESSURE_WAIT_SECONDS)
+            continue
+        return True
     return False
 
 
@@ -1311,6 +1579,22 @@ def _release_agent_db_session(agent: Any) -> None:
         logger.exception("Failed to release the agno database session")
 
 
+def _close_events(events: Iterator[Any] | None) -> None:
+    """Close an agno event iterator, which raises GeneratorExit inside agno's run loop
+    and so releases the provider connection when this thread stops early."""
+    closer = getattr(events, "close", None)
+    if callable(closer):
+        try:
+            closer()
+        except Exception:
+            logger.exception("Failed to close the agno event iterator")
+
+
+#: Starts the run a turn goes on with, given the messages sent while its last
+#: run wrote the answer.
+FollowOn = Callable[[str], Iterator[Any]]
+
+
 def _producer(
     agent: Any,
     make_iterator: Callable[[], Iterator[Any]],
@@ -1318,6 +1602,7 @@ def _producer(
     queue: Any,
     stop: Any,
     handle: _RunHandle,
+    follow_on: FollowOn | None = None,
 ) -> None:
     """Drive the agno run and translate it, on a real OS thread.
 
@@ -1335,24 +1620,44 @@ def _producer(
         queue: The real queue the green side drains.
         stop: The real stop event, set when the client goes away.
         handle: Shared facts the green side reads.
+        follow_on: Starts the next run of a turn that took messages in while
+            its run wrote the answer; see :meth:`EventTranslator.take_follow_on`.
     """
     events: Iterator[Any] | None = None
     try:
         events = make_iterator()
-        for event in events:
-            handle.observe(event)
-            if stop.is_set():
-                break
-            for frame in translator.translate(event):
-                if not _offer(queue, frame, stop):
-                    return
-        else:
-            # Only when the iterator ran to its natural end. A `break` above
-            # means the client left, and inventing a terminal frame for a
-            # stream nobody is reading is pointless.
-            for frame in translator.finalise():
-                if not _offer(queue, frame, stop):
-                    return
+        while True:
+            for event in events:
+                handle.observe(event)
+                if stop.is_set():
+                    break
+                stopped = translator.stop_carried_on()
+                if stopped:
+                    for frame in stopped:
+                        if not _offer(queue, frame, stop):
+                            return
+                    break
+                for frame in translator.translate(event):
+                    if not _offer(queue, frame, stop):
+                        return
+            else:
+                # Only when the iterator ran to its natural end. A `break` above
+                # means the client left, and inventing a terminal frame for a
+                # stream nobody is reading is pointless.
+                texts = translator.take_follow_on()
+                if texts and follow_on is not None:
+                    starting = translator.follow_on_frames(texts)
+                    for frame in starting:
+                        if not _offer(queue, frame, stop):
+                            return
+                    if not translator.finished:
+                        _close_events(events)
+                        events = follow_on("\n\n".join(texts))
+                        continue
+                for frame in translator.finalise():
+                    if not _offer(queue, frame, stop):
+                        return
+            break
     except Exception as exc:
         if _is_cancellation(exc):
             # The expected end of a cancelled run, not a fault. A traceback
@@ -1365,16 +1670,8 @@ def _producer(
                 break
     finally:
         handle.finished = True
-
-        # Closing the iterator raises GeneratorExit inside agno's run loop,
-        # which is what releases the provider connection when this thread stops
-        # early. Without it the socket stays open until the object is collected.
-        closer = getattr(events, "close", None)
-        if callable(closer):
-            try:
-                closer()
-            except Exception:
-                logger.exception("Failed to close the agno event iterator")
+        translator.end_steering()
+        _close_events(events)
 
         # Tools open scoped sessions on this thread, and Flask's teardown only
         # ever sees the greenlet's. Left behind, each one holds a connection in
@@ -1410,40 +1707,45 @@ def _ending_message(deadline: float | None) -> str | None:
     return None
 
 
+#: Starts a turn's producer: given the pump's real queue, its real stop event
+#: and its handle, it starts the real thread that fills the queue and returns
+#: that thread, or None when nothing could start (the queue then holds the
+#: frames that say so).
+StartTurn = Callable[[Any, Any, _RunHandle], Any]
+
+#: Asks a turn to stop. Called on the green side; it must not block.
+CancelTurn = Callable[[_RunHandle], None]
+
+
 def _pump(
-    agent: Any,
-    make_iterator: Callable[[], Iterator[Any]],
-    translator: EventTranslator,
+    start: StartTurn,
+    cancel: CancelTurn,
     *,
-    label: str,
+    max_seconds: float | None,
 ) -> Iterator[str]:
-    """Run an agno stream on a real thread and yield SSE text from the hub.
+    """Run a turn's producer on a real thread and yield SSE text from the hub.
 
     This generator is the green half of the crossing. It never blocks on the
     queue and never waits on anything the producer holds.
 
     Args:
-        agent: The agno agent, needed only to cancel the run.
-        make_iterator: Builds the agno event iterator. Called on the producer
-            thread.
-        translator: The per-run translator.
-        label: Short name for the thread, for a stack dump to be readable.
+        start: Starts the producer thread; called once, on the first read.
+        cancel: Stops the turn when the client leaves or the stream is cut
+            short before the turn finished.
+        max_seconds: How long the turn may run before the stream cuts it
+            short, or None for no limit here.
 
     Yields:
-        SSE text: `data:` frames, and `:` heartbeat comments while quiet.
+        SSE text: `data:` frames, a repeat notice after a call made once too
+        often, and `:` heartbeat comments while quiet.
     """
     queue = real_threading.Queue(maxsize=QUEUE_MAXSIZE)
     stop = real_threading.Event()
     handle = _RunHandle()
-    deadline = time.monotonic() + MAX_TURN_SECONDS if runtime.gthread_active() else None
+    deadline = time.monotonic() + max_seconds if max_seconds is not None else None
+    watch = TurnWatch(time.monotonic())
 
-    thread = real_threading.Thread(
-        target=_producer,
-        args=(agent, make_iterator, translator, queue, stop, handle),
-        name=f"agent-{label}",
-        daemon=True,
-    )
-    thread.start()
+    thread = start(queue, stop, handle)
 
     client_gone = False
     cut_short = False
@@ -1454,9 +1756,10 @@ def _pump(
         # rather than after the first token.
         yield heartbeat()
         last_write = time.monotonic()
+        settled = True
 
         while True:
-            ending = _ending_message(deadline)
+            ending = _ending_message(deadline) or watch.silenced(time.monotonic())
             if ending is not None and not handle.finished:
                 # Ended here rather than by the producer, so the client still
                 # gets a reason and a terminal frame; the finally below cancels
@@ -1470,15 +1773,17 @@ def _pump(
             # Read liveness first. If the thread is already gone and the queue
             # then reads empty, nothing further can arrive; the other order
             # would let the sentinel land in the gap and be dropped.
-            alive = thread.is_alive()
+            alive = thread is not None and thread.is_alive()
             try:
                 item = queue.get_nowait()
             except real_threading.Empty:
                 if not alive:
                     break
                 now = time.monotonic()
-                if now - last_write >= HEARTBEAT_SECONDS:
+                quiet = now - last_write
+                if quiet >= HEARTBEAT_SECONDS or (not settled and quiet >= SETTLE_SECONDS):
                     last_write = now
+                    settled = True
                     yield heartbeat()
                 time.sleep(DRAIN_POLL_SECONDS)
                 continue
@@ -1487,8 +1792,12 @@ def _pump(
                 break
 
             last_write = time.monotonic()
+            settled = False
             written += 1
             yield sse(item)
+            repeated = watch.saw(item, last_write)
+            if repeated is not None:
+                yield sse(repeated)
 
             # A fast burst can otherwise hold the hub for as long as the socket
             # accepts writes without blocking. sleep(0) is eventlet's yield.
@@ -1502,14 +1811,15 @@ def _pump(
         raise
     finally:
         stop.set()
+        handle.client_gone = client_gone
         if (client_gone or cut_short) and not handle.finished:
             logger.info(
                 "Agent stream %s; cancelling run %s",
                 "client disconnected" if client_gone else "reached its end",
                 handle.run_id or "unknown",
             )
-            request_cancel(agent, handle.run_id)
-        if not real_threading.join(thread, timeout=JOIN_TIMEOUT_SECONDS):
+            cancel(handle)
+        if thread is not None and not real_threading.join(thread, timeout=JOIN_TIMEOUT_SECONDS):
             # Daemon, so it cannot hold the process open, and it drops its work
             # the moment it looks at the stop event. Worth a line because a
             # thread outliving its stream is how a worker slowly fills up.
@@ -1518,6 +1828,50 @@ def _pump(
                 handle.run_id or "unknown",
                 JOIN_TIMEOUT_SECONDS,
             )
+
+
+def _pump_agent(
+    agent: Any,
+    make_iterator: Callable[[], Iterator[Any]],
+    translator: EventTranslator,
+    *,
+    label: str,
+    live: LiveFrames | None = None,
+    follow_on: FollowOn | None = None,
+) -> Iterator[str]:
+    """Run an agno stream through :func:`_pump`.
+
+    Args:
+        agent: The agno agent, needed only to cancel the run.
+        make_iterator: Builds the agno event iterator. Called on the producer
+            thread.
+        translator: The per-run translator.
+        label: Short name for the thread, for a stack dump to be readable.
+        live: The turn's channel for frames a tool sends while it runs.
+        follow_on: See :func:`_producer`.
+
+    Yields:
+        SSE text, as :func:`_pump` does.
+    """
+
+    def start(queue: Any, stop: Any, handle: _RunHandle) -> Any:
+        if live is not None:
+            live.attach(queue, stop)
+        thread = real_threading.Thread(
+            target=_producer,
+            args=(agent, make_iterator, translator, queue, stop, handle, follow_on),
+            name=f"agent-{label}",
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def cancel(handle: _RunHandle) -> None:
+        request_cancel(agent, handle.run_id)
+
+    yield from _pump(
+        start, cancel, max_seconds=MAX_TURN_SECONDS if runtime.gthread_active() else None
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1535,6 +1889,8 @@ def stream_run(
     model: str | None = None,
     tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
     user_message_id: int | str = "",
+    live: LiveFrames | None = None,
+    steering: agent_steering.Steering | None = None,
     **run_kwargs: Any,
 ) -> Iterator[str]:
     """Stream one turn of a conversation as SSE text.
@@ -1554,6 +1910,9 @@ def stream_run(
             reports its own.
         tool_frames: Optional hook turning a tool's result into extra frames.
             See :class:`EventTranslator`.
+        live: The turn's channel for frames a tool sends while it runs.
+        steering: The turn's messages sent while it runs, which ``agent`` then
+            takes in between its model rounds.
         **run_kwargs: Anything else `agent.run` accepts, such as `images`,
             `dependencies` or `session_state`.
 
@@ -1561,8 +1920,14 @@ def stream_run(
         SSE text, ready to hand to a Flask response together with
         :data:`~services.agent.frames.SSE_HEADERS`.
     """
+    _take_steering(agent, steering)
     translator = EventTranslator(
-        conversation_id, model=model, tool_frames=tool_frames, user_message_id=user_message_id
+        conversation_id,
+        model=model,
+        tool_frames=tool_frames,
+        user_message_id=user_message_id,
+        steering=steering,
+        live=live,
     )
 
     def _start() -> Iterator[Any]:
@@ -1575,7 +1940,37 @@ def stream_run(
             **run_kwargs,
         )
 
-    return _pump(agent, _start, translator, label="run")
+    return _pump_agent(
+        agent,
+        _start,
+        translator,
+        label="run",
+        follow_on=_follow_on_of(agent, translator, session_id, user_id),
+        live=live,
+    )
+
+
+def _take_steering(agent: Any, steering: agent_steering.Steering | None) -> None:
+    if steering is None:
+        return
+    from services.agent import steering_rounds
+
+    steering_rounds.attach(agent, steering)
+
+
+def _follow_on_of(
+    agent: Any, translator: EventTranslator, session_id: str | None, user_id: str | None
+) -> FollowOn:
+    def follow_on(text: str) -> Iterator[Any]:
+        return agent.run(
+            text,
+            stream=True,
+            stream_events=True,
+            session_id=translator.session_id or session_id,
+            user_id=user_id,
+        )
+
+    return follow_on
 
 
 def stream_continue(
@@ -1590,6 +1985,9 @@ def stream_continue(
     user_id: str | None = None,
     model: str | None = None,
     tool_frames: Callable[[str, Any], Iterable[Frame]] | None = None,
+    shown_cards: Sequence[tuple[str, Mapping[str, Any]]] = (),
+    live: LiveFrames | None = None,
+    steering: agent_steering.Steering | None = None,
     **continue_kwargs: Any,
 ) -> Iterator[str]:
     """Resume a paused run once the operator has approved or rejected its tools.
@@ -1620,12 +2018,25 @@ def stream_continue(
         user_id: The owning user, forwarded to agno's session store.
         model: The resolved model id, used for pricing.
         tool_frames: Optional hook turning a tool's result into extra frames.
+        shown_cards: The ``(tool, card)`` of each approved call whose tool
+            checks its card (``routines.approved_cards``), as the trader was
+            shown it; the resumed run runs under them.
+        live: The turn's channel for frames a tool sends while it runs.
+        steering: As for :func:`stream_run`.
         **continue_kwargs: Anything else `agent.continue_run` accepts.
 
     Yields:
         SSE text, exactly as :func:`stream_run` does.
     """
-    translator = EventTranslator(conversation_id, model=model, tool_frames=tool_frames)
+    _take_steering(agent, steering)
+    translator = EventTranslator(
+        conversation_id,
+        model=model,
+        tool_frames=tool_frames,
+        resumed=True,
+        steering=steering,
+        live=live,
+    )
 
     # The run has been decided, whichever way and by whichever surface, so it
     # stops being approvable by voice here. Closing it on the card's resume is
@@ -1648,17 +2059,105 @@ def stream_continue(
                 decisions=decisions or {},
                 note=note,
             )
-        return agent.continue_run(
-            run_id=run_id,
-            session_id=session_id,
-            user_id=user_id,
-            requirements=resolved,
-            stream=True,
-            stream_events=True,
-            **continue_kwargs,
+        return _under_cards(
+            shown_cards,
+            agent.continue_run(
+                run_id=run_id,
+                session_id=session_id,
+                user_id=user_id,
+                requirements=resolved,
+                stream=True,
+                stream_events=True,
+                **continue_kwargs,
+            ),
         )
 
-    return _pump(agent, _start, translator, label="continue")
+    return _pump_agent(
+        agent,
+        _start,
+        translator,
+        label="continue",
+        follow_on=_follow_on_of(agent, translator, session_id, user_id),
+        live=live,
+    )
+
+
+def _under_cards(
+    cards: Sequence[tuple[str, Mapping[str, Any]]], events: Iterable[Any]
+) -> Iterator[Any]:
+    """``events``, read under the approved ``cards``: agno 3.0.5 runs a confirmed
+    call on the thread that reads its continued run."""
+    with approved_cards(cards):
+        yield from events
+
+
+def stream_engine_turn(run: EngineRun) -> Generator[str, None, None]:
+    """Stream one claimed engine turn as SSE text.
+
+    The run's own ``engine-<kind>-out`` thread is the producer, and it enforces
+    the engine turn cap in every runtime, so the pump sets none. Heartbeats,
+    the burst yield and the server-stopping end apply as for an agno turn.
+
+    Args:
+        run: From ``services.agent.engines.run.claim_turn``. Started on the
+            first read; a stream that is never read leaves the run unstarted,
+            for ``run.abandon`` to release.
+
+    Yields:
+        SSE text: ``start``, ``token``, ``reasoning``, ``tool_start``,
+        ``tool_end``, ``viz``, ``engine_request``, ``engine_request_resolved``,
+        ``usage``, ``error`` and ``done`` frames, and heartbeat comments.
+    """
+
+    def cancel(handle: _RunHandle) -> None:
+        run.cancel(page_left=handle.client_gone)
+
+    yield from _pump(run.start, cancel, max_seconds=None)
+
+
+def drain_engine_turn(
+    run: EngineRun, limit_s: float, *, on_chunk: Callable[[], None] | None = None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Run a claimed engine turn to its end with no page reading it.
+
+    Runs on the request's greenlet or thread: the pump never blocks on the run,
+    and its heartbeats bound how late ``limit_s`` is noticed. Returns once the
+    last frame is read; the tree may still be being reaped, which
+    ``run.released`` tells.
+
+    Args:
+        run: From ``services.agent.engines.run.claim_turn``, not started.
+        limit_s: Seconds after which the turn is stopped.
+        on_chunk: Called after every chunk, heartbeats included.
+
+    Returns:
+        ``(frames, timed_out)``: every frame the turn sent, as dicts, and whether
+        it was stopped at ``limit_s``.
+    """
+    frames: list[dict[str, Any]] = []
+    timed_out = False
+    deadline = time.monotonic() + limit_s
+    chunks = stream_engine_turn(run)
+    try:
+        for chunk in chunks:
+            frames.extend(_sse_frames(chunk))
+            if on_chunk is not None:
+                on_chunk()
+            if not timed_out and time.monotonic() >= deadline:
+                timed_out = True
+                run.cancel()
+    finally:
+        chunks.close()
+        run.abandon()
+    return frames, timed_out
+
+
+def _sse_frames(chunk: str) -> Iterator[dict[str, Any]]:
+    for line in chunk.splitlines():
+        if line.startswith("data: "):
+            frame = json.loads(line[len("data: ") :])
+            if isinstance(frame, dict):
+                yield frame
 
 
 def _resolve_requirements(
@@ -1737,5 +2236,6 @@ __all__ = [
     "EventTranslator",
     "request_cancel",
     "stream_continue",
+    "stream_engine_turn",
     "stream_run",
 ]

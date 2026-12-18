@@ -9,6 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import type { StrategyLeg } from '@/lib/strategyMath'
+import { formatIndian } from '@/lib/trading/format'
 
 export interface LegGreeks {
   legId: string
@@ -56,8 +57,7 @@ export function aggregatePositionGreeks(
 }
 
 function formatDecimal(value: number | null, digits: number): string {
-  if (value === null || !Number.isFinite(value)) return '-'
-  return value.toFixed(digits)
+  return formatIndian(value, digits) || '-'
 }
 
 export function GreeksTab({ legs, greeksByLeg, formatCurrency }: GreeksTabProps) {
@@ -65,7 +65,7 @@ export function GreeksTab({ legs, greeksByLeg, formatCurrency }: GreeksTabProps)
   const positional = aggregatePositionGreeks(legs, greeksByLeg)
   const formatThetaOrVega = (value: number | null) => {
     if (value === null || !Number.isFinite(value)) return '-'
-    return currencyValues ? formatCurrency(value) : value.toFixed(2)
+    return currencyValues ? formatCurrency(value) : formatIndian(value, 2)
   }
 
   return (
@@ -157,13 +157,13 @@ export function GreeksTab({ legs, greeksByLeg, formatCurrency }: GreeksTabProps)
               <TableCell className="text-xs">Positional Greeks</TableCell>
               <TableCell className="text-xs">—</TableCell>
               <TableCell className="text-xs tabular-nums" data-testid="net-delta">
-                {positional.delta.toFixed(2)}
+                {formatIndian(positional.delta, 2)}
               </TableCell>
               <TableCell className="text-xs tabular-nums" data-testid="net-theta">
                 {formatThetaOrVega(positional.theta)}
               </TableCell>
               <TableCell className="text-xs tabular-nums" data-testid="net-gamma">
-                {positional.gamma.toFixed(6)}
+                {formatIndian(positional.gamma, 6)}
               </TableCell>
               <TableCell className="text-xs tabular-nums" data-testid="net-vega">
                 {formatThetaOrVega(positional.vega)}

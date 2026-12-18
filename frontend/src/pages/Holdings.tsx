@@ -359,6 +359,7 @@ export default function Holdings() {
                 </TableHeader>
                 <TableBody>
                   {enhancedHoldings.map((holding, index) => (
+                    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a row holds no state and its buttons act on the holding of the same render, so a key that follows position cannot act on the wrong holding; symbol and exchange can repeat, which is what the index separates
                     <TableRow key={`${holding.symbol}-${holding.exchange}-${index}`}>
                       <TableCell className="font-medium">{holding.symbol}</TableCell>
                       <TableCell>

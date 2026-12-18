@@ -415,17 +415,27 @@ class _Ledger:
 class _Broker:
     """The platform as a run's client sees it, for one entry order and a close."""
 
-    def __init__(self, entry_status, cancel_takes=True, readable=True):
+    def __init__(
+        self, entry_status, cancel_takes=True, readable=True, setting="live", close_to="live"
+    ):
         self.status = {"ENTRY7": entry_status}
         self.cancel_takes = cancel_takes
         self.readable = readable
+        self.setting = setting
+        self.close_to = close_to
         self.placed: list[dict] = []
         self.cancelled: list[str] = []
+
+    def analyzerstatus(self, **_ignored):
+        return {"status": "success", "data": {"analyze_mode": self.setting == "analyzer"}}
 
     def placeorder(self, **order):
         self.placed.append(order)
         self.status["CLOSE1"] = "complete"
-        return {"status": "success", "orderid": "CLOSE1"}
+        answer = {"status": "success", "orderid": "CLOSE1"}
+        if self.close_to == "analyzer":
+            answer["mode"] = "analyze"
+        return answer
 
     def cancelorder(self, order_id, strategy):
         self.cancelled.append(order_id)
@@ -457,6 +467,7 @@ def _closing_session(child, broker):
     session.engine = SimpleNamespace(OrderFrame=lambda **frame: SimpleNamespace(**frame))
     session.options = SimpleNamespace(strategy_name=RUN, symbol="SBIN", exchange="NSE")
     session.product = "MIS"
+    session._destination = "live"
     return session
 
 
@@ -475,6 +486,38 @@ def test_a_fill_the_run_has_not_folded_yet_is_closed():
 
     assert [(one["action"], one["quantity"]) for one in broker.placed] == [("SELL", 50)]
     assert broker.cancelled == [], "a filled order was sent a cancellation"
+
+
+def test_a_close_is_not_sent_once_the_analyzer_setting_has_changed(capsys):
+    """THE CLOSE THAT READ AS DONE WHILE THE LIVE POSITION STAYED OPEN.
+
+    The entry went live, the analyzer was turned on, and Stop sent the close to
+    the sandbox, which filled it at once: the run said it held nothing and left.
+    """
+    child = _child_program()
+    broker = _Broker("complete", setting="analyzer")
+    session = _closing_session(child, broker)
+
+    assert session.flatten(wait_seconds=1.0) is False
+
+    assert broker.placed == [], "the close was sent to a destination the entry never went to"
+    said = capsys.readouterr().out
+    assert "not sent" in said
+    assert "Closed" not in said
+
+
+def test_a_close_answered_from_the_other_destination_is_not_reported_closed(capsys):
+    """The setting can change between reading it and sending the close."""
+    child = _child_program()
+    broker = _Broker("complete", setting="live", close_to="analyzer")
+    session = _closing_session(child, broker)
+
+    assert session.flatten(wait_seconds=1.0) is False
+
+    assert len(broker.placed) == 1
+    said = capsys.readouterr().out
+    assert "still open" in said
+    assert "Closed" not in said
 
 
 def test_a_resting_order_is_cancelled_before_the_run_measures_itself():

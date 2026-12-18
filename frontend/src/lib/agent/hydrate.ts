@@ -16,6 +16,9 @@
  * | `{type: 'viz', kind, spec, title, source}` | one entry of `viz` |
  * | `{type: 'usage', ...}` | `usage` |
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
+ * | `{type: 'engine_request', ...}` | one entry of `engineRequests`, never live again |
+ * | `{type: 'engine_request_resolved', ...}` | the outcome of that entry |
+ * | `{type: 'report', routine, run_id, run_chat, at, question?}` | `report` |
  *
  * **Usage lives in that sidecar and nowhere else**, which is the whole reason
  * this file exists: read the row without unpacking it and a reloaded turn shows
@@ -31,11 +34,13 @@
  *   chart at the end of the turn is the honest reading of what was kept, and
  *   guessing a position from the sidecar's order would put charts in places
  *   they were never drawn.
- * - **Only the last message may carry a pending confirmation.** Approving or
- *   rejecting a paused run resumes it, and the resumed run is persisted as its
- *   own message row, so a confirm entry with anything after it was already
- *   decided. Re-offering Approve on it would let the operator answer a question
- *   that has been answered.
+ * - **A stored confirmation is offered only while its request is open.** The
+ *   server lists what still waits on the trader with the chat; a confirm entry
+ *   whose run is not among them was decided, expired or ended at a restart.
+ *   Re-offering Approve on it would let the operator answer a question that
+ *   has been answered. Without that list, only the last message may offer one.
+ * - **A report is outside text.** It is what a routine's run found, shown
+ *   with its routine's name and time, and the bot reads it as such.
  * - **Every field is read defensively.** `ag_message.notices` is free-form JSON
  *   written by whatever frame vocabulary was live when the turn ran, so an
  *   older row can be missing a field a newer renderer reads. A missing token
@@ -43,14 +48,32 @@
  *   a conversation the operator wanted to re-read.
  */
 
-import type { ChatMessage, MessageNotice, NoticeLevel, ToolCall, UsageBilling } from '@/api/agent'
+import type {
+  ChatMessage,
+  CompactionBy,
+  InboxItem,
+  MessageNotice,
+  NoticeLevel,
+  ToolCall,
+  UsageBilling,
+} from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
+import { type AgentEngineRequest, readEngineRequest, withResolution } from './engineRequests'
+import { failureOf } from './failedActions'
+import { readMcpApp } from './mcpApps/app'
+import { readMedia } from './media'
+import { isMessageOrigin } from './openings'
+import { type AgentQuestionSet, readQuestionSet } from './questions'
+import { type AgentReport, readReport } from './reports'
+import { writtenAt } from './timeStamps'
 import {
+  type AgentBackup,
+  type AgentCompaction,
   type AgentMessage,
   type AgentNotice,
   type AgentPendingConfirm,
-  type AgentRole,
   type AgentUsage,
+  compactionMessage,
   createAgentMessage,
 } from './useAgentStream'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from './viz'
@@ -89,7 +112,7 @@ function toLevel(value: unknown): NoticeLevel {
 /**
  * Which billing path a stored turn took, when the row records one.
  *
- * Read strictly against the two known values rather than passed through, so a
+ * Read strictly against the known values rather than passed through, so a
  * row carrying anything else falls back to unknown and the badge says what it
  * always said. Guessing `subscription` from an unrecognised value would tell an
  * operator a turn was covered by a plan when nobody said it was.
@@ -98,7 +121,7 @@ function toLevel(value: unknown): NoticeLevel {
  * @returns The billing path, or undefined when the row predates the field.
  */
 function toBilling(value: unknown): UsageBilling | undefined {
-  return value === 'subscription' || value === 'metered' ? value : undefined
+  return value === 'subscription' || value === 'metered' || value === 'engine' ? value : undefined
 }
 
 /**
@@ -131,6 +154,31 @@ function toUsage(entry: Extract<MessageNotice, { type: 'usage' }>): AgentUsage {
     // Omitted rather than set to undefined when the row has none, so an older
     // message hydrates to exactly the object shape it did before this existed.
     ...(billing ? { billing } : {}),
+    ...contextOf(entry),
+  }
+}
+
+/** The context reading of a usage entry, or nothing for a row stored without one. */
+function contextOf(
+  entry: Pick<AgentUsage, 'context_tokens' | 'context_window'>
+): Pick<AgentUsage, 'context_tokens' | 'context_window'> {
+  const tokens = toMeasure(entry.context_tokens)
+  if (tokens === null) return {}
+  return { context_tokens: tokens, context_window: toMeasure(entry.context_window) }
+}
+
+const COMPACTED_BY: readonly CompactionBy[] = ['auto', 'manual', 'engine', 'fresh']
+
+function toCompactedBy(value: unknown): CompactionBy {
+  return COMPACTED_BY.find((by) => by === value) ?? 'auto'
+}
+
+/** A stored `compaction` row: a summary of the turns before it, OpenAlgo's or an engine's. */
+export function hydrateCompaction(row: ChatMessage): AgentMessage {
+  const meta = (row.notices ?? []).find((entry) => entry?.type === 'compaction')
+  return {
+    ...compactionMessage(row.id, toCompactedBy(meta?.by), toText(row.content)),
+    at: writtenAt(row.created_at),
   }
 }
 
@@ -148,6 +196,8 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
   const tools: ToolCall[] = []
   for (const entry of stored) {
     if (!entry) continue
+    const media = readMedia(entry.media)
+    const app = readMcpApp(entry.app)
     tools.push({
       id: toText(entry.id),
       name: toText(entry.name),
@@ -155,6 +205,14 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       ok: typeof entry.ok === 'boolean' ? entry.ok : undefined,
       result: entry.result,
       duration: toMeasure(entry.duration),
+      ...(entry.loaded === true ? { loaded: true } : {}),
+      ...(entry.misnamed === true ? { misnamed: true } : {}),
+      ...(entry.declined === true ? { declined: true } : {}),
+      ...(entry.writes === true ? { writes: true } : {}),
+      ...failureOf(entry),
+      ...(media.length > 0 ? { media } : {}),
+      ...(app ? { app } : {}),
+      ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }
   return tools
@@ -164,15 +222,16 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
  * One stored row as a thread message.
  *
  * @param row - The message as `GET /agent/api/conversations/<id>` returned it.
- * @param isLast - Whether this is the newest message in the conversation. Only
- *   the newest may re-offer a paused confirmation; see the module docstring.
+ * @param offers - Whether a paused confirmation of this run may be offered
+ *   again; see the module docstring.
  * @returns The message, in the same shape the live stream produces.
  */
-function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
+function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): AgentMessage {
+  if (row.role === 'compaction') return hydrateCompaction(row)
   // 'system' and 'tool' are in the column's vocabulary but nothing writes them
   // today. Rendering an unexpected role as an assistant turn shows its content;
   // dropping it would lose the row without saying so.
-  const role: AgentRole = row.role === 'user' ? 'user' : 'assistant'
+  const role = row.role === 'user' ? 'user' : 'assistant'
 
   const content = toText(row.content)
   const notices: AgentNotice[] = []
@@ -181,6 +240,12 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
   let markup = ''
   let usage: AgentUsage | null = null
   let pending: AgentPendingConfirm | null = null
+  let engineRequests: AgentEngineRequest[] = []
+  let compaction: AgentCompaction | null = null
+  let quickModel: string | null = null
+  let backup: AgentBackup | null = null
+  let report: AgentReport | null = null
+  const questions: AgentQuestionSet[] = []
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -195,7 +260,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
           if (!item) continue
           attachments.push({
             name: toText(item.name),
-            kind: item.kind === 'image' ? 'image' : 'text',
+            kind: item.kind === 'image' || item.kind === 'pdf' ? item.kind : 'text',
             mime: toText(item.mime),
             size: toCount(item.size),
           })
@@ -208,10 +273,26 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
         notices.push({ level: 'error', message: toText(entry.message) })
         break
       case 'ui':
-        // The stored entry is the whole accumulated markup, not a delta, and
-        // a turn keeps at most one. Concatenating rather than replacing costs
-        // nothing and survives a row that somehow holds two.
-        markup += toText(entry.content)
+        // A stored entry with a view id is a view of its own, in the order it
+        // was drawn. One without is the single view an older server kept.
+        if (entry.view) {
+          viz.push({
+            kind: OPENUI_VIZ,
+            spec: openUiSpec(
+              toText(entry.content),
+              toText(entry.view),
+              entry.state && typeof entry.state === 'object' && !Array.isArray(entry.state)
+                ? entry.state
+                : undefined,
+              entry.pages
+            ),
+            title: '',
+            source: '',
+            at: content.length,
+          })
+        } else {
+          markup += toText(entry.content)
+        }
         break
       case 'viz':
         viz.push({
@@ -230,7 +311,7 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
         usage = toUsage(entry)
         break
       case 'confirm':
-        pending = isLast
+        pending = offers(toText(entry.run_id))
           ? {
               runId: toText(entry.run_id),
               sessionId: toText(entry.session_id),
@@ -238,6 +319,37 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
             }
           : null
         break
+      case 'report':
+        report = readReport(entry)
+        if (report?.question) questions.push(report.question)
+        break
+      case 'engine_request':
+        engineRequests.push({
+          request: readEngineRequest(entry),
+          outcome: { status: 'ended' },
+          at: content.length,
+          vizBefore: viz.length,
+        })
+        break
+      case 'engine_request_resolved':
+        engineRequests = withResolution(engineRequests, entry)
+        break
+      case 'compaction':
+        compaction = { by: toCompactedBy(entry.by), summary: '' }
+        break
+      case 'quick_model':
+        quickModel = toText(entry.model) || null
+        break
+      case 'backup_model': {
+        const model = toText(entry.model)
+        backup = model ? { model, reason: toText(entry.reason) } : null
+        break
+      }
+      case 'question': {
+        const asked = readQuestionSet(entry)
+        if (asked) questions.push(asked)
+        break
+      }
     }
   }
 
@@ -263,9 +375,18 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
     viz,
     usage,
     pending,
+    engineRequests,
+    compaction,
+    quickModel,
+    backup,
+    questions,
+    report,
+    origin: isMessageOrigin(row.origin) ? row.origin : null,
+    sentMidTurn: row.sent_mid_turn === true,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,
+    at: writtenAt(row.created_at),
   })
 }
 
@@ -273,11 +394,24 @@ function hydrateMessage(row: ChatMessage, isLast: boolean): AgentMessage {
  * A stored conversation as the thread renders it.
  *
  * @param stored - The messages from `getConversation`, oldest first.
+ * @param open - What still waits on the trader in the chat, as
+ *   `getConversation` lists it. A paused run is offered again only while its
+ *   approval is among them; without the list, only on the newest message.
  * @returns The same turns as thread messages, oldest first, each carrying its
  *   tools, its notices and its usage.
  */
-export function hydrateMessages(stored: readonly ChatMessage[] | undefined): AgentMessage[] {
+export function hydrateMessages(
+  stored: readonly ChatMessage[] | undefined,
+  open?: readonly InboxItem[]
+): AgentMessage[] {
   if (!Array.isArray(stored)) return []
   const last = stored.length - 1
-  return stored.map((row, index) => hydrateMessage(row, index === last))
+  const waiting = new Set(
+    (open ?? [])
+      .filter((item) => item.kind === 'approval' && item.card.source !== 'engine')
+      .map((item) => item.run_id)
+  )
+  return stored.map((row, index) =>
+    hydrateMessage(row, (runId) => (open ? waiting.has(runId) : index === last))
+  )
 }

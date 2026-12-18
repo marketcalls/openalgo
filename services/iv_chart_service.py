@@ -3,10 +3,13 @@ IV Chart Service
 Calculates intraday Implied Volatility time series for option symbols.
 
 Uses historical OHLCV candle data and Black-76 model to compute IV at each
-candle's close price. Returns IV time series suitable for charting.
+candle's close price, off the forward that candle's own call and put imply.
+Returns IV time series suitable for charting.
 """
 
-from datetime import datetime, timedelta
+from bisect import bisect_left
+from datetime import date, datetime, timedelta
+from statistics import median
 
 import pandas as pd
 import pytz
@@ -15,7 +18,11 @@ from database.token_db_enhanced import fno_search_symbols
 from services.history_service import get_history
 from services.option_greeks_service import (
     DEFAULT_INTEREST_RATES,
+    at_or_above_no_arbitrage_bound,
+    black76_implied_volatility,
+    iv_too_high_for_time_left,
     parse_option_symbol,
+    theoretical_delta,
 )
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
@@ -24,8 +31,10 @@ from services.option_symbol_service import (
     find_atm_strike_from_actual,
     get_available_strikes,
     get_option_exchange,
+    no_underlying_future_message,
     resolve_underlying_quote,
 )
+from services.parity_forward import ATM_PAIR, UNDERLYING, checked_forward
 from services.quotes_service import get_quotes
 from services.strategy_chart_service import (
     _cap_last_n_trading_dates,
@@ -52,6 +61,15 @@ NSE_INDEX_SYMBOLS = {
 
 BSE_INDEX_SYMBOLS = {"SENSEX", "BANKEX", "SENSEX50"}
 
+# forward_source of a candle priced at a ratio taken from other candles' pairs.
+CARRIED_RATIO = "carried_ratio"
+# A carried ratio is the median of this many pairs, so one pair that the
+# underlying vouches for but that is still off cannot set it.
+PAIRS_IN_A_CARRIED_RATIO = 5
+# A session carries its own ratio once this many of its candles gave one: with
+# fewer, one pair that is off would set the ratio of every other candle in it.
+PAIRS_FOR_A_SESSION_RATIO = 3
+
 
 def calculate_time_to_expiry_at(candle_time, expiry):
     """
@@ -66,7 +84,8 @@ def calculate_time_to_expiry_at(candle_time, expiry):
         expiry: datetime of option expiry (naive, IST)
 
     Returns:
-        Tuple of (time_in_years, time_in_days)
+        Tuple of (time_in_years, time_in_days): the time left to the expiry
+        cut-off, or (0.0, 0.0) at and after it.
     """
     if expiry <= candle_time:
         return 0.0, 0.0
@@ -74,11 +93,6 @@ def calculate_time_to_expiry_at(candle_time, expiry):
     time_delta = expiry - candle_time
     days_to_expiry = time_delta.total_seconds() / (60 * 60 * 24)
     years_to_expiry = days_to_expiry / 365.0
-
-    # Minimum threshold to avoid numerical issues
-    if years_to_expiry < 0.0001:
-        years_to_expiry = 0.0001
-        days_to_expiry = years_to_expiry * 365.0
 
     return years_to_expiry, days_to_expiry
 
@@ -191,18 +205,18 @@ def get_iv_chart_data(
                 )
             underlying_quote_symbol = _perp[0]["symbol"]
         elif exchange.upper() in NO_SPOT_EXCHANGES:
-            # MCX and the currency segments have no tradable spot: the near-month
-            # future is the pricing reference. Without this the quote is fetched
-            # for a symbol that does not exist and the tool renders empty.
-            _resolved = resolve_underlying_quote(base_symbol, exchange.upper())
+            # MCX and the currency segments have no tradable spot: the future
+            # this expiry's options are written on is the pricing reference.
+            # Without this the quote is fetched for a symbol that does not
+            # exist and the tool renders empty.
+            _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry_date)
             if _resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{exchange.upper()}"
+                        "message": no_underlying_future_message(
+                            base_symbol, exchange, expiry_date
                         ),
                     },
                     404,
@@ -307,43 +321,27 @@ def get_iv_chart_data(
 
         series_results = []
 
-        # Step 8: Calculate IV for CE
-        if not df_ce.empty:
-            df_ce = _convert_timestamp_to_ist(df_ce)
-            if df_ce is not None:
-                ce_iv_data = _calculate_iv_series(
-                    df_option=df_ce,
+        # Step 8: Calculate IV for CE and PE
+        df_ce = None if df_ce.empty else _convert_timestamp_to_ist(df_ce)
+        df_pe = None if df_pe.empty else _convert_timestamp_to_ist(df_pe)
+        forwards = _forwards_by_candle(df_ce, df_pe, df_underlying, strike, expiry_dt)
+        for option_type, symbol, df_option in (("CE", ce_symbol, df_ce), ("PE", pe_symbol, df_pe)):
+            if df_option is None:
+                continue
+            series_results.append({
+                "symbol": symbol,
+                "option_type": option_type,
+                "strike": strike,
+                "iv_data": _calculate_iv_series(
+                    df_option=df_option,
                     df_underlying=df_underlying,
                     strike=strike,
                     expiry_dt=expiry_dt,
-                    flag="c",
+                    flag="c" if option_type == "CE" else "p",
                     interest_rate=interest_rate_decimal,
-                )
-                series_results.append({
-                    "symbol": ce_symbol,
-                    "option_type": "CE",
-                    "strike": strike,
-                    "iv_data": ce_iv_data,
-                })
-
-        # Step 9: Calculate IV for PE
-        if not df_pe.empty:
-            df_pe = _convert_timestamp_to_ist(df_pe)
-            if df_pe is not None:
-                pe_iv_data = _calculate_iv_series(
-                    df_option=df_pe,
-                    df_underlying=df_underlying,
-                    strike=strike,
-                    expiry_dt=expiry_dt,
-                    flag="p",
-                    interest_rate=interest_rate_decimal,
-                )
-                series_results.append({
-                    "symbol": pe_symbol,
-                    "option_type": "PE",
-                    "strike": strike,
-                    "iv_data": pe_iv_data,
-                })
+                    forwards=forwards,
+                ),
+            })
 
         if not series_results:
             return (
@@ -382,7 +380,191 @@ def get_iv_chart_data(
         return False, {"status": "error", "message": str(e)}, 500
 
 
-def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, interest_rate):
+def _traded(candle: pd.Series) -> bool:
+    """
+    Whether an option's candle holds a trade.
+
+    A broker that sends a candle for an interval without one repeats the last
+    price with no volume.
+    """
+    return float(candle["close"]) > 0 and float(candle.get("volume") or 0) > 0
+
+
+def _pair_ratios(
+    df_ce: pd.DataFrame | None,
+    df_pe: pd.DataFrame | None,
+    closes: pd.Series,
+    strike: float,
+    expiry_dt: datetime,
+) -> dict[pd.Timestamp, float]:
+    """
+    Forward-to-underlying ratio of every candle that gives its own forward.
+
+    That is a candle in which the call and the put both traded, whose pair's
+    forward, strike + call - put, the underlying's close vouches for by the
+    option chain's allowance.
+    """
+    ratios: dict[pd.Timestamp, float] = {}
+    if df_ce is None or df_pe is None:
+        return ratios
+    for ts in df_ce.index.intersection(df_pe.index).intersection(closes.index):
+        ce_candle, pe_candle = df_ce.loc[ts], df_pe.loc[ts]
+        if not (_traded(ce_candle) and _traded(pe_candle)):
+            continue
+        years_to_expiry, _ = calculate_time_to_expiry_at(ts.replace(tzinfo=None), expiry_dt)
+        pair = {
+            "strike": strike,
+            "ce": {"ltp": float(ce_candle["close"])},
+            "pe": {"ltp": float(pe_candle["close"])},
+        }
+        checked = checked_forward([pair], strike, closes[ts], years_to_expiry)
+        if checked is not None and checked.source == ATM_PAIR:
+            ratios[ts] = checked.price / closes[ts]
+    return ratios
+
+
+def _median_near(ratios: list[float], position: int) -> float:
+    """
+    Median of the PAIRS_IN_A_CARRIED_RATIO ratios nearest a position in a
+    session's time-ordered ratios: the last ones before it, topped up with the
+    first ones after it when fewer came before.
+    """
+    start = max(0, position - PAIRS_IN_A_CARRIED_RATIO)
+    return median(ratios[start : start + PAIRS_IN_A_CARRIED_RATIO])
+
+
+def _forwards_by_candle(
+    df_ce: pd.DataFrame | None,
+    df_pe: pd.DataFrame | None,
+    df_underlying: pd.DataFrame,
+    strike: float,
+    expiry_dt: datetime,
+) -> pd.DataFrame:
+    """
+    The Black-76 forward of every underlying candle, and where it came from.
+
+    A candle that gives its own forward (see _pair_ratios) is priced off it:
+    ATM_PAIR. Any other candle takes the underlying's close at the median
+    forward-to-underlying ratio of the nearest candles of its own session that
+    gave one, the ones before it first: CARRIED_RATIO. A session in which fewer
+    than PAIRS_FOR_A_SESSION_RATIO candles gave one takes the ratio of the last
+    ones of the nearest earlier session that has that many, or of the first ones
+    of the nearest later one. With no such session in the chart the forward is
+    the underlying's close: UNDERLYING. On daily candles every session is one
+    candle, so a day without its own pair reads off the underlying.
+
+    Args:
+        df_ce: DataFrame with the call's OHLCV (datetime index in IST), or None
+        df_pe: DataFrame with the put's OHLCV (datetime index in IST), or None
+        df_underlying: DataFrame with underlying OHLCV (datetime index in IST)
+        strike: Strike price of both legs
+        expiry_dt: Expiry datetime (naive, IST)
+
+    Returns:
+        DataFrame on the underlying's index with the forward ("price") and its
+        "source"
+    """
+    closes = df_underlying["close"].astype(float)
+    ratios = _pair_ratios(df_ce, df_pe, closes, strike, expiry_dt)
+    pair_times: dict[date, list[pd.Timestamp]] = {ts.date(): [] for ts in closes.index}
+    for ts in sorted(ratios):
+        pair_times[ts.date()].append(ts)
+    session_ratios = {day: [ratios[ts] for ts in times] for day, times in pair_times.items()}
+    sessions = sorted(pair_times)
+    own_ratio = {day for day in sessions if len(pair_times[day]) >= PAIRS_FOR_A_SESSION_RATIO}
+
+    def borrowed_ratio(day: date) -> float | None:
+        earlier = [other for other in sessions if other < day and other in own_ratio]
+        if earlier:
+            last = session_ratios[earlier[-1]]
+            return _median_near(last, len(last))
+        later = [other for other in sessions if other > day and other in own_ratio]
+        if later:
+            return _median_near(session_ratios[later[0]], 0)
+        return None
+
+    borrowed = {day: borrowed_ratio(day) for day in sessions if day not in own_ratio}
+    prices: list[float] = []
+    sources: list[str] = []
+    for ts, close in closes.items():
+        day = ts.date()
+        if ts in ratios:
+            ratio, source = ratios[ts], ATM_PAIR
+        elif day in own_ratio:
+            position = bisect_left(pair_times[day], ts)
+            ratio, source = _median_near(session_ratios[day], position), CARRIED_RATIO
+        elif (carried := borrowed[day]) is not None:
+            ratio, source = carried, CARRIED_RATIO
+        else:
+            ratio, source = 1.0, UNDERLYING
+        prices.append(close * ratio)
+        sources.append(source)
+    return pd.DataFrame({"price": prices, "source": sources}, index=closes.index)
+
+
+def _candle_iv_and_greeks(
+    option_close: float,
+    forward: float,
+    strike: float,
+    years_to_expiry: float,
+    interest_rate: float,
+    flag: str,
+) -> dict[str, float | None]:
+    """
+    IV in percent and Greeks of one candle, each None where it cannot be solved.
+
+    A price at or above the no-arbitrage bound, or whose IV is more than the
+    time left can carry (iv_too_high_for_time_left), has IV None and the Greeks
+    of a leg worth its intrinsic value, as in the Greeks API.
+    """
+    from opengreeks import black76
+
+    unsolved: dict[str, float | None] = {
+        "iv": None,
+        "delta": None,
+        "gamma": None,
+        "theta": None,
+        "vega": None,
+    }
+    if not (years_to_expiry > 0 and option_close > 0 and forward > 0):
+        return unsolved
+    intrinsic_only: dict[str, float | None] = {
+        "iv": None,
+        "delta": theoretical_delta(flag, forward, strike),
+        "gamma": 0.0,
+        "theta": 0.0,
+        "vega": 0.0,
+    }
+    if at_or_above_no_arbitrage_bound(
+        option_close, forward, strike, interest_rate, years_to_expiry, flag
+    ):
+        return intrinsic_only
+    try:
+        sigma = black76_implied_volatility(
+            option_close, forward, strike, interest_rate, years_to_expiry, flag
+        )
+    except Exception:
+        # No time value, or the solver did not converge.
+        return unsolved
+    if iv_too_high_for_time_left(sigma, years_to_expiry):
+        return intrinsic_only
+    solved = {**unsolved, "iv": round(sigma * 100.0, 2)}
+    if sigma <= 0:
+        return solved
+    args = (flag, forward, strike, years_to_expiry, interest_rate, sigma)
+    try:
+        return {
+            **solved,
+            "delta": round(black76.delta(*args), 4),
+            "gamma": round(black76.gamma(*args), 6),
+            "theta": round(black76.theta(*args), 4),
+            "vega": round(black76.vega(*args), 4),
+        }
+    except Exception:
+        return solved
+
+
+def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, interest_rate, forwards):
     """
     Calculate IV at each candle timestamp by aligning option and underlying data.
 
@@ -393,26 +575,13 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         expiry_dt: Expiry datetime (naive, IST)
         flag: "c" for call, "p" for put
         interest_rate: Decimal interest rate (e.g., 0.0 for 0%)
+        forwards: The Black-76 forward of each underlying candle and its
+            source, from _forwards_by_candle
 
     Returns:
-        List of dicts with time (unix seconds), iv, option_price, underlying_price
+        List of dicts with time (unix seconds), iv, the Greeks, option_price,
+        underlying_price, forward_price and forward_source
     """
-    from opengreeks.black76 import (
-        delta as black_delta,
-    )
-    from opengreeks.black76 import (
-        gamma as black_gamma,
-    )
-    from opengreeks.black76 import (
-        implied_volatility as black_iv,
-    )
-    from opengreeks.black76 import (
-        theta as black_theta,
-    )
-    from opengreeks.black76 import (
-        vega as black_vega,
-    )
-
     iv_data = []
 
     # Align on common timestamps using inner join
@@ -427,50 +596,19 @@ def _calculate_iv_series(df_option, df_underlying, strike, expiry_dt, flag, inte
         candle_time_naive = ts.replace(tzinfo=None)
         years_to_expiry, _ = calculate_time_to_expiry_at(candle_time_naive, expiry_dt)
 
-        iv_value = None
-        delta_value = None
-        gamma_value = None
-        theta_value = None
-        vega_value = None
-
-        if years_to_expiry > 0 and option_close > 0 and underlying_close > 0:
-            try:
-                iv_decimal = black_iv(
-                    option_close,
-                    underlying_close,
-                    strike,
-                    interest_rate,
-                    years_to_expiry,
-                    flag,
-                )
-                iv_value = round(iv_decimal * 100.0, 2)
-
-                # Calculate Greeks using the computed IV
-                if iv_decimal > 0:
-                    try:
-                        delta_value = round(black_delta(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                        gamma_value = round(black_gamma(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 6)
-                        theta_value = round(black_theta(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                        vega_value = round(black_vega(flag, underlying_close, strike, years_to_expiry, interest_rate, iv_decimal), 4)
-                    except Exception:
-                        pass
-            except Exception:
-                # IV calculation failed (deep ITM, no time value, etc.)
-                iv_value = None
-
-        # Convert timestamp to Unix seconds (UTC) for lightweight-charts
-        unix_seconds = int(ts.timestamp())
-
-        iv_data.append({
-            "time": unix_seconds,
-            "iv": iv_value,
-            "delta": delta_value,
-            "gamma": gamma_value,
-            "theta": theta_value,
-            "vega": vega_value,
-            "option_price": option_close,
-            "underlying_price": underlying_close,
-        })
+        forward = float(forwards.at[ts, "price"])
+        iv_data.append(
+            {
+                "time": int(ts.timestamp()),
+                **_candle_iv_and_greeks(
+                    option_close, forward, strike, years_to_expiry, interest_rate, flag
+                ),
+                "option_price": option_close,
+                "underlying_price": underlying_close,
+                "forward_price": round(forward, 4),
+                "forward_source": forwards.at[ts, "source"],
+            }
+        )
 
     return iv_data
 
@@ -504,18 +642,18 @@ def get_default_symbols(underlying, exchange, expiry_date, api_key):
                 )
             underlying_quote_symbol = _perp[0]["symbol"]
         elif exchange.upper() in NO_SPOT_EXCHANGES:
-            # MCX and the currency segments have no tradable spot: the near-month
-            # future is the pricing reference. Without this the quote is fetched
-            # for a symbol that does not exist and the tool renders empty.
-            _resolved = resolve_underlying_quote(base_symbol, exchange.upper())
+            # MCX and the currency segments have no tradable spot: the future
+            # this expiry's options are written on is the pricing reference.
+            # Without this the quote is fetched for a symbol that does not
+            # exist and the tool renders empty.
+            _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry_date)
             if _resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{exchange.upper()}"
+                        "message": no_underlying_future_message(
+                            base_symbol, exchange, expiry_date
                         ),
                     },
                     404,

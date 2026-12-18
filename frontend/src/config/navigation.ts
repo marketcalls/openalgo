@@ -1,6 +1,7 @@
 import {
   BarChart3,
   Bell,
+  BellRing,
   BookOpen,
   Bot,
   Boxes,
@@ -17,8 +18,7 @@ import {
   Layers,
   LayoutDashboard,
   type LucideIcon,
-  MessageCircle,
-  MessageSquare,
+  MonitorSmartphone,
   Search,
   Settings,
   TrendingUp,
@@ -48,6 +48,7 @@ export const navItems: NavItem[] = [
   { href: '/tradebook', label: 'Tradebook', icon: FileText, collapseBelow: 'lg' },
   { href: '/positions', label: 'Positions', icon: TrendingUp },
   { href: '/trading', label: 'Trading', icon: CandlestickChart, collapseBelow: 'lg' },
+  { href: '/agent', label: 'Agent', icon: Bot, collapseBelow: 'lg' },
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
   { href: '/strategy', label: 'Strategies', icon: Boxes, collapseBelow: 'xl' },
   { href: '/logs', label: 'Logs', icon: FileBarChart, collapseBelow: 'xl' },
@@ -76,14 +77,12 @@ export const profileMenuItems: NavItem[] = [
   // main navbar on that understanding and a test pins the adjacency, so a new
   // entry goes after it rather than between the two.
   { href: '/action-center', label: 'Action Center', icon: Bell },
-  // Agent Config is NOT here. It lives under /admin with the other
-  // configuration surfaces. The chat header carries its own settings control,
-  // so a configured /agent still has a route back to its settings without this
-  // menu holding one.
-  { href: '/agent', label: 'Agent', icon: Bot },
+  // Phones and TVs signed in with a code; opens before a broker login.
+  { href: '/devices', label: 'Connected devices', icon: MonitorSmartphone },
   { href: '/master-contract', label: 'Master Contract', icon: FileStack },
-  { href: '/telegram', label: 'Telegram Bot', icon: MessageSquare },
-  { href: '/whatsapp', label: 'WhatsApp Bot', icon: MessageCircle },
+  // One entry for every alert channel. /alerts links to the Telegram,
+  // WhatsApp, Slack and Discord pages, so none needs an entry of its own.
+  { href: '/alerts', label: 'Alerts', icon: BellRing },
   { href: '/holdings', label: 'Holdings', icon: ClipboardList },
   { href: '/flow', label: 'Flow Editor', icon: Workflow },
   { href: '/scalping', label: 'Scalping', icon: Zap },

@@ -26,6 +26,7 @@ import {
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
+import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
 import { WebSocketTesterPanel } from '@/components/playground/WebSocketTesterPanel'
 import { Badge } from '@/components/ui/badge'
@@ -65,14 +66,6 @@ interface OpenTab {
   endpoint: Endpoint
   requestBody: string
   modified: boolean
-}
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
 }
 
 interface SyntaxToken {
@@ -225,10 +218,14 @@ export default function Playground() {
   const [playgroundMode, setPlaygroundMode] = useState<'rest' | 'websocket'>('rest')
   const [wsInitialMessage, setWsInitialMessage] = useState<string>('')
 
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no stale reply can land, and a failure keeps the page's own address
   useEffect(() => {
     // Fetch host server config
     fetch('/api/config/host', { credentials: 'include' })
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error('host config unavailable')
+        return res.json()
+      })
       .then((data) => {
         if (data.host_server) {
           setHostServer(data.host_server)
@@ -239,7 +236,7 @@ export default function Playground() {
       })
   }, [])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time load on mount; loadApiKey/loadEndpoints are stable per-render fetchers and must not refire when their closures are recreated.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time load on mount; loadApiKey/loadEndpoints are stable per-render fetchers and must not refire when their closures are recreated. // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no stale reply can land; both loaders check response.ok
   useEffect(() => {
     loadApiKey()
     loadEndpoints()
@@ -470,6 +467,7 @@ export default function Playground() {
       // Restart the clock here so the displayed time covers only the API
       // request itself, not the CSRF token fetch above.
       startTime = Date.now()
+      // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the playground shows whatever the endpoint answered, failures included, next to its status code (setResponseStatus below); reading an error body is its purpose
       const response = await fetch(fetchUrl, options)
       const elapsed = Date.now() - startTime
 
@@ -860,10 +858,10 @@ export default function Playground() {
 
                       {!collapsedCategories.has(category) && (
                         <div className="mt-0.5 space-y-0.5">
-                          {eps.map((endpoint, idx) => (
+                          {eps.map((endpoint) => (
                             <button
                               type="button"
-                              key={idx}
+                              key={`${endpoint.method} ${endpoint.path} ${endpoint.name}`}
                               className={cn(
                                 'w-full flex items-center gap-2 px-2 py-1 rounded text-left text-xs hover:bg-accent/50',
                                 activeTab?.endpoint.path === endpoint.path &&

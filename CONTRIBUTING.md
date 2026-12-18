@@ -68,7 +68,7 @@ OpenAlgo uses a **Python Flask** backend with a **React 19** single-page applica
 - **TanStack Query 5** - Server state management
 - **Zustand 5** - Client state management
 - **React Router 7** - Client-side routing
-- **Plotly.js / Lightweight Charts** - Data visualization
+- **Plotly.js / OpenAlgo Charts** - Data visualization
 - **Socket.IO Client** - Real-time communication
 - **Biome.js** - Fast linter and formatter
 - **Vitest** - Unit testing framework
@@ -106,7 +106,7 @@ OpenAlgo uses a **Python Flask** backend with a **React 19** single-page applica
 Before you begin, make sure you have the following installed:
 
 - **Python 3.12+** - [Download Python](https://www.python.org/downloads/)
-- **Node.js (frontend contributors only)** - [Download Node.js](https://nodejs.org/). The `engines` field in `frontend/package.json` is the source of truth: `>=20.20.0 || >=22.22.0 || >=24.13.0`. Node below 20.20.0 will emit an `EBADENGINE` warning on `npm install`. Skip this if you are working on the backend or documentation.
+- **Node.js (frontend contributors only)** - [Download Node.js](https://nodejs.org/). The `engines` field in `frontend/package.json` is the source of truth: `^22.23.4 || ^24.22.1 || >=26.12.1`. Use a version in one of those supported ranges. Skip this if you are working on the backend or documentation.
 - **Git** - [Download Git](https://git-scm.com/downloads)
 - **Code Editor** - VS Code recommended with extensions:
   - Python
@@ -119,7 +119,7 @@ Before you begin, make sure you have the following installed:
 
 ```bash
 # Clone the repository
-git clone https://github.com/marketcalls/openalgo.git
+git clone --filter=blob:none https://github.com/marketcalls/openalgo.git
 cd openalgo
 
 # Install uv package manager (if not already installed)
@@ -133,29 +133,48 @@ uv sync
 
 # Only if you are changing frontend code:
 cd frontend
-npm install
+OPENUI_TELEMETRY_DISABLED=1 npm install
 npm run build
 cd ..
 ```
+
+`OPENUI_TELEMETRY_DISABLED=1` stops `@openuidev/lang-core` from sending installation telemetry from its postinstall script. In PowerShell, run `$env:OPENUI_TELEMETRY_DISABLED = "1"` first instead.
 
 > [!IMPORTANT]
 > **Always use `uv run` to run Python commands.** Never use global Python or manually manage virtual environments. The `uv` tool automatically creates and manages a `.venv` for the project.
 
 ### Configure Environment
 
-```bash
-# Copy the sample environment file
-cp .sample.env .env
+A first start with `uv run app.py` creates `.env` from `.sample.env` and replaces
+the public sample placeholders for `APP_KEY`, `API_KEY_PEPPER` and `FERNET_SALT`
+with fresh random installation secrets when there is no existing database. The
+console then prints:
 
-# Generate secure random keys for APP_KEY and API_KEY_PEPPER:
-uv run python -c "import secrets; print(secrets.token_hex(32))"
-
-# Edit .env and update:
-# 1. APP_KEY (paste generated key)
-# 2. API_KEY_PEPPER (paste another generated key)
-# 3. VALID_BROKERS (comma-separated list of brokers to enable)
-# 4. Broker API credentials
 ```
+Created .env from .sample.env with new security keys (APP_KEY, API_KEY_PEPPER,
+FERNET_SALT). Keep it private and back it up: those keys protect your data.
+```
+
+You do not need to generate or paste any secrets for a normal setup. A
+`[OpenAlgo first-run setup]` message instead means you copied `.sample.env` to
+`.env` yourself and startup replaced the placeholders in place; both messages
+describe a successful first run.
+
+The placeholder values are safe only on a fresh installation before its first
+boot. They are public, so they protect nothing, and there is no stored data for
+them to unlock yet. Once OpenAlgo rotates them, `.env` holds the real
+installation secrets: keep it private, never commit it, and never paste its
+values into issues, logs or screenshots.
+
+Sign in, open **Select Broker → Configure**, and save the broker keys.
+`VALID_BROKERS` must remain set even if the broker credential fields are empty.
+Existing `.env` broker configuration retains precedence for that broker.
+
+For an existing installation, retain its `.env` and database together. Do not
+generate replacement installation secrets merely to upgrade. See the
+[setup guide](docs/userguide/05-first-time-setup/README.md) for the current flow
+and for the one case that needs manual values, a `.env` that OpenAlgo cannot
+write.
 
 > [!NOTE]
 > **Static IP whitelisting:** Many Indian brokers require you to whitelist a static IP address when generating API keys and secrets. If you are developing locally, you may need to whitelist your public IP. For cloud/VPS deployments, use the server's static IP. Check your broker's API documentation for specific requirements.
@@ -244,7 +263,7 @@ openalgo/
 │   ├── auth.py               # Authentication routes
 │   ├── react_app.py          # Serves React SPA from frontend/dist/
 │   └── ...
-├── broker/                   # Broker integrations (36 plugins)
+├── broker/                   # Broker integrations (38 plugins)
 │   ├── zerodha/              # Reference implementation
 │   ├── dhan/                 # Modern API design
 │   ├── angel/                # AngelOne integration
@@ -279,7 +298,7 @@ openalgo/
 ```bash
 # Fork the repository on GitHub (click Fork button)
 # Clone your fork
-git clone https://github.com/YOUR_USERNAME/openalgo.git
+git clone --filter=blob:none https://github.com/YOUR_USERNAME/openalgo.git
 cd openalgo
 
 # Add upstream remote
@@ -312,7 +331,7 @@ upgrade path for a deployment.
 **For contributors:**
 - **Do not commit `frontend/dist/` yourself.** CI owns that directory. The `.gitignore` entry does not protect you here, because those files are already tracked: a local `npm run build` modifies them and `git add .` stages the result. Check `git status` and run `git restore frontend/dist` before committing. A hand-built `dist/` in a pull request is review noise that conflicts on merge.
 - **Backend and documentation contributors:** nothing to do here. The UI in your clone is already built.
-- **Frontend contributors:** run `cd frontend && npm install && npm run build` (or `npm run dev`) to see your changes locally, and commit only your `frontend/src/` sources.
+- **Frontend contributors:** run `cd frontend && OPENUI_TELEMETRY_DISABLED=1 npm install && npm run build` (or `npm run dev`) to see your changes locally, and commit only your `frontend/src/` sources.
 - **Feature branches CI has not built** may carry a stale or missing `dist/`. Rebase onto recent `main`, or build locally.
 
 ### 3. Create a Feature Branch
@@ -539,7 +558,7 @@ More advanced contributions:
 
 3. **React Frontend Features**
    - Build new pages or components
-   - Add data visualizations with Plotly/Lightweight Charts
+   - Add data visualizations with Plotly/OpenAlgo Charts
    - Improve real-time updates via Socket.IO
 
 4. **Performance Optimization**
@@ -1010,9 +1029,11 @@ tests not run (Markdown-only change)" when applicable.
    # Bad - Never do this!
    API_KEY = 'abc123xyz'
 
-   # Good - Use environment variables
+   # Read broker keys when called; each request can stage a different broker.
    import os
-   API_KEY = os.getenv('BROKER_API_KEY')
+
+   def broker_api_key():
+       return os.getenv('BROKER_API_KEY')
    ```
 
 2. **Validate all inputs at system boundaries**
@@ -1021,8 +1042,8 @@ tests not run (Markdown-only change)" when applicable.
        if data.get('quantity', 0) <= 0:
            raise ValueError('Quantity must be positive')
 
-       valid_types = ['MARKET', 'LIMIT', 'SL', 'SLM']
-       if data.get('order_type') not in valid_types:
+       valid_types = ['MARKET', 'LIMIT', 'SL', 'SL-M']
+       if data.get('pricetype') not in valid_types:
            raise ValueError('Invalid order type')
    ```
 
@@ -1056,16 +1077,15 @@ tests not run (Markdown-only change)" when applicable.
 
 2. **Use caching**
    ```python
-   from cachetools import TTLCache
+   from utils.thread_safe_cache import LockedTTLCache
 
-   symbol_cache = TTLCache(maxsize=1000, ttl=300)
+   symbol_cache = LockedTTLCache(maxsize=1000, ttl=300)
 
    def get_symbol_info(symbol):
-       if symbol in symbol_cache:
-           return symbol_cache[symbol]
-       info = fetch_symbol_from_db(symbol)
-       symbol_cache[symbol] = info
-       return info
+       return symbol_cache.get_or_load(symbol, lambda: fetch_symbol_from_db(symbol))
+
+   # After committing a symbol change:
+   # symbol_cache.invalidate(symbol)
    ```
 
 3. **Minimize API calls — use batch endpoints**
@@ -1111,14 +1131,14 @@ tests not run (Markdown-only change)" when applicable.
 #### Frontend Build Errors
 
 ```bash
-# Ensure a supported Node.js version: >=20.20.0, >=22.22.0 or >=24.13.0
+# Ensure Node.js matches frontend/package.json: ^22.23.4 || ^24.22.1 || >=26.12.1
 # (the engines field in frontend/package.json is the source of truth)
 node --version
 
 # Clean install
 cd frontend
 rm -rf node_modules
-npm install
+OPENUI_TELEMETRY_DISABLED=1 npm install
 npm run build
 
 # Check for TypeScript errors

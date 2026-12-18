@@ -34,6 +34,7 @@ import {
 } from '@/components/ui/table'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -97,6 +98,32 @@ function formatTime(timestamp: string): string {
     minute: '2-digit',
     second: '2-digit',
   })
+}
+
+/**
+ * One filter toggle. Defined at module scope so it keeps its identity across
+ * renders: a component declared inside the page is a new type on each render,
+ * and the button would be remounted, losing keyboard focus, on every toggle.
+ */
+function FilterChip({
+  label,
+  active,
+  onToggle,
+}: {
+  label: string
+  active: boolean
+  onToggle: () => void
+}) {
+  return (
+    <Button
+      variant={active ? 'default' : 'outline'}
+      size="sm"
+      className={cn('rounded-full', active && 'bg-pink-500 hover:bg-pink-600')}
+      onClick={onToggle}
+    >
+      {label}
+    </Button>
+  )
 }
 
 export default function TradeBook() {
@@ -270,26 +297,12 @@ export default function TradeBook() {
     sellTrades: sortedAndFilteredTrades.filter((t) => t.action === 'SELL').length,
   }
 
-  const FilterChip = ({
-    type,
-    value,
-    label,
-  }: {
-    type: keyof FilterState
-    value: string
-    label: string
-  }) => (
-    <Button
-      variant={filters[type].includes(value) ? 'default' : 'outline'}
-      size="sm"
-      className={cn(
-        'rounded-full',
-        filters[type].includes(value) && 'bg-pink-500 hover:bg-pink-600'
-      )}
-      onClick={() => toggleFilter(type, value)}
-    >
-      {label}
-    </Button>
+  const filterChip = (type: keyof FilterState, value: string, label: string) => (
+    <FilterChip
+      label={label}
+      active={filters[type].includes(value)}
+      onToggle={() => toggleFilter(type, value)}
+    />
   )
 
   return (
@@ -330,8 +343,8 @@ export default function TradeBook() {
                     Action
                   </Label>
                   <div className="flex flex-wrap gap-2">
-                    <FilterChip type="action" value="BUY" label="Buy" />
-                    <FilterChip type="action" value="SELL" label="Sell" />
+                    {filterChip('action', 'BUY', 'Buy')}
+                    {filterChip('action', 'SELL', 'Sell')}
                   </div>
                 </div>
 
@@ -341,12 +354,12 @@ export default function TradeBook() {
                     Exchange
                   </Label>
                   <div className="flex flex-wrap gap-2">
-                    <FilterChip type="exchange" value="NSE" label="NSE" />
-                    <FilterChip type="exchange" value="BSE" label="BSE" />
-                    <FilterChip type="exchange" value="NFO" label="NFO" />
-                    <FilterChip type="exchange" value="BFO" label="BFO" />
-                    <FilterChip type="exchange" value="MCX" label="MCX" />
-                    <FilterChip type="exchange" value="CDS" label="CDS" />
+                    {filterChip('exchange', 'NSE', 'NSE')}
+                    {filterChip('exchange', 'BSE', 'BSE')}
+                    {filterChip('exchange', 'NFO', 'NFO')}
+                    {filterChip('exchange', 'BFO', 'BFO')}
+                    {filterChip('exchange', 'MCX', 'MCX')}
+                    {filterChip('exchange', 'CDS', 'CDS')}
                   </div>
                 </div>
 
@@ -357,9 +370,9 @@ export default function TradeBook() {
                       Product
                     </Label>
                     <div className="flex flex-wrap gap-2">
-                      <FilterChip type="product" value="CNC" label="CNC" />
-                      <FilterChip type="product" value="MIS" label="MIS" />
-                      <FilterChip type="product" value="NRML" label="NRML" />
+                      {filterChip('product', 'CNC', 'CNC')}
+                      {filterChip('product', 'MIS', 'MIS')}
+                      {filterChip('product', 'NRML', 'NRML')}
                     </div>
                   </div>
                 )}
@@ -546,45 +559,47 @@ export default function TradeBook() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {sortedAndFilteredTrades.map((trade, index) => (
-                    <TableRow key={`${trade.orderid}-${index}`}>
-                      <TableCell className="font-medium">
-                        <ChartSymbolLink symbol={trade.symbol} exchange={trade.exchange} />
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{trade.exchange}</Badge>
-                      </TableCell>
-                      {!isCrypto && (
-                        <TableCell>
-                          <Badge variant="secondary">{trade.product}</Badge>
+                  {keyedRows(sortedAndFilteredTrades, (t) => `${t.orderid}-${t.timestamp}`).map(
+                    ({ key, row: trade }) => (
+                      <TableRow key={key}>
+                        <TableCell className="font-medium">
+                          <ChartSymbolLink symbol={trade.symbol} exchange={trade.exchange} />
                         </TableCell>
-                      )}
-                      <TableCell>
-                        <Badge
-                          variant={trade.action === 'BUY' ? 'default' : 'destructive'}
-                          className={cn('gap-1', trade.action === 'BUY' ? 'bg-green-500' : '')}
-                        >
-                          {trade.action === 'BUY' ? (
-                            <TrendingUp className="h-3 w-3" />
-                          ) : (
-                            <TrendingDown className="h-3 w-3" />
-                          )}
-                          {trade.action}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right font-mono">{trade.quantity}</TableCell>
-                      <TableCell className="text-right font-mono">
-                        {formatCurrency(trade.average_price)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono">
-                        {formatCurrency(trade.trade_value)}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{trade.orderid}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        {formatTime(trade.timestamp)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                        <TableCell>
+                          <Badge variant="outline">{trade.exchange}</Badge>
+                        </TableCell>
+                        {!isCrypto && (
+                          <TableCell>
+                            <Badge variant="secondary">{trade.product}</Badge>
+                          </TableCell>
+                        )}
+                        <TableCell>
+                          <Badge
+                            variant={trade.action === 'BUY' ? 'default' : 'destructive'}
+                            className={cn('gap-1', trade.action === 'BUY' ? 'bg-green-500' : '')}
+                          >
+                            {trade.action === 'BUY' ? (
+                              <TrendingUp className="h-3 w-3" />
+                            ) : (
+                              <TrendingDown className="h-3 w-3" />
+                            )}
+                            {trade.action}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right font-mono">{trade.quantity}</TableCell>
+                        <TableCell className="text-right font-mono">
+                          {formatCurrency(trade.average_price)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono">
+                          {formatCurrency(trade.trade_value)}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{trade.orderid}</TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {formatTime(trade.timestamp)}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  )}
                 </TableBody>
               </Table>
             </div>

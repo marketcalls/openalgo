@@ -10,9 +10,12 @@ port is an OpenScript `study()` that computes the same numbers on the same bars.
 statement, not the textbook indicator its name suggests. If the two disagree,
 the port is wrong, however standard its formula.
 
-Everything below was hit while porting 497 of these indicators, and every claim
-was then checked against `openalgo-script` 0.8.1 and `openalgo-charts` 2.6.0:
-the codes by compiling, the numbers by running both sides on the same bars.
+Everything below was hit while porting 497 of these indicators. The numbers
+were measured by running both sides on the same bars with `openalgo-script`
+0.8.1 and `openalgo-charts` 2.6.0, and no check reruns them, so re-measure a row
+before relying on its numbers on a newer pin. The codes were checked by
+compiling, and every `openscript` block below was compiled again on 0.9.0 and
+behaves as it says.
 
 **How to read the code blocks.** Every `openscript` block compiles with no
 diagnostic once `version 1` and a `study(...)` line are put above it (a block

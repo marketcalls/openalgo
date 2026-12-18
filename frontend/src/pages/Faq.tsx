@@ -304,7 +304,7 @@ export default function Faq() {
                 <CardContent>
                   <Accordion type="single" collapsible className="w-full">
                     {category.questions.map((faq, index) => (
-                      <AccordionItem key={index} value={`${category.category}-${index}`}>
+                      <AccordionItem key={faq.question} value={`${category.category}-${index}`}>
                         <AccordionTrigger className="text-left">{faq.question}</AccordionTrigger>
                         <AccordionContent className="text-muted-foreground">
                           {faq.answer}

@@ -11,18 +11,14 @@ import {
   Zap,
   ZapOff,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', { credentials: 'include' })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 interface OrderUpdate {
   orderid: string
@@ -40,9 +36,13 @@ interface OrderUpdate {
   broker: string
   mode: string
   receivedAt: number
+  /** Numbered as it arrives, so the row keeps its key as newer ones push in. */
+  seq: number
 }
 
 interface LogEntry {
+  /** Numbered as it is written, so the line keeps its key as old ones drop off. */
+  seq: number
   timestamp: string
   message: string
   type: 'info' | 'success' | 'error' | 'data' | 'warn'
@@ -131,9 +131,16 @@ export default function WebSocketOrder() {
   // Mirror autoReconnect into a ref so the long-lived socket.onclose handler
   // reads the CURRENT toggle value, not the one captured when the socket opened.
   const autoReconnectRef = useRef(autoReconnect)
-  autoReconnectRef.current = autoReconnect
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    autoReconnectRef.current = autoReconnect
+  })
   const socketRef = useRef<WebSocket | null>(null)
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // False once the page has gone, so a connect still waiting on its config
+  // request does not open a socket that nothing would ever close.
+  const mountedRef = useRef(false)
 
   // Metrics
   const [messageCount, setMessageCount] = useState(0)
@@ -147,10 +154,14 @@ export default function WebSocketOrder() {
   const [logs, setLogs] = useState<LogEntry[]>([])
   const logContainerRef = useRef<HTMLDivElement>(null)
 
+  // Numbers every log line and order update as it is made.
+  const entrySeq = useRef(0)
+
   // Logging
   const logEvent = useCallback((message: string, type: LogEntry['type'] = 'info') => {
     const timestamp = new Date().toLocaleTimeString('en-IN', { hour12: false })
-    setLogs((prev) => [...prev.slice(-199), { timestamp, message, type }])
+    const seq = ++entrySeq.current
+    setLogs((prev) => [...prev.slice(-199), { seq, timestamp, message, type }])
   }, [])
 
   // CSRF token
@@ -208,6 +219,7 @@ export default function WebSocketOrder() {
             broker: String(data.broker ?? ''),
             mode: String(data.mode ?? ''),
             receivedAt: Date.now(),
+            seq: ++entrySeq.current,
           }
           setOrderUpdates((prev) => [update, ...prev].slice(0, 200))
           logEvent(
@@ -244,14 +256,17 @@ export default function WebSocketOrder() {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const configData = await configResponse.json()
+      const configData = await readJsonReply(configResponse)
 
+      if (!mountedRef.current) return
       if (configData.status !== 'success') throw new Error('Config fetch failed')
 
       const wsUrl = configData.websocket_url
       logEvent(`Connecting to ${wsUrl}`, 'info')
 
-      const socket = new WebSocket(wsUrl)
+      // Stored the moment it exists, so the unmount cleanup can always close it.
+      socketRef.current = new WebSocket(wsUrl)
+      const socket = socketRef.current
 
       socket.onopen = async () => {
         logEvent('Connection established', 'success')
@@ -264,7 +279,7 @@ export default function WebSocketOrder() {
             headers: { 'X-CSRFToken': authCsrfToken },
             credentials: 'include',
           })
-          const apiKeyData = await apiKeyResponse.json()
+          const apiKeyData = await readJsonReply(apiKeyResponse)
 
           if (apiKeyData.status === 'success' && apiKeyData.api_key) {
             socket.send(JSON.stringify({ action: 'authenticate', api_key: apiKeyData.api_key }))
@@ -284,7 +299,7 @@ export default function WebSocketOrder() {
         setOrdersSubscribed(false)
         logEvent(`Disconnected (code: ${event.code})`, event.wasClean ? 'info' : 'error')
 
-        if (autoReconnectRef.current && !event.wasClean) {
+        if (mountedRef.current && autoReconnectRef.current && !event.wasClean) {
           logEvent('Auto-reconnect in 3s...', 'warn')
           reconnectTimeoutRef.current = setTimeout(connectWebSocket, 3000)
         }
@@ -305,8 +320,6 @@ export default function WebSocketOrder() {
           logEvent('Parse error', 'error')
         }
       }
-
-      socketRef.current = socket
     } catch (err) {
       logEvent(`Connection failed: ${err}`, 'error')
       setIsConnecting(false)
@@ -352,7 +365,9 @@ export default function WebSocketOrder() {
 
   // Clean up socket on unmount
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current)
       if (socketRef.current) {
         socketRef.current.close(1000, 'Page unmount')
@@ -578,11 +593,8 @@ export default function WebSocketOrder() {
                     </tr>
                   </thead>
                   <tbody>
-                    {orderUpdates.map((u, i) => (
-                      <tr
-                        key={`${u.orderid}-${u.receivedAt}-${i}`}
-                        className="border-b border-border/30 last:border-0"
-                      >
+                    {orderUpdates.map((u) => (
+                      <tr key={u.seq} className="border-b border-border/30 last:border-0">
                         <td className="py-2 pr-3 text-muted-foreground font-mono">
                           {new Date(u.receivedAt).toLocaleTimeString('en-IN', { hour12: false })}
                         </td>
@@ -668,9 +680,9 @@ export default function WebSocketOrder() {
               {logs.length === 0 ? (
                 <div className="text-muted-foreground/60">Waiting for events...</div>
               ) : (
-                logs.map((log, i) => (
+                logs.map((log) => (
                   <div
-                    key={i}
+                    key={log.seq}
                     className={cn(
                       'py-0.5',
                       log.type === 'success' && 'text-emerald-400',

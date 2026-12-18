@@ -105,6 +105,19 @@ const EXCHANGE_CATEGORY: Record<string, Category> = {
 
 const CHIP_ORDER: Category[] = ['Index', 'Cash', 'F&O', 'Currency', 'Commodity', 'Crypto']
 
+/**
+ * A row that is what the whole box says, rather than a match for part of it.
+ *
+ * Accepts the bare name and the exchange-qualified one, because both are
+ * things a trader types and `NSE:BAJAJ-AUTO` is what this dialog itself
+ * writes back into the box.
+ */
+function namesWholeBox(query: string, row: SearchRow): boolean {
+  const typed = query.trim().toUpperCase()
+  const symbol = String(row.symbol).toUpperCase()
+  return typed === symbol || typed === `${String(row.exchange).toUpperCase()}:${symbol}`
+}
+
 function categoryOf(exchange: string): Category {
   if (exchange.endsWith('_INDEX')) return 'Index'
   return EXCHANGE_CATEGORY[exchange] ?? 'Cash'
@@ -286,19 +299,6 @@ export function SymbolSearchDialog({
   }, [allExchanges])
 
   /**
-   * A row that is what the whole box says, rather than a match for part of it.
-   *
-   * Accepts the bare name and the exchange-qualified one, because both are
-   * things a trader types and `NSE:BAJAJ-AUTO` is what this dialog itself
-   * writes back into the box.
-   */
-  const namesWholeBox = (row: SearchRow): boolean => {
-    const typed = query.trim().toUpperCase()
-    const symbol = String(row.symbol).toUpperCase()
-    return typed === symbol || typed === `${String(row.exchange).toUpperCase()}:${symbol}`
-  }
-
-  /**
    * Whether the box is arithmetic or an instrument whose name contains a `-`.
    *
    * **Decided from the search results, not from the grammar.** `BAJAJ-AUTO` is
@@ -314,8 +314,8 @@ export function SymbolSearchDialog({
    * the state this was reported in.
    */
   const expression = useMemo(
-    () => mode === 'symbol' && isExpression(query) && !rows.some(namesWholeBox),
-    // biome-ignore lint/correctness/useExhaustiveDependencies: namesWholeBox reads `query`
+    () =>
+      mode === 'symbol' && isExpression(query) && !rows.some((row) => namesWholeBox(query, row)),
     [query, mode, rows]
   )
   const { prefix, leg } = useMemo(

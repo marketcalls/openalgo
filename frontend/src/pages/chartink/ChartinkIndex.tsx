@@ -44,10 +44,14 @@ export default function ChartinkIndex() {
   }
 
   // Fetch host configuration on mount
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no stale reply can overwrite a newer one, and a reply after unmount only sets state that is gone
   useEffect(() => {
     const fetchHostConfig = async () => {
       try {
         const response = await fetch('/api/config/host', { credentials: 'include' })
+        // A failed reply carries no host: take the fallback below rather than
+        // building webhook addresses from an error body.
+        if (!response.ok) throw new Error('host configuration unavailable')
         const data = await response.json()
         setHostConfig(data)
       } catch (_error) {

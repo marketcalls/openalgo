@@ -69,10 +69,14 @@ export default function ViewChartinkStrategy() {
   }
 
   // Fetch host configuration on mount
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no reply can race another, and a reply after unmount only sets state React ignores
   useEffect(() => {
     const fetchHostConfig = async () => {
       try {
         const response = await fetch('/api/config/host', { credentials: 'include' })
+        // A failed reply carries no host, and the webhook address would be
+        // built from it: fall back to this page's own origin instead.
+        if (!response.ok) throw new Error('Host configuration unavailable')
         const data = await response.json()
         setHostConfig(data)
       } catch (_error) {

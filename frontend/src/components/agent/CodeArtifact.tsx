@@ -28,8 +28,7 @@
  * something it is not, which reads worse than no highlighting at all.
  */
 
-import { Check, Copy } from 'lucide-react'
-import { type ReactNode, useCallback, useMemo, useState } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter'
 import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash'
 import javascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript'
@@ -38,8 +37,8 @@ import python from 'react-syntax-highlighter/dist/esm/languages/prism/python'
 import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript'
 import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark'
 import oneLight from 'react-syntax-highlighter/dist/esm/styles/prism/one-light'
-import { Button } from '@/components/ui/button'
-import { useThemeStore } from '@/stores/themeStore'
+import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
+import { CopyButton } from './CopyButton'
 
 SyntaxHighlighter.registerLanguage('python', python)
 SyntaxHighlighter.registerLanguage('json', json)
@@ -76,60 +75,6 @@ function prismLanguage(raw: string | null | undefined): string | null {
   return LANGUAGE_ALIASES[key] ?? null
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false)
-
-  const copy = useCallback(() => {
-    const done = () => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    }
-    // `navigator.clipboard` is missing on an insecure origin, which a
-    // self-hosted install reached over plain http on a LAN address is.
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard
-        .writeText(text)
-        .then(done)
-        .catch(() => undefined)
-      return
-    }
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
-    area.select()
-    try {
-      document.execCommand('copy')
-      done()
-    } catch {
-      // Copying is a convenience. A browser that refuses it is not an error
-      // worth interrupting the answer for.
-    } finally {
-      document.body.removeChild(area)
-    }
-  }, [text])
-
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      onClick={copy}
-      aria-label={label}
-      className="h-6 gap-1.5 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-    >
-      {copied ? (
-        <Check className="h-3 w-3" aria-hidden />
-      ) : (
-        <Copy className="h-3 w-3" aria-hidden />
-      )}
-      {copied ? 'Copied' : 'Copy'}
-    </Button>
-  )
-}
-
 export interface CodeArtifactProps {
   /** The block's contents, without the fences. */
   code: string
@@ -151,10 +96,7 @@ export interface CodeArtifactProps {
  *   streaming: Whether the fence is still open.
  */
 export function CodeArtifact({ code, language, streaming = false }: CodeArtifactProps) {
-  const { mode, appMode } = useThemeStore()
-  // Analyzer mode is always the dark purple theme, so it reads as dark here
-  // regardless of the light and dark setting. This matches PythonEditor.
-  const isDark = mode === 'dark' || appMode === 'analyzer'
+  const isDark = useIsDarkTheme()
   const prism = prismLanguage(language)
   const label = language?.trim() || 'text'
 
