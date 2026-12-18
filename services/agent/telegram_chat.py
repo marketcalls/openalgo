@@ -118,12 +118,26 @@ class TelegramMessenger:
     def _token(self) -> str | None:
         return _bot_token()
 
+    def _address(self, method: str, what: str) -> str | None:
+        """The Bot API address of ``method``, or None while there is no bot token or the
+        bot is stopped on its page, checked at each send so a turn running at the Stop
+        sends nothing more."""
+        from services.telegram_alert_service import telegram_alert_service
+
+        if not self._token:
+            logger.warning("No Telegram bot token, so an agent's %s was not sent", what)
+            return None
+        if not telegram_alert_service.is_bot_active():
+            logger.warning("The Telegram bot is stopped, so an agent's %s was not sent", what)
+            return None
+        return f"{API_BASE}/bot{self._token}/{method}"
+
     def _call(self, method: str, payload: dict) -> bool:
         """Whether Telegram took the call."""
-        if not self._token:
-            logger.warning("No Telegram bot token, so an agent reply was not sent")
+        address = self._address(method, "reply")
+        if address is None:
             return False
-        response = self._client.post(f"{API_BASE}/bot{self._token}/{method}", json=payload)
+        response = self._client.post(address, json=payload)
         if response.status_code != 200:
             logger.warning("Telegram %s answered %s", method, response.status_code)
             return False
@@ -131,14 +145,14 @@ class TelegramMessenger:
 
     def _upload(self, method: str, field: str, media: media_store.Stored) -> bool:
         """Whether Telegram took the file, sent as a multipart upload."""
-        if not self._token:
-            logger.warning("No Telegram bot token, so an agent's media was not sent")
+        address = self._address(method, "media")
+        if address is None:
             return False
         data = {"chat_id": self.chat_id, "caption": media.alt[:CAPTION_CHARS]}
         try:
             with media.path.open("rb") as handle:
                 response = self._client.post(
-                    f"{API_BASE}/bot{self._token}/{method}",
+                    address,
                     data=data,
                     files={field: (media.path.name, handle, media.mime)},
                     timeout=UPLOAD_TIMEOUT_S,
