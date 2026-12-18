@@ -102,10 +102,12 @@ installed package disagree, test against the package (section 18).
 
 **Historify as a fallback.** When the broker history API fails (often in a
 burst, with the broker's error text or `Expecting value`), daily bars can come
-from Historify instead: SDK or REST `history(..., source="db")`, or read
-`db/historify.duckdb` directly. The app opens that file read-write during
-downloads and scheduled jobs, so for a direct read copy it (with any `.wal`
-beside it) to `/tmp` first and open the copy read-only. Table `market_data`
+from Historify instead: SDK or REST `history(..., source="db")` first, which
+reads through the app. The app writes `db/historify.duckdb` during downloads
+and scheduled jobs, so copy it (and any `.wal` beside it) for a direct read
+only while no job runs (`GET /historify/api/jobs`) or with the app stopped; a
+copy taken mid-write can fail to open or miss bars. Open the copy read-only.
+Table `market_data`
 (`symbol, exchange, interval, timestamp, open, high, low, close, volume, oi`;
 daily `interval` is `D`, `timestamp` is epoch seconds). It holds only what the
 watchlist downloaded, so check the last date and say which source was used.
