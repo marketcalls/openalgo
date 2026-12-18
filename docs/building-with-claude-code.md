@@ -88,13 +88,16 @@ Antigravity) or two-factor codes. Signing in is always done by a person.
    in about two minutes: undefined names, the CI test-file list, the strict lint
    of changed and new Python files with the gthread gates, the changed test
    files and, when the frontend changed, its lint. Run it yourself with
-   `bash scripts/check.sh`.
+   `bash scripts/check.sh`. It runs on Linux, on macOS with its built-in bash,
+   and on Windows in Git Bash, which Claude Code requires there.
 3. **The Stop hook.** `.claude/hooks/on-stop.sh` runs `check.sh` whenever Claude
    tries to end its turn. A failure sends Claude back with the output, up to
    three times. It runs in cloud sessions by default; on your own machine set
-   `OPENALGO_CHECK_ON_STOP=1` to turn it on.
-   Both run on Linux, macOS (its built-in bash 3.2 is enough) and Windows
-   (Git Bash, which Claude Code itself requires there).
+   `OPENALGO_CHECK_ON_STOP=1` before you start Claude Code to turn it on
+   (in PowerShell, `$env:OPENALGO_CHECK_ON_STOP = "1"`).
+   These are for people building OpenAlgo. OpenAlgo's own agent never runs
+   them, in Docker or not: its Claude Code engine reads only the operator's
+   settings, never the repository's `.claude/`.
 4. **Run the app.** The `verify` skill starts OpenAlgo in an instance of its own
    (a fresh worktree, its own `.env`, database and ports, never a trader's
    install), exercises the change, tries something that should be refused, and
@@ -128,10 +131,12 @@ ids and settings are left as they were.
 
 ## Where this is heading
 
-- **Main is protected.** Merges need a pull request and a green CI job, for
-  admins too, with `CODEOWNERS` review on the files that guard the process
-  (`.github/`, `.claude/`, `scripts/check.sh`, the eval thresholds and
-  baselines, `CLAUDE.md`, `REVIEW.md`, dependencies and migrations).
+- **Main cannot be rewritten.** A ruleset blocks deleting `main` and
+  force-pushing to it. `CODEOWNERS` names the maintainer as the owner of the
+  files that guard the process (`.github/`, `.claude/`, `scripts/check.sh`,
+  the eval thresholds and baselines, `CLAUDE.md`, `REVIEW.md`, dependencies
+  and migrations), so GitHub asks the maintainer to review any pull request
+  that touches them.
 - **Long tasks run in the cloud.** A session gets its own machine with a fresh
   copy of the repository and no secrets, works for hours with the Stop hook
   holding it to `check.sh`, and ends in a pull request.
@@ -153,7 +158,8 @@ money, tests every fix that touches orders, and cuts every release.
 
 1. Clone the repository and start Claude Code from its root, so the settings,
    hooks and skills load.
-2. Set `OPENALGO_CHECK_ON_STOP=1` if you want the Stop hook on your machine.
+2. Set `OPENALGO_CHECK_ON_STOP=1` (PowerShell: `$env:OPENALGO_CHECK_ON_STOP = "1"`)
+   before starting Claude Code if you want the Stop hook on your machine.
 3. Describe the change and what "done" means. Ask for the tests first, and read
    them before the code.
 4. Before opening a pull request, run `bash scripts/check.sh` and follow the
