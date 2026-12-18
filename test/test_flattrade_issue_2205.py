@@ -77,8 +77,24 @@ def test_every_empty_book_form_is_debug_only(log, mapper, book, emsg):
 @pytest.mark.parametrize("mapper, book", MAPPERS)
 @pytest.mark.parametrize(
     "emsg",
-    ["no database connection", "Error: no data feed configured", "no datapoint", ""],
-    ids=["no_database", "no_data_inside_error", "no_datapoint", "blank"],
+    [
+        "no database connection",
+        "Error: no data feed configured",
+        "no datapoint",
+        "",
+        'Error Occurred : 2 "no data"',
+        'Error Occurred : 5 "no data',
+        '"no data',
+    ],
+    ids=[
+        "no_database",
+        "no_data_inside_error",
+        "no_datapoint",
+        "blank",
+        "another_error_code",
+        "unmatched_quote",
+        "leading_quote_only",
+    ],
 )
 def test_a_failure_that_only_contains_no_data_is_still_a_warning(log, mapper, book, emsg):
     # Review on #2249: a substring test classed these as an empty book.

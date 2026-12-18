@@ -10,7 +10,7 @@ logger = get_logger(__name__)
 # "no data" and 'Error Occurred : 5 "no data"'. Matched against the entire
 # message, never as a substring, so a real failure such as
 # "no database connection" is not mistaken for an empty book.
-_EMPTY_BOOK_EMSG = re.compile(r'(?:error occurred\s*:\s*\d+\s*)?"?no data"?', re.IGNORECASE)
+_EMPTY_BOOK_EMSG = re.compile(r'no data|error occurred\s*:\s*5\s*"no data"', re.IGNORECASE)
 
 
 def _log_unavailable_book(response, book):
