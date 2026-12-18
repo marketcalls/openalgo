@@ -619,7 +619,17 @@ def test_a_stop_loss_exit_refused_for_an_unreadable_mode_keeps_the_stop_for_the_
 
 
 REPO = Path(__file__).resolve().parent.parent
-NOT_APPLICATION_CODE = {".git", ".venv", "node_modules", "frontend", "test", "evals", "docs", "db", "log"}
+NOT_APPLICATION_CODE = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "frontend",
+    "test",
+    "evals",
+    "docs",
+    "db",
+    "log",
+}
 MODE_READERS = {
     "database/auth_db.py": "defines get_order_mode and owns its cache",
     "services/order_router_service.py": "the helper every order path reads the mode through",
