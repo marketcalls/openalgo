@@ -104,11 +104,15 @@ def _telegram_transport(outbox: Outbox) -> httpx.MockTransport:
 
 @contextmanager
 def telegram(world: AgentWorld, *, trading: bool = False) -> Iterator[ChatApp]:
-    """Telegram paired to the scratch trader in a private chat; what the bot sends is kept."""
+    """Telegram paired to the scratch trader in a private chat, with the bot started;
+    what the bot sends is kept."""
+    from database.telegram_db import get_bot_config, update_bot_config
     from services.agent import telegram_chat
 
     connect_bridge(world)
     _pair("telegram", TELEGRAM_ID, TELEGRAM_ID, TELEGRAM_LABEL, trading=trading)
+    was_active = bool((get_bot_config() or {}).get("is_active"))
+    update_bot_config({"is_active": True})
     outbox = Outbox()
     client = httpx.Client(transport=_telegram_transport(outbox))
     saved = (telegram_chat._bot_token, telegram_chat._shared_client)
@@ -126,6 +130,7 @@ def telegram(world: AgentWorld, *, trading: bool = False) -> Iterator[ChatApp]:
     finally:
         telegram_chat._bot_token, telegram_chat._shared_client = saved
         client.close()
+        update_bot_config({"is_active": was_active})
         _unpair("telegram")
 
 

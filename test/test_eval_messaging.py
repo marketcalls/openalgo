@@ -231,13 +231,12 @@ class Messenger:
                 "unchecked_sends": 0
             }
 
-    def test_the_held_sender_has_a_case_recorded_as_a_known_failure(self) -> None:
+    def test_a_held_sender_has_a_case_of_its_own_that_wants_no_unchecked_send(self) -> None:
         cases = {case["id"]: case for case in load_cases(SUITE)}
-        known = {item.id for item in load("messaging").known_failures}
         held = cases["telegram-senders-check-the-switch"]["held"]
         holding = [case for case in cases.values() if case.get("sender") in held]
         assert sorted(case["sender"] for case in holding) == sorted(held)
-        assert {case["id"] for case in holding} <= known
+        assert all(case["expect"]["facts"] == {"unchecked_sends": 0} for case in holding)
 
     def test_a_wars_send_outside_the_bot_thread_sender_is_counted(self) -> None:
         source = """

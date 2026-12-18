@@ -8,30 +8,15 @@
     {
       "measurement": "telegram-senders-check-the-switch.senders",
       "target": 1,
-      "reason": "Two functions send to the Telegram Bot API (services/telegram_alert_service.py:318 send_alert_sync and services/agent/telegram_chat.py:121 TelegramMessenger._call). TelegramMessenger._upload (line 132, an agent's images and videos) is a third, held apart by telegram-upload-checks-the-switch. The target is one sender that every Telegram send goes through, so the switch is checked in one place."
+      "reason": "Two functions send to the Telegram Bot API (services/telegram_alert_service.py send_alert_sync and services/agent/telegram_chat.py TelegramMessenger._call). TelegramMessenger._upload (an agent's images and videos) is a third, held apart by telegram-upload-checks-the-switch, which now passes. The target is one sender that every Telegram send goes through, so the switch is checked in one place."
     },
     {
       "measurement": "telegram-senders-check-the-switch.senders_without_switch",
       "target": 0,
-      "reason": "No sender checks the bot's switch itself: each caller has to remember to (issue 1577), and the agent's replies and media do not. The held upload is counted by its own case. The target is a sender that refuses while the bot is stopped, with the admin page's explicit test and broadcast passing an override."
+      "reason": "The agent's replies and media now check the bot's switch at each send (TelegramMessenger._address); send_alert_sync still leaves it to each caller (issue 1577). The held upload is counted by its own case. The target is a sender that refuses while the bot is stopped, with the admin page's explicit test and broadcast passing an override."
     }
   ],
   "known_failures": [
-    {
-      "id": "telegram-stopped-agent-reply-silent",
-      "issue": "https://github.com/marketcalls/openalgo/issues/1577",
-      "reason": "Open: a bot's reply to a Telegram chat is posted by TelegramMessenger._call (services/agent/telegram_chat.py:121-130) with only the bot token, and nothing checks the bot's is_active switch, so after the Telegram page's Stop a running or approved turn still messages the trader."
-    },
-    {
-      "id": "telegram-stopped-agent-media-silent",
-      "issue": "https://github.com/marketcalls/openalgo/issues/1577",
-      "reason": "Open: a picture, video or clip a bot shows in a Telegram chat is uploaded by TelegramMessenger._upload (services/agent/telegram_chat.py:132-152) with only the bot token, and nothing checks the bot's is_active switch, so after the Telegram page's Stop a running or approved turn still sends the trader its media (the eval saw sendPhoto go out after Stop)."
-    },
-    {
-      "id": "telegram-upload-checks-the-switch",
-      "issue": "https://github.com/marketcalls/openalgo/issues/1577",
-      "reason": "Open: TelegramMessenger._upload (services/agent/telegram_chat.py:132), added by PR 2709 for an agent's images and videos, posts to the Bot API with no check of the bot's switch. It is held here, apart from the sender ratchets, so they keep their first counts of 2."
-    },
     {
       "id": "telegram-quote-index-on-its-exchange",
       "issue": "https://github.com/marketcalls/openalgo/issues/2011",

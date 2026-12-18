@@ -179,9 +179,9 @@ def named(site: Site) -> str:
 def telegram_findings(senders: list[Site], held: Iterable[str] = ()) -> dict[str, Any]:
     """The Telegram senders and how many skip the switch, leaving out those ``held``.
 
-    A held sender is one a case of its own names and records as a known
-    failure, so the counts here stay where they were and any other new
-    sender still raises them.
+    A held sender is one a case of its own names and wants no unchecked send
+    from, so the counts here stay where they were and any other new sender
+    still raises them.
     """
     held = set(held)
     counted = [site for site in senders if named(site) not in held]

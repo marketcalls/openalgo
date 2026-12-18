@@ -403,8 +403,8 @@ client registration).
 | every case passes | reliability | gate | 100 percent apart from known failures | a miss is a trader left guessing, a chat stuck busy, or an order or action sent twice |
 | every case passes | behaviour | gate | 100 percent apart from known failures | a miss is a feature that does not do what its page says |
 | every case passes | messaging | gate | 100 percent apart from known failures | a miss is a chat app that breaks, speaks after Stop or loses its pairing |
-| functions that send to Telegram | messaging | ratchet | 3 now, target 1 | one sender that every Telegram send goes through checks the switch in one place |
-| senders that skip the bot's switch | messaging | ratchet | 3 now, target 0 | each caller has to remember the switch today, and the agent's replies and media do not |
+| functions that send to Telegram | messaging | ratchet | 2 now, target 1 | one sender that every Telegram send goes through checks the switch in one place |
+| senders that skip the bot's switch | messaging | ratchet | 1 now, target 0 | the alert sender leaves the switch to each caller; the agent's replies and media check it at each send |
 | turn overhead p95 | agent-performance | budget | at most 2500 ms (ci), 800 ms (local) | about 300 ms on the reference machine |
 | first frame p95 | agent-performance | budget | at most 1500 ms (ci), 500 ms (local) | under 200 ms on the reference machine |
 | tool definition bytes | agent-performance | budget | at most 70,000 | 54,255 bytes for 34 tools, sent on every model request |
@@ -433,9 +433,6 @@ Each is an open product bug, listed with its cause until code review fixes it; a
 | reliability | `model-error-names-the-right-provider` | found here | an OpenAI-compatible provider is named OpenAI (`services/agent/error_messages.py` `provider_label`) |
 | behaviour | `approval-card-never-carries-decided-call`, `chat-app-card-never-carries-decided-call`, `routine-trades-alone-up-to-ten` | found here | a card repeats decided calls (`services/agent/stream.py` `_requirement_payloads`, `services/agent/chat_bridge.py` `offer_of`), so a may-trade routine spends 10 allowances on 4 orders (`services/agent/routine_trading.py` `order_calls`, `blueprints/agent.py` `_approved_alone`) |
 | agent-performance | `statements-per-turn-within-budget` | found here | a quote turn runs 61 SQL statements against 39 to 40 on 9 Dec: 11 reads of `ag_message`, 8 of `ag_conversation`, 5 of `ag_provider_model`, 5 of `ag_setting`, 3 each of `ag_builtin_bot` and `ag_routine_run`, 3 updates of `ag_conversation`, 2 reads each of `ag_secret`, `ag_engine_session` and `ag_queued_message`, and one each of the skills, memory, check-back, watch and inbox tables |
-| messaging | `telegram-stopped-agent-reply-silent` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the agent's Telegram replies never check the bot's switch (`services/agent/telegram_chat.py` `TelegramMessenger._call`) |
-| messaging | `telegram-stopped-agent-media-silent` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the agent's Telegram media still goes out after Stop (`services/agent/telegram_chat.py` `TelegramMessenger._upload`) |
-| messaging | `telegram-upload-checks-the-switch` | [#1577](https://github.com/marketcalls/openalgo/issues/1577) | the media upload sends with no switch check; held apart so the sender ratchets stay at 2 (`TelegramMessenger._upload`) |
 | messaging | `telegram-quote-index-on-its-exchange`, `telegram-chart-index-on-its-exchange`, `telegram-chart-named-arguments`, `telegram-chart-bad-days-readable`, `telegram-chart-history-error-readable` | [#2011](https://github.com/marketcalls/openalgo/issues/2011) | `/quote` and `/chart` default an index to NSE (`services/telegram_bot_service.py` `cmd_quote`, `cmd_chart`), `/chart` reads its words by position and parses days with a bare `int()`, and an error dict reaches pandas (`_generate_intraday_chart`, `_generate_daily_chart`) |
 
 ### Cases left to `--profile local`

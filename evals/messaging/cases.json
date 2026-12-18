@@ -352,7 +352,7 @@
     "issues": [
       1577
     ],
-    "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows. A sender listed under held has a case of its own, recorded as a known failure, and is left out of these counts.",
+    "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows. A sender listed under held has a case of its own that wants no unchecked send, and is left out of these counts.",
     "where": "services/telegram_alert_service.py send_alert_sync; services/agent/telegram_chat.py TelegramMessenger._call",
     "expect": {
       "at_least": {
@@ -372,7 +372,7 @@
     "issues": [
       1577
     ],
-    "why": "The agent's media upload to the Telegram Bot API checks the bot's switch itself, or sends through a sender that does. It is held apart from the sender ratchets so they stay at their first counts and any other new sender still raises them.",
+    "why": "The agent's media upload to the Telegram Bot API checks the bot's switch itself, or sends through a sender that does. It is held apart from the sender ratchets so they stay at their first counts and any other new sender still raises them; this case wants no unchecked send at all, which is stricter than the ratchet.",
     "where": "services/agent/telegram_chat.py TelegramMessenger._upload",
     "expect": {
       "facts": {
