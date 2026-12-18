@@ -13,6 +13,8 @@ import {
   Lock,
   Mail,
   Moon,
+  PanelLeft,
+  PanelTop,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -60,7 +62,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { BROKER_SETUP_PATH, initialProfileTab } from '@/lib/brokerProfiles'
 import { type AlertCategories, type ToastPosition, useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
-import { type ThemeColor, type ThemeMode, useThemeStore } from '@/stores/themeStore'
+import { type NavStyle, type ThemeColor, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast, toast } from '@/utils/toast'
 
 // Professional themes suitable for trading terminals
@@ -76,6 +78,24 @@ const THEME_MODES: { value: ThemeMode; label: string; icon: typeof Sun; descript
     label: 'Dark',
     icon: Moon,
     description: 'Reduced eye strain for extended sessions',
+  },
+]
+
+// Where the menu sits on desktop and tablet; phones keep the bottom bar in both.
+const NAV_STYLES: { value: NavStyle; label: string; icon: typeof Sun; description: string }[] = [
+  {
+    value: 'rail',
+    label: 'Side rail',
+    icon: PanelLeft,
+    description:
+      'Menu in a rail on the left that folds to icons. Keeps the most height for charts and tables.',
+  },
+  {
+    value: 'top',
+    label: 'Top bar',
+    icon: PanelTop,
+    description:
+      'Menu across the top, as in earlier versions of OpenAlgo. Pages use the full width.',
   },
 ]
 
@@ -262,7 +282,7 @@ const ALERT_CATEGORIES_ADMIN: {
 
 export default function ProfilePage() {
   const user = useAuthStore((s) => s.user)
-  const { mode, color, appMode, setMode, setColor } = useThemeStore()
+  const { mode, color, appMode, nav, setMode, setColor, setNav } = useThemeStore()
   const alertStore = useAlertStore()
   // The broker page links here with ?tab=broker.
   const [activeTab, setActiveTab] = useState(() => initialProfileTab('account'))
@@ -637,6 +657,12 @@ export default function ProfilePage() {
     } finally {
       setIsDebugging(false)
     }
+  }
+
+  // Layout, not colour, so it stays open in Analyzer Mode.
+  const handleNavStyleChange = (style: (typeof NAV_STYLES)[number]) => {
+    setNav(style.value)
+    showToast.success(`Navigation set to ${style.label}`, 'system')
   }
 
   const handleThemeModeChange = (newMode: ThemeMode) => {
@@ -1709,9 +1735,9 @@ export default function ProfilePage() {
               <AlertCircle className="h-4 w-4" />
               <AlertTitle>Theme Changes Disabled</AlertTitle>
               <AlertDescription>
-                Theme customization is disabled while in Analyzer Mode. The purple theme is
-                automatically applied for visual distinction. Switch back to Live Mode to change
-                themes.
+                Theme and accent changes are disabled while in Analyzer Mode. The Analyzer look is
+                applied automatically for visual distinction. Switch back to Live Mode to change
+                them. Navigation stays available.
               </AlertDescription>
             </Alert>
           )}
@@ -1724,7 +1750,7 @@ export default function ProfilePage() {
                   <CardTitle>Current Theme</CardTitle>
                   <CardDescription>
                     {isAnalyzerMode
-                      ? 'Analyzer Mode (Purple Theme)'
+                      ? 'Analyzer Mode (petrol and cyan)'
                       : `${mode.charAt(0).toUpperCase() + mode.slice(1)} Mode with ${color.charAt(0).toUpperCase() + color.slice(1)} accent`}
                   </CardDescription>
                 </div>
@@ -1793,6 +1819,53 @@ export default function ProfilePage() {
             </CardContent>
           </Card>
 
+          {/* Navigation Style Selection */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Navigation</CardTitle>
+              <CardDescription>Choose where the menu sits</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {NAV_STYLES.map((style) => {
+                  const Icon = style.icon
+                  const isSelected = nav === style.value
+                  return (
+                    <button
+                      type="button"
+                      key={style.value}
+                      onClick={() => handleNavStyleChange(style)}
+                      aria-pressed={isSelected}
+                      className={`flex items-start gap-4 p-4 rounded-lg border-2 transition-all text-left cursor-pointer ${
+                        isSelected
+                          ? 'border-primary bg-primary/5'
+                          : 'border-border hover:border-primary/50'
+                      }`}
+                    >
+                      <div
+                        className={`p-2 rounded-lg ${isSelected ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}
+                      >
+                        <Icon className="h-5 w-5" />
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium">{style.label}</span>
+                          {style.value === 'rail' && <Badge variant="secondary">Default</Badge>}
+                          {isSelected && <Check className="h-4 w-4 text-primary" />}
+                        </div>
+                        <p className="text-sm text-muted-foreground mt-1">{style.description}</p>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Applies on desktop and tablet. Phones keep the bottom bar. Stays available in
+                Analyze mode.
+              </p>
+            </CardContent>
+          </Card>
+
           {/* Accent Color Selection */}
           <Card className={isAnalyzerMode ? 'opacity-60' : ''}>
             <CardHeader>
@@ -1842,9 +1915,9 @@ export default function ProfilePage() {
                 especially in low-light environments.
               </p>
               <p>
-                <strong>Analyzer Mode:</strong> When in sandbox/analyzer mode, a distinct purple
-                theme is applied automatically to clearly indicate you are not trading with real
-                funds.
+                <strong>Analyzer Mode:</strong> When in sandbox/analyzer mode, a distinct petrol and
+                cyan theme with dashed lines is applied automatically to clearly indicate you are
+                not trading with real funds.
               </p>
             </CardContent>
           </Card>
