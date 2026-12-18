@@ -6381,7 +6381,8 @@ def _record_stream(
 
     A ``confirm`` frame, and everything after it, goes out only once the turn
     is stored and ``on_recorded`` has run, which opens its Inbox item: a card a
-    chat app or the page shows can be approved the moment it appears.
+    chat app or the page shows can be approved the moment it appears. Held
+    frames go out even when the stream or the store fails after them.
 
     Args:
         chunks: The SSE text iterator from ``services/agent/stream.py``.
@@ -6396,27 +6397,6 @@ def _record_stream(
         Each chunk exactly as it arrived.
     """
     status = live_status.TurnStatus(conversation_id)
-    stored = False
-
-    def store() -> None:
-        nonlocal stored
-        if stored:
-            return
-        stored = True
-        try:
-            _persist_turn(recorder, conversation_id, username)
-            usage_ledger.book(
-                recorder.spent,
-                kind=usage_ledger.TURN,
-                conversation_id=conversation_id,
-                run_id=recorder.run_id,
-            )
-        finally:
-            if on_recorded is not None:
-                on_recorded()
-            if ticket is not None:
-                ticket.release()
-
     holding = False
     held: list[str] = []
     try:
@@ -6443,12 +6423,23 @@ def _record_stream(
             yield chunk
             if said is not None:
                 yield said
-        try:
-            store()
-        finally:
-            yield from held
     finally:
-        store()
+        try:
+            _persist_turn(recorder, conversation_id, username)
+            usage_ledger.book(
+                recorder.spent,
+                kind=usage_ledger.TURN,
+                conversation_id=conversation_id,
+                run_id=recorder.run_id,
+            )
+        finally:
+            try:
+                if on_recorded is not None:
+                    on_recorded()
+                if ticket is not None:
+                    ticket.release()
+            finally:
+                yield from held
 
 
 def _with_stream_slot(
@@ -6586,7 +6577,7 @@ def _stream_response(
             leave_items()
         else:
             approved.append(calls)
-        turn.mark_answered()
+        turn.mark_answered(paused=recorder.paused, asked=bool(recorder.questions()))
         if on_recorded is not None:
             on_recorded()
 

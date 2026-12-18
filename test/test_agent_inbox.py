@@ -724,6 +724,46 @@ class TestApprovedTheMomentItsCardShows:
         assert (resumed["run_id"], resumed["decisions"]) == ("r1", {"call-1": True})
         assert items() == []
 
+    @pytest.mark.parametrize("card", [CONFIRM, QUESTION])
+    def test_a_turn_waits_on_the_trader_from_the_moment_its_answer_is_stored(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, card: dict[str, Any]
+    ) -> None:
+        turns.frames[1:1] = [frame(card)]
+        chat = conversation()
+        awaited: list[bool] = []
+        real = live_turns.LiveTurn.mark_answered
+
+        def mark_answered(turn: live_turns.LiveTurn, **kwargs: Any) -> None:
+            real(turn, **kwargs)
+            if not awaited:
+                awaited.append(agent_routes._answer_awaited(chat, USER))
+
+        monkeypatch.setattr(live_turns.LiveTurn, "mark_answered", mark_answered)
+
+        turns.client.post(
+            f"{API}/chat/stream", json={"message": "Buy 1 SBIN", "conversation_id": chat}
+        ).get_data()
+
+        assert awaited == [True]
+
+    def test_a_card_held_back_still_goes_out_when_the_stream_fails_after_it(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation()
+
+        def stream_run(*_args: Any, **_kwargs: Any) -> Iterator[str]:
+            yield frame(CONFIRM)
+            raise RuntimeError("the stream broke after its card")
+
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_run", stream_run)
+
+        body = turns.client.post(
+            f"{API}/chat/stream", json={"message": "Buy 1 SBIN", "conversation_id": chat}
+        ).get_data(as_text=True)
+
+        assert '"type": "confirm"' in body
+        assert [item["run_id"] for item in items()] == ["r1"]
+
     def test_the_page_approving_as_the_card_shows_resumes_the_run_once(
         self, turns: Any, held_at_the_card: threading.Event
     ) -> None:
