@@ -73,11 +73,18 @@ def _sample_value(converter: Any) -> Any:
 
 
 def sample_url(app: Flask, rule: Rule) -> str:
-    """A concrete URL for ``rule``, each variable filled with a harmless sample."""
+    """A concrete URL for ``rule`` itself, each variable filled with a harmless sample.
+
+    Built from the rule, not through its endpoint: an endpoint served by several
+    rules (``/agent/automations/<any(builtin):bot>`` and ``.../<int:bot>``) would
+    otherwise be built by whichever rule the map tries first, and Werkzeug 3's
+    integer converter raises on another rule's sample instead of passing it on.
+    """
     values = {name: _sample_value(conv) for name, conv in rule._converters.items()}
-    return app.url_map.bind("openalgo.test").build(
-        rule.endpoint, values, append_unknown=False, force_external=False
-    )
+    built = rule.build(values, append_unknown=False)
+    if built is None:
+        raise ValueError(f"{rule.rule} cannot be built from its own samples")
+    return "/" + built[1].lstrip("/")
 
 
 def _served_by(app: Flask, url: str, method: str) -> str:
