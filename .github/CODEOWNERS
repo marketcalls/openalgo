@@ -1,0 +1,15 @@
+# Changes here need the maintainer's review once main requires code owner review.
+/.github/ @marketcalls
+/.claude/ @marketcalls
+/scripts/check.sh @marketcalls
+/scripts/lint_changed.py @marketcalls
+/scripts/check_ci_test_files.py @marketcalls
+/scripts/ci_test_files_not_run.txt @marketcalls
+/evals/thresholds/ @marketcalls
+/evals/baselines/ @marketcalls
+/REVIEW.md @marketcalls
+/CLAUDE.md @marketcalls
+/pyproject.toml @marketcalls
+/uv.lock @marketcalls
+/frontend/package.json @marketcalls
+/upgrade/ @marketcalls

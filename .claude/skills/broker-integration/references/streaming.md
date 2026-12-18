@@ -48,7 +48,7 @@ levels than the book carries.
 
 ## Repo-wide invariants that apply here
 
-Read the two "do not break this" blocks in the root `CLAUDE.md` before writing
+Read the ZeroMQ bus and multi-session login invariants in the root `CLAUDE.md` before writing
 socket code:
 
 - **ZeroMQ bus: SUB binds, PUBs connect.** Your adapter is a publisher. It

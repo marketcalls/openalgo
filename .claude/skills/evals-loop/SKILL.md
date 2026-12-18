@@ -1,13 +1,23 @@
 ---
 name: evals-loop
-description: Run OpenAlgo's evals, read the scorecard, and fix what they find in the product until the platform is production grade. Use before a release, after a phase of work in any area (agent, math, security, login, cache, websockets, orders, db, ui, design), when asked to make the platform or the Agent more trustworthy, or when a trader reports a bug that an eval should have caught. Hard gates first (security, login, math correctness, containment, order correctness), then correctness, then performance regressions. Never weakens an eval to make it pass, never moves a baseline without a reason, and runs live tiers only with the user's OK.
+description: Run OpenAlgo's evals, read the scorecard, and fix what they find in the product until the platform is production grade; design new eval cases and graders; and hillclimb the Agent's prompts, tool descriptions, skills, model or effort against a live suite with a held-out test set. Use before a release, after a phase of work in any area (agent, math, security, login, cache, websockets, orders, db, ui, design), when asked to make the platform or the Agent more trustworthy, or when a trader reports a bug that an eval should have caught. Hard gates first (security, login, math correctness, containment, order correctness), then correctness, then performance regressions. Never weakens an eval to make it pass, never moves a baseline without a reason, and runs live tiers only with the user's OK.
 ---
 
 # The evals loop
 
 `evals/evals.md` defines what production grade means for OpenAlgo, every area,
-every threshold kind and the cadence. Read it first. This skill is the loop
-that uses it.
+every threshold kind and the cadence. Read it first. This skill covers three
+jobs:
+
+- **The gate loop** (sections 1 to 9): hermetic suites decide pass or fail, and
+  a failure is a bug to fix in the product.
+- **Designing a case** (section 10): what a case and its grader must be before
+  it is added.
+- **The hillclimb loop** (section 11): tuning how the Agent works on a real
+  model against a live suite, with a held-out test set.
+
+Do only the job you were asked for. Asked to build or improve evals, do not fix
+the product bugs they find: list them for the maintainer.
 
 ## 1. Run the hermetic suites
 
@@ -105,6 +115,61 @@ uv run python -m evals --suite <suite> --update-baseline --reason "<why the numb
 Each fix is its own pull request with the eval result before and after in its
 description. Then go back to step 1.
 
+## 10. Designing a case
+
+Follow "What makes a case worth having" and "Grading" in `evals/evals.md`.
+Before a new case lands:
+
+1. Name its source: a trader's report or issue, a chat that went wrong (with
+   the trader's data removed), a hand-written case, or, last, one generated
+   from the code and anchored in a real one.
+2. Write why it is hard in its `why`, in a sentence a person would agree with.
+   Add a few cases where the right answer is to do nothing.
+3. Make every expectation part of the case, so two readers agree on the
+   verdict.
+4. Pick the cheapest grader: an exact value, a fixed label, a schema, a
+   recorded tool call or order. A model judges open text only against a rubric
+   of checkable claims, and never judges itself.
+5. Validate the grader: grade a handful of outputs and read them, and grade the
+   same output twice. Show the maintainer the cases and a few graded outputs
+   before the suite lands.
+6. Run the baseline. A live suite runs with `--repeat 3` or more; report the
+   pass rate with its spread, and separate timeouts and provider errors from
+   the model's own failures. A live baseline at about 95 percent or more means
+   the suite measures cost, not quality.
+
+## 11. The hillclimb loop
+
+For a live suite and one surface: the system prompt, a tool's description, a
+skill, the model, the effort. Follow "The hillclimb loop" in
+`evals/evals.md`. In short:
+
+```bash
+# baseline and noise, on the train and test lists written into the pull request
+OPENALGO_EVAL_LIVE=1 uv run python -m evals --tier live --suite tool-choice --only <train ids> --repeat 3 --api <kind/model> --key-env <VAR>
+OPENALGO_EVAL_LIVE=1 uv run python -m evals --tier live --suite tool-choice --only <test ids> --repeat 3 --api <kind/model> --key-env <VAR>
+uv run python -m evals --compare <before>/scorecard.json <after>/scorecard.json
+```
+
+- Split at random into train and test before the first change. The session
+  that edits reads only train transcripts; a separate session or script runs
+  the test list and reports only scores.
+- Check the noise first: if a rerun moves the pass rate more than the smallest
+  gain worth having, add repeats or cases.
+- One change per round, aimed at the cause of a train failure. Keep it only if
+  train and test both improve beyond the noise; train up and test flat is
+  overfitting, so revert.
+- Never copy a case's words, symbols or answers into the Agent, and never add a
+  rule that only helps a case's setup.
+- After two or three flat rounds, stop editing and sort the remaining train
+  failures by cause (real, ambiguous case, grader, harness, noise). Eval bugs
+  go through the gate loop with a test of the eval, never a looser check.
+- End at the version best on the test set. Report test results against the
+  baseline with their spread; a gain within the noise is not merged. Cost at
+  the same pass rate is always a fair goal.
+
+Every live run needs the maintainer's OK first (below).
+
 ## Live tiers spend real money
 
 Live suites (`--tier live`) call a real model or service on the user's account.
@@ -117,6 +182,7 @@ OPENALGO_EVAL_LIVE=1 uv run python -m evals --tier live --suite trading-live --a
 
 ## Rules
 
+- Never weaken an eval to make a number move, in either loop.
 - Never touch the user's live app, its port, its databases, its `.env`, a
   broker, or a CLI sign-in. The suites run in scratch worlds; keep it so.
 - Never name other projects in OpenAlgo code, docs, cases or commits.
