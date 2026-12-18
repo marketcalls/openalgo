@@ -624,6 +624,7 @@ MODE_READERS = {
     "database/auth_db.py": "defines get_order_mode and owns its cache",
     "services/order_router_service.py": "the helper every order path reads the mode through",
     "blueprints/apikey.py": "shows the mode on the API Key page and sends no order",
+    "evals/security/identity.py": "checks that a request of one account left another account's mode unchanged, and sends no order",
 }
 
 
@@ -713,4 +714,5 @@ def test_every_mode_read_is_keyed_by_the_user():
     assert keys == {
         "services/order_router_service.py": [("user_id", "verify_api_key(api_key)")],
         "blueprints/apikey.py": [("login_username", "session['user']")],
+        "evals/security/identity.py": [("OTHER", None)],
     }
