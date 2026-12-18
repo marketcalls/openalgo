@@ -285,27 +285,71 @@ function jobStatusPill(status: string) {
 function SymbolSuggestions({
   results,
   onPick,
+  selectedKeys,
+  onToggleKey,
+  onAddSelected,
+  isAddingSelected,
 }: {
   results: SearchResult[]
   onPick: (result: SearchResult) => void
+  selectedKeys?: Set<string>
+  onToggleKey?: (key: string) => void
+  onAddSelected?: () => void
+  isAddingSelected?: boolean
 }) {
+  const showMultiSelect = Boolean(selectedKeys && onToggleKey && onAddSelected)
+  const selectedCount = selectedKeys?.size ?? 0
+
   return (
     <div className="absolute top-full right-0 left-0 z-50 mt-1 max-h-60 overflow-auto rounded-md border border-line bg-popover shadow-overlay">
-      {results.map((result) => (
-        <div
-          key={`${result.symbol}-${result.exchange}`}
-          className="cursor-pointer px-3 py-2 hover:bg-raised max-md:py-2.5"
-          onClick={() => onPick(result)}
-        >
-          <div className="font-mono text-sm font-medium">{result.symbol}</div>
-          <div className="text-xs text-text-2">
-            {result.name} - {result.exchange}
-          </div>
+      {showMultiSelect && selectedCount > 0 && (
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-popover px-3 py-2">
+          <span className="text-xs text-text-2">{selectedCount} selected</span>
+          <Button
+            size="sm"
+            className="h-7 text-xs"
+            disabled={isAddingSelected}
+            onClick={(e) => {
+              e.stopPropagation()
+              onAddSelected?.()
+            }}
+          >
+            {isAddingSelected ? 'Adding...' : `Add selected (${selectedCount})`}
+          </Button>
         </div>
-      ))}
+      )}
+      {results.map((result) => {
+        const key = `${result.symbol}-${result.exchange}`
+        const isChecked = selectedKeys?.has(key) ?? false
+        return (
+          <div
+            key={key}
+            className="flex cursor-pointer items-center gap-2.5 px-3 py-2 hover:bg-raised max-md:py-2.5"
+            onClick={() => onPick(result)}
+          >
+            {showMultiSelect && (
+              <input
+                type="checkbox"
+                checked={isChecked}
+                aria-label={`Select ${result.symbol} on ${result.exchange}`}
+                className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-primary"
+                onClick={(e) => e.stopPropagation()}
+                onChange={() => onToggleKey?.(key)}
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-mono text-sm font-medium">{result.symbol}</div>
+              <div className="truncate text-xs text-text-2">
+                {result.name} - {result.exchange}
+              </div>
+            </div>
+          </div>
+        )
+      })}
     </div>
   )
 }
+
 
 export default function Historify() {
   const { appMode, toggleAppMode, mode, toggleMode, isTogglingMode } = useThemeStore()
@@ -358,6 +402,8 @@ export default function Historify() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [showSearchResults, setShowSearchResults] = useState(false)
   const searchContainerRef = useRef<HTMLDivElement>(null)
+  const [selectedSearchKeys, setSelectedSearchKeys] = useState<Set<string>>(new Set())
+  const [isAddingSelected, setIsAddingSelected] = useState(false)
 
   // Download settings
   const [selectedInterval, setSelectedInterval] = useState<string>('D')
@@ -1108,7 +1154,55 @@ export default function Historify() {
       setIsBulkAdding(false)
     }
   }
+  const toggleSearchKey = (key: string) => {
+    setSelectedSearchKeys((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
+  const handleAddSelectedSearch = async () => {
+    const symbols = searchResults
+      .filter((r) => selectedSearchKeys.has(`${r.symbol}-${r.exchange}`))
+      .map((r) => ({ symbol: r.symbol, exchange: r.exchange }))
+
+    if (symbols.length === 0) return
+
+    setIsAddingSelected(true)
+    try {
+      const csrfToken = await fetchCSRFToken()
+      const response = await fetch('/historify/api/watchlist/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+        credentials: 'include',
+        body: JSON.stringify({ symbols }),
+      })
+      const data = await readJsonReply(response)
+      if (data.status === 'success') {
+        let summary = `Added ${data.added} symbol${data.added === 1 ? '' : 's'}`
+        if (data.skipped > 0) summary += `, ${data.skipped} already in watchlist`
+        showToast.success(summary, 'historify')
+        setSelectedSearchKeys(new Set())
+        setNewSymbol('')
+        setShowSearchResults(false)
+        if (data.added > 0) {
+          loadWatchlist()
+          loadStats()
+        }
+      } else {
+        showToast.error(data.message || 'Failed to add selected symbols', 'historify')
+      }
+    } catch {
+      showToast.error('Failed to add selected symbols', 'historify')
+    } finally {
+      setIsAddingSelected(false)
+    }
+  }
+
+
+  
   // FNO Discovery functions (disabled for now)
   // const loadFnoUnderlyings = async () => {
   //   try {
@@ -2155,10 +2249,15 @@ export default function Historify() {
                           setNewExchange(result.exchange)
                           setShowSearchResults(false)
                         }}
+                        selectedKeys={selectedSearchKeys}
+                        onToggleKey={toggleSearchKey}
+                        onAddSelected={handleAddSelectedSearch}
+                        isAddingSelected={isAddingSelected}
                       />
                     )}
                   </div>
                   <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 md:flex">
+
                     <Select value={newExchange} onValueChange={setNewExchange}>
                       <SelectTrigger className="w-full font-mono max-md:data-[size=default]:h-11 md:w-28">
                         <SelectValue />
