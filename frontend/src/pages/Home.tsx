@@ -277,11 +277,8 @@ export default function Home() {
               self-hosted.
             </p>
             <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto mb-10">
-              Connect TradingView, Amibroker or your own Python code, build strategies visually with
-              no code, or let Claude Code, Codex, Antigravity or OpenCode work through the built-in
-              Agent. Trade options from the chain to multi-leg execution with built-in risk
-              management. Chart, scalp and analyze on one live feed, and test everything in Sandbox
-              mode first, across 40 brokers on your own server.
+              Chart, trade and automate across 40 brokers, with AI agents built in. Open source and
+              self-hosted.
             </p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
               <Button size="lg" asChild>
