@@ -19,18 +19,25 @@ import { MICRO, RULE } from './bookStyles'
  * holds and what its buttons do.
  */
 
-/** A labelled figure on a row's second line: "Qty 250", "LTP 1,543.25". */
+/**
+ * A labelled figure on a phone row: "Qty 250", "LTP 1,543.25". It keeps its
+ * label and value together; `wrap` lets a long code (an order id, a
+ * reference) break inside itself instead of running past the edge. The
+ * strategy pages draw their phone rows with it too.
+ */
 export function RowFigure({
   label,
   value,
   className,
+  wrap = false,
 }: {
   label: string
   value: ReactNode
   className?: string
+  wrap?: boolean
 }) {
   return (
-    <span className="whitespace-nowrap">
+    <span className={wrap ? 'min-w-0 [overflow-wrap:anywhere]' : 'whitespace-nowrap'}>
       {label} <span className={cn('text-foreground font-mono', className)}>{value}</span>
     </span>
   )

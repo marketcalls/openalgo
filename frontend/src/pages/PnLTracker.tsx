@@ -26,7 +26,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fetchCSRFToken } from '@/api/client'
 import { BookBand, StatCell, StatStrip } from '@/components/books-a/BookParts'
-import { MISSING, RULE, signTone } from '@/components/books-a/bookStyles'
+import { BAND_BUTTON, MISSING, RULE, signTone } from '@/components/books-a/bookStyles'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
 import { buildChartTheme } from '@/lib/trading/chartTheme'
@@ -438,7 +438,7 @@ export default function PnLTracker() {
           <>
             <Button
               variant="secondary"
-              className="h-11 max-md:flex-1 md:h-9 xl:h-8"
+              className={cn(BAND_BUTTON, 'max-md:flex-1')}
               onClick={takeScreenshot}
               disabled={isCapturing}
             >
@@ -455,7 +455,7 @@ export default function PnLTracker() {
               )}
             </Button>
             <Button
-              className="h-11 max-md:flex-1 md:h-9 xl:h-8"
+              className={cn(BAND_BUTTON, 'max-md:flex-1')}
               onClick={loadPnLData}
               disabled={isLoading}
             >

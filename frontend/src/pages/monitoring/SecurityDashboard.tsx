@@ -1,6 +1,5 @@
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   ArrowUpDown,
   Eye,
@@ -11,8 +10,8 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { LIST_ROWS, Missing, PageBand, StatCell } from '@/components/log-pages/parts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -62,7 +61,6 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { BELOW_LG_QUERY } from '@/lib/breakpoints'
 import { MICRO, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -142,63 +140,12 @@ function SortIcon({ column, sort }: { column: string; sort: SortState }) {
   )
 }
 
-// Below 1024 (tablet portrait and phone) the tables become list rows. The test setup's
-// matchMedia answers false, so a test sees the tables.
-const LIST_ROWS = BELOW_LG_QUERY
-const MISSING = <span className="text-text-3">--</span>
 // A row near its threshold keeps its tint under the pointer.
 const TINT = 'bg-loss-soft hover:bg-loss-soft'
 // Rows of 28 with 12/16 text below 1280 and rows of 32 with 14/20 text from 1280; the first and
 // last columns sit 12 in, 16 from 1280.
 const TABLE =
   '[&_td]:py-1.5 [&_td]:text-xs [&_td]:leading-4 xl:[&_td]:text-sm xl:[&_td]:leading-5 [&_th]:h-7 xl:[&_th]:h-8 [&_tr>*:first-child]:pl-3 [&_tr>*:last-child]:pr-3 xl:[&_tr>*:first-child]:pl-4 xl:[&_tr>*:last-child]:pr-4'
-
-function PageBand({
-  heading,
-  description,
-  back,
-}: {
-  heading: string
-  description: string
-  back: { to: string; label: string }
-}) {
-  return (
-    <div
-      className={cn(
-        'flex flex-col gap-3 border-b border-line bg-surface px-3 py-3 md:min-h-12 md:flex-row md:items-center md:gap-4 md:py-2 xl:px-4',
-        RULE
-      )}
-    >
-      <h1 className="sr-only">{heading}</h1>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Button asChild variant="ghost" size="icon-sm" className="-ml-1 max-md:size-11">
-          <Link to={back.to} aria-label={back.label}>
-            <ArrowLeft />
-          </Link>
-        </Button>
-        <p className="min-w-0 text-sm leading-5 text-text-2 md:truncate">{description}</p>
-      </div>
-    </div>
-  )
-}
-
-function StatCell({ label, value, loading }: { label: string; value: number; loading: boolean }) {
-  return (
-    <div
-      className={cn(
-        'flex min-w-0 flex-col gap-1 border-r border-b border-line px-3 py-3 xl:px-4',
-        RULE
-      )}
-    >
-      <span className={cn(MICRO, 'truncate')}>{label}</span>
-      {loading ? (
-        <Skeleton className="my-1 h-4 w-10" />
-      ) : (
-        <span className="font-mono text-lg leading-6 font-medium text-foreground">{value}</span>
-      )}
-    </div>
-  )
-}
 
 /** A section on hairlines: title and its count line in one 40 band, then the body. */
 function Panel({
@@ -1790,22 +1737,22 @@ export default function SecurityDashboard() {
                                 {attempt.login_type}
                               </Badge>
                             ) : (
-                              MISSING
+                              <Missing />
                             )}
                           </span>
                           <span className="shrink-0 font-mono text-text-2">
-                            {istTime(attempt.timestamp) ?? MISSING}
+                            {istTime(attempt.timestamp) ?? <Missing />}
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-x-3 gap-y-1">
                           <Pair label="Username">{attempt.username}</Pair>
-                          <Pair label="IP Address">{attempt.ip_address || MISSING}</Pair>
+                          <Pair label="IP Address">{attempt.ip_address || <Missing />}</Pair>
                           <Pair label="Broker" mono={false}>
-                            {attempt.broker || MISSING}
+                            {attempt.broker || <Missing />}
                           </Pair>
                         </div>
                         <span className="truncate text-text-2" title={attempt.device_info || ''}>
-                          {shortDevice(attempt.device_info, 60) ?? MISSING}
+                          {shortDevice(attempt.device_info, 60) ?? <Missing />}
                         </span>
                         {attempt.failure_reason && (
                           <Pair label="Details" mono={false}>
@@ -1837,7 +1784,7 @@ export default function SecurityDashboard() {
                       shownAttempts.map((attempt) => (
                         <TableRow key={attemptKeys.get(attempt)}>
                           <TableCell className="font-mono">
-                            {istTime(attempt.timestamp) ?? MISSING}
+                            {istTime(attempt.timestamp) ?? <Missing />}
                           </TableCell>
                           <TableCell>
                             <Badge variant={loginStatusVariant(attempt.status)}>
@@ -1850,19 +1797,19 @@ export default function SecurityDashboard() {
                                 {attempt.login_type}
                               </Badge>
                             ) : (
-                              MISSING
+                              <Missing />
                             )}
                           </TableCell>
                           <TableCell className="font-mono">{attempt.username}</TableCell>
                           <TableCell className="font-mono">
-                            {attempt.ip_address || MISSING}
+                            {attempt.ip_address || <Missing />}
                           </TableCell>
-                          <TableCell>{attempt.broker || MISSING}</TableCell>
+                          <TableCell>{attempt.broker || <Missing />}</TableCell>
                           <TableCell
                             className="max-w-[200px] truncate"
                             title={attempt.device_info || ''}
                           >
-                            {shortDevice(attempt.device_info, 60) ?? MISSING}
+                            {shortDevice(attempt.device_info, 60) ?? <Missing />}
                           </TableCell>
                           <TableCell className="text-text-2">
                             {attempt.failure_reason || ''}
@@ -1901,9 +1848,9 @@ export default function SecurityDashboard() {
                         <div className="flex items-baseline justify-between gap-3">
                           <span className="inline-flex min-w-0 items-baseline gap-2">
                             <span className="truncate font-mono text-sm leading-5 font-medium text-foreground">
-                              {s.ip_address || MISSING}
+                              {s.ip_address || <Missing />}
                             </span>
-                            <span className="text-text-2">{s.broker || MISSING}</span>
+                            <span className="text-text-2">{s.broker || <Missing />}</span>
                           </span>
                           {s.session_id === currentSessionId ? (
                             <Badge variant="accent">This device</Badge>
@@ -1911,10 +1858,10 @@ export default function SecurityDashboard() {
                             <Badge variant="outline">Active</Badge>
                           )}
                         </div>
-                        <Pair label="Login Time">{istTime(s.login_time) ?? MISSING}</Pair>
-                        <Pair label="Last Seen">{istTime(s.last_seen) ?? MISSING}</Pair>
+                        <Pair label="Login Time">{istTime(s.login_time) ?? <Missing />}</Pair>
+                        <Pair label="Last Seen">{istTime(s.last_seen) ?? <Missing />}</Pair>
                         <span className="truncate text-text-2" title={s.device_info || ''}>
-                          {shortDevice(s.device_info, 80) ?? MISSING}
+                          {shortDevice(s.device_info, 80) ?? <Missing />}
                         </span>
                       </li>
                     ))}
@@ -1939,15 +1886,15 @@ export default function SecurityDashboard() {
                       activeSessions.map((s) => (
                         <TableRow key={s.session_id}>
                           <TableCell className="font-mono">
-                            {istTime(s.login_time) ?? MISSING}
+                            {istTime(s.login_time) ?? <Missing />}
                           </TableCell>
-                          <TableCell className="font-mono">{s.ip_address || MISSING}</TableCell>
-                          <TableCell>{s.broker || MISSING}</TableCell>
+                          <TableCell className="font-mono">{s.ip_address || <Missing />}</TableCell>
+                          <TableCell>{s.broker || <Missing />}</TableCell>
                           <TableCell className="max-w-[250px] truncate" title={s.device_info || ''}>
-                            {shortDevice(s.device_info, 80) ?? MISSING}
+                            {shortDevice(s.device_info, 80) ?? <Missing />}
                           </TableCell>
                           <TableCell className="font-mono">
-                            {istTime(s.last_seen) ?? MISSING}
+                            {istTime(s.last_seen) ?? <Missing />}
                           </TableCell>
                           <TableCell>
                             {s.session_id === currentSessionId ? (

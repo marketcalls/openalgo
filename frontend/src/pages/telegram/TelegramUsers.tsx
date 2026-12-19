@@ -1,9 +1,8 @@
-import { ArrowLeft, Search, Send, Trash2 } from 'lucide-react'
+import { Search, Send, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { webClient } from '@/api/client'
-import { Figure, PAGE } from '@/components/alerts/parts'
-import { RULE } from '@/components/platforms/parts'
+import { BackBand, Figure, PAGE } from '@/components/alerts/parts'
+import { TOUCH } from '@/components/platforms/parts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,9 +40,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import type { CommandStats, TelegramUser } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
-
-/** Every control reaches 44 on a phone. */
-const TOUCH = 'max-md:h-11 max-md:px-[15px]'
 
 export default function TelegramUsers() {
   const [users, setUsers] = useState<TelegramUser[]>([])
@@ -219,22 +215,11 @@ export default function TelegramUsers() {
 
   return (
     <div data-page-flush className={PAGE}>
-      {/* Header */}
-      <div
-        className={cn(
-          'flex min-h-14 items-center gap-2 border-b border-line bg-surface p-3 xl:px-4',
-          RULE
-        )}
-      >
-        <Link
-          to="/telegram"
-          className="-ml-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-text-2 hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-11"
-        >
-          <ArrowLeft className="size-4" />
-        </Link>
-        <h1 className="sr-only">Telegram Users</h1>
-        <p className="text-sm leading-5 text-text-2">Manage users linked to the Telegram bot</p>
-      </div>
+      <BackBand
+        heading="Telegram Users"
+        description="Manage users linked to the Telegram bot"
+        back={{ to: '/telegram', label: 'Back to Telegram Bot' }}
+      />
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4">

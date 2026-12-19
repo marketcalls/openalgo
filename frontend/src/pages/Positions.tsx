@@ -12,6 +12,7 @@ import {
 } from '@/components/books-a/BookPhoneRows'
 import { GroupHeaderRow, SortableHeader } from '@/components/books-a/BookTableParts'
 import {
+  BAND_BUTTON,
   BOOK_TABLE,
   MISSING,
   PIN_BODY,
@@ -135,9 +136,7 @@ const SORT_OPTIONS: Array<{ column: SortColumn; label: string }> = [
   { column: 7, label: 'P&L %' },
 ]
 
-// Band buttons: 32 on desktop, 36 on tablet, 44 on a phone, where Refresh and
-// Export show only their glyph and keep their names for screen readers.
-const BAND_BUTTON = 'h-11 md:h-9 xl:h-8'
+// Refresh and Export on a phone show only their glyph and keep their names for screen readers.
 const BAND_ICON_BUTTON =
   'h-11 w-11 border-transparent px-0 max-md:[&_svg]:size-5 md:h-9 md:w-auto md:border-edge md:px-[15px] xl:h-8 xl:px-[11px]'
 

@@ -1,4 +1,7 @@
+import { ArrowLeft } from 'lucide-react'
+import { Link } from 'react-router'
 import { RULE } from '@/components/platforms/parts'
+import { Button } from '@/components/ui/button'
 import { MICRO } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
@@ -17,6 +20,38 @@ export const PAGE = 'flex min-h-full flex-col'
 
 /** Labels over figures and grid columns. */
 export { MICRO }
+
+/**
+ * The 56 band of a page reached from another: the way back, then the page's
+ * sentence. The top bar shows the title, so the heading is for screen readers
+ * only. The back link is 32, and 44 on a phone.
+ */
+export function BackBand({
+  heading,
+  description,
+  back,
+}: {
+  heading: string
+  description: string
+  back: { to: string; label: string }
+}) {
+  return (
+    <div
+      className={cn(
+        'flex min-h-14 items-center gap-2 border-b border-line bg-surface p-3 xl:px-4',
+        RULE
+      )}
+    >
+      <Button asChild variant="ghost" size="icon" className="-ml-1 max-md:size-11">
+        <Link to={back.to} aria-label={back.label}>
+          <ArrowLeft />
+        </Link>
+      </Button>
+      <h1 className="sr-only">{heading}</h1>
+      <p className="text-sm leading-5 text-text-2">{description}</p>
+    </div>
+  )
+}
 
 /** A panel title with its one-line note beside it, or under it on a phone. */
 export const PANEL_HEADER = 'flex flex-col gap-0.5 md:flex-row md:items-baseline md:gap-2'

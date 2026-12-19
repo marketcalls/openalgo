@@ -1,17 +1,7 @@
-import {
-  ArrowLeft,
-  BookOpen,
-  CircleCheck,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Info,
-  Save,
-} from 'lucide-react'
+import { BookOpen, CircleCheck, ExternalLink, Eye, EyeOff, Info, Save } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { webClient } from '@/api/client'
-import { PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
+import { BackBand, PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
 import { RULE } from '@/components/platforms/parts'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -111,22 +101,11 @@ export default function TelegramConfig() {
 
   return (
     <div data-page-flush className={PAGE}>
-      {/* Header */}
-      <div
-        className={cn(
-          'flex min-h-14 items-center gap-2 border-b border-line bg-surface p-3 xl:px-4',
-          RULE
-        )}
-      >
-        <Link
-          to="/telegram"
-          className="-ml-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-text-2 hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-11"
-        >
-          <ArrowLeft className="size-4" />
-        </Link>
-        <h1 className="sr-only">Bot Configuration</h1>
-        <p className="text-sm leading-5 text-text-2">Configure your Telegram bot settings</p>
-      </div>
+      <BackBand
+        heading="Bot Configuration"
+        description="Configure your Telegram bot settings"
+        back={{ to: '/telegram', label: 'Back to Telegram Bot' }}
+      />
 
       <div className="grid lg:grid-cols-2">
         {/* Bot Token */}

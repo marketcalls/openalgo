@@ -1,5 +1,6 @@
 import { Download, Eye, Funnel, Inbox } from 'lucide-react'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { ActionTag, CELL, HEAD, LIST_ROWS, Missing } from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -19,7 +20,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { BELOW_LG_QUERY, PHONE_QUERY } from '@/lib/breakpoints'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
@@ -57,14 +58,8 @@ interface AnalyzerData {
   stats: Stats
 }
 
-// Below 1024 the requests are list rows; below 768 the date form moves into the Filters sheet.
-// The test setup answers every media query false, so tests see the table and the inline form.
-const LIST_ROWS = BELOW_LG_QUERY
-
 const MICRO =
   'text-text-3 text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap uppercase font-stretch-[90%]'
-
-const HEAD = 'h-7 first:pl-3 last:pr-3'
 
 // One placeholder bar per column while requests load, sized like the column's usual content.
 const SKELETON_COLUMNS = [
@@ -77,11 +72,6 @@ const SKELETON_COLUMNS = [
   ['status', 'w-14'],
   ['view', 'w-12'],
 ] as const
-const CELL = 'py-1 text-xs leading-4 first:pl-3 last:pr-3'
-
-function Missing() {
-  return <span className="text-text-3">--</span>
-}
 
 /** The Details cell: a cancel's order id, else the symbol, quantity and smart order size, with the symbol and ids in mono. */
 function RequestDetails({ request }: { request: ApiRequest }) {
@@ -116,15 +106,6 @@ function ExchangeTag({ exchange }: { exchange?: string }) {
   return (
     <Badge variant="secondary" className="font-mono">
       {exchange}
-    </Badge>
-  )
-}
-
-function ActionTag({ action }: { action?: string }) {
-  if (!action) return <Missing />
-  return (
-    <Badge variant={action === 'BUY' ? 'buy' : 'sell'} className="font-mono">
-      {action}
     </Badge>
   )
 }
@@ -173,6 +154,8 @@ export default function Analyzer() {
   const [showDetailsDialog, setShowDetailsDialog] = useState(false)
 
   const listRows = useMediaQuery(LIST_ROWS)
+  // Below 768 the date form moves into the Filters sheet. The test setup answers every media
+  // query false, so tests see the inline form.
   const phone = useMediaQuery(PHONE_QUERY)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const dateFilterNote = useId()

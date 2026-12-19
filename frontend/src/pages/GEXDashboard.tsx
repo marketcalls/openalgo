@@ -10,6 +10,7 @@ import {
   CURRENT_ROW,
   HEAD_ROW,
   INSET,
+  netTone,
   PanelHeader,
   PhoneTabs,
   RULE,
@@ -485,7 +486,6 @@ export default function GEXDashboard() {
   }, [gexData])
 
   const hasChain = Boolean(gexData?.chain && gexData.chain.length > 0)
-  const netTone = (value: number) => (value >= 0 ? 'text-info' : 'text-warning')
 
   return (
     <div data-page-flush className="flex flex-col">

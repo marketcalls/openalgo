@@ -9,6 +9,7 @@ import {
   RowFigure,
 } from '@/components/books-a/BookPhoneRows'
 import {
+  BAND_BUTTON,
   BOOK_TABLE,
   MISSING,
   PIN_BODY,
@@ -43,9 +44,6 @@ import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
 import type { Holding, HoldingsStats } from '@/types/trading'
 import { showToast } from '@/utils/toast'
-
-// Band buttons: 32 on desktop, 36 on tablet, 44 on a phone.
-const BAND_BUTTON = 'h-11 md:h-9 xl:h-8 max-md:px-4'
 
 // Add buys and Exit sells, so each wears its side's colour on an outline.
 const ADD_BUTTON = 'border-buy/50 text-buy hover:bg-buy-soft hover:text-buy active:bg-buy-soft'
@@ -472,14 +470,18 @@ export default function Holdings() {
           <>
             <Button
               variant="outline"
-              className={BAND_BUTTON}
+              className={cn(BAND_BUTTON, 'max-md:px-4')}
               onClick={() => fetchHoldings(true)}
               disabled={isRefreshing}
             >
               <RefreshCw className={cn(isRefreshing && 'animate-spin')} />
               Refresh
             </Button>
-            <Button variant="outline" className={BAND_BUTTON} onClick={exportToCSV}>
+            <Button
+              variant="outline"
+              className={cn(BAND_BUTTON, 'max-md:px-4')}
+              onClick={exportToCSV}
+            >
               <Download />
               Export
             </Button>

@@ -12,6 +12,7 @@ import {
 import { Fragment, type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { ActionTag, CELL, HEAD, LIST_ROWS, Missing } from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -31,7 +32,7 @@ import {
 } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { BELOW_LG_QUERY, PHONE_QUERY } from '@/lib/breakpoints'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -51,15 +52,8 @@ interface LogsResponse {
   current_page: number
 }
 
-// Below 1024 the calls are list rows; below 768 the dates move into the Filters sheet.
-// The test setup answers every media query false, so tests see the table and the inline dates.
-const LIST_ROWS = BELOW_LG_QUERY
-
 const MICRO =
   'text-text-3 text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap uppercase font-stretch-[90%]'
-
-const HEAD = 'h-7 first:pl-3 last:pr-3'
-const CELL = 'py-1 text-xs leading-4 first:pl-3 last:pr-3'
 
 /** A request field as the request carried it, or undefined when it is absent. */
 function requestField(data: Record<string, unknown>, key: string): string | undefined {
@@ -89,21 +83,8 @@ function splitTimestamp(createdAt: string): { date?: string; time: string } {
   return { date: createdAt.slice(0, space), time: createdAt.slice(space + 1) }
 }
 
-function Missing() {
-  return <span className="text-text-3">--</span>
-}
-
 function Value({ children, className }: { children?: string; className?: string }) {
   return children ? <span className={cn('font-mono', className)}>{children}</span> : <Missing />
-}
-
-function ActionTag({ action }: { action?: string }) {
-  if (!action) return <Missing />
-  return (
-    <Badge variant={action === 'BUY' ? 'buy' : 'sell'} className="font-mono">
-      {action}
-    </Badge>
-  )
 }
 
 function JsonPane({ label, json, height }: { label: string; json: string; height: number }) {
@@ -206,6 +187,8 @@ export default function LogsPage() {
   const [expandedLogs, setExpandedLogs] = useState<Set<number>>(new Set())
 
   const listRows = useMediaQuery(LIST_ROWS)
+  // Below 768 the dates move into the Filters sheet. The test setup answers every media query
+  // false, so tests see the inline dates.
   const phone = useMediaQuery(PHONE_QUERY)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const dateFilterNote = useId()

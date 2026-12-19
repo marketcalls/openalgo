@@ -2,7 +2,14 @@ import { AlertTriangle, Check, Clock, Copy, Info, Power, Settings, Trash2 } from
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { chartinkApi } from '@/api/chartink'
-import { PageBand, PageRoot, PanelHeader, RULE, TABLET } from '@/components/platforms/parts'
+import {
+  PageBand,
+  PageRoot,
+  PanelHeader,
+  PHONE_SHARE,
+  RULE,
+  TABLET,
+} from '@/components/platforms/parts'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -27,9 +34,6 @@ import {
 import { cn } from '@/lib/utils'
 import type { ChartinkStrategy, ChartinkSymbolMapping } from '@/types/chartink'
 import { showToast } from '@/utils/toast'
-
-/** The band's two buttons share the row below 768. */
-const PHONE_SHARE = cn('max-md:h-11 max-md:flex-1 max-md:px-[15px]', TABLET)
 
 /** Below 768 a mapping row stacks: the symbol, then its tags and quantity, the delete at the right. */
 const PHONE_ROW =

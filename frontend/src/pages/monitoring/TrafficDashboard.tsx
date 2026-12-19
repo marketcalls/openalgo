@@ -1,7 +1,14 @@
-import { Activity, ArrowLeft, Download, Filter, RefreshCw } from 'lucide-react'
+import { Activity, Download, Filter, RefreshCw } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import {
+  HEAD,
+  LIST_ROWS,
+  Missing,
+  MONITOR_CELL,
+  PageBand,
+  StatCell,
+} from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -30,8 +37,6 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { BELOW_LG_QUERY } from '@/lib/breakpoints'
-import { MICRO, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -67,69 +72,6 @@ interface TrafficStats {
   >
 }
 
-// Below 1024 the tables become list rows. The test setup's matchMedia answers
-// false, so tests keep reading the tables.
-const LIST_QUERY = BELOW_LG_QUERY
-// Density 28 with a 12 inset.
-const HEAD = 'h-7 first:pl-3 last:pr-3'
-const CELL = 'h-7 py-0 text-xs leading-4 first:pl-3 last:pr-3'
-
-const Missing = () => <span className="text-text-3">--</span>
-
-function PageBand({
-  heading,
-  description,
-  back,
-  actions,
-}: {
-  heading: string
-  description: string
-  back?: { to: string; label: string }
-  actions?: ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        'flex flex-col gap-3 border-b border-line bg-surface px-3 py-3 md:min-h-12 md:flex-row md:items-center md:gap-4 md:py-2 xl:px-4',
-        RULE
-      )}
-    >
-      <h1 className="sr-only">{heading}</h1>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {back && (
-          <Button asChild variant="ghost" size="icon-sm" className="-ml-1 max-md:size-11">
-            <Link to={back.to} aria-label={back.label}>
-              <ArrowLeft />
-            </Link>
-          </Button>
-        )}
-        <p className="min-w-0 text-sm leading-5 text-text-2 md:truncate">{description}</p>
-      </div>
-      {actions && (
-        <div className="grid auto-cols-fr grid-flow-col gap-2 md:flex md:shrink-0 md:items-center">
-          {actions}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function StatCell({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) {
-  return (
-    <div
-      className={cn(
-        'flex min-w-0 flex-col gap-1 border-r border-b border-line px-3 py-3 xl:px-4',
-        RULE
-      )}
-    >
-      <span className={cn('truncate', MICRO)}>{label}</span>
-      <span className={cn('font-mono text-lg leading-6 font-medium text-foreground', tone)}>
-        {value}
-      </span>
-    </div>
-  )
-}
-
 function StatusTag({ code }: { code: number }) {
   return (
     <Badge variant={code >= 400 ? 'loss' : 'secondary'} className="font-mono">
@@ -160,7 +102,7 @@ export default function TrafficDashboard() {
   const [activeTab, setActiveTab] = useState<'all' | 'api'>('all')
   const [filter, setFilter] = useState<'all' | 'error' | 'success'>('all')
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const listRows = useMediaQuery(LIST_QUERY)
+  const listRows = useMediaQuery(LIST_ROWS)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only initial fetch + fixed 30s auto-refresh interval; fetchData is recreated each render and adding it would tear down/recreate the interval on every render
   useEffect(() => {
@@ -398,7 +340,7 @@ function TrafficLogsBody({
           <TableRow key={row} className="hover:bg-transparent">
             {[28, 10, 48, 8, 14, 20, 24].map((width, cell) => (
               // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder cells with no content of their own
-              <TableCell key={cell} className={CELL}>
+              <TableCell key={cell} className={MONITOR_CELL}>
                 <Skeleton className="h-3" style={{ width: `${width * 4}px` }} />
               </TableCell>
             ))}
@@ -460,25 +402,25 @@ function TrafficLogsBody({
             logs.map((log, index) => (
               // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the server sends these rows with no id, and a row holds no state: every cell renders from its log line
               <TableRow key={index}>
-                <TableCell className={cn(CELL, 'font-mono')}>{log.timestamp}</TableCell>
-                <TableCell className={CELL}>
+                <TableCell className={cn(MONITOR_CELL, 'font-mono')}>{log.timestamp}</TableCell>
+                <TableCell className={MONITOR_CELL}>
                   <Badge variant="secondary" className="font-mono">
                     {log.method}
                   </Badge>
                 </TableCell>
-                <TableCell className={cn(CELL, 'w-full max-w-0 font-mono')}>
+                <TableCell className={cn(MONITOR_CELL, 'w-full max-w-0 font-mono')}>
                   <span className="block truncate" title={log.path}>
                     {log.path}
                   </span>
                 </TableCell>
-                <TableCell className={CELL}>
+                <TableCell className={MONITOR_CELL}>
                   <StatusTag code={log.status_code} />
                 </TableCell>
-                <TableCell className={cn(CELL, 'text-right font-mono')}>
+                <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                   {log.duration_ms.toFixed(2)}ms
                 </TableCell>
-                <TableCell className={cn(CELL, 'font-mono')}>{log.client_ip}</TableCell>
-                <TableCell className={cn(CELL, 'max-w-[168px] font-mono text-text-2')}>
+                <TableCell className={cn(MONITOR_CELL, 'font-mono')}>{log.client_ip}</TableCell>
+                <TableCell className={cn(MONITOR_CELL, 'max-w-[168px] font-mono text-text-2')}>
                   {log.host ? (
                     <span className="block truncate" title={log.host}>
                       {log.host}
@@ -568,9 +510,13 @@ function EndpointStatistics({
                 const rate = successRate(data)
                 return (
                   <TableRow key={endpoint}>
-                    <TableCell className={cn(CELL, 'font-mono')}>/api/v1/{endpoint}</TableCell>
-                    <TableCell className={cn(CELL, 'text-right font-mono')}>{data.total}</TableCell>
-                    <TableCell className={cn(CELL, 'text-right')}>
+                    <TableCell className={cn(MONITOR_CELL, 'font-mono')}>
+                      /api/v1/{endpoint}
+                    </TableCell>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
+                      {data.total}
+                    </TableCell>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right')}>
                       {data.errors > 0 ? (
                         <Badge variant="loss" className="font-mono">
                           {data.errors}
@@ -579,10 +525,10 @@ function EndpointStatistics({
                         <span className="font-mono text-text-3">0</span>
                       )}
                     </TableCell>
-                    <TableCell className={cn(CELL, 'text-right font-mono')}>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                       {data.avg_duration.toFixed(2)}ms
                     </TableCell>
-                    <TableCell className={cn(CELL, 'text-right')}>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right')}>
                       <Badge variant={rate.variant} className="font-mono">
                         {rate.text}%
                       </Badge>

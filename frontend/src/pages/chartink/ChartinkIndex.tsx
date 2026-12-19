@@ -7,8 +7,8 @@ import {
   PageBand,
   PageRoot,
   PanelHeader,
+  PHONE_SHARE,
   RULE,
-  TABLET,
   TOUCH,
 } from '@/components/platforms/parts'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -39,9 +39,6 @@ const KEYWORDS = [
 const KEYWORD = 'mx-1 rounded-sm bg-pressed px-1 font-mono text-xs'
 
 const ALERT_NAME = 'font-mono text-xs text-foreground'
-
-/** The band's two buttons share the row below 768. */
-const PHONE_SHARE = cn('max-md:h-11 max-md:flex-1 max-md:px-[15px]', TABLET)
 
 /** From 1024 to 1279 the table's controls are 36, a size to tap on a tablet; 24 from 1280. */
 const TABLE_TABLET = 'lg:max-xl:h-9 lg:max-xl:rounded-md lg:max-xl:text-sm'

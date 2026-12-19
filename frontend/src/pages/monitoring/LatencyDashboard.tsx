@@ -1,7 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CircleAlert, Download, Info, RefreshCw, XCircle } from 'lucide-react'
+import { CircleAlert, Download, Info, RefreshCw, XCircle } from 'lucide-react'
 import { type ReactNode, useCallback, useState } from 'react'
-import { Link } from 'react-router'
 import {
   DEFAULT_LATENCY_GROUP,
   type LatencyGroup,
@@ -10,6 +9,7 @@ import {
   latencyApi,
   latencyKeys,
 } from '@/api/latency'
+import { HEAD, LIST_ROWS, Missing, MONITOR_CELL, PageBand } from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -31,7 +31,6 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { BELOW_LG_QUERY } from '@/lib/breakpoints'
 import { MICRO, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -39,12 +38,6 @@ import { showToast } from '@/utils/toast'
 /** How often the figures and the records are read again. */
 const REFRESH_MS = 30000
 
-// Below 1024 the tables become list rows. The test setup's matchMedia answers
-// false, so tests keep reading the tables.
-const LIST_QUERY = BELOW_LG_QUERY
-// Density 28 with a 12 inset.
-const HEAD = 'h-7 first:pl-3 last:pr-3'
-const CELL = 'h-7 py-0 text-xs leading-4 first:pl-3 last:pr-3'
 // The flush panel every block of the page sits in.
 const PANEL = 'gap-0 rounded-none border-x-0 border-t-0 bg-surface'
 const PANEL_HEADER = 'flex min-h-10 flex-col gap-0.5 py-2.5 lg:flex-row lg:items-baseline lg:gap-3'
@@ -113,7 +106,6 @@ function fastTone(share: number): { text: string; stroke: string } {
 
 const ms = (value: number | null | undefined) => `${(value || 0).toFixed(2)}ms`
 const count = (value: number | null | undefined) => (value || 0).toLocaleString('en-IN')
-const Missing = () => <span className="text-text-3">--</span>
 
 function formatTimestamp(timestamp: string) {
   try {
@@ -132,45 +124,12 @@ function formatTimestamp(timestamp: string) {
   }
 }
 
-function PageBand({
-  heading,
-  description,
-  back,
-  actions,
-}: {
-  heading: string
-  description: string
-  back?: { to: string; label: string }
-  actions?: ReactNode
-}) {
-  return (
-    <div
-      className={cn(
-        'flex flex-col gap-3 border-b border-line bg-surface px-3 py-3 md:min-h-12 md:flex-row md:items-center md:gap-4 md:py-2 xl:px-4',
-        RULE
-      )}
-    >
-      <h1 className="sr-only">{heading}</h1>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        {back && (
-          <Button asChild variant="ghost" size="icon-sm" className="-ml-1 max-md:size-11">
-            <Link to={back.to} aria-label={back.label}>
-              <ArrowLeft />
-            </Link>
-          </Button>
-        )}
-        <p className="min-w-0 text-sm leading-5 text-text-2 md:truncate">{description}</p>
-      </div>
-      {actions && (
-        <div className="grid auto-cols-fr grid-flow-col gap-2 md:flex md:shrink-0 md:items-center">
-          {actions}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/** One figure of the strip. Label, value and caption stay siblings. */
+/**
+ * One figure of the strip. Label, value and caption stay siblings. The
+ * family's StatCell has no caption and no aside, and cuts a long label short,
+ * so this strip keeps its own: its figures sit in a column beside the aside
+ * (the Fast Orders ring), and a label wraps rather than lose words.
+ */
 function StatCell({
   label,
   value,
@@ -406,7 +365,7 @@ export default function LatencyDashboard() {
   const [group, setGroup] = useState(DEFAULT_LATENCY_GROUP)
   const [selectedLog, setSelectedLog] = useState<LatencyLog | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const listRows = useMediaQuery(LIST_QUERY)
+  const listRows = useMediaQuery(LIST_ROWS)
 
   // The last group's figures stay on screen while the next group loads, so the
   // selector does not vanish and reappear on every switch.
@@ -574,7 +533,7 @@ export default function LatencyDashboard() {
 
 /** How far under 400ms a broker's average sits, filled in the band's tone. */
 function PerformanceBar({ avg, className }: { avg: number; className?: string }) {
-  const fill = avg < 150 ? 'bg-profit' : avg < 250 ? 'bg-warning' : 'bg-loss'
+  const fill = speedRating(avg).bar
   return (
     <div className={cn('h-1 overflow-hidden rounded-full bg-raised', className)}>
       <div
@@ -811,26 +770,28 @@ function EndpointPanel({ stats, listRows }: { stats: LatencyStats; listRows: boo
             <TableBody>
               {stats.endpoints.map((endpoint) => (
                 <TableRow key={endpoint.type ?? 'untagged'}>
-                  <TableCell className={cn(CELL, 'font-medium')}>{endpoint.label}</TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'font-medium')}>
+                    {endpoint.label}
+                  </TableCell>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {count(endpoint.total_orders)}
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {count(endpoint.failed_orders)}
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right')}>
                     <AverageTag value={endpoint.avg_total} rated={rated} />
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(endpoint.p50_total)}
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(endpoint.p99_total)}
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(endpoint.avg_rtt)}
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(endpoint.avg_overhead)}
                   </TableCell>
                 </TableRow>
@@ -901,26 +862,26 @@ function BrokerPanel({ stats, listRows }: { stats: LatencyStats; listRows: boole
             <TableBody>
               {brokers.map(([broker, data]) => (
                 <TableRow key={broker}>
-                  <TableCell className={cn(CELL, 'font-medium')}>{broker}</TableCell>
-                  <TableCell className={cn(CELL, 'text-right')}>
+                  <TableCell className={cn(MONITOR_CELL, 'font-medium')}>{broker}</TableCell>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right')}>
                     <AverageTag value={data.avg_total} rated={rated} />
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(data.p50_total)}
                   </TableCell>
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(data.p99_total)}
                   </TableCell>
                   {rated && (
-                    <TableCell className={cn(CELL, 'text-right font-mono')}>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                       {data.sla_150ms.toFixed(1)}%
                     </TableCell>
                   )}
-                  <TableCell className={cn(CELL, 'text-right font-mono')}>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {count(data.total_orders)}
                   </TableCell>
                   {rated && (
-                    <TableCell className={CELL}>
+                    <TableCell className={MONITOR_CELL}>
                       <PerformanceBar avg={data.avg_total} className="w-24" />
                     </TableCell>
                   )}
@@ -1037,34 +998,34 @@ function RecentPanel({
                     key={log.id}
                     data-state={selectedLog?.id === log.id ? 'selected' : undefined}
                   >
-                    <TableCell className={cn(CELL, 'font-mono')}>
+                    <TableCell className={cn(MONITOR_CELL, 'font-mono')}>
                       {formatTimestamp(log.timestamp)}
                     </TableCell>
-                    <TableCell className={cn(CELL, 'font-mono')}>{log.order_id}</TableCell>
-                    <TableCell className={CELL}>{log.broker || 'N/A'}</TableCell>
+                    <TableCell className={cn(MONITOR_CELL, 'font-mono')}>{log.order_id}</TableCell>
+                    <TableCell className={MONITOR_CELL}>{log.broker || 'N/A'}</TableCell>
                     {/* A long option symbol wraps rather than hide its strike and side, so
                         the whole symbol reads on touch and by keyboard as well as by mouse. */}
-                    <TableCell className={cn(CELL, 'py-1.5 font-mono font-medium')}>
+                    <TableCell className={cn(MONITOR_CELL, 'py-1.5 font-mono font-medium')}>
                       <span className="block min-w-[10ch] break-all whitespace-normal">
                         {log.symbol || 'N/A'}
                       </span>
                     </TableCell>
-                    <TableCell className={cn(CELL, 'max-w-44')}>
+                    <TableCell className={cn(MONITOR_CELL, 'max-w-44')}>
                       <Badge variant="outline" className="max-w-full" title={log.endpoint}>
                         <span className="truncate">{log.endpoint}</span>
                       </Badge>
                     </TableCell>
-                    <TableCell className={cn(CELL, 'text-right')}>
+                    <TableCell className={cn(MONITOR_CELL, 'text-right')}>
                       <Badge variant={rate(log).tag} className="font-mono">
                         {ms(log.total_latency_ms)}
                       </Badge>
                     </TableCell>
-                    <TableCell className={CELL}>
+                    <TableCell className={MONITOR_CELL}>
                       <Badge variant={log.status === 'SUCCESS' ? 'status-done' : 'status-failed'}>
                         {log.status}
                       </Badge>
                     </TableCell>
-                    <TableCell className={CELL}>
+                    <TableCell className={MONITOR_CELL}>
                       <Button size="xs" variant="ghost" onClick={() => setSelectedLog(log)}>
                         Details
                       </Button>

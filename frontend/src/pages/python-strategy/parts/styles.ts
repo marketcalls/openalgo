@@ -18,6 +18,20 @@ export const FIELD_HINT = 'text-text-2 text-xs leading-4'
 
 export const FIELD_ERROR = 'text-loss text-xs leading-4'
 
+/**
+ * A form section's 40 header: its title with the note beside it from 768, the
+ * note under it on a phone. The element adds INSET and RULE.
+ */
+export const SECTION_HEADER =
+  'flex flex-col gap-0.5 border-b border-line py-2.5 md:h-10 md:flex-row md:items-baseline md:gap-2 md:py-0 md:pt-[11px]'
+
+/**
+ * A form's submit bar: pinned above the bottom bar on a phone, the buttons at
+ * the right end from 768. The element adds INSET and RULE.
+ */
+export const SUBMIT_BAR =
+  'bg-surface flex gap-2 border-t border-b border-line py-3 max-md:sticky max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-md:z-20 md:justify-end md:py-2'
+
 /** An inline link in running text: underlined in the text colour, never the accent. */
 export const LINK =
   'text-foreground underline decoration-line-strong underline-offset-2 hover:decoration-foreground'

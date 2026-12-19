@@ -16,7 +16,15 @@ import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
 import { DayChips } from './parts/DayChips'
 import { PyBand } from './parts/PyBand'
-import { FIELD, FIELD_ERROR, FIELD_HINT, INSET, RULE } from './parts/styles'
+import {
+  FIELD,
+  FIELD_ERROR,
+  FIELD_HINT,
+  INSET,
+  RULE,
+  SECTION_HEADER,
+  SUBMIT_BAR,
+} from './parts/styles'
 import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
 
 const EXAMPLE_STRATEGY = `"""
@@ -225,13 +233,7 @@ export default function NewPythonStrategy() {
   // drawn, under the template on a phone and above it from 768, so Tab and a
   // screen reader follow the screen.
   const submitBar = (
-    <div
-      className={cn(
-        'bg-surface flex gap-2 border-t border-b border-line py-3 max-md:sticky max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-md:z-20 md:justify-end md:py-2',
-        INSET,
-        RULE
-      )}
-    >
+    <div className={cn(SUBMIT_BAR, INSET, RULE)}>
       <Button
         type="button"
         variant="outline"
@@ -260,13 +262,7 @@ export default function NewPythonStrategy() {
 
       <form onSubmit={handleSubmit} className="bg-surface flex flex-col">
         {/* Upload Strategy */}
-        <div
-          className={cn(
-            'flex flex-col gap-0.5 border-b border-line py-2.5 md:h-10 md:flex-row md:items-baseline md:gap-2 md:py-0 md:pt-[11px]',
-            INSET,
-            RULE
-          )}
-        >
+        <div className={cn(SECTION_HEADER, INSET, RULE)}>
           <h2 className="text-foreground text-sm leading-5 font-semibold">Upload Strategy</h2>
           <p className="text-text-2 text-xs leading-4">
             Select your Python script file and give it a name

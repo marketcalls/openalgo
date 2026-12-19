@@ -3,30 +3,12 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { CircleAlert } from 'lucide-react'
-import type { ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { getStrategy, strategyQueryKeys } from '@/api/strategy_module'
-import { RULE } from '@/components/strategy-module/strategyLook'
+import { PageState } from '@/components/strategy-module/StrategyParts'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
-import { cn } from '@/lib/utils'
 import StrategyWizard from './Wizard'
-
-/** A page state on the surface band, centred, before the form can be shown. */
-function EditState({ children }: { children: ReactNode }) {
-  return (
-    <div data-page-flush className="flex min-w-0 flex-col">
-      <div
-        className={cn(
-          'bg-surface flex flex-col items-center gap-3 border-b border-line px-6 py-10 text-center',
-          RULE
-        )}
-      >
-        {children}
-      </div>
-    </div>
-  )
-}
 
 export default function StrategyEdit() {
   // Named to match the route, which declares :strategyId. Destructuring
@@ -48,18 +30,18 @@ export default function StrategyEdit() {
 
   if (isLoading) {
     return (
-      <EditState>
+      <PageState>
         <div className="text-text-2 flex items-center gap-2 text-sm">
           <Spinner />
           Loading strategy…
         </div>
-      </EditState>
+      </PageState>
     )
   }
 
   if (error || !strategy) {
     return (
-      <EditState>
+      <PageState>
         <CircleAlert aria-hidden="true" className="text-loss size-6" />
         <p className="text-foreground text-sm font-medium">Failed to load strategy.</p>
         <Button
@@ -69,7 +51,7 @@ export default function StrategyEdit() {
         >
           Back to list
         </Button>
-      </EditState>
+      </PageState>
     )
   }
 
@@ -78,7 +60,7 @@ export default function StrategyEdit() {
   // told the whole thing was refused.
   if (strategy.status === 'running') {
     return (
-      <EditState>
+      <PageState>
         <p className="text-foreground text-sm">
           This strategy is currently <span className="font-mono">{strategy.status}</span>. Stop it
           before editing.
@@ -90,7 +72,7 @@ export default function StrategyEdit() {
         >
           Back to detail
         </Button>
-      </EditState>
+      </PageState>
     )
   }
 

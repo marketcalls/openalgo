@@ -138,26 +138,25 @@ export function ModeTag({ liveEnabled, className }: { liveEnabled: boolean; clas
   )
 }
 
+/** A labelled figure on a phone row ("Qty 75", "Realized +0.00"), drawn as the books draw it. */
+export { RowFigure } from '@/components/books-a/BookPhoneRows'
+
 /**
- * A labelled figure on a phone row: "Qty 75", "Realized +0.00". It keeps its
- * label and value together; `wrap` lets a long code (an order id, a reference)
- * break inside itself instead of running past the edge.
+ * A page state shown in place of the strategy or its form (loading, failed to
+ * load, or running and so not to be edited), centred on the surface band.
  */
-export function RowFigure({
-  label,
-  value,
-  className,
-  wrap = false,
-}: {
-  label: string
-  value: ReactNode
-  className?: string
-  wrap?: boolean
-}) {
+export function PageState({ children }: { children: ReactNode }) {
   return (
-    <span className={wrap ? 'min-w-0 [overflow-wrap:anywhere]' : 'whitespace-nowrap'}>
-      {label} <span className={cn('text-foreground font-mono', className)}>{value}</span>
-    </span>
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <div
+        className={cn(
+          'bg-surface flex flex-col items-center gap-3 border-b border-line px-6 py-10 text-center',
+          RULE
+        )}
+      >
+        {children}
+      </div>
+    </div>
   )
 }
 

@@ -24,6 +24,9 @@ export const TOUCH = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
 /** Page buttons are 36 from 768 to 1279, a size to tap on a tablet; desktop keeps the button's own size. */
 export const TABLET = 'md:max-xl:h-9 md:max-xl:px-[15px] md:max-xl:text-sm'
 
+/** A band's two buttons: below 768 they share the row, 44 high; from 768 to 1279 they are 36. */
+export const PHONE_SHARE = cn('max-md:h-11 max-md:flex-1 max-md:px-[15px]', TABLET)
+
 /**
  * The page's root: edge to edge in the frame (data-page-flush). With `fill`
  * the body reaches the status strip from 1024 up, the space the frame leaves

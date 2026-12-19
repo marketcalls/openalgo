@@ -2818,13 +2818,7 @@ export default function Historify() {
                                         {new Date(exec.started_at).toLocaleString()}
                                       </span>
                                       <Badge
-                                        variant={
-                                          exec.status === 'completed'
-                                            ? 'status-done'
-                                            : exec.status === 'running'
-                                              ? 'status-working'
-                                              : 'status-failed'
-                                        }
+                                        variant={jobStatusPill(exec.status)}
                                         className="font-mono"
                                       >
                                         {exec.status}
@@ -2881,13 +2875,7 @@ export default function Historify() {
                                         </TableCell>
                                         <TableCell>
                                           <Badge
-                                            variant={
-                                              exec.status === 'completed'
-                                                ? 'status-done'
-                                                : exec.status === 'running'
-                                                  ? 'status-working'
-                                                  : 'status-failed'
-                                            }
+                                            variant={jobStatusPill(exec.status)}
                                             className="font-mono"
                                           >
                                             {exec.status}

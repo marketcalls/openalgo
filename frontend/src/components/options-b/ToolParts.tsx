@@ -41,6 +41,17 @@ export const CURRENT_ROW =
   'bg-pressed [&>td:first-child]:shadow-[inset_2px_0_0_0_var(--color-brand)]'
 
 /**
+ * The tone of a signed figure that is not money (net exposure, skew, the gap
+ * between put and call IV): info above zero, warning below, text 2 at zero,
+ * which leans neither way. Profit and loss stay for money.
+ */
+export function netTone(value: number): string {
+  if (value > 0) return 'text-info'
+  if (value < 0) return 'text-warning'
+  return 'text-text-2'
+}
+
+/**
  * The band of controls at the top of a tool. On a phone the controls sit in a
  * three-column grid; from 768 they run in one wrapping row, and the page's
  * actions (each given `md:ml-auto` on the first) take the right end.

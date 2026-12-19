@@ -9,6 +9,7 @@ import {
   CONTROL,
   CURRENT_ROW,
   HEAD_ROW,
+  netTone,
   PanelHeader,
   RULE,
   StatStrip,
@@ -358,8 +359,6 @@ export default function IVSmile() {
       }))
   }, [ivData])
 
-  const signTone = (value: number) => (value >= 0 ? 'text-info' : 'text-warning')
-
   return (
     <div data-page-flush className="flex flex-col lg:min-h-[calc(100dvh-var(--frame-h))]">
       <h1 className="sr-only">IV Smile</h1>
@@ -467,7 +466,7 @@ export default function IVSmile() {
                   {
                     label: 'Skew (25d)',
                     value: `${ivData.skew > 0 ? '+' : ''}${formatPercent(ivData.skew, 2)}`,
-                    tone: signTone(ivData.skew),
+                    tone: netTone(ivData.skew),
                   },
                 ]
               : []),
@@ -546,15 +545,7 @@ export default function IVSmile() {
                         {row.pe_iv !== null ? formatPercent(row.pe_iv, 2) : '--'}
                       </td>
                       <td
-                        className={`text-right ${
-                          row.diff === null
-                            ? 'text-text-3'
-                            : row.diff > 0
-                              ? 'text-info'
-                              : row.diff < 0
-                                ? 'text-warning'
-                                : 'text-text-2'
-                        }`}
+                        className={`text-right ${row.diff === null ? 'text-text-3' : netTone(row.diff)}`}
                       >
                         {row.diff !== null
                           ? `${row.diff > 0 ? '+' : ''}${formatPercent(row.diff, 2)}`

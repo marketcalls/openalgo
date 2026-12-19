@@ -51,6 +51,7 @@ import {
   type HealthStats,
   type HistoricalMetric,
 } from '@/api/health'
+import { HEAD, Missing } from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -79,10 +80,11 @@ const MAX_CHART_POINTS = 1200
 
 type Status = 'pass' | 'warn' | 'fail' | 'unknown'
 
-/** Header and cells of the 28 px tables, 12 px in from the panel edge. */
-const HEAD = 'h-7 first:pl-3 last:pr-3'
+/**
+ * A cell of the 28 px tables: 6 px above and below its 16 px line, 12 px in
+ * from the panel edge, the same inset as the shared header cell.
+ */
 const CELL = 'py-1.5 text-xs leading-4 first:pl-3 last:pr-3'
-const MISSING = <span className="text-text-3">--</span>
 
 const STATUS_DOT: Record<Status, string> = {
   pass: 'bg-profit',
@@ -813,7 +815,7 @@ function HostPanels({
                       <RowField label="Mem %">{proc.memory_percent.toFixed(2)}</RowField>
                     </div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      <RowField label="PID">{proc.pid ?? MISSING}</RowField>
+                      <RowField label="PID">{proc.pid ?? <Missing />}</RowField>
                       <RowField label="RSS (MB)">{proc.rss_mb.toFixed(1)}</RowField>
                       <RowField label="VMS (MB)">{proc.vms_mb.toFixed(1)}</RowField>
                     </div>
@@ -836,7 +838,7 @@ function HostPanels({
                     <TableRow key={`${proc.pid}-${proc.name}`}>
                       <TableCell className={CELL}>{proc.name}</TableCell>
                       <TableCell className={cn(CELL, 'text-right font-mono')}>
-                        {proc.pid ?? MISSING}
+                        {proc.pid ?? <Missing />}
                       </TableCell>
                       <TableCell className={cn(CELL, 'text-right font-mono')}>
                         {proc.rss_mb.toFixed(1)}
@@ -874,7 +876,7 @@ function HostPanels({
                       <RowField label="Alive">{thread.alive ? 'Yes' : 'No'}</RowField>
                     </div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1">
-                      <RowField label="ID">{thread.id ?? MISSING}</RowField>
+                      <RowField label="ID">{thread.id ?? <Missing />}</RowField>
                       <RowField label="Daemon">{thread.daemon ? 'Yes' : 'No'}</RowField>
                     </div>
                   </ListRow>
@@ -895,7 +897,7 @@ function HostPanels({
                     <TableRow key={`${thread.id}-${thread.name}`}>
                       <TableCell className={CELL}>{thread.name}</TableCell>
                       <TableCell className={cn(CELL, 'text-right font-mono')}>
-                        {thread.id ?? MISSING}
+                        {thread.id ?? <Missing />}
                       </TableCell>
                       <TableCell className={cn(CELL, 'text-right')}>
                         {thread.daemon ? 'Yes' : 'No'}

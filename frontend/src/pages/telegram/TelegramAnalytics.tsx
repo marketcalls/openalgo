@@ -1,8 +1,7 @@
-import { ArrowLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
-import { Figure, PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
+import { BackBand, Figure, PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
 import { RULE } from '@/components/platforms/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -163,24 +162,11 @@ export default function TelegramAnalytics() {
 
   return (
     <div data-page-flush className={PAGE}>
-      {/* Header */}
-      <div
-        className={cn(
-          'flex min-h-14 items-center gap-2 border-b border-line bg-surface p-3 xl:px-4',
-          RULE
-        )}
-      >
-        <Link
-          to="/telegram"
-          className="-ml-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-text-2 hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:size-11"
-        >
-          <ArrowLeft className="size-4" />
-        </Link>
-        <h1 className="sr-only">Bot Analytics</h1>
-        <p className="text-sm leading-5 text-text-2">
-          View usage statistics and trends for your Telegram bot
-        </p>
-      </div>
+      <BackBand
+        heading="Bot Analytics"
+        description="View usage statistics and trends for your Telegram bot"
+        back={{ to: '/telegram', label: 'Back to Telegram Bot' }}
+      />
 
       {/* Overview Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4">

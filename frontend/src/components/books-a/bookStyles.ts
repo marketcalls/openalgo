@@ -38,6 +38,9 @@ export function signTone(value: number): string {
   return 'text-foreground'
 }
 
+/** A band button: 44 on a phone, 36 on a tablet, 32 on desktop. */
+export const BAND_BUTTON = 'h-11 md:h-9 xl:h-8'
+
 // Book table rows: 36 on desktop and 44 on tablet, where a row's buttons are
 // 36 targets; the outer columns sit 12 in, 16 from 1280.
 export const BOOK_TABLE =

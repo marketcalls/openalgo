@@ -17,6 +17,7 @@ export function PyBand({
   back = false,
   backLabelClassName,
   context,
+  contextClassName,
   actions,
   actionsClassName,
 }: {
@@ -26,6 +27,8 @@ export function PyBand({
   /** Hides the back link's words where the band is short of room (it keeps its name). */
   backLabelClassName?: string
   context?: ReactNode
+  /** Added to the context's row, such as top alignment for a context two lines high. */
+  contextClassName?: string
   actions?: ReactNode
   actionsClassName?: string
 }) {
@@ -56,7 +59,14 @@ export function PyBand({
         </>
       ) : null}
       {context ? (
-        <div className="flex w-full min-w-0 items-center gap-2 md:w-auto md:flex-1">{context}</div>
+        <div
+          className={cn(
+            'flex w-full min-w-0 items-center gap-2 md:w-auto md:flex-1',
+            contextClassName
+          )}
+        >
+          {context}
+        </div>
       ) : (
         <div className="hidden flex-1 md:block" />
       )}

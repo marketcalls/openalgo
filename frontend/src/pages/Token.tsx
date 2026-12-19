@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/page-loader'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
@@ -86,10 +87,6 @@ function formatHistoryLabel(e: SearchHistoryEntry): string {
 }
 
 // EXCHANGES and FNO_EXCHANGES are now dynamic — provided by useSupportedExchanges() hook
-
-/** The native selects, drawn as the app's select trigger. */
-const NATIVE_SELECT =
-  'flex h-8 w-full items-center rounded-md border border-edge bg-raised px-[9px] font-mono text-sm text-foreground outline-none focus-visible:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:h-11 max-md:text-base'
 
 /**
  * The page reaches the status strip, so the two lower panels and the hairline
@@ -688,10 +685,10 @@ export default function Token() {
             <div className="grid grid-cols-2 gap-x-3 gap-y-3 md:flex md:flex-wrap md:items-end">
               <div className="col-span-2 space-y-1.5 md:w-50">
                 <Label>Underlying</Label>
-                <select
+                <NativeSelect
                   value={underlying}
                   onChange={(e) => setUnderlying(e.target.value)}
-                  className={NATIVE_SELECT}
+                  className="font-mono md:h-8"
                 >
                   <option value="">All Underlyings</option>
                   {(underlyings || []).map((u) => (
@@ -699,7 +696,7 @@ export default function Token() {
                       {u}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
 
               <div className="col-span-2 space-y-1.5">
@@ -736,10 +733,10 @@ export default function Token() {
 
               <div className="col-span-2 space-y-1.5 md:w-50">
                 <Label>Expiry Date</Label>
-                <select
+                <NativeSelect
                   value={expiry}
                   onChange={(e) => setExpiry(e.target.value)}
-                  className={NATIVE_SELECT}
+                  className="font-mono md:h-8"
                 >
                   <option value="">All Expiries</option>
                   {(expiries || []).map((e) => (
@@ -747,7 +744,7 @@ export default function Token() {
                       {e}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
 
               {/* Strike Range (for options only) */}

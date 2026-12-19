@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  ArrowLeft,
   Download,
   FileCode,
   Maximize2,
@@ -40,6 +39,13 @@ import { BAND_BUTTON, INSET, MICRO, RULE } from './parts/styles'
  * (--frame-h) under either navigation.
  */
 const FILL_HEIGHT = 'md:h-[calc(100dvh-var(--frame-h))]'
+
+/**
+ * From 1024 to 1279 the band holds the script and every action on one row, so
+ * the back link keeps only its arrow there. The loading band does the same, so
+ * the link stays put when the script arrives.
+ */
+const BACK_LABEL = 'lg:max-xl:sr-only'
 
 export default function EditPythonStrategy() {
   const { strategyId } = useParams<{ strategyId: string }>()
@@ -232,7 +238,12 @@ export default function EditPythonStrategy() {
   if (loading) {
     return (
       <div data-page-flush className={cn('flex min-w-0 flex-col', FILL_HEIGHT)}>
-        <PyBand title="Edit Strategy" back context={<Skeleton className="h-4 w-56" />} />
+        <PyBand
+          title="Edit Strategy"
+          back
+          backLabelClassName={BACK_LABEL}
+          context={<Skeleton className="h-4 w-56" />}
+        />
         <div aria-hidden="true" className="flex min-h-0 flex-1 flex-col gap-3 p-3 xl:p-4">
           <Skeleton className="h-4 w-80 max-w-full" />
           <Skeleton className="h-[440px] md:h-auto md:flex-1" />
@@ -398,78 +409,72 @@ export default function EditPythonStrategy() {
 
   return (
     <div data-page-flush className={cn('flex min-w-0 flex-col md:min-h-[32rem]', FILL_HEIGHT)}>
-      <h1 className="sr-only">{isRunning ? 'View' : 'Edit'} Strategy</h1>
       {/* Band: the way back, the script, and its actions */}
-      <div
-        className={cn(
-          'bg-surface flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line py-3 md:min-h-14 md:py-2 lg:flex-nowrap',
-          INSET,
-          RULE
-        )}
-      >
-        <Button
-          variant="ghost"
-          asChild
-          className="-ml-2 h-11 shrink-0 px-2 max-md:w-full max-md:justify-start md:h-9 xl:h-8"
-        >
-          <Link to="/python">
-            <ArrowLeft className="h-4 w-4" />
-            <span className="lg:max-xl:sr-only">Back to Python Strategies</span>
-          </Link>
-        </Button>
-        <span aria-hidden="true" className="bg-line hidden h-5 w-px shrink-0 md:block" />
-        <div className="flex min-w-0 flex-1 items-start gap-2 max-md:basis-full">
-          <FileCode aria-hidden="true" className="text-text-2 mt-0.5 h-4 w-4 shrink-0" />
-          {/* Name, then the file name under it, at every width: neither is cut
-              off, and the file name cannot squeeze the name into broken words.
-              The name keeps whole words; the file name, one long word, wraps
-              where it must (the File row below prints it in full). */}
-          <div className="min-w-0 flex-1">
-            <p className="flex items-start justify-between gap-2 md:justify-start">
-              <span className="text-foreground min-w-0 text-base leading-6 font-medium wrap-break-word md:text-sm md:leading-5">
-                {strategy.name}
-              </span>
-              {isRunning && <StrategyStatusPill status="running" className="shrink-0" />}
-            </p>
-            <p className="text-text-2 font-mono text-xs leading-5 wrap-anywhere md:leading-4">
-              {content.file_name}
-            </p>
-          </div>
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:shrink-0 md:max-lg:basis-full md:max-lg:justify-end">
-          {runControl}
-          {tabletUp ? null : saveButton}
-          {logsLink}
-          {tabletUp ? fullscreenButton : null}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" className={cn(BAND_BUTTON, 'max-md:grow')}>
-                <Download className="h-4 w-4" />
-                Export
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem className="max-md:min-h-11" onClick={() => handleExport('saved')}>
-                Saved Version
-              </DropdownMenuItem>
-              <DropdownMenuItem className="max-md:min-h-11" onClick={() => handleExport('current')}>
-                Current Content
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            variant="outline"
-            className={cn(BAND_BUTTON, 'max-md:grow')}
-            onClick={handleReset}
-            disabled={!hasChanges}
-          >
-            <Undo2 className="h-4 w-4" />
-            Reset
-          </Button>
-          {tabletUp ? null : fullscreenButton}
-          {tabletUp ? saveButton : null}
-        </div>
-      </div>
+      <PyBand
+        title={`${isRunning ? 'View' : 'Edit'} Strategy`}
+        back
+        backLabelClassName={BACK_LABEL}
+        contextClassName="items-start"
+        context={
+          <>
+            <FileCode aria-hidden="true" className="text-text-2 mt-0.5 h-4 w-4 shrink-0" />
+            {/* Name, then the file name under it, at every width: neither is cut
+                off, and the file name cannot squeeze the name into broken words.
+                The name keeps whole words; the file name, one long word, wraps
+                where it must (the File row below prints it in full). */}
+            <div className="min-w-0 flex-1">
+              <p className="flex items-start justify-between gap-2 md:justify-start">
+                <span className="text-foreground min-w-0 text-base leading-6 font-medium wrap-break-word md:text-sm md:leading-5">
+                  {strategy.name}
+                </span>
+                {isRunning && <StrategyStatusPill status="running" className="shrink-0" />}
+              </p>
+              <p className="text-text-2 font-mono text-xs leading-5 wrap-anywhere md:leading-4">
+                {content.file_name}
+              </p>
+            </div>
+          </>
+        }
+        actionsClassName="flex-wrap md:max-lg:basis-full md:max-lg:justify-end"
+        actions={
+          <>
+            {runControl}
+            {tabletUp ? null : saveButton}
+            {logsLink}
+            {tabletUp ? fullscreenButton : null}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" className={cn(BAND_BUTTON, 'max-md:grow')}>
+                  <Download className="h-4 w-4" />
+                  Export
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem className="max-md:min-h-11" onClick={() => handleExport('saved')}>
+                  Saved Version
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="max-md:min-h-11"
+                  onClick={() => handleExport('current')}
+                >
+                  Current Content
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              variant="outline"
+              className={cn(BAND_BUTTON, 'max-md:grow')}
+              onClick={handleReset}
+              disabled={!hasChanges}
+            >
+              <Undo2 className="h-4 w-4" />
+              Reset
+            </Button>
+            {tabletUp ? null : fullscreenButton}
+            {tabletUp ? saveButton : null}
+          </>
+        }
+      />
 
       {/* Running Warning */}
       {isRunning && (

@@ -24,7 +24,7 @@ import {
   unlockWebhook,
   useStrategyLive,
 } from '@/api/strategy_module'
-import { ModeTag, Note } from '@/components/strategy-module/StrategyParts'
+import { ModeTag, Note, PageState } from '@/components/strategy-module/StrategyParts'
 import {
   INSET,
   MICRO,
@@ -127,22 +127,6 @@ function WithReason({ reason, children }: { reason: string | undefined; children
     <div className="flex min-w-0 flex-col gap-1">
       {children}
       <p className="text-text-2 text-xs leading-4">{reason}</p>
-    </div>
-  )
-}
-
-/** A page state before the strategy can be shown, centred on the surface band. */
-function PageState({ children }: { children: ReactNode }) {
-  return (
-    <div data-page-flush className="flex min-w-0 flex-col">
-      <div
-        className={cn(
-          'bg-surface flex flex-col items-center gap-3 border-b border-line px-6 py-10 text-center',
-          RULE
-        )}
-      >
-        {children}
-      </div>
     </div>
   )
 }
@@ -504,11 +488,9 @@ export default function StrategyDetail() {
     </div>
   )
 
-  // A phone reads top to bottom: the strategy, its tags and meta, then the
-  // actions. The kill switch and the action the state calls for stay pinned
-  // under the top bar; the rest sit
-  // under them with each disabled reason as a visible line, since a phone
-  // cannot hover for a title.
+  // A phone reads top to bottom: the strategy, its tags and meta, then the actions. The kill
+  // switch and the action the state calls for stay pinned under the top bar; the rest sit under
+  // them with each disabled reason as a visible line, since a phone cannot hover for a title.
   const phoneStateAction = stopButton || unlockButton || startButton
   const header = phone ? (
     <>
