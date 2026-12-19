@@ -3,15 +3,6 @@ import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type CandleData, type OIProfileDataResponse, oiProfileApi } from '@/api/oi-profile'
 import {
-  axisLook,
-  baseLayout,
-  lakhCroreTicks,
-  MONO,
-  plotlyLook,
-  softBar,
-  withAlpha,
-} from '@/components/options-b/plotlyLook'
-import {
   ChartMessage,
   CONTROL,
   PanelHeader,
@@ -40,6 +31,17 @@ import {
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
+import {
+  lakhCroreTicks,
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_MONO,
+  plotAxis,
+  plotFrame,
+  plotLook,
+  softBar,
+  withAlpha,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
 import { PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
@@ -246,7 +248,7 @@ export default function OIProfile() {
   // calls in profit and puts in loss, as on the Option Chain, the day's change a
   // lighter step of the same; the ATM strike in the accent.
   const themeColors = useMemo(() => {
-    const look = plotlyLook(mode, appMode)
+    const look = plotLook(mode, appMode)
     return {
       look,
       text: look.text,
@@ -404,7 +406,7 @@ export default function OIProfile() {
             y: atmStrike,
             text: `ATM ${atmStrike}`,
             showarrow: false,
-            font: { color: themeColors.atmLine, size: 11, family: MONO },
+            font: { color: themeColors.atmLine, size: 11, family: PLOT_MONO },
             xanchor: 'left' as const,
             yanchor: 'bottom' as const,
           },
@@ -423,14 +425,14 @@ export default function OIProfile() {
     // The title is drawn in the panel header above the figure; the shared
     // price scale runs down the figure's right edge.
     const layout: Partial<PlotlyTypes.Layout> = {
-      ...baseLayout(themeColors.look),
+      ...plotFrame(themeColors.look),
       barmode: 'overlay' as const,
       bargap: 0.1,
       showlegend: false,
       margin: { l: 16, r: 60, t: 32, b: 56 },
       // Column 1: Futures candles
       xaxis: {
-        ...axisLook(themeColors.look, 'Time'),
+        ...plotAxis(themeColors.look, 'Time'),
         ...pane('futures', [0, 0.48]),
         type: 'category' as const,
         tickmode: 'array' as const,
@@ -440,7 +442,7 @@ export default function OIProfile() {
       },
       // Column 2: Current OI
       xaxis2: {
-        ...axisLook(themeColors.look, 'CE <-> PE OI'),
+        ...plotAxis(themeColors.look, 'CE <-> PE OI'),
         ...(indianFigures ? lakhCroreTicks([...ceOI, ...peOI]) : {}),
         ...pane('oi', [0.5, 0.74]),
         anchor: 'y' as const,
@@ -448,7 +450,7 @@ export default function OIProfile() {
       },
       // Column 3: OI Change
       xaxis3: {
-        ...axisLook(themeColors.look, 'CE <-> PE Change (D)'),
+        ...plotAxis(themeColors.look, 'CE <-> PE Change (D)'),
         ...(indianFigures ? lakhCroreTicks([...ceOIChange, ...peOIChange]) : {}),
         ...pane('change', [0.76, 1]),
         anchor: 'y' as const,
@@ -456,7 +458,7 @@ export default function OIProfile() {
       },
       // Shared Y-axis (price/strike)
       yaxis: {
-        ...axisLook(themeColors.look, 'Price / Strike'),
+        ...plotAxis(themeColors.look, 'Price / Strike'),
         ...(indianFigures ? { tickformat: ',' } : {}),
         side: 'right' as const,
         anchor: 'free' as const,
@@ -617,7 +619,7 @@ export default function OIProfile() {
             Loading OI Profile data...
           </ChartMessage>
         ) : profilePlot.data.length > 0 ? (
-          <div className="absolute inset-0">
+          <div className={`absolute inset-0 ${PLOT_MODEBAR}`} style={PLOT_MODEBAR_GLYPHS}>
             <Plot
               data={profilePlot.data}
               layout={profilePlot.layout}

@@ -2,7 +2,6 @@ import { Check, ChevronsUpDown } from 'lucide-react'
 import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type IVSmileDataResponse, ivSmileApi } from '@/api/iv-smile'
-import { axisLook, baseLayout, MONO, plotlyLook, SANS } from '@/components/options-b/plotlyLook'
 import {
   AutoToggle,
   BODY_ROW,
@@ -35,6 +34,15 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_MONO,
+  plotAxis,
+  plotFrame,
+  plotLegendBelow,
+  plotLook,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   formatIndian,
@@ -196,7 +204,7 @@ export default function IVSmile() {
   // Theme colors for Plotly: the app's tokens. Calls in profit and puts in loss,
   // as on the Option Chain; spot a quiet reference, the ATM strike in the accent.
   const themeColors = useMemo(() => {
-    const look = plotlyLook(mode, appMode)
+    const look = plotLook(mode, appMode)
     return {
       look,
       text: look.text,
@@ -288,7 +296,7 @@ export default function IVSmile() {
         yref: 'paper' as const,
         text: `Spot ${formatIndian(spotPrice, 2)}`,
         showarrow: false,
-        font: { color: themeColors.text, size: 11, family: MONO },
+        font: { color: themeColors.text, size: 11, family: PLOT_MONO },
         yanchor: 'bottom' as const,
       })
     }
@@ -310,26 +318,18 @@ export default function IVSmile() {
     // stays Plotly's own legend, so a click still hides a line and a double
     // click shows it alone, and a saved picture still names both lines.
     const layout: Partial<PlotlyTypes.Layout> = {
-      ...baseLayout(themeColors.look),
+      ...plotFrame(themeColors.look),
       hovermode: 'x unified' as const,
       showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        yref: 'container' as const,
-        y: 0,
-        yanchor: 'bottom' as const,
-        font: { color: themeColors.text, size: 11, family: SANS },
-      },
+      legend: plotLegendBelow(themeColors.look),
       margin: { l: 60, r: 24, t: 28, b: 80 },
       xaxis: {
-        ...axisLook(themeColors.look, 'Strike Price'),
+        ...plotAxis(themeColors.look, 'Strike Price'),
         tickformat: ',',
         tickangle: -45,
       },
       yaxis: {
-        ...axisLook(themeColors.look, 'Implied Volatility (%)'),
+        ...plotAxis(themeColors.look, 'Implied Volatility (%)'),
         ticksuffix: '%',
       },
       annotations,
@@ -492,7 +492,7 @@ export default function IVSmile() {
                 Loading IV Smile data...
               </ChartMessage>
             ) : ivSmilePlot.data.length > 0 ? (
-              <div className="absolute inset-0">
+              <div className={`absolute inset-0 ${PLOT_MODEBAR}`} style={PLOT_MODEBAR_GLYPHS}>
                 <Plot
                   data={ivSmilePlot.data}
                   layout={ivSmilePlot.layout}

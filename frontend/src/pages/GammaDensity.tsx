@@ -16,7 +16,6 @@ import {
   ToolPanel,
 } from '@/components/options-a/ToolControls'
 import { ToolFigure, ToolFigureStrip } from '@/components/options-a/ToolFigures'
-import { PLOT_SANS, plotAxis, plotFrame, toolPlotLook } from '@/components/options-a/toolPlotLook'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -37,6 +36,7 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
+import { PLOT_SANS, plotAxis, plotFrame, plotLook } from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
 import { formatDateTimeIst, formatIndian, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
@@ -192,7 +192,7 @@ export default function GammaDensity() {
   }, [autoRefresh, selectedExpiry, fetchData])
 
   // The chart's colours, read from the theme tokens of the look that is on.
-  const look = useMemo(() => toolPlotLook(mode, appMode), [mode, appMode])
+  const look = useMemo(() => plotLook(mode, appMode), [mode, appMode])
 
   // Build one Plotly panel (Intraday or To Expiry)
   const buildPanel = useCallback(

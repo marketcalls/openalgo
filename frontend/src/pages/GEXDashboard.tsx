@@ -3,16 +3,6 @@ import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type GEXDataResponse, gexApi } from '@/api/gex'
 import {
-  axisLook,
-  baseLayout,
-  MONO,
-  plotlyLook,
-  SANS,
-  softBar,
-  TITLE,
-  withAlpha,
-} from '@/components/options-b/plotlyLook'
-import {
   AutoToggle,
   BODY_ROW,
   ChartMessage,
@@ -47,6 +37,18 @@ import {
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_MONO,
+  plotAxis,
+  plotFrame,
+  plotHeaderTitle,
+  plotLegendBelow,
+  plotLook,
+  softBar,
+  withAlpha,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
@@ -212,7 +214,7 @@ export default function GEXDashboard() {
   // as on the Option Chain; a net exposure's sign in info and warning, since it
   // is not money; the current strike in the accent.
   const themeColors = useMemo(() => {
-    const look = plotlyLook(mode, appMode)
+    const look = plotLook(mode, appMode)
     return {
       look,
       text: look.text,
@@ -298,7 +300,7 @@ export default function GEXDashboard() {
               yref: 'paper' as const,
               text: `ATM ${formatStrike(atmStrike)}`,
               showarrow: false,
-              font: { color: themeColors.atmLine, size: 11, family: MONO },
+              font: { color: themeColors.atmLine, size: 11, family: PLOT_MONO },
               yanchor: 'bottom' as const,
             },
           ]
@@ -322,35 +324,23 @@ export default function GEXDashboard() {
     const expiryLabel = convertExpiryForAPI(selectedExpiry)
 
     const layout: Partial<PlotlyTypes.Layout> = {
-      ...baseLayout(themeColors.look),
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - OI Walls`,
-        ...TITLE,
-        font: { ...TITLE.font, color: themeColors.ink },
-      },
+      ...plotFrame(themeColors.look),
+      title: plotHeaderTitle(themeColors.look, `${selectedUnderlying} ${expiryLabel} - OI Walls`),
       barmode: 'group' as const,
       bargap: 0.15,
       hovermode: 'x unified' as const,
       showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        yref: 'container' as const,
-        y: 0,
-        yanchor: 'bottom' as const,
-        font: { color: themeColors.text, size: 11, family: SANS },
-      },
+      legend: plotLegendBelow(themeColors.look),
       margin: { l: 60, r: 16, t: 52, b: 80 },
       xaxis: {
         tickmode: 'array' as const,
         tickvals: tickVals,
         ticktext: tickText,
-        ...axisLook(themeColors.look, 'Strike Price'),
+        ...plotAxis(themeColors.look, 'Strike Price'),
         tickangle: -45,
       },
       yaxis: {
-        ...axisLook(themeColors.look, 'Open Interest (lots)'),
+        ...plotAxis(themeColors.look, 'Open Interest (lots)'),
         tickformat: ',',
       },
       annotations,
@@ -409,7 +399,7 @@ export default function GEXDashboard() {
               yref: 'paper' as const,
               text: `ATM ${formatStrike(atmStrike)}`,
               showarrow: false,
-              font: { color: themeColors.atmLine, size: 11, family: MONO },
+              font: { color: themeColors.atmLine, size: 11, family: PLOT_MONO },
               yanchor: 'bottom' as const,
             },
           ]
@@ -443,12 +433,11 @@ export default function GEXDashboard() {
     const expiryLabel = convertExpiryForAPI(selectedExpiry)
 
     const layout: Partial<PlotlyTypes.Layout> = {
-      ...baseLayout(themeColors.look),
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - Net GEX Walls`,
-        ...TITLE,
-        font: { ...TITLE.font, color: themeColors.ink },
-      },
+      ...plotFrame(themeColors.look),
+      title: plotHeaderTitle(
+        themeColors.look,
+        `${selectedUnderlying} ${expiryLabel} - Net GEX Walls`
+      ),
       hovermode: 'x unified' as const,
       showlegend: false,
       margin: { l: 60, r: 16, t: 52, b: 80 },
@@ -456,11 +445,11 @@ export default function GEXDashboard() {
         tickmode: 'array' as const,
         tickvals: tickVals,
         ticktext: tickText,
-        ...axisLook(themeColors.look, 'Strike Price'),
+        ...plotAxis(themeColors.look, 'Strike Price'),
         tickangle: -45,
       },
       yaxis: {
-        ...axisLook(themeColors.look, 'Net GEX (gamma x open interest in units)'),
+        ...plotAxis(themeColors.look, 'Net GEX (gamma x open interest in units)'),
         tickformat: ',',
       },
       annotations,
@@ -629,7 +618,8 @@ export default function GEXDashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2">
         {/* OI Walls Chart */}
         <section
-          className={`h-[380px] border-b border-line md:h-[420px] xl:h-[450px] ${RULE} ${hasChain ? `max-md:[grid-area:1/1] ${phoneChart !== 'oi' ? 'max-md:invisible' : ''}` : ''}`}
+          className={`h-[380px] border-b border-line md:h-[420px] xl:h-[450px] ${RULE} ${hasChain ? `max-md:[grid-area:1/1] ${phoneChart !== 'oi' ? 'max-md:invisible' : ''}` : ''} ${PLOT_MODEBAR}`}
+          style={PLOT_MODEBAR_GLYPHS}
         >
           {isLoading && !gexData ? (
             <ChartMessage loading className="h-full">
@@ -654,7 +644,8 @@ export default function GEXDashboard() {
 
         {/* Net GEX Chart */}
         <section
-          className={`h-[380px] border-b border-line md:h-[420px] lg:border-l xl:h-[450px] ${RULE} ${hasChain ? `max-md:[grid-area:1/1] ${phoneChart !== 'net' ? 'max-md:invisible' : ''}` : ''}`}
+          className={`h-[380px] border-b border-line md:h-[420px] lg:border-l xl:h-[450px] ${RULE} ${hasChain ? `max-md:[grid-area:1/1] ${phoneChart !== 'net' ? 'max-md:invisible' : ''}` : ''} ${PLOT_MODEBAR}`}
+          style={PLOT_MODEBAR_GLYPHS}
         >
           {isLoading && !gexData ? (
             <ChartMessage loading className="h-full">

@@ -11,16 +11,6 @@ import {
   ToolControlBand,
 } from '@/components/options-a/ToolControls'
 import { ToolFigure, ToolFigureStrip } from '@/components/options-a/ToolFigures'
-import {
-  PLOT_MODEBAR,
-  PLOT_MODEBAR_GLYPHS,
-  PLOT_SANS,
-  plotAxis,
-  plotFrame,
-  plotHeaderTitle,
-  plotLegendBelow,
-  toolPlotLook,
-} from '@/components/options-a/toolPlotLook'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -41,6 +31,16 @@ import {
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { openInterestInLots } from '@/lib/openInterestLots'
 import Plot from '@/lib/Plot2D'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_SANS,
+  plotAxis,
+  plotFrame,
+  plotHeaderTitle,
+  plotLegendBelow,
+  plotLook,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   compactIndian,
@@ -192,7 +192,7 @@ export default function OITracker() {
   }, [selectedExpiry])
 
   // The chart's colours, read from the theme tokens of the look that is on.
-  const look = useMemo(() => toolPlotLook(mode, appMode), [mode, appMode])
+  const look = useMemo(() => plotLook(mode, appMode), [mode, appMode])
 
   // Build Plotly data
   const plotData = useMemo(() => {

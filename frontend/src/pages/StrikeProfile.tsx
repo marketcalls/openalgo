@@ -3,14 +3,6 @@ import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type StrikeProfileResponse, strikeProfileApi } from '@/api/strike-profile'
 import {
-  axisLook,
-  baseLayout,
-  MONO,
-  type PlotlyLook,
-  plotlyLook,
-  withAlpha,
-} from '@/components/options-b/plotlyLook'
-import {
   AutoToggle,
   ChartMessage,
   CONTROL,
@@ -39,6 +31,7 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
+import { PLOT_MONO, type PlotLook, plotAxis, plotFrame, plotLook, withAlpha } from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   cellValue,
@@ -81,7 +74,7 @@ const METRIC_LABEL: Record<Metric, string> = { gex: 'GEX', dex: 'DEX' }
  * Positive and negative colours. An exposure is not money, so its sign is
  * info and warning rather than profit and loss, for GEX and DEX alike.
  */
-function metricColors(look: PlotlyLook): { pos: string; neg: string } {
+function metricColors(look: PlotLook): { pos: string; neg: string } {
   return { pos: look.info, neg: look.warning }
 }
 
@@ -140,7 +133,7 @@ interface PaneProps {
   initialMetric: Metric
   loadedRange: StrikeRange
   onRequestRange: (range: StrikeRange) => void
-  look: PlotlyLook
+  look: PlotLook
   isLoading: boolean
 }
 
@@ -277,7 +270,7 @@ function ProfilePane({
         yanchor: 'bottom',
         text: `Spot ${formatIndian(spot, 2)}`,
         showarrow: false,
-        font: { color: text, size: 11, family: MONO },
+        font: { color: text, size: 11, family: PLOT_MONO },
       },
     ]
     if (data.flip !== null && data.flip !== undefined) {
@@ -298,16 +291,16 @@ function ProfilePane({
         yanchor: 'bottom',
         text: `Flip ${formatLevel(data.flip)}`,
         showarrow: false,
-        font: { color: text, size: 11, family: MONO },
+        font: { color: text, size: 11, family: PLOT_MONO },
       })
     }
     const layout: Partial<PlotlyTypes.Layout> = {
-      ...baseLayout(look),
+      ...plotFrame(look),
       margin: { l: 64, r: 16, t: 16, b: 48 },
       bargap: 0.25,
       showlegend: false,
-      xaxis: axisLook(look, `Net ${label}, Rs crore, sum of ${columns.length} expiries`),
-      yaxis: { ...axisLook(look), tickformat: ',' },
+      xaxis: plotAxis(look, `Net ${label}, Rs crore, sum of ${columns.length} expiries`),
+      yaxis: { ...plotAxis(look), tickformat: ',' },
       shapes,
       annotations,
     }
@@ -716,7 +709,7 @@ export default function StrikeProfile() {
         ? `All ${expiries.length} expiries`
         : `${selectedExpiries.length} of ${expiries.length} expiries`
 
-  const look = useMemo(() => plotlyLook(mode, appMode), [mode, appMode])
+  const look = useMemo(() => plotLook(mode, appMode), [mode, appMode])
 
   return (
     // From 1280 the panes fill the page down to the status strip and their tables scroll inside

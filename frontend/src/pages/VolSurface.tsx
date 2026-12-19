@@ -3,7 +3,6 @@ import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { oiProfileApi } from '@/api/oi-profile'
 import { type VolSurfaceData, volSurfaceApi } from '@/api/vol-surface'
-import { baseLayout, MONO, plotlyLook, SANS } from '@/components/options-b/plotlyLook'
 import {
   ChartMessage,
   CONTROL,
@@ -32,6 +31,14 @@ import {
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot3D'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_MONO,
+  PLOT_SANS,
+  plotFrame,
+  plotLook,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
@@ -92,7 +99,7 @@ export default function VolSurface() {
 
   // Theme colors: the app's tokens, and Plotly's own ramp for the surface in each look
   const themeColors = useMemo(() => {
-    const look = plotlyLook(mode, appMode)
+    const look = plotLook(mode, appMode)
     return {
       look,
       text: look.text,
@@ -222,8 +229,8 @@ export default function VolSurface() {
         colorscale: themeColors.colorscale as PlotlyTypes.ColorScale,
         hovertemplate: 'Strike: %{x}<br>Expiry: %{customdata}<br>IV: %{z:.2f}%<extra></extra>',
         colorbar: {
-          title: { text: 'IV %', font: { color: themeColors.text, size: 12, family: SANS } },
-          tickfont: { color: themeColors.tick, size: 11, family: MONO },
+          title: { text: 'IV %', font: { color: themeColors.text, size: 12, family: PLOT_SANS } },
+          tickfont: { color: themeColors.tick, size: 11, family: PLOT_MONO },
           outlinewidth: 0,
           ...(wide
             ? { len: 0.6 }
@@ -242,7 +249,7 @@ export default function VolSurface() {
     ]
 
     const layout: Partial<PlotlyTypes.Layout> = {
-      ...baseLayout(themeColors.look),
+      ...plotFrame(themeColors.look),
       autosize: true,
       margin: { l: 0, r: 0, t: 0, b: 0 },
       scene: {
@@ -252,15 +259,15 @@ export default function VolSurface() {
         xaxis: {
           title: {
             text: 'Strike Price',
-            font: { color: themeColors.text, size: 12, family: SANS },
+            font: { color: themeColors.text, size: 12, family: PLOT_SANS },
           },
-          tickfont: { color: themeColors.tick, size: 11, family: MONO },
+          tickfont: { color: themeColors.tick, size: 11, family: PLOT_MONO },
           gridcolor: themeColors.grid,
           backgroundcolor: 'rgba(0,0,0,0)',
         },
         yaxis: {
-          title: { text: 'Expiry', font: { color: themeColors.text, size: 12, family: SANS } },
-          tickfont: { color: themeColors.tick, size: 11, family: MONO },
+          title: { text: 'Expiry', font: { color: themeColors.text, size: 12, family: PLOT_SANS } },
+          tickfont: { color: themeColors.tick, size: 11, family: PLOT_MONO },
           tickvals: yIndices,
           ticktext: expiryLabels,
           gridcolor: themeColors.grid,
@@ -269,9 +276,9 @@ export default function VolSurface() {
         zaxis: {
           title: {
             text: 'Implied Volatility',
-            font: { color: themeColors.text, size: 12, family: SANS },
+            font: { color: themeColors.text, size: 12, family: PLOT_SANS },
           },
-          tickfont: { color: themeColors.tick, size: 11, family: MONO },
+          tickfont: { color: themeColors.tick, size: 11, family: PLOT_MONO },
           gridcolor: themeColors.grid,
           backgroundcolor: 'rgba(0,0,0,0)',
         },
@@ -410,7 +417,7 @@ export default function VolSurface() {
             Computing volatility surface...
           </ChartMessage>
         ) : surfaceData ? (
-          <div className="absolute inset-0">
+          <div className={`absolute inset-0 ${PLOT_MODEBAR}`} style={PLOT_MODEBAR_GLYPHS}>
             <Plot
               data={plotData.data}
               layout={plotData.layout}
