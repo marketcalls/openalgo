@@ -4,6 +4,7 @@ import { Providers } from '@/app/providers'
 import { AuthSync } from '@/components/auth/AuthSync'
 import { FullWidthLayout } from '@/components/layout/FullWidthLayout'
 import { Layout } from '@/components/layout/Layout'
+import { ScrollToTop } from '@/components/layout/ScrollToTop'
 import { PageLoader } from '@/components/ui/page-loader'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useBrokerStore } from '@/stores/brokerStore'
@@ -177,6 +178,7 @@ function App() {
     <Providers>
       <BrowserRouter>
         <PageTitleUpdater />
+        <ScrollToTop />
         <AuthSync>
           <Suspense fallback={<PageLoader />}>
             <Routes>
