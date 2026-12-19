@@ -66,6 +66,41 @@ function ExternalTextLink({ href, children }: { href: string; children: ReactNod
   )
 }
 
+// Every way to reach one OpenAlgo. The phone and TV apps sign in to the trader's
+// own server with a code approved in Admin, Device sign-in.
+const WAYS_TO_USE: { name: string; detail: ReactNode }[] = [
+  { name: 'OpenAlgo web', detail: 'On your own server, in any browser. You are using it now.' },
+  {
+    name: 'OpenAlgo Desktop',
+    detail: 'The whole platform on your own computer. Download it below.',
+  },
+  {
+    name: 'Android',
+    detail: (
+      <>
+        Phone app on{' '}
+        <ExternalTextLink href="https://play.google.com/store/apps/details?id=in.openalgo.mobile">
+          Google Play
+        </ExternalTextLink>
+        . Signs in to your OpenAlgo with a code.
+      </>
+    ),
+  },
+  {
+    name: 'Android TV',
+    detail: (
+      <>
+        Charts on your TV, signed in with a code.{' '}
+        <ExternalTextLink href="https://docs.openalgo.in/trading-platform/tv-app">
+          How to install
+        </ExternalTextLink>
+        .
+      </>
+    ),
+  },
+  { name: 'iOS', detail: 'Coming soon.' },
+]
+
 const OPENALGO_DESKTOP_VERSION = '1.0.5'
 const openalgoDesktopBase = `https://github.com/marketcalls/openalgo-desktop/releases/download/v${OPENALGO_DESKTOP_VERSION}`
 const openalgoDesktopFile = (suffix: string) =>
@@ -570,6 +605,22 @@ export default function Download() {
         Plugin and the Excel Add-in are companion apps that place orders through an OpenAlgo you
         already run, on your computer or on your server.
       </p>
+
+      <Card className="mb-8">
+        <CardHeader>
+          <CardTitle className="text-lg">Ways to use OpenAlgo</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[10rem_1fr]">
+            {WAYS_TO_USE.map((way) => (
+              <div key={way.name} className="contents">
+                <dt className="font-medium">{way.name}</dt>
+                <dd className="text-muted-foreground">{way.detail}</dd>
+              </div>
+            ))}
+          </dl>
+        </CardContent>
+      </Card>
 
       <nav aria-label="Downloads" className="mb-8 flex flex-wrap justify-center gap-2">
         {products.map((product) => (
