@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### v3 Look Release
 
-183 commits since 2.0.4.3, excluding automated frontend build commits. A new
+185 commits since 2.0.4.3, excluding automated frontend build commits. A new
 look for every screen, and new wording on the home, download, sign-in and FAQ
 pages. There is no migration to run, and no Python or npm dependency is added.
 The app now ships its own typefaces, Mona Sans and Geist Mono (SIL Open Font
@@ -77,6 +77,11 @@ confirms a navigation choice with a toast, as it does an accent.
 - **A new page opens at its top.** Following a link from far down one page,
   from the home page to the FAQ for instance, used to open the next page part
   way down. Back and forward still return you to where you were.
+- **One footer before the app opens.** Sign-in, download, set-up, reset
+  password, the broker pages (Select Broker, Broker Configuration, the
+  two-factor and Samco pages), the device approval page and the error pages
+  now end with the footer the home page and the FAQ end with, version
+  included. Signed-in pages keep the status strip in its place.
 - **The download page offers the latest apps**: OpenAlgo Desktop 1.0.13, now
   with an installer for Windows 11 on ARM, FastScalper 0.1.1, with separate
   Apple Silicon and Intel builds and ARM Linux packages, and the Chrome Plugin
