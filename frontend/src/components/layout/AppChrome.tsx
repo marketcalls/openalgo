@@ -30,6 +30,26 @@ interface AppChromeProps {
 }
 
 /**
+ * The padding of the frame's main area. A fill page manages its own space. A
+ * page drawn edge to edge (panels on hairlines) marks its root with
+ * data-page-flush and the frame drops its padding for it, so pages do not
+ * cancel it with negative margins. On a phone the space above the bottom bar
+ * always stays.
+ */
+function mainSpacing(fill: boolean, bottomBar: boolean): string {
+  if (fill) {
+    return cn('flex min-h-0 flex-col overflow-hidden', bottomBar && `${ABOVE_BOTTOM_BAR} md:pb-0`)
+  }
+  const flush = 'has-[>[data-page-flush]]:px-0 has-[>[data-page-flush]]:pt-0'
+  if (!bottomBar) return cn('p-3 xl:p-4', flush, 'has-[>[data-page-flush]]:pb-0')
+  return cn(
+    'p-3 xl:p-4 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-3 xl:pb-4',
+    flush,
+    'md:has-[>[data-page-flush]]:pb-0'
+  )
+}
+
+/**
  * The frame around every signed-in page: the side rail or the classic top
  * bar (Profile > Theme > Navigation), the page title, the status strip, and on
  * phones the app bar, menu sheet and bottom bar. Layout and the full-screen
@@ -72,16 +92,7 @@ export function AppChrome({
             </div>
           </>
         )}
-        <main
-          className={cn(
-            'flex-1 bg-surface',
-            fill ? 'flex min-h-0 flex-col overflow-hidden' : 'p-3 xl:p-4',
-            bottomBar && fill && `${ABOVE_BOTTOM_BAR} md:pb-0`,
-            bottomBar && !fill && 'pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-3 xl:pb-4'
-          )}
-        >
-          {children}
-        </main>
+        <main className={cn('flex-1 bg-surface', mainSpacing(fill, bottomBar))}>{children}</main>
         <StatusStrip className={cn('hidden md:flex', !fill && 'sticky bottom-0 z-30')} />
       </div>
       {bottomBar && <MobileBottomNav onOpenMenu={() => setMenuOpen(true)} menuOpen={menuOpen} />}
