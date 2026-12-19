@@ -36,7 +36,7 @@ const faqData = [
       {
         question: 'What is OpenAlgo?',
         answer:
-          'OpenAlgo is an open-source, self-hosted trading ecosystem that provides a unified API layer across 40 broker plugins: 38 Indian brokers and two crypto exchanges, CoinDCX and Delta Exchange. It enables seamless integration with TradingView, Amibroker, Excel, Python, AI assistants through MCP, and coding agents such as Claude Code, Codex, Antigravity and OpenCode, allowing traders to automate their trading strategies without being locked into a single broker.',
+          'OpenAlgo is an open-source, self-hosted trading ecosystem that provides a unified API layer across 40 broker plugins, Indian brokers and crypto exchanges alike. It enables seamless integration with TradingView, Amibroker, Excel, Python, AI assistants through MCP, and coding agents such as Claude Code, Codex, Antigravity and OpenCode, allowing traders to automate their trading strategies without being locked into a single broker.',
       },
       {
         question: 'Which brokers are supported?',

@@ -135,7 +135,7 @@ const products: Product[] = [
         title: 'Works like OpenAlgo web',
         items: [
           'The same screens, REST API and market data WebSocket, on the same addresses (127.0.0.1:5000 and 8765).',
-          'Connects to all 40 brokers of OpenAlgo web: Indian brokers, and CoinDCX and Delta Exchange for crypto.',
+          'Connects to all 40 brokers of OpenAlgo web, Indian brokers and crypto exchanges alike.',
           'TradingView, Amibroker, Excel, the Python SDK and MCP clients connect to it unchanged.',
         ],
       },
