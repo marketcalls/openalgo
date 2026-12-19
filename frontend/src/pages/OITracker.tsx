@@ -1,10 +1,27 @@
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type OIDataResponse, oiTrackerApi } from '@/api/oi-tracker'
-import { Badge } from '@/components/ui/badge'
+import {
+  TOOL_COMBOBOX,
+  TOOL_COMBOBOX_VALUE,
+  TOOL_PRIMARY,
+  TOOL_SELECT,
+  ToolChartState,
+  ToolControlBand,
+} from '@/components/options-a/ToolControls'
+import { ToolFigure, ToolFigureStrip } from '@/components/options-a/ToolFigures'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_SANS,
+  plotAxis,
+  plotFrame,
+  plotHeaderTitle,
+  plotLegendBelow,
+  toolPlotLook,
+} from '@/components/options-a/toolPlotLook'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -32,6 +49,7 @@ import {
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
 } from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -53,8 +71,6 @@ export default function OITracker() {
     defaultToolsFnoExchange: defaultFnoExchange,
     defaultUnderlyings,
   } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -175,26 +191,8 @@ export default function OITracker() {
     // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires on a new expiry only: fetchOIData changes with the exchange and underlying first, and firing then would request a stale expiry for the new pair
   }, [selectedExpiry])
 
-  // Theme colors for Plotly
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      ceBar: '#22c55e',
-      peBar: '#ef4444',
-      atmLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // The chart's colours, read from the theme tokens of the look that is on.
+  const look = useMemo(() => toolPlotLook(mode, appMode), [mode, appMode])
 
   // Build Plotly data
   const plotData = useMemo(() => {
@@ -224,7 +222,7 @@ export default function OITracker() {
         y: ceOILots,
         type: 'bar' as const,
         name: 'Call Options OI (lots)',
-        marker: { color: themeColors.ceBar },
+        marker: { color: look.profit },
         hovertemplate: 'Strike %{text}<br>CE OI: %{y:,}<extra></extra>',
         text: tickLabels,
         textposition: 'none' as const,
@@ -234,7 +232,7 @@ export default function OITracker() {
         y: peOILots,
         type: 'bar' as const,
         name: 'Put Options OI (lots)',
-        marker: { color: themeColors.peBar },
+        marker: { color: look.loss },
         hovertemplate: 'Strike %{text}<br>PE OI: %{y:,}<extra></extra>',
         text: tickLabels,
         textposition: 'none' as const,
@@ -255,8 +253,11 @@ export default function OITracker() {
               yref: 'paper' as const,
               text: `${selectedUnderlying} ATM Strike ${formatStrike(atmStrike)}`,
               showarrow: false,
-              font: { color: themeColors.text, size: 12 },
+              font: { family: PLOT_SANS, color: look.ink, size: 12 },
+              bgcolor: look.band,
+              borderpad: 4,
               yanchor: 'bottom' as const,
+              yshift: 4,
             },
           ]
         : []
@@ -271,57 +272,40 @@ export default function OITracker() {
               y0: 0,
               y1: 1,
               yref: 'paper' as const,
-              line: { color: themeColors.atmLine, width: 1.5, dash: 'dash' as const },
+              line: { color: look.ink, width: 1, dash: 'dash' as const },
             },
           ]
         : []
 
     const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - current`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+      ...plotFrame(look),
+      title: plotHeaderTitle(look, `${selectedUnderlying} ${expiryLabel} - current`),
       barmode: 'group' as const,
       bargap: 0.15,
+      bargroupgap: 0.08,
       hovermode: 'x unified' as const,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
       showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        y: -0.15,
-        font: { color: themeColors.text, size: 11 },
-      },
-      margin: { l: 70, r: 30, t: 50, b: 80 },
+      legend: plotLegendBelow(look),
+      margin: { l: 64, r: 16, t: 76, b: 84 },
       xaxis: {
+        ...plotAxis(look, 'Strike Price'),
         tickmode: 'array' as const,
         tickvals: tickVals,
         ticktext: tickText,
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        tickangle: -45,
+        tickangle: 'auto',
+        zeroline: false,
+        showgrid: false,
       },
       yaxis: {
-        title: { text: 'Open Interest', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
+        ...plotAxis(look, 'Open Interest'),
         tickformat: ',',
-        gridcolor: themeColors.grid,
       },
       annotations,
       shapes,
     }
 
     return { data, layout }
-  }, [oiData, themeColors, selectedExpiry, selectedUnderlying])
+  }, [oiData, look, selectedExpiry, selectedUnderlying])
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
@@ -341,146 +325,139 @@ export default function OITracker() {
   )
 
   return (
-    <div className="py-6 space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <h1 className="text-2xl font-bold">OI Tracker</h1>
-        <div className="flex items-center gap-3">
-          {/* Exchange selector */}
-          <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-            <SelectTrigger className="w-[100px]">
-              <SelectValue placeholder="Exchange" />
-            </SelectTrigger>
-            <SelectContent>
-              {fnoExchanges.map((ex) => (
-                <SelectItem key={ex.value} value={ex.value}>
-                  {ex.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <div data-page-flush className="flex flex-col">
+      <h1 className="sr-only">OI Tracker</h1>
+      <ToolControlBand
+        selectors={
+          <>
+            {/* Exchange selector */}
+            <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+                <SelectValue placeholder="Exchange" />
+              </SelectTrigger>
+              <SelectContent>
+                {fnoExchanges.map((ex) => (
+                  <SelectItem key={ex.value} value={ex.value}>
+                    {ex.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-          {/* Underlying selector */}
-          <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={underlyingOpen}
-                className="w-[160px] justify-between"
-              >
-                {selectedUnderlying || 'Underlying'}
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-48 p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search underlying..." />
-                <CommandList>
-                  <CommandEmpty>No underlying found</CommandEmpty>
-                  <CommandGroup>
-                    {underlyings.map((u) => (
-                      <CommandItem
-                        key={u}
-                        value={u}
-                        onSelect={() => {
-                          setSelectedUnderlying(u)
-                          setUnderlyingOpen(false)
-                        }}
-                      >
-                        <Check
-                          className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                        />
-                        {u}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
+            {/* Underlying selector */}
+            <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={underlyingOpen}
+                  className={cn('w-38', TOOL_COMBOBOX)}
+                >
+                  <span className={TOOL_COMBOBOX_VALUE}>{selectedUnderlying || 'Underlying'}</span>
+                  <ChevronDown className="text-text-3 size-4 shrink-0" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-48 p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search underlying..." />
+                  <CommandList>
+                    <CommandEmpty>No underlying found</CommandEmpty>
+                    <CommandGroup>
+                      {underlyings.map((u) => (
+                        <CommandItem
+                          key={u}
+                          value={u}
+                          onSelect={() => {
+                            setSelectedUnderlying(u)
+                            setUnderlyingOpen(false)
+                          }}
+                        >
+                          <Check
+                            className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                          />
+                          {u}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
 
-          {/* Expiry selector */}
-          <Select
-            value={selectedExpiry}
-            onValueChange={setSelectedExpiry}
-            disabled={expiries.length === 0}
-          >
-            <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="Expiry" />
-            </SelectTrigger>
-            <SelectContent>
-              {expiries.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {e}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {/* Refresh */}
-          <Button variant="outline" size="sm" onClick={fetchOIData} disabled={isLoading}>
+            {/* Expiry selector */}
+            <Select
+              value={selectedExpiry}
+              onValueChange={setSelectedExpiry}
+              disabled={expiries.length === 0}
+            >
+              <SelectTrigger className={cn('w-38', TOOL_SELECT)}>
+                <SelectValue placeholder="Expiry" />
+              </SelectTrigger>
+              <SelectContent>
+                {expiries.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {e}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        }
+        actions={
+          <Button onClick={fetchOIData} disabled={isLoading} className={TOOL_PRIMARY}>
             {isLoading ? 'Loading...' : 'Refresh'}
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Info badges */}
+      {/* Figures */}
       {oiData && oiData.status === 'success' && (
-        <div className="flex flex-wrap gap-2">
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {formatIndian(oiData.spot_price, 2)}
-          </Badge>
+        <ToolFigureStrip>
+          <ToolFigure joined label="Spot" value={formatIndian(oiData.spot_price, 2)} />
           {oiData.futures_price && (
-            <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {formatIndian(oiData.futures_price, 2)}
-            </Badge>
+            <ToolFigure joined label="Futures" value={formatIndian(oiData.futures_price, 2)} />
           )}
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {formatIndian(oiData.lot_size, 0)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (OI): {formatRatio(oiData.pcr_oi)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (Vol): {formatRatio(oiData.pcr_volume)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {formatStrike(oiData.atm_strike)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total CE OI: {compactIndian(oiData.total_ce_oi || 0)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total PE OI: {compactIndian(oiData.total_pe_oi || 0)}
-          </Badge>
-        </div>
+          <ToolFigure joined label="Lot Size" value={formatIndian(oiData.lot_size, 0)} />
+          <ToolFigure joined label="PCR (OI)" value={formatRatio(oiData.pcr_oi)} />
+          <ToolFigure joined label="PCR (Vol)" value={formatRatio(oiData.pcr_volume)} />
+          <ToolFigure joined label="ATM" value={formatStrike(oiData.atm_strike)} />
+          <ToolFigure joined label="Total CE OI" value={compactIndian(oiData.total_ce_oi || 0)} />
+          <ToolFigure joined label="Total PE OI" value={compactIndian(oiData.total_pe_oi || 0)} />
+        </ToolFigureStrip>
       )}
 
-      {/* Chart */}
-      <Card>
-        <CardContent className="p-2 sm:p-4">
-          {isLoading && !oiData ? (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              Loading OI data...
-            </div>
-          ) : oiData?.chain && oiData.chain.length > 0 ? (
+      {/* Chart: Plotly sets the title in the panel's 40 header, drawn here as a hairline. */}
+      <div
+        className={cn(
+          'relative h-[440px] min-w-0 md:h-[max(26rem,calc(100dvh-11.75rem))]',
+          PLOT_MODEBAR
+        )}
+        style={PLOT_MODEBAR_GLYPHS}
+      >
+        {isLoading && !oiData ? (
+          <ToolChartState loading>Loading OI data...</ToolChartState>
+        ) : oiData?.chain && oiData.chain.length > 0 ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="border-line pointer-events-none absolute inset-x-0 top-10 border-b [--tw-border-style:var(--rule-style)]"
+            />
             <Plot
               data={plotData.data}
               layout={plotData.layout}
               config={plotConfig}
               useResizeHandler
-              style={{ width: '100%', height: '500px' }}
+              style={{ width: '100%', height: '100%' }}
             />
-          ) : (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              {selectedExpiry
-                ? 'No OI data available'
-                : 'Select an underlying and expiry to view OI data'}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </>
+        ) : (
+          <ToolChartState>
+            {selectedExpiry
+              ? 'No OI data available'
+              : 'Select an underlying and expiry to view OI data'}
+          </ToolChartState>
+        )}
+      </div>
     </div>
   )
 }
