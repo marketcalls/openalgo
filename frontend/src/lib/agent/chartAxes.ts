@@ -1,18 +1,15 @@
 /**
- * The axes a view's Chart is drawn with: which x column holds moments and how
- * they are named on the Indian clock, which x labels have room, where the
- * value axis starts, and how an axis writes a number.
+ * How a view's Chart names what it plots: which x column holds moments and how
+ * they are named on the Indian clock, and each series in words.
  */
 
 import {
   formatDateTimeIst,
-  formatIndian,
   formatIstLabel,
   type IstLabelStyle,
   istDayNumber,
   istWallClockMs,
   istYear,
-  writtenDecimals,
 } from '../trading/format.ts'
 
 const DAY_MS = 86_400_000
@@ -126,194 +123,6 @@ export function categoryAxis(values: readonly unknown[], field: string): Categor
   }
 }
 
-/** The width of an axis label at the chart's 11px type, in px, a little generous. */
-export function labelWidth(text: string): number {
-  return text.length * 6.5
-}
-
-const LABEL_GAP_PX = 12
-
-/** An x label that is drawn: its row, and the centre of its text in px from the chart's left. */
-export interface ShownTick {
-  index: number
-  x: number
-}
-
-/**
- * The x labels that are drawn, so that each one is whole and none touches the
- * next: every n-th label, n chosen once from the widest label and the room
- * between labels, and any label that would still touch the one before left
- * out. A run of equal labels, the days of an intraday series, is named once,
- * at its first row. A label is moved in from the chart's edge rather than cut
- * there.
- *
- * @param centreOf - Where a row sits on the x axis, in px from the chart's left.
- * @param width - The chart's width in px.
- */
-export function shownTicks(
-  labels: readonly string[],
-  centreOf: (index: number) => number,
-  width: number
-): ShownTick[] {
-  const starts = labels.flatMap((label, index) =>
-    label && (index === 0 || label !== labels[index - 1]) ? [index] : []
-  )
-  if (starts.length === 0) return []
-  const widest = starts.reduce((most, index) => Math.max(most, labelWidth(labels[index])), 0)
-  const room =
-    starts.length > 1
-      ? (centreOf(starts[starts.length - 1]) - centreOf(starts[0])) / (starts.length - 1)
-      : 0
-  const stride = room > 0 ? Math.max(1, Math.ceil((widest + LABEL_GAP_PX) / room)) : 1
-  const shown: ShownTick[] = []
-  let reach = Number.NEGATIVE_INFINITY
-  for (let order = 0; order < starts.length; order += stride) {
-    const index = starts[order]
-    const span = labelWidth(labels[index])
-    const left = Math.min(Math.max(centreOf(index) - span / 2, 0), Math.max(0, width - span))
-    if (left < reach) continue
-    shown.push({ index, x: left + span / 2 })
-    reach = left + span + LABEL_GAP_PX
-  }
-  return shown
-}
-
-/** A value axis: its domain and the round values ticked on it. */
-export interface ValueScale {
-  low: number
-  high: number
-  step: number
-  ticks: number[]
-}
-
-function niceStep(span: number, count: number): number {
-  const raw = span / Math.max(1, count)
-  if (!(raw > 0) || !Number.isFinite(raw)) return 1
-  const power = 10 ** Math.floor(Math.log10(raw))
-  const error = raw / power
-  if (error >= Math.sqrt(50)) return 10 * power
-  if (error >= Math.sqrt(10)) return 5 * power
-  if (error >= Math.sqrt(2)) return 2 * power
-  return power
-}
-
-/** More ticks than any axis draws: a domain that asks for more is not ticked. */
-const MAX_TICKS = 50
-
-/** The multiples of `step` from `low` to `high`, counted out by index so the loop always ends. */
-function multiplesOf(step: number, low: number, high: number): number[] {
-  const first = Math.ceil(low / step - 1e-9)
-  const last = Math.floor(high / step + 1e-9)
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return []
-  const count = last - first + 1
-  if (count < 1 || count > MAX_TICKS) return []
-  const inverse = step < 1 ? Math.round(1 / step) : 0
-  return Array.from({ length: count }, (_, offset) => {
-    const k = first + offset
-    return (inverse ? k / inverse : k * step) || 0
-  })
-}
-
-/** How much a fitted axis leaves above and below its data, as a share of the data's range. */
-const FIT_PADDING = 0.08
-/** Values this close, relative to their size, are one flat value: the gap between them is float noise. */
-const FLAT = 1e-9
-
-/** Whether `low` and `high` are one value: their gap is float noise, or too small to draw. */
-function flatBetween(low: number, high: number): boolean {
-  return high - low <= Math.max(Number.EPSILON, Math.max(Math.abs(low), Math.abs(high)) * FLAT)
-}
-
-/**
- * The value axis for `values`, with about `count` ticks, always some span
- * wide: no values, or only zeros, give 0 to 1, and one flat value a little
- * room either side. Values too close to tell apart are one flat value, and
- * values past {@link plottable} are left out.
- *
- * `fromZero` keeps 0 on the axis and ends it on round values, for bars and
- * stacked areas, which are read from their baseline. Otherwise the axis fits
- * the data with some padding, and only crosses 0 when the data does.
- */
-export function valueScale(
-  values: readonly number[],
-  count: number,
-  fromZero: boolean
-): ValueScale {
-  const drawn = values.filter(plottable)
-  const [min, max] = drawn.length > 0 ? extent(drawn) : [0, 0]
-  if (fromZero) {
-    const low = Math.min(0, min)
-    const top = Math.max(0, max)
-    const high = flatBetween(low, top) ? low + 1 : top
-    const step = niceStep(high - low, count)
-    const niceLow = Math.floor(low / step + 1e-9) * step || 0
-    const niceHigh = Math.ceil(high / step - 1e-9) * step
-    return { low: niceLow, high: niceHigh, step, ticks: multiplesOf(step, niceLow, niceHigh) }
-  }
-  const room = Math.max(Math.abs(min), Math.abs(max)) * 0.02
-  const flatPad = room > Number.EPSILON ? room : 1
-  const pad = flatBetween(min, max) ? flatPad : (max - min) * FIT_PADDING
-  let low = min - pad
-  let high = max + pad
-  if (min >= 0 && low < 0) low = 0
-  if (max <= 0 && high > 0) high = 0
-  if (!(high > low)) [low, high] = [0, 1]
-  const step = niceStep(high - low, count)
-  return { low, high, step, ticks: multiplesOf(step, low, high) }
-}
-
-const LAKH = 1e5
-const CRORE = 1e7
-
-/** Each short unit, and the largest tick from which an axis uses it: 10,00,000 is already 9 characters. */
-const UNITS: ReadonlyArray<readonly [number, string, number]> = [
-  [CRORE, 'Cr', CRORE],
-  [LAKH, 'L', 10 * LAKH],
-]
-
-/** The most decimals a chart writes: past 12, a tick or a value is float noise. */
-const MAX_DECIMALS = 12
-
-/**
- * How a value axis writes its ticks: Indian grouping (80,000), or lakh and
- * crore (12L, 1.25Cr) where that keeps a tick short, never K or M. One unit
- * for the whole axis, and the decimals its step needs, so every tick reads
- * apart: 0.0000120 and 0.0000122. A unit that would need more than 2
- * decimals is not used.
- */
-export function axisNumber(scale: Pick<ValueScale, 'step' | 'ticks'>): (value: number) => string {
-  const top = extent(scale.ticks.map(Math.abs))[1]
-  const [unit, suffix] = UNITS.find(
-    ([size, , from]) => top >= from && scale.step / size >= 0.01 - 1e-12
-  ) ?? [1, '']
-  const decimals = Math.min(
-    MAX_DECIMALS,
-    Math.max(0, -Math.floor(Math.log10(scale.step / unit) + 1e-9))
-  )
-  return (value) => {
-    if (value === 0) return '0'
-    return `${formatIndian(value / unit, decimals)}${suffix}`
-  }
-}
-
-/** Significant digits the hover keeps of a value under 1. */
-const SMALL_DIGITS = 6
-
-/**
- * A value as the hover shows it, at its own precision: whole numbers whole,
- * others with 2 to 4 decimals (397.50, 83.1225), and a value under 1 to 6
- * significant digits (0.00001234). Float noise past that is dropped.
- */
-export function valueText(value: number): string {
-  if (Number.isInteger(value)) return formatIndian(value, 0)
-  const written = Math.min(writtenDecimals(value), MAX_DECIMALS)
-  if (Math.abs(value) >= 1) {
-    return formatIndian(value, Math.min(Math.max(written, 2), 4)).replace(/(\.\d\d\d*?)0+$/, '$1')
-  }
-  const significant = SMALL_DIGITS - 1 - Math.floor(Math.log10(Math.abs(value)))
-  return formatIndian(value, Math.min(written, significant, MAX_DECIMALS)).replace(/\.?0+$/, '')
-}
-
 /** Words a trader writes in capitals, or spells their own way. */
 const SPELLED: Record<string, string> = {
   atm: 'ATM',
@@ -351,4 +160,104 @@ export function seriesName(field: string, label?: unknown): string {
   return words
     .map((word) => SPELLED[word.toLowerCase()] ?? word[0].toUpperCase() + word.slice(1))
     .join(' ')
+}
+
+/** A Chart's arguments as a view writes them: the library's, and the series' labels. */
+export interface ViewChartArgs {
+  type?: string
+  data?: unknown
+  x?: string | null
+  series?: string[] | null
+  format?: string | null
+  stacked?: boolean | null
+  height?: number | null
+  labels?: string[] | null
+}
+
+/** A Chart's arguments as the library's Chart takes them. */
+export interface LibraryChartArgs {
+  type: string
+  data: Array<Record<string, string | number | null>>
+  x?: string
+  series?: string[]
+  format?: string
+  stacked?: boolean
+  height?: number
+}
+
+type Row = Record<string, unknown>
+
+function rowsOf(data: unknown): Row[] {
+  return Array.isArray(data)
+    ? data.filter(
+        (row): row is Row => typeof row === 'object' && row !== null && !Array.isArray(row)
+      )
+    : []
+}
+
+/** The x column: the one the view named, or else the first text column, as the library picks it. */
+function categoryOf(rows: Row[], x: unknown): string {
+  if (typeof x === 'string' && x) return x
+  const first = rows[0] ?? {}
+  const keys = Object.keys(first)
+  return keys.find((key) => typeof first[key] === 'string') ?? keys[0] ?? ''
+}
+
+/** The value columns: the ones the view named, or else every number column but x. */
+function seriesOf(rows: Row[], category: string, series: unknown): string[] {
+  if (Array.isArray(series) && series.length > 0)
+    return series.filter((field): field is string => typeof field === 'string' && field !== '')
+  const first = rows[0] ?? {}
+  return Object.keys(first).filter((key) => key !== category && typeof first[key] === 'number')
+}
+
+function numberOf(value: unknown): number | null {
+  if (typeof value === 'number') return plottable(value) ? value : null
+  if (typeof value !== 'string' || !value.trim()) return null
+  const parsed = Number(value)
+  return plottable(parsed) ? parsed : null
+}
+
+/** The x text of each row: a moment on the Indian clock, short where every row stays distinct. */
+function categoryText(values: readonly unknown[], field: string): Array<string | number> {
+  const axis = categoryAxis(values, field)
+  if (!axis.moments) {
+    return values.map((value, index) => (typeof value === 'number' ? value : axis.names[index]))
+  }
+  return new Set(axis.ticks).size === axis.ticks.length ? axis.ticks : axis.names
+}
+
+/**
+ * The library Chart's arguments for a view's Chart: the same chart, with each
+ * series named by its label or its field in words (the legend and the hover
+ * read the key), a column of moments named on the Indian clock rather than as
+ * epoch numbers or ISO text, and figures written as text read as numbers.
+ */
+export function libraryChartArgs(args: ViewChartArgs): LibraryChartArgs {
+  const rows = rowsOf(args.data)
+  const category = categoryOf(rows, args.x)
+  const fields = seriesOf(rows, category, args.series)
+  const labels = Array.isArray(args.labels) ? args.labels : []
+  const named = fields.map((field, index) => seriesName(field, labels[index]))
+  const distinct = new Set([category, ...named]).size === named.length + 1
+  const keys = distinct ? named : fields
+  const scatter = args.type === 'scatter'
+  const xs = scatter
+    ? rows.map((row) => numberOf(row[category]))
+    : categoryText(
+        rows.map((row) => row[category]),
+        category
+      )
+  const data = rows.map((row, index) => {
+    const out: Record<string, string | number | null> = { [category]: xs[index] ?? null }
+    fields.forEach((field, at) => {
+      out[keys[at]] = numberOf(row[field])
+    })
+    return out
+  })
+  const shaped: LibraryChartArgs = { type: args.type ?? 'bar', data, x: category, series: keys }
+  if (typeof args.format === 'string') shaped.format = args.format
+  if (typeof args.stacked === 'boolean') shaped.stacked = args.stacked
+  if (typeof args.height === 'number') shaped.height = args.height
+  return shaped
 }

@@ -10,37 +10,47 @@ why.
 
 Every number in a view comes from the stored result. The only figures this
 module computes are several instruments' lines indexed to 100, a day's move in
-percent from a previous close and a price, the Other slice of a whole with more
-parts than slices, and that whole's total, each from the result's own values.
+percent from a previous close and a price, and a whole's total, each from the
+result's own values. Past eight parts the dashboard library folds the smallest
+into Other itself.
 """
 
 from __future__ import annotations
 
+import calendar
+import itertools
 import math
 import re
+import time as clock
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from services.agent.data_table import (
+    DAILY,
+    IST,
+    MONTHLY,
     NUMBER,
     TEXT,
     TIME,
     Column,
     Named,
     Table,
+    axis_labels,
     cell_kind,
     figure_format,
     is_change,
     is_number,
     key_words,
     time_labels,
+    time_step,
     time_value,
 )
 
 __all__ = [
     "AUTO",
-    "MAX_SERIES",
+    "MAX_SOURCES",
     "SHAPES",
     "VIEW_KIND",
     "VIEW_OF",
@@ -51,6 +61,7 @@ __all__ = [
 ]
 
 RANKING = "ranking"
+VALUES = "values"
 CHANGE = "change"
 COMPOSITION = "composition"
 COMPOSITION_OVER_TIME = "composition_over_time"
@@ -65,6 +76,7 @@ AUTO = "auto"
 
 SHAPES = (
     RANKING,
+    VALUES,
     CHANGE,
     COMPOSITION,
     COMPOSITION_OVER_TIME,
@@ -82,6 +94,7 @@ VIEW_KIND = "data_view"
 #: The view each shape is drawn with. One table, decided with the user.
 VIEW_OF = {
     RANKING: "rank_bars",
+    VALUES: "bars",
     CHANGE: "diverging_bars",
     COMPOSITION: "donut",
     COMPOSITION_OVER_TIME: "stacked_bars",
@@ -92,6 +105,8 @@ VIEW_OF = {
     HEADLINE: "hero",
     TABLE: "table",
 }
+#: The view of more lines over time than one chart tells apart.
+SMALL_MULTIPLES = "small_multiples"
 #: Shapes that sort, total or trace every row, so a result missing rows would mislead in them.
 _NEEDS_EVERY_ROW = frozenset(
     {RANKING, CHANGE, COMPOSITION, COMPOSITION_OVER_TIME, SERIES, METER, HEADLINE}
@@ -100,13 +115,23 @@ _NEEDS_EVERY_ROW = frozenset(
 #: Rows of each result a table view carries to the browser.
 MAX_TABLE_ROWS = 200
 MAX_BARS = 25
-#: Parts of a whole named in a view; past them the smallest fold into Other.
-MAX_PARTS = 5
 MIN_COMPARE = 2
 MAX_COMPARE = 4
 MIN_SERIES = 1
-MAX_SERIES = 5
+#: Results one view draws together.
+MAX_SOURCES = 5
+#: Series one time chart draws; past them each is a small chart of its own.
+MAX_LINES = 8
+MAX_PANELS = 24
 MAX_POINTS = 600
+#: Spacing of bars, in days, that reads as one bar a week.
+_WEEKLY_SPACING = (5.0, 10.0)
+#: Bars it takes to tell weeks from days that happen to fall a week apart.
+_MIN_WEEKS = 3
+_DAY_SECONDS = 86_400.0
+#: The market calendar's exchange for one that quotes its index under its own code.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE", "MCX_INDEX": "MCX"}
+_DEFAULT_EXCHANGE = "NSE"
 #: How far percentages may sum from 100 and still be parts of one whole.
 PERCENT_SLACK = 1.5
 
@@ -173,6 +198,10 @@ _METER_BOUNDS = (
 _SERIES_WORDS = ("close", "closing", "value", "ltp", "price", "nav", "pnl")
 #: Words of a key that name an earlier figure, never the one a line is drawn from.
 _EARLIER = frozenset({"prev", "previous", "pre"})
+#: Words of a key that make its figure a volume, drawn as an area over time.
+_VOLUME_WORDS = frozenset({"volume", "turnover"})
+#: Words of a count's key that make it a level held, drawn as a line, not a count per period.
+_LEVEL_WORDS = frozenset({"oi", "openinterest", "shares", "held", "holding", "holdings"})
 #: Headings of hidden columns a table's note names before counting the rest.
 _HIDDEN_NAMED = 12
 _IGNORED_NUMBERS = re.compile(r"(?:^|_)(?:id|token|lotsize|lot_size|tick_size|ticksize|strike)$")
@@ -318,7 +347,21 @@ def _limit(options: Mapping[str, Any], ceiling: int) -> int:
     return ceiling
 
 
+def _asked_limit(options: Mapping[str, Any]) -> int | None:
+    asked = options.get("limit")
+    if isinstance(asked, int) and not isinstance(asked, bool) and asked > 0:
+        return asked
+    return None
+
+
 def _ranking(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
+    """Every row by one figure, for the library's Leaderboard, which sorts and scrolls them itself.
+
+    A top N passes every row and the library's ``limit``. A bottom N passes the
+    lowest N, which the Leaderboard lists highest first, and says so. A
+    figure below zero is drawn either side of zero, so its rows are cut as a
+    change's are.
+    """
     if len(table.rows) < 2:
         raise Misfit("a ranking needs at least two rows")
     label, labels = _labelled(table)
@@ -334,7 +377,55 @@ def _ranking(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
         raise Misfit(f"{value.label} has fewer than two figures")
     ascending = options.get("sort") == "asc"
     pairs.sort(key=lambda pair: pair[1], reverse=not ascending)
-    pairs = pairs[: _limit(options, MAX_BARS)]
+    asked = _asked_limit(options)
+    limit: int | None = None
+    notes: list[str] = []
+    if any(number < 0 for _, number in pairs):
+        pairs = pairs[: _limit(options, MAX_BARS)]
+    elif ascending:
+        if asked is not None:
+            pairs = pairs[:asked]
+        lowest = f"The {len(pairs)} lowest" if asked is not None else "Every row"
+        notes.append(
+            f"{lowest} by {value.label}, highest first: the arrow turns them lowest first."
+        )
+    else:
+        limit = asked
+        if len(pairs) > MAX_TABLE_ROWS:
+            notes.append(f"The top {MAX_TABLE_ROWS} of {len(pairs)} by {value.label}.")
+            pairs = pairs[:MAX_TABLE_ROWS]
+    return {
+        "labels": [name for name, _ in pairs],
+        "values": [number for _, number in pairs],
+        "value_label": value.label,
+        "value_key": value.key,
+        "format": figure_format(value.key),
+        "label_key": label.key,
+        "limit": limit,
+        "notes": notes,
+    }
+
+
+def _values(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
+    """One figure across the rows, in the order they were read, for the library's Bars."""
+    if len(table.rows) < 2:
+        raise Misfit("values across categories need at least two rows")
+    label, labels = _labelled(table)
+    value = _pick(table, options.get("value"), None)
+    if value is None:
+        raise Misfit("it has no single figure to draw: name one with options.value")
+    pairs = [
+        (name, number)
+        for name, number in zip(labels, _floats(table.values(value.key)), strict=True)
+        if number is not None
+    ]
+    asked = _asked_limit(options)
+    if asked is not None:
+        pairs = pairs[:asked]
+    elif len(pairs) > MAX_BARS:
+        raise Misfit(f"{len(pairs)} rows are more bars than read well: rank them, or name a limit")
+    if not pairs:
+        raise Misfit(f"{value.label} has no figures")
     return {
         "labels": [name for name, _ in pairs],
         "values": [number for _, number in pairs],
@@ -422,25 +513,21 @@ def _composition(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
     if any(number is None for number in numbers):
         raise Misfit(f"a part has no {value.label}")
     parts = [number for number in numbers if number is not None]
-    if any(number < 0 for number in parts):
-        raise Misfit(f"{value.label} has a figure below zero, so it is not parts of a whole")
-    total = sum(parts)
+    total = math.fsum(number for number in parts if number > 0)
     if total <= 0:
         raise Misfit("the parts add up to nothing")
+    notes = []
     if figure_format(value.key) == "percent" and abs(total - 100.0) > PERCENT_SLACK:
-        raise Misfit(f"the shares add up to {total:.2f} percent, not 100")
-    pairs = sorted(zip(labels, parts, strict=True), key=lambda pair: pair[1], reverse=True)
-    if len(pairs) > MAX_PARTS:
-        kept = pairs[:MAX_PARTS]
-        pairs = [*kept, ("Other", math.fsum(number for _, number in pairs[MAX_PARTS:]))]
+        notes.append(f"The shares add up to {total:.2f} percent, not 100.")
     return {
-        "labels": [name for name, _ in pairs],
-        "values": [number for _, number in pairs],
-        "total": math.fsum(parts),
+        "labels": labels,
+        "values": parts,
+        "total": total,
         "value_label": value.label,
         "value_key": value.key,
         "format": figure_format(value.key),
         "label_key": label.key,
+        "notes": notes,
     }
 
 
@@ -464,7 +551,9 @@ def _over_time(table: Table) -> tuple[Column, list[tuple[float, int]]]:
     return time, ordered
 
 
-def _parts_over_time(table: Table, options: Mapping[str, Any]) -> dict[str, Any]:
+def _parts_over_time(
+    table: Table, options: Mapping[str, Any], exchange: str = _DEFAULT_EXCHANGE
+) -> dict[str, Any]:
     time, ordered = _over_time(table)
     asked = options.get("values")
     if isinstance(asked, list) and asked:
@@ -473,9 +562,9 @@ def _parts_over_time(table: Table, options: Mapping[str, Any]) -> dict[str, Any]
             raise Misfit("a column named in options.values is not a figure in this result")
     else:
         parts = [column for column in _measures(table) if column.key.lower() != "total"]
-    if not 2 <= len(parts) <= MAX_PARTS:
+    if not 2 <= len(parts) <= MAX_PANELS:
         raise Misfit(
-            f"parts over time take two to {MAX_PARTS} figures for each time, and this has "
+            f"parts over time take two to {MAX_PANELS} figures for each time, and this has "
             f"{len(parts)}: name them with options.values"
         )
     series = []
@@ -487,12 +576,114 @@ def _parts_over_time(table: Table, options: Mapping[str, Any]) -> dict[str, Any]
             {"name": column.label, "key": column.key, "values": [numbers[i] for _, i in ordered]}
         )
     points = _thin(list(range(len(ordered))), MAX_POINTS)
+    seconds = [ordered[i][0] for i in points]
+    shares = all(_is_share(column.key) for column in parts)
+    mark = "area" if _mark([column.key for column in parts]) == "area" else "bar"
+    forecast_from, notes = _in_progress(seconds, exchange)
     return {
-        "labels": time_labels([ordered[i][0] for i in points]),
+        "labels": axis_labels(seconds),
         "series": [{**one, "values": [one["values"][i] for i in points]} for one in series],
         "format": figure_format(parts[0].key),
         "time_key": time.key,
+        "type": "area" if len(parts) > MAX_LINES else mark,
+        "stacked": "percent" if shares else True,
+        "forecast_from": forecast_from,
+        "notes": notes,
     }
+
+
+def _mark(keys: Sequence[str]) -> str:
+    """How the dashboard library's TimeSeries draws figures under ``keys``.
+
+    An area for volumes, bars for counts per period, a line for prices, rates
+    and levels; a line when the keys differ.
+    """
+    marks = {_mark_of(key) for key in keys}
+    return marks.pop() if len(marks) == 1 else "line"
+
+
+def _mark_of(key: str) -> str:
+    words, glued = key_words(key), re.sub(r"[^a-z0-9]", "", key.lower())
+    if words & _VOLUME_WORDS or glued.endswith(("volume", "turnover")):
+        return "area"
+    if figure_format(key) == "count" and not words & _LEVEL_WORDS and "openinterest" not in glued:
+        return "bar"
+    return "line"
+
+
+def _now() -> float:
+    return clock.time()
+
+
+def _exchange(sources: Sequence[Named]) -> str:
+    """The market calendar's code for the one exchange every source is on, else NSE's."""
+    exchanges = {source.exchange for source in sources}
+    only = exchanges.pop() if len(exchanges) == 1 else None
+    return _CALENDAR_EXCHANGE.get(only or "", only or _DEFAULT_EXCHANGE)
+
+
+def _session_window(day: date, exchange: str) -> tuple[datetime, datetime] | None:
+    """When ``exchange`` trades on ``day`` by OpenAlgo's market calendar, or None when it is shut.
+
+    The calendar holds each exchange's hours as the admin page edits them,
+    its holidays and its special sessions such as Muhurat trading.
+    """
+    from database.market_calendar_db import get_effective_session_window
+
+    window = get_effective_session_window(day, exchange)
+    if window is None:
+        return None
+    return (
+        datetime.fromtimestamp(window["start_ms"] / 1000, IST),
+        datetime.fromtimestamp(window["end_ms"] / 1000, IST),
+    )
+
+
+def _in_progress(seconds: Sequence[float], exchange: str) -> tuple[str | None, list[str]]:
+    """The label of a last period still in progress, which the library draws dashed, and the note saying so.
+
+    A bar, a day, a week or a month is in progress from the first open of its
+    exchange's sessions in it until the last close, by the market calendar.
+    """
+    now = datetime.fromtimestamp(_now(), IST)
+    last = datetime.fromtimestamp(seconds[-1], IST)
+    today = now.date()
+    step = time_step(seconds)
+    if step == MONTHLY:
+        current = (last.year, last.month) == (now.year, now.month)
+        month_days = calendar.monthrange(now.year, now.month)[1]
+        days = [date(now.year, now.month, number) for number in range(1, month_days + 1)]
+        note = f"{last:%b %Y} to date, so it is drawn dashed."
+    elif step == DAILY and _weekly(seconds):
+        current = last.isocalendar()[:2] == now.isocalendar()[:2]
+        monday = today - timedelta(days=today.weekday())
+        days = [monday + timedelta(days=offset) for offset in range(7)]
+        note = "This week is still in progress, so it is drawn dashed."
+    elif step == DAILY:
+        current, days = last.date() == today, [today]
+        note = "Today's session is still in progress, so it is drawn dashed."
+    else:
+        bar = seconds[-1] - seconds[-2] if len(seconds) > 1 else 0.0
+        current, days = seconds[-1] <= now.timestamp() < seconds[-1] + bar, [today]
+        note = "The last bar is still forming, so it is drawn dashed."
+    if not current or not _trading_between(days, exchange, now):
+        return None, []
+    return axis_labels(seconds)[-1], [note]
+
+
+def _weekly(seconds: Sequence[float]) -> bool:
+    gaps = [(later - earlier) / _DAY_SECONDS for earlier, later in itertools.pairwise(seconds)]
+    low, high = _WEEKLY_SPACING
+    return len(seconds) >= _MIN_WEEKS and all(low <= gap <= high for gap in gaps)
+
+
+def _trading_between(days: Sequence[date], exchange: str, now: datetime) -> bool:
+    """Whether ``now`` falls between the first open and the last close of ``exchange`` over ``days``."""
+    opens = next((window for day in days if (window := _session_window(day, exchange))), None)
+    closes = next(
+        (window for day in reversed(days) if (window := _session_window(day, exchange))), None
+    )
+    return opens is not None and closes is not None and opens[0] <= now < closes[1]
 
 
 def _lines_of(source: Named, several: bool, options: Mapping[str, Any]) -> list[Column]:
@@ -504,6 +695,10 @@ def _lines_of(source: Named, several: bool, options: Mapping[str, Any]) -> list[
         if len(columns) != len(asked):
             raise Misfit("a column named in options.values is not a figure in this result")
         return columns
+    if not several and not options.get("value"):
+        measures = _measures(table)
+        if len(measures) > MAX_LINES and len({figure_format(c.key) for c in measures}) == 1:
+            return measures
     column = _pick(table, options.get("value"), None)
     if column is None and not options.get("value"):
         column = _series_column(_measures(table))
@@ -536,8 +731,8 @@ def _series(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, A
                 if (number := numbers[position]) is not None
             }
             found.append((source.name if several else column.label, column.key, points))
-    if not MIN_SERIES <= len(found) <= MAX_SERIES:
-        raise Misfit(f"lines over time take one to five series, and this has {len(found)}")
+    if not MIN_SERIES <= len(found) <= MAX_PANELS:
+        raise Misfit(f"lines over time take one to {MAX_PANELS} series, and this has {len(found)}")
     shared = sorted(set.intersection(*(set(points) for _, _, points in found)))
     if len(shared) < 2:
         raise Misfit("the series share fewer than two times")
@@ -547,18 +742,24 @@ def _series(sources: Sequence[Named], options: Mapping[str, Any]) -> dict[str, A
     if not rebased and len({figure_format(key) for _, key, _ in found}) > 1:
         names = " and ".join(name for name, _, _ in found)
         raise Misfit(f"{names} are in different units, so they are not drawn on one axis")
-    labels = time_labels(shared)
     series = []
     for (name, key, points), base in zip(found, first, strict=True):
         values = [points[second] for second in shared]
         drawn = [round(value * 100.0 / base, 6) for value in values] if rebased else values
         series.append({"name": name, "key": key, "values": drawn, "raw": values})
+    mark = "line" if rebased else _mark([key for _, key, _ in found])
+    if len(found) > MAX_LINES and mark == "bar":
+        mark = "area"
+    forecast_from, notes = _in_progress(shared, _exchange(sources))
     return {
-        "labels": labels,
+        "labels": axis_labels(shared),
         "series": series,
         "rebased": rebased,
-        "indexed_at": labels[0] if rebased else None,
+        "indexed_at": time_labels(shared[:1])[0] if rebased else None,
         "format": "number" if rebased else figure_format(found[0][1]),
+        "type": mark,
+        "forecast_from": forecast_from,
+        "notes": notes,
     }
 
 
@@ -732,12 +933,14 @@ def _drawn_for(shape: str, sources: Sequence[Named], options: Mapping[str, Any])
     table = _joined(sources)
     if shape == RANKING:
         return _ranking(table, options)
+    if shape == VALUES:
+        return _values(table, options)
     if shape == CHANGE:
         return _change(table, options)
     if shape == COMPOSITION:
         return _composition(table, options)
     if shape == COMPOSITION_OVER_TIME:
-        return _parts_over_time(table, options)
+        return _parts_over_time(table, options, _exchange(sources))
     if shape == RANGE:
         return _range(table, options)
     if shape == METER:
@@ -890,8 +1093,16 @@ def _fitted(shape: str, sources: Sequence[Named], options: Mapping[str, Any]) ->
 def _drawn(shape: str, chart: dict[str, Any], sources: Sequence[Named]) -> Drawn:
     """The view with its Table side, which carries a move worked out for the chart beside its prices.
 
-    A ranking with a figure below zero is drawn either side of zero, as a change is.
+    A ranking with a figure below zero is drawn either side of zero, as a change
+    is. More series over time than one chart tells apart are small multiples.
+    Money carries the currency its results state.
     """
+    currency = _currency(sources)
+    if "format" in chart:
+        chart["currency"] = currency if chart["format"] == "money" else None
+    for metric in chart.get("metrics", []):
+        metric["currency"] = currency if metric["format"] == "money" else None
+    chart.setdefault("notes", [])
     table = table_spec(sources)
     if chart.get("value_key") == MOVE_KEY and "parts" not in table:
         moved = _moved(_joined(sources)) or []
@@ -903,12 +1114,23 @@ def _drawn(shape: str, chart: dict[str, Any], sources: Sequence[Named]) -> Drawn
     view = VIEW_OF[shape]
     if shape == RANKING and any(value < 0 for value in chart["values"]):
         view = VIEW_OF[CHANGE]
+    if shape in (SERIES, COMPOSITION_OVER_TIME) and len(chart["series"]) > MAX_LINES:
+        view = SMALL_MULTIPLES
+        # @openuidev/dashboard-library 1.1.1's SmallMultiples takes no forecastFrom.
+        chart.update(forecast_from=None, notes=[])
     return Drawn(shape, view, {"chart": chart, "table": table})
+
+
+def _currency(sources: Sequence[Named]) -> str | None:
+    """The currency every source's money is in, or None when one does not say or they differ."""
+    found = {source.currency for source in sources}
+    return found.pop() if len(found) == 1 else None
 
 
 def _spoken(shape: str) -> str:
     return {
         RANKING: "a ranking",
+        VALUES: "values across categories",
         CHANGE: "a change up or down",
         COMPOSITION: "parts of a whole",
         COMPOSITION_OVER_TIME: "parts of a whole over time",
@@ -937,6 +1159,7 @@ def table_spec(sources: Sequence[Named]) -> dict[str, Any]:
             "parts": [{**table_spec([source]), "name": source.name} for source in sources],
         }
     table = _joined(sources)
+    currency = _currency(sources)
     rows: list[list[Any]] = []
     start = 0
     for source in sources:
@@ -944,21 +1167,22 @@ def table_spec(sources: Sequence[Named]) -> dict[str, Any]:
         rows.extend(list(row) for row in table.rows[start : start + min(held, MAX_TABLE_ROWS)])
         start += held
     return {
-        "columns": [
-            {
-                "key": column.key,
-                "label": column.label,
-                "kind": column.kind,
-                "format": figure_format(column.key),
-            }
-            for column in table.columns
-        ],
+        "columns": [_column_spec(column, currency) for column in table.columns],
         "rows": rows,
         "dropped": table.dropped + len(table.rows) - len(rows),
         "cut": table.cut,
         "hidden": _hidden([column.label for column in table.hidden]),
         "by_source": len(sources) > 1,
     }
+
+
+def _column_spec(column: Column, currency: str | None) -> dict[str, Any]:
+    """A column as the table side reads it; a money column names its currency when known."""
+    shown = figure_format(column.key)
+    spec = {"key": column.key, "label": column.label, "kind": column.kind, "format": shown}
+    if column.kind == NUMBER and shown == "money" and currency is not None:
+        spec["currency"] = currency
+    return spec
 
 
 def _hidden(headings: Sequence[str]) -> str | None:

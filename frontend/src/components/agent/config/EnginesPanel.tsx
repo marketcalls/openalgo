@@ -21,6 +21,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { CopyButton } from './CopyButton'
 import { EngineChats } from './EngineChats'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
+import { EngineKeys } from './EngineKeys'
 import { EnginePathOverride } from './EnginePathOverride'
 import { type EngineRowState, engineRowState } from './engineRowState'
 import { SettingsFold, SettingsItem } from './SettingsList'
@@ -455,6 +456,7 @@ function RowBody({
               commandShell={commandShell}
             />
           )}
+          <EngineKeys engine={engine} />
           <EngineChats engine={engine} state={state} />
           <EnginePathOverride engine={engine} />
         </>

@@ -1059,6 +1059,20 @@ def held_call(mounted, monkeypatch):
     release.set()
 
 
+class SkippingClock:
+    """The ``time`` module ``run.py`` reads, with a monotonic clock a test moves
+    forward, so a cap passes at a chosen moment however slowly the CLI started."""
+
+    def __init__(self) -> None:
+        self._skipped = 0.0
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self._skipped
+
+    def skip(self, seconds: float) -> None:
+        self._skipped += seconds
+
+
 def child_pids(pid: int | None) -> list[int]:
     psutil = pytest.importorskip("psutil")
     assert pid is not None
@@ -1160,9 +1174,11 @@ class TestBridgeExits:
         self.assert_all_gone(run, mounted, children)
 
     def test_the_turn_cap_mid_call(self, engines, mounted, held_call, monkeypatch):
-        monkeypatch.setattr(engine_run, "MAX_ENGINE_TURN_SECONDS", 2.0)
+        clock = SkippingClock()
+        monkeypatch.setattr(engine_run, "time", clock)
         run, thread, chunks, children = self.start_held(engines, mounted, held_call)
 
+        clock.skip(engine_run.MAX_ENGINE_TURN_SECONDS)
         thread.join(30)
 
         frames = parse(chunks)
@@ -1633,11 +1649,14 @@ class TestPrompt:
 
         assert text_.startswith(prompts.DATA_NOT_INSTRUCTIONS.title)
         assert "you have no tools at all" in text_
+        taught = (
+            *prompts.BASE_SECTIONS,
+            prompts.OPENUI_LANG_SECTION,
+            prompts.DRAW_DELIBERATELY_SECTION,
+        )
         for key in prompts.ENGINE_EXCLUDED_KEYS:
-            section = next(
-                s for s in (*prompts.BASE_SECTIONS, prompts.OPENUI_LANG_SECTION) if s.key == key
-            )
-            assert section.title not in text_, key
+            section = next(s for s in taught if s.key == key)
+            assert (section.title or section.body.strip()) not in text_, key
         assert prompts.CHAT_SURFACE_SECTION.body.strip() not in text_
         assert "RIGHT NOW" not in text_ and "Trading is" not in text_
         assert chr(0x2014) not in text_ and chr(0x2013) not in text_

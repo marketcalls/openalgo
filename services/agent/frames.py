@@ -845,6 +845,29 @@ def for_call(frames: Iterable[Frame], call_id: str) -> list[Frame]:
     ]
 
 
+#: What separates the prose before a tool call from the prose after it.
+PARAGRAPH_BREAK = "\n\n"
+
+
+def prose_after_step(before: str, delta: str) -> str:
+    """The first prose after a tool call, as the answer stores it.
+
+    A model often ends a sentence, calls a tool, and starts the next one with no
+    space between them. Where neither side has one, a paragraph break goes in,
+    so the answer never reads "guesses.I've drawn". The client draws the same.
+
+    Args:
+        before: The answer so far.
+        delta: The first characters after the call.
+
+    Returns:
+        ``delta``, after a paragraph break when the two would run together.
+    """
+    if before and delta and not before[-1].isspace() and not delta[0].isspace():
+        return PARAGRAPH_BREAK + delta
+    return delta
+
+
 def sse(frame: Frame | Mapping[str, Any]) -> str:
     """Render one frame as an SSE data event.
 

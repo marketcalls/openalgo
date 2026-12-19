@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -283,25 +284,14 @@ class TestChoosing:
         assert drawn.spec["chart"]["values"] == [120.0, -40.0]
         assert [column["key"] for column in drawn.spec["table"]["columns"]][-1] == "pnl"
 
-    def test_parts_of_a_whole_are_a_donut_and_shares_off_100_are_a_table(self) -> None:
+    def test_parts_of_a_whole_are_a_donut_and_shares_off_100_say_so(self) -> None:
         drawn = choose("composition", [named(HOLDERS)])
         off = choose("composition", [named({"data": HOLDERS["data"][:3]})])
 
         assert drawn.view == "donut" and drawn.spec["chart"]["values"] == [50.3, 22.1, 16.9, 10.7]
-        assert off.view == "table"
-        assert (
-            off.reason
-            == "it does not fit parts of a whole: the shares add up to 89.30 percent, not 100"
-        )
-
-    def test_more_parts_than_slices_fold_into_other(self) -> None:
-        rows = [{"name": f"P{i}", "value": float(20 - i)} for i in range(15)]
-
-        chart = choose("composition", [named(rows)]).spec["chart"]
-
-        assert len(chart["labels"]) == shapes.MAX_PARTS + 1 and chart["labels"][-1] == "Other"
-        assert chart["values"][-1] == sum(float(20 - i) for i in range(shapes.MAX_PARTS, 15))
-        assert chart["total"] == sum(float(20 - i) for i in range(15))
+        assert drawn.spec["chart"]["notes"] == []
+        assert off.view == "donut"
+        assert off.spec["chart"]["notes"] == ["The shares add up to 89.30 percent, not 100."]
 
     def test_two_instruments_over_time_are_lines_rebased_to_100_with_their_own_closes(self) -> None:
         sbin = named(candles([800.0, 820.0, 840.0]), "SBIN")
@@ -322,15 +312,15 @@ class TestChoosing:
 
         assert chart["rebased"] is False and chart["series"][0]["values"] == [5.0, 6.0]
 
-    def test_six_series_are_more_than_lines_take(self) -> None:
-        sources = [named(candles([1.0, 2.0]), f"S{i}") for i in range(6)]
+    def test_more_series_than_small_multiples_take_are_a_table(self) -> None:
+        sources = [named(candles([1.0, 2.0]), f"S{i}") for i in range(shapes.MAX_PANELS + 1)]
 
         drawn = choose("series", sources)
 
         assert drawn.view == "table"
-        assert "one to five series, and this has 6" in (drawn.reason or "")
+        assert "one to 24 series, and this has 25" in (drawn.reason or "")
 
-    def test_parts_over_time_are_stacked_bars_and_six_parts_are_a_table(self) -> None:
+    def test_parts_over_time_are_stacked_bars_and_too_many_parts_are_a_table(self) -> None:
         def rows(parts: int) -> dict[str, Any]:
             return {
                 "data": [
@@ -340,7 +330,7 @@ class TestChoosing:
             }
 
         drawn = choose("composition_over_time", [named(rows(3))])
-        crowded = choose("composition_over_time", [named(rows(6))])
+        crowded = choose("composition_over_time", [named(rows(shapes.MAX_PANELS + 1))])
 
         assert drawn.view == "stacked_bars"
         assert [part["values"] for part in drawn.spec["chart"]["series"]] == [
@@ -349,7 +339,7 @@ class TestChoosing:
             [12.0, 12.0, 12.0],
         ]
         assert crowded.view == "table"
-        assert "two to 5 figures for each time, and this has 6" in (crowded.reason or "")
+        assert "two to 24 figures for each time, and this has 25" in (crowded.reason or "")
 
     def test_a_low_and_high_are_a_dumbbell(self) -> None:
         rows = [
@@ -400,6 +390,8 @@ class TestChoosing:
             "value": 1250.5,
             "value_label": "Total P&L",
             "format": "money",
+            "currency": None,
+            "notes": [],
         }
 
     def test_an_unknown_shape_is_a_table_that_says_so(self) -> None:
@@ -968,4 +960,586 @@ class TestFiguresPastTheCap:
         assert detect([Named("r1", table)]) == (
             "table",
             "it has several figures and none was named to show",
+        )
+
+
+def parts(count: int, key: str = "value") -> list[dict[str, Any]]:
+    """Parts of a whole in the order a result lists them, none in size order."""
+    return [{"name": f"P{i}", key: float((i * 7) % 11 + 1)} for i in range(count)]
+
+
+def days(key: str, values: list[float], start: str = "2026-12-01") -> dict[str, Any]:
+    first = data_table.time_value(start) or 0.0
+    return {"data": [{"date": first + i * DAY, key: value} for i, value in enumerate(values)]}
+
+
+IST_NOON = 1_797_489_000.0
+HOUR = 3600.0
+
+
+def weeks(key: str, values: list[float], start: str = "2026-11-23") -> dict[str, Any]:
+    first = data_table.time_value(start) or 0.0
+    return {"data": [{"date": first + i * 7 * DAY, key: value} for i, value in enumerate(values)]}
+
+
+def five_minutes(last: float, count: int = 6) -> dict[str, Any]:
+    """Five-minute closes whose last bar starts at ``last``."""
+    return {
+        "data": [
+            {"timestamp": last - (count - 1 - i) * 300, "close": 800.0 + i} for i in range(count)
+        ]
+    }
+
+
+CALENDAR_WINDOW = getattr(shapes, "_session_window", None)
+
+#: Each exchange's default hours in IST, as OpenAlgo's market calendar holds them.
+CALENDAR_HOURS = {
+    "NSE": (9.25, 15.5),
+    "BSE": (9.25, 15.5),
+    "NFO": (9.25, 15.5),
+    "MCX": (9.0, 23 + 55 / 60),
+    "CDS": (9.0, 17.0),
+    "BCD": (9.0, 17.0),
+    "CRYPTO": (0.0, 24.0),
+}
+
+
+@dataclass
+class Calendar:
+    """The market calendar's answer to which window an exchange trades in on a day."""
+
+    holidays: set[date] = field(default_factory=set)
+    special: dict[tuple[date, str], tuple[float, float]] = field(default_factory=dict)
+
+    def __call__(self, day: date, exchange: str) -> tuple[datetime, datetime] | None:
+        hours = self.special.get((day, exchange))
+        if hours is None and exchange != "CRYPTO":
+            if day in self.holidays or day.weekday() >= 5:
+                return None
+        hours = hours or CALENDAR_HOURS.get(exchange)
+        if hours is None:
+            return None
+        midnight = datetime(day.year, day.month, day.day, tzinfo=data_table.IST)
+        return midnight + timedelta(hours=hours[0]), midnight + timedelta(hours=hours[1])
+
+
+@pytest.fixture(autouse=True)
+def calendar(monkeypatch: pytest.MonkeyPatch) -> Calendar:
+    """Every test reads the default calendar, not the database's."""
+    days = Calendar()
+    monkeypatch.setattr(shapes, "_session_window", days, raising=False)
+    return days
+
+
+def on(exchange: str, payload: Any) -> Named:
+    table = read_table(payload)
+    assert table is not None
+    return Named("r1", table, exchange=exchange)
+
+
+class TestPeriodsStillInProgress:
+    """IST_NOON is Thursday 17 December 2026, 12:00 IST."""
+
+    TODAY = "2026-12-15"
+
+    def test_an_mcx_day_runs_to_the_close_in_the_market_calendar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 8 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        mcx = choose("series", [on("MCX", payload)]).spec["chart"]
+        equity = choose("series", [on("NSE", payload)]).spec["chart"]
+
+        assert mcx["forecast_from"] == "2026-12-17"
+        assert mcx["notes"] == ["Today's session is still in progress, so it is drawn dashed."]
+        assert equity["forecast_from"] is None and equity["notes"] == []
+
+    def test_an_mcx_day_is_in_progress_to_its_winter_close(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 11.8 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        chart = choose("series", [on("MCX", payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+
+    def test_an_mcx_day_after_its_close_is_whole(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 11.95 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        chart = choose("series", [on("MCX", payload)]).spec["chart"]
+
+        assert chart["forecast_from"] is None
+
+    @pytest.mark.parametrize(
+        ("exchange", "hours", "running"),
+        [("CDS", 4.0, True), ("CDS", 5.5, False), ("BCD", 4.0, True)],
+    )
+    def test_a_currency_day_runs_to_five(
+        self, monkeypatch: pytest.MonkeyPatch, exchange: str, hours: float, running: bool
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + hours * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        chart = choose("series", [on(exchange, payload)]).spec["chart"]
+
+        assert (chart["forecast_from"] == "2026-12-17") is running
+
+    def test_nothing_is_in_progress_before_the_open(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON - 4 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        chart = choose("series", [named(payload)]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_this_week_is_drawn_as_in_progress(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+
+        chart = choose("series", [named(weeks("volume", [9.0, 8.0, 7.0, 3.0]))]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-14"
+        assert chart["notes"] == ["This week is still in progress, so it is drawn dashed."]
+
+    def test_a_week_is_whole_once_friday_closes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 2 * DAY)
+
+        chart = choose("series", [named(weeks("volume", [9.0, 8.0, 7.0, 3.0]))]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_the_bar_still_forming_is_drawn_as_in_progress(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON - 3 * 60)
+
+        chart = choose("series", [named(five_minutes(IST_NOON - 5 * 60))]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17T11:55:00+05:30"
+        assert chart["notes"] == ["The last bar is still forming, so it is drawn dashed."]
+
+    def test_a_bar_whose_time_is_up_is_whole(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 10 * 60)
+
+        chart = choose("series", [named(five_minutes(IST_NOON - 5 * 60))]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_a_month_is_not_in_progress_before_its_first_open(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON - 16 * DAY - 4 * HOUR)
+        rows = {"data": [{"month": f"2026-{month:02}", "turnover": 5.0} for month in (10, 11, 12)]}
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_a_special_session_on_a_sunday_is_in_progress(
+        self, monkeypatch: pytest.MonkeyPatch, calendar: Calendar
+    ) -> None:
+        sunday = date(2026, 12, 20)
+        calendar.special[(sunday, "NSE")] = (18.0, 19.25)
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 3 * DAY + 6.5 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start="2026-12-18")
+
+        chart = choose("series", [on("NSE", payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-20"
+
+    def test_a_week_whose_friday_is_a_holiday_is_whole_after_thursday_s_close(
+        self, monkeypatch: pytest.MonkeyPatch, calendar: Calendar
+    ) -> None:
+        calendar.holidays.add(date(2026, 12, 18))
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 4 * HOUR)
+
+        chart = choose("series", [named(weeks("volume", [9.0, 8.0, 7.0, 3.0]))]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_a_month_whose_last_weekday_is_a_holiday_is_whole_after_the_day_before(
+        self, monkeypatch: pytest.MonkeyPatch, calendar: Calendar
+    ) -> None:
+        calendar.holidays.add(date(2026, 12, 31))
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 13 * DAY + 4 * HOUR)
+        rows = {"data": [{"month": f"2026-{month:02}", "turnover": 5.0} for month in (10, 11, 12)]}
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_a_broker_s_monthly_bars_on_each_first_trading_day_are_months(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        rows = [{"date": day, "volume": 5.0} for day in ("2026-10-01", "2026-11-02", "2026-12-01")]
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["labels"] == ["2026-10", "2026-11", "2026-12"]
+        assert chart["forecast_from"] == "2026-12"
+        assert chart["notes"] == ["Dec 2026 to date, so it is drawn dashed."]
+
+    def test_two_days_a_week_apart_are_days_not_weeks(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        rows = [{"date": "2026-12-10", "volume": 5.0}, {"date": "2026-12-17", "volume": 2.0}]
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+        assert chart["notes"] == ["Today's session is still in progress, so it is drawn dashed."]
+
+    def test_sessions_come_from_openalgo_s_market_calendar(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[tuple[date, str]] = []
+
+        def window(day: date, exchange: str) -> dict[str, Any]:
+            asked.append((day, exchange))
+            midnight = datetime(day.year, day.month, day.day, tzinfo=data_table.IST).timestamp()
+            return {
+                "start_ms": (midnight + 9 * HOUR) * 1000,
+                "end_ms": (midnight + 20 * HOUR) * 1000,
+            }
+
+        monkeypatch.setattr("database.market_calendar_db.get_effective_session_window", window)
+        monkeypatch.setattr(shapes, "_session_window", CALENDAR_WINDOW)
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 6 * HOUR)
+        payload = days("volume", [10.0, 12.0, 4.0], start=self.TODAY)
+
+        chart = choose("series", [on("NSE_INDEX", payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+        assert set(asked) == {(date(2026, 12, 17), "NSE")}
+
+    def test_small_multiples_carry_no_dashed_period(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        first = data_table.time_value(self.TODAY) or 0.0
+        rows = {
+            "data": [
+                {
+                    "date": first + day * DAY,
+                    **{f"sector{i}_close": 100.0 + i + day for i in range(10)},
+                }
+                for day in range(3)
+            ]
+        }
+
+        drawn = choose("series", [named(rows)])
+
+        assert drawn.view == "small_multiples"
+        assert drawn.spec["chart"]["forecast_from"] is None
+        assert drawn.spec["chart"]["notes"] == []
+
+
+class TestTheLibrarysCompositionRules:
+    def test_eight_parts_are_kept_in_the_order_they_were_read(self) -> None:
+        rows = parts(8)
+
+        chart = choose("composition", [named(rows)]).spec["chart"]
+
+        assert chart["labels"] == [row["name"] for row in rows]
+        assert chart["values"] == [row["value"] for row in rows]
+
+    def test_more_than_eight_parts_pass_whole_for_the_library_to_fold(self) -> None:
+        rows = parts(12)
+
+        drawn = choose("composition", [named(rows)])
+
+        chart = drawn.spec["chart"]
+        assert drawn.view == "donut"
+        assert chart["labels"] == [row["name"] for row in rows]
+        assert "Other" not in chart["labels"]
+        assert chart["total"] == sum(row["value"] for row in rows)
+
+    def test_a_part_below_zero_is_left_for_the_library_to_name_not_turned_into_a_table(
+        self,
+    ) -> None:
+        rows = [
+            {"segment": "Equity", "value": 60.0},
+            {"segment": "Hedge", "value": -5.0},
+            {"segment": "Cash", "value": 40.0},
+        ]
+
+        drawn = choose("composition", [named(rows)])
+
+        assert (drawn.view, drawn.reason) == ("donut", None)
+        chart = drawn.spec["chart"]
+        assert chart["labels"] == ["Equity", "Hedge", "Cash"]
+        assert chart["values"] == [60.0, -5.0, 40.0]
+        assert chart["total"] == 100.0
+        assert chart["notes"] == []
+
+    def test_shares_off_100_are_drawn_as_given_with_a_note(self) -> None:
+        rows = [
+            {"category": "Promoters", "share_pct": 50.0},
+            {"category": "FII", "share_pct": 30.0},
+            {"category": "Public", "share_pct": 17.0},
+        ]
+
+        drawn = choose("composition", [named(rows)])
+
+        assert drawn.view == "donut" and drawn.reason is None
+        assert drawn.spec["chart"]["values"] == [50.0, 30.0, 17.0]
+        assert drawn.spec["chart"]["notes"] == ["The shares add up to 97.00 percent, not 100."]
+
+    def test_amounts_are_parts_of_a_whole_only_when_asked(self) -> None:
+        rows = [
+            {"sector": "Banks", "value": 420000.0},
+            {"sector": "IT", "value": 310000.0},
+            {"sector": "Energy", "value": 90000.0},
+        ]
+
+        assert detect([named(rows)]) == ("ranking", None)
+        assert choose("composition", [named(rows)]).view == "donut"
+        assert choose(AUTO, [named(rows)], hint="composition").view == "donut"
+
+
+class TestTheLibrarysTimeSeriesRules:
+    def test_a_volume_is_an_area(self) -> None:
+        chart = choose("series", [named(days("volume", [10.0, 12.0, 9.0]))]).spec["chart"]
+
+        assert chart["type"] == "area"
+
+    def test_a_count_per_day_is_bars(self) -> None:
+        chart = choose("series", [named(days("trades", [4.0, 7.0, 2.0]))]).spec["chart"]
+
+        assert chart["type"] == "bar"
+
+    def test_a_price_is_a_line(self) -> None:
+        chart = choose("series", [named(days("close", [800.0, 812.5, 806.0]))]).spec["chart"]
+
+        assert chart["type"] == "line"
+
+    def test_shares_over_time_stack_to_percent(self) -> None:
+        rows = {
+            "data": [
+                {"date": f"2026-0{month}-01", "fii_pct": 40.0, "dii_pct": 35.0, "public_pct": 25.0}
+                for month in (1, 2, 3)
+            ]
+        }
+
+        drawn = choose("composition_over_time", [named(rows)])
+
+        assert drawn.view == "stacked_bars"
+        assert drawn.spec["chart"]["stacked"] == "percent"
+
+    def test_amounts_over_time_stack_as_they_are(self) -> None:
+        rows = {
+            "data": [
+                {"date": f"2026-0{month}-01", "equity": 10.0, "fno": 4.0} for month in (1, 2, 3)
+            ]
+        }
+
+        chart = choose("composition_over_time", [named(rows)]).spec["chart"]
+
+        assert (chart["type"], chart["stacked"]) == ("bar", True)
+
+    def test_today_s_session_still_in_progress_is_drawn_as_to_date(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        payload = days("volume", [10.0, 12.0, 4.0], start="2026-12-15")
+
+        chart = choose("series", [named(payload)]).spec["chart"]
+
+        assert chart["forecast_from"] == "2026-12-17"
+        assert chart["notes"] == ["Today's session is still in progress, so it is drawn dashed."]
+
+    def test_a_finished_day_is_drawn_whole(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON + 6 * 3600)
+        payload = days("volume", [10.0, 12.0, 4.0], start="2026-12-15")
+
+        chart = choose("series", [named(payload)]).spec["chart"]
+
+        assert chart["forecast_from"] is None and chart["notes"] == []
+
+    def test_this_month_is_drawn_as_to_date(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(shapes, "_now", lambda: IST_NOON)
+        rows = {"data": [{"month": f"2026-{month:02}", "turnover": 5.0} for month in (10, 11, 12)]}
+
+        chart = choose("series", [named(rows)]).spec["chart"]
+
+        assert chart["labels"] == ["2026-10", "2026-11", "2026-12"]
+        assert chart["forecast_from"] == "2026-12"
+        assert chart["notes"] == ["Dec 2026 to date, so it is drawn dashed."]
+
+    def test_up_to_eight_series_share_one_chart(self) -> None:
+        sources = [named(candles([1.0, 2.0]), f"S{i}") for i in range(6)]
+
+        drawn = choose("series", sources)
+
+        assert drawn.view == "lines" and len(drawn.spec["chart"]["series"]) == 6
+
+    def test_more_than_eight_series_of_one_measure_are_small_multiples(self) -> None:
+        rows = {
+            "data": [
+                {
+                    "date": f"2026-12-0{day}",
+                    **{f"sector{i}_close": 100.0 + i + day for i in range(10)},
+                }
+                for day in (1, 2, 3)
+            ]
+        }
+
+        drawn = choose("series", [named(rows)])
+
+        chart = drawn.spec["chart"]
+        assert drawn.view == "small_multiples"
+        assert len(chart["series"]) == 10 and chart["type"] == "line"
+
+    def test_more_than_eight_parts_over_time_are_small_multiples(self) -> None:
+        rows = {
+            "data": [
+                {"date": f"2026-0{month}-01", **{f"part{i}": 10.0 + i for i in range(9)}}
+                for month in (1, 2, 3)
+            ]
+        }
+
+        drawn = choose("composition_over_time", [named(rows)])
+
+        assert drawn.view == "small_multiples"
+        assert drawn.spec["chart"]["type"] == "area"
+
+
+class TestTheLibrarysRankingRules:
+    ROWS = [{"symbol": f"S{i:02}", "volume": float((i * 13) % 40 + 1)} for i in range(40)]
+
+    def test_a_ranking_passes_every_row(self) -> None:
+        chart = choose("ranking", [named(self.ROWS)], {"value": "volume"}).spec["chart"]
+
+        assert len(chart["labels"]) == 40 and chart["limit"] is None
+
+    def test_a_top_n_passes_every_row_and_the_library_s_limit(self) -> None:
+        chart = choose("ranking", [named(self.ROWS)], {"value": "volume", "limit": 5}).spec["chart"]
+
+        assert len(chart["labels"]) == 40 and chart["limit"] == 5
+        assert chart["notes"] == []
+
+    def test_a_bottom_n_passes_the_lowest_and_says_in_which_order_they_read(self) -> None:
+        chart = choose(
+            "ranking", [named(self.ROWS)], {"value": "volume", "limit": 3, "sort": "asc"}
+        ).spec["chart"]
+
+        assert chart["values"] == [1.0, 2.0, 3.0] and chart["limit"] is None
+        assert chart["notes"] == [
+            "The 3 lowest by Volume, highest first: the arrow turns them lowest first."
+        ]
+
+    def test_values_across_categories_are_plain_bars_in_their_order(self) -> None:
+        rows = [{"sector": "Banks", "pe": 14.2}, {"sector": "IT", "pe": 27.9}]
+
+        drawn = choose("values", [named(rows)])
+
+        assert (drawn.shape, drawn.view) == ("values", "bars")
+        assert drawn.spec["chart"]["labels"] == ["Banks", "IT"]
+        assert drawn.spec["chart"]["values"] == [14.2, 27.9]
+
+
+class TestDatesTheLibraryReads:
+    def test_monthly_labels_are_year_and_month(self) -> None:
+        seconds = [data_table.time_value(f"2025-{month}-01") or 0.0 for month in ("10", "11")]
+
+        assert data_table.axis_labels(seconds) == ["2025-10", "2025-11"]
+
+    def test_daily_labels_are_iso_dates(self) -> None:
+        seconds = [data_table.time_value(day) or 0.0 for day in ("2026-12-07", "2026-12-08")]
+
+        assert data_table.axis_labels(seconds) == ["2026-12-07", "2026-12-08"]
+
+    def test_intraday_labels_are_iso_moments_in_ist(self) -> None:
+        first = data_table.time_value("2026-12-17 09:15") or 0.0
+
+        labels = data_table.axis_labels([first, first + 300])
+
+        assert labels == ["2026-12-17T09:15:00+05:30", "2026-12-17T09:20:00+05:30"]
+
+    def test_a_chart_s_axis_reads_iso_and_its_text_reads_as_before(self) -> None:
+        rows = {"data": [{"month": f"Nov {year}", "close": 5.0 + year} for year in (2024, 2025)]}
+
+        spec = choose("series", [named(rows)]).spec
+
+        assert spec["chart"]["labels"] == ["2024-11", "2025-11"]
+        assert "Nov 2025" in data_text.as_text(spec)
+
+
+class TestMoneyCarriesItsCurrency:
+    ROWS = [{"symbol": "SBIN", "pnl": 120.0}, {"symbol": "TCS", "pnl": 80.0}]
+
+    def test_an_indian_read_s_money_is_in_rupees(self) -> None:
+        source = Named("r1", named(self.ROWS).table, currency="INR")
+
+        drawn = choose("ranking", [source])
+
+        assert drawn.spec["chart"]["currency"] == "INR"
+        assert drawn.spec["table"]["columns"][1]["currency"] == "INR"
+
+    def test_money_of_an_unknown_currency_carries_none(self) -> None:
+        drawn = choose("ranking", [named(self.ROWS)])
+
+        assert drawn.spec["chart"]["currency"] is None
+        assert "currency" not in drawn.spec["table"]["columns"][1]
+
+    def test_results_in_different_currencies_carry_none(self) -> None:
+        rupees = Named("a", named(self.ROWS).table, currency="INR")
+        other = [{"symbol": "AAPL", "pnl": 40.0}, {"symbol": "MSFT", "pnl": 20.0}]
+        dollars = Named("b", named(other).table, currency="USD")
+
+        assert choose("ranking", [rupees, dollars]).spec["chart"]["currency"] is None
+
+    def test_a_figure_that_is_not_money_has_no_currency(self) -> None:
+        rows = [{"symbol": "SBIN", "ltp": 812.5}, {"symbol": "TCS", "ltp": 4100.0}]
+        source = Named("r1", named(rows).table, currency="INR")
+
+        assert choose("ranking", [source]).spec["chart"]["currency"] is None
+
+    @pytest.mark.parametrize(
+        ("tool", "answer", "rows", "expected"),
+        [
+            ("get_holdings", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("get_funds", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("scan_symbols", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("compute_indicator", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("compute_indicators_batch", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            ("run_backtest", {"data": []}, [{"symbol": "SBIN", "pnl": 1.0}], "INR"),
+            (
+                "get_positions",
+                {"data": []},
+                [{"symbol": "BTCUSD", "exchange": "CRYPTO", "pnl": 1.0}],
+                None,
+            ),
+            (
+                "get_history",
+                {"exchange": "CRYPTO", "data": []},
+                [{"timestamp": 1765000000, "close": 91000.0}],
+                None,
+            ),
+            ("call_mcp_tool", {"rows": []}, [{"symbol": "AAPL", "pnl": 1.0}], None),
+            ("web_fetch", {"data": []}, [{"symbol": "AAPL", "pnl": 1.0}], None),
+            ("top_movers", {"data": []}, [{"symbol": "AAPL", "pnl": 1.0}], None),
+            ("call_mcp_tool", {"currency": "usd"}, [{"symbol": "AAPL", "pnl": 1.0}], "USD"),
+            ("web_fetch", {}, [{"symbol": "AAPL", "pnl": 1.0, "currency": "EUR"}], "EUR"),
+            ("get_holdings", {"currency": "rupees"}, [{"symbol": "SBIN", "pnl": 1.0}], None),
+        ],
+    )
+    def test_a_read_s_currency_is_what_it_states_else_rupees_for_a_broker_read(
+        self, tool: str, answer: Any, rows: Any, expected: str | None
+    ) -> None:
+        table = read_table(rows)
+        assert table is not None
+
+        assert data_table.currency_of(table, answer, tool) == expected
+
+    def test_a_read_asked_of_the_crypto_exchange_has_no_currency(self) -> None:
+        table = read_table([{"timestamp": 1765000000, "close": 91000.0}])
+        assert table is not None
+
+        assert (
+            data_table.currency_of(table, {"data": []}, "get_history", {"exchange": "crypto"})
+            is None
         )

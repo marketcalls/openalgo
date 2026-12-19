@@ -65,6 +65,7 @@ need → drill into the specific file. Don't load everything at once.
 | Topic | Entry point |
 |---|---|
 | First-time contributor setup (devsprint prep) | [devsprint/README.md](devsprint/README.md) |
+| How OpenAlgo is built with Claude Code: deny rules, checks, review, merges and where it is heading | [building-with-claude-code.md](building-with-claude-code.md) |
 | System design (frontend, backend, DB, UI) | [design/README.md](design/README.md) |
 | Visual design: the standard every screen is measured against, the design as it is today, and the gap page by page | [DESIGN.md](../DESIGN.md) · [design/current-design.md](design/current-design.md) · [design/ui-audit.md](design/ui-audit.md) |
 | Product requirements — Flow, Python strategies, Strategy module & RMS, Sandbox, Historify, MCP, event bus, websocket proxy | [prd/README.md](prd/README.md) · [prd/PRD.md](prd/PRD.md) |

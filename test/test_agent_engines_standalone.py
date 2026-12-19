@@ -6,6 +6,7 @@ import dataclasses
 import hashlib
 import io
 import os
+import sys
 import tarfile
 import zipfile
 from pathlib import Path
@@ -260,3 +261,163 @@ class TestPin:
             assert Path(asset.program).name == (
                 "opencode.exe" if key.startswith("win32") else "opencode"
             )
+
+
+TEAM = "5NZ4Q7NXJ4"
+
+
+class Codesign:
+    """``/usr/bin/codesign`` as the test says: each call's arguments, and its exit status."""
+
+    def __init__(self, code: int | None = 0):
+        self.code = code
+        self.calls: list[list[str]] = []
+
+    def __call__(self, args: list[str]) -> int | None:
+        self.calls.append(list(args))
+        return self.code
+
+
+@pytest.fixture
+def on_a_mac(monkeypatch):
+    monkeypatch.setattr(standalone, "release_platform", lambda *_args, **_kw: "darwin-arm64")
+    standalone.forget_signers()
+    codesign = Codesign()
+    monkeypatch.setattr(standalone, "run_codesign", codesign)
+    yield codesign
+    standalone.forget_signers()
+
+
+def signed_release(archive: bytes) -> EngineSpec:
+    spec, _name = pinned(archive)
+    release = dataclasses.replace(release_of(spec), mac_team_id=TEAM)
+    return dataclasses.replace(spec, release=release)
+
+
+class TestMacSigner:
+    def test_a_copy_signed_by_the_pinned_team_is_installed_and_used(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert standalone.verified_program(spec, place) == program
+        (asked, *_rest) = on_a_mac.calls
+        assert asked[:3] == ["--verify", "--strict", "-R"]
+        assert f'certificate leaf[subject.OU] = "{TEAM}"' in asked[3]
+        assert "anchor apple generic" in asked[3]
+        assert asked[-1].endswith("opencode")
+
+    @pytest.mark.parametrize("code", [1, None], ids=["not signed by it", "codesign did not run"])
+    def test_an_unsigned_download_is_refused_and_nothing_stays(self, place, on_a_mac, code):
+        on_a_mac.code = code
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+
+        with pytest.raises(standalone.InstallRefused) as refused:
+            standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert refused.value.sentence == (
+            "The downloaded OpenCode is not signed by its maker, so nothing was installed."
+        )
+        assert files_under(standalone.programs_root(place)) == []
+        assert standalone.verified_program(spec, place) is None
+
+    def test_a_copy_no_longer_signed_is_never_used(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        standalone.install(spec, client=Server(archive).client(), source=place)
+        standalone.forget_signers()
+        on_a_mac.code = 1
+
+        assert standalone.verified_program(spec, place) is None
+        assert standalone.verified_folders([spec], place) == []
+
+    def test_the_signer_is_asked_once_a_start_for_an_unchanged_copy(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+        asked = len(on_a_mac.calls)
+
+        standalone.verified_program(spec, place)
+        standalone.verified_program(spec, place)
+        same = len(on_a_mac.calls)
+        standalone.forget_signers()
+        standalone.verified_program(spec, place)
+
+        assert same == asked
+        assert len(on_a_mac.calls) == asked + 1
+        assert on_a_mac.calls[-1][-1] == str(program)
+
+    def test_a_signer_that_could_not_run_is_asked_again_and_fails_closed_meanwhile(
+        self, place, on_a_mac
+    ):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+        standalone.forget_signers()
+        asked = len(on_a_mac.calls)
+        on_a_mac.code = None
+
+        unanswered = standalone.verified_program(spec, place)
+        again = standalone.verified_program(spec, place)
+        on_a_mac.code = 0
+        answered = standalone.verified_program(spec, place)
+
+        assert unanswered is None and again is None
+        assert answered == program
+        assert len(on_a_mac.calls) == asked + 3
+
+    @pytest.mark.skipif(os.name == "nt", reason="Windows reports no change time in st_ctime")
+    def test_a_copy_whose_file_changed_is_asked_again(self, place, on_a_mac):
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+        standalone.verified_program(spec, place)
+        asked = len(on_a_mac.calls)
+        os.chmod(program, 0o700)
+        os.chmod(program, 0o755)
+
+        standalone.verified_program(spec, place)
+
+        assert len(on_a_mac.calls) == asked + 1
+
+    @pytest.mark.parametrize(
+        ("platform_key", "team"),
+        [("linux-x64", TEAM), ("linux-arm64-musl", TEAM), ("darwin-arm64", None)],
+    )
+    def test_no_signer_is_asked_off_a_mac_or_without_a_team(
+        self, place, monkeypatch, platform_key, team
+    ):
+        monkeypatch.setattr(standalone, "release_platform", lambda *_args, **_kw: platform_key)
+        standalone.forget_signers()
+        codesign = Codesign(code=1)
+        monkeypatch.setattr(standalone, "run_codesign", codesign)
+        archive = zipped({"opencode": PROGRAM})
+        spec, _name = pinned(archive)
+        spec = dataclasses.replace(
+            spec, release=dataclasses.replace(release_of(spec), mac_team_id=team)
+        )
+
+        program = standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert standalone.verified_program(spec, place) == program
+        assert codesign.calls == []
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="codesign exists only on macOS")
+    def test_the_real_codesign_answers_for_a_signed_program(self, place):
+        assert standalone.run_codesign(["--verify", "--strict", "/usr/bin/true"]) == 0
+
+    @pytest.mark.skipif(sys.platform != "darwin", reason="codesign exists only on macOS")
+    def test_on_a_real_mac_a_copy_without_its_makers_signature_is_never_installed(self, place):
+        standalone.forget_signers()
+        archive = zipped({"opencode": PROGRAM})
+        spec = signed_release(archive)
+
+        with pytest.raises(standalone.InstallRefused, match="not signed by its maker"):
+            standalone.install(spec, client=Server(archive).client(), source=place)
+
+        assert standalone.verified_program(spec, place) is None
+
+    def test_opencode_names_its_makers_team(self):
+        assert release_of(opencode.SPEC_2).mac_team_id == TEAM

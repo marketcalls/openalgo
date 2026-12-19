@@ -229,7 +229,7 @@ constructor that takes a third argument (the XTS plugins declare
 `feed_token=None, user_id=None`); quotes and history never do, so give it a
 default.
 
-Note the OAuth-with-no-session case handled for `compositedge`, `rmoney`, and
+Note the OAuth-with-no-session case handled for `compositedge` and
 `iiflcapital`: the broker posts back from its own site, which never carries the
 cookie, so the shared tail looks up the admin user from the DB. If your
 broker's callback can arrive cold, it must be in `BROKER_SITE_POST_BROKERS` and
@@ -531,9 +531,10 @@ so a new broker appears there without a rebuild; but a `BrokerTOTP.tsx` field
 set or a new refusal sentence in `BrokerSelect.tsx` does not reach the page
 until you run `cd frontend && npm install && npm run build` locally, then
 hard-refresh the browser. `frontend/dist/` is tracked on `main`, so that build
-rewrites tracked files: never stage them (`git add -A -- . ':!frontend/dist'`)
-and restore them with `git checkout -- frontend/dist` before you push. CI
-builds the canonical dist after merge.
+rewrites tracked files: never stage them (`git add -A -- . ':!frontend/dist'`),
+and before you push ask the person to restore them with
+`git checkout -- frontend/dist` (the deny rules leave that command to a
+person). CI builds the canonical dist after merge.
 
 ## Env keys and saved keys
 

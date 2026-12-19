@@ -385,7 +385,7 @@ def get_custom_straddle_simulation(
                 "underlying_ltp": underlying_ltp,
                 "expiry_date": expiry_date.upper(),
                 "interval": interval,
-                "days_to_expiry": _calculate_days_to_expiry(expiry_date),
+                "days_to_expiry": _calculate_days_to_expiry(expiry_date, options_exchange, base_symbol),
                 "adjustment_points": adjustment_points,
                 "lot_size": lot_size,
                 "lots": lots,

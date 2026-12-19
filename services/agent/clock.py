@@ -12,7 +12,8 @@ others wait. The clock also wakes when the spacing between starts lets the next
 one go. What it offers includes the safety Test of an engine whose program
 changed since it passed (``services.agent.engines.retest``). Each tick also
 writes the routine reports held for a chat whose turn has ended
-(``services.agent.reports``). At start it also listens for order updates and
+(``services.agent.reports``), and asks whether an engine's own model catalog
+is due to be read again (``services.agent.engines.catalogs``). At start it also listens for order updates and
 the events routines wait on, and settles the watches on orders that ended while
 OpenAlgo was not running.
 
@@ -39,6 +40,7 @@ from services.agent import (
     run_queue,
     watches,
 )
+from services.agent.engines import catalogs as engine_catalogs
 from services.agent.engines import retest as engine_retest
 from services.agent.unattended import TurnStarter
 from utils.db_sessions import session_cleanup
@@ -72,6 +74,10 @@ def tick(
         reports.flush()
     except Exception:
         logger.exception("The agent clock could not write the held reports")
+    try:
+        engine_catalogs.check()
+    except Exception:
+        logger.exception("The agent clock could not check the engines' model catalogs")
 
 
 def _due(start_turn: TurnStarter, now: datetime) -> list[run_queue.Work]:

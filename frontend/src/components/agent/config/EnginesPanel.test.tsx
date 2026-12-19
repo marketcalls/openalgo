@@ -22,6 +22,8 @@ const api = vi.hoisted(() => ({
   getEngines: vi.fn(),
   installEngine: vi.fn(),
   refreshEngines: vi.fn(),
+  saveEngineKey: vi.fn(),
+  removeEngineKey: vi.fn(),
   updateEngine: vi.fn(),
   startEngineSignIn: vi.fn(),
   getEngineSignIn: vi.fn(),
@@ -238,6 +240,85 @@ describe('EnginesPanel', () => {
     expect(await within(opencode).findByRole('status')).toHaveTextContent(
       'Installing OpenCode 2.5.1 for OpenAlgo: 40 of 136 MB.'
     )
+  })
+
+  it('saves an OpenCode key without showing it, then lists it by fingerprint', async () => {
+    const unsaved = {
+      env: 'OPENCODE_API_KEY',
+      provider: 'OpenCode Zen and Go',
+      saved: false,
+      readable: null,
+      fingerprint: null,
+    }
+    const anthropic = { ...unsaved, env: 'ANTHROPIC_API_KEY', provider: 'Anthropic' }
+    served = listing([opencodeSnapshot({ keys: [unsaved, anthropic] })])
+    api.saveEngineKey.mockImplementation(async () => {
+      const keys = [{ ...unsaved, saved: true, readable: true, fingerprint: '...cdef (3f9a2b)' }]
+      served = listing([opencodeSnapshot({ keys: [...keys, anthropic] })])
+      return keys
+    })
+    api.removeEngineKey.mockResolvedValue([unsaved, anthropic])
+    const user = userEvent.setup()
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    const field = within(opencode).getByLabelText('OpenCode Zen and Go key')
+    expect(field).toHaveAttribute('type', 'password')
+    expect(within(opencode).getByRole('button', { name: 'Save key' })).toBeDisabled()
+    await user.type(field, 'oc-test-key-0123456789abcdef')
+    await user.click(within(opencode).getByRole('button', { name: 'Save key' }))
+
+    expect(api.saveEngineKey).toHaveBeenCalledWith(
+      'opencode',
+      'OPENCODE_API_KEY',
+      'oc-test-key-0123456789abcdef'
+    )
+    expect(await within(opencode).findByText('OpenCode Zen and Go: ...cdef (3f9a2b)')).toBeVisible()
+    expect(field).toHaveValue('')
+    expect(opencode).not.toHaveTextContent('oc-test-key')
+    await user.click(within(opencode).getByRole('button', { name: 'Remove' }))
+    expect(api.removeEngineKey).toHaveBeenCalledWith('opencode', 'OPENCODE_API_KEY')
+  })
+
+  it('says when a saved key does not open, and shows the vault refusal', async () => {
+    served = listing([
+      opencodeSnapshot({
+        keys: [
+          {
+            env: 'OPENCODE_API_KEY',
+            provider: 'OpenCode Zen and Go',
+            saved: true,
+            readable: false,
+            fingerprint: null,
+          },
+        ],
+      }),
+    ])
+    api.saveEngineKey.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 500'), {
+        response: { status: 500, data: { status: 'error', message: 'The vault did not answer.' } },
+      })
+    )
+    const user = userEvent.setup()
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    expect(
+      within(opencode).getByText('OpenCode Zen and Go: saved, but it does not open on this install')
+    ).toBeInTheDocument()
+    await user.type(within(opencode).getByLabelText('OpenCode Zen and Go key'), 'another-key-123')
+    await user.click(within(opencode).getByRole('button', { name: 'Save key' }))
+    expect(await within(opencode).findByRole('alert')).toHaveTextContent(
+      'The vault did not answer.'
+    )
+  })
+
+  it('offers no key form for an engine that takes none', async () => {
+    served = listing([codexSnapshot()])
+    renderPanel()
+
+    const codex = await row('Codex')
+    expect(within(codex).queryByRole('button', { name: 'Save key' })).not.toBeInTheDocument()
   })
 
   it('says why its own install failed and offers it again', async () => {

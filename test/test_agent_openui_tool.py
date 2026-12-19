@@ -176,7 +176,7 @@ class TestTheLanguageIsTaught:
         # this section, so every surface is taught it.
         for surface in (SURFACE_CHAT, SURFACE_VOICE, SURFACE_CHART):
             prompt = prompts.build_system_prompt(surface=surface)
-            assert prompts.OPENUI_LANG_SECTION.title in prompt, surface
+            assert prompts.OPENUI_POINTER_SECTION.title in prompt, surface
 
     def test_the_prompt_forbids_drawing_a_chart_out_of_characters(self):
         # The observed failure was an ASCII bar chart in a code fence, and it

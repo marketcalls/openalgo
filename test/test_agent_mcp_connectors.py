@@ -63,6 +63,7 @@ from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import registry, store
 from services.agent.tools import ALL_SURFACES, ToolContext, agno_available
+from services.agent.tools.mcp import MAX_ARGUMENT_CHARS
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -1733,7 +1734,7 @@ class TestTheApprovalCard:
 
     @pytest.mark.parametrize(
         "arguments",
-        [json.dumps({"text": "x" * 5000}), "{not json", "[1, 2]"],
+        [json.dumps({"text": "x" * MAX_ARGUMENT_CHARS}), "{not json", "[1, 2]"],
         ids=["too long", "not JSON", "not an object"],
     )
     def test_arguments_that_cannot_be_sent_keep_approve_disabled(self, enabled_acme, arguments):

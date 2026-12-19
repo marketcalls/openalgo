@@ -11,14 +11,15 @@
  * - **A view with an id arrives whole**, so it reads while the rest of the
  *   answer streams. Only the single view an older server streamed in pieces
  *   is drawn with `isStreaming`, which holds the unresolved tail back.
- * - **Drawn by the Intelligent UI library**, but for Chart (`ViewChart.tsx`).
- *   Its `ThemeProvider` scopes its variables to the view and follows
- *   OpenAlgo's light or dark mode; the analyzer's theme is a dark one.
+ * - **Drawn by the Intelligent UI library**, Chart included (`AgentChart.tsx`).
+ *   Its `ThemeProvider` scopes its variables to the view, follows OpenAlgo's
+ *   light or dark mode (the analyzer's is dark) and sits on OpenAlgo's card
+ *   and text colours (`VIEW_SURFACE`); charts keep the library's palette.
  * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
  */
 
 import { ThemeProvider } from '@openuidev/intelligent-ui-library'
-import { type LibraryActionEvent, Renderer } from '@openuidev/react-lang'
+import { type LibraryActionEvent, Renderer, useDataSources } from '@openuidev/react-lang'
 import {
   Component,
   memo,
@@ -30,6 +31,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { prefillComposer } from '@/lib/agent/composer'
@@ -44,7 +46,8 @@ import {
   viewToolProvider,
 } from '@/lib/agent/viewData'
 import { guardView } from '@/lib/agent/viewGuard'
-import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
+import { useViewHost, useViewScope, ViewScopeContext } from '@/lib/agent/viewScope'
+import { VIEW_SURFACE } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, openWebPage } from '@/lib/agent/webSources'
 import { cn } from '@/lib/utils'
 import { agentViewLibrary, ViewSources } from './viewComponents'
@@ -183,6 +186,35 @@ function onViewAction(event: ViewActionEvent, sources: SourceBook) {
   prefillComposer(text)
 }
 
+/**
+ * Whether the view is reading something it has not read before: its first
+ * read, or the new one a picker asked for. A live field's tick or a refresh of
+ * the same read is not, so a live view does not flicker every second.
+ */
+function useFirstRead(): boolean {
+  const { sources } = useViewScope()
+  const data = useDataSources()
+  useSyncExternalStore(sources.subscribe, sources.snapshot, sources.snapshot)
+  if (!data) return false
+  return Object.values(data.queries).some(
+    (query) =>
+      query.loading &&
+      query.toolName !== undefined &&
+      sources.get(SourceBook.key(query.toolName, query.args)) === undefined
+  )
+}
+
+/** The view, dimmed under the library's spinner while it reads something new. */
+function ViewContent() {
+  const reading = useFirstRead()
+  return (
+    <div style={{ position: 'relative' }}>
+      {reading ? <Renderer.QueryLoading /> : null}
+      <Renderer.Content style={{ opacity: reading ? 0.7 : 1 }} />
+    </div>
+  )
+}
+
 export interface OpenUiVizProps {
   /** The whole program for this view so far. Incomplete while streaming. */
   markup: string
@@ -239,7 +271,7 @@ export const OpenUiViz = memo(function OpenUiViz({
   if (!drawn) return null
 
   return (
-    <ThemeProvider mode={mode}>
+    <ThemeProvider mode={mode} lightTheme={VIEW_SURFACE} darkTheme={VIEW_SURFACE}>
       <div
         ref={frame}
         className={cn('my-3 min-w-0', className)}
@@ -258,7 +290,7 @@ export const OpenUiViz = memo(function OpenUiViz({
               initialState={state}
               onError={() => undefined}
             >
-              <Renderer.Content style={{ opacity: 1 }} />
+              <ViewContent />
               <ViewSources />
             </Renderer>
           </ViewScopeContext.Provider>

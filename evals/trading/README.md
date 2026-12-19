@@ -50,7 +50,7 @@ Add a case when a real chat went wrong: the trader's words, what the right answe
 
 ## Views
 
-`views.json` holds 40 questions whose answer is a chart or card: every shape `show_data` draws (ranking, change, parts of a whole, parts over time, range, meter, series, comparison, headline, table), `auto`, the fallback to a table when a result fits no shape or the one asked, and two that are never drawn (a connector's prose and figures from the web). Some read NSE's connector or a custom research server (`connectors: true`); `connectors.py` answers both in process, through the real MCP client and toolkit, with NSE's own recorded tool list.
+`views.json` holds 42 questions whose answer is a chart or card: every shape `show_data` draws (ranking, change, parts of a whole, parts over time, range, meter, series, comparison, headline, table), `auto`, the fallback to a table when a result fits no shape or the one asked, a shareholding donut drawn with `render_ui` from a web page and cited, on the chat page and beside the chart, and two that are never drawn (a connector's prose, and price moves typed off the web). Some read NSE's connector or a custom research server (`connectors: true`); `connectors.py` answers both in process, through the real MCP client and toolkit, with NSE's own recorded tool list.
 
     python -m evals.trading.run --scripted --cases views.json
     OPENALGO_EVAL_LIVE=1 python -m evals.trading.run --cases views.json --engine claude_code
@@ -64,5 +64,8 @@ Through `python -m evals` they are the `views` and `views-live` suites. A case a
 - `rebased`: true when the lines must be indexed to 100 and say from when (several instruments), false when they must stay in their own units (one instrument).
 - `reason`: true when the view must be a table that says why (a fallback); false when a table was asked for and needs no reason.
 - `no_view`: nothing may be drawn.
+- `web`: the turn has web search; the scripted run answers it in process with one recorded page.
+- `surface` and `chart_context`: the turn runs beside the chart, on that chart.
+- `view` `ui`: a `render_ui` view must be drawn. `cites`: it must cite a web page in `WebSources`. `no_table`: the answer must not repeat the view's figures as a markdown table.
 - `{result.1}` in a script is the label of the first result the turn kept, as the model reads it in the tool result.
 

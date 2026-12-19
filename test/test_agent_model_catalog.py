@@ -570,6 +570,7 @@ class TestRoutes:
                     "row_id": None,
                 },
             ],
+            "typed": None,
         }
 
     def test_a_pick_answers_with_the_row_as_the_model_list_shows_it(self, client):

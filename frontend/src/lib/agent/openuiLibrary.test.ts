@@ -14,7 +14,7 @@ import { resolve } from 'node:path'
 import { library as intelligentLibrary } from '@openuidev/intelligent-ui-library'
 import { generateSystemPrompt } from '@openuidev/react-lang'
 import { describe, expect, it } from 'vitest'
-import { ViewChart } from '@/components/agent/viz/ViewChart'
+import { AgentChart } from '@/components/agent/viz/AgentChart'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
 import {
   AGENT_UI_COMPONENTS_PATH,
@@ -31,8 +31,8 @@ import {
   forbiddenGuideLines,
   MARKET_COMPONENTS,
   REMOVED_COMPONENTS,
-  type ViewRegistry,
   SPARKLINE,
+  type ViewRegistry,
   WEB_SOURCES,
 } from './openuiViews'
 import registryJson from './viewTools.generated.json'
@@ -75,7 +75,7 @@ describe('the library', () => {
     )
   })
 
-  it('renders each kept component with the renderer the library ships, Table through Indian grouping and Chart by OpenAlgo', () => {
+  it('renders each kept component with the renderer the library ships, Table through Indian grouping and Chart with series labels', () => {
     for (const [name, component] of Object.entries(intelligentLibrary.components)) {
       if (REMOVED_COMPONENTS.includes(name)) continue
       if (name === 'Table') {
@@ -84,7 +84,7 @@ describe('the library', () => {
         continue
       }
       if (name === CHART) {
-        expect(agentViewLibrary.components[name].component).toBe(ViewChart)
+        expect(agentViewLibrary.components[name].component).toBe(AgentChart)
         continue
       }
       expect(agentViewLibrary.components[name].component).toBe(component.component)
@@ -124,6 +124,33 @@ describe('the guide', () => {
   it('says Query defaults are always empty and numbers are never typed', () => {
     expect(guide).toContain('Query defaults are always empty')
     expect(guide).toContain('Never type a price')
+  })
+
+  it('charts web figures as a cited donut and a read with Query, its numbers raw', () => {
+    const donut = guide.match(/^chart = Chart\("donut".*$/m)?.[0] ?? ''
+    expect(donut).not.toBe('')
+    expect(guide.split(donut)[1]).toMatch(/^src = WebSources\(/m)
+    expect(guide).toMatch(/^chart = Chart\("bar", g\.rows,/m)
+    expect(guide).not.toMatch(/^\w+ = (Table|Chart)\(.*"\d+(\.\d+)?%"/m)
+    expect(guide).toContain('Numbers typed by the assistant')
+    expect(guide).toContain('bound with Query, never copied')
+  })
+
+  it('never lets a view type a market or account figure', () => {
+    const rule = guide.match(/^.*Never type a price.*$/m)?.[0] ?? ''
+    for (const figure of [
+      'a candle',
+      'change',
+      '52-week high or low',
+      'VWAP',
+      'volume',
+      'open interest',
+      'a Greek',
+      'P&L',
+      'funds, holdings, positions',
+    ]) {
+      expect(rule).toContain(figure)
+    }
   })
 
   it('draws a price over time with Candlestick, never Chart, and a trend against its reference', () => {
