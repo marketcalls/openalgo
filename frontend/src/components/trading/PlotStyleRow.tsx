@@ -8,15 +8,18 @@
  * form can present them per plot the way a charting package does.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { IndicatorField } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { TickBox } from './TickBox'
 
 /** 10x10 palette: a greyscale row, then hue columns light→dark. */
+// biome-ignore format: kept as the two rows of five the palette is read in
 const HUES = [
   '#f23645', '#ff9800', '#ffd700', '#4caf50', '#00bcd4',
   '#2196f3', '#3f51b5', '#673ab7', '#9c27b0', '#e91e63',
 ]
+// biome-ignore format: kept as the two rows of five the palette is read in
 const GREYS = [
   '#ffffff', '#e0e0e0', '#c7c7c7', '#adadad', '#949494',
   '#7a7a7a', '#616161', '#474747', '#2e2e2e', '#000000',
@@ -55,7 +58,7 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
 
   /**
    * The dialog body scrolls, and an absolutely-positioned popover inside it
-   * gets clipped — which is also what was forcing a scrollbar to appear. A
+   * gets clipped, which is also what was forcing a scrollbar to appear. A
    * fixed popover is positioned against the viewport instead, so no ancestor's
    * overflow can touch it; flip it above the button when it would run off the
    * bottom.
@@ -63,7 +66,9 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
   const place = useCallback(() => {
     const r = btnRef.current?.getBoundingClientRect()
     if (!r) return
-    const H = 380
+    // The popover's drawn height: palette, custom colour, and the three
+    // labelled rows at the 12 gap and 16 padding the popover is drawn with.
+    const H = 436
     const W = 248
     const below = r.bottom + 6
     const top = below + H > window.innerHeight ? Math.max(8, r.top - H - 6) : below
@@ -113,9 +118,9 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
   const toggle = () => opacityF && onChange(opacityF.key, enabled ? 0 : 100)
 
   return (
-    <div className="flex items-center gap-2.5" ref={ref}>
+    <div className="flex h-7 items-center gap-2" ref={ref}>
       <TickBox checked={enabled} onChange={toggle} label={`${title} visible`} />
-      <span className="flex-1 truncate text-[13px]">{title}</span>
+      <span className="flex-1 truncate text-sm text-foreground">{title}</span>
 
       <div className="relative">
         <button
@@ -127,17 +132,20 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
           }}
           aria-label={`${title} appearance`}
           className={cn(
-            'flex h-7 w-[76px] items-center gap-1.5 rounded border px-1.5 transition-colors',
-            open ? 'border-primary' : 'border-border hover:border-muted-foreground'
+            'flex h-7 w-[76px] shrink-0 items-center gap-1.5 rounded-md border px-1.5 transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+            open ? 'border-brand' : 'border-edge hover:border-text-2'
           )}
         >
           <span
-            className="h-4 w-4 shrink-0 rounded-sm"
+            className="size-4 shrink-0 rounded-[3px]"
             style={{ background: color, opacity: Math.max(0.15, opacity / 100) }}
           />
           <svg viewBox="0 0 40 12" className="h-3 flex-1" aria-hidden="true">
             <line
-              x1="1" y1="6" x2="39" y2="6"
+              x1="1"
+              y1="6"
+              x2="39"
+              y2="6"
               stroke={color}
               strokeWidth={Math.min(4, width)}
               strokeDasharray={dashArray}
@@ -148,11 +156,11 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
 
         {open && (
           <div
-            className="fixed z-[60] w-[248px] rounded-md border bg-popover p-2.5 shadow-2xl"
+            className="fixed z-[60] flex w-[248px] flex-col gap-3 rounded-lg border border-line bg-overlay px-[15px] py-4 text-foreground shadow-overlay"
             style={{ top: at.top, left: at.left }}
           >
             {/* Palette */}
-            <div className="grid grid-cols-10 gap-1">
+            <div className="grid grid-cols-[repeat(10,18px)] gap-1">
               {GREYS.map((c) => (
                 <Swatch key={c} c={c} on={c === color} pick={() => pickColor(c)} />
               ))}
@@ -167,8 +175,8 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
             </div>
 
             {/* Custom colour */}
-            <label className="mt-2 flex w-fit cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground">
-              <span className="text-lg leading-none">+</span>
+            <label className="flex h-5 w-fit cursor-pointer items-center text-text-2 hover:text-foreground has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring">
+              <ChromeIcon id="plus" />
               <input
                 type="color"
                 value={color}
@@ -179,9 +187,9 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
             </label>
 
             {opacityF && (
-              <>
-                <p className="mt-2 text-[11px] text-muted-foreground">Opacity</p>
-                <div className="mt-1 flex items-center gap-2">
+              <div className="flex flex-col gap-1">
+                <p className="text-xs text-text-2">Opacity</p>
+                <div className="flex items-center gap-2">
                   <input
                     type="range"
                     min={0}
@@ -189,23 +197,23 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
                     value={opacity}
                     onChange={(e) => onChange(opacityF.key, Number(e.target.value))}
                     aria-label="Opacity"
-                    className="h-1 flex-1 accent-primary"
+                    className="h-1 min-w-0 flex-1 cursor-pointer accent-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     style={{
                       background: `linear-gradient(to right, transparent, ${color})`,
                       borderRadius: 999,
                     }}
                   />
-                  <span className="w-11 rounded border border-border px-1 text-center text-[12px]">
+                  <span className="flex h-6 w-12 shrink-0 items-center justify-center rounded-sm border border-edge font-mono text-xs text-foreground">
                     {opacity}%
                   </span>
                 </div>
-              </>
+              </div>
             )}
 
             {widthF && (
-              <>
-                <p className="mt-2.5 text-[11px] text-muted-foreground">Thickness</p>
-                <div className="mt-1 grid grid-cols-4 gap-1">
+              <div className="flex flex-col gap-1">
+                <p className="text-xs text-text-2">Thickness</p>
+                <div className="grid grid-cols-4 gap-1">
                   {WIDTHS.map((w) => (
                     <button
                       type="button"
@@ -213,21 +221,21 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
                       onClick={() => onChange(widthF.key, w)}
                       aria-label={`${w} px`}
                       className={cn(
-                        'flex h-7 items-center justify-center rounded border',
-                        Math.round(width) === w ? 'border-primary' : 'border-border hover:bg-accent'
+                        OPTION,
+                        Math.round(width) === w ? 'border-brand' : 'border-edge hover:bg-raised'
                       )}
                     >
-                      <span className="w-6 rounded bg-foreground" style={{ height: w }} />
+                      <span className="w-6 rounded-[2px] bg-foreground" style={{ height: w }} />
                     </button>
                   ))}
                 </div>
-              </>
+              </div>
             )}
 
             {dashF && (
-              <>
-                <p className="mt-2.5 text-[11px] text-muted-foreground">Line style</p>
-                <div className="mt-1 grid grid-cols-3 gap-1">
+              <div className="flex flex-col gap-1">
+                <p className="text-xs text-text-2">Line style</p>
+                <div className="grid grid-cols-3 gap-1">
                   {DASHES.map((d) => (
                     <button
                       type="button"
@@ -235,20 +243,29 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
                       onClick={() => onChange(dashF.key, d.value)}
                       aria-label={d.value}
                       className={cn(
-                        'flex h-7 items-center justify-center rounded border',
-                        dash === d.value ? 'border-primary' : 'border-border hover:bg-accent'
+                        OPTION,
+                        dash === d.value ? 'border-brand' : 'border-edge hover:bg-raised'
                       )}
                     >
-                      <svg viewBox="0 0 40 8" className="h-2 w-9" aria-hidden="true">
+                      <svg
+                        viewBox="0 0 40 8"
+                        className="h-2 w-9 text-foreground"
+                        aria-hidden="true"
+                      >
                         <line
-                          x1="1" y1="4" x2="39" y2="4"
-                          stroke="currentColor" strokeWidth={2} strokeDasharray={d.dash}
+                          x1="1"
+                          y1="4"
+                          x2="39"
+                          y2="4"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                          strokeDasharray={d.dash}
                         />
                       </svg>
                     </button>
                   ))}
                 </div>
-              </>
+              </div>
             )}
           </div>
         )}
@@ -257,6 +274,18 @@ export function PlotStyleRow({ title, fields, values, onChange }: Props) {
   )
 }
 
+/** A thickness or line style choice: 28 high on the control edge, the accent edge when chosen. */
+const OPTION =
+  'flex h-7 items-center justify-center rounded-sm border transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
+
+/** The two ends of the grey row would vanish into a light or dark ground without an edge. */
+const EDGED = new Set(['#ffffff', '#000000'])
+
+/**
+ * A palette colour. The current one is ringed in the accent, so focus is ringed
+ * in the text colour: on the current swatch the ring then visibly changes,
+ * where an accent focus ring would draw exactly the mark already there.
+ */
 function Swatch({ c, on, pick }: { c: string; on: boolean; pick(): void }) {
   return (
     <button
@@ -264,7 +293,11 @@ function Swatch({ c, on, pick }: { c: string; on: boolean; pick(): void }) {
       onClick={pick}
       aria-label={c}
       style={{ background: c }}
-      className={cn('h-4 w-4 rounded-[3px]', on ? 'ring-2 ring-primary ring-offset-1 ring-offset-popover' : '')}
+      className={cn(
+        'size-[18px] rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-foreground',
+        EDGED.has(c) && 'border border-line',
+        on && 'outline-2 outline-offset-1 outline-brand outline-solid'
+      )}
     />
   )
 }
