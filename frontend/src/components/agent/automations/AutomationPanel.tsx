@@ -80,10 +80,10 @@ export function AutomationPanel(props: AutomationPanelProps) {
   const problem = problemOf(routine)
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-start gap-3 border-b px-4 py-4">
+      <div className="flex items-start gap-3 border-b border-line px-4 py-3 [--tw-border-style:var(--rule-style)]">
         <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold break-words">{routine.name}</h2>
-          <p className="text-sm text-muted-foreground">{routine.described}</p>
+          <h2 className="text-lg font-semibold break-words text-foreground">{routine.name}</h2>
+          <p className="text-sm text-text-2">{routine.described}</p>
         </div>
         {onClose ? (
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
@@ -95,13 +95,13 @@ export function AutomationPanel(props: AutomationPanelProps) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <StatusMark state={state} />
           <span className="font-medium">{STATE_WORD[state]}</span>
-          {problem ? <span className="text-destructive">{problem}</span> : null}
+          {problem ? <span className="text-loss">{problem}</span> : null}
           <Badge variant="outline">{KIND_WORD[routine.kind]}</Badge>
           {placesOrders(routine) ? <Badge variant="outline">Places orders</Badge> : null}
         </div>
         <QueuedLine routine={routine} className="text-sm" />
         {routine.delivery_error ? (
-          <p className="text-sm text-destructive">
+          <p className="text-sm text-loss">
             A result could not be sent on ({routine.delivery_error}). Its run still counts as done;
             fix the channel in the alert settings, or choose another in Edit.
           </p>
@@ -127,7 +127,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
         {routine.kind === 'ai' ? null : <LastOutput run={routine.last_run} />}
         <RecentRuns routine={routine} onOpenChat={props.onOpenChat} />
         {props.refusal ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm text-loss">
             {props.refusal}
           </p>
         ) : null}
@@ -140,7 +140,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
 function AiRunsNote({ routine }: { routine: Routine }) {
   if (reachedLimit(routine)) {
     return (
-      <p className="text-xs text-destructive">
+      <p className="text-xs text-loss">
         It reached its limit today, so its other runs today are skipped. It runs again tomorrow.
       </p>
     )
@@ -167,7 +167,7 @@ function CodeBlock({ code, wrap = false }: { code: string; wrap?: boolean }) {
   return (
     <pre
       className={cn(
-        'max-h-60 overflow-auto rounded-lg border bg-muted p-3 font-mono text-xs leading-relaxed',
+        'max-h-60 overflow-auto rounded-md border border-line bg-raised p-3 font-mono text-xs leading-relaxed',
         wrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
       )}
     >
@@ -215,7 +215,7 @@ function OrderList({ orders }: { orders: readonly RoutineOrderCall[] }) {
   return (
     <ul aria-label="Orders" className="space-y-1">
       {orderLines(orders).map(({ key, line, refused }) => (
-        <li key={key} className={cn('text-xs break-words', refused && 'text-destructive')}>
+        <li key={key} className={cn('text-xs break-words', refused && 'text-loss')}>
           {line}
         </li>
       ))}
@@ -237,7 +237,7 @@ function LastOutput({ run }: { run: RoutineRun | null }) {
         <p className="text-sm text-muted-foreground">It printed nothing.</p>
       )}
       {run.errors ? (
-        <pre className="max-h-40 overflow-auto rounded-lg border p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-destructive">
+        <pre className="max-h-40 overflow-auto rounded-md border border-line bg-raised p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-loss">
           {run.errors}
         </pre>
       ) : null}
@@ -270,7 +270,7 @@ function NextTimes({ times }: { times: readonly string[] }) {
   return (
     <ol aria-label="Next runs" className="space-y-1">
       {times.map((time) => (
-        <li key={time} className="text-sm tabular-nums">
+        <li key={time} className="font-mono text-xs leading-5 tabular-nums">
           {istWhen(time)}
         </li>
       ))}
@@ -327,7 +327,7 @@ function AddressSection({
     <section aria-label="Webhook address" className="space-y-2">
       <GroupHeading>Its address</GroupHeading>
       {address ? (
-        <div className="space-y-2 rounded-lg border bg-muted p-3">
+        <div className="space-y-2 rounded-md border border-line bg-raised p-3">
           <p className="text-sm font-medium">Copy this address now: it is shown only this once.</p>
           <Input
             readOnly
@@ -394,7 +394,7 @@ function RecentRuns({
       {loading ? (
         <Skeleton className="h-5 w-full" />
       ) : error ? (
-        <p className="text-sm text-destructive">{error}</p>
+        <p className="text-sm text-loss">{error}</p>
       ) : runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">It has not run yet.</p>
       ) : (
@@ -403,7 +403,7 @@ function RecentRuns({
             const chat = run.conversation_id
             return (
               <li key={run.id} className="flex items-center justify-between gap-2 text-sm">
-                <div className={cn('min-w-0', runFailed(run) && 'text-destructive')}>
+                <div className={cn('min-w-0', runFailed(run) && 'text-loss')}>
                   {runLine(run)}
                   {run.outcome && run.status !== 'started' ? (
                     <span className="block text-xs text-muted-foreground">{run.outcome}</span>
@@ -413,7 +413,7 @@ function RecentRuns({
                       key={line.text}
                       className={cn(
                         'block text-xs',
-                        line.failed ? 'text-destructive' : 'text-muted-foreground'
+                        line.failed ? 'text-loss' : 'text-muted-foreground'
                       )}
                     >
                       {line.text}
@@ -447,8 +447,9 @@ function Actions(props: AutomationPanelProps & { state: ReturnType<typeof stateO
   const [deleting, setDeleting] = useState(false)
   const undoable = routine.undo !== null
   return (
-    <div className="grid grid-cols-2 gap-2 border-t px-4 py-3">
-      <Button type="button" disabled={props.starting} onClick={props.onRun}>
+    <div className="grid grid-cols-2 gap-2 border-t border-line px-4 py-3 [--tw-border-style:var(--rule-style)] max-md:[&_button]:h-11">
+      {/* Secondary: New automation stays the page's one primary (decision 50). */}
+      <Button type="button" variant="secondary" disabled={props.starting} onClick={props.onRun}>
         {props.starting ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
         {routine.trigger === 'schedule' ? 'Run now' : 'Test run'}
       </Button>
@@ -487,8 +488,8 @@ function Actions(props: AutomationPanelProps & { state: ReturnType<typeof stateO
       </Button>
       <Button
         type="button"
-        variant="ghost"
-        className="col-span-2 text-destructive hover:text-destructive"
+        variant="danger-outline"
+        className="col-span-2"
         onClick={() => setDeleting(true)}
       >
         <Trash2 aria-hidden />

@@ -29,7 +29,7 @@ export function BotAutomationsSwitch({ bot, name, switches, className }: BotSwit
         disabled={switches.switchingBot(bot)}
         onCheckedChange={(on) => switches.setBotOn(bot, on)}
       />
-      <Label htmlFor={id} className="text-xs font-normal text-muted-foreground">
+      <Label htmlFor={id} className="text-sm font-normal text-foreground">
         {AUTOMATIONS_ON}
       </Label>
     </div>

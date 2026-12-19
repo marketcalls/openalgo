@@ -34,14 +34,14 @@ export default function AgentAutomations() {
   return (
     <AppChrome fill>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3 md:px-6">
-          <Button asChild variant="ghost" size="sm">
+        <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-1.5 [--tw-border-style:var(--rule-style)] xl:px-2.5">
+          <Button asChild variant="ghost" size="sm" className="max-md:h-11">
             <Link to="/agent">
               <ArrowLeft aria-hidden />
               Back to chat
             </Link>
           </Button>
-          <h1 className="text-base leading-none font-semibold">Automations</h1>
+          <h1 className="text-base leading-none font-semibold text-foreground">Automations</h1>
         </header>
         <AutomationsPage
           key={`${bot}:${routine ?? ''}`}
