@@ -236,7 +236,7 @@ export function SetSLDialog({
         <DialogFooter className="-mx-5 gap-2 border-t border-line px-5 pt-4 max-md:-mx-4 max-md:px-4">
           {existing && onClear && (
             <Button
-              variant="outline"
+              variant="danger-outline"
               className={FOOTER_BUTTON}
               onClick={() => {
                 onClear()
