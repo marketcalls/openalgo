@@ -280,7 +280,7 @@ EXCHANGE = os.getenv(
 STRATEGY_NAME = os.getenv("STRATEGY_NAME", "MyStrategy")
 STRATEGY_ID = os.getenv("STRATEGY_ID", "")
 
-# All custom parameters from the upload form are also available:
+# Read a custom parameter saved on this strategy's card.
 MY_PARAM = os.getenv("MY_PARAM", "default_value")`
 
 const copyToClipboard = (text: string) => {
@@ -422,8 +422,12 @@ export default function PythonStrategyGuide() {
                 The host injects <code>OPENALGO_API_KEY</code>, <code>STRATEGY_ID</code>,{' '}
                 <code>STRATEGY_NAME</code>, and <code>OPENALGO_STRATEGY_EXCHANGE</code> into each
                 strategy's environment. Your <code>.env</code> variables (like{' '}
-                <code>HOST_SERVER</code>, <code>WEBSOCKET_URL</code>) are also inherited. Custom
-                parameters from the upload form become additional env vars.
+                <code>HOST_SERVER</code>, <code>WEBSOCKET_URL</code>) are also inherited.
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Set custom values during upload or open <strong>Parameters</strong> on a strategy
+                card. Changes apply only to that card on its next start. Remove a row to inherit the
+                host value again. Values are saved as plain text, so keep secrets out of this form.
               </p>
             </div>
             <div className="bg-muted p-3 rounded-lg">

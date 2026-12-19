@@ -11,6 +11,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Square,
   Trash2,
 } from 'lucide-react'
@@ -46,6 +47,7 @@ import {
   STATUS_LABELS,
 } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { ParametersDialog } from './StrategyParameters'
 
 /**
  * The schedule as a trader reads it. A strategy saved with no stop time is a
@@ -66,6 +68,7 @@ export default function PythonStrategyIndex() {
   const [masterStatus, setMasterStatus] = useState<MasterContractStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [parameterStrategy, setParameterStrategy] = useState<PythonStrategy | null>(null)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [strategyToDelete, setStrategyToDelete] = useState<PythonStrategy | null>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
@@ -463,6 +466,20 @@ export default function PythonStrategyIndex() {
                   </p>
                 </div>
 
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="justify-start"
+                  aria-label={`Parameters for ${strategy.name}`}
+                  onClick={() => setParameterStrategy(strategy)}
+                >
+                  <SlidersHorizontal />
+                  Parameters
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {strategy.parameter_count ?? 0} configured
+                  </span>
+                </Button>
+
                 {/* Error Message */}
                 {strategy.status === 'error' && strategy.error_message && (
                   <Alert variant="destructive">
@@ -579,6 +596,15 @@ export default function PythonStrategyIndex() {
             </Card>
           ))}
         </div>
+      )}
+
+      {parameterStrategy && (
+        <ParametersDialog
+          key={parameterStrategy.id}
+          strategy={parameterStrategy}
+          onClose={() => setParameterStrategy(null)}
+          onSaved={() => fetchData(true)}
+        />
       )}
 
       {/* Delete Dialog */}

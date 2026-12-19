@@ -151,7 +151,14 @@ Strategies are launched with `os.environ.copy()`, so they inherit **every** vari
 
 ### Per-strategy parameters
 
-Plus any custom parameters you define in the strategy upload form — these become additional environment variables.
+Set **Environment / Parameters** during upload or open **Parameters** on an existing strategy card.
+Each card can override the same variable independently. For example, two copies of a script
+can set `LOT_SIZE` to `25` and `50` and read it with `int(os.getenv("LOT_SIZE", "1"))`.
+
+- Edits take effect on that card's next manual or scheduled start. Running scripts and the host's `.env` stay unchanged.
+- Values are single-line strings. An empty value sets an empty string. Remove the row to inherit the host value or use the script's fallback if unset.
+- Use up to 64 names and 16 KiB in total. Names can contain up to 64 ASCII letters, digits and underscores and cannot start with a digit. Names must be unique regardless of case. Use the same spelling in the script.
+- OpenAlgo reserves its injected variables, connection settings and runtime controls. Parameters are stored in plain text in `strategies/strategy_configs.json`. Keep passwords and API keys out of this form.
 
 ## Directory Structure
 

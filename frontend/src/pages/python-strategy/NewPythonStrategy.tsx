@@ -9,9 +9,15 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
-import { CRYPTO_EXCHANGE_VALUE, SCHEDULE_DAYS } from '@/types/python-strategy'
+import {
+  CRYPTO_EXCHANGE_VALUE,
+  type ParameterRow,
+  SCHEDULE_DAYS,
+  toParameters,
+} from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
 import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
+import { ParameterFields } from './StrategyParameters'
 
 const EXAMPLE_STRATEGY = `"""
 Example OpenAlgo Strategy
@@ -54,6 +60,7 @@ if __name__ == "__main__":
 export default function NewPythonStrategy() {
   const navigate = useNavigate()
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [parameters, setParameters] = useState<ParameterRow[]>([])
   const [name, setName] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [loading, setLoading] = useState(false)
@@ -197,6 +204,7 @@ export default function NewPythonStrategy() {
         stop_time: allDay ? null : stopTime,
         days: allDay ? ALL_DAYS : selectedDays,
         exchange,
+        ...(parameters.length ? { parameters: toParameters(parameters) } : {}),
       })
 
       if (response.status === 'success') {
@@ -304,6 +312,11 @@ export default function NewPythonStrategy() {
               </div>
               {errors.file && <p className="text-sm text-red-500">{errors.file}</p>}
             </div>
+
+            <fieldset className="space-y-2" disabled={loading}>
+              <legend className="text-sm font-medium">Environment / Parameters (optional)</legend>
+              <ParameterFields rows={parameters} onChange={setParameters} />
+            </fieldset>
 
             {/* Exchange Section */}
             <div className="space-y-2 border-t pt-6">
