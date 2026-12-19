@@ -98,8 +98,10 @@ const MAP_TEXT = '[font-size:calc(12*var(--map-px))]'
 const FIELD_BAND = 'flex flex-wrap items-end gap-x-4 gap-y-3 border-b border-line py-3'
 const MAP_TEXT_SIZE = 26
 
-// Mid-lightness so every colour reads on both the light and the dark
-// background. A symbol keeps the colour it was given when it joined the map.
+// These fill the `color` field every map instrument carries in the saved
+// settings, so the stored shape holds. The map never draws it: trails are
+// neutral, each head takes its quadrant's colour, and focus lifts one trail in
+// the accent.
 const SERIES_COLORS = [
   '#6366f1',
   '#eab308',

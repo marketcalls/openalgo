@@ -74,7 +74,7 @@ export default function RateLimited() {
             <div className={cn('border-t border-line pt-5', RULE)}>
               {!canRetry ? (
                 <div className="flex items-baseline gap-3">
-                  <div className="font-mono text-[1.875rem] leading-9 font-semibold text-warning tabular-nums">
+                  <div className="font-mono text-3xl leading-9 font-semibold text-warning tabular-nums">
                     {countdown}s
                   </div>
                   <p className="text-sm leading-5 text-text-2">Wait before retrying</p>

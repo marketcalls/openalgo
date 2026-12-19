@@ -7,14 +7,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 interface SyntaxToken {
   text: string
-  type: 'key' | 'string' | 'number' | 'boolean' | 'null' | 'plain'
+  /** 'unparsed' is a whole body left untokenised, drawn in text colour. */
+  type: 'key' | 'string' | 'number' | 'boolean' | 'null' | 'plain' | 'unparsed'
 }
 
 function tokenizeJson(json: string): SyntaxToken[] {
-  // For very large JSON, return as plain text for performance. It reads in
-  // text colour: the 'plain' tone is the punctuation's, quietest of all.
+  // Very large JSON is left untokenised, for performance.
   if (json.length > 100 * 1024) {
-    return [{ text: json, type: 'string' }]
+    return [{ text: json, type: 'unparsed' }]
   }
 
   const tokens: SyntaxToken[] = []
@@ -60,6 +60,7 @@ function getTokenClassName(type: SyntaxToken['type']): string {
     case 'key':
       return 'text-text-2'
     case 'string':
+    case 'unparsed':
       return 'text-foreground'
     case 'number':
     case 'boolean':

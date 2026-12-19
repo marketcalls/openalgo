@@ -44,7 +44,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 /**
@@ -144,21 +143,6 @@ interface HoverPoint {
 }
 
 /**
- * The readout box takes the overlay tokens, which the theme sets for light,
- * dark and Analyzer, so it sits on the chart as every other floating panel
- * does. The parameters go unused, because the variables follow the look by
- * themselves.
- */
-function tooltipPalette(_mode: string, _appMode: string) {
-  return {
-    background: 'var(--color-overlay)',
-    border: 'var(--color-line-strong)',
-    text: 'var(--color-foreground)',
-    muted: 'var(--color-text-3)',
-  }
-}
-
-/**
  * Keep the readout inside the chart.
  *
  * It flips to the other side of the cursor rather than being clamped at the
@@ -210,10 +194,6 @@ export function StrategyChartShell({
   const [hover, setHover] = useState<HoverPoint | null>(null)
   const [menuAt, setMenuAt] = useState<ChartMenuAnchor | null>(null)
   const [railVisible, setRailVisible] = useState(true)
-
-  const mode = useThemeStore((s) => s.mode)
-  const appMode = useThemeStore((s) => s.appMode)
-  const palette = useMemo(() => tooltipPalette(mode, appMode), [mode, appMode])
 
   /**
    * Follow the crosshair.
@@ -507,14 +487,12 @@ export function StrategyChartShell({
              * capture on its canvas to pan, and a box under the cursor that
              * accepts events would swallow the drag the moment the crosshair
              * moved under it, which is every time.
+             *
+             * Its colours are the overlay tokens, which the theme sets for
+             * light, dark and Analyzer, so the box sits on the chart as every
+             * other floating panel does.
              */
-            className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md px-3 py-2 font-mono text-xs shadow-md"
-            style={{
-              background: palette.background,
-              border: `1px solid ${palette.border}`,
-              color: palette.text,
-              lineHeight: 1.6,
-            }}
+            className="pointer-events-none absolute z-20 whitespace-nowrap rounded-md border border-line-strong bg-overlay px-3 py-2 font-mono text-xs leading-[1.6] text-foreground shadow-md"
           >
             {rows.map((row) => (
               <div key={row.label} className="flex justify-between gap-4">
@@ -526,10 +504,7 @@ export function StrategyChartShell({
                 </span>
               </div>
             ))}
-            <div
-              className="mt-1 flex justify-between gap-4 pt-1"
-              style={{ borderTop: `1px solid ${palette.border}`, color: palette.muted }}
-            >
+            <div className="mt-1 flex justify-between gap-4 border-t border-line-strong pt-1 text-text-3">
               <span>{IST_DATE.format(hover.time * 1000)}</span>
               <span>{IST_TIME.format(hover.time * 1000)}</span>
             </div>

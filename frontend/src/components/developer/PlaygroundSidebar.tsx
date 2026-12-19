@@ -63,7 +63,7 @@ export function PlaygroundSidebar({
         className={cn(
           'flex w-56 shrink-0 flex-col overflow-hidden border-r border-line bg-surface [--tw-border-style:var(--rule-style)]',
           'transition-transform duration-200',
-          'max-md:fixed max-md:top-14 max-md:bottom-0 max-md:left-0 max-md:z-50 max-md:w-80 max-md:max-w-[calc(100vw-3rem)] max-md:bg-overlay max-md:shadow-[var(--overlay-shadow)]',
+          'max-md:fixed max-md:top-14 max-md:bottom-0 max-md:left-0 max-md:z-50 max-md:w-80 max-md:max-w-[calc(100vw-3rem)] max-md:bg-overlay max-md:shadow-overlay',
           isSidebarOpen ? 'translate-x-0' : '-translate-x-full absolute h-full z-50'
         )}
       >

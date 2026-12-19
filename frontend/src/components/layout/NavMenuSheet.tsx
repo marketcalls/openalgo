@@ -14,6 +14,7 @@ import { useNavGroups } from '@/hooks/useNavGroups'
 import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { AccountModeActions } from './AccountControls'
+import { BrandMark } from './BrandMark'
 import { NavEntryLink } from './NavEntryLink'
 import { TOOL_HREFS } from './navPlace'
 
@@ -75,13 +76,7 @@ export function NavMenuSheet({ open, onOpenChange }: NavMenuSheetProps) {
             onClick={close}
             className="flex items-center gap-3 rounded-md outline-ring outline-offset-2 focus-visible:outline-2"
           >
-            <img src="/logo.png" alt="OpenAlgo" className="size-6" />
-            <span
-              aria-hidden="true"
-              className="text-base leading-6 font-semibold tracking-[-0.02em] font-stretch-[112.5%] text-foreground"
-            >
-              OpenAlgo
-            </span>
+            <BrandMark />
           </Link>
         </div>
 

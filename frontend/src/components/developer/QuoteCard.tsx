@@ -160,7 +160,7 @@ export function QuoteCard({
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0">
           <div className={MICRO}>LTP</div>
-          <div className="flex items-baseline gap-1 font-mono text-[30px] leading-9 font-medium text-foreground tabular-nums">
+          <div className="flex items-baseline gap-1 font-mono text-3xl leading-9 font-medium text-foreground tabular-nums">
             {ltp ? (
               <>
                 {ltp.glyph && <span className="text-lg leading-7 text-text-3">{ltp.glyph}</span>}

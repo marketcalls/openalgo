@@ -802,7 +802,7 @@ function FlowEditorContent() {
       </header>
 
       <Dialog open={showReplaceDialog} onOpenChange={setShowReplaceDialog}>
-        <DialogContent className="sm:max-w-[672px]">
+        <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Replace from JSON</DialogTitle>
             <DialogDescription>

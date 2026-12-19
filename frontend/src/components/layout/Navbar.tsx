@@ -1,5 +1,4 @@
 import { ChevronDown } from 'lucide-react'
-import { useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import {
   DropdownMenu,
@@ -12,6 +11,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { LG_UP_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { AccountControls } from './AccountControls'
+import { BrandMark } from './BrandMark'
 import { NavMenuSheet } from './NavMenuSheet'
 import { PageHeading } from './PageHeading'
 import { UpdateBadge } from './UpdateBadge'
@@ -31,14 +31,9 @@ const COLLAPSE = { lg: 'hidden lg:flex', xl: 'hidden xl:flex' } as const
 const BREAKPOINT_QUERY = { lg: LG_UP_QUERY, xl: XL_UP_QUERY } as const
 
 interface NavbarProps {
-  /**
-   * Accepted for callers that pass it. The bar spans the full width either
-   * way, because no page sits in a centred container.
-   */
-  fluid?: boolean
-  /** The phone menu's open state, when the frame shares it with the bottom bar. */
-  menuOpen?: boolean
-  onMenuOpenChange?: (open: boolean) => void
+  /** The phone menu's open state, which the frame shares with the bottom bar. */
+  menuOpen: boolean
+  onMenuOpenChange: (open: boolean) => void
 }
 
 /**
@@ -46,9 +41,8 @@ interface NavbarProps {
  * over the page, restyled. Below 768 it is the same phone bar as the side rail
  * style, with the menu button and the page title.
  */
-export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps = {}) {
+export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
   const location = useLocation()
-  const [ownMenuOpen, setOwnMenuOpen] = useState(false)
 
   const isActive = (href: string) => isActiveRoute(location.pathname, href)
 
@@ -69,21 +63,15 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps = {}) {
         data-testid="navbar-row"
         className="flex h-12 w-full items-center gap-1 pr-1 pl-0.5 md:gap-4 md:pr-3 md:pl-4"
       >
-        <NavMenuSheet
-          open={menuOpen ?? ownMenuOpen}
-          onOpenChange={onMenuOpenChange ?? setOwnMenuOpen}
-        />
+        <NavMenuSheet open={menuOpen} onOpenChange={onMenuOpenChange} />
 
         {/* Logo */}
         <Link
           to="/dashboard"
           className="hidden shrink-0 items-center gap-2 rounded-md outline-ring outline-offset-2 focus-visible:outline-2 md:flex"
         >
-          <img src="/logo.png" alt="OpenAlgo" className="size-6" />
           {/* The tabs need the room first; the wordmark waits for 1440. */}
-          <span className="hidden text-base leading-6 font-semibold tracking-[-0.02em] font-stretch-[112.5%] min-[1440px]:inline-block">
-            OpenAlgo
-          </span>
+          <BrandMark wordmarkClassName="hidden min-[1440px]:inline-block" readWordmark />
         </Link>
 
         <PageHeading className="flex-1 md:hidden" />

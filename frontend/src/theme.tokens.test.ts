@@ -282,8 +282,8 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
-describe('the v3 colour tokens', () => {
-  it.each(Object.keys(EXPECTED))('gives %s every v3 colour from the design palette', (selector) => {
+describe('the theme colour tokens', () => {
+  it.each(Object.keys(EXPECTED))('gives %s every colour in the palette', (selector) => {
     const declared = block(selector)
     for (const [name, hex] of Object.entries(EXPECTED[selector])) {
       const value = declared.get(name)
@@ -401,7 +401,7 @@ describe('the v3 colour tokens', () => {
     for (const selector of selectors) expect(selector).toContain(':not(.analyzer)')
   })
 
-  it('exposes the v3 roles and the radius scale to Tailwind', () => {
+  it('exposes the colour roles and the radius scale to Tailwind', () => {
     const theme = /@theme inline \{([^}]*)\}/.exec(STYLES)?.[1] ?? ''
     for (const name of [
       'brand',

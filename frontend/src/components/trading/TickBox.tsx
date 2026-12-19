@@ -15,15 +15,13 @@
  * it with `checked:after:[mask:url("data:image/svg+xml,...")]`, and TWO
  * separate faults meant nothing ever appeared:
  *
- *  1. The tick was painted `bg-[hsl(var(--primary-foreground))]`. This app
- *     carries two token systems -- an early `@layer base` block defining HSL
- *     channel triplets, and a later `:root` / `.dark` pair redefining the same
- *     names as complete `oklch(...)` colours. The later block wins, so that
- *     expands to `hsl(oklch(...))`, which is not a colour, and the declaration
- *     is dropped. Tailwind v4's `@theme` maps `--color-primary-foreground` to
- *     whichever value is live, so the plain `bg-primary-foreground` /
- *     `text-primary-foreground` utilities are correct under both systems. Do
- *     not reintroduce an `hsl(var(--x))` anywhere in this file.
+ *  1. The tick was painted `bg-[hsl(var(--primary-foreground))]`. The theme's
+ *     colour tokens are complete colours, not HSL channels, so that expands
+ *     to `hsl(oklch(...))`, which is not a colour, and the declaration is
+ *     dropped. Tailwind v4's `@theme` maps each token to a `--color-*` name,
+ *     so the token utilities (`checked:bg-brand` and `text-on-brand` below)
+ *     or `var(--color-x)` are what paint. Do not reintroduce an
+ *     `hsl(var(--x))` anywhere in this file.
  *  2. The arbitrary `[mask:url(...)]` utility was never emitted at all --
  *     confirmed in the browser, where the pseudo-element's computed
  *     `mask-image` came back `none`. With the colour fixed but the mask still

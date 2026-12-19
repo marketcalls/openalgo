@@ -99,7 +99,7 @@ describe('Button', () => {
     })
   })
 
-  describe('v3 variants', () => {
+  describe('variant looks', () => {
     it('renders the added variants with their names', () => {
       render(
         <>
@@ -203,7 +203,7 @@ describe('Button', () => {
     })
   })
 
-  describe('v3 sizes', () => {
+  describe('size scale', () => {
     it.each([
       ['xs', 'h-6', 'text-xs'],
       ['sm', 'h-7', 'text-xs'],

@@ -137,7 +137,7 @@ export function LogViewer({
   reverseOrder = false,
 }: LogViewerProps) {
   const { mode, appMode } = useThemeStore()
-  // Dark mode when: explicit dark theme OR analyzer mode (always dark purple theme)
+  // Dark mode when: explicit dark theme OR analyzer mode (always a dark look)
   const isDark = mode === 'dark' || appMode === 'analyzer'
 
   const editorRef = useRef<ReactCodeMirrorRef>(null)

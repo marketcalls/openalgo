@@ -94,7 +94,7 @@ export function SymbolsPanel({
           )}
 
           {showResults && results.length > 0 && (
-            <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-md border border-line bg-overlay shadow-[var(--overlay-shadow)]">
+            <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-md border border-line bg-overlay shadow-overlay">
               {results.map((result) => (
                 <div
                   key={`${result.exchange}:${result.symbol}`}

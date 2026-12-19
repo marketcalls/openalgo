@@ -74,7 +74,7 @@ describe('pageHeading', () => {
     ['/chartink', 'Chartink Strategies', ['Platforms']],
     ['/chartink/new', 'Create Chartink Strategy', ['Platforms', 'Chartink Strategies']],
     ['/chartink/12/configure', 'Configure Symbols', ['Chartink Strategies']],
-  ])('gives %s the trail the board draws', (pathname, title, parents) => {
+  ])('gives %s its title and parents', (pathname, title, parents) => {
     expect(desktop(pathname)).toEqual({ title, parents })
   })
 
@@ -84,7 +84,7 @@ describe('pageHeading', () => {
     ['/gocharting', 'GoCharting'],
     ['/chartink/new', 'New Chartink Strategy'],
     ['/chartink/12/configure', 'Configure Chartink'],
-  ])('gives %s the shorter phone title %s the phone boards draw', (pathname, phoneTitle) => {
+  ])('gives %s the shorter phone title %s', (pathname, phoneTitle) => {
     expect(pageHeading(pathname).phoneTitle).toBe(phoneTitle)
   })
 
@@ -105,7 +105,7 @@ describe('pageHeading', () => {
     expect(pageHeading('/straddlepnl').title).toBe('Straddle P&L')
   })
 
-  it('leaves pages whose board title comes from loaded data as they were', () => {
+  it('gives a fixed bar title to pages whose own title comes from loaded data', () => {
     expect(pageHeading('/strategy/12')).toEqual({ title: 'Strategy', parents: ['Strategies'] })
     expect(pageHeading('/strategy/12/edit')).toEqual({
       title: 'Edit Strategy',
@@ -253,7 +253,7 @@ describe('pageHeading', () => {
 })
 
 describe('getPageTitle', () => {
-  it('keeps the tab title apart from the board name the bar shows', () => {
+  it('keeps the tab title apart from the bar title', () => {
     expect(getPageTitle('/logs/latency')).toBe('Latency')
     expect(pageHeading('/logs/latency').title).toBe('Latency Monitor')
     expect(getPageTitle('/dashboard')).toBe('Dashboard')

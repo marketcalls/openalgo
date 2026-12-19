@@ -38,7 +38,7 @@ export function formatPrice(num: number | undefined | null): string {
  * expired chain, or the implied volatility of a chain past its expiry cut-off)
  * and must not be shown as 0.00, which a trader would read as a real value.
  */
-export function formatGreek(num: number | undefined | null, decimals: number): string {
+function formatGreek(num: number | undefined | null, decimals: number): string {
   if (num === undefined || num === null || !Number.isFinite(num)) return '-'
   return num.toFixed(decimals)
 }

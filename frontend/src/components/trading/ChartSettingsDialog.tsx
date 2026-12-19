@@ -100,7 +100,7 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
   /**
    * Whether anything, on any tab, currently deviates. Drives the reset
    * control's disabled state, which is the honest answer to "is this chart
-   * already at defaults" and cheaper to read than hunting five tabs for a
+   * already at defaults" and cheaper to read than hunting every tab for a
    * changed swatch.
    */
   const deviates = useMemo(
@@ -109,7 +109,7 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
   )
 
   /**
-   * Six tabs at the strip's type size are wider than the dialog, so the strip
+   * The tabs at the strip's type size are wider than the dialog, so the strip
    * scrolls sideways. The current tab is brought fully into it, with the
    * strip's own 20 of padding beside it, so a tab pressed at the clipped edge
    * is never left half shown. Only the strip scrolls, never the page.
@@ -165,8 +165,8 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
           <CloseButton onClick={onClose} />
         </div>
 
-        {/* Tabs. Five of them, so the row scrolls rather than wraps: a wrapped
-            tab strip changes the dialog's height as you move between tabs.
+        {/* Tabs. The row scrolls rather than wraps: a wrapped tab strip
+            changes the dialog's height as you move between tabs.
 
             `shrink-0` is load-bearing, and its absence was a real bug. The
             fields panel below is `flex-1`, i.e. `flex: 1 1 0%`, and a flex item

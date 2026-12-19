@@ -111,10 +111,6 @@ const TICK_STALE_MS = 5000
 // hammer the broker's order/trade/position endpoints.
 const REFRESH_THROTTLE_MS = 400
 
-// The terminal's look. Phones get list rows and a pinned order dock; from
-// 1280 up each quote carries its own SL button on its title line.
-const WIDE = XL_UP_QUERY
-
 // The feed badge's variants, as the pill's dot tones.
 const FEED_TONE: Record<'default' | 'secondary' | 'destructive', FeedTone> = {
   default: 'status-done',
@@ -984,7 +980,7 @@ export default function Scalping() {
   // Where the terminal lays itself out: list rows and a pinned order dock on a
   // phone, the SL buttons on each quote's title line from 1280 up.
   const phone = useMediaQuery(PHONE_QUERY)
-  const wide = useMediaQuery(WIDE)
+  const wide = useMediaQuery(XL_UP_QUERY)
   const slPlace: 'title' | 'deck' | 'phone' = phone ? 'phone' : wide ? 'title' : 'deck'
   const slClass = SL_BUTTON[slPlace]
   const slSize = slPlace === 'title' ? 'xs' : 'default'

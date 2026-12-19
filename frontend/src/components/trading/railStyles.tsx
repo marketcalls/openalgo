@@ -26,9 +26,8 @@ export const RAIL_BTN = 'oa-rail__btn'
  * that carries `aria-pressed` gets the same look from the attribute, so it
  * needs no class.
  *
- * Reported once as not differentiated at all: a faint tint behind a muted
- * glyph is a shade of grey on a dark ground. The accent on the glyph itself
- * is what carries it, and in the analyzer the violet edge as well.
+ * A faint tint behind a muted glyph is a shade of grey on a dark ground and
+ * does not read as on, so the accent on the glyph itself is what carries it.
  */
 export const RAIL_BTN_ON = 'is-on'
 

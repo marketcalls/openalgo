@@ -235,7 +235,6 @@ function ProfilePane({
       breakdown.push(parts.slice(0, 10).join('<br>') || 'No exposure')
     }
     const text = look.text
-    const line = look.text
     const plotData: PlotlyTypes.Data[] = [
       {
         type: 'bar',
@@ -258,7 +257,7 @@ function ProfilePane({
         x1: 1,
         y0: spot,
         y1: spot,
-        line: { color: line, width: 1, dash: 'dash' },
+        line: { color: look.ink, width: 1, dash: 'dash' },
       },
     ]
     const annotations: Partial<PlotlyTypes.Annotations>[] = [
@@ -281,7 +280,7 @@ function ProfilePane({
         x1: 1,
         y0: data.flip,
         y1: data.flip,
-        line: { color: line, width: 1, dash: 'dot' },
+        line: { color: look.ink, width: 1, dash: 'dot' },
       })
       annotations.push({
         xref: 'paper',
