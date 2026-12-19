@@ -8,7 +8,15 @@ import {
   strategyPortfolioApi,
   type Watchlist,
 } from '@/api/strategy-portfolio'
-import { DIVIDE_RULE, PHONE_SHEET, RULE, SHEET_BUTTON } from '@/components/strategy-builder/tags'
+import {
+  CODE_TAG,
+  DIVIDE_RULE,
+  FEED_TAG,
+  MICRO_LABEL,
+  PHONE_SHEET,
+  RULE,
+  SHEET_BUTTON,
+} from '@/components/strategy-builder/tags'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -319,15 +327,6 @@ function LegTableRow({ leg, currentLtp }: LegRowProps) {
     </tr>
   )
 }
-
-/** The feed tag: an outline pill with a dot, as on the books. */
-const FEED_TAG =
-  'inline-flex items-center gap-1.5 rounded-full border border-line px-2 text-xs leading-5 text-text-2'
-
-const MICRO_LABEL = 'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
-
-const CODE_TAG =
-  'inline-flex shrink-0 items-center rounded-sm bg-raised px-1 font-mono text-xs leading-4 text-text-2'
 
 const TH =
   'h-8 px-3 text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-text-3 uppercase'

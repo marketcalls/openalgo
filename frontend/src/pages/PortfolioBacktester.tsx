@@ -21,7 +21,15 @@ import {
 import { ChargeControls } from '@/components/portfolio/ChargeControls'
 import { SymbolSearchInput } from '@/components/portfolio/SymbolSearchInput'
 import { Notice, Panel, ToolHeader, ToolPage } from '@/components/portfolio/ToolParts'
-import { FIELD, MICRO, NOTE, RULE, SELECT_FIELD } from '@/components/portfolio/toolClasses'
+import {
+  BODY,
+  FIELD,
+  MICRO,
+  NOTE,
+  RULE,
+  SELECT_FIELD,
+  STACKED,
+} from '@/components/portfolio/toolClasses'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -43,11 +51,6 @@ const REBALANCE: { value: RebalanceRule; label: string; note: string }[] = [
   { value: 'quarterly', label: 'Quarterly', note: '4x per year' },
   { value: 'yearly', label: 'Yearly', note: '1x per year' },
 ]
-
-/** A settings panel: a hairline under it. */
-const SETTING = cn('border-b border-line', RULE)
-/** A panel's body: the panel inset on every side. */
-const BODY = 'space-y-2 p-3 xl:p-4'
 
 function todayISO(offsetYears = 0): string {
   const d = new Date()
@@ -234,7 +237,7 @@ export default function PortfolioBacktester() {
           RULE
         )}
       >
-        <Panel title="Benchmark" className={cn(SETTING, 'order-2 md:order-none md:border-r')}>
+        <Panel title="Benchmark" className={cn(STACKED, 'order-2 md:order-none md:border-r')}>
           <div className={BODY}>
             <Select value={benchmark} onValueChange={setBenchmark}>
               <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
@@ -257,7 +260,7 @@ export default function PortfolioBacktester() {
           </div>
         </Panel>
 
-        <Panel title="Rebalancing" className={cn(SETTING, 'order-3 md:order-none md:border-r')}>
+        <Panel title="Rebalancing" className={cn(STACKED, 'order-3 md:order-none md:border-r')}>
           <div className={BODY}>
             <Select value={rebalance} onValueChange={(v) => setRebalance(v as RebalanceRule)}>
               <SelectTrigger className={SELECT_FIELD}>
@@ -275,7 +278,7 @@ export default function PortfolioBacktester() {
           </div>
         </Panel>
 
-        <Panel title="Analysis Period" className={cn(SETTING, 'order-4 md:order-none')}>
+        <Panel title="Analysis Period" className={cn(STACKED, 'order-4 md:order-none')}>
           <div className={cn(BODY, 'grid grid-cols-2 gap-2 space-y-0')}>
             <div className="space-y-1.5">
               <Label htmlFor={startDateId} className={MICRO}>

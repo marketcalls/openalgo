@@ -20,12 +20,12 @@ import {
   type OIPoint,
   strategyChartApi,
 } from '@/api/strategy-chart'
+import { Notice } from '@/components/ui/alert'
 import { createMultiStrikeOIFeed, type StrategyFeedRequest } from '@/lib/chart/feeds/strategyFeed'
 import type { StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { type ChartTooltipRow, StrategyChartShell } from './StrategyChartShell'
-import { noticeClass } from './tags'
 
 const DEFAULT_INTERVALS = ['1m', '3m', '5m', '10m', '15m', '30m', '1h']
 
@@ -408,18 +408,22 @@ export default function MultiStrikeOITab({
       }
       notices={
         <>
-          {loadError ? <div className={noticeClass('loss')}>{loadError}</div> : null}
+          {loadError ? (
+            <Notice tone="loss" size="compact">
+              {loadError}
+            </Notice>
+          ) : null}
           {missingOI > 0 ? (
-            <div className={noticeClass('warning')}>
+            <Notice tone="warning" size="compact">
               {missingOI} leg{missingOI === 1 ? '' : 's'} returned no OI history. Your broker may
               not report historical open interest for options.
-            </div>
+            </Notice>
           ) : null}
           {chartData && !chartData.underlying_available ? (
-            <div className={noticeClass('info')}>
+            <Notice tone="info" size="compact">
               Your broker does not return {interval} candles for the underlying index, so only leg
               OI is drawn. Try a coarser interval to see the underlying.
-            </div>
+            </Notice>
           ) : null}
         </>
       }

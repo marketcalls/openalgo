@@ -4,7 +4,7 @@
  * than beside it, and sibling figures on the option tools draw alike.
  *
  * Plotly cannot read a CSS variable or oklch, so every token is resolved to an
- * rgb() string with `resolveCssColor`, the reader the canvas charts use. The
+ * rgb() string by chartTheme's `token`, the reader the canvas charts use. The
  * theme store switches the classes on <html> before it re-renders, so a look
  * built in a memo keyed on the mode reads the tokens of the look just chosen.
  *
@@ -17,7 +17,7 @@
  */
 import type * as PlotlyTypes from 'plotly.js'
 import type * as React from 'react'
-import { isLightTheme, resolveCssColor } from '@/lib/trading/chartTheme'
+import { isLightTheme, resolveCssColor, token, withAlpha } from '@/lib/trading/chartTheme'
 import { formatIndian } from '@/lib/trading/format'
 import type { AppMode, ThemeMode } from '@/stores/themeStore'
 
@@ -53,17 +53,11 @@ export interface PlotLook {
   quietFill: string
 }
 
-const read = (cssColor: string): string => resolveCssColor(cssColor)
-const token = (name: string): string => read(`var(${name})`)
 const mix = (name: string, percent: number): string =>
-  read(`color-mix(in oklab, var(${name}) ${percent}%, transparent)`)
+  resolveCssColor(`color-mix(in oklab, var(${name}) ${percent}%, transparent)`)
 
-/** `color` (an rgb or rgba string) at `alpha`; anything unreadable is kept as it is. */
-export function withAlpha(color: string, alpha: number): string {
-  const match = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/)
-  if (!match) return color
-  return `rgba(${match[1]},${match[2]},${match[3]},${alpha})`
-}
+/** The canvas charts' alpha helper, so a figure fades its colours the way they do. */
+export { withAlpha }
 
 /** The token colours for one look. */
 export function plotLook(mode: ThemeMode, appMode: AppMode): PlotLook {

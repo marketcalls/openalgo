@@ -122,8 +122,8 @@
   --shadow-overlay: var(--overlay-shadow);
 }
 
-/* Live light. Every value is a v3 role from the design palette: the shadcn
-   names the app already uses first, then the v3 roles beside them. */
+/* Live light. Every value is a role from the design palette: the shadcn
+   names the app already uses first, then the palette's own roles beside them. */
 :root {
   --radius: 0.375rem;
   --background: oklch(1.0000 0 0);
@@ -790,15 +790,6 @@
 /* Monospace data display */
 .mono-data {
   @apply font-mono tracking-tight tabular-nums;
-}
-
-/* Buy/Sell badges */
-.badge-buy {
-  @apply bg-[hsl(142_76%_36%/0.15)] text-[hsl(142_76%_46%)] border border-[hsl(142_76%_36%/0.3)] rounded-md px-2 py-0.5 text-xs font-medium;
-}
-
-.badge-sell {
-  @apply bg-[hsl(0_84%_60%/0.15)] text-[hsl(0_84%_70%)] border border-[hsl(0_84%_60%/0.3)] rounded-md px-2 py-0.5 text-xs font-medium;
 }
 
 /* Surface background for node data rows */

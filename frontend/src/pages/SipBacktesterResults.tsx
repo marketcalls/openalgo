@@ -19,6 +19,7 @@ import { HeadRow, ReportTable } from '@/components/portfolio/ReportParts'
 import { MISSING } from '@/components/portfolio/reportFormat'
 import { Notice, Panel, StatStrip, ToolHeader, ToolPage } from '@/components/portfolio/ToolParts'
 import {
+  CHART,
   INSET,
   NOTE,
   PICKED_ROW,
@@ -26,6 +27,7 @@ import {
   SPLIT_WIDE,
   SPLIT_XL,
   STACKED,
+  TAB_STRIP,
   TBODY_ROW,
   TD,
   tdNum,
@@ -55,9 +57,6 @@ const sessionsToText = (n: number | null | undefined) => {
   return `${years} years`
 }
 
-/** Room around a chart inside its panel. */
-const CHART = cn('py-3 xl:py-4', INSET)
-
 /** A figure inside the sentence: Geist Mono 500, as the strip's figures are. */
 const FIG = 'font-mono font-medium tabular-nums'
 
@@ -66,17 +65,6 @@ const HALF_STRIP = 'grid-cols-2 md:grid-cols-4 xl:grid-cols-2 min-[87.5rem]:grid
 
 /** A four-figure strip in a pair that splits only from 87.5rem, where a half fits four. */
 const WIDE_HALF_STRIP = 'grid-cols-2 md:grid-cols-4'
-
-/*
- * The four views' strip scrolls sideways on a narrow phone. The 1px under the tabs keeps the
- * whole 2px underline inside the clip, the scrollbar stays visible for a pointer, and a sticky
- * fade at the right edge shows there is more (at the end it sits after the last tab).
- */
-const TAB_STRIP = cn(
-  'bg-surface flex overflow-x-auto border-b border-line px-1 pb-px [scrollbar-width:thin] xl:px-2',
-  "after:pointer-events-none after:sticky after:right-0 after:z-[1] after:w-12 after:flex-none after:bg-linear-to-l after:from-surface after:to-transparent after:content-['']",
-  RULE
-)
 
 export default function SipBacktesterResults() {
   const navigate = useNavigate()
@@ -261,8 +249,9 @@ export default function SipBacktesterResults() {
         </div>
       )}
 
-      {/* The four views, as plain buttons drawn as underline tabs. */}
-      <div className={TAB_STRIP}>
+      {/* The four views, as plain buttons drawn as underline tabs: a plain row, so it draws its
+          own hairline. It scrolls sideways on a narrow phone. */}
+      <div className={cn(TAB_STRIP, 'flex border-b border-line', RULE)}>
         {(
           [
             ['overview', 'Overview'],

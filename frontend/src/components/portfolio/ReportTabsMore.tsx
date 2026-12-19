@@ -15,6 +15,7 @@ import { Footnote, HeadRow, ReportTable } from './ReportParts'
 import { MISSING, money, num, pct } from './reportFormat'
 import { Panel, PanelEmpty, ScoreBar, StatStrip } from './ToolParts'
 import {
+  CHART,
   INSET,
   MICRO,
   PICKED_ROW,
@@ -28,9 +29,6 @@ import {
 } from './toolClasses'
 
 type TabProps = { result: BacktestResponse }
-
-/** Room around a chart inside its panel. */
-const CHART = cn('py-3 xl:py-4', INSET)
 
 /** The other rules: neutral, told apart by their dash rather than by a hue. */
 const OTHER_RULE_LINES = ['dashed', 'dotted'] as const

@@ -23,13 +23,13 @@ import {
   type StrategyChartPoint,
   strategyChartApi,
 } from '@/api/strategy-chart'
+import { Notice } from '@/components/ui/alert'
 import { useMarketData } from '@/hooks/useMarketData'
 import { createStrategyChartFeed, type StrategyFeedRequest } from '@/lib/chart/feeds/strategyFeed'
 import type { StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { type ChartTooltipRow, StrategyChartShell } from './StrategyChartShell'
-import { noticeClass } from './tags'
 
 const DEFAULT_INTERVALS = ['1m', '3m', '5m', '10m', '15m', '30m', '1h']
 
@@ -474,17 +474,21 @@ export default function StrategyChartTab({
       }
       notices={
         <>
-          {loadError ? <div className={noticeClass('loss')}>{loadError}</div> : null}
+          {loadError ? (
+            <Notice tone="loss" size="compact">
+              {loadError}
+            </Notice>
+          ) : null}
           {hasFuturesLeg ? (
-            <div className={noticeClass('warning')}>
+            <Notice tone="warning" size="compact">
               Futures legs are excluded from the combined premium: price levels are not premia.
-            </div>
+            </Notice>
           ) : null}
           {chartData && !chartData.underlying_available ? (
-            <div className={noticeClass('info')}>
+            <Notice tone="info" size="compact">
               Your broker does not return {interval} candles for the underlying index, so only the
               strategy premium is drawn. Try a coarser interval to see the underlying overlay.
-            </div>
+            </Notice>
           ) : null}
         </>
       }

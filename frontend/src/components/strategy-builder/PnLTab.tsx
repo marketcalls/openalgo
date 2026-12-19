@@ -13,7 +13,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { isLegClosed, type StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
-import { MICRO_LABEL, RULE, sideChipClass } from './tags'
+import { FEED_TAG, MICRO_LABEL, RULE, sideChipClass } from './tags'
 
 export interface PnLTabProps {
   legs: StrategyLeg[]
@@ -92,10 +92,6 @@ function PnlCell({
     </span>
   )
 }
-
-/** The feed tag: an outline pill with a dot, as on the books. */
-const FEED_TAG =
-  'inline-flex items-center gap-1.5 rounded-full border border-line px-2 text-xs leading-5 text-text-2'
 
 const HEAD = 'h-8 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
 

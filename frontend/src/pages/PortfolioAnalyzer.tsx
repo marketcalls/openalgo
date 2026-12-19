@@ -25,6 +25,7 @@ import {
   ToolPage,
 } from '@/components/portfolio/ToolParts'
 import {
+  CHART,
   FIELD,
   INSET,
   MICRO,
@@ -402,7 +403,7 @@ export default function PortfolioAnalyzer() {
                   actions={<CorrelationLegend />}
                   note="How each pair moved together over the lookback. Holdings that move as one are a single bet however many names they carry."
                 >
-                  <div className={cn('overflow-x-auto py-3 xl:py-4', INSET)}>
+                  <div className={cn('overflow-x-auto', CHART)}>
                     <table className="border-separate border-spacing-0.5 text-xs">
                       <thead>
                         <tr>
@@ -478,7 +479,7 @@ export default function PortfolioAnalyzer() {
                 title="In Past Crises"
                 note="How these same weights would have fared, with the window each one ran over and how long it lasted. Only crises inside the lookback appear, widen it to see more."
               >
-                <div className={cn('py-3 xl:py-4', INSET)}>
+                <div className={CHART}>
                   <CrisisChart periods={result.analysis.crisis.periods} />
                 </div>
               </Panel>

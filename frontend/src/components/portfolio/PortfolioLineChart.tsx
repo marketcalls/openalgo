@@ -9,7 +9,7 @@
  */
 import { createChart } from 'openalgo-charts'
 import { useEffect, useRef, useState } from 'react'
-import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
+import { buildChartTheme, resolveCssColor, withAlpha } from '@/lib/trading/chartTheme'
 import { formatDate, formatIndian } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
@@ -57,18 +57,13 @@ export function PortfolioLineChart({ series, height = 320, format }: Props) {
     const handles = series.map((s) => {
       const color = resolveCssColor(s.color)
       // The fill fades the line's own colour to nothing.
-      const rgb =
-        color
-          .match(/[\d.]+/g)
-          ?.slice(0, 3)
-          .join(',') ?? '0,0,0'
       return chart.addSeries(s.area ? 'area' : 'line', {
         style: {
           color,
           lineWidth: s.lineWidth ?? 2,
           lineStyle: s.lineStyle ?? 'solid',
-          topColor: `rgba(${rgb},0.2)`,
-          bottomColor: `rgba(${rgb},0)`,
+          topColor: withAlpha(color, 0.2),
+          bottomColor: withAlpha(color, 0),
         },
       })
     })

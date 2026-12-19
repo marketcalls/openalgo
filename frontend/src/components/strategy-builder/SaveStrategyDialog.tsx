@@ -1,6 +1,7 @@
 import { Briefcase, FlaskConical } from 'lucide-react'
 import { useState } from 'react'
 import type { Watchlist } from '@/api/strategy-portfolio'
+import { Notice } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -144,9 +145,9 @@ export function SaveStrategyDialog({
           </div>
 
           {error && (
-            <p className="rounded-md border border-loss/40 bg-loss-soft px-3 py-2 text-sm leading-5 text-foreground">
-              {error}
-            </p>
+            <Notice tone="loss" className="py-2">
+              <p>{error}</p>
+            </Notice>
           )}
         </div>
 

@@ -16,7 +16,15 @@ import { type PriceSource, runSipBacktest, type SipFrequency } from '@/api/sip'
 import { ChargeControls } from '@/components/portfolio/ChargeControls'
 import { SymbolSearchInput } from '@/components/portfolio/SymbolSearchInput'
 import { Notice, Panel, ToolHeader, ToolPage } from '@/components/portfolio/ToolParts'
-import { FIELD, MICRO, NOTE, RULE, SELECT_FIELD } from '@/components/portfolio/toolClasses'
+import {
+  BODY,
+  FIELD,
+  MICRO,
+  NOTE,
+  RULE,
+  SELECT_FIELD,
+  STACKED,
+} from '@/components/portfolio/toolClasses'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -27,6 +35,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { type ChargeState, DEFAULT_CHARGES } from '@/lib/portfolioRequest'
 import { formatIndian } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
@@ -47,11 +57,6 @@ function todayISO(offsetYears = 0): string {
 }
 
 const inr = (n: number) => formatIndian(n, 0)
-
-/** A settings panel: a hairline under it. */
-const SETTING = cn('border-b border-line', RULE)
-/** A panel's body: the panel inset on every side. */
-const BODY = 'space-y-2 p-3 xl:p-4'
 
 export default function SipBacktester() {
   const navigate = useNavigate()
@@ -150,6 +155,86 @@ export default function SipBacktester() {
     }
   }
 
+  // Phones read the plan, its schedule, the period and then the benchmark; from 768 the
+  // settings row leads with the benchmark, the plan runs under it and the costs run down the
+  // right. Each width renders its own order rather than moving panels with CSS order, so focus
+  // and reading order follow the screen. The keys let React move the two panels when the width
+  // crosses 768, as when a phone turns, so a symbol half typed and the focus in it survive.
+  const phone = useMediaQuery(PHONE_QUERY)
+
+  const planPanel = (
+    <Panel
+      key="plan"
+      title="Systematic Investment Plan"
+      meta="NSE and BSE cash equity and ETFs."
+      className={cn(STACKED, 'md:col-span-2 xl:col-span-3')}
+    >
+      <div className={cn(BODY, 'flex flex-wrap items-end gap-3 space-y-0')}>
+        <div className="w-full space-y-1.5 md:w-56">
+          <Label className={MICRO}>Symbol</Label>
+          <SymbolSearchInput
+            value={symbol}
+            exchange={exchange}
+            onSelect={(next: string) => setSymbol(next)}
+          />
+        </div>
+        <div className="w-24 space-y-1.5 md:w-28">
+          <Label className={MICRO}>Exchange</Label>
+          <Select value={exchange} onValueChange={(v) => setExchange(v as 'NSE' | 'BSE')}>
+            <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="NSE">NSE</SelectItem>
+              <SelectItem value="BSE">BSE</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="min-w-0 flex-1 space-y-1.5 md:w-40 md:flex-none">
+          <Label className={MICRO}>Amount per installment (₹)</Label>
+          <Input
+            className={cn(FIELD, 'text-right font-mono')}
+            type="number"
+            min={1}
+            value={amount}
+            onChange={(e) => setAmount(Number(e.target.value))}
+          />
+        </div>
+        <div className="text-text-2 text-sm leading-5 max-md:w-full md:pb-2">
+          about{' '}
+          <span className="text-foreground font-mono font-medium tabular-nums">
+            ₹{inr(yearlyOutlay)}
+          </span>{' '}
+          a year
+        </div>
+      </div>
+    </Panel>
+  )
+
+  const benchmarkPanel = (
+    <Panel key="benchmark" title="Benchmark" className={cn(STACKED, 'md:border-r')}>
+      <div className={BODY}>
+        <Select value={benchmark} onValueChange={setBenchmark}>
+          <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">None</SelectItem>
+            {benchmarks.map((b) => (
+              <SelectItem key={`${b.exchange}-${b.symbol}`} value={b.symbol}>
+                {b.symbol} <span className="text-text-3">{b.exchange.replace('_INDEX', '')}</span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className={NOTE}>
+          The same schedule is run into the index, so it is SIP against SIP — not SIP against an
+          index CAGR.
+        </p>
+      </div>
+    </Panel>
+  )
+
   return (
     <ToolPage actionBar>
       <ToolHeader
@@ -157,38 +242,15 @@ export default function SipBacktester() {
         description="What a systematic investment plan would actually have returned. Measured with XIRR, because money paid in month 60 has not compounded for five years — a single CAGR would overstate it."
       />
 
-      {/* Phones read the plan, its schedule, the period and then the benchmark; from 768 the
-          settings row leads and the costs run down the right. */}
       <div
         className={cn(
           'grid grid-cols-1 border-b border-line md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_320px] md:grid-rows-[auto_auto_auto_1fr] xl:grid-cols-[repeat(3,minmax(0,1fr))_320px]',
           RULE
         )}
       >
-        <Panel title="Benchmark" className={cn(SETTING, 'order-4 md:order-none md:border-r')}>
-          <div className={BODY}>
-            <Select value={benchmark} onValueChange={setBenchmark}>
-              <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">None</SelectItem>
-                {benchmarks.map((b) => (
-                  <SelectItem key={`${b.exchange}-${b.symbol}`} value={b.symbol}>
-                    {b.symbol}{' '}
-                    <span className="text-text-3">{b.exchange.replace('_INDEX', '')}</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className={NOTE}>
-              The same schedule is run into the index, so it is SIP against SIP — not SIP against an
-              index CAGR.
-            </p>
-          </div>
-        </Panel>
+        {phone ? planPanel : benchmarkPanel}
 
-        <Panel title="SIP Schedule" className={cn(SETTING, 'order-2 md:order-none md:border-r')}>
+        <Panel title="SIP Schedule" className={cn(STACKED, 'md:border-r')}>
           <div className={BODY}>
             <Select value={frequency} onValueChange={(v) => setFrequency(v as SipFrequency)}>
               <SelectTrigger className={SELECT_FIELD}>
@@ -235,7 +297,7 @@ export default function SipBacktester() {
           </div>
         </Panel>
 
-        <Panel title="Analysis Period" className={cn(SETTING, 'order-3 md:order-none')}>
+        <Panel title="Analysis Period" className={STACKED}>
           <div className={BODY}>
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
@@ -263,56 +325,9 @@ export default function SipBacktester() {
           </div>
         </Panel>
 
-        <Panel
-          title="Systematic Investment Plan"
-          meta="NSE and BSE cash equity and ETFs."
-          className={cn(
-            'order-1 border-b border-line md:order-none md:col-span-2 xl:col-span-3',
-            RULE
-          )}
-        >
-          <div className={cn(BODY, 'flex flex-wrap items-end gap-3 space-y-0')}>
-            <div className="w-full space-y-1.5 md:w-56">
-              <Label className={MICRO}>Symbol</Label>
-              <SymbolSearchInput
-                value={symbol}
-                exchange={exchange}
-                onSelect={(next: string) => setSymbol(next)}
-              />
-            </div>
-            <div className="w-24 space-y-1.5 md:w-28">
-              <Label className={MICRO}>Exchange</Label>
-              <Select value={exchange} onValueChange={(v) => setExchange(v as 'NSE' | 'BSE')}>
-                <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="NSE">NSE</SelectItem>
-                  <SelectItem value="BSE">BSE</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="min-w-0 flex-1 space-y-1.5 md:w-40 md:flex-none">
-              <Label className={MICRO}>Amount per installment (₹)</Label>
-              <Input
-                className={cn(FIELD, 'text-right font-mono')}
-                type="number"
-                min={1}
-                value={amount}
-                onChange={(e) => setAmount(Number(e.target.value))}
-              />
-            </div>
-            <div className="text-text-2 text-sm leading-5 max-md:w-full md:pb-2">
-              about{' '}
-              <span className="text-foreground font-mono font-medium tabular-nums">
-                ₹{inr(yearlyOutlay)}
-              </span>{' '}
-              a year
-            </div>
-          </div>
-        </Panel>
+        {phone ? benchmarkPanel : planPanel}
 
-        <div className={cn('order-5 md:order-none md:col-span-2 xl:col-span-3', BODY)}>
+        <div className={cn('md:col-span-2 xl:col-span-3', BODY)}>
           <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
             <div className="w-full space-y-1.5 md:w-auto">
               <Label className={MICRO}>Data source</Label>
@@ -349,7 +364,7 @@ export default function SipBacktester() {
         {/* Every charge, editable. Levied on each installment. */}
         <ChargeControls
           className={cn(
-            'order-6 border-t border-line md:order-none md:col-start-3 md:row-span-3 md:row-start-2 md:border-t-0 md:border-l xl:col-start-4 xl:row-span-4 xl:row-start-1',
+            'border-t border-line md:col-start-3 md:row-span-3 md:row-start-2 md:border-t-0 md:border-l xl:col-start-4 xl:row-span-4 xl:row-start-1',
             RULE
           )}
           value={charges}

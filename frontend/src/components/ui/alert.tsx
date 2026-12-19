@@ -42,6 +42,38 @@ function Alert({
   )
 }
 
+// The Alert variant each tone draws in; destructive is Alert's name for the loss colour.
+const NOTICE_VARIANT = {
+  loss: 'destructive',
+  warning: 'warning',
+  info: 'info',
+  neutral: 'default',
+} as const
+
+type NoticeProps = React.ComponentProps<'div'> & {
+  tone: keyof typeof NOTICE_VARIANT
+  /** compact sets 12px text with 6px above and below, for a notice over a chart. */
+  size?: 'default' | 'compact'
+}
+
+/**
+ * A boxed message in the look of the Alert, with no live region: a screen
+ * reader reads it where it sits and is not interrupted when it appears, or
+ * each time the panel holding it opens.
+ */
+function Notice({ tone, size = 'default', className, ...props }: NoticeProps) {
+  return (
+    <div
+      className={cn(
+        alertVariants({ variant: NOTICE_VARIANT[tone] }),
+        size === 'compact' && 'py-1.5 text-xs leading-4',
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
 function AlertTitle({ className, ...props }: React.ComponentProps<'h5'>) {
   return (
     <h5
@@ -62,4 +94,4 @@ function AlertDescription({ className, ...props }: React.ComponentProps<'div'>) 
   )
 }
 
-export { Alert, AlertTitle, AlertDescription, alertVariants }
+export { Alert, AlertTitle, AlertDescription, alertVariants, Notice }

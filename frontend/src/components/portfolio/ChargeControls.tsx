@@ -12,6 +12,7 @@ import { ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { segmentTrack, segmentVariants } from '@/components/ui/segmented'
 import type { ChargeState } from '@/lib/portfolioRequest'
 import { cn } from '@/lib/utils'
 import { INSET, MICRO, NOTE, RULE } from './toolClasses'
@@ -25,10 +26,13 @@ interface Props {
 }
 
 // The two choices draw as a segmented track: the chosen one lifts onto the surface.
-const TRACK = 'bg-raised flex h-11 rounded-md p-0.5 md:h-8'
-const SEGMENT =
-  'flex-1 rounded-sm border border-transparent text-sm font-medium text-text-2 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:text-xs'
-const CHOSEN = 'border-line bg-surface text-foreground'
+// Labels are 14 on a phone, where the track is 44 high.
+const TRACK = cn('flex h-11 md:h-8', segmentTrack)
+const segment = (chosen: boolean) =>
+  cn(
+    segmentVariants({ chosen }),
+    'flex-1 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:text-xs'
+  )
 
 export function ChargeControls({ value, onChange, exchange, onExchange, className }: Props) {
   // Phones fold the schedule under its title; from 768 it is always open.
@@ -87,7 +91,7 @@ export function ChargeControls({ value, onChange, exchange, onExchange, classNam
                   // rather than leaving a stale NSE rate against BSE.
                   set('exchangeTxn', ex === 'BSE' ? 0.00375 : 0.00307)
                 }}
-                className={cn(SEGMENT, 'font-mono', exchange === ex && CHOSEN)}
+                className={cn(segment(exchange === ex), 'font-mono')}
               >
                 {ex}
               </button>
@@ -104,7 +108,7 @@ export function ChargeControls({ value, onChange, exchange, onExchange, classNam
                   key={m}
                   type="button"
                   onClick={() => set('brokerageMode', m)}
-                  className={cn(SEGMENT, value.brokerageMode === m && CHOSEN)}
+                  className={segment(value.brokerageMode === m)}
                 >
                   {m === 'flat' ? '₹ / order' : '% of order'}
                 </button>

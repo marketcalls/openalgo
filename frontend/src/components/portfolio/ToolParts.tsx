@@ -1,6 +1,5 @@
 import type * as React from 'react'
 
-import { alertVariants } from '@/components/ui/alert'
 import { cn } from '@/lib/utils'
 import { INSET, MICRO, NOTE, RULE, TONE } from './toolClasses'
 
@@ -214,21 +213,5 @@ export function ScoreBar({ score, className }: { score: number; className?: stri
   )
 }
 
-// The Alert variant each tone draws in; destructive is Alert's name for the loss colour.
-const NOTICE_VARIANT = {
-  loss: 'destructive',
-  warning: 'warning',
-  neutral: 'default',
-} as const
-
-type NoticeProps = React.ComponentProps<'div'> & { tone: keyof typeof NOTICE_VARIANT }
-
-/**
- * A boxed message in the look of the app's Alert, with no live region: a screen
- * reader reads it where it sits and is not interrupted when it appears.
- */
-export function Notice({ tone, className, ...props }: NoticeProps) {
-  return (
-    <div className={cn(alertVariants({ variant: NOTICE_VARIANT[tone] }), className)} {...props} />
-  )
-}
+/** The role-free notice every portfolio tool draws its errors and data warnings in. */
+export { Notice } from '@/components/ui/alert'

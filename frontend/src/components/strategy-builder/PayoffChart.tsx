@@ -1,7 +1,7 @@
 import type * as PlotlyTypes from 'plotly.js'
 import { useId, useMemo } from 'react'
 import Plot from '@/lib/Plot2D'
-import { plotHoverLabel, plotLook, plotModeBar, withAlpha } from '@/lib/plotLook'
+import { plotAxis, plotFrame, plotLook, withAlpha } from '@/lib/plotLook'
 import { lognormalPriceBand, type PayoffResult, type ScenarioState } from '@/lib/strategyMath'
 import { isLightTheme } from '@/lib/trading/chartTheme'
 import { formatIndian, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
@@ -85,8 +85,6 @@ export function PayoffChart({
       title: look.ink,
       text: look.text,
       tick: look.tick,
-      grid: look.grid,
-      griddash: look.griddash,
       profit: withAlpha(look.profit, light ? 0.18 : 0.22),
       loss: withAlpha(look.loss, light ? 0.18 : 0.22),
       expiryLine: look.ink,
@@ -346,14 +344,10 @@ export function PayoffChart({
         y: 0.98,
         yanchor: 'top',
       },
-      // Transparent, so the panel or card around the chart is its ground.
-      paper_bgcolor: 'rgba(0,0,0,0)',
-      plot_bgcolor: 'rgba(0,0,0,0)',
-      font: { color: colors.text, family: 'system-ui, sans-serif' },
+      // No ground of its own, so the panel or card around the chart is its ground;
+      // the mode bar's colours are set because Plotly picks them from that paper.
+      ...plotFrame(colors.look),
       hovermode: 'x unified',
-      hoverlabel: plotHoverLabel(colors.look),
-      // Set, because Plotly picks its mode bar's colours from the paper, which is transparent.
-      modebar: plotModeBar(colors.look),
       margin: { l: 70, r: 30, t: 80, b: BOTTOM_MARGIN_PX },
       showlegend: true,
       legend: {
@@ -371,11 +365,8 @@ export function PayoffChart({
         font: { color: colors.text, size: 11 },
       },
       xaxis: {
-        title: { text: 'Underlying Price', font: { color: colors.text, size: 12 } },
-        tickfont: { color: colors.tick, size: 10 },
+        ...plotAxis(colors.look, 'Underlying Price'),
         tickformat: ',',
-        gridcolor: colors.grid,
-        griddash: colors.griddash,
         zeroline: false,
         // Deliberately autoranged rather than pinned to [xs[0], xs.at(-1)].
         // `uirevision` only preserves a user's zoom while the supplied value of
@@ -389,13 +380,9 @@ export function PayoffChart({
         autorange: true,
       },
       yaxis: {
-        title: { text: 'Profit / Loss', font: { color: colors.text, size: 12 } },
-        tickfont: { color: colors.tick, size: 10 },
+        ...plotAxis(colors.look, 'Profit / Loss'),
         tickformat: ',',
-        gridcolor: colors.grid,
-        griddash: colors.griddash,
         zeroline: true,
-        zerolinecolor: colors.zeroLine,
         zerolinewidth: 1,
       },
       shapes,

@@ -1,3 +1,4 @@
+import { cva } from 'class-variance-authority'
 import * as React from 'react'
 
 import { cn } from '@/lib/utils'
@@ -13,11 +14,33 @@ interface SegmentedProps
   value: string
   onValueChange: (value: string) => void
   options: SegmentedOption[]
-  /** 28 for terminal bands and dense forms, 32 elsewhere. */
-  size?: 'sm' | 'default'
-  /** Mono labels, for options that are codes such as MIS, CNC, NRML. */
-  mono?: boolean
 }
+
+/**
+ * A segmented track: the segments on a raised ground, 2px in from its edge.
+ * The caller sets its display, width and height.
+ */
+const segmentTrack = 'items-stretch rounded-md bg-raised p-0.5'
+
+/**
+ * One segment of a track, in text 2 until chosen, when it lifts onto the
+ * surface. A 1px border on every segment, transparent until chosen, so the
+ * lift adds no width. The caller sets its padding, focus ring and width.
+ */
+const segmentVariants = cva(
+  'inline-flex items-center justify-center rounded-sm border border-transparent text-xs font-medium text-text-2 transition-colors hover:text-foreground',
+  {
+    variants: {
+      chosen: {
+        true: 'border-line bg-surface text-foreground',
+        false: '',
+      },
+    },
+    defaultVariants: {
+      chosen: false,
+    },
+  }
+)
 
 const NEXT_KEYS = new Set(['ArrowRight', 'ArrowDown'])
 const PREVIOUS_KEYS = new Set(['ArrowLeft', 'ArrowUp'])
@@ -29,15 +52,7 @@ const PREVIOUS_KEYS = new Set(['ArrowLeft', 'ArrowUp'])
  * arrow keys move to the next enabled segment and choose it, as native radios
  * do, and Home and End jump to the first and last enabled segment.
  */
-function Segmented({
-  value,
-  onValueChange,
-  options,
-  size = 'default',
-  mono = false,
-  className,
-  ...props
-}: SegmentedProps) {
+function Segmented({ value, onValueChange, options, className, ...props }: SegmentedProps) {
   const segments = React.useRef<(HTMLButtonElement | null)[]>([])
   const enabled = options.flatMap((option, index) => (option.disabled ? [] : [index]))
   const selected = options.findIndex((option) => option.value === value)
@@ -69,11 +84,11 @@ function Segmented({
       {...props}
       role="radiogroup"
       data-slot="segmented"
-      data-size={size}
       className={cn(
+        'inline-flex h-8 shrink-0',
+        segmentTrack,
         // The ring circles the whole track, not the one segment holding focus.
-        'inline-flex shrink-0 items-stretch rounded-md bg-raised p-0.5 has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring',
-        size === 'sm' ? 'h-7' : 'h-8',
+        'has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring',
         className
       )}
     >
@@ -96,10 +111,8 @@ function Segmented({
             onClick={() => choose(index)}
             onKeyDown={(event) => moveFrom(index, event)}
             className={cn(
-              // A 1px border on every segment, transparent until chosen, so the lift adds no width.
-              'inline-flex items-center justify-center rounded-sm border border-transparent text-xs font-medium whitespace-nowrap text-text-2 transition-colors outline-none hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:border-line data-[state=checked]:bg-surface data-[state=checked]:text-foreground',
-              size === 'sm' ? 'px-[7px]' : 'px-[11px]',
-              mono && 'font-mono'
+              segmentVariants({ chosen: isSelected }),
+              'px-[11px] whitespace-nowrap outline-none disabled:pointer-events-none disabled:opacity-50'
             )}
           >
             {option.label}
@@ -110,4 +123,4 @@ function Segmented({
   )
 }
 
-export { Segmented, type SegmentedOption, type SegmentedProps }
+export { Segmented, type SegmentedOption, type SegmentedProps, segmentTrack, segmentVariants }

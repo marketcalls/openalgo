@@ -6,6 +6,7 @@ import { Copy, Eye, EyeOff, Info, Loader2, Settings2, Trash2, TriangleAlert, X }
 import { useCallback, useState } from 'react'
 import { useParams } from 'react-router'
 import { flowQueryKeys, getIndexSymbolsLotSizes, getWebhookInfo } from '@/api/flow'
+import { Notice } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -749,32 +750,24 @@ export function ConfigPanel() {
                       </div>
                     </div>
                     {/* A state, not money, so enabled takes the info tone and never profit.
-                        Drawn as the inline alert without its alert role, which would announce
-                        the box every time the panel opens. */}
-                    <div
-                      className={cn(
-                        'text-foreground flex items-center gap-2 rounded-md border p-3 text-sm leading-5',
-                        webhookQuery.data.webhook_enabled
-                          ? 'border-info/40 bg-info/16'
-                          : 'border-warning/40 bg-warning-soft'
-                      )}
-                    >
+                        A Notice, not an Alert: the alert role would announce the box every
+                        time the panel opens. */}
+                    <Notice tone={webhookQuery.data.webhook_enabled ? 'info' : 'warning'}>
                       {webhookQuery.data.webhook_enabled ? (
-                        <Info className="text-info size-4 shrink-0" aria-hidden="true" />
+                        <Info aria-hidden="true" />
                       ) : (
-                        <TriangleAlert
-                          className="text-warning size-4 shrink-0"
-                          aria-hidden="true"
-                        />
+                        <TriangleAlert aria-hidden="true" />
                       )}
-                      {webhookQuery.data.webhook_enabled ? 'Webhook enabled' : 'Webhook disabled'}
-                    </div>
+                      <div>
+                        {webhookQuery.data.webhook_enabled ? 'Webhook enabled' : 'Webhook disabled'}
+                      </div>
+                    </Notice>
                   </>
                 ) : (
-                  <div className="border-warning/40 bg-warning-soft text-foreground flex items-center gap-2 rounded-md border p-3 text-sm leading-5">
-                    <TriangleAlert className="text-warning size-4 shrink-0" aria-hidden="true" />
-                    Save workflow first
-                  </div>
+                  <Notice tone="warning">
+                    <TriangleAlert aria-hidden="true" />
+                    <div>Save workflow first</div>
+                  </Notice>
                 )}
               </>
             )}

@@ -1,3 +1,4 @@
+import { segmentTrack, segmentVariants } from '@/components/ui/segmented'
 import { cn } from '@/lib/utils'
 
 /*
@@ -29,34 +30,27 @@ export const CODE_TAG =
 /** Micro label over a field or a figure. */
 export const MICRO_LABEL = 'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
 
+/** The feed tag: an outline pill with a dot, as on the books. */
+export const FEED_TAG =
+  'inline-flex items-center gap-1.5 rounded-full border border-line px-2 text-xs leading-5 text-text-2'
+
 /** A panel hairline that turns dashed in Analyzer. */
 export { RULE_LINE as RULE } from '@/lib/classes'
 
 /**
- * A notice inside a panel: the Alert primitive's grounds without its alert
- * role, so the notice is not announced.
+ * A segmented track on a fieldset of two or three choices, full width and 44px
+ * on a phone. The fieldset's own border is cleared.
  */
-export function noticeClass(tone: 'loss' | 'warning' | 'info'): string {
-  return cn(
-    'rounded-md border px-3 py-1.5 text-xs leading-4 text-foreground',
-    tone === 'loss' && 'border-loss/40 bg-loss-soft',
-    tone === 'warning' && 'border-warning/40 bg-warning-soft',
-    tone === 'info' && 'border-info/40 bg-info/16'
-  )
-}
-
-/** A segmented track: two or three choices on a raised ground. 44px on a phone. */
-export const SEGMENT_TRACK =
-  'inline-flex h-11 w-full min-w-0 items-stretch rounded-md border-0 bg-raised p-0.5 md:h-8'
+export const SEGMENT_TRACK = cn('inline-flex h-11 w-full min-w-0 border-0 md:h-8', segmentTrack)
 
 /** One choice in a segmented track; the chosen one lifts onto the surface. */
 export function segmentClass(selected: boolean, mono = false): string {
   return cn(
+    segmentVariants({ chosen: selected }),
     // A fieldset's content box does not take the fieldset's height, so a stretch
     // inside one stops at the text: the minimum height fills the track instead.
-    'inline-flex min-h-10 flex-1 items-center justify-center rounded-sm border border-transparent text-xs md:min-h-7 font-medium text-text-2 transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
-    mono && 'font-mono',
-    selected && 'border-line bg-surface text-foreground'
+    'min-h-10 flex-1 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 md:min-h-7',
+    mono && 'font-mono'
   )
 }
 

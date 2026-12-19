@@ -4,6 +4,7 @@
 import { AlertCircle, CheckCircle2, Terminal, X, XCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 
@@ -91,7 +92,6 @@ export function ExecutionLogPanel({ logs, status, onClose }: ExecutionLogPanelPr
         <span className="text-foreground text-sm leading-5 font-semibold">Execution Log</span>
         <Badge variant={STATUS_TONE[status]}>{getStatusText()}</Badge>
         <div className="flex-1" />
-        {/* Summary */}
         {logs.length > 0 && (
           <div className="text-text-3 flex items-center gap-3 font-mono text-xs leading-4">
             <span>{logs.length} log entries</span>
@@ -112,13 +112,12 @@ export function ExecutionLogPanel({ logs, status, onClose }: ExecutionLogPanelPr
       {/* Log entries */}
       <ScrollArea className="min-h-0 flex-1">
         {logs.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-6 text-center">
-            <Terminal className="text-text-3 size-6" />
-            <p className="text-foreground pt-3 text-sm leading-5 font-medium">No logs yet</p>
-            <p className="text-text-2 pt-1 text-xs leading-4">
-              Click "Run Now" to execute the workflow
-            </p>
-          </div>
+          <EmptyState
+            icon={Terminal}
+            title="No logs yet"
+            description='Click "Run Now" to execute the workflow'
+            titleAs="p"
+          />
         ) : (
           <div className="py-1">
             {logs.map((log, index) => (

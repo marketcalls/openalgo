@@ -1,5 +1,6 @@
 import { Minus, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -195,15 +196,13 @@ export function TemplateDialog({
                   key={idx}
                   className="flex min-h-14 items-center gap-2 py-2 text-sm md:min-h-11"
                 >
-                  <span
-                    className={cn(
-                      'inline-flex h-6 min-w-[2.25rem] shrink-0 items-center justify-center rounded-sm px-1 font-mono text-xs font-medium',
-                      leg.side === 'BUY' ? 'bg-buy-soft text-buy' : 'bg-sell-soft text-sell'
-                    )}
+                  <Badge
+                    variant={leg.side === 'BUY' ? 'buy' : 'sell'}
+                    className="h-6 min-w-[2.25rem] px-1 font-mono"
                   >
                     {leg.side === 'BUY' ? '+' : '-'}
                     {(leg.lots ?? 1) * lots}x
-                  </span>
+                  </Badge>
                   <Select
                     value={String(leg.resolvedStrike)}
                     onValueChange={(v) =>

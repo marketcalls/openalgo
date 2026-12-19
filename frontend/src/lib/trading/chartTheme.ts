@@ -85,7 +85,8 @@ function rasterize(cssColor: string): string {
   return `rgba(${r},${g},${b},${Math.round(alpha * 1000) / 1000})`
 }
 
-const token = (name: string) => rasterize(`var(${name})`)
+/** A theme token, such as `--foreground`, in the look that is on, as `rasterize` reads it. */
+export const token = (name: string): string => rasterize(`var(${name})`)
 
 /**
  * Any CSS colour as an `rgb()` or `rgba()` string the canvas is certain to
@@ -120,8 +121,12 @@ export function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-/** `color` at `alpha`, for the two forms this module reads; anything else is kept as it is. */
-function withAlpha(color: string, alpha: number): string {
+/**
+ * `color` at `alpha`, for the two forms `parseRgb` reads (hex and `rgb()` or
+ * `rgba()`); anything else is kept as it is, so a colour that cannot be read
+ * is never painted black.
+ */
+export function withAlpha(color: string, alpha: number): string {
   const c = parseRgb(color)
   return c ? `rgba(${c[0]},${c[1]},${c[2]},${alpha})` : color
 }

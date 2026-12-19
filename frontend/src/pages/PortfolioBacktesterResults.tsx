@@ -30,6 +30,7 @@ import {
 } from '@/components/portfolio/ReportTabsMore'
 import { num, pct } from '@/components/portfolio/reportFormat'
 import { Notice, StatStrip, ToolHeader, ToolPage } from '@/components/portfolio/ToolParts'
+import { TAB_STRIP } from '@/components/portfolio/toolClasses'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { formatDate, formatIndian } from '@/lib/trading/format'
@@ -38,18 +39,6 @@ import { usePortfolioBacktestStore } from '@/stores/portfolioBacktestStore'
 
 /** A tab in the strip: it keeps its width and scrolls with the rest; 44 to tap on phones. */
 const TAB = 'h-9 flex-none max-md:h-11'
-
-/*
- * The strip scrolls sideways when the fifteen tabs do not fit. Its height follows the tabs, so a
- * phone's 44 tab and a visible scrollbar both fit, and the 1px under the tabs keeps the whole 2px
- * underline inside the clip. The scrollbar stays visible for a pointer, and a fade at the right
- * edge shows there is more: it is the strip's last item, sticky at the edge, so at the end of the
- * strip it sits after the last tab rather than over it.
- */
-const TAB_STRIP = cn(
-  'bg-surface h-auto w-full overflow-x-auto overflow-y-hidden px-1 pb-px [scrollbar-width:thin] xl:px-2',
-  "after:pointer-events-none after:sticky after:right-0 after:z-[1] after:w-12 after:flex-none after:bg-linear-to-l after:from-surface after:to-transparent after:content-['']"
-)
 
 export default function PortfolioBacktesterResults() {
   const navigate = useNavigate()
@@ -186,7 +175,9 @@ export default function PortfolioBacktesterResults() {
       )}
 
       <Tabs defaultValue="overview" className="gap-0">
-        <TabsList className={TAB_STRIP}>
+        {/* The fifteen tabs scroll sideways. The strip's height follows them, so a phone's 44
+            tab and a visible scrollbar both fit. */}
+        <TabsList className={cn(TAB_STRIP, 'h-auto w-full overflow-y-hidden')}>
           <TabsTrigger className={TAB} value="overview">
             Overview
           </TabsTrigger>

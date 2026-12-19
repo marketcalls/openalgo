@@ -26,29 +26,6 @@ describe('FilterBar', () => {
     expect(region).toContainElement(screen.getByRole('textbox', { name: 'Symbol' }))
   })
 
-  it('opens the active filters row only when filters are applied', () => {
-    const { container, rerender } = render(
-      <FilterBar actions={<button type="button">Filters</button>} />
-    )
-    expect(container.querySelector('[data-slot="filter-bar-active"]')).toBeNull()
-
-    rerender(
-      <FilterBar
-        actions={<button type="button">Filters</button>}
-        activeFilters={
-          <>
-            <span>Active Filters:</span>
-            <button type="button">Clear All</button>
-          </>
-        }
-      />
-    )
-
-    const active = container.querySelector('[data-slot="filter-bar-active"]')
-    expect(active).toContainElement(screen.getByRole('button', { name: 'Clear All' }))
-    expect(active).toHaveTextContent('Active Filters:')
-  })
-
   it('draws no filters region when the bar holds only actions', () => {
     const { container } = render(<FilterBar actions={<button type="button">Export</button>} />)
 

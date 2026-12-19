@@ -5,12 +5,6 @@ import { cn } from '@/lib/utils'
 type FilterBarProps = React.ComponentProps<'div'> & {
   /** The page's own buttons at the right end; the bar adds none of its own. */
   actions?: React.ReactNode
-  /** A second row for the filters now applied: the page's own words, tags and Clear All. */
-  activeFilters?: React.ReactNode
-  /** canvas for a toolbar band, surface inside a panel. */
-  ground?: 'surface' | 'canvas'
-  /** Draw the bottom hairline; turn it off when the band above or below already draws one. */
-  hairline?: boolean
 }
 
 /*
@@ -18,23 +12,13 @@ type FilterBarProps = React.ComponentProps<'div'> & {
  * band and 32px controls a 44px one. Rows wrap rather than run controls under the actions.
  * Pass role="search" or role="group" with an aria-label when the bar needs a landmark or name.
  */
-function FilterBar({
-  children,
-  actions,
-  activeFilters,
-  ground = 'surface',
-  hairline = true,
-  className,
-  ...props
-}: FilterBarProps) {
+function FilterBar({ children, actions, className, ...props }: FilterBarProps) {
   return (
     <div
       data-slot="filter-bar"
-      data-ground={ground}
       className={cn(
-        'flex w-full min-w-0 flex-col',
-        ground === 'canvas' ? 'bg-canvas' : 'bg-surface',
-        hairline && 'border-b border-line [--tw-border-style:var(--rule-style)]',
+        // The bottom hairline is a panel rule, so it turns dashed in Analyzer.
+        'flex w-full min-w-0 flex-col border-b border-line bg-surface [--tw-border-style:var(--rule-style)]',
         className
       )}
       {...props}
@@ -60,14 +44,6 @@ function FilterBar({
           </div>
         ) : null}
       </div>
-      {activeFilters ? (
-        <div
-          data-slot="filter-bar-active"
-          className="border-grid text-text-2 flex min-h-9 flex-wrap items-center gap-2 border-t px-3 py-1.5 text-xs leading-4 xl:pl-4"
-        >
-          {activeFilters}
-        </div>
-      ) : null}
     </div>
   )
 }

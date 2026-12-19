@@ -3,31 +3,28 @@ import type * as React from 'react'
 import { MISSING } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
-type KeyValueTone = 'neutral' | 'auto' | 'profit' | 'loss' | 'buy' | 'sell'
+type KeyValueTone = 'neutral' | 'profit' | 'loss' | 'buy' | 'sell'
 
 type KeyValueItem = {
   label: string
   /** Empty, null, undefined and '--' all read as the missing-value dash. */
   value?: React.ReactNode
-  /** auto colours a string or number by its sign: + profit, - loss, unsigned stays text. */
   tone?: KeyValueTone
   /** false sets the value in the text face, for words rather than figures. */
   mono?: boolean
-  /** Needed only when two items share a label. */
-  id?: string
 }
 
 type KeyValueListProps = Omit<React.ComponentProps<'dl'>, 'children'> & {
   items: KeyValueItem[]
-  /** Row height in px. 28 uses 12px text, 32 and 36 use 14px. */
-  density?: 28 | 32 | 36
+  /** Row height in px. 28 uses 12px text, 32 uses 14px. */
+  density?: 28 | 32
   /** 2 splits the list into two equal columns, first half on the left. */
   columns?: 1 | 2
   /** Long values wrap at word boundaries and the row grows, instead of ending in an ellipsis. */
   wrap?: boolean
 }
 
-const TONE_CLASS: Record<Exclude<KeyValueTone, 'auto'>, string> = {
+const TONE_CLASS: Record<KeyValueTone, string> = {
   neutral: 'text-foreground',
   profit: 'text-profit',
   loss: 'text-loss',
@@ -38,7 +35,6 @@ const TONE_CLASS: Record<Exclude<KeyValueTone, 'auto'>, string> = {
 const DENSITY_CLASS = {
   28: { text: 'text-xs leading-4', fixed: 'h-7', grow: 'min-h-7 py-1.5' },
   32: { text: 'text-sm leading-5', fixed: 'h-8', grow: 'min-h-8 py-1.5' },
-  36: { text: 'text-sm leading-5', fixed: 'h-9', grow: 'min-h-9 py-2' },
 } as const
 
 function isMissing(value: React.ReactNode): boolean {
@@ -47,13 +43,7 @@ function isMissing(value: React.ReactNode): boolean {
 
 function toneClass(item: KeyValueItem): string {
   if (isMissing(item.value)) return 'text-text-3'
-  const tone = item.tone ?? 'neutral'
-  if (tone !== 'auto') return TONE_CLASS[tone]
-  if (typeof item.value !== 'string' && typeof item.value !== 'number') return TONE_CLASS.neutral
-  const sign = String(item.value).trim().charAt(0)
-  if (sign === '+') return TONE_CLASS.profit
-  if (sign === '-') return TONE_CLASS.loss
-  return TONE_CLASS.neutral
+  return TONE_CLASS[item.tone ?? 'neutral']
 }
 
 function KeyValueList({
@@ -87,7 +77,7 @@ function KeyValueList({
     >
       {items.map((item, index) => (
         <div
-          key={item.id ?? item.label}
+          key={item.label}
           data-slot="key-value-row"
           className={cn(
             'flex justify-between gap-4',

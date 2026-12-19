@@ -19,13 +19,10 @@ import {
 } from './ReportParts'
 import { MISSING, money, num, pct } from './reportFormat'
 import { Panel, PanelEmpty, StatStrip } from './ToolParts'
-import { INSET, RULE, SPLIT_XL, STACKED, TBODY_ROW, TD, tdNum, th } from './toolClasses'
+import { CHART, RULE, SPLIT_XL, STACKED, TBODY_ROW, TD, tdNum, th } from './toolClasses'
 import { WeeklyReturnsHeatmap } from './WeeklyReturnsHeatmap'
 
 type TabProps = { result: BacktestResponse }
-
-/** Room around a chart inside its panel. */
-const CHART = cn('py-3 xl:py-4', INSET)
 
 export function OverviewTab({ result }: TabProps) {
   const lines = (

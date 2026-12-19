@@ -25,7 +25,6 @@ function Product({
   return (
     <Segmented
       aria-label="Product"
-      mono
       options={options}
       value={value}
       onValueChange={(next) => {

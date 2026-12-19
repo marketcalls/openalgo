@@ -2,6 +2,7 @@ import { Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { segmentTrack, segmentVariants } from '@/components/ui/segmented'
 import { type Direction, STRATEGY_TEMPLATES, type StrategyTemplate } from '@/lib/strategyTemplates'
 import { cn } from '@/lib/utils'
 
@@ -85,7 +86,7 @@ export function TemplateGrid({ direction, onDirectionChange, onPick }: TemplateG
         </div>
 
         {/* Direction filters with counts, drawn as one segmented track. */}
-        <div className="flex h-11 w-full items-stretch rounded-md bg-raised p-0.5 md:h-7">
+        <div className={cn('flex h-11 w-full md:h-7', segmentTrack)}>
           {DIRECTION_FILTERS.map((f) => (
             <button
               key={f.value}
@@ -93,8 +94,8 @@ export function TemplateGrid({ direction, onDirectionChange, onPick }: TemplateG
               onClick={() => onDirectionChange(f.value)}
               aria-pressed={direction === f.value}
               className={cn(
-                'inline-flex flex-1 items-center justify-center gap-1 rounded-sm border border-transparent px-1.5 text-xs font-medium whitespace-nowrap text-text-2 transition-colors outline-none hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-                direction === f.value && 'border-line bg-surface text-foreground'
+                segmentVariants({ chosen: direction === f.value }),
+                'flex-1 gap-1 px-1.5 whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
               )}
             >
               {f.label}

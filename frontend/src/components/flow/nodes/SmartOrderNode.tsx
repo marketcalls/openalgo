@@ -6,6 +6,7 @@
 import { Handle, Position } from '@xyflow/react'
 import { Zap } from 'lucide-react'
 import { memo } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { defaultProductForExchange } from '@/lib/flow/constants'
 import { cn } from '@/lib/utils'
 import type { SmartOrderNodeData } from '@/types/flow'
@@ -35,14 +36,9 @@ export const SmartOrderNode = memo(({ data, selected }: SmartOrderNodeProps) => 
             <span className="mono-data text-xs font-medium">{data.symbol || '--'}</span>
           </div>
           <div className="flex items-center justify-between">
-            <span
-              className={cn(
-                'rounded-sm px-1.5 py-px font-mono text-xs font-medium',
-                data.action === 'BUY' ? 'bg-buy-soft text-buy' : 'bg-sell-soft text-sell'
-              )}
-            >
+            <Badge variant={data.action === 'BUY' ? 'buy' : 'sell'} className="font-mono">
               {data.action || 'BUY'}
-            </span>
+            </Badge>
             <div className="flex items-center gap-1 text-xs">
               <span className="text-text-2">Qty:</span>
               <span className="mono-data font-medium">{data.quantity || 0}</span>
