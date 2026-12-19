@@ -41,7 +41,7 @@ describe('KeyValueList', () => {
   })
 
   it('keeps the reading order in two columns: first half, then second half', () => {
-    render(<KeyValueList items={QUOTE} columns={2} />)
+    const { container } = render(<KeyValueList items={QUOTE} columns={2} />)
 
     expect(screen.getAllByRole('term').map((term) => term.textContent)).toEqual([
       'LTP',
@@ -50,6 +50,11 @@ describe('KeyValueList', () => {
       'Prev Close',
       'Volume',
     ])
+    // The grid fills down before across with three rows, so LTP, Bid and Ask
+    // make the left column and Prev Close and Volume the right one.
+    const list = container.querySelector('dl')
+    expect(list).toHaveClass('grid-flow-col', 'grid-cols-2')
+    expect(list?.style.gridTemplateRows).toBe('repeat(3, auto)')
   })
 
   it('shows the missing-value dash for an empty, null or absent value', () => {
