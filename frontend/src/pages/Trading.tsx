@@ -88,7 +88,6 @@ import {
   WORK_AREA,
   workMain,
 } from '@/components/trading/phone/phoneStyles'
-import { PHONE_QUERY } from '@/components/trading/phone/phoneViews'
 import { isPanelId, type PanelId, RightRail } from '@/components/trading/RightRail'
 import { LayoutGlyph } from '@/components/trading/shell/LayoutGlyph'
 import {
@@ -121,6 +120,7 @@ import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
 import { PANEL_CHAT_PARAM, readPanelChat } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { LAYOUTS, type LayoutPreset } from '@/lib/chart/layouts'
 import { clearLog, fetchLog, type LoggedFire } from '@/lib/trading/alertLog'
 import { alertRuntimeKey, removeWorkspaceAlertRuntime } from '@/lib/trading/alertRuntime'
@@ -1726,7 +1726,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
     >
       <label
         className={cn(
-          'flex h-[var(--tb-size,1.75rem)] shrink-0 cursor-pointer select-none items-center gap-1 rounded-md border pr-2 pl-1 text-xs leading-4 font-medium transition-colors duration-120 ease-out motion-reduce:transition-none',
+          'flex h-[var(--tb-size,1.75rem)] shrink-0 cursor-pointer select-none items-center gap-1 rounded-md border pr-1.5 pl-1 text-xs leading-4 font-medium transition-colors duration-120 ease-out motion-reduce:transition-none',
           TB_HIT,
           armed
             ? 'border-loss bg-loss-soft text-loss'
@@ -1758,7 +1758,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
           and the red are what do the shouting. The word itself only has to
           say which way the switch is thrown, and a trader should not have to
           learn a second vocabulary to read a toggle. */}
-        <span className="whitespace-nowrap pl-0.5">
+        <span className="whitespace-nowrap">
           {/* The name stays at every width, because "off" alone does not say
             what is off. The state word is the part that gives way: the switch
             beside it already shows the state, and when it is on the whole
@@ -1929,7 +1929,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
                     {!workspace.current && (
                       <div
                         key="unnamed"
-                        className="grid h-full min-h-0 gap-2 p-2"
+                        // Edge to edge, 1px apart: GridDividers draws the
+                        // hairline in each gap and reads the same geometry.
+                        className="grid h-full min-h-0 gap-px"
                         style={{
                           gridTemplateColumns: sizedLayout.cols,
                           gridTemplateRows: sizedLayout.rows,

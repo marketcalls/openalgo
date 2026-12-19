@@ -140,8 +140,10 @@ import {
   MenuChevron,
   TB_BTN,
   TB_COUNT,
+  TB_FIELD_HIT,
+  TB_HIT,
   TB_ICON,
-  TB_LABEL_2XL,
+  TB_LABEL_MID,
   TB_LABEL_WIDE,
   TB_ON,
   ToolbarDivider,
@@ -179,29 +181,15 @@ function ledClass(state: string): string {
   return 'bg-warning'
 }
 
-/**
- * The coin a crypto symbol is counted in: BTC for BTCUSDT, BTCINR and
- * BTC26DEC2698000CE, C98 for C98USDT, 1000SHIB for 1000SHIBUSDT. The coin may
- * hold digits, so it ends at the quote currency or at an expiry (26DEC26), not
- * at the first digit. The order ticket reads the coin by the same rule.
- */
-const CRYPTO_COIN = /^([A-Z0-9]+?)(?=USDT|USD|INR|\d{2}[A-Z]{3}\d{2})/
+/** The feed's status dot; ledClass gives its colour. */
+const FEED_DOT = 'mx-1 inline-block h-2 w-2 shrink-0 rounded-full'
 
 /**
- * The word over the quantity field (decision 23). Indian derivatives count
- * lots and everything else Indian a quantity. Crypto has no lots. A fractional
- * lot is a step of the coin on every venue, so the coin names it. A whole lot
- * is contracts on one venue and coins on another, and neither the symbol nor
- * its lot says which, so the field keeps the plain Qty there rather than name
- * the wrong unit; the order ticket names no unit for a whole lot either.
+ * The chart credit: quiet words, 44 high on a phone as the row's controls are
+ * to a finger, the row's control height elsewhere.
  */
-function quantityLabel(sym: SymbolView | null): string {
-  if (sym?.exchange === 'CRYPTO') {
-    if (Number.isInteger(sym.lotsize)) return 'Qty'
-    return CRYPTO_COIN.exec(sym.symbol)?.[1] ?? 'Qty'
-  }
-  return sym?.lots ? 'Lots' : 'Qty'
-}
+const CREDIT_LINK =
+  'h-[var(--tb-size,1.75rem)] min-h-11 items-center whitespace-nowrap px-1 text-xs text-text-3 transition-colors hover:text-text-2 sm:min-h-0'
 
 /**
  * The chart's own floating cards (the order confirms, Remove all drawings,
@@ -1196,7 +1184,7 @@ export function ChartPane({
           >
             <button
               type="button"
-              className={cn(TB_BTN, 'gap-1.5 pl-0.5 pr-1.5 text-foreground')}
+              className={cn(TB_BTN, 'pl-0.5 pr-1.5 text-foreground')}
               onClick={() => {
                 setSearchSeed(null)
                 setSearchOpen(true)
@@ -1331,13 +1319,24 @@ export function ChartPane({
             </Tip>
           )}
 
-          {/* Quantity: the one field in the row, outlined so it reads as editable. */}
-          <div className="flex shrink-0 items-center gap-1 pl-1">
+          {/* Quantity: the one field in the row, outlined so it reads as editable.
+            Its word says what the box counts: lots wherever the instrument
+            trades in them, crypto included, because the order multiplies the
+            box by the lot size. The label carries the pair's hit layer, so on a
+            tablet or a phone a press just above or below the field focuses it.
+            60 wide with 4 of padding is the least that shows a five-digit
+            quantity whole beside the browser's step arrows, at rest, under the
+            pointer and while typing; a wider field would push the row's last
+            actions past a 1366 screen. */}
+          <div className="relative isolate flex shrink-0 items-center gap-1 pl-0.5">
             <label
-              className="whitespace-nowrap text-xs font-medium uppercase tracking-[0.06em] text-text-3 font-stretch-[90%]"
+              className={cn(
+                'whitespace-nowrap text-xs font-medium uppercase tracking-[0.06em] text-text-3 font-stretch-[90%]',
+                TB_FIELD_HIT
+              )}
               htmlFor={`qty-${paneId}`}
             >
-              {quantityLabel(sym)}
+              {sym?.lots ? 'Lots' : 'Qty'}
             </label>
             <Input
               id={`qty-${paneId}`}
@@ -1345,7 +1344,7 @@ export function ChartPane({
               min={1}
               value={qty}
               onChange={(e) => changeQty(Number(e.target.value))}
-              className="h-7 w-16 bg-surface px-[7px] text-right font-mono md:text-xs"
+              className="h-7 w-[60px] bg-surface px-1 text-right font-mono md:text-xs"
             />
           </div>
 
@@ -1365,7 +1364,7 @@ export function ChartPane({
               }}
             >
               <IndicatorIcon className="h-4 w-4" />
-              <span className={TB_LABEL_2XL}>Indicators</span>
+              <span className={TB_LABEL_MID}>Indicators</span>
               {indicators.length > 0 && <span className={TB_COUNT}>{indicators.length}</span>}
             </button>
           </Tip>
@@ -1438,7 +1437,7 @@ export function ChartPane({
               }}
             >
               <ChromeIcon id="replay" />
-              <span className={TB_LABEL_2XL}>Replay</span>
+              <span className={TB_LABEL_MID}>Replay</span>
             </button>
           </Tip>
 
@@ -1492,24 +1491,13 @@ export function ChartPane({
             </span>
           </Tip>
 
-          {/* Right side: the feed, then the view actions. */}
-          <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
-            {branding && (
-              <a
-                href={branding.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={branding.label}
-                className="inline-flex min-h-11 items-center whitespace-nowrap px-1 text-xs text-text-3 transition-colors hover:text-text-2 sm:min-h-0"
-              >
-                {branding.label}
-              </a>
-            )}
-            <span
-              className={cn('mx-1 inline-block h-2 w-2 shrink-0 rounded-full', ledClass(wsState))}
-              title={`WebSocket ${wsState}`}
-            />
-            <ToolbarDivider />
+          {/* Right side: the view actions, then the chart credit and the
+            feed's dot. The actions come first at every width, so wherever the
+            row is still longer than the screen it is the credit that runs
+            under the fade, never full screen or the snapshot. No padding
+            before the group: where the row is full the bar's own gap is all
+            the room there is, and where it is not the auto margin spaces it. */}
+          <div className="ml-auto flex shrink-0 items-center gap-0.5">
             {/* Full screen chart (additive) */}
             <Tip
               tip={
@@ -1621,6 +1609,39 @@ export function ChartPane({
                 </>
               )}
             </div>
+            {branding ? (
+              <>
+                {/* From 1536 the credit's words are drawn and the hairline
+                  sets them apart from the actions. Below that the credit is
+                  its dot: the dot is drawn inside the link, which keeps its
+                  name and shows its words as a label. */}
+                <ToolbarDivider className="hidden 2xl:block" />
+                {/* The feed's state goes on the label's second line, not on
+                  the dot's own title, which would draw the browser's box over
+                  this label a second later. On a tablet and a phone the link
+                  is as wide as a finger needs and takes the row's hit layer;
+                  the dot stays 8 at its centre, and the row scrolls there. */}
+                <Tip tip={{ title: branding.label, sub: `WebSocket ${wsState}` }}>
+                  <a
+                    href={branding.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={branding.label}
+                    className={cn(
+                      'inline-flex justify-center max-xl:min-w-9 max-md:min-w-11',
+                      CREDIT_LINK,
+                      TB_HIT,
+                      'px-0 2xl:pl-1'
+                    )}
+                  >
+                    <span className="hidden 2xl:inline">{branding.label}</span>
+                    <span className={cn(FEED_DOT, ledClass(wsState))} />
+                  </a>
+                </Tip>
+              </>
+            ) : (
+              <span className={cn(FEED_DOT, ledClass(wsState))} title={`WebSocket ${wsState}`} />
+            )}
           </div>
         </div>
       </ChartToolbar>

@@ -29,6 +29,16 @@ export const TB_HIT =
   "relative isolate before:absolute before:inset-0 before:-z-10 before:content-[''] max-xl:before:-inset-y-1 max-md:before:-inset-y-2"
 
 /**
+ * TB_HIT for a 28px field, which cannot carry a layer of its own: the layer
+ * goes on the field's label and spans the box that holds the two, which is
+ * `relative isolate`. A press on the layer is a press on the label, which
+ * focuses the field, and the field sits above the layer, so it keeps its own
+ * pointer and caret.
+ */
+export const TB_FIELD_HIT =
+  "before:absolute before:inset-0 before:-z-10 before:content-[''] max-xl:before:-inset-y-1 max-md:before:-inset-y-2"
+
+/**
  * A toolbar control at rest: label and glyph only, a fill on hover. The band
  * is the canvas ground, so the hover fill is the surface one step up from it,
  * and an open menu's trigger stays on the pressed ground. It carries TB_HIT's
@@ -51,15 +61,12 @@ export const TB_ON =
   'bg-brand-soft text-brand hover:bg-brand-soft hover:text-brand active:bg-brand-soft data-[state=open]:bg-brand-soft data-[state=open]:text-brand'
 
 /**
- * Layered onto TB_BTN for a pressed toolbar toggle that is a choice rather
- * than a mode, such as the product the next order uses, or a menu held open
- * by its own state: the pressed ground with the text colour, no accent.
+ * A label for the two chart actions reached most, shown from 1680: there the
+ * row holds them in Live and Analyze, a crypto contract's longer row included.
+ * Below it the label gives way to its glyph, which leaves room for the chart
+ * credit's words from 1536; the button keeps an aria-label.
  */
-export const TB_PRESSED =
-  'bg-pressed text-foreground hover:bg-pressed hover:text-foreground data-[state=open]:bg-pressed'
-
-/** A label that gives way to its glyph below 1536px; the button keeps an aria-label. */
-export const TB_LABEL_2XL = 'hidden 2xl:inline'
+export const TB_LABEL_MID = 'hidden min-[1680px]:inline'
 
 /**
  * A label for the less used controls, shown only where the row has room for

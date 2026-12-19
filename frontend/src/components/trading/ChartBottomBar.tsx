@@ -112,17 +112,19 @@ export function ChartBottomBar({
         // Raw, so the class keeps the escaped underscores of the engine's
         // names: a bare underscore in a variant reads as a space.
         String.raw`[&_.oac-bottombar\_\_range]:font-mono! [&_.oac-bottombar\_\_clock]:font-mono!`,
-        // Touch (decision 15): the controls keep their drawn 22, and on
-        // tablet and phone each takes a 36 or 44 high hit area from an
-        // invisible layer. The widget root ends at the strip's bottom edge
-        // and clips there, so the layer reaches up over the chart's time axis
-        // rather than down into the dock. The strip stops clipping upwards
-        // (it still clips sideways), and the ranges row, which clips its own
-        // overflow, takes the same padding with a margin that cancels it, so
-        // the layer stays inside the box it clips to and the row stays put.
+        // Touch: the controls keep their drawn 22, and on a tablet and a
+        // phone each takes an invisible layer 37 and 45 high, measured from
+        // inside the control's 1px border, so it is at least the 36 and 44 a
+        // finger needs even where the strip sits on a half pixel. The widget
+        // root ends at the strip's bottom edge and clips there, so the layer
+        // reaches up over the chart's time axis rather than down into the
+        // dock. The strip stops clipping upwards (it still clips sideways),
+        // and the ranges row, which clips its own overflow, takes the same
+        // padding with a margin that cancels it, so the layer stays inside
+        // the box it clips to and the row stays put.
         'max-xl:[&>.oac-bottombar]:[overflow-x:clip]! max-xl:[&>.oac-bottombar]:[overflow-y:visible]!',
-        "max-xl:[&_.oac-bottombar_button]:relative max-xl:[&_.oac-bottombar_button]:before:absolute max-xl:[&_.oac-bottombar_button]:before:inset-x-0 max-xl:[&_.oac-bottombar_button]:before:-top-[12px] max-xl:[&_.oac-bottombar_button]:before:-bottom-[3px] max-xl:[&_.oac-bottombar_button]:before:content-[''] max-md:[&_.oac-bottombar_button]:before:-top-[20px]",
-        String.raw`max-xl:[&_.oac-bottombar\_\_ranges]:-mt-[12px] max-xl:[&_.oac-bottombar\_\_ranges]:pt-[12px] max-xl:[&_.oac-bottombar\_\_ranges]:-mb-[3px] max-xl:[&_.oac-bottombar\_\_ranges]:pb-[3px] max-md:[&_.oac-bottombar\_\_ranges]:-mt-[20px] max-md:[&_.oac-bottombar\_\_ranges]:pt-[20px]`
+        "max-xl:[&_.oac-bottombar_button]:relative max-xl:[&_.oac-bottombar_button]:before:absolute max-xl:[&_.oac-bottombar_button]:before:inset-x-0 max-xl:[&_.oac-bottombar_button]:before:-top-[14px] max-xl:[&_.oac-bottombar_button]:before:-bottom-[3px] max-xl:[&_.oac-bottombar_button]:before:content-[''] max-md:[&_.oac-bottombar_button]:before:-top-[22px]",
+        String.raw`max-xl:[&_.oac-bottombar\_\_ranges]:-mt-[14px] max-xl:[&_.oac-bottombar\_\_ranges]:pt-[14px] max-xl:[&_.oac-bottombar\_\_ranges]:-mb-[3px] max-xl:[&_.oac-bottombar\_\_ranges]:pb-[3px] max-md:[&_.oac-bottombar\_\_ranges]:-mt-[22px] max-md:[&_.oac-bottombar\_\_ranges]:pt-[22px]`
       )}
       data-trading-bottombar
     />

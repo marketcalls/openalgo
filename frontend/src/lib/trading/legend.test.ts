@@ -131,6 +131,15 @@ describe('legendHtml', () => {
     expect(html).toContain('opacity:.55')
   })
 
+  it("paints the bar's direction in the look's profit and loss tokens, not a fixed colour", () => {
+    const up = legendHtml([{ text: '+1.00', tone: 'up' }])
+    const down = legendHtml([{ text: '-1.00', tone: 'down' }])
+    expect(up).toBe('<span style="color:var(--profit)">+1.00</span>')
+    expect(down).toBe('<span style="color:var(--loss)">-1.00</span>')
+    expect(up).not.toContain(UP)
+    expect(down).not.toContain(DN)
+  })
+
   it('escapes text rather than letting it reach the DOM as markup', () => {
     expect(legendHtml([{ text: '<img src=x onerror=alert(1)>', tone: 'symbol' }])).toBe(
       '<b>&lt;img src=x onerror=alert(1)&gt;</b>'

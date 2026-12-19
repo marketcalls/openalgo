@@ -10,14 +10,6 @@
 import type { DockTab } from '@/components/trading/dock/dockState'
 import type { PanelId } from '@/components/trading/RightRail'
 
-/**
- * Below 768, the width the phone frame takes over at: written as the exact
- * complement of Tailwind's `md`, so the tab bar this query draws and the
- * right rail and dock strip that `max-md` hides change at the same pixel,
- * at any zoom, and in browsers without range queries.
- */
-export const PHONE_QUERY = 'not all and (min-width: 48rem)'
-
 /** The tab bar's five tabs. More stands for every panel and book the four do not name. */
 export type PhoneView = 'chart' | 'watchlist' | 'orders' | 'positions' | 'more'
 
