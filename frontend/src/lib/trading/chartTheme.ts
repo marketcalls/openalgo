@@ -145,8 +145,9 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
   const background = token('--background')
   const foreground = token('--foreground')
   const accent = token('--brand')
-  // Printed on the last-price tag and on the crosshair's pills alike.
-  const tagText = light ? '#ffffff' : background
+  // Printed on the last-price tag and on the crosshair's pills alike: the text
+  // every filled tone carries, white in Live light and the ground elsewhere.
+  const tagText = token('--on-fill')
   // The accent pill only where its text can be read on it; an accent theme
   // light enough to fail falls back to the text colour, which never does.
   const pill = contrastRatio(accent, tagText) >= 4.5 ? accent : foreground
@@ -176,10 +177,14 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
     lastPriceUp: pair.up,
     lastPriceDown: pair.down,
     lastPriceText: tagText,
-    buy: pair.up,
-    sell: pair.down,
-    profit: pair.up,
-    loss: pair.down,
+    // Sides, not outcomes: wherever the engine draws a side from the theme (the
+    // on-chart Buy and Sell, the depth ladder's bids and asks) it is blue and
+    // orange, never green and red.
+    buy: token('--buy'),
+    sell: token('--sell'),
+    // Outcomes: a position's open P&L and its stop and target bands.
+    profit: token('--profit'),
+    loss: token('--loss'),
   }
 }
 
@@ -203,11 +208,17 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
  * The text is 13px rather than the app's 14px, and that is deliberate: 14px is
  * the size of a control you meet one at a time in a page, and the alert editor
  * is nine fields in a column. The rest of the scale is the app's exactly.
+ *
+ * The words are in the app's sans, where the engine draws them in its own
+ * system stack otherwise. The engine reads no token for its figures, so the
+ * mono goes on the elements that show them (the bottom bar's ranges and
+ * clock) as class overrides in ChartBottomBar.
  */
 export const CHART_DIALOG_METRICS: Readonly<Record<string, string>> = {
   '--oac-ctl-h': '32px',
   '--oac-fs': '13px',
   '--oac-radius': '8px',
+  '--oac-font': 'var(--font-sans)',
 }
 
 /**
@@ -280,8 +291,14 @@ export function mixColors(color: string, towards: string, amount: number): strin
   return `rgb(${ch(0)},${ch(1)},${ch(2)})`
 }
 
-/** How far the disarmed Buy and Sell sink towards the chart background. */
-const DISARMED_BLEND = 0.55
+/**
+ * How far the disarmed Buy and Sell sink towards the chart background. The
+ * panel prints dark text on a fill brighter than 0.45 luminance and white
+ * below it; at 0.55 the Live light blue landed at 0.449 and took white text at
+ * about 2:1, and 0.6 takes it over the line to dark text at about 9.7:1. On
+ * the dark grounds a larger blend only darkens the fill under its white text.
+ */
+const DISARMED_BLEND = 0.6
 
 /**
  * The Buy and Sell panel's colours while One-Click is off: the theme's own
