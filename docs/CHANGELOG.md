@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### v3 Look Release
 
-179 commits since 2.0.4.3, excluding automated frontend build commits. A new
+183 commits since 2.0.4.3, excluding automated frontend build commits. A new
 look for every screen, and new wording on the home, download, sign-in and FAQ
 pages. There is no migration to run, and no Python or npm dependency is added.
 The app now ships its own typefaces, Mona Sans and Geist Mono (SIL Open Font
@@ -49,14 +49,16 @@ confirms a navigation choice with a toast, as it does an accent.
   coin a fractional lot counts in, and the OI Profile's open interest axes
   read in lakh and crore (L, Cr) on Indian exchanges.
 - **Every page is restyled**, the /trading terminal with its panels and
-  dialogs included, and so are the toasts. The home, download, sign-in and
-  FAQ pages also get new wording: the home page keeps its centred sections,
-  one after another, with its integrations grouped as on openalgo.in, the
-  download page listing every way
-  to use OpenAlgo, the sign-in page calling OpenAlgo a complete trading
-  ecosystem, and the FAQ calling it a self-hosted trading ecosystem, listing
-  every broker plugin, crypto exchanges included, and saying how to use it
-  with AI agents (the Agent, the MCP server and the REST API).
+  dialogs included, and so are the toasts. The home, download, sign-in and FAQ
+  pages also get new wording: the home page keeps its centred sections, one
+  after another, with its integrations grouped as on openalgo.in, the download
+  page keeps its cards, one after another, and lists every way to use
+  OpenAlgo, the sign-in page keeps its welcome and form side by side and calls
+  OpenAlgo a complete trading ecosystem, and the FAQ calls it a self-hosted
+  trading ecosystem, lists every broker plugin, crypto exchanges included,
+  says how to use it with AI agents (the Agent, the MCP server and the REST
+  API), and answers licensing in one question that links to
+  openalgo.in/licensing.
 - **/trading on a phone and a tablet.** Below 768 px the terminal has a tab
   bar for Chart, Watchlist, Orders, Positions and More, and the order ticket
   opens as a bottom sheet with 44 px rows. From 768 to 1279 px a side panel
@@ -75,6 +77,11 @@ confirms a navigation choice with a toast, as it does an accent.
 - **A new page opens at its top.** Following a link from far down one page,
   from the home page to the FAQ for instance, used to open the next page part
   way down. Back and forward still return you to where you were.
+- **The download page offers the latest apps**: OpenAlgo Desktop 1.0.13, now
+  with an installer for Windows 11 on ARM, FastScalper 0.1.1, with separate
+  Apple Silicon and Intel builds and ARM Linux packages, and the Chrome Plugin
+  2.0.1, with options orders, live prices and a toolbar panel. It offered
+  1.0.5, 0.1.0 and 1.0. The Excel Add-in stays at 1.0.7, its latest.
 
 ### Still not done
 
