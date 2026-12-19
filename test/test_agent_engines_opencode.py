@@ -3276,11 +3276,19 @@ def runs_of(home: Path, argv: list[str]) -> list[dict[str, Any]]:
 
 
 @pytest.fixture
-def quick_settle(monkeypatch):
-    """OpenCode 2's refetch settles for half a second, past the fake's 0.2."""
-    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=0.5)
-    models = dataclasses.replace(opencode.SPEC_2.models, refresh=refresh)
-    monkeypatch.setattr(opencode, "SPEC_2", dataclasses.replace(opencode.SPEC_2, models=models))
+def quick_settle(monkeypatch, engines):
+    """Complete the fake refetch at the wait between the two ACP sessions.
+
+    The host's timer starts before it spawns the CLI. On Windows the launcher
+    alone can use up the wait before the fake even starts its own timer.
+    """
+    marker = engines.home / ".oa-fake" / "opencode-catalog-refetched"
+
+    def finish_refetch(_seconds: float) -> None:
+        marker.touch()
+
+    monkeypatch.setattr(procs.probe_worker, "wait_serving_urgent", finish_refetch)
+    return marker
 
 
 class TestModelCatalog:
@@ -3298,8 +3306,10 @@ class TestModelCatalog:
         before = len(runs_of(engines.home, ["acp"]))
         opened = len([m for m in sent_to_opencode(engines.home) if m["method"] == "session/new"])
 
+        assert not quick_settle.exists()
         refetched()
 
+        assert quick_settle.exists()
         assert listed_ids(client) == FETCHED
         (refetch,) = runs_of(engines.home, ["acp"])[before:]
         assert CACHE_ONLY not in refetch["env_names"]
@@ -3312,10 +3322,11 @@ class TestModelCatalog:
     def test_a_refetch_that_fetched_nothing_keeps_the_first_sessions_models(
         self, client, engines, quick_settle
     ):
-        second_release(engines.home, models=[ZEN_FREE, GO], fetched_models=[], fetch_s=60)
+        second_release(engines.home, models=[ZEN_FREE, GO], fetched_models=[])
 
         refetched()
 
+        assert quick_settle.exists()
         assert listed_ids(client) == [ZEN_FREE, GO]
 
     def test_opencode_1_refetches_with_models_refresh_then_reads_its_cache(self, client, engines):
