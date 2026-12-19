@@ -2,6 +2,7 @@ import { LayoutGrid, Link2 as LinkIcon } from 'lucide-react'
 import { type ChartObjects, createLinkGroup, type LinkGroup } from 'openalgo-charts'
 import type { WorkspaceDocument, WorkspacePane, WorkspacePayload } from 'openalgo-charts/workspace'
 import {
+  type CSSProperties,
   lazy,
   Suspense,
   useCallback,
@@ -74,6 +75,20 @@ import { TradingDock } from '@/components/trading/dock/TradingDock'
 import { GridDividers } from '@/components/trading/GridDividers'
 import { IndicatorTemplates } from '@/components/trading/IndicatorTemplates'
 import { ObjectsPanel } from '@/components/trading/ObjectsPanel'
+import { PhoneTabBar } from '@/components/trading/phone/PhoneTabBar'
+import {
+  dockSlot,
+  PHONE_ACCOUNT,
+  PHONE_BAND,
+  PHONE_DASHBOARD,
+  PHONE_HIDDEN,
+  PHONE_PAGE,
+  PHONE_TOOLBAR_HOST,
+  RAIL_SLOT,
+  WORK_AREA,
+  workMain,
+} from '@/components/trading/phone/phoneStyles'
+import { PHONE_QUERY } from '@/components/trading/phone/phoneViews'
 import { isPanelId, type PanelId, RightRail } from '@/components/trading/RightRail'
 import { LayoutGlyph } from '@/components/trading/shell/LayoutGlyph'
 import {
@@ -101,6 +116,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { type ChartSyncSources, useChartSync } from '@/hooks/useChartSync'
 import { useChartWorkspaceCatalog } from '@/hooks/useChartWorkspaceCatalog'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
 import { PANEL_CHAT_PARAM, readPanelChat } from '@/lib/agent/storedThread'
@@ -369,6 +385,8 @@ function TradingWorkspace({ account }: { account: string | null }) {
    * reason: the books span every symbol, so they belong to no one pane.
    */
   const [dock, setDock] = useState<DockTab | null>(readDockTab)
+  /** A phone draws the tab bar under the work area; every other width keeps the rail and the strip. */
+  const phone = useMediaQuery(PHONE_QUERY)
   /**
    * Which pane a panel click loads into, and whose instrument the watchlist
    * highlights. The first pane until the user touches another, so a click in
@@ -933,7 +951,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
       const closes = escapeTarget({
         dock: dock !== null,
         panel: panel !== null,
-        focusInDock: !!dockEl && dockEl.contains(document.activeElement),
+        // A phone draws an open book over the panel, so the book is the top
+        // layer there wherever focus is, the tab bar included.
+        focusInDock: phone || (!!dockEl && dockEl.contains(document.activeElement)),
       })
       if (closes === 'dock') setDock(null)
       else if (closes === 'panel') setPanel(null)
@@ -943,7 +963,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
     // first, making this handler also close the panel underneath it.
     window.addEventListener('keydown', onKey, { capture: true })
     return () => window.removeEventListener('keydown', onKey, { capture: true })
-  }, [panel, dock, tool])
+  }, [panel, dock, tool, phone])
 
   useEffect(() => {
     localStorage.setItem(SYNC_KEY, JSON.stringify(sync))
@@ -1768,9 +1788,15 @@ function TradingWorkspace({ account }: { account: string | null }) {
     </>
   )
 
+  const accountControls = (
+    <div className={cn('flex shrink-0 items-center gap-1 pr-2 pl-0.5', ACCOUNT_HIT, PHONE_ACCOUNT)}>
+      <AccountControls variant="toolbar" />
+    </div>
+  )
+
   return (
     <ChartOrderBridgeContext.Provider value={orderBridge}>
-      <div className="flex flex-1 flex-col overflow-hidden">
+      <div className={cn('flex flex-1 flex-col overflow-hidden', PHONE_PAGE)}>
         <DraftTape />
         {/* Rail + grid */}
         <div aria-live="polite">
@@ -1809,18 +1835,27 @@ function TradingWorkspace({ account }: { account: string | null }) {
             Analyze, light or dark, the profile menu) sit at the two ends of
             this row instead. They stay put while the chart controls between
             them scroll on a narrow screen. */}
-        <div className={TERMINAL_BAND}>
+        <div className={cn(TERMINAL_BAND, PHONE_BAND)}>
           <Tip tip={{ title: 'Dashboard', sub: 'Leave the terminal for the dashboard' }}>
             <Link
               to="/dashboard"
               aria-label="Dashboard"
-              className={cn(TB_BTN, 'gap-1 max-md:w-7 max-md:px-0 md:pr-2 md:pl-1')}
+              className={cn(
+                TB_BTN,
+                'gap-1 max-md:w-7 max-md:px-0 md:pr-2 md:pl-1',
+                PHONE_DASHBOARD
+              )}
             >
-              <ChromeIcon id="chevron-left" size={16} className="text-text-3" />
+              <ChromeIcon id="chevron-left" size={phone ? 20 : 16} className="text-text-3" />
               <span className="hidden md:inline">Dashboard</span>
             </Link>
           </Tip>
-          <ToolbarDivider />
+          <ToolbarDivider className={PHONE_HIDDEN} />
+          {/* A phone draws the account controls at the end of the first row,
+              above the chart controls, so they come first there and focus
+              follows the screen. The host keeps its place either way, so the
+              toolbar portal is never remounted. */}
+          {phone && accountControls}
           {/* Below 1640 the chart controls can outrun the row and scroll, so
               their right end fades into the band to say there is more; the
               padding behind the fade lets the last control scroll clear of it.
@@ -1828,361 +1863,383 @@ function TradingWorkspace({ account }: { account: string | null }) {
               wider one; the width query stops one pixel short of it. */}
           <div
             ref={setToolbarHost}
-            className="relative h-full min-w-0 flex-1 [&>[role=toolbar]]:h-full max-[1640px]:[&>[role=toolbar]]:pr-8 max-[1640px]:after:pointer-events-none max-[1640px]:after:absolute max-[1640px]:after:inset-y-0 max-[1640px]:after:right-0 max-[1640px]:after:w-8 max-[1640px]:after:bg-linear-to-r max-[1640px]:after:from-transparent max-[1640px]:after:via-canvas max-[1640px]:after:via-50% max-[1640px]:after:to-canvas max-[1640px]:after:content-['']"
+            className={cn(
+              "relative h-full min-w-0 flex-1 [&>[role=toolbar]]:h-full max-[1640px]:[&>[role=toolbar]]:pr-8 max-[1640px]:after:pointer-events-none max-[1640px]:after:absolute max-[1640px]:after:inset-y-0 max-[1640px]:after:right-0 max-[1640px]:after:w-8 max-[1640px]:after:bg-linear-to-r max-[1640px]:after:from-transparent max-[1640px]:after:via-canvas max-[1640px]:after:via-50% max-[1640px]:after:to-canvas max-[1640px]:after:content-['']",
+              PHONE_TOOLBAR_HOST
+            )}
             data-workspace-toolbar
           />
-          <ToolbarDivider />
-          <div className={cn('flex shrink-0 items-center gap-1 pr-2 pl-0.5', ACCOUNT_HIT)}>
-            <AccountControls variant="toolbar" />
-          </div>
+          <ToolbarDivider className={PHONE_HIDDEN} />
+          {!phone && accountControls}
         </div>
-        <main className="flex min-h-0 flex-1" inert={workspace.pending ? true : undefined}>
-          {apiKey && wsUrl && (
-            <DrawingRail
-              folded={!showRail}
-              onFold={() => setShowRail(false)}
-              stats={railStats}
-              latched={latched}
-              onPick={pickTool}
-              onUndo={() => act((t) => t.historyPress('undo'))}
-              onRedo={() => act((t) => t.historyPress('redo'))}
-              onDeleteSelected={() => act((t) => t.removeDrawings(false))}
-              onRemoveAll={() => act((t) => t.requestRemoveAllDrawings())}
-              onSelectAll={() => act((t) => t.selectAllDrawings())}
-              onHideSelected={() => act((t) => t.hideSelectedDrawings())}
-              onLockSelected={() => act((t) => t.styleSelectedDrawing({ locked: true }))}
-              onMagnet={(v) => {
-                setMagnet(v)
-                if (visibleGrid.current)
-                  for (const terminal of visibleGrid.current.terminals.values())
-                    terminal.setMagnet(v)
-              }}
-              onStay={(v) => {
-                setStay(v)
-                if (visibleGrid.current)
-                  for (const terminal of visibleGrid.current.terminals.values())
-                    terminal.setDrawStay(v)
-              }}
-              onShortcut={onDrawKey}
-            />
-          )}
-          <div className="relative min-h-0 min-w-0 flex-1 bg-canvas">
-            {noApiKey ? (
-              <div className={BOOT_STATE}>
-                <p>No API key found for charting.</p>
-                <a href="/apikey" className={BOOT_LINK}>
-                  Generate an API key
-                </a>
-              </div>
-            ) : apiKey && wsUrl && linkGroup ? (
-              <div className="relative h-full">
-                {/* The grid stops above the bottom bar's strip, kept clear from
-                    the first render so nothing moves when the bar arrives. */}
-                {!showRail && (
-                  <DrawingRailTab onUnfold={() => setShowRail(true)} bottom={RAIL_TAB_BOTTOM} />
-                )}
-                <div className="absolute inset-x-0 top-0" style={{ bottom: BOTTOM_BAR_PX }}>
-                  {!workspace.current && (
-                    <div
-                      key="unnamed"
-                      className="grid h-full min-h-0 gap-2 p-2"
-                      style={{
-                        gridTemplateColumns: sizedLayout.cols,
-                        gridTemplateRows: sizedLayout.rows,
-                        gridTemplateAreas: layout.areas,
-                      }}
-                    >
-                      {layout.cells.map((cell, i) => (
-                        <ChartPane
-                          // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a pane's id is its cell position by design (p0, p1, ...); the key is that same id, which the workspace stores and replay addresses
-                          key={`p${i}`}
-                          paneId={`p${i}`}
-                          paneLabel={`Chart ${i + 1}`}
-                          toolbarHost={toolbarHost}
-                          focused={focusedPane === `p${i}`}
-                          apiKey={apiKey}
-                          wsUrl={wsUrl}
-                          style={{ gridArea: cell }}
-                          sharedTool={tool}
-                          sharedMagnet={magnet}
-                          sharedStay={stay}
-                          sharedLatch={latched}
-                          onWorkspaceChange={autosave.changed}
-                          onSetupChange={noteSetupChange}
-                          onReplayStart={startWorkspaceReplay}
-                          workspaceReplay={replaySnapshot}
-                          onBeforeSourceChange={stopWorkspaceReplay}
-                          onFocusPane={focusPane}
-                          onSymbolChange={(id, key) => {
-                            if (!visibleGrid.current) noteSymbol(id, key)
-                          }}
-                          onIntervalChange={() => {
-                            if (!visibleGrid.current) noteChartChanged()
-                          }}
-                          onTerminalChange={noteTerminal}
-                          onObjectsChange={(id, objects) => {
-                            if (!visibleGrid.current) noteObjects(id, objects)
-                          }}
-                          onOpenScriptSource={showScriptSource}
-                          onAlertsReady={(id, view) => {
-                            if (!visibleGrid.current) noteAlerts(id, view)
-                          }}
-                          onAlertFired={noteAlertFired}
-                          onAlertsChanged={() => setAlertRevision((n) => n + 1)}
-                          onDrawStats={(value) => {
-                            if (!visibleGrid.current) onPaneDrawStats(value)
-                          }}
-                          onToggleRail={() => setShowRail((v) => !v)}
-                          railVisible={showRail}
-                          linkGroup={linkGroup}
-                          armed={armed}
-                          transitionLocked={workspace.pending}
-                          layoutPicker={workspaceControls}
-                        />
-                      ))}
-                    </div>
+        {/* The work area: the charts and their panels, then the dock. Its
+            box exists only on a phone, where an open book covers it. */}
+        <div className={WORK_AREA}>
+          <main
+            className={cn('flex min-h-0 flex-1', workMain(dock !== null))}
+            // Where a tablet's panel drawer stops, so the bar stays in reach.
+            style={{ '--chart-bottom-bar': `${BOTTOM_BAR_PX}px` } as CSSProperties}
+            inert={workspace.pending ? true : undefined}
+          >
+            {apiKey && wsUrl && (
+              <DrawingRail
+                folded={!showRail}
+                onFold={() => setShowRail(false)}
+                stats={railStats}
+                latched={latched}
+                onPick={pickTool}
+                onUndo={() => act((t) => t.historyPress('undo'))}
+                onRedo={() => act((t) => t.historyPress('redo'))}
+                onDeleteSelected={() => act((t) => t.removeDrawings(false))}
+                onRemoveAll={() => act((t) => t.requestRemoveAllDrawings())}
+                onSelectAll={() => act((t) => t.selectAllDrawings())}
+                onHideSelected={() => act((t) => t.hideSelectedDrawings())}
+                onLockSelected={() => act((t) => t.styleSelectedDrawing({ locked: true }))}
+                onMagnet={(v) => {
+                  setMagnet(v)
+                  if (visibleGrid.current)
+                    for (const terminal of visibleGrid.current.terminals.values())
+                      terminal.setMagnet(v)
+                }}
+                onStay={(v) => {
+                  setStay(v)
+                  if (visibleGrid.current)
+                    for (const terminal of visibleGrid.current.terminals.values())
+                      terminal.setDrawStay(v)
+                }}
+                onShortcut={onDrawKey}
+              />
+            )}
+            <div className="relative min-h-0 min-w-0 flex-1 bg-canvas">
+              {noApiKey ? (
+                <div className={BOOT_STATE}>
+                  <p>No API key found for charting.</p>
+                  <a href="/apikey" className={BOOT_LINK}>
+                    Generate an API key
+                  </a>
+                </div>
+              ) : apiKey && wsUrl && linkGroup ? (
+                <div className="relative h-full">
+                  {/* The grid stops above the bottom bar's strip, kept clear from
+                      the first render so nothing moves when the bar arrives. */}
+                  {!showRail && (
+                    <DrawingRailTab onUnfold={() => setShowRail(true)} bottom={RAIL_TAB_BOTTOM} />
                   )}
-                  {!workspace.current && layout.cells.length > 1 && !workspace.pending && (
-                    <GridDividers
-                      key={layout.id}
-                      cells={parseAreas(layout.areas)}
-                      weights={gridWeights}
-                      onChange={(weights) => setLiveWeights({ id: layout.id, weights })}
-                      onCommit={keepGridWeights}
-                      onReset={() => keepGridWeights(presetWeights(layout))}
+                  <div className="absolute inset-x-0 top-0" style={{ bottom: BOTTOM_BAR_PX }}>
+                    {!workspace.current && (
+                      <div
+                        key="unnamed"
+                        className="grid h-full min-h-0 gap-2 p-2"
+                        style={{
+                          gridTemplateColumns: sizedLayout.cols,
+                          gridTemplateRows: sizedLayout.rows,
+                          gridTemplateAreas: layout.areas,
+                        }}
+                      >
+                        {layout.cells.map((cell, i) => (
+                          <ChartPane
+                            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- a pane's id is its cell position by design (p0, p1, ...); the key is that same id, which the workspace stores and replay addresses
+                            key={`p${i}`}
+                            paneId={`p${i}`}
+                            paneLabel={`Chart ${i + 1}`}
+                            toolbarHost={toolbarHost}
+                            focused={focusedPane === `p${i}`}
+                            apiKey={apiKey}
+                            wsUrl={wsUrl}
+                            style={{ gridArea: cell }}
+                            sharedTool={tool}
+                            sharedMagnet={magnet}
+                            sharedStay={stay}
+                            sharedLatch={latched}
+                            onWorkspaceChange={autosave.changed}
+                            onSetupChange={noteSetupChange}
+                            onReplayStart={startWorkspaceReplay}
+                            workspaceReplay={replaySnapshot}
+                            onBeforeSourceChange={stopWorkspaceReplay}
+                            onFocusPane={focusPane}
+                            onSymbolChange={(id, key) => {
+                              if (!visibleGrid.current) noteSymbol(id, key)
+                            }}
+                            onIntervalChange={() => {
+                              if (!visibleGrid.current) noteChartChanged()
+                            }}
+                            onTerminalChange={noteTerminal}
+                            onObjectsChange={(id, objects) => {
+                              if (!visibleGrid.current) noteObjects(id, objects)
+                            }}
+                            onOpenScriptSource={showScriptSource}
+                            onAlertsReady={(id, view) => {
+                              if (!visibleGrid.current) noteAlerts(id, view)
+                            }}
+                            onAlertFired={noteAlertFired}
+                            onAlertsChanged={() => setAlertRevision((n) => n + 1)}
+                            onDrawStats={(value) => {
+                              if (!visibleGrid.current) onPaneDrawStats(value)
+                            }}
+                            onToggleRail={() => setShowRail((v) => !v)}
+                            railVisible={showRail}
+                            linkGroup={linkGroup}
+                            armed={armed}
+                            transitionLocked={workspace.pending}
+                            layoutPicker={workspaceControls}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {!workspace.current && layout.cells.length > 1 && !workspace.pending && (
+                      <GridDividers
+                        key={layout.id}
+                        cells={parseAreas(layout.areas)}
+                        weights={gridWeights}
+                        onChange={(weights) => setLiveWeights({ id: layout.id, weights })}
+                        onCommit={keepGridWeights}
+                        onReset={() => keepGridWeights(presetWeights(layout))}
+                      />
+                    )}
+                    {workspace.grids.map((owner) => (
+                      <WorkspaceGrid
+                        key={owner.key}
+                        owner={owner}
+                        active={workspace.current === owner}
+                        toolbarHost={toolbarHost}
+                        focusedPaneId={focusedPane}
+                        apiKey={apiKey}
+                        wsUrl={wsUrl}
+                        sharedTool={tool}
+                        sharedLatch={latched}
+                        transitionLocked={workspace.pending}
+                        armed={armed}
+                        railVisible={showRail}
+                        onToggleRail={() => setShowRail((value) => !value)}
+                        onWorkspaceChange={autosave.changed}
+                        onSetupChange={noteSetupChange}
+                        onReplayStart={startWorkspaceReplay}
+                        workspaceReplay={replaySnapshot}
+                        onBeforeSourceChange={stopWorkspaceReplay}
+                        onFocusPane={focusPane}
+                        onSymbolChange={noteSymbol}
+                        onIntervalChange={noteChartChanged}
+                        onObjectsChange={noteObjects}
+                        onOpenScriptSource={showScriptSource}
+                        onAlertsReady={noteAlerts}
+                        onAlertFired={noteAlertFired}
+                        onAlertsChanged={() => setAlertRevision((n) => n + 1)}
+                        onDrawStats={onPaneDrawStats}
+                        onTerminalChange={(id, terminal) => {
+                          if (visibleGrid.current !== owner) return
+                          if (terminal) terminalsRef.current[id] = terminal
+                          else delete terminalsRef.current[id]
+                          updateReplayMembers()
+                        }}
+                        layoutPicker={workspaceControls}
+                      />
+                    ))}
+                    <WorkspaceReplayBar
+                      snapshot={replaySnapshot}
+                      error={replayError}
+                      ownerLabel={
+                        replaySnapshot.ownerId
+                          ? (paneSymbols[replaySnapshot.ownerId] ?? replaySnapshot.ownerId)
+                          : undefined
+                      }
+                      onScopeChange={(scope) => replayCoordinator.current?.setScope(scope)}
+                      onPlay={(speed) => replayCoordinator.current?.play(speed)}
+                      onPause={() => replayCoordinator.current?.pause()}
+                      onStep={() => replayCoordinator.current?.step()}
+                      onStepBack={() => replayCoordinator.current?.stepBack()}
+                      onSeek={(index) => replayCoordinator.current?.seek(index)}
+                      onStop={requestReplayExit}
+                      confirmExit={confirmReplayExit}
+                      onCancelExit={() => setConfirmReplayExit(false)}
+                      onConfirmExit={stopWorkspaceReplay}
+                      pick={replayPick}
+                      interval={
+                        replaySnapshot.ownerId
+                          ? terminalsRef.current[replaySnapshot.ownerId]?.currentInterval()
+                          : undefined
+                      }
                     />
-                  )}
-                  {workspace.grids.map((owner) => (
-                    <WorkspaceGrid
-                      key={owner.key}
-                      owner={owner}
-                      active={workspace.current === owner}
-                      toolbarHost={toolbarHost}
-                      focusedPaneId={focusedPane}
-                      apiKey={apiKey}
-                      wsUrl={wsUrl}
-                      sharedTool={tool}
-                      sharedLatch={latched}
-                      transitionLocked={workspace.pending}
-                      armed={armed}
-                      railVisible={showRail}
-                      onToggleRail={() => setShowRail((value) => !value)}
-                      onWorkspaceChange={autosave.changed}
-                      onSetupChange={noteSetupChange}
-                      onReplayStart={startWorkspaceReplay}
-                      workspaceReplay={replaySnapshot}
-                      onBeforeSourceChange={stopWorkspaceReplay}
-                      onFocusPane={focusPane}
-                      onSymbolChange={noteSymbol}
-                      onIntervalChange={noteChartChanged}
-                      onObjectsChange={noteObjects}
-                      onOpenScriptSource={showScriptSource}
-                      onAlertsReady={noteAlerts}
-                      onAlertFired={noteAlertFired}
-                      onAlertsChanged={() => setAlertRevision((n) => n + 1)}
-                      onDrawStats={onPaneDrawStats}
-                      onTerminalChange={(id, terminal) => {
-                        if (visibleGrid.current !== owner) return
-                        if (terminal) terminalsRef.current[id] = terminal
-                        else delete terminalsRef.current[id]
-                        updateReplayMembers()
-                      }}
-                      layoutPicker={workspaceControls}
-                    />
-                  ))}
-                  <WorkspaceReplayBar
-                    snapshot={replaySnapshot}
-                    error={replayError}
-                    ownerLabel={
-                      replaySnapshot.ownerId
-                        ? (paneSymbols[replaySnapshot.ownerId] ?? replaySnapshot.ownerId)
-                        : undefined
+                  </div>
+                  <ChartBottomBar
+                    pane={panelTarget}
+                    panes={() =>
+                      Object.values(terminalsRef.current).filter(
+                        (terminal): terminal is TradingTerminal => terminal !== null
+                      )
                     }
-                    onScopeChange={(scope) => replayCoordinator.current?.setScope(scope)}
-                    onPlay={(speed) => replayCoordinator.current?.play(speed)}
-                    onPause={() => replayCoordinator.current?.pause()}
-                    onStep={() => replayCoordinator.current?.step()}
-                    onStepBack={() => replayCoordinator.current?.stepBack()}
-                    onSeek={(index) => replayCoordinator.current?.seek(index)}
-                    onStop={requestReplayExit}
-                    confirmExit={confirmReplayExit}
-                    onCancelExit={() => setConfirmReplayExit(false)}
-                    onConfirmExit={stopWorkspaceReplay}
-                    pick={replayPick}
-                    interval={
-                      replaySnapshot.ownerId
-                        ? terminalsRef.current[replaySnapshot.ownerId]?.currentInterval()
-                        : undefined
-                    }
+                    focusKey={focusedPane}
+                    control={bottomBar}
                   />
                 </div>
-                <ChartBottomBar
-                  pane={panelTarget}
-                  panes={() =>
-                    Object.values(terminalsRef.current).filter(
-                      (terminal): terminal is TradingTerminal => terminal !== null
-                    )
-                  }
-                  focusKey={focusedPane}
-                  control={bottomBar}
-                />
-              </div>
-            ) : (
-              <div className={BOOT_STATE}>Loading charting terminal…</div>
-            )}
-          </div>
+              ) : (
+                <div className={BOOT_STATE}>Loading charting terminal…</div>
+              )}
+            </div>
 
-          {/* Side panels, between the grid and the rail that toggles them.
-              Both are page-level: they act on the focused pane rather than
-              belonging to one, so repeating them per pane would be wrong. */}
-          {apiKey && wsUrl && panel === 'watchlist' && (
-            <Suspense fallback={null}>
-              <WatchlistPanel
-                apiKey={apiKey}
-                onPick={sendToFocusedPane}
-                search={searchFromFocusedPane}
-                activeSymbol={paneSymbols[focusedPane] ?? null}
-              />
-            </Suspense>
-          )}
-          {apiKey && wsUrl && panel === 'options' && (
-            <Suspense fallback={null}>
-              <OptionChainPanel
-                apiKey={apiKey}
-                onPick={sendToFocusedPane}
-                activeSymbol={paneSymbols[focusedPane] ?? null}
-              />
-            </Suspense>
-          )}
-          {apiKey && wsUrl && panel === 'agent' && (
-            <Suspense fallback={null}>
-              <AgentPanel
-                getChartContext={readChartContext}
-                onChartCommand={applyChartCommands}
-                onCaptureChart={captureChart}
-                onMarkBacktest={markBacktest}
-                openConversation={panelChat}
-                onOpened={panelChatOpened}
-              />
-            </Suspense>
-          )}
-          {apiKey && wsUrl && panel === 'alerts' && (
-            <Suspense fallback={null}>
-              <AlertsPanel
-                view={paneAlerts[alertsPaneId] ?? null}
-                log={alertLog}
-                paneLabel={alertsPaneLabel}
-                onEdit={openAlertEditor}
-                onClearLog={clearAlertLog}
-                revision={alertRevision}
-              />
-            </Suspense>
-          )}
-          {apiKey && wsUrl && panel === 'objects' && (
-            <ObjectsPanel model={paneObjects[objectsPaneId] ?? null} paneLabel={objectsPaneLabel} />
-          )}
-          {apiKey && wsUrl && panel === 'data' && (
-            <Suspense fallback={null}>
-              {/* Same pane rule as Objects. A pane builds a new chart and a new
-                  inventory together, so the inventory changing is what brings
-                  the panel onto the new chart. */}
-              <DataWindowPanel
-                chart={
-                  paneObjects[objectsPaneId]
-                    ? (terminalsRef.current[objectsPaneId]?.liveChart() ?? null)
-                    : null
-                }
+            {/* Side panels, between the grid and the rail that toggles them.
+                Both are page-level: they act on the focused pane rather than
+                belonging to one, so repeating them per pane would be wrong. */}
+            {apiKey && wsUrl && panel === 'watchlist' && (
+              <Suspense fallback={null}>
+                <WatchlistPanel
+                  apiKey={apiKey}
+                  onPick={sendToFocusedPane}
+                  search={searchFromFocusedPane}
+                  activeSymbol={paneSymbols[focusedPane] ?? null}
+                />
+              </Suspense>
+            )}
+            {apiKey && wsUrl && panel === 'options' && (
+              <Suspense fallback={null}>
+                <OptionChainPanel
+                  apiKey={apiKey}
+                  onPick={sendToFocusedPane}
+                  activeSymbol={paneSymbols[focusedPane] ?? null}
+                />
+              </Suspense>
+            )}
+            {apiKey && wsUrl && panel === 'agent' && (
+              <Suspense fallback={null}>
+                <AgentPanel
+                  getChartContext={readChartContext}
+                  onChartCommand={applyChartCommands}
+                  onCaptureChart={captureChart}
+                  onMarkBacktest={markBacktest}
+                  openConversation={panelChat}
+                  onOpened={panelChatOpened}
+                />
+              </Suspense>
+            )}
+            {apiKey && wsUrl && panel === 'alerts' && (
+              <Suspense fallback={null}>
+                <AlertsPanel
+                  view={paneAlerts[alertsPaneId] ?? null}
+                  log={alertLog}
+                  paneLabel={alertsPaneLabel}
+                  onEdit={openAlertEditor}
+                  onClearLog={clearAlertLog}
+                  revision={alertRevision}
+                />
+              </Suspense>
+            )}
+            {apiKey && wsUrl && panel === 'objects' && (
+              <ObjectsPanel
+                model={paneObjects[objectsPaneId] ?? null}
                 paneLabel={objectsPaneLabel}
               />
-            </Suspense>
-          )}
-          {apiKey && wsUrl && panel === 'strategies' && (
-            <Suspense fallback={null}>
-              <StrategiesPanel getChartContext={readChartContext} />
-            </Suspense>
-          )}
-          {apiKey && wsUrl && panel === 'backtest' && (
-            <BacktestPanel
-              apiKey={apiKey}
-              // The same reader the assistant uses, for the same reason: a run
-              // is of the instrument and interval on the chart at the moment
-              // Run is pressed, not of whatever this page last rendered with.
-              getChartContext={readChartContext}
-              // Bumped when the focused pane, its instrument or its timeframe
-              // changes, so the panel re-reads the chart when there is something
-              // new to read rather than asking it every second.
-              chartRevision={chartRevision}
-              // The same pane helper every panel uses: the focused one, else any
-              // that is up. A run marks the chart it was a run of.
-              onMarkChart={markBacktest}
-              runFile={backtestFile}
-              onRan={() => setBacktestFile(null)}
-            />
-          )}
-          {apiKey && wsUrl && panel === 'scripts' && (
-            <Suspense fallback={null}>
-              <ScriptPanel
-                // `panelTarget`, not `act`. Both reach a chart, but `act` wants
-                // the pane a toolbar button was pressed over and answers null
-                // until one has been focused, so adding a study did nothing at
-                // all until the trader happened to click the chart first. This is
-                // the helper written for a panel: the focused pane, else any pane
-                // that is up. It is the same one the watchlist and the assistant
-                // use for the same reason.
-                onAddToChart={(indicatorId) => {
-                  const target = panelTarget()
-                  if (!target) return false
-                  void target.addIndicatorById(indicatorId)
-                  return true
-                }}
-                openFile={scriptSource}
-                onOpened={() => setScriptSource(null)}
-                // **Applying a strategy does both halves, because it is one act.**
-                //
-                // A strategy has two things to show and they used to arrive by
-                // different doors. Adding it from the indicator list drew its
-                // plots and gave it a legend row and a settings dialog, and drew
-                // no trades. Applying it from the editor marked every entry and
-                // exit on the price, and drew no lines and no legend, so there
-                // was nothing on the chart to open settings on or to remove. A
-                // trader wanting both had to do both, and had no way of knowing
-                // that.
-                //
-                // So this adds it to the chart and runs it. The study is what
-                // carries the name, the band and the settings; the run is what
-                // knows the trades, because an order is not a marker the language
-                // declares and only the report has them.
-                onBacktest={(file) => {
-                  const pane = panelTarget()
-                  if (!pane) return false
-                  // The plots first, so the legend is there while the run works.
-                  // A strategy that will not register is not a reason to refuse
-                  // the run: the marks are the half a trader asked for by name.
-                  void pane.addIndicatorById(idForScript(file))
-                  setBacktestFile(file)
-                  setPanel('backtest')
-                  return true
-                }}
+            )}
+            {apiKey && wsUrl && panel === 'data' && (
+              <Suspense fallback={null}>
+                {/* Same pane rule as Objects. A pane builds a new chart and a new
+                    inventory together, so the inventory changing is what brings
+                    the panel onto the new chart. */}
+                <DataWindowPanel
+                  chart={
+                    paneObjects[objectsPaneId]
+                      ? (terminalsRef.current[objectsPaneId]?.liveChart() ?? null)
+                      : null
+                  }
+                  paneLabel={objectsPaneLabel}
+                />
+              </Suspense>
+            )}
+            {apiKey && wsUrl && panel === 'strategies' && (
+              <Suspense fallback={null}>
+                <StrategiesPanel getChartContext={readChartContext} />
+              </Suspense>
+            )}
+            {apiKey && wsUrl && panel === 'backtest' && (
+              <BacktestPanel
+                apiKey={apiKey}
+                // The same reader the assistant uses, for the same reason: a run
+                // is of the instrument and interval on the chart at the moment
+                // Run is pressed, not of whatever this page last rendered with.
+                getChartContext={readChartContext}
+                // Bumped when the focused pane, its instrument or its timeframe
+                // changes, so the panel re-reads the chart when there is something
+                // new to read rather than asking it every second.
+                chartRevision={chartRevision}
+                // The same pane helper every panel uses: the focused one, else any
+                // that is up. A run marks the chart it was a run of.
+                onMarkChart={markBacktest}
+                runFile={backtestFile}
+                onRan={() => setBacktestFile(null)}
               />
-            </Suspense>
+            )}
+            {apiKey && wsUrl && panel === 'scripts' && (
+              <Suspense fallback={null}>
+                <ScriptPanel
+                  // `panelTarget`, not `act`. Both reach a chart, but `act` wants
+                  // the pane a toolbar button was pressed over and answers null
+                  // until one has been focused, so adding a study did nothing at
+                  // all until the trader happened to click the chart first. This is
+                  // the helper written for a panel: the focused pane, else any pane
+                  // that is up. It is the same one the watchlist and the assistant
+                  // use for the same reason.
+                  onAddToChart={(indicatorId) => {
+                    const target = panelTarget()
+                    if (!target) return false
+                    void target.addIndicatorById(indicatorId)
+                    return true
+                  }}
+                  openFile={scriptSource}
+                  onOpened={() => setScriptSource(null)}
+                  // **Applying a strategy does both halves, because it is one act.**
+                  //
+                  // A strategy has two things to show and they used to arrive by
+                  // different doors. Adding it from the indicator list drew its
+                  // plots and gave it a legend row and a settings dialog, and drew
+                  // no trades. Applying it from the editor marked every entry and
+                  // exit on the price, and drew no lines and no legend, so there
+                  // was nothing on the chart to open settings on or to remove. A
+                  // trader wanting both had to do both, and had no way of knowing
+                  // that.
+                  //
+                  // So this adds it to the chart and runs it. The study is what
+                  // carries the name, the band and the settings; the run is what
+                  // knows the trades, because an order is not a marker the language
+                  // declares and only the report has them.
+                  onBacktest={(file) => {
+                    const pane = panelTarget()
+                    if (!pane) return false
+                    // The plots first, so the legend is there while the run works.
+                    // A strategy that will not register is not a reason to refuse
+                    // the run: the marks are the half a trader asked for by name.
+                    void pane.addIndicatorById(idForScript(file))
+                    setBacktestFile(file)
+                    setPanel('backtest')
+                    return true
+                  }}
+                />
+              </Suspense>
+            )}
+
+            {apiKey && wsUrl && (
+              <div className={RAIL_SLOT}>
+                <RightRail active={panel} onSelect={setPanel} />
+              </div>
+            )}
+          </main>
+
+          {/* The bottom dock: orders, positions and trades across every symbol.
+              Under the rails and the side panel, full width, because the books
+              are the workspace's and not one pane's. */}
+          {apiKey && wsUrl && (
+            <div className={dockSlot(dock !== null)}>
+              <TradingDock
+                tab={dock}
+                onTabChange={setDock}
+                apiKey={apiKey}
+                onPick={sendToFocusedPane}
+                activeSymbol={paneSymbols[focusedPane] ?? null}
+                tradingLocked={tradingLocked}
+                bridge={orderBridge}
+              />
+            </div>
           )}
-
-          {apiKey && wsUrl && <RightRail active={panel} onSelect={setPanel} />}
-        </main>
-
-        {/* The bottom dock: orders, positions and trades across every symbol.
-            Under the rails and the side panel, full width, because the books
-            are the workspace's and not one pane's. */}
-        {apiKey && wsUrl && (
-          <TradingDock
-            tab={dock}
-            onTabChange={setDock}
-            apiKey={apiKey}
-            onPick={sendToFocusedPane}
-            activeSymbol={paneSymbols[focusedPane] ?? null}
-            tradingLocked={tradingLocked}
-            bridge={orderBridge}
-          />
+        </div>
+        {phone && apiKey && wsUrl && (
+          <PhoneTabBar panel={panel} dock={dock} onPanelChange={setPanel} onDockChange={setDock} />
         )}
       </div>
     </ChartOrderBridgeContext.Provider>
