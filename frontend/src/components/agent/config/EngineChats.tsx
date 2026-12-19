@@ -50,7 +50,7 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
             be turned on for chats.
           </p>
           {engine.confinement_reason ? (
-            <p className="text-sm text-destructive">{engine.confinement_reason}</p>
+            <p className="text-sm text-loss">{engine.confinement_reason}</p>
           ) : null}
         </div>
       )

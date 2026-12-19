@@ -30,7 +30,7 @@ export function McpViewsSwitch({ connector }: { connector: McpConnector }) {
         </Label>
         <p
           role={save.isError ? 'alert' : undefined}
-          className={save.isError ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}
+          className={save.isError ? 'text-xs text-loss' : 'text-xs text-muted-foreground'}
         >
           {save.isError
             ? mcpErrorMessage(save.error, `OpenAlgo could not change ${connector.title}'s views.`)

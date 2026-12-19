@@ -152,7 +152,7 @@ export function SpendLimitRow() {
         </p>
         <UnpricedNote count={limit.unpriced} />
         {limit.problem ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm text-loss">
             {limit.problem}
           </p>
         ) : null}

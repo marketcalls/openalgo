@@ -146,7 +146,7 @@ function PairTelegram({ running }: { running: boolean }) {
         </Button>
       )}
       {make.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(make.error, 'Could not make a code')}
         </p>
       ) : null}
@@ -203,7 +203,7 @@ function TurnOnWhatsApp({ device }: { device: ChannelListing['whatsapp'] | null 
         Turn on WhatsApp
       </Button>
       {turnOn.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(turnOn.error, 'Could not turn on WhatsApp')}
         </p>
       ) : null}
@@ -242,17 +242,18 @@ function EndButton({ kind, label }: { kind: Kind; label: string }) {
   })
   return (
     <>
+      {/* Unpair and Turn off both end the link to the app (decision 18). */}
       <Button
         type="button"
         size="sm"
-        variant="outline"
+        variant="danger-outline"
         onClick={() => end.mutate()}
         disabled={end.isPending}
       >
         {label}
       </Button>
       {end.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(end.error, `Could not ${label.toLowerCase()} ${APP_NAME[kind]}`)}
         </p>
       ) : null}
@@ -285,7 +286,7 @@ function AnswerSwitch({ kind, enabled }: { kind: Kind; enabled: boolean }) {
           : `Paused: messages from ${APP_NAME[kind]} start nothing, and each gets one reply saying so. Turn on to answer again.`}
       </p>
       {save.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(save.error, `Could not change answering in ${APP_NAME[kind]}`)}
         </p>
       ) : null}
@@ -316,7 +317,7 @@ function TradingSwitch({ kind, trading }: { kind: Kind; trading: boolean }) {
         above. Each order still waits for you to {HOW_TO_APPROVE[kind]}.
       </p>
       {save.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(save.error, `Could not change trading from ${APP_NAME[kind]}`)}
         </p>
       ) : null}

@@ -92,7 +92,7 @@ export function FollowUpDefaultRow() {
         question the bot is waiting on.
       </p>
       {shown ? (
-        <p role="alert" className="px-4 pb-4 text-sm text-destructive">
+        <p role="alert" className="px-4 pb-4 text-sm text-loss">
           {shown}
         </p>
       ) : null}
