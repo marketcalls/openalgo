@@ -9,9 +9,10 @@ import {
   MessageCircle,
   ShieldCheck,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import { DraftTape } from '@/components/layout/DraftTape'
+import { PlateTitle } from '@/components/sign-in/SignInFrame'
 import {
   ACTION,
   FIELD,
@@ -19,6 +20,7 @@ import {
   FORM_STACK,
   LEAD,
   PANEL_TITLE,
+  RULE,
 } from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -230,21 +232,27 @@ export default function Login() {
   // Show loading while checking setup
   if (isCheckingSetup) {
     return (
-      <SignInFrame>
-        <div className="flex flex-1 items-center justify-center">
-          <Spinner size={32} className="text-text-2" />
-        </div>
-      </SignInFrame>
+      <LoginFrame>
+        <Spinner size={32} className="text-text-2" />
+      </LoginFrame>
     )
   }
 
   return (
-    <SignInFrame>
-      <SignInSplit
-        panelFirst
-        panel={
+    <LoginFrame>
+      {/* The form comes first in the page, so it leads on a phone and takes the
+          first Tab; from 1024 it sits at the right of the welcome. */}
+      <div className="flex w-full max-w-6xl flex-col items-center gap-8 lg:flex-row-reverse lg:justify-between lg:gap-16">
+        <section
+          aria-label="Sign in"
+          className={cn(
+            'w-full max-w-md border border-line bg-surface px-4 py-6 md:px-8 md:py-8',
+            RULE
+          )}
+        >
           <div className={FORM_STACK}>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col items-center gap-1 text-center">
+              <img src="/logo.png" alt="OpenAlgo" className="mb-3 size-16" />
               <div className={cn(PANEL_TITLE, 'text-foreground')}>Welcome Back</div>
               <div className="text-sm leading-5 text-text-2">Sign in to your OpenAlgo account</div>
             </div>
@@ -385,8 +393,9 @@ export default function Login() {
               </form>
             )}
           </div>
-        }
-        head={
+        </section>
+
+        <div className="flex max-w-xl flex-1 flex-col items-center gap-6 text-center lg:items-start lg:text-left">
           <div className="flex flex-col gap-3 lg:gap-4">
             <PlateTitle className="text-text-2">
               Welcome to <span className="text-foreground">OpenAlgo</span>
@@ -395,10 +404,8 @@ export default function Login() {
               Your complete trading ecosystem. Chart, analyze, trade and automate, all in one place.
             </p>
           </div>
-        }
-        rest={
-          <div className="flex flex-col gap-6">
-            <Alert>
+          <div className="flex w-full flex-col items-center gap-6 lg:items-start">
+            <Alert className="text-left">
               <Info />
               <AlertTitle>First Time User?</AlertTitle>
               <AlertDescription className="text-text-2">
@@ -406,7 +413,7 @@ export default function Login() {
               </AlertDescription>
             </Alert>
 
-            <div className="grid grid-cols-2 gap-2 md:flex">
+            <div className="grid w-full grid-cols-2 gap-2 md:flex md:w-auto">
               <Button variant="outline" className={ACTION} asChild>
                 <a
                   href="https://github.com/marketcalls/openalgo"
@@ -425,8 +432,24 @@ export default function Login() {
               </Button>
             </div>
           </div>
-        }
-      />
-    </SignInFrame>
+        </div>
+      </div>
+    </LoginFrame>
+  )
+}
+
+/**
+ * The sign-in page as main laid it out: the welcome and the form side by side
+ * from 1024, centred on the screen, with no band above (the form carries the
+ * mark). The Analyzer tape still runs along the top.
+ */
+function LoginFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col bg-canvas text-foreground">
+      <DraftTape />
+      <main className="flex flex-1 items-center justify-center px-4 py-8 md:px-6 md:py-12">
+        {children}
+      </main>
+    </div>
   )
 }
