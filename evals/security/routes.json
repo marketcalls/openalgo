@@ -599,6 +599,7 @@
     "python_strategy_bp.new_strategy /python/new": {"methods": ["GET", "POST"], "auth": "session", "csrf": "protected"},
     "python_strategy_bp.save_strategy /python/save/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
     "python_strategy_bp.schedule_strategy_route /python/schedule/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
+    "python_strategy_bp.set_execution_mode /python/execution-mode/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
     "python_strategy_bp.start_strategy /python/start/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
     "python_strategy_bp.status /python/status": {"methods": ["GET"], "auth": "session"},
     "python_strategy_bp.stop_strategy /python/stop/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},

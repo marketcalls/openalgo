@@ -202,6 +202,15 @@ class HostedModes(unittest.TestCase):
         self.assertFalse(self.host.start_strategy_process("a")[0])
         self.host.subprocess.Popen.assert_not_called()
 
+    def test_mode_owner_comes_from_session(self):
+        del self.host.STRATEGY_CONFIGS["legacy"]["user_id"]
+        body = {"execution_mode": "sandbox", "user_id": "other"}
+        url = "/python/execution-mode/legacy"
+        self.assertEqual(self.app.test_client().post(url, json=body).status_code, 401)
+        self.assertEqual(self.client.post(url, json=body).status_code, 200)
+        self.host.load_configs()
+        self.assertEqual(self.host.STRATEGY_CONFIGS["legacy"]["user_id"], "owner")
+
     def test_validation_and_rollback(self):
         self.assertEqual(self.change("a", "unsafe").status_code, 400)
         self.host.STRATEGY_CONFIGS["b"]["user_id"] = "other"

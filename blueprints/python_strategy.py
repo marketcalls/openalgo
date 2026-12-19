@@ -2342,8 +2342,8 @@ def set_execution_mode(strategy_id):
             return jsonify(status="error", message="Stop the strategy before changing mode"), 409
         previous = config.copy()
         config.update(mode_fields(mode))
-        if not config.get("user_id"):
-            config["user_id"] = user
+        # Ownership was verified under this lock. Bind legacy entries to the session too.
+        config["user_id"] = user
         if not save_configs():
             config.clear()
             config.update(previous)
