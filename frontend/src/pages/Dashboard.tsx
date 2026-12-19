@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
+import { LG_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { onModeChange } from '@/stores/themeStore'
 
@@ -68,7 +69,7 @@ function getPnLColor(value: string | number): string {
 }
 
 // From 1024 the funds sit in one row in the source's order.
-const WIDE = '(min-width: 1024px)'
+const WIDE = LG_UP_QUERY
 
 /** A Quick Access tile: a grid cell from 768 up, a 56-high row on a phone. */
 function QuickAccessTile({

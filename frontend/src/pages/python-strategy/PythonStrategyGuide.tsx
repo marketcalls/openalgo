@@ -4,6 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
+import { LG_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { GuideFaq } from './guide/GuideFaq'
 import { CodeBlock, GuideSection, StepNumber } from './guide/GuideParts'
@@ -12,7 +13,7 @@ import { PyBand } from './parts/PyBand'
 import { LINK, PRE, RULE, TABLE, TABLE_WRAP } from './parts/styles'
 
 /** From 1024 the guide reads in two columns; below that, one column in source order. */
-const TWO_COLUMNS = '(min-width: 1024px)'
+const TWO_COLUMNS = LG_UP_QUERY
 
 /*
  * The two variable tables read as list rows below 1280, where the reference

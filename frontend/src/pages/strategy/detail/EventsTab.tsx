@@ -10,9 +10,9 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { formatIst, type StrategyEvent } from '@/types/strategy_module'
-import { PHONE } from './detailFormat'
 import { PhoneRow } from './detailParts'
 
 /** An event as a phone row: its kind and severity, then the time, then the message. */
@@ -39,7 +39,7 @@ function EventPhoneRow({ event }: { event: StrategyEvent }) {
 }
 
 export function EventsTab({ events }: { events: StrategyEvent[] }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   if (events.length === 0) {
     return (
       <div className={cn('border-line border-b py-12 text-center', RULE)}>

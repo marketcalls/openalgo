@@ -719,7 +719,7 @@ export default function OIRange() {
           Below 1400 the range band takes two rows, so the chart leaves room for both. */}
       <div
         className={cn(
-          'relative h-[460px] min-w-0 md:h-[max(26rem,calc(100dvh-16.5rem))] min-[1400px]:h-[max(26rem,calc(100dvh-14.75rem))]',
+          'relative h-[460px] min-w-0 md:h-[max(26rem,calc(100dvh-var(--frame-h)-11.75rem))] min-[1400px]:h-[max(26rem,calc(100dvh-var(--frame-h)-10rem))]',
           PLOT_MODEBAR
         )}
         style={PLOT_MODEBAR_GLYPHS}

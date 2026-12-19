@@ -10,9 +10,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 
 interface SearchResult {
   symbol: string
@@ -89,9 +89,6 @@ function formatHistoryLabel(e: SearchHistoryEntry): string {
 /** A hairline that turns dashed in Analyzer. */
 const RULE = '[--tw-border-style:var(--rule-style)]'
 
-/** Tailwind's md: below 768 the form is one column with Search Symbol last. */
-const PHONE = '(max-width: 47.98rem)'
-
 /** Section labels over a group of fields. */
 const MICRO =
   'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
@@ -102,12 +99,9 @@ const NATIVE_SELECT =
 
 /**
  * The page reaches the status strip, so the two lower panels and the hairline
- * between them run to the bottom; the frame above it is 76 high with the side
- * rail and 117 with the top bar.
+ * between them run to the bottom of the space the frame leaves (--frame-h).
  */
-function bodyHeight(nav: string): string {
-  return nav === 'top' ? 'md:min-h-[calc(100dvh-117px)]' : 'md:min-h-[calc(100dvh-76px)]'
-}
+const BODY_HEIGHT = 'md:min-h-[calc(100dvh-var(--frame-h))]'
 
 /** One panel's title band. */
 function PanelHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
@@ -137,10 +131,10 @@ function TipRow({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default function Token() {
-  const nav = useThemeStore((state) => state.nav)
-  // Search Symbol is drawn beside Exchange from 768 and under every field on a
-  // phone; it is mounted where it is drawn so Tab follows the screen.
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the form is one column: Search Symbol is drawn beside Exchange
+  // from 768 and under every field on a phone, and it is mounted where it is
+  // drawn so Tab follows the screen.
+  const phone = useMediaQuery(PHONE_QUERY)
   const { allExchanges, fnoExchanges, isCrypto } = useSupportedExchanges()
   const navigate = useNavigate()
   const [symbol, setSymbol] = useState('')
@@ -520,7 +514,7 @@ export default function Token() {
   )
 
   return (
-    <div data-page-flush className={cn('flex min-w-0 flex-col', bodyHeight(nav))}>
+    <div data-page-flush className={cn('flex min-w-0 flex-col', BODY_HEIGHT)}>
       {/* The top bar carries the title; the heading stays for the page outline. */}
       <h1 className="sr-only">Symbol Search</h1>
       <div

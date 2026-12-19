@@ -51,6 +51,7 @@ import {
   useOptionChainLive,
 } from '@/hooks/useOptionChainLive'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { LG_UP_QUERY, TABLET_UP_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { serverSentence } from '@/lib/serverSentence'
 import {
   type ChainIdentity,
@@ -82,7 +83,6 @@ import type { Direction, StrategyTemplate } from '@/lib/strategyTemplates'
 import { normalizeExpiryCode } from '@/lib/templateResolution'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 function optionExchangeFor(exchange: string): string {
@@ -1696,22 +1696,17 @@ export default function StrategyBuilder() {
   )
 
   // The payoff plot's height follows the room each layout gives the analysis column.
-  const desktopLayout = useMediaQuery('(min-width: 80rem)')
-  const tabletLayout = useMediaQuery('(min-width: 64rem)')
-  const portraitLayout = useMediaQuery('(min-width: 48rem)')
+  const desktopLayout = useMediaQuery(XL_UP_QUERY)
+  const tabletLayout = useMediaQuery(LG_UP_QUERY)
+  const portraitLayout = useMediaQuery(TABLET_UP_QUERY)
   const payoffHeight = desktopLayout ? 440 : tabletLayout ? 330 : portraitLayout ? 300 : 260
-  // From 1024 the workspace fills the window under the frame: the side rail's
-  // top bar and status strip take 76, the classic top bar with its title band 117.
-  const nav = useThemeStore((s) => s.nav)
 
+  // From 1024 the workspace fills the window under the frame (--frame-h).
   return (
     <div
       data-testid="strategy-builder-page"
       data-page-flush
-      className={cn(
-        'flex w-full min-w-0 max-w-full flex-col overflow-x-clip lg:min-h-[600px]',
-        nav === 'top' ? 'lg:h-[calc(100dvh-117px)]' : 'lg:h-[calc(100dvh-76px)]'
-      )}
+      className="flex w-full min-w-0 max-w-full flex-col overflow-x-clip lg:h-[calc(100dvh-var(--frame-h))] lg:min-h-[600px]"
     >
       {/* The top bar carries the title; the page keeps its one h1 for assistive technology. */}
       <h1 className="sr-only">Strategy Builder</h1>

@@ -14,7 +14,6 @@ import { formatPrice } from '@/components/developer/streamFormat'
 import { RULE } from '@/components/developer/streamStyles'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 interface OrderUpdate {
@@ -50,12 +49,9 @@ interface LogEntry {
  * strip: Order Updates takes the height that is left and scrolls inside,
  * with the console at the foot. Below that the page scrolls.
  */
-function bodyHeight(nav: string): string {
-  return nav === 'top' ? 'lg:h-[calc(100dvh-117px)]' : 'lg:h-[calc(100dvh-76px)]'
-}
+const BODY_HEIGHT = 'lg:h-[calc(100dvh-var(--frame-h))]'
 
 export default function WebSocketOrder() {
-  const nav = useThemeStore((s) => s.nav)
   // Connection state - INDEPENDENT WebSocket (dedicated order-update stream)
   const [isConnected, setIsConnected] = useState(false)
   const [isConnecting, setIsConnecting] = useState(false)
@@ -320,7 +316,7 @@ export default function WebSocketOrder() {
   )
 
   return (
-    <div data-page-flush className={cn('flex flex-col', bodyHeight(nav))}>
+    <div data-page-flush className={cn('flex flex-col', BODY_HEIGHT)}>
       <h1 className="sr-only">Order Stream</h1>
       <StreamBand
         tag="WS"

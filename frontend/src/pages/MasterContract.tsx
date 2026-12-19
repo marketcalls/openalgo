@@ -8,6 +8,7 @@ import { Spinner } from '@/components/ui/page-loader'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { BELOW_XL_QUERY, PHONE_QUERY, TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -77,9 +78,8 @@ function formatDuration(seconds: number | null): string {
 /** A hairline that turns dashed in Analyzer. */
 const RULE = '[--tw-border-style:var(--rule-style)]'
 
-/** Tailwind's md and xl: below 768 is a phone, 768 to 1279 lays the panels two up. */
-const PHONE = '(max-width: 47.98rem)'
-const TWO_UP = '(min-width: 48rem) and (max-width: 79.98rem)'
+/** Below 768 is a phone; 768 to 1279 lays the panels two up. */
+const TWO_UP = `${TABLET_UP_QUERY} and ${BELOW_XL_QUERY}`
 
 /** Labels over figures. */
 const MICRO =
@@ -172,7 +172,7 @@ export default function MasterContract() {
   // The boards order the header buttons and the panels differently by width;
   // each is mounted once in the order it is drawn, so Tab and a screen reader
   // follow the screen.
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const twoUp = useMediaQuery(TWO_UP)
 
   const fetchStatus = useCallback(async () => {

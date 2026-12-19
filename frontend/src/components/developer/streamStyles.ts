@@ -8,13 +8,6 @@
 export const RULE = '[--tw-border-style:var(--rule-style)]'
 
 /**
- * Tailwind's md. Where a phone draws a band's parts in another order than the
- * desktop row, the page renders them in the order drawn at each width, so the
- * keyboard and a screen reader meet them as they are seen.
- */
-export const MD_UP = '(min-width: 48rem)'
-
-/**
  * A larger touch target for the shared 16 x 28 Switch below 768, drawn by an
  * invisible ::after over the control itself (44 x 44).
  */

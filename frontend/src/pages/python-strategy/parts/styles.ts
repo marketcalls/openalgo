@@ -20,17 +20,6 @@ export const BAND_BUTTON = 'h-11 px-3 md:h-9 xl:h-8 xl:px-[11px]'
 /** A field: 44 on a phone, where every tap target reaches 44, and 36 from 768. */
 export const FIELD = 'h-11 md:h-9'
 
-/*
- * The exchange control stays the native select the tests and the operating
- * system's picker read; it takes the SelectTrigger look and a drawn chevron.
- */
-export const NATIVE_SELECT =
-  'border-edge bg-raised text-foreground h-11 w-full min-w-0 appearance-none truncate rounded-md border pr-8 pl-[9px] text-base transition-colors outline-none md:h-9 md:text-sm focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
-
-/** The chevron drawn over the native select's right end. */
-export const SELECT_CHEVRON =
-  'text-text-3 pointer-events-none absolute top-1/2 right-2 size-4 -translate-y-1/2'
-
 export const FIELD_HINT = 'text-text-2 text-xs leading-4'
 
 export const FIELD_ERROR = 'text-loss text-xs leading-4'

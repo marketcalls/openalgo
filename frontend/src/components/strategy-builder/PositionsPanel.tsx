@@ -3,11 +3,15 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { type KeyValueItem, KeyValueList } from '@/components/ui/key-value-list'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { BELOW_XL_QUERY, LG_UP_QUERY } from '@/lib/breakpoints'
 import { isLegClosed, isLegExecutable, type StrategyLeg, strikeMoneyness } from '@/lib/strategyMath'
 import { formatIndian } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
 import { aggregatePositionGreeks, type LegGreeks } from './GreeksTab'
 import { MICRO_LABEL, moneynessTagClass, RULE, sideChipClass } from './tags'
+
+/** 1024 to 1279. */
+const TABLET_LANDSCAPE = `${LG_UP_QUERY} and ${BELOW_XL_QUERY}`
 
 export interface PositionsPanelProps {
   legs: StrategyLeg[]
@@ -91,7 +95,7 @@ export function PositionsPanel({
   const executableCount = legs.filter(isLegExecutable).length
   // Tablet landscape, where this panel is the left column and has to show the
   // legs, Greeks, metrics and breakevens above the actions in one screen.
-  const tablet = useMediaQuery('(min-width: 64rem) and (max-width: 79.98rem)')
+  const tablet = useMediaQuery(TABLET_LANDSCAPE)
 
   // Risk / Reward — meaningful only when both ends are finite and on opposite
   // sides of zero. Unlimited strategies have no defined ratio.

@@ -21,6 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { rowKeyMap } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
 import {
@@ -31,7 +32,7 @@ import {
   type ReconciledBrokerTrade,
   type Strategy,
 } from '@/types/strategy_module'
-import { brokerBookRunId, brokerNumber, PHONE } from './detailFormat'
+import { brokerBookRunId, brokerNumber } from './detailFormat'
 import { PhoneLine, PhoneRow, RowSymbol } from './detailParts'
 
 // Broker books first, strategy audit after: the broker is the authority on
@@ -178,7 +179,7 @@ function AuditTradePhoneRow({ trade }: { trade: DerivedTrade }) {
 }
 
 function LocalOrderAudit({ orders }: { orders: Order[] }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   if (orders.length === 0) return null
   return (
     <StratPanel
@@ -240,7 +241,7 @@ function LocalOrderAudit({ orders }: { orders: Order[] }) {
 
 function LocalTradeAudit({ orders, loading }: { orders: Order[]; loading: boolean }) {
   const trades = useMemo(() => deriveTrades(orders), [orders])
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   if (orders.length === 0 && !loading) return null
   return (
     <StratPanel
@@ -354,7 +355,7 @@ export function OrdersTab({
   loading: boolean
   active: boolean
 }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const runId = brokerBookRunId(strategy, live, lastRunId)
   const broker = useBrokerBook(
     strategy.id,
@@ -507,7 +508,7 @@ export function TradesTab({
   loading: boolean
   active: boolean
 }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const runId = brokerBookRunId(strategy, live, lastRunId)
   const broker = useBrokerBook(
     strategy.id,

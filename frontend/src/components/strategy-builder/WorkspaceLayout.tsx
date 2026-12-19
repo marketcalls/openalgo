@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { LG_UP_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { RULE } from './tags'
 
@@ -63,8 +64,8 @@ export function WorkspaceLayout({
   legCount,
 }: WorkspaceLayoutProps) {
   const [chosen, setChosen] = useState<LeftPanel>('positions')
-  const twoColumns = useMediaQuery('(min-width: 64rem)')
-  const threeColumns = useMediaQuery('(min-width: 80rem)')
+  const twoColumns = useMediaQuery(LG_UP_QUERY)
+  const threeColumns = useMediaQuery(XL_UP_QUERY)
   const hasLegs = positions !== null
   // Positions does not exist before the first leg, so the switch opens on the Library then.
   const panel: LeftPanel = !hasLegs && chosen === 'positions' ? 'library' : chosen

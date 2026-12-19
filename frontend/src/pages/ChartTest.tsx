@@ -18,7 +18,7 @@
 import { ChartCandlestick, Search, X } from 'lucide-react'
 import { type Chart, createChart, type SeriesApi } from 'openalgo-charts'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { MD_UP, RULE } from '@/components/developer/streamStyles'
+import { RULE } from '@/components/developer/streamStyles'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/select'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { readJsonReply } from '@/lib/jsonReply'
 import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { cn } from '@/lib/utils'
@@ -539,7 +540,7 @@ function LiveChart({
   }, [ltp, ts])
 
   const up = last != null && refPrice != null ? last >= refPrice : true
-  const wide = useMediaQuery(MD_UP)
+  const wide = useMediaQuery(TABLET_UP_QUERY)
 
   // The note wraps rather than truncates, so a long history error stays readable.
   // From 768 it sits after the exchange; a phone draws it on a second line, so

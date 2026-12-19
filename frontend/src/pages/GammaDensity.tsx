@@ -527,7 +527,7 @@ function ChartPanel({
 }) {
   return (
     <ToolPanel title={title} meta={subtitle}>
-      <div className="h-[420px] min-w-0 lg:h-[max(360px,calc(100dvh-20rem))]">
+      <div className="h-[420px] min-w-0 lg:h-[max(360px,calc(100dvh-var(--frame-h)-15.25rem))]">
         {isLoading ? (
           <ToolChartState loading>Loading…</ToolChartState>
         ) : hasData ? (

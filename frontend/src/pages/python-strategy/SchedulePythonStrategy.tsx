@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronDown, Clock, Info } from 'lucide-react'
+import { AlertTriangle, Clock, Info } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
 import { cn } from '@/lib/utils'
@@ -14,7 +15,7 @@ import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
 import { DayChips } from './parts/DayChips'
 import { PyBand } from './parts/PyBand'
-import { FIELD, FIELD_HINT, INSET, NATIVE_SELECT, RULE, SELECT_CHEVRON } from './parts/styles'
+import { FIELD, FIELD_HINT, INSET, RULE } from './parts/styles'
 import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
 
 // The quick picks: three equal 44 targets on a phone, 36 on a tablet, 28 on desktop.
@@ -211,25 +212,22 @@ export default function SchedulePythonStrategy() {
             {/* Exchange */}
             <div className="flex min-w-0 flex-col gap-2 lg:row-span-3">
               <Label htmlFor="exchange">Exchange</Label>
-              <div className="relative">
-                <select
-                  id="exchange"
-                  value={exchange}
-                  onChange={(e) => {
-                    setExchange(e.target.value)
-                    // Moving a strategy to CRYPTO offers it the full day by default.
-                    if (e.target.value === CRYPTO_EXCHANGE_VALUE) setRunAllDay(true)
-                  }}
-                  className={NATIVE_SELECT}
-                >
-                  {exchanges.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown aria-hidden="true" className={SELECT_CHEVRON} />
-              </div>
+              <NativeSelect
+                id="exchange"
+                value={exchange}
+                onChange={(e) => {
+                  setExchange(e.target.value)
+                  // Moving a strategy to CRYPTO offers it the full day by default.
+                  if (e.target.value === CRYPTO_EXCHANGE_VALUE) setRunAllDay(true)
+                }}
+                className={FIELD}
+              >
+                {exchanges.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </NativeSelect>
               <p className={FIELD_HINT}>
                 {isCrypto
                   ? 'CRYPTO trades 24/7. Run the strategy around the clock, or limit it to set hours.'

@@ -17,7 +17,6 @@ import { SkeletonRows, SummaryStrip } from '@/components/books-b/BookParts'
 import {
   MICRO,
   MISSING,
-  PHONE_QUERY,
   PHONE_TOOL,
   RULE,
   sideVariant,
@@ -49,6 +48,7 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { useAlertStore } from '@/stores/alertStore'
 import { showToast } from '@/utils/toast'

@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import Plot from '@/lib/Plot3D'
 import {
   PLOT_MODEBAR,
@@ -71,7 +72,7 @@ export default function VolSurface() {
   const isDark = mode === 'dark' || isAnalyzer
   // From 768 the IV % bar stands at the right; a phone lays it flat under the
   // surface, so the surface keeps the full width.
-  const wide = useMediaQuery('(min-width: 48rem)')
+  const wide = useMediaQuery(TABLET_UP_QUERY)
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -312,10 +313,7 @@ export default function VolSurface() {
   )
 
   return (
-    <div
-      data-page-flush
-      className="flex min-h-[calc(100dvh-7.25rem-env(safe-area-inset-bottom))] flex-col md:min-h-[calc(100dvh-4.75rem)]"
-    >
+    <div data-page-flush className="flex min-h-[calc(100dvh-var(--frame-h))] flex-col">
       <h1 className="sr-only">Vol Surface</h1>
       <ToolBand>
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>

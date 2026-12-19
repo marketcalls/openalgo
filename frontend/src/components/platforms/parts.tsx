@@ -4,7 +4,6 @@ import { Link } from 'react-router'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 
 /*
  * Parts shared by the Platforms family: /platforms, /tradingview, /gocharting
@@ -23,18 +22,14 @@ export const TABLET = 'md:max-xl:h-9 md:max-xl:px-[15px] md:max-xl:text-sm'
 
 /**
  * The page's root: edge to edge in the frame (data-page-flush). With `fill`
- * the body reaches the status strip from 1024 up, so a column hairline runs
- * to it; the classic top bar adds a 40 title row and its edge above the body.
+ * the body reaches the status strip from 1024 up, the space the frame leaves
+ * (--frame-h), so a column hairline runs to it.
  */
 export function PageRoot({ fill = false, children }: { fill?: boolean; children: ReactNode }) {
-  const nav = useThemeStore((state) => state.nav)
   return (
     <div
       data-page-flush
-      className={cn(
-        'flex min-w-0 flex-col',
-        fill && (nav === 'top' ? 'lg:min-h-[calc(100dvh-117px)]' : 'lg:min-h-[calc(100dvh-76px)]')
-      )}
+      className={cn('flex min-w-0 flex-col', fill && 'lg:min-h-[calc(100dvh-var(--frame-h))]')}
     >
       {children}
     </div>

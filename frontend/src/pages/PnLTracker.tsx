@@ -553,13 +553,13 @@ export default function PnLTracker() {
               </span>
             </div>
           </div>
-          {/* The chart fills what the screen leaves below the band and figures,
-              never shorter than 420 from 768 up; 320 on a phone. Below 1024
-              the figures take two rows, so the chart gives up the second. */}
+          {/* The chart fills what the frame (--frame-h) leaves below the band
+              and figures, never shorter than 420 from 768 up; 320 on a phone.
+              Below 1024 the figures take two rows, so the chart gives up the second. */}
           <div
             ref={chartContainerRef}
             data-pnl-chart=""
-            className="relative h-80 md:h-[max(420px,calc(100dvh-377px))] lg:h-[max(420px,calc(100dvh-284px))]"
+            className="relative h-80 md:h-[max(420px,calc(100dvh-var(--frame-h)-301px))] lg:h-[max(420px,calc(100dvh-var(--frame-h)-208px))]"
           />
         </section>
       </div>

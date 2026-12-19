@@ -18,7 +18,6 @@ import { LogViewer } from '@/components/ui/log-viewer'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { type NavStyle, useThemeStore } from '@/stores/themeStore'
 import type { LogContent, LogFile, PythonStrategy } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
 import { PyBand } from './parts/PyBand'
@@ -28,12 +27,10 @@ import { BAND_BUTTON, INSET, RULE } from './parts/styles'
 const LOG_ACTION = 'h-11 flex-1 px-3 text-sm md:h-9 md:flex-none xl:h-6 xl:px-[7px] xl:text-xs'
 
 /**
- * From 1024 the page fills to the status strip. The frame above it is 76 high
- * with the side rail and 117 with the top bar, which adds the page heading row.
+ * From 1024 the page fills to the status strip: the height the frame leaves
+ * (--frame-h) under either navigation.
  */
-function fillHeight(nav: NavStyle) {
-  return nav === 'top' ? 'lg:h-[calc(100dvh-117px)]' : 'lg:h-[calc(100dvh-76px)]'
-}
+const FILL_HEIGHT = 'lg:h-[calc(100dvh-var(--frame-h))]'
 
 export default function PythonStrategyLogs() {
   const { strategyId } = useParams<{ strategyId: string }>()
@@ -46,7 +43,6 @@ export default function PythonStrategyLogs() {
   const [clearing, setClearing] = useState(false)
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
   const [autoRefresh, setAutoRefresh] = useState(true)
-  const nav = useThemeStore((s) => s.nav)
 
   const fetchData = async () => {
     if (!strategyId) return
@@ -190,7 +186,7 @@ export default function PythonStrategyLogs() {
 
   if (loading) {
     return (
-      <div data-page-flush className={cn('flex min-w-0 flex-col', fillHeight(nav))}>
+      <div data-page-flush className={cn('flex min-w-0 flex-col', FILL_HEIGHT)}>
         <PyBand title="Strategy Logs" back context={<Skeleton className="h-4 w-40" />} />
         <div
           aria-hidden="true"
@@ -208,7 +204,7 @@ export default function PythonStrategyLogs() {
   }
 
   return (
-    <div data-page-flush className={cn('flex min-w-0 flex-col lg:min-h-[32rem]', fillHeight(nav))}>
+    <div data-page-flush className={cn('flex min-w-0 flex-col lg:min-h-[32rem]', FILL_HEIGHT)}>
       {/* The name wraps rather than hiding; below 1024 the actions take a row of their own
           so the name always has the width of the band. */}
       <PyBand

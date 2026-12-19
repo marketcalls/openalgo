@@ -87,6 +87,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -267,9 +268,6 @@ function getDateFromPreset(months: number): string {
 /** A hairline that turns dashed in Analyzer. */
 const RULE = '[--tw-border-style:var(--rule-style)]'
 
-/** Tailwind's md: below 768 the page is laid out for a phone. */
-const PHONE = '(max-width: 47.98rem)'
-
 /** A job's status word with its dot: working is text-2, never the accent. */
 const JOB_STATUS_PILL = {
   pending: 'status-working',
@@ -320,7 +318,8 @@ export default function Historify() {
   const [showLogoutDialog, setShowLogoutDialog] = useState(false)
   // The Watchlist tab and its download bar are laid out differently on a
   // phone; each part is mounted in the order it is drawn so Tab follows the screen.
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the page is laid out for a phone.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // Core state
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([])

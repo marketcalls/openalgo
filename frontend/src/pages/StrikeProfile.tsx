@@ -712,8 +712,9 @@ export default function StrikeProfile() {
   const look = useMemo(() => plotLook(mode, appMode), [mode, appMode])
 
   return (
-    // From 1280 the panes fill the page down to the status strip and their tables scroll inside
-    <div data-page-flush className="flex flex-col xl:h-[calc(100dvh-4.75rem)]">
+    // From 1280 the panes fill the page down to the status strip (the space the frame
+    // leaves, --frame-h) and their tables scroll inside
+    <div data-page-flush className="flex flex-col xl:h-[calc(100dvh-var(--frame-h))]">
       <h1 className="sr-only">Strike Profile</h1>
       {/* On a phone the controls pair up in DOM order, so the expiry count reads whole */}
       <ToolBand className="grid-cols-2">

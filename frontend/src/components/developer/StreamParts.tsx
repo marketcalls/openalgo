@@ -5,11 +5,11 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
 import { Switch } from '@/components/ui/switch'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
   CONSOLE_TONE,
   type ConsoleTone,
-  MD_UP,
   MICRO,
   PANEL_HEAD,
   PILL_PLATE,
@@ -70,7 +70,10 @@ export function StreamBand({
   onConnect,
   onDisconnect,
 }: StreamBandProps) {
-  const wide = useMediaQuery(MD_UP)
+  // Where a phone draws the band's parts in another order than the desktop row,
+  // they render in the order drawn at each width, so the keyboard and a screen
+  // reader meet them as they are seen.
+  const wide = useMediaQuery(TABLET_UP_QUERY)
   const tagPart = (
     <Badge key="tag" variant="secondary" className="font-mono">
       {tag}

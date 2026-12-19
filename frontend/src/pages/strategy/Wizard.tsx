@@ -36,7 +36,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { PHONE_QUERY } from '@/lib/breakpoints'
+import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
   allowedProductsForLegs,
@@ -88,7 +88,7 @@ import { UnderlyingSearchField } from './wizard/UnderlyingSearchField'
 // From 1280 the form sits in two columns: setup on the left, legs and risk on
 // the right. The Scheduler moves to the left column there, and stays last
 // below it, so the reading order always matches the screen.
-const WIDE = '(min-width: 1280px)'
+const WIDE = XL_UP_QUERY
 
 /** A tab the wizard knows, or the default when a stored value is unfamiliar. */
 function asTab(value: string | undefined): UniverseTab {

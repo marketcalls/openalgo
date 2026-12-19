@@ -49,10 +49,10 @@ import { Spinner } from '@/components/ui/page-loader'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { formatIst, type RunMode, type Strategy, universeTabLabel } from '@/types/strategy_module'
 import { showToast } from '@/utils/toast'
-import { PHONE } from './detail/detailFormat'
 import { ConfirmDialog } from './detail/detailParts'
 import { EventsTab } from './detail/EventsTab'
 import { HistoryTab } from './detail/HistoryTab'
@@ -155,7 +155,7 @@ export default function StrategyDetail() {
   const numId = Number(strategyId)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
 
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [confirmKill, setConfirmKill] = useState(false)

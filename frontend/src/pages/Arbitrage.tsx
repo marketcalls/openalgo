@@ -25,6 +25,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/co
 import { Switch } from '@/components/ui/switch'
 import { useMarketDataContextOptional } from '@/contexts/MarketDataContext'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { MarketDataManager, type SymbolData } from '@/lib/MarketDataManager'
 import { serverSentence } from '@/lib/serverSentence'
 import { useAuthStore } from '@/stores/authStore'
@@ -171,7 +172,7 @@ export default function Arbitrage() {
   const [onlyLiquid, setOnlyLiquid] = useState(false)
   // From 768 the filters sit in a band and the pairs in a table; a phone gets
   // a Filters sheet and one list row per pair.
-  const wide = useMediaQuery('(min-width: 48rem)')
+  const wide = useMediaQuery(TABLET_UP_QUERY)
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   // Live tick store (ref to avoid re-rendering on every tick)

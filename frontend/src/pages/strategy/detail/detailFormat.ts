@@ -5,11 +5,7 @@ import {
   type StrategyLiveState,
   type StrategyLiveStatus,
 } from '@/api/strategy_module'
-import { PHONE_QUERY } from '@/lib/breakpoints'
 import type { Strategy } from '@/types/strategy_module'
-
-/** Below 768 the detail tables become list rows and the header actions take the full width. */
-export const PHONE = PHONE_QUERY
 
 /**
  * One cell of a stat strip. Each cell draws its right and bottom hairline as a

@@ -62,6 +62,7 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { BELOW_LG_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -146,7 +147,7 @@ const MICRO =
   'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 // Below 1024 (tablet portrait and phone) the tables become list rows. The test setup's
 // matchMedia answers false, so a test sees the tables.
-const LIST_ROWS = '(max-width: 1023.98px)'
+const LIST_ROWS = BELOW_LG_QUERY
 const MISSING = <span className="text-text-3">--</span>
 // A row near its threshold keeps its tint under the pointer.
 const TINT = 'bg-loss-soft hover:bg-loss-soft'

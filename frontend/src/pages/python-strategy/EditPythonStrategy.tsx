@@ -29,7 +29,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import { type NavStyle, useThemeStore } from '@/stores/themeStore'
 import type { PythonStrategy, PythonStrategyContent } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
 import { PyBand } from './parts/PyBand'
@@ -37,12 +36,10 @@ import { StrategyStatusPill } from './parts/StrategyStatusPill'
 import { BAND_BUTTON, INSET, MICRO, RULE } from './parts/styles'
 
 /**
- * From 768 the page fills to the status strip. The frame above it is 76 high
- * with the side rail and 117 with the top bar, which adds the page heading row.
+ * From 768 the page fills to the status strip: the height the frame leaves
+ * (--frame-h) under either navigation.
  */
-function fillHeight(nav: NavStyle) {
-  return nav === 'top' ? 'md:h-[calc(100dvh-117px)]' : 'md:h-[calc(100dvh-76px)]'
-}
+const FILL_HEIGHT = 'md:h-[calc(100dvh-var(--frame-h))]'
 
 export default function EditPythonStrategy() {
   const { strategyId } = useParams<{ strategyId: string }>()
@@ -57,7 +54,6 @@ export default function EditPythonStrategy() {
   const [isFullscreen, setIsFullscreen] = useState(false)
   // From 768 the actions follow the desktop order; a phone puts Save beside the run control.
   const tabletUp = useMediaQuery(TABLET_UP_QUERY)
-  const nav = useThemeStore((s) => s.nav)
 
   const hasChanges = code !== originalCode
   const isRunning = strategy?.status === 'running'
@@ -235,7 +231,7 @@ export default function EditPythonStrategy() {
 
   if (loading) {
     return (
-      <div data-page-flush className={cn('flex min-w-0 flex-col', fillHeight(nav))}>
+      <div data-page-flush className={cn('flex min-w-0 flex-col', FILL_HEIGHT)}>
         <PyBand title="Edit Strategy" back context={<Skeleton className="h-4 w-56" />} />
         <div aria-hidden="true" className="flex min-h-0 flex-1 flex-col gap-3 p-3 xl:p-4">
           <Skeleton className="h-4 w-80 max-w-full" />
@@ -401,7 +397,7 @@ export default function EditPythonStrategy() {
   )
 
   return (
-    <div data-page-flush className={cn('flex min-w-0 flex-col md:min-h-[32rem]', fillHeight(nav))}>
+    <div data-page-flush className={cn('flex min-w-0 flex-col md:min-h-[32rem]', FILL_HEIGHT)}>
       <h1 className="sr-only">{isRunning ? 'View' : 'Edit'} Strategy</h1>
       {/* Band: the way back, the script, and its actions */}
       <div

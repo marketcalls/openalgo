@@ -61,8 +61,9 @@ export default function LogsIndex() {
   ]
 
   return (
-    // Full bleed inside the frame; from 768 the six tiles fill the body down to the status strip.
-    <div data-page-flush className="flex min-w-0 flex-col md:min-h-[calc(100dvh-4.75rem)]">
+    // Full bleed inside the frame; from 768 the six tiles fill the body down to the status
+    // strip, the space the frame leaves (--frame-h).
+    <div data-page-flush className="flex min-w-0 flex-col md:min-h-[calc(100dvh-var(--frame-h))]">
       <div
         className={cn(
           'border-line bg-surface flex items-center border-b px-3 py-3 md:min-h-12 md:py-2 xl:px-4',

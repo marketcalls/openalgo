@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
 import { TABLET_UP_QUERY } from '@/lib/breakpoints'
@@ -15,15 +16,7 @@ import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
 import { DayChips } from './parts/DayChips'
 import { PyBand } from './parts/PyBand'
-import {
-  FIELD,
-  FIELD_ERROR,
-  FIELD_HINT,
-  INSET,
-  NATIVE_SELECT,
-  RULE,
-  SELECT_CHEVRON,
-} from './parts/styles'
+import { FIELD, FIELD_ERROR, FIELD_HINT, INSET, RULE } from './parts/styles'
 import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
 
 const EXAMPLE_STRATEGY = `"""
@@ -360,21 +353,18 @@ export default function NewPythonStrategy() {
             {/* Exchange Section */}
             <div className="flex flex-col gap-2">
               <Label htmlFor="exchange">Exchange</Label>
-              <div className="relative">
-                <select
-                  id="exchange"
-                  value={exchange}
-                  onChange={(e) => handleExchangeChange(e.target.value)}
-                  className={NATIVE_SELECT}
-                >
-                  {exchanges.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown aria-hidden="true" className={SELECT_CHEVRON} />
-              </div>
+              <NativeSelect
+                id="exchange"
+                value={exchange}
+                onChange={(e) => handleExchangeChange(e.target.value)}
+                className={FIELD}
+              >
+                {exchanges.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </NativeSelect>
               <p className={FIELD_HINT}>
                 Drives the holiday calendar and effective trading window for this strategy. Each
                 exchange has its own holiday list and per-date session timings (e.g. MCX may run a

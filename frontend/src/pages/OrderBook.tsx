@@ -26,7 +26,6 @@ import {
   MICRO,
   MISSING,
   ORDER_STATUS_TONE,
-  PHONE_QUERY,
   PHONE_TOOL,
   PIN,
   PIN_SYMBOL,
@@ -79,6 +78,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { type OrderEventType, useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 // Note: AlertDialog still used for Cancel All Orders
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'

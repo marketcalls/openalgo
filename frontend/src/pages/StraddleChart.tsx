@@ -534,10 +534,7 @@ export default function StraddleChart() {
   // ── Render ────────────────────────────────────────────────────
 
   return (
-    <div
-      data-page-flush
-      className="flex min-h-[calc(100dvh-7.25rem-env(safe-area-inset-bottom))] flex-col md:min-h-[calc(100dvh-4.75rem)]"
-    >
+    <div data-page-flush className="flex min-h-[calc(100dvh-var(--frame-h))] flex-col">
       <h1 className="sr-only">Straddle Chart</h1>
       <ToolBand>
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>

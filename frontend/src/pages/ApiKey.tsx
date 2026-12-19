@@ -22,7 +22,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { quotedName } from '@/lib/deviceText'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
-import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 // One panel of the tiling: a hairline under it and none around it.
@@ -37,20 +36,10 @@ const COLUMNS =
 // the status strip and it needs no rule of its own below.
 const PLAYGROUND = cn(PANEL, 'lg:border-b-0 lg:border-l')
 
-/**
- * The page fills the body between the top bar and the status strip from 1024:
- * the 48 top bar and the 28 strip in the side rail frame; the 48 bar with its
- * 1 rule, the 40 title row and the strip under the classic top bar.
- */
-function bodyHeight(nav: string): string {
-  return cn(
-    'flex flex-col',
-    nav === 'top' ? 'lg:min-h-[calc(100dvh-117px)]' : 'lg:min-h-[calc(100dvh-76px)]'
-  )
-}
+/** From 1024 the page fills the body between the top bar and the status strip (--frame-h). */
+const BODY = 'flex flex-col lg:min-h-[calc(100dvh-var(--frame-h))]'
 
 export default function ApiKey() {
-  const nav = useThemeStore((s) => s.nav)
   const [apiKey, setApiKey] = useState<string | null>(null)
   const [hasApiKey, setHasApiKey] = useState(false)
   const [showApiKey, setShowApiKey] = useState(false)
@@ -214,7 +203,7 @@ export default function ApiKey() {
 
   if (isLoading) {
     return (
-      <div data-page-flush className={bodyHeight(nav)}>
+      <div data-page-flush className={BODY}>
         <div className={COLUMNS}>
           <div className="flex flex-col">
             <Card className={PANEL}>
@@ -255,7 +244,7 @@ export default function ApiKey() {
   }
 
   return (
-    <div data-page-flush className={bodyHeight(nav)}>
+    <div data-page-flush className={BODY}>
       <div className={COLUMNS}>
         <div className="flex flex-col">
           {/* API Key Management */}

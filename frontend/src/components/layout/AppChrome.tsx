@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { MobileBottomNav } from './MobileBottomNav'
@@ -9,11 +10,23 @@ import { SideRail } from './SideRail'
 import { StatusStrip } from './StatusStrip'
 import { TopBar } from './TopBar'
 
-// Tailwind v4's xl: the rail opens to 240 from here and starts folded below.
-const WIDE = '(min-width: 80rem)'
-
 // Clears the fixed bottom bar and the phone's home indicator.
 const ABOVE_BOTTOM_BAR = 'pb-[calc(3.5rem+env(safe-area-inset-bottom))]'
+
+/**
+ * The height the frame takes from the viewport, set as --frame-h on the frame's
+ * root so a flush page that fills the screen sizes itself with
+ * calc(100dvh - var(--frame-h)) and fits under either navigation. From 768 it
+ * is the 48 bar and the 28 status strip; the classic top bar adds its 1px rule
+ * and the 40 title row. On a phone it is the app bar (48, or 49 with the top
+ * bar's rule) and the space kept above the bottom bar. Only the frame that
+ * scrolls with the document and keeps the bottom bar sets it: a fill frame's
+ * page takes its height from the flex column instead.
+ */
+const FRAME_HEIGHT = {
+  rail: '[--frame-h:calc(7.25rem+env(safe-area-inset-bottom))] md:[--frame-h:4.75rem]',
+  top: '[--frame-h:calc(7.25rem+1px+env(safe-area-inset-bottom))] md:[--frame-h:calc(7.25rem+1px)]',
+} as const
 
 interface AppChromeProps {
   children: ReactNode
@@ -64,7 +77,8 @@ export function AppChrome({
 }: AppChromeProps) {
   const nav = useThemeStore((state) => state.nav)
   const [menuOpen, setMenuOpen] = useState(false)
-  const wide = useMediaQuery(WIDE)
+  // From Tailwind's xl the rail opens to 240; below it starts folded.
+  const wide = useMediaQuery(XL_UP_QUERY)
   // Until the trader folds or opens the rail it follows the screen width, and
   // pages that want the width start it folded; after that it stays as they left it.
   const railChoice = useThemeStore((state) => state.railExpanded)
@@ -73,7 +87,13 @@ export function AppChrome({
   const rail = nav === 'rail'
 
   return (
-    <div className={cn('flex bg-canvas', fill ? 'min-h-0 flex-1' : 'min-h-dvh')}>
+    <div
+      className={cn(
+        'flex bg-canvas',
+        fill ? 'min-h-0 flex-1' : 'min-h-dvh',
+        !fill && bottomBar && FRAME_HEIGHT[nav]
+      )}
+    >
       {rail && (
         <SideRail
           expanded={railExpanded}

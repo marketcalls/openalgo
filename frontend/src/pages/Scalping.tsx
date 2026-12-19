@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
+import { signTone } from '@/components/books-a/bookStyles'
 import { LegQuote } from '@/components/scalping/LegQuote'
 import { ScalpBooks } from '@/components/scalping/ScalpBooks'
 import { ScalpCharts } from '@/components/scalping/ScalpCharts'
@@ -19,14 +20,7 @@ import {
   KeysHint,
 } from '@/components/scalping/ScalpParts'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
-import {
-  CONTROL_H,
-  DIVIDER,
-  MICRO,
-  RULE,
-  signTone,
-  TRIGGER_H,
-} from '@/components/scalping/scalpLook'
+import { CONTROL_H, DIVIDER, MICRO, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -41,7 +35,7 @@ import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
-import { PHONE_QUERY } from '@/lib/breakpoints'
+import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
@@ -119,7 +113,7 @@ const REFRESH_THROTTLE_MS = 400
 
 // The terminal's look. Phones get list rows and a pinned order dock; from
 // 1280 up each quote carries its own SL button on its title line.
-const WIDE = '(min-width: 80rem)'
+const WIDE = XL_UP_QUERY
 
 // The feed badge's variants, as the pill's dot tones.
 const FEED_TONE: Record<'default' | 'secondary' | 'destructive', FeedTone> = {

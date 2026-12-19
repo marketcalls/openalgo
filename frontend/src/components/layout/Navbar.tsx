@@ -9,6 +9,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { isActiveRoute, navItems } from '@/config/navigation'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { LG_UP_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { AccountControls } from './AccountControls'
 import { NavMenuSheet } from './NavMenuSheet'
@@ -27,8 +28,7 @@ const TAB_CURRENT =
 
 // Literal class names, so Tailwind sees them when it scans this file.
 const COLLAPSE = { lg: 'hidden lg:flex', xl: 'hidden xl:flex' } as const
-// Tailwind v4's lg and xl breakpoints.
-const BREAKPOINT_QUERY = { lg: '(min-width: 64rem)', xl: '(min-width: 80rem)' } as const
+const BREAKPOINT_QUERY = { lg: LG_UP_QUERY, xl: XL_UP_QUERY } as const
 
 interface NavbarProps {
   /**

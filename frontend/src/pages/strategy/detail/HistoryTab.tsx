@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { rowKeyMap } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
 import {
@@ -22,7 +23,7 @@ import {
   pnlToneClass,
   type Run,
 } from '@/types/strategy_module'
-import { PHONE, STAT_CELL } from './detailFormat'
+import { STAT_CELL } from './detailFormat'
 import { PhoneLine, PhoneRow, RowSymbol, Stat, StatStrip } from './detailParts'
 
 type ModeFilter = 'all' | 'live' | 'sandbox'
@@ -159,7 +160,7 @@ function RunPhoneRow({ run }: { run: Run }) {
 }
 
 export function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all')
 
   const allTrips = useMemo(() => buildRoundTrips(orders), [orders])

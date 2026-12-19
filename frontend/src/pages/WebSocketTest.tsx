@@ -12,14 +12,14 @@ import {
 } from '@/components/developer/StreamParts'
 import { SymbolsPanel } from '@/components/developer/SymbolsPanel'
 import { formatPrice } from '@/components/developer/streamFormat'
-import { MD_UP, RULE } from '@/components/developer/streamStyles'
+import { RULE } from '@/components/developer/streamStyles'
 import { Button } from '@/components/ui/button'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 interface SearchResult {
@@ -84,18 +84,15 @@ const BODY_GRID = cn(
   "xl:grid-cols-[360px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)_180px] xl:[grid-template-areas:'controls_cards''console_cards''console_orders']"
 )
 
-/** The 48 top bar and the 28 strip in the side rail frame; the classic top bar adds its 40 title row and a rule. */
-function bodyHeight(nav: string): string {
-  return nav === 'top' ? 'xl:h-[calc(100dvh-117px)]' : 'xl:h-[calc(100dvh-76px)]'
-}
+/** From 1280 the page is the height the frame leaves (--frame-h), and its panels scroll inside. */
+const BODY_HEIGHT = 'xl:h-[calc(100dvh-var(--frame-h))]'
 
 interface WebSocketTestProps {
   depthLevel?: number
 }
 
 export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
-  const nav = useThemeStore((s) => s.nav)
-  const wide = useMediaQuery(MD_UP)
+  const wide = useMediaQuery(TABLET_UP_QUERY)
   const { user } = useAuthStore()
   const { tradingExchanges } = useSupportedExchanges()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
@@ -730,7 +727,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
   )
 
   return (
-    <div data-page-flush className={cn('flex flex-col', bodyHeight(nav))}>
+    <div data-page-flush className={cn('flex flex-col', BODY_HEIGHT)}>
       <h1 className="sr-only">WebSocket Console</h1>
       <StreamBand
         tag={depthLevel > 5 ? `DEPTH ${depthLevel}` : 'TEST'}

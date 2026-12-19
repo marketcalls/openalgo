@@ -429,7 +429,7 @@ export default function OITracker() {
       {/* Chart: Plotly sets the title in the panel's 40 header, drawn here as a hairline. */}
       <div
         className={cn(
-          'relative h-[440px] min-w-0 md:h-[max(26rem,calc(100dvh-11.75rem))]',
+          'relative h-[440px] min-w-0 md:h-[max(26rem,calc(100dvh-var(--frame-h)-7rem))]',
           PLOT_MODEBAR
         )}
         style={PLOT_MODEBAR_GLYPHS}

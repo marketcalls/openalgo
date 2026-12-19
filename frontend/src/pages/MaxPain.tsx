@@ -423,7 +423,7 @@ export default function MaxPain() {
       {/* Chart: the legend's one word sits in the panel's header, drawn here as a hairline. */}
       <div
         className={cn(
-          'relative h-[460px] min-w-0 md:h-[max(26rem,calc(100dvh-12.25rem))] [&_.legend]:-translate-x-[9px] [&_.legendsymbols]:hidden',
+          'relative h-[460px] min-w-0 md:h-[max(26rem,calc(100dvh-var(--frame-h)-7.5rem))] [&_.legend]:-translate-x-[9px] [&_.legendsymbols]:hidden',
           PLOT_MODEBAR
         )}
         style={PLOT_MODEBAR_GLYPHS}

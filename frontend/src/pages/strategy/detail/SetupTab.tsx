@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import {
   defaultQtyMode,
   isDerivativeExchange,
@@ -20,7 +21,6 @@ import {
   type Strategy,
   universeTabLabel,
 } from '@/types/strategy_module'
-import { PHONE } from './detailFormat'
 import { PhoneLine, PhoneRow, RiskRow, RowSymbol } from './detailParts'
 
 /**
@@ -143,7 +143,7 @@ function BatchLegPhoneRow({ leg, strategy }: { leg: Leg; strategy: Strategy }) {
 
 export function SetupTab({ strategy }: { strategy: Strategy }) {
   const navigate = useNavigate()
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const isStopped = strategy.status !== 'running'
   const isSignal = strategy.strategy_kind === 'signal'
   const scheduler = strategy.scheduler

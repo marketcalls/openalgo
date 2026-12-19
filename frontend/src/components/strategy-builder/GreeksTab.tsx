@@ -9,6 +9,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import type { StrategyLeg } from '@/lib/strategyMath'
 import { formatIndian } from '@/lib/trading/format'
 import { cn } from '@/lib/utils'
@@ -92,7 +93,7 @@ interface GreeksRow {
 export function GreeksTab({ legs, greeksByLeg, formatCurrency }: GreeksTabProps) {
   const [currencyValues, setCurrencyValues] = useState(false)
   // Below 768 the six columns do not fit, so each leg reads as two lines.
-  const phone = useMediaQuery('(max-width: 47.98rem)')
+  const phone = useMediaQuery(PHONE_QUERY)
   const positional = aggregatePositionGreeks(legs, greeksByLeg)
   const formatThetaOrVega = (value: number | null) => {
     if (value === null || !Number.isFinite(value)) return '--'

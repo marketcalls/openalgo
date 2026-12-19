@@ -9,8 +9,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import type { Leg, RiskUnit, Strategy } from '@/types/strategy_module'
-import { PHONE } from './detailFormat'
 import { PhoneLine, PhoneRow, RiskRow } from './detailParts'
 
 /**
@@ -72,7 +72,7 @@ function LegRiskPhoneRow({ leg }: { leg: Leg }) {
 }
 
 export function RiskTab({ strategy }: { strategy: Strategy }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   return (
     <div className="flex flex-col">
       <StratPanel

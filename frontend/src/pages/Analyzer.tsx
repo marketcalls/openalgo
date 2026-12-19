@@ -19,7 +19,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { PHONE_QUERY } from '@/lib/breakpoints'
+import { BELOW_LG_QUERY, PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 
 interface ApiRequest {
@@ -58,7 +58,7 @@ interface AnalyzerData {
 
 // Below 1024 the requests are list rows; below 768 the date form moves into the Filters sheet.
 // The test setup answers every media query false, so tests see the table and the inline form.
-const LIST_ROWS = '(max-width: 1023.98px)'
+const LIST_ROWS = BELOW_LG_QUERY
 
 // Hairlines that turn dashed in Analyzer.
 const RULE = '[--tw-border-style:var(--rule-style)]'

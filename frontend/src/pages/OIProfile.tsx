@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import Plot from '@/lib/Plot2D'
 import {
   lakhCroreTicks,
@@ -100,7 +101,7 @@ export default function OIProfile() {
   // interest in lakh and crore; crypto keeps Plotly's own K and M.
   const indianFigures = !isCrypto
   // From 768 the three panes sit side by side; a phone shows one at a time
-  const wide = useMediaQuery('(min-width: 48rem)')
+  const wide = useMediaQuery(TABLET_UP_QUERY)
   const [phonePane, setPhonePane] = useState('futures')
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
@@ -473,10 +474,7 @@ export default function OIProfile() {
   }, [profileData, themeColors, wide, phonePane, indianFigures])
 
   return (
-    <div
-      data-page-flush
-      className="flex min-h-[calc(100dvh-7.25rem-env(safe-area-inset-bottom))] flex-col md:min-h-[calc(100dvh-4.75rem)]"
-    >
+    <div data-page-flush className="flex min-h-[calc(100dvh-var(--frame-h))] flex-col">
       <h1 className="sr-only">OI Profile</h1>
       <ToolBand>
         {/* Exchange */}

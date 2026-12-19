@@ -61,12 +61,6 @@ export const PHONE_TOOL =
 // Band buttons on a tablet are 36 high, as page actions are there.
 export const TABLET_TOOL = 'md:max-xl:h-9'
 
-/*
- * The phone width the band lays out for. The band mounts a group in one place
- * per width, so keyboard and screen-reader order follow what is drawn.
- */
-export { PHONE_QUERY } from '@/lib/breakpoints'
-
 /**
  * The status pill's tone per status. Open and trigger pending are both
  * working; the warning dot tells a stop waiting for its trigger apart.

@@ -65,6 +65,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { BELOW_LG_QUERY } from '@/lib/breakpoints'
 import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { cn } from '@/lib/utils'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
@@ -321,7 +322,7 @@ export default function HealthMonitor() {
   const mode = useThemeStore((state) => state.mode)
   const appMode = useThemeStore((state) => state.appMode)
   // Below 1024 the tables read as rows; the test environment answers false and keeps the tables.
-  const listRows = useMediaQuery('(max-width: 1023.98px)')
+  const listRows = useMediaQuery(BELOW_LG_QUERY)
 
   // Fetch all data
   const fetchData = async (displayToast = false) => {

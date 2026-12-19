@@ -21,13 +21,6 @@ export const TRIGGER_H =
 /** A short vertical divider between toolbar and settings groups, desktop and tablet. */
 export const DIVIDER = 'hidden h-[18px] w-px shrink-0 bg-line md:block'
 
-/** Profit for a gain, loss for a loss, text for a flat zero. */
-export function signTone(value: number): string {
-  if (value > 0) return 'text-profit'
-  if (value < 0) return 'text-loss'
-  return 'text-foreground'
-}
-
 type StatusVariant =
   | 'status-done'
   | 'status-working'

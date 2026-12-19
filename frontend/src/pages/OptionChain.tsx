@@ -667,7 +667,7 @@ export default function OptionChain() {
           )}
 
           {/* The chain scrolls under its own header from the tablet up */}
-          <div className="md:[&_[data-slot=table-container]]:max-h-[calc(100dvh-15.5rem)]">
+          <div className="md:[&_[data-slot=table-container]]:max-h-[calc(100dvh-var(--frame-h)-10.75rem)]">
             <Table
               className="w-full table-fixed md:min-w-[calc(5rem+var(--chain-cols)*(max(var(--chain-value),2.875rem)+0.5rem))] min-[88rem]:min-w-[calc(5rem+var(--chain-cols)*(max(var(--chain-value),3.25rem)+1rem))]"
               style={chainWidth}

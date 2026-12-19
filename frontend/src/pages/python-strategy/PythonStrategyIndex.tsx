@@ -38,6 +38,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import type { MasterContractStatus, PythonStrategy } from '@/types/python-strategy'
 import { CRYPTO_EXCHANGE_VALUE, SCHEDULE_DAYS, STATUS_LABELS } from '@/types/python-strategy'
@@ -63,7 +64,7 @@ const ROW_GRID = cn(
  * below that the band sits above the actions. The band is placed in the
  * document where it is drawn, so its Clear follows the screen for Tab.
  */
-const ONE_LINE_ROWS = '(min-width: 1280px)'
+const ONE_LINE_ROWS = XL_UP_QUERY
 
 // Row actions: 44 on a phone, 36 on a tablet, 24 on desktop.
 const ROW_BUTTON = 'h-11 px-4 text-sm md:h-9 md:px-3 xl:h-6 xl:px-[7px] xl:text-xs'

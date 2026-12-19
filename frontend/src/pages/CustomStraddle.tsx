@@ -33,6 +33,7 @@ import {
   type TradeEntry,
 } from '@/api/custom-straddle'
 import { oiProfileApi } from '@/api/oi-profile'
+import { signTone } from '@/components/books-a/bookStyles'
 import {
   CONTROL,
   INSET,
@@ -833,7 +834,7 @@ export default function CustomStraddle() {
       </PanelHeader>
 
       {/* Chart */}
-      <div className="relative h-[330px] md:h-[460px] xl:h-[max(320px,calc(100dvh-30rem))]">
+      <div className="relative h-[330px] md:h-[460px] xl:h-[max(320px,calc(100dvh-var(--frame-h)-25.25rem))]">
         {/* The engine tracks this box's size itself, so it needs a real height. */}
         <div ref={chartContainerRef} className="absolute inset-0 overflow-hidden" />
         {/* Filled and placed from the crosshair; hidden until a bar is hovered. */}
@@ -885,11 +886,6 @@ export default function CustomStraddle() {
       )}
     </div>
   )
-}
-
-/** A figure's own sign as its tone: above zero profit, below loss, zero in ink. */
-function signTone(value: number): string {
-  return value > 0 ? 'text-profit' : value < 0 ? 'text-loss' : 'text-foreground'
 }
 
 /** The trade's type as a neutral code tag: ENTRY, ADJUSTMENT and EXIT are steps, not outcomes. */

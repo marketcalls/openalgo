@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/table'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { isLegClosed, type StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { MICRO_LABEL, RULE, sideChipClass } from './tags'
@@ -259,7 +260,7 @@ export function PnLTab({ legs, fnoExchange, fallbackPrices, formatCurrency }: Pn
   const excludedCount = legs.length - rows.length
   const hasOpen = openCount > 0
   // Below 768 the seven columns do not fit, so each leg reads as two lines.
-  const phone = useMediaQuery('(max-width: 47.98rem)')
+  const phone = useMediaQuery(PHONE_QUERY)
   const emptyMessage =
     legs.length === 0
       ? 'No legs yet.'

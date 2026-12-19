@@ -19,7 +19,6 @@ import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
 import { PlaygroundResponse } from '@/components/developer/PlaygroundResponse'
 import { PlaygroundSidebar } from '@/components/developer/PlaygroundSidebar'
-import { MD_UP } from '@/components/developer/streamStyles'
 import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { WebSocketTesterPanel } from '@/components/playground/WebSocketTesterPanel'
 import { Badge } from '@/components/ui/badge'
@@ -36,6 +35,7 @@ import { Spinner } from '@/components/ui/page-loader'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -139,7 +139,7 @@ export default function Playground() {
 
   // Mobile sidebar
   const [isSidebarOpen, setIsSidebarOpen] = useState(true)
-  const wide = useMediaQuery(MD_UP)
+  const wide = useMediaQuery(TABLET_UP_QUERY)
 
   // Host server URL for display
   const [hostServer, setHostServer] = useState(window.location.origin)

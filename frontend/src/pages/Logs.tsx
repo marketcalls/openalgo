@@ -31,7 +31,7 @@ import {
 } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { PHONE_QUERY } from '@/lib/breakpoints'
+import { BELOW_LG_QUERY, PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -52,7 +52,7 @@ interface LogsResponse {
 
 // Below 1024 the calls are list rows; below 768 the dates move into the Filters sheet.
 // The test setup answers every media query false, so tests see the table and the inline dates.
-const LIST_ROWS = '(max-width: 1023.98px)'
+const LIST_ROWS = BELOW_LG_QUERY
 
 // Hairlines that turn dashed in Analyzer.
 const RULE = '[--tw-border-style:var(--rule-style)]'

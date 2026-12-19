@@ -94,9 +94,10 @@ const METRIC_CONFIG: Record<
 }
 
 // Each chart's host: 350 high on a phone, and from the tablet up the height
-// the page leaves under its bands. The engine follows the host's size itself.
+// the frame (--frame-h) and the page's bands leave. The engine follows the
+// host's size itself.
 const CHART_HOST =
-  'relative h-[350px] w-full md:h-[max(350px,calc(100dvh-14.75rem))] xl:h-[max(350px,calc(100dvh-14.5rem))]'
+  'relative h-[350px] w-full md:h-[max(350px,calc(100dvh-var(--frame-h)-10rem))] xl:h-[max(350px,calc(100dvh-var(--frame-h)-9.75rem))]'
 
 function convertExpiryForAPI(expiry: string): string {
   if (!expiry) return ''

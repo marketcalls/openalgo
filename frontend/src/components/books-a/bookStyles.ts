@@ -34,7 +34,10 @@ export const PIN_GROUP =
 /** The ground of a pinned footer cell. */
 export const PIN_FOOT = 'max-lg:bg-raised'
 
-/** Profit above zero, loss below, ink at zero: the tone of a money figure. */
+/**
+ * Profit above zero, loss below, ink at zero: the tone of a money figure, shared
+ * with the scalping terminal and the straddle simulator so a sign reads alike.
+ */
 export function signTone(value: number): string {
   if (value > 0) return 'text-profit'
   if (value < 0) return 'text-loss'

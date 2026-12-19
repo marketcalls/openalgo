@@ -36,6 +36,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -89,9 +90,6 @@ const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 'all'] as const
 
 /** A hairline that turns dashed in Analyzer. */
 const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/** Tailwind's md: below 768 the results are rows and the toolbar is two lines. */
-const PHONE = '(max-width: 47.98rem)'
 
 /** Labels over figures. */
 const MICRO =
@@ -180,7 +178,8 @@ export default function Search() {
   const [copyFormat, setCopyFormat] = useState<CopyFormat>('exchange_symbol')
   // Download CSV sits on the phone's first toolbar line and at the end of the
   // row from 768; it is mounted where it is drawn so Tab follows the screen.
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the results are rows and the toolbar is two lines.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // The results follow the address: the search runs for the parameters in
   // the URL, again if they change, and a reply for parameters that have since

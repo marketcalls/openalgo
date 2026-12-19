@@ -31,6 +31,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { BELOW_LG_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -41,7 +42,7 @@ const REFRESH_MS = 30000
 const RULE = '[--tw-border-style:var(--rule-style)]'
 // Below 1024 the tables become list rows. The test setup's matchMedia answers
 // false, so tests keep reading the tables.
-const LIST_QUERY = '(max-width: 1023.98px)'
+const LIST_QUERY = BELOW_LG_QUERY
 // Density 28 with a 12 inset.
 const HEAD = 'h-7 first:pl-3 last:pr-3'
 const CELL = 'h-7 py-0 text-xs leading-4 first:pl-3 last:pr-3'

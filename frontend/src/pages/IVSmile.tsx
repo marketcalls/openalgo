@@ -361,7 +361,7 @@ export default function IVSmile() {
   const signTone = (value: number) => (value >= 0 ? 'text-info' : 'text-warning')
 
   return (
-    <div data-page-flush className="flex flex-col lg:min-h-[calc(100dvh-4.75rem)]">
+    <div data-page-flush className="flex flex-col lg:min-h-[calc(100dvh-var(--frame-h))]">
       <h1 className="sr-only">IV Smile</h1>
       <ToolBand>
         {/* Exchange selector */}

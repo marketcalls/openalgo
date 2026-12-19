@@ -18,6 +18,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
   favorablePeakPoints,
@@ -32,7 +33,7 @@ import {
   type Run,
   type Strategy,
 } from '@/types/strategy_module'
-import { liveStatusHint, liveStatusLabel, PHONE, STAT_CELL } from './detailFormat'
+import { liveStatusHint, liveStatusLabel, STAT_CELL } from './detailFormat'
 import { PhoneRow, RowSymbol } from './detailParts'
 
 // Below 768 each leg is a list row, so MTM and Close leg are on screen
@@ -208,7 +209,7 @@ export function LiveTab({
   closingLegId: number | null
   onCloseLeg: (legId: number) => void
 }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const isRunning = strategy.status === 'running'
   const isStopped = strategy.status === 'stopped'
 

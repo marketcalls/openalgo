@@ -846,12 +846,8 @@ export default function ProfilePage() {
   const strength = getPasswordStrength()
 
   // From 1280 the section list runs the full height between the top bar and the
-  // status strip: the 48 top bar and 28 strip in the side rail frame; the 48 bar
-  // with its 1 rule, the 40 title row and the strip under the classic top bar.
-  const pageFrame = cn(
-    'flex flex-col',
-    nav === 'top' ? 'xl:min-h-[calc(100dvh-117px)]' : 'xl:min-h-[calc(100dvh-76px)]'
-  )
+  // status strip, the space the frame leaves (--frame-h).
+  const pageFrame = 'flex flex-col xl:min-h-[calc(100dvh-var(--frame-h))]'
 
   if (isLoading) {
     return (

@@ -39,15 +39,15 @@ type AdminPageProps = React.ComponentProps<'div'> & {
 /**
  * The page body edge to edge (the frame drops its padding for a data-page-flush root), so
  * the bands and panels meet the rail and the status strip on hairlines, as the boards draw
- * them. From 768 it fills the height between the top bar and the status strip, so a summary
- * strip sits at the foot even under a short list.
+ * them. From 768 it fills the height between the top bar and the status strip (the space the
+ * frame leaves, --frame-h), so a summary strip sits at the foot even under a short list.
  */
 export function AdminPage({ title, className, children, ...props }: AdminPageProps) {
   return (
     <div
       data-page-flush
       data-slot="admin-page"
-      className={cn('flex min-w-0 flex-col md:min-h-[calc(100dvh-4.75rem)]', className)}
+      className={cn('flex min-w-0 flex-col md:min-h-[calc(100dvh-var(--frame-h))]', className)}
       {...props}
     >
       <h1 className="sr-only">{title}</h1>

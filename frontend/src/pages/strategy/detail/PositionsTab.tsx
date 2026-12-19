@@ -18,6 +18,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { rowKeyMap } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
 import {
@@ -28,7 +29,7 @@ import {
   type Run,
   type Strategy,
 } from '@/types/strategy_module'
-import { brokerBookRunId, brokerNumber, PHONE, STAT_CELL } from './detailFormat'
+import { brokerBookRunId, brokerNumber, STAT_CELL } from './detailFormat'
 import { PhoneLine, PhoneRow, RowSymbol } from './detailParts'
 
 /** A row of the position book: the broker's when it answered, else derived from fills. */
@@ -108,7 +109,7 @@ export function PositionsTab({
   loading: boolean
   active: boolean
 }) {
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const stoppedRun = strategy.status === 'stopped' ? (runs[0] ?? null) : null
   // Once stopped, the finalized run row outranks a checkpoint/frame that may
   // still name the just-finished run (or an even older one during refetch).

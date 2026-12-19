@@ -1,23 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  ArrowLeft,
-  ChevronDown,
-  CircleAlert,
-  Info,
-  RotateCcw,
-  Save,
-  Trash2,
-  TriangleAlert,
-} from 'lucide-react'
-import {
-  type ComponentProps,
-  type FormEvent,
-  useEffect,
-  useInsertionEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { ArrowLeft, CircleAlert, Info, RotateCcw, Save, Trash2, TriangleAlert } from 'lucide-react'
+import { type FormEvent, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   BrokerConfigError,
@@ -53,6 +36,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/page-loader'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -72,25 +56,11 @@ import { useBrokerStore } from '@/stores/brokerStore'
 const KEEP_HINT = 'Leave blank to keep the saved value.'
 
 /*
- * The native selects keep a solid background and the text colour: the browser
- * paints the open list with the select's own background over white, and its
- * text in the select's colour, so a see-through select left the list unreadable.
+ * The selects take this form's field height and keep bg-background, the
+ * plate's own opaque surface, which the readable broker list test pins: the
+ * browser paints the open list on the select's ground in its text colour.
  */
-const NATIVE_SELECT =
-  'peer flex h-11 w-full appearance-none rounded-md border border-edge bg-background pr-9 pl-3 text-sm text-foreground transition-colors focus-visible:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 lg:h-9'
-
-/** A native select drawn as the library trigger: the browser's arrow gives way to the chevron. */
-function NativeSelect({ className, ...props }: ComponentProps<'select'>) {
-  return (
-    <div className="relative">
-      <select className={cn(NATIVE_SELECT, className)} {...props} />
-      <ChevronDown
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-text-2 peer-disabled:opacity-50"
-      />
-    </div>
-  )
-}
+const SELECT = cn(FIELD, 'bg-background')
 
 type Drafts = Partial<Record<BrokerKeyName, string>>
 
@@ -389,6 +359,7 @@ export default function BrokerConfig() {
                 <Label htmlFor="broker-select">Broker</Label>
                 <NativeSelect
                   id="broker-select"
+                  className={SELECT}
                   value={selected}
                   onChange={(e) => chooseBroker(e.target.value)}
                 >
@@ -475,6 +446,7 @@ export default function BrokerConfig() {
                     <Label htmlFor="broker-rate-plan">API plan</Label>
                     <NativeSelect
                       id="broker-rate-plan"
+                      className={SELECT}
                       value={broker.rate_plan ?? broker.rate_plans?.[0]?.id ?? ''}
                       disabled={planSaving}
                       onChange={(e) => choosePlan(broker.id, e.target.value)}

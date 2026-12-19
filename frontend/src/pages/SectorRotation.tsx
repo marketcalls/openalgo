@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import {
@@ -656,7 +657,7 @@ export default function SectorRotation() {
   // Phones read the map first (board a5Y0): the tail, the data source and the search move
   // below the ranking. They are rendered there rather than moved with CSS order, so focus
   // and reading order follow the screen at every width.
-  const phone = useMediaQuery('(max-width: 47.98rem)')
+  const phone = useMediaQuery(PHONE_QUERY)
 
   const { data: options } = useQuery({
     queryKey: ['sector-rotation', 'options'],
