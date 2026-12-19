@@ -1,6 +1,9 @@
 // Python Strategy Types
 
+export type ExecutionMode = 'default' | 'sandbox' | 'live'
+
 export interface PythonStrategy {
+  execution_mode?: ExecutionMode
   id: string
   name: string
   file_name: string

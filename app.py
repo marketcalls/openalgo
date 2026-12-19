@@ -1035,8 +1035,9 @@ def setup_environment(app):
             try:
                 from database.agent_db import any_paper_bot
                 from database.settings_db import get_analyze_mode
+                from utils.strategy_execution import sandbox_configured
 
-                if get_analyze_mode() or any_paper_bot():
+                if get_analyze_mode() or sandbox_configured() or any_paper_bot():
                     from sandbox.execution_thread import start_execution_engine
                     from sandbox.squareoff_thread import start_squareoff_scheduler
 

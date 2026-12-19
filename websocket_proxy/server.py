@@ -942,6 +942,14 @@ class WebSocketProxy:
             return
 
         # Verify the API key and get the user ID
+        from utils.strategy_execution import PREFIX, resolve_key
+
+        if isinstance(api_key, str) and api_key.startswith(PREFIX):
+            try:
+                api_key, _ = resolve_key(api_key)
+            except Exception:
+                await self.send_error(client_id, "AUTHENTICATION_ERROR", "Invalid strategy key")
+                return
         user_id = verify_api_key(api_key)
 
         if not user_id:

@@ -52,6 +52,7 @@ from utils.constants import CRYPTO_EXCHANGES
 from utils.db_sessions import releases_scoped_sessions
 from utils.session import check_session_validity, is_session_expiry_disabled
 from utils.shutdown import register_shutdown_hook
+from utils.strategy_execution import MODES, mode_fields, scoped_key
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -871,15 +872,26 @@ def start_strategy_process(strategy_id):
             strategy_env["STRATEGY_NAME"] = config.get("name", strategy_id)
             strategy_env["OPENALGO_STRATEGY_EXCHANGE"] = normalize_exchange(config.get("exchange"))
             strategy_env.setdefault("OPENALGO_HOST", "http://127.0.0.1:5000")
+            mode = config.get("execution_mode", "default")
+            if mode not in MODES or ("mode_revision" in config and "execution_mode" not in config):
+                log_handle.close()
+                return False, "Invalid saved execution mode"
+            strategy_env["OPENALGO_EXECUTION_MODE"] = mode
             try:
                 from database.auth_db import get_api_key_for_tradingview
 
                 user_id = config.get("user_id")
-                if user_id:
+                if mode != "default":
+                    key = get_api_key_for_tradingview(user_id) if user_id else None
+                    strategy_env["OPENALGO_API_KEY"] = scoped_key(strategy_id, config, key)
+                elif user_id:
                     _api_key = get_api_key_for_tradingview(user_id)
                     if _api_key:
                         strategy_env["OPENALGO_API_KEY"] = _api_key
             except Exception as e:
+                if mode != "default":
+                    log_handle.close()
+                    return False, "Cannot start without a valid execution mode and strategy key"
                 logger.warning(f"Could not inject API key for strategy {strategy_id}: {e}")
             subprocess_args["env"] = strategy_env
 
@@ -2162,6 +2174,9 @@ def new_strategy():
         return redirect(url_for("auth.login"))
 
     if request.method == "POST":
+        mode = request.form.get("execution_mode", "default")
+        if mode not in MODES:
+            return jsonify(status="error", message="Invalid execution mode"), 400
         if "strategy_file" not in request.files:
             if is_ajax:
                 return jsonify({"status": "error", "message": "No file selected"}), 400
@@ -2191,7 +2206,7 @@ def new_strategy():
             safe_stem = "".join(c for c in safe_stem if c.isalnum() or c in "_-")
             if not safe_stem:
                 safe_stem = "strategy"
-            strategy_id = f"{safe_stem}_{ist_now.strftime('%Y%m%d%H%M%S')}"
+            strategy_id = f"{safe_stem}_{ist_now.strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:12]}"
 
             # Save file with sanitized path
             file_path = STRATEGIES_DIR / f"{strategy_id}.py"
@@ -2263,6 +2278,7 @@ def new_strategy():
                     "file_path": str(file_path),
                     "file_name": f"{strategy_id}.py",
                     "exchange": exchange,
+                    **mode_fields(mode),
                     "is_running": False,
                     "is_scheduled": True,  # Always enabled by default
                     "created_at": ist_now.isoformat(),
@@ -2271,7 +2287,9 @@ def new_strategy():
                     "schedule_stop": schedule_stop,
                     "schedule_days": schedule_days,
                 }
-            save_configs()
+                if not save_configs():
+                    del STRATEGY_CONFIGS[strategy_id]
+                    return jsonify(status="error", message="Could not save strategy"), 500
 
             # Setup scheduler jobs for the new strategy
             schedule_strategy(
@@ -2297,6 +2315,41 @@ def new_strategy():
             flash("Please upload a Python (.py) file", "error")
 
     return render_template("python_strategy/new.html")
+
+
+@python_strategy_bp.route("/execution-mode/<strategy_id>", methods=["POST"])
+@check_session_validity
+def set_execution_mode(strategy_id):
+    user = session.get("user")
+    if not user:
+        return jsonify(status="error", message="Session expired"), 401
+    data = request.get_json(silent=True)
+    mode = data.get("execution_mode") if isinstance(data, dict) else None
+    if mode not in MODES:
+        return jsonify(status="error", message="Invalid execution mode"), 400
+
+    with PROCESS_LOCK:
+        owned, error = verify_strategy_ownership(strategy_id, user)
+        if not owned:
+            return error
+        config = STRATEGY_CONFIGS[strategy_id]
+        if (
+            config.get("is_running")
+            or strategy_id in RUNNING_STRATEGIES
+            or strategy_id in STOPPING_STRATEGIES
+            or strategy_id in DELETING_STRATEGIES
+        ):
+            return jsonify(status="error", message="Stop the strategy before changing mode"), 409
+        previous = config.copy()
+        config.update(mode_fields(mode))
+        if not config.get("user_id"):
+            config["user_id"] = user
+        if not save_configs():
+            config.clear()
+            config.update(previous)
+            return jsonify(status="error", message="Could not save execution mode"), 500
+    broadcast_status_update(strategy_id, "updated")
+    return jsonify(status="success", execution_mode=mode)
 
 
 @python_strategy_bp.route("/start/<strategy_id>", methods=["POST"])
@@ -3051,6 +3104,7 @@ def api_get_strategies():
                 "name": config.get("name", ""),
                 "file_name": config.get("file_name", ""),
                 "exchange": normalize_exchange(config.get("exchange")),
+                "execution_mode": config.get("execution_mode", "default"),
                 "status": status,
                 "status_message": status_message,
                 "is_running": config.get("is_running", False),
@@ -3195,6 +3249,7 @@ def api_get_strategy(strategy_id):
                 "name": config.get("name", ""),
                 "file_name": config.get("file_name", ""),
                 "exchange": normalize_exchange(config.get("exchange")),
+                "execution_mode": config.get("execution_mode", "default"),
                 "status": status,
                 "is_running": config.get("is_running", False),
                 "is_scheduled": config.get("is_scheduled", False),

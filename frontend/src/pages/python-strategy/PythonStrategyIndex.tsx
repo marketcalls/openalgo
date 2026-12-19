@@ -38,7 +38,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { MasterContractStatus, PythonStrategy } from '@/types/python-strategy'
+import type { ExecutionMode, MasterContractStatus, PythonStrategy } from '@/types/python-strategy'
 import {
   CRYPTO_EXCHANGE_VALUE,
   SCHEDULE_DAYS,
@@ -46,6 +46,7 @@ import {
   STATUS_LABELS,
 } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { ExecutionModeSelect } from './ExecutionModeSelect'
 
 /**
  * The schedule as a trader reads it. A strategy saved with no stop time is a
@@ -119,6 +120,23 @@ export default function PythonStrategyIndex() {
       eventSource.close()
     }
   }, [])
+
+  const changeMode = async (strategy: PythonStrategy, mode: ExecutionMode) => {
+    setActionLoading(strategy.id)
+    try {
+      await pythonStrategyApi.setExecutionMode(strategy.id, mode)
+      await fetchData(true)
+    } catch (error) {
+      const failure = error as { response?: { data?: { message?: string } } }
+      showToast.error(
+        failure.response?.data?.message || 'Could not save execution mode',
+        'pythonStrategy'
+      )
+      await fetchData(true)
+    } finally {
+      setActionLoading(null)
+    }
+  }
 
   const handleStart = async (strategy: PythonStrategy) => {
     try {
@@ -443,6 +461,11 @@ export default function PythonStrategyIndex() {
               </CardHeader>
 
               <CardContent className="space-y-4 flex-1 flex flex-col">
+                <ExecutionModeSelect
+                  value={strategy.execution_mode ?? 'default'}
+                  disabled={strategy.status === 'running' || actionLoading !== null}
+                  onChange={(mode) => changeMode(strategy, mode)}
+                />
                 {/* Schedule Info - always show */}
                 <div className="text-sm p-2 rounded min-h-[52px] bg-blue-500/10 border border-blue-500/20">
                   <div className="flex items-center gap-2">

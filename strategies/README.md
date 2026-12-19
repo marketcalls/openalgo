@@ -3,6 +3,24 @@
 ## Overview
 A complete web-based strategy hosting and scheduling system for OpenAlgo, accessible at `/python`.
 
+## Execution mode
+
+Select a mode on upload or stop a strategy and change its mode on its card.
+Scheduled launches and restarts use the saved choice.
+
+- **Account default** follows the platform setting and preserves legacy behavior.
+- **Sandbox** routes supported orders to the shared simulated account.
+- **Live** sends orders to the broker even when the platform is in Sandbox.
+
+Use the injected `OPENALGO_API_KEY` with this server. A mode change invalidates
+previous scoped credentials. The host sets `OPENALGO_EXECUTION_MODE` to `default`,
+`sandbox` or `live`. Never fall back to another key. Hardcoded account keys follow
+the platform setting and can place real orders. This setting cannot constrain direct
+broker calls or arbitrary Python code.
+
+Explicit modes reject account toggles, unsupported endpoints and orders requiring
+deferred Semi-Auto approval. Switching modes leaves existing orders and positions in place.
+
 ## Features
 - **Upload & Manage**: Upload Python strategy scripts through web interface
 - **Start/Stop**: Control strategy execution with one click
@@ -123,7 +141,7 @@ These are set directly on each strategy subprocess (only the ones below — the 
 - `STRATEGY_ID` — unique identifier for the strategy
 - `STRATEGY_NAME` — name of the strategy
 - `OPENALGO_STRATEGY_EXCHANGE` — the exchange picked at upload/edit time (`NSE` / `BSE` / `NFO` / `BFO` / `MCX` / `BCD` / `CDS` / `CRYPTO`). Read this in your script so its trading calls match the calendar the host is gating against
-- `OPENALGO_API_KEY` — decrypted API key for this user
+- `OPENALGO_API_KEY` — account key or mode-specific strategy credential
 - `OPENALGO_HOST` — OpenAlgo host URL, **set with `setdefault` to `http://127.0.0.1:5000`**. If `OPENALGO_HOST` is already present in `.env` (it usually isn't — `.env` uses `HOST_SERVER`), that value is kept. Treat this as a convenience fallback only
 
 ### Inherited from `.env`
