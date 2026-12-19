@@ -88,9 +88,9 @@ export function describePlan(
   return none
 }
 
-/** The text colour for a profit, a loss, or neither. */
+/** The text colour for a profit, a loss, or neither: the theme's tones, so each look sets them. */
 export function pnlColor(value: number): string {
-  if (value > 0) return 'text-green-500'
-  if (value < 0) return 'text-red-500'
+  if (value > 0) return 'text-profit'
+  if (value < 0) return 'text-loss'
   return ''
 }
