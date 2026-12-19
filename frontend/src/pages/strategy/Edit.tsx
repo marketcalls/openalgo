@@ -2,11 +2,31 @@
 // Loads a strategy, then hands it to the wizard to edit in place.
 
 import { useQuery } from '@tanstack/react-query'
+import { CircleAlert } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { getStrategy, strategyQueryKeys } from '@/api/strategy_module'
+import { RULE } from '@/components/strategy-module/strategyLook'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Spinner } from '@/components/ui/page-loader'
+import { cn } from '@/lib/utils'
 import StrategyWizard from './Wizard'
+
+/** A page state on the surface band, centred, before the form can be shown. */
+function EditState({ children }: { children: ReactNode }) {
+  return (
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <div
+        className={cn(
+          'bg-surface flex flex-col items-center gap-3 border-b border-line px-6 py-10 text-center',
+          RULE
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
 
 export default function StrategyEdit() {
   // Named to match the route, which declares :strategyId. Destructuring
@@ -27,19 +47,29 @@ export default function StrategyEdit() {
   })
 
   if (isLoading) {
-    return <div className="py-12 text-center text-sm text-muted-foreground">Loading strategy…</div>
+    return (
+      <EditState>
+        <div className="text-text-2 flex items-center gap-2 text-sm">
+          <Spinner />
+          Loading strategy…
+        </div>
+      </EditState>
+    )
   }
 
   if (error || !strategy) {
     return (
-      <Card>
-        <CardContent className="space-y-3 p-6 text-center">
-          <p className="text-sm text-destructive">Failed to load strategy.</p>
-          <Button variant="outline" onClick={() => navigate('/strategy')}>
-            Back to list
-          </Button>
-        </CardContent>
-      </Card>
+      <EditState>
+        <CircleAlert aria-hidden="true" className="text-loss size-6" />
+        <p className="text-foreground text-sm font-medium">Failed to load strategy.</p>
+        <Button
+          variant="outline"
+          className="max-md:h-11 max-md:w-full"
+          onClick={() => navigate('/strategy')}
+        >
+          Back to list
+        </Button>
+      </EditState>
     )
   }
 
@@ -48,17 +78,19 @@ export default function StrategyEdit() {
   // told the whole thing was refused.
   if (strategy.status === 'running') {
     return (
-      <Card>
-        <CardContent className="space-y-3 p-6 text-center">
-          <p className="text-sm">
-            This strategy is currently <span className="font-mono">{strategy.status}</span>. Stop it
-            before editing.
-          </p>
-          <Button variant="outline" onClick={() => navigate(`/strategy/${strategy.id}`)}>
-            Back to detail
-          </Button>
-        </CardContent>
-      </Card>
+      <EditState>
+        <p className="text-foreground text-sm">
+          This strategy is currently <span className="font-mono">{strategy.status}</span>. Stop it
+          before editing.
+        </p>
+        <Button
+          variant="outline"
+          className="max-md:h-11 max-md:w-full"
+          onClick={() => navigate(`/strategy/${strategy.id}`)}
+        >
+          Back to detail
+        </Button>
+      </EditState>
     )
   }
 
