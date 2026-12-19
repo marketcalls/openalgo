@@ -17,6 +17,7 @@ from sqlalchemy.pool import NullPool
 from database.auth_db import PEPPER
 from utils.logging import get_logger
 from utils.real_threading import carry_across_hub
+from utils.strategy_execution import execution_mode
 from utils.thread_safe_cache import MISSING, LockedTTLCache
 
 logger = get_logger(__name__)
@@ -117,6 +118,9 @@ def get_analyze_mode():
     """
     if _paper.get():
         return True
+    mode = execution_mode.get()
+    if mode is not None:
+        return mode != "live"
     cache_key = "analyze_mode"
 
     # Check cache first. One get, never a membership test then a subscript:

@@ -9,8 +9,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
+import type { ExecutionMode } from '@/types/python-strategy'
 import { CRYPTO_EXCHANGE_VALUE, SCHEDULE_DAYS } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { ExecutionModeSelect } from './ExecutionModeSelect'
 import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
 
 const EXAMPLE_STRATEGY = `"""
@@ -61,6 +63,7 @@ export default function NewPythonStrategy() {
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   // Exchange drives the holiday/session calendar
+  const [mode, setMode] = useState<ExecutionMode>('default')
   const [exchange, setExchange] = useState<string>('NSE')
 
   // Schedule fields with defaults (Mon-Fri, 9:00 AM - 4:00 PM IST)
@@ -196,6 +199,7 @@ export default function NewPythonStrategy() {
         start_time: allDay ? ALL_DAY_START : startTime,
         stop_time: allDay ? null : stopTime,
         days: allDay ? ALL_DAYS : selectedDays,
+        execution_mode: mode,
         exchange,
       })
 
@@ -304,6 +308,8 @@ export default function NewPythonStrategy() {
               </div>
               {errors.file && <p className="text-sm text-red-500">{errors.file}</p>}
             </div>
+
+            <ExecutionModeSelect value={mode} onChange={setMode} />
 
             {/* Exchange Section */}
             <div className="space-y-2 border-t pt-6">

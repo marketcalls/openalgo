@@ -8,6 +8,7 @@ from database.auth_db import get_order_mode, verify_api_key
 from database.order_mode import OrderMode
 from extensions import emit_from_any_thread
 from utils.logging import get_logger
+from utils.strategy_execution import execution_mode
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -71,6 +72,15 @@ def hold_for_approval(
     if mode is OrderMode.AUTO:
         return None
     if mode is OrderMode.SEMI_AUTO:
+        if execution_mode.get() is not None:
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": "Explicit strategy modes do not support queued approvals.",
+                },
+                403,
+            )
         logger.debug(f"{api_type} routed to the Action Center (semi_auto mode)")
         return queue_order(api_key, order_data, api_type)
     if mode is None:
