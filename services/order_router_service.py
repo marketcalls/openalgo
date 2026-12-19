@@ -73,10 +73,14 @@ def hold_for_approval(
         return None
     if mode is OrderMode.SEMI_AUTO:
         if execution_mode.get() is not None:
-            return False, {
-                "status": "error",
-                "message": "Explicit strategy modes do not support queued approvals.",
-            }, 403
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": "Explicit strategy modes do not support queued approvals.",
+                },
+                403,
+            )
         logger.debug(f"{api_type} routed to the Action Center (semi_auto mode)")
         return queue_order(api_key, order_data, api_type)
     if mode is None:

@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load(name):
     spec = importlib.util.spec_from_file_location(name, ROOT / (name.replace(".", "/") + ".py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -134,10 +136,10 @@ class HostedModes(unittest.TestCase):
                 },
             )
             self.assertEqual(response.status_code, 200, response.data)
-            ids.append(response.json["data"]["strategy_id"])
+            ids.append(response.get_json()["data"]["strategy_id"])
         self.assertNotEqual(*ids)
         self.host.load_configs()
-        strategies = self.client.get("/python/api/strategies").json["strategies"]
+        strategies = self.client.get("/python/api/strategies").get_json()["strategies"]
         saved = {s["id"]: s["execution_mode"] for s in strategies}
         self.assertEqual([saved[i] for i in ids], ["sandbox", "live"])
         self.assertEqual(saved["legacy"], "default")
@@ -185,7 +187,7 @@ class HostedModes(unittest.TestCase):
         self.assertEqual(
             self.client.post("/api/v1/analyzer", json={"apikey": key}).status_code, 403
         )
-        data = self.client.get("/api/v1/instruments", query_string={"apikey": key}).json
+        data = self.client.get("/api/v1/instruments", query_string={"apikey": key}).get_json()
         self.assertTrue(data["authenticated"])
         self.paper.side_effect = RuntimeError("mock failure")
         with self.assertRaises(RuntimeError):
