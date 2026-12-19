@@ -36,12 +36,12 @@ const faqData = [
       {
         question: 'What is OpenAlgo?',
         answer:
-          'OpenAlgo is an open-source algorithmic trading platform that provides a unified API layer across 36 broker plugins: 35 securities integrations and Delta Exchange for crypto derivatives. It enables seamless integration with TradingView, Amibroker, Excel, Python, and AI agents, allowing traders to automate their trading strategies without being locked into a single broker.',
+          'OpenAlgo is an open-source, self-hosted trading ecosystem that provides a unified API layer across 40 broker plugins: 38 Indian brokers and two crypto exchanges, CoinDCX and Delta Exchange. It enables seamless integration with TradingView, Amibroker, Excel, Python, AI assistants through MCP, and coding agents such as Claude Code, Codex, Antigravity and OpenCode, allowing traders to automate their trading strategies without being locked into a single broker.',
       },
       {
         question: 'Which brokers are supported?',
         answer:
-          'OpenAlgo supports 36 broker plugins: 5 Paisa, 5 Paisa (XTS), Alice Blue, Angel One, Arrow, CompositEdge, Definedge, Delta Exchange, Dhan, Dhan (Sandbox), Firstock, Flattrade, Fyers, Groww, HDFC Securities, HDFC Sky, Ibulls, IIFL, IIFL Capital, IndMoney, JainamXts, Kotak Securities, Motilal Oswal, mStock by Mirae Asset, Nubra, Paytm Money, Pocketful, RMoney, Samco, Shoonya (Finvasia), TradeSmart, Tradejini, Upstox, Wisdom Capital, Zebu and Zerodha. Delta Exchange is a crypto exchange; the rest are Indian brokers. New brokers are being added regularly.',
+          'OpenAlgo supports 40 broker plugins: 5 Paisa, 5 Paisa (XTS), Alice Blue, Angel One, Arrow, CoinDCX, CompositEdge, Definedge, Delta Exchange, Dhan, Dhan (Sandbox), Firstock, Flattrade, Fyers, Groww, HDFC Securities, HDFC Sky, Ibulls, IIFL, IIFL Capital, IndMoney, JainamXts, Kotak Securities, Motilal Oswal, mStock by Mirae Asset, Nubra, Nuvama, Paytm Money, Pocketful, RMoney, Rupeezy, Sahi, Samco, Shoonya (Finvasia), TradeSmart, Tradejini, Upstox, Wisdom Capital, Zebu and Zerodha. CoinDCX and Delta Exchange are crypto exchanges; the rest are Indian brokers. New brokers are being added regularly.',
       },
       {
         question: 'What are the system requirements?',
@@ -119,9 +119,9 @@ const faqData = [
           'If you provide OpenAlgo as a service to others (even if modified), the AGPL license requires you to share your source code. For commercial service offerings without this requirement, commercial licensing options are available.',
       },
       {
-        question: 'Can I integrate OpenAlgo with GPT/AI assistants?',
+        question: 'Can I use OpenAlgo with AI agents?',
         answer:
-          'Yes! OpenAlgo provides REST APIs that can be called from AI assistants, chatbots, or any automated system. You can build AI-powered trading assistants that use OpenAlgo to execute trades based on natural language commands or AI analysis.',
+          'Yes. The built-in Agent runs on the coding agents you already use: Claude Code, Codex, Antigravity, OpenCode and Grok Build, or on an API model of your choice. The OpenAlgo MCP server connects Claude, Cursor, Windsurf and ChatGPT to your account, and the REST API works from any assistant, chatbot or automated system.',
       },
     ],
   },
