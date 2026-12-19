@@ -36,7 +36,7 @@ export const TH_NUM = cn(TH, 'text-right')
  * band paints later and wins, so a tap on the bottom of one order's Cancel
  * would cancel the next order, which has no confirm. The row separator is
  * the grid colour and solid in every look, and the last row keeps its rule,
- * as the boards draw it.
+ * so the book ends on a line rather than fading into the panel.
  */
 export const TD =
   'h-7 whitespace-nowrap border-b border-grid px-2 py-0 align-middle text-xs max-md:h-11 max-lg:pointer-coarse:h-11 lg:pointer-coarse:h-9'
@@ -51,8 +51,8 @@ export const ROW_ACTIVE =
   'bg-pressed! [&>td:first-child]:shadow-[inset_2px_0_0_0_var(--color-brand)]'
 
 /**
- * The size of a 24px dock action off a desk (decision 15). A phone draws it
- * at 44 and a portrait tablet at 36, as their boards do; a landscape tablet
+ * The size of a 24px dock action off a desk, where a finger presses it. A
+ * phone draws it at 44 and a portrait tablet at 36; a landscape tablet
  * keeps the drawn 24 and reaches 34 with an invisible band 5 above and 5
  * below (it is measured from inside the 1px border), which TD's 36 row on
  * that screen holds with room to spare, so it never reaches the next row.
@@ -174,8 +174,8 @@ export function StatusBadge({ status }: { status: string }) {
 
 /**
  * The row a book shows while it has none: the book's own words, under a
- * spinner while it loads. The boards draw an inbox glyph here, but the
- * engine's glyph set has none, and every glyph on the terminal is the engine's.
+ * spinner while it loads. No glyph beside them: the engine's set has no
+ * inbox, and every glyph on the terminal is the engine's.
  */
 export function EmptyRows({
   colSpan,

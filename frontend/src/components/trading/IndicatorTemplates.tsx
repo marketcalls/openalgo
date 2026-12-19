@@ -131,7 +131,8 @@ export function IndicatorTemplates({
         className="max-h-[90dvh] gap-0 overflow-y-auto p-0 sm:max-w-xl"
         style={{ maxWidth: 'min(36rem, calc(100vw - 2rem))' }}
         // The close button is drawn below with the engine's close glyph, in
-        // the primitive's place and size, last in the dialog as before.
+        // the primitive's place and size, and last in the dialog, where the
+        // primitive puts its own.
         showCloseButton={false}
       >
         <DialogHeader className="py-4 pr-9 pl-5">

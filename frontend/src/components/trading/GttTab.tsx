@@ -592,8 +592,8 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
 
           {modifyingGtt && (
             <>
-              {/* Symbol + trigger ID. Two bordered panels, as the Order Book
-                  boards draw this same dialog. */}
+              {/* Symbol + trigger ID, in the first of two bordered panels: the
+                  instrument, then the order the trigger places. */}
               <div className="flex items-start justify-between gap-4 rounded-lg border border-line p-4">
                 <div>
                   <div className="font-mono text-base font-medium">{modifyingGtt.symbol}</div>

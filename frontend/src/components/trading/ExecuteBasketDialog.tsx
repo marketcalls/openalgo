@@ -344,7 +344,7 @@ export function ExecuteBasketDialog({
           {/* Header */}
           <div
             className={cn(
-              'grid grid-cols-[32px_1fr_72px_104px] items-center gap-2 border-b px-1 py-2 text-[11px] leading-4 font-medium tracking-[0.06em] text-text-3 uppercase max-sm:grid-cols-[32px_minmax(0,1fr)_64px_96px]',
+              'grid grid-cols-[32px_1fr_72px_104px] items-center gap-2 border-b px-1 py-2 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase max-sm:grid-cols-[32px_minmax(0,1fr)_64px_96px]',
               RULE
             )}
           >
@@ -403,12 +403,12 @@ export function ExecuteBasketDialog({
                         </span>
                       </div>
                       <div className="min-w-0 max-sm:col-start-2 max-sm:row-start-2 max-sm:self-center">
-                        <div className="mt-0.5 font-mono text-[11px] leading-4 text-text-3">
+                        <div className="mt-0.5 font-mono text-xs leading-4 text-text-3">
                           <span className="whitespace-nowrap">Lot size: {r.lotSize}</span> ·{' '}
                           <span className="whitespace-nowrap">Qty: {r.lots * r.lotSize}</span>
                         </div>
                         {result && (
-                          <div className="mt-0.5 flex items-center gap-1 text-[11px] leading-4">
+                          <div className="mt-0.5 flex items-center gap-1 text-xs leading-4">
                             {result.status === 'success' ? (
                               <>
                                 <CheckCircle2 className="size-3 text-profit" />

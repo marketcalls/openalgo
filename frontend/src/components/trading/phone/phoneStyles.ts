@@ -39,7 +39,7 @@ export const PHONE_HIDDEN = 'max-md:hidden'
  * The row is drawn at 40, but its scroller is 44 and overhangs the row by 2
  * on each side, so every chip's hit area reaches 44 without the row growing:
  * a scroller clips what overflows it, and inside a 40 scroller the chips'
- * hit areas stopped at 40. The hairline between the rows and the fade at the
+ * hit areas would stop at 40. The hairline between the rows and the fade at the
  * row's end are kept to the drawn 40. The chips stand 12 apart, the width
  * each chip's hit area is grown by, so a 32 chip is 44 to a finger; a chip
  * whose label is hidden at this width would be drawn 28, so each chip is at
@@ -73,8 +73,9 @@ export const PHONE_ACCOUNT =
 
 /**
  * The work area under the band: the charts with their panels, and the dock.
- * No box of its own above a phone, so the page lays out exactly as before;
- * on a phone it is the frame an open book covers, band and tab bar excepted.
+ * No box of its own above a phone, so its children lay out in the page's own
+ * column; on a phone it is the frame an open book covers, band and tab bar
+ * excepted.
  */
 export const WORK_AREA =
   'contents max-md:relative max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col'

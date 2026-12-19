@@ -188,8 +188,8 @@ describe('ExecuteBasketDialog', () => {
       />
     )
 
-    // v3 recolours the chips from the theme tokens, whose pairs are chosen
-    // for contrast in every look: sides are solid buy and sell fills under
+    // The chips take their colours from the theme tokens, whose pairs are
+    // chosen for contrast in every look: sides are solid buy and sell fills under
     // on-fill text, and the instrument codes are neutral tags.
     expect(screen.getAllByText('B')[0]).toHaveClass('bg-buy', 'text-on-fill')
     expect(screen.getByText('S')).toHaveClass('bg-sell', 'text-on-fill')

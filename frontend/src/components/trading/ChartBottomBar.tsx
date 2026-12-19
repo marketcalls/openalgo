@@ -102,9 +102,10 @@ export function ChartBottomBar({
       // The engine draws the bar; these only say which of the app's tokens it
       // wears. It sits on the band's ground (canvas) like the toolbar and the
       // rails, its top rule turns dashed in Analyzer, and its figures (the
-      // ranges and the clock) are the mono (decision 6). The tokens are set on
-      // the bar itself, under the root the engine writes its own set on, so
-      // the menus it opens from here keep the engine's overlay ground.
+      // ranges and the clock) are in the mono, as every figure on the terminal
+      // is. The tokens are set on the bar itself, under the root the engine
+      // writes its own set on, so the menus it opens from here keep the
+      // engine's overlay ground.
       className={cn(
         'pointer-events-none absolute inset-0',
         '[&>.oac-bottombar]:[--oac-panel:var(--canvas)] [&>.oac-bottombar]:[--oac-tx:var(--foreground)] [&>.oac-bottombar]:[--oac-faint:var(--text-3)]',

@@ -2,10 +2,9 @@
  * The look the terminal's working panels share: alerts, the data window,
  * scripts, backtest, strategies and the agent.
  *
- * Each of them used to carry its own copy of "a small outlined button" and "a
- * muted uppercase label", in sizes that had drifted a pixel apart from one
- * panel to the next. They are written once here, from the same tokens the app's
- * primitives use, so the six panels read as one surface beside the chart and a
+ * Their small outlined buttons and micro labels are written once here, from
+ * the same tokens the app's primitives use, so no panel's sizes drift a pixel
+ * from the others', the six read as one surface beside the chart, and a
  * restyle is an edit in one file.
  *
  * Buttons and tags come from the primitives' own variant functions, applied to

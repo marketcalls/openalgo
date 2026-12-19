@@ -1760,7 +1760,7 @@ export function ChartPane({
             engine), so a readout longer than any measured below wraps inside
             the plot and never prints over the scale's labels. */}
         <div className="pointer-events-none absolute left-3 top-1.5 z-10 flex flex-col gap-0.5 @min-[67rem]:right-21">
-          {/* The readout is figures, so it is the mono (decision 6), and the
+          {/* The readout is figures, so it is in the mono, and the
               PNG export reads the same family off this element. The symbol
               leads at 14 / 500. The mono is about a quarter wider than the
               sans. With real prices the longest readout runs to about 985px in
@@ -1769,8 +1769,8 @@ export function ChartPane({
               900px and a five-digit index future to about 840px. On a chart
               narrower than 67rem such a readout would wrap, which puts the lot
               line and its freeze warning under the on-chart Buy and Sell, or
-              run over the price scale's labels. There the readout keeps the
-              sans at its earlier size and reads as it did before. */}
+              run over the price scale's labels. There the readout takes the
+              narrower sans, its symbol at 12 like the rest. */}
           <div
             ref={legendRef}
             className="font-mono text-xs text-foreground [&_b]:text-sm [&_b]:font-medium @max-[67rem]:font-sans @max-[67rem]:font-medium @max-[67rem]:[&_b]:text-xs"
@@ -1850,7 +1850,8 @@ export function ChartPane({
                 >
                   {pendingText.keep}
                 </button>
-                {/* The final button of a confirm, so it is the one solid danger (decision 18). */}
+                {/* The final button of a confirm, so it is solid danger; a
+                    destructive action outside a confirm is outlined. */}
                 <button
                   type="button"
                   className={cn(buttonVariants({ variant: 'destructive', size: 'sm' }))}
@@ -2183,9 +2184,9 @@ export function ChartPane({
                   it.side === 'BUY' ? 'text-buy' : 'text-sell'
                 )}
               >
-                {/* The engine's side glyphs are filled, and the menu's are
-                    outlines (decision 7), so the side keeps an empty slot and
-                    its colour says which it is. */}
+                {/* The engine's side glyphs are filled, and every glyph in the
+                    menu is an outline, so the side keeps an empty slot and its
+                    colour says which it is. */}
                 <span className="w-4 shrink-0" aria-hidden="true" />
                 {it.label}
               </button>

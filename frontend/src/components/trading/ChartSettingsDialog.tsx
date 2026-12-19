@@ -181,7 +181,7 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
             those two tabs because their panels are the tall ones, so they are
             the ones that push the dialog into its `max-h` in the first place.
 
-            The strip and each tab are both pinned now: the strip is a fixed 36
+            The strip and each tab are both pinned: the strip is a fixed 36
             high (`h-9`) inside a `shrink-0` wrapper that draws its hairline,
             and each tab is `shrink-0` with `leading-5`, so the row's height is
             deterministic rather than a function of whatever leading it sits

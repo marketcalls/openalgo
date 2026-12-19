@@ -366,8 +366,8 @@ export function DrawingStyleBar({
               className={row}
             >
               <ChromeIcon id={DASH_GLYPH[d.value]} className="text-text-2" />
-              {/* The row's name has always read with the old text glyph in it;
-                  kept for assistive technology while the glyph is drawn. */}
+              {/* The dash drawn in characters stays in the row's accessible
+                  name; the eye reads the glyph. */}
               <span className="sr-only">{d.label} </span>
               <span className="flex-1">{d.value}</span>
               {d.value === sel.lineStyle && <ChromeIcon id="check" />}
@@ -485,7 +485,7 @@ export function DrawingStyleBar({
               }}
             >
               <ChromeIcon id="text" className="text-text-2" />
-              {/* The letter that stood in for the glyph stays in the row's name. */}
+              {/* The letter T stays in the row's accessible name; the eye reads the glyph. */}
               <span className="sr-only">T</span>
               Edit text...
             </button>

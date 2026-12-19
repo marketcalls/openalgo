@@ -88,7 +88,7 @@ describe('mutedTradeColors', () => {
  * jsdom has no canvas, so the rasterizer hands each token back exactly as it
  * was asked for it, which names the token each part of the theme reads.
  */
-describe('the chart theme reads the v3 tokens', () => {
+describe('the chart theme reads the colour tokens', () => {
   it('takes its accent from the brand, never from the primary button colour', () => {
     expect(buildChartTheme('dark', 'live').lineColor).toBe('var(--brand)')
     expect(buildChartTheme('dark', 'analyzer').lineColor).toBe('var(--brand)')

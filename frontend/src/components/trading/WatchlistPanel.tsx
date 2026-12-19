@@ -39,6 +39,7 @@ import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { needsPreviousClose, previousClose } from '@/lib/trading/previousClose'
+import { quotedInDollars } from '@/lib/trading/quoteCurrency'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -276,7 +277,7 @@ type Grouping = 'en-IN' | 'en-US'
  * like every other rupee figure.
  */
 function groupingFor(exchange: string, symbol: string): Grouping {
-  return exchange === 'CRYPTO' && !symbol.endsWith('INR') ? 'en-US' : 'en-IN'
+  return quotedInDollars(exchange, symbol) ? 'en-US' : 'en-IN'
 }
 
 /** Exchanges whose contracts are quoted to four decimals. */
@@ -932,7 +933,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
               {/* The engine draws "more" as three zero-length strokes, dots of
                   the 1.3px line that read far lighter than the plus beside
                   them. Drawn at 2px until the glyph set gives its dots real
-                  weight (decision 35). */}
+                  weight. */}
               <ChromeIcon id="more" size={16} className="[stroke-width:2]" />
             </Button>
           </DropdownMenuTrigger>
@@ -1149,7 +1150,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                     {display.logo && (
                       <span
                         className={cn(
-                          'flex size-4 shrink-0 items-center justify-center rounded-full border border-line font-mono text-[10px] leading-none font-medium text-text-2',
+                          'flex size-4 shrink-0 items-center justify-center rounded-full border border-line font-mono text-xs leading-none font-medium text-text-2',
                           activeSymbol === key ? 'bg-surface' : 'bg-raised'
                         )}
                         aria-hidden="true"

@@ -32,7 +32,7 @@ const MICRO =
  *
  * The quantity bar belongs to the quantity column alone: it has its own track
  * between the quantity and the price, anchored at the price side and growing
- * outward from the centre of the ladder. Laid under the whole row it ran
+ * outward from the centre of the ladder. Laid under the whole row it would run
  * beneath the price as well, and a price half on the bar and half off it reads
  * as two numbers.
  */
@@ -118,8 +118,8 @@ export function MarketDepthPanel({
         <span className="text-xs leading-4 font-medium max-md:text-sm max-md:leading-5">
           {isExpanded ? 'Hide' : 'Show'} Market Depth
         </span>
-        {/* The bracket marks stay in the accessible name, which they have
-            always been part of; the chevron is what the eye reads. */}
+        {/* The bracket marks stay in the accessible name; the chevron is
+            what the eye reads. */}
         <span className="sr-only">{isExpanded ? '[-]' : '[+]'}</span>
         <ChromeIcon id={isExpanded ? 'chevron-up' : 'chevron-down'} size={16} />
       </CollapsibleTrigger>

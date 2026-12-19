@@ -164,9 +164,8 @@ function Field({
 }
 
 /**
- * A price box between a minus and a plus that move it one tick. The two keep
- * the names they have always had, "-" and "+", while the glyphs are what the
- * eye reads.
+ * A price box between a minus and a plus that move it one tick. The two are
+ * named "-" and "+", while the glyphs are what the eye reads.
  *
  * On a phone the three are drawn as one 44 box, the steps on the box's own
  * ground with a hairline between each part, the figure in the middle between

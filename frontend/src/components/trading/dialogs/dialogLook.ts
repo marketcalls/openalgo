@@ -25,7 +25,7 @@ export const MICRO =
 /** The layer over the pane that centres the panel, without a ground of its own. */
 export const SCRIM_BARE = 'absolute inset-0 z-40 flex items-center justify-center'
 
-/** The scrim over the pane. Pressing it closes the form, as before. */
+/** The scrim over the pane. Pressing it closes the form. */
 export const SCRIM = `${SCRIM_BARE} bg-[var(--scrim)]`
 
 /**
@@ -107,14 +107,14 @@ export const FIELD =
   'h-7 rounded-md border border-edge bg-raised px-[7px] text-xs text-foreground outline-none transition-colors duration-120 placeholder:text-text-3 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-loss max-md:h-11 max-md:text-base'
 
 /**
- * A native colour input drawn as the swatch the boards show: a 28 square on
- * the raised ground holding a 20 chip of the colour, 44 below 768.
+ * A native colour input drawn as a swatch: a 28 square on the raised ground
+ * holding a 20 chip of the colour, 44 below 768.
  */
 export const SWATCH =
   'size-7 max-md:size-11 shrink-0 cursor-pointer rounded-md border border-edge bg-raised p-0 transition-colors duration-120 hover:border-text-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-[3px] [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0'
 
 /**
- * A native radio drawn as the boards' circle: edge outline on the raised
+ * A native radio drawn as a circle: edge outline on the raised
  * ground, and an accent ring round a dot of the text on the accent when on.
  */
 export const RADIO =

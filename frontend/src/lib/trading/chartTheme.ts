@@ -294,7 +294,7 @@ export function mixColors(color: string, towards: string, amount: number): strin
 /**
  * How far the disarmed Buy and Sell sink towards the chart background. The
  * panel prints dark text on a fill brighter than 0.45 luminance and white
- * below it; at 0.55 the Live light blue landed at 0.449 and took white text at
+ * below it; at 0.55 the Live light blue lands at 0.449 and takes white text at
  * about 2:1, and 0.6 takes it over the line to dark text at about 9.7:1. On
  * the dark grounds a larger blend only darkens the fill under its white text.
  */
