@@ -1874,32 +1874,29 @@ export default function StrategyBuilder() {
               </div>
             </div>
             <TabsContent value="payoff" className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
-              {/* Plotly paints its own paper; the panel ground shows through in every look. */}
-              <div className="[&_.bglayer_rect]:!fill-transparent [&_.legend_.bg]:!fill-transparent [&_.main-svg]:!bg-transparent">
-                {spotPrice ? (
-                  <PayoffChart
-                    title={`${selectedUnderlying} ${selectedExpiry || '--'}`}
-                    chartIdentity={chainIdentity(
-                      selectedExchange,
-                      selectedUnderlying,
-                      selectedExpiry
-                    )}
-                    scenario={scenario}
-                    remainingYears={simulatedYearsToNearExpiry}
-                    terminalLabel={terminalCurveLabel}
-                    payoff={payoff}
-                    height={payoffHeight}
-                    formatCurrency={formatCurrency}
-                  />
-                ) : (
-                  <div
-                    className="flex items-center justify-center px-4 text-center text-sm text-text-2"
-                    style={{ height: payoffHeight }}
-                  >
-                    Load an option chain to see the payoff chart.
-                  </div>
-                )}
-              </div>
+              {spotPrice ? (
+                <PayoffChart
+                  title={`${selectedUnderlying} ${selectedExpiry || '--'}`}
+                  chartIdentity={chainIdentity(
+                    selectedExchange,
+                    selectedUnderlying,
+                    selectedExpiry
+                  )}
+                  scenario={scenario}
+                  remainingYears={simulatedYearsToNearExpiry}
+                  terminalLabel={terminalCurveLabel}
+                  payoff={payoff}
+                  height={payoffHeight}
+                  formatCurrency={formatCurrency}
+                />
+              ) : (
+                <div
+                  className="flex items-center justify-center px-4 text-center text-sm text-text-2"
+                  style={{ height: payoffHeight }}
+                >
+                  Load an option chain to see the payoff chart.
+                </div>
+              )}
             </TabsContent>
             <TabsContent value="greeks" className="min-w-0 lg:min-h-0 lg:overflow-y-auto">
               <GreeksTab legs={legs} greeksByLeg={greeksByLeg} formatCurrency={formatCurrency} />
