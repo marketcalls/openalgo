@@ -222,6 +222,8 @@ const TABLE_SCROLLBAR = cn(
 export default function OrderBook() {
   const { apiKey, user } = useAuthStore()
   const { isCrypto } = useSupportedExchanges()
+  // The phone width the band lays out for: it mounts the Orders tools in one
+  // place per width, so keyboard and screen-reader order follow what is drawn.
   const phone = useMediaQuery(PHONE_QUERY)
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
   const [orders, setOrders] = useState<Order[]>([])

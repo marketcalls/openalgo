@@ -26,30 +26,6 @@ export const PANEL_HEAD = `flex h-9 shrink-0 items-center gap-2 border-b border-
  */
 export const PILL_PLATE = 'rounded-full bg-raised px-2 py-0.5'
 
-export type StatusTone =
-  | 'status-done'
-  | 'status-working'
-  | 'status-failed'
-  | 'status-off'
-  | 'status-unknown'
-
-/**
- * Order status as the stream sends it, lower case. Open and trigger pending
- * are both still working; a status the map does not know keeps an empty ring
- * rather than a guessed tone.
- */
-const ORDER_STATUS_TONE: Record<string, StatusTone> = {
-  complete: 'status-done',
-  rejected: 'status-failed',
-  cancelled: 'status-off',
-  open: 'status-working',
-  'trigger pending': 'status-working',
-}
-
-export function orderStatusTone(status: string): StatusTone {
-  return ORDER_STATUS_TONE[status] ?? 'status-unknown'
-}
-
 /** Side, not outcome: buy blue, sell orange, anything else neutral. */
 export function sideVariant(action: string): 'buy' | 'sell' | 'secondary' {
   if (action === 'BUY') return 'buy'

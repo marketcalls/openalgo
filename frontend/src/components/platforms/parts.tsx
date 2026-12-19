@@ -7,8 +7,11 @@ import { cn } from '@/lib/utils'
 
 /*
  * Parts shared by the Platforms family: /platforms, /tradingview, /gocharting
- * and the four /chartink pages. Each is presentational; the pages keep their
- * requests, handlers and toasts.
+ * and the four /chartink pages. The alerts family (/alerts, /slack, /discord,
+ * /whatsapp, the four /telegram pages and their shared parts) takes RULE and
+ * TOUCH from here too, so both families draw the same hairline and touch
+ * size. Each part is presentational; the pages keep their requests, handlers
+ * and toasts.
  */
 
 /** A hairline that turns dashed in Analyzer. */

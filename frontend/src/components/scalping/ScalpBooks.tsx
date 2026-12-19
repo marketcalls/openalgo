@@ -1,6 +1,8 @@
 import { Inbox } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { signTone } from '@/components/books-a/bookStyles'
+import { statusTone } from '@/components/trading/dock/blotter'
+import { STATUS_VARIANT } from '@/components/trading/dock/cells'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -16,7 +18,7 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
 import type { ScalpingPositionRow } from '@/types/scalping'
 import type { Order, Trade } from '@/types/trading'
-import { orderStatusVariant, RULE } from './scalpLook'
+import { RULE } from './scalpLook'
 
 interface ScalpBooksProps {
   /** List rows instead of tables, below 768. */
@@ -327,7 +329,7 @@ function OrdersTable({ orders }: { orders: Order[] }) {
             <TableCell className={cn(NUM, 'py-1')}>{o.quantity}</TableCell>
             <TableCell className="py-1 font-mono text-xs text-text-2">{o.pricetype}</TableCell>
             <TableCell className="py-1">
-              <Badge variant={orderStatusVariant(o.order_status)}>{o.order_status}</Badge>
+              <Badge variant={STATUS_VARIANT[statusTone(o.order_status)]}>{o.order_status}</Badge>
             </TableCell>
             <TableCell className="py-1 font-mono text-xs text-text-2">{o.orderid}</TableCell>
           </TableRow>
@@ -357,7 +359,7 @@ function OrdersList({ orders }: { orders: Order[] }) {
               <span className={ROW_SYMBOL}>{o.symbol}</span>
               <SideTag side={o.action} />
             </span>
-            <Badge variant={orderStatusVariant(o.order_status)}>{o.order_status}</Badge>
+            <Badge variant={STATUS_VARIANT[statusTone(o.order_status)]}>{o.order_status}</Badge>
           </div>
           <div className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-3">

@@ -259,7 +259,7 @@ export default function TradingView() {
         }
         config={
           <ConfigPanel>
-            {/* Mode Selector: a two-segment switch, still tabs to assistive technology */}
+            {/* Mode Selector: a two-segment switch that assistive technology reads as tabs */}
             <Tabs value={alertMode} onValueChange={(v) => setAlertMode(v as 'strategy' | 'line')}>
               <TabsList className="grid h-9 w-full grid-cols-2 rounded-md border-0 bg-raised p-0.5 max-md:h-11">
                 <TabsTrigger value="strategy" className={SEGMENT}>

@@ -198,8 +198,8 @@ export function StateRow({ colSpan, children }: { colSpan: number; children: Rea
 
 /**
  * A failed read, in the book's own words: never shown as an empty book or a
- * zero. Positions and Investor Summary draw their failed reads with it too, so
- * every book shows the same error.
+ * zero. Order Book, Trade Book, Positions and Investor Summary draw their
+ * failed reads with it, so those four books show the same error.
  */
 export function BookError({ message }: { message: string }) {
   return (

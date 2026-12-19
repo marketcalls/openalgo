@@ -155,6 +155,9 @@ export default function StrategyDetail() {
   const numId = Number(strategyId)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  // Below 768 the header actions take the full width at a touch size, and
+  // each tab, asking the same query, turns its tables into list rows: a phone
+  // is too narrow for the columns or a row of buttons, and a finger presses them.
   const phone = useMediaQuery(PHONE_QUERY)
 
   const [confirmDelete, setConfirmDelete] = useState(false)

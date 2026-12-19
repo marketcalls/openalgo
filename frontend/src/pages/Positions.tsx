@@ -167,7 +167,7 @@ export default function Positions() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Below 768 the table becomes the phone list. The test setup's matchMedia
-  // answers false, so a test sees the table.
+  // answers false, so a test sees the table unless it matches the phone query.
   const phone = useMediaQuery(PHONE_QUERY)
 
   // Centralized real-time price hook with WebSocket + MultiQuotes fallback

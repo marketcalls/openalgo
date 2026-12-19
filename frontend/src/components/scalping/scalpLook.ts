@@ -1,7 +1,7 @@
 /**
  * The scalping terminal's look, shared by the page and its parts so the bands,
- * labels and tones read alike. Classes and tone choices only: nothing here
- * decides what the terminal does.
+ * labels and controls read alike. Classes only: nothing here decides what the
+ * terminal does.
  */
 
 /** A micro label: 12px, spaced capitals at 90% width, text-3. */
@@ -20,35 +20,6 @@ export const TRIGGER_H =
 
 /** A short vertical divider between toolbar and settings groups, desktop and tablet. */
 export const DIVIDER = 'hidden h-[18px] w-px shrink-0 bg-line md:block'
-
-type StatusVariant =
-  | 'status-done'
-  | 'status-working'
-  | 'status-failed'
-  | 'status-off'
-  | 'status-unknown'
-
-/**
- * The status pill tone for a broker's order status. The broker's own word is
- * shown as it comes; only the dot takes the tone, and a word not listed keeps
- * an empty ring rather than a guessed tone.
- */
-export function orderStatusVariant(status: string | undefined): StatusVariant {
-  switch ((status ?? '').toLowerCase()) {
-    case 'complete':
-      return 'status-done'
-    case 'open':
-    case 'pending':
-    case 'trigger pending':
-      return 'status-working'
-    case 'rejected':
-      return 'status-failed'
-    case 'cancelled':
-      return 'status-off'
-    default:
-      return 'status-unknown'
-  }
-}
 
 /** The pill drawn around a status dot and its word in the toolbar. */
 export const PILL = 'h-6 rounded-full border-line bg-raised px-2 py-0 text-xs'

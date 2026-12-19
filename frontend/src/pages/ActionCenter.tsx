@@ -192,6 +192,8 @@ const priceText = (value: number | string) =>
   isWord(value) || Number(value) ? String(value) : MISSING
 
 export default function ActionCenterPage() {
+  // The phone width the band lays out for: it mounts Approve All in one place
+  // per width, so keyboard and screen-reader order follow what is drawn.
   const phone = useMediaQuery(PHONE_QUERY)
   const [orders, setOrders] = useState<PendingOrder[]>([])
   const [stats, setStats] = useState<OrderStats>({

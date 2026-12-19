@@ -13,8 +13,8 @@ import { cn } from '@/lib/utils'
  * browser paints the open list on the select's own background in its text
  * colour, and a see-through select leaves that list unreadable. Phones keep
  * 16px text, as iOS zooms the page into any field set smaller. The select is
- * 44 high; the caller adds the width where its form steps down to 36, so the
- * select matches the inputs beside it.
+ * 44 high; where its form steps down to 36, the caller adds that height, so
+ * the select matches the inputs beside it.
  */
 function NativeSelect({ className, ...props }: React.ComponentProps<'select'>) {
   return (
