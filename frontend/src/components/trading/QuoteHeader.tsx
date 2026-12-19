@@ -17,6 +17,12 @@ export interface QuoteHeaderProps {
   bidSize?: number
   askSize?: number
   isLoading?: boolean
+  /**
+   * The sign of the currency the last price is quoted in. A phone prints it
+   * quiet before the figure, as the dock prints money; the desk shows the
+   * figure alone.
+   */
+  currency?: string
 }
 
 /** The frame's hairline: solid in Live, dashed in Analyze. */
@@ -32,16 +38,24 @@ function QuoteSide({
   price,
   size,
   tone,
+  edge,
 }: {
   label: string
   price?: number
   size?: number
   tone: string
+  /** The side of the row this half stands against, which a phone packs it to. */
+  edge: 'start' | 'end'
 }) {
   // A side with no price yet reads quiet, not in the side's colour.
   const known = price !== undefined && price > 0
   return (
-    <div className="flex h-9 min-w-0 flex-1 items-center justify-between gap-2 px-3">
+    <div
+      className={cn(
+        'flex h-9 min-w-0 flex-1 items-center justify-between gap-2 px-3 max-md:h-7 max-md:px-0',
+        edge === 'start' ? 'max-md:justify-start' : 'max-md:justify-end'
+      )}
+    >
       <span className={MICRO}>{label}</span>
       <span className="flex min-w-0 items-baseline gap-2">
         <span
@@ -74,6 +88,7 @@ export function QuoteHeader({
   bidSize,
   askSize,
   isLoading,
+  currency,
 }: QuoteHeaderProps) {
   // Calculate change from prevClose if not provided
   const displayChange = change ?? (ltp && prevClose ? ltp - prevClose : undefined)
@@ -86,7 +101,7 @@ export function QuoteHeader({
     return (
       <div
         className={cn(
-          'flex h-[101px] animate-pulse flex-col justify-center gap-3 rounded-md border p-3 motion-reduce:animate-none',
+          'flex h-[101px] animate-pulse flex-col justify-center gap-3 rounded-md border p-3 motion-reduce:animate-none max-md:h-[61px] max-md:gap-2 max-md:border-0 max-md:p-0',
           RULE
         )}
       >
@@ -96,26 +111,42 @@ export function QuoteHeader({
     )
   }
 
+  // On a phone the quote is two bare rows under the sheet's title, which
+  // already names the instrument: the exchange with the last price and its
+  // change on one line, a hairline, then the bid and the ask. The desk keeps
+  // the framed card with the instrument in it.
   return (
-    <div className={cn('flex min-w-0 flex-col overflow-hidden rounded-md border', RULE)}>
+    <div
+      className={cn(
+        'flex min-w-0 flex-col overflow-hidden rounded-md border max-md:rounded-none max-md:border-0',
+        RULE
+      )}
+    >
       {/* Instrument and last price */}
-      <div className="flex h-16 items-center justify-between gap-3 px-3">
+      <div className="flex h-16 items-center justify-between gap-3 px-3 max-md:h-8 max-md:px-0">
         <div className="flex min-w-0 items-center gap-2">
           {symbol && (
-            <span className="truncate font-mono text-sm font-medium text-foreground">{symbol}</span>
+            <span className="truncate font-mono text-sm font-medium text-foreground max-md:hidden">
+              {symbol}
+            </span>
           )}
           <Badge variant="secondary" className="font-mono">
             {exchange}
           </Badge>
         </div>
-        <div className="flex shrink-0 flex-col items-end">
-          <span
-            className={cn(
-              'font-mono text-2xl leading-8 font-medium whitespace-nowrap tabular-nums',
-              ltp !== undefined ? 'text-foreground' : 'text-text-3'
+        <div className="flex shrink-0 flex-col items-end max-md:flex-row max-md:items-baseline max-md:gap-2">
+          <span className="flex items-baseline gap-0.5">
+            {currency && ltp !== undefined && (
+              <span className="text-sm text-text-3 md:hidden">{currency}</span>
             )}
-          >
-            {ltp !== undefined ? ltp.toFixed(2) : '--'}
+            <span
+              className={cn(
+                'font-mono text-2xl leading-8 font-medium whitespace-nowrap tabular-nums max-md:text-lg',
+                ltp !== undefined ? 'text-foreground' : 'text-text-3'
+              )}
+            >
+              {ltp !== undefined ? ltp.toFixed(2) : '--'}
+            </span>
           </span>
           {displayChange !== undefined && (
             <span
@@ -139,9 +170,9 @@ export function QuoteHeader({
 
       {/* Bid and ask: the bid on the buy side's blue, the ask on the sell side's orange */}
       <div className={cn('flex border-t', RULE)}>
-        <QuoteSide label="Bid:" price={bidPrice} size={bidSize} tone="text-buy" />
-        <div aria-hidden="true" className={cn('w-0 self-stretch border-l', RULE)} />
-        <QuoteSide label="Ask:" price={askPrice} size={askSize} tone="text-sell" />
+        <QuoteSide label="Bid:" price={bidPrice} size={bidSize} tone="text-buy" edge="start" />
+        <div aria-hidden="true" className={cn('w-0 self-stretch border-l max-md:hidden', RULE)} />
+        <QuoteSide label="Ask:" price={askPrice} size={askSize} tone="text-sell" edge="end" />
       </div>
     </div>
   )

@@ -113,8 +113,9 @@ export function MarketDepthPanel({
 
   return (
     <Collapsible open={isExpanded} onOpenChange={onToggle} className="flex flex-col gap-2">
-      <CollapsibleTrigger className="flex h-7 w-full items-center justify-between gap-2 rounded-md bg-raised px-2 text-text-2 transition-colors duration-120 hover:bg-pressed hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none">
-        <span className="text-xs leading-4 font-medium">
+      {/* A full row of 44 on a phone, where a finger opens it; 28 on the desk. */}
+      <CollapsibleTrigger className="flex h-7 w-full items-center justify-between gap-2 rounded-md bg-raised px-2 text-text-2 transition-colors duration-120 hover:bg-pressed hover:text-foreground focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none max-md:h-11 max-md:px-3">
+        <span className="text-xs leading-4 font-medium max-md:text-sm max-md:leading-5">
           {isExpanded ? 'Hide' : 'Show'} Market Depth
         </span>
         {/* The bracket marks stay in the accessible name, which they have

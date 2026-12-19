@@ -4,6 +4,7 @@
 
 import { type ReactNode, useCallback, useId, useState } from 'react'
 import { tradingApi } from '@/api/trading'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,6 +25,7 @@ import {
 } from '@/components/ui/select'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { ChromeIcon } from '@/lib/trading/glyphs'
+import { currencySign } from '@/lib/trading/quoteCurrency'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -72,12 +74,22 @@ const CONTROL_HEIGHT = 'h-11 md:h-9'
 const SELECT_HEIGHT = 'data-[size=default]:h-11 md:data-[size=default]:h-9'
 
 /**
- * The mode plate the toolbar wears, in the ticket's header: the order goes to
- * the mode it names. The same class as the toolbar's plate in
- * AccountControls, which is not exported; this only reads the mode.
+ * A finger's 44 for each row of the ticket's pickers on a phone; the desk
+ * keeps the list's own rows.
  */
-const MODE_PLATE =
-  'inline-flex shrink-0 items-center rounded-sm border border-ink bg-ink font-mono text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-on-ink uppercase [.analyzer_&]:border-dashed [.analyzer_&]:border-brand [.analyzer_&]:bg-brand-soft [.analyzer_&]:text-brand'
+const OPTION = 'max-md:min-h-11'
+
+/**
+ * The sheet a phone opens the ticket as: the screen's width, standing on its
+ * bottom edge, the hairline along its top only and its top corners rounded.
+ * It rises from the edge it stands on rather than growing from the middle,
+ * and stops short of the top so the band above it stays in sight.
+ */
+const PHONE_SHEET = [
+  'max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[calc(100dvh-3rem)] max-md:max-w-none sm:max-md:max-w-none',
+  'max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:border-x-0 max-md:border-b-0',
+  'max-md:data-[state=open]:slide-in-from-bottom max-md:data-[state=closed]:slide-out-to-bottom max-md:data-[state=open]:zoom-in-100 max-md:data-[state=closed]:zoom-out-100',
+].join(' ')
 
 /**
  * The coin a crypto symbol is counted in: BTC for BTCUSDT, BTCINR and
@@ -155,11 +167,20 @@ function Field({
  * A price box between a minus and a plus that move it one tick. The two keep
  * the names they have always had, "-" and "+", while the glyphs are what the
  * eye reads.
+ *
+ * On a phone the three are drawn as one 44 box, the steps on the box's own
+ * ground with a hairline between each part, the figure in the middle between
+ * the two steps and the currency's sign quiet at the box's left, before the
+ * figure, as the dock prints money. Each part keeps its own edge rather than
+ * the box drawing one round all three, so every part is the full 44 to a
+ * finger.
  */
 function PriceStepper({
   id,
   value,
   tickSize,
+  currency,
+  className,
   onChange,
   onBlur,
   onStep,
@@ -167,37 +188,50 @@ function PriceStepper({
   id: string
   value: number
   tickSize: number
+  currency: string
+  className?: string
   onChange: (value: number) => void
   onBlur: () => void
   onStep: (direction: 'up' | 'down') => void
 }) {
   return (
-    <div className="flex items-center gap-1">
+    <div className={cn('flex items-center gap-1 max-md:gap-0', className)}>
       <Button
         type="button"
         variant="outline"
         size="icon-lg"
-        className="size-11 md:size-9"
+        className="size-11 md:size-9 max-md:rounded-r-none max-md:bg-raised"
         onClick={() => onStep('down')}
       >
         <ChromeIcon id="minus" size={16} />
         <span className="sr-only">-</span>
       </Button>
-      <Input
-        id={id}
-        type="number"
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
-        onBlur={onBlur}
-        className={cn(CONTROL_HEIGHT, 'flex-1 text-right font-mono')}
-        step={tickSize}
-        min={0}
-      />
+      <div className="relative min-w-0 flex-1">
+        <Input
+          id={id}
+          type="number"
+          value={value}
+          onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
+          onBlur={onBlur}
+          className={cn(
+            CONTROL_HEIGHT,
+            'text-right font-mono max-md:rounded-none max-md:border-x-0 max-md:px-8 max-md:text-center'
+          )}
+          step={tickSize}
+          min={0}
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-text-3 md:hidden"
+        >
+          {currency}
+        </span>
+      </div>
       <Button
         type="button"
         variant="outline"
         size="icon-lg"
-        className="size-11 md:size-9"
+        className="size-11 md:size-9 max-md:rounded-l-none max-md:bg-raised"
         onClick={() => onStep('up')}
       >
         <ChromeIcon id="plus" size={16} />
@@ -553,6 +587,7 @@ export function PlaceOrderDialog({
   // picker there; the order carries the product it was opened with.
   const isCrypto = exchange_ === 'CRYPTO'
   const unit = quantityUnit(exchange_, symbol, lotSize, usesLots, quantityMode)
+  const currency = currencySign(exchange_, symbol)
   const isBuy = formAction === 'BUY'
   const ids = {
     quantity: `${fieldId}-quantity`,
@@ -589,9 +624,10 @@ export function PlaceOrderDialog({
       onClick={() => setQuantityMode(mode)}
       className={cn(
         'relative inline-flex items-center rounded-sm border px-[7px] text-xs font-medium transition-colors duration-120 motion-reduce:transition-none',
-        // A finger needs 44: the half draws 28 on a phone and its target
-        // reaches 8 further above and below.
-        'after:absolute after:inset-x-0 after:-inset-y-2 md:after:content-none',
+        // A finger needs 44: the half draws 28 on a phone, at least 44 wide,
+        // and its target reaches 8 further above and below its edge. The
+        // layer is placed from inside the 1px border, hence 9.
+        'after:absolute after:inset-x-0 after:-inset-y-[9px] md:after:content-none max-md:min-w-11 max-md:justify-center',
         'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         quantityMode === mode
           ? 'border-line bg-surface text-foreground dark:border-line-strong dark:bg-pressed'
@@ -602,22 +638,33 @@ export function PlaceOrderDialog({
     </button>
   )
 
+  // The tick size note sits under the box on the desk and at the label's
+  // right on a phone, where the sheet has the width beside the label and not
+  // the height under the box. One note placed by the grid, so it reads once.
   const priceField = (
-    <Field label="Price" htmlFor={ids.price}>
-      <div className="flex flex-col gap-1">
-        <PriceStepper
-          id={ids.price}
-          value={formPrice}
-          tickSize={tickSize}
-          onChange={setFormPrice}
-          onBlur={() => setFormPrice(roundToTick(formPrice, tickSize))}
-          onStep={(direction) => setFormPrice(adjustPrice(formPrice, tickSize, direction))}
-        />
-        <p className={NOTE}>
-          Tick size: <span className="font-mono text-text-2">{tickSize}</span>
-        </p>
-      </div>
-    </Field>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2">
+      <Label htmlFor={ids.price} className={cn(MICRO, 'col-start-1 row-start-1')}>
+        Price
+      </Label>
+      <PriceStepper
+        id={ids.price}
+        value={formPrice}
+        tickSize={tickSize}
+        currency={currency}
+        className="col-span-2 row-start-2"
+        onChange={setFormPrice}
+        onBlur={() => setFormPrice(roundToTick(formPrice, tickSize))}
+        onStep={(direction) => setFormPrice(adjustPrice(formPrice, tickSize, direction))}
+      />
+      <p
+        className={cn(
+          NOTE,
+          'col-start-2 row-start-1 justify-self-end md:col-span-2 md:col-start-1 md:row-start-3 md:-mt-1 md:justify-self-start'
+        )}
+      >
+        Tick size: <span className="font-mono text-text-2">{tickSize}</span>
+      </p>
+    </div>
   )
 
   const triggerField = (
@@ -626,6 +673,7 @@ export function PlaceOrderDialog({
         id={ids.trigger}
         value={formTriggerPrice}
         tickSize={tickSize}
+        currency={currency}
         onChange={setFormTriggerPrice}
         onBlur={() => setFormTriggerPrice(roundToTick(formTriggerPrice, tickSize))}
         onStep={(direction) =>
@@ -638,7 +686,10 @@ export function PlaceOrderDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[420px]"
+        className={cn(
+          'flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[420px]',
+          PHONE_SHEET
+        )}
         aria-describedby={undefined}
         container={container}
         showCloseButton={false}
@@ -654,8 +705,14 @@ export function PlaceOrderDialog({
               : 'bg-sell [.analyzer_&]:bg-[repeating-linear-gradient(135deg,var(--sell)_0_1.5px,var(--sell-soft)_1.5px_6px)]'
           )}
         />
+        {/* The phone sheet's grabber, as the app's other phone sheets draw
+            it, in its own row so a title that wraps never runs into it. */}
+        <span
+          aria-hidden="true"
+          className="mx-auto mt-1 h-1 w-9 shrink-0 rounded-full bg-line-strong md:hidden"
+        />
 
-        <DialogHeader className="shrink-0 flex-row items-center justify-between gap-3 pt-4 pr-4 pb-3 pl-5">
+        <DialogHeader className="shrink-0 flex-row items-center justify-between gap-3 pt-4 pr-4 pb-3 pl-5 max-md:pt-0 max-md:pr-1.5 max-md:pb-0 max-md:pl-4">
           {/* A long option symbol wraps to its own line rather than losing its strike. */}
           <DialogTitle className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 leading-6">
             <span className="shrink-0 whitespace-nowrap">Place Order -</span>
@@ -687,7 +744,7 @@ export function PlaceOrderDialog({
           </DialogClose>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-5">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pb-5 max-md:px-4">
           {/* Quote and depth - merged WebSocket + REST data */}
           <div className="flex flex-col gap-2">
             <QuoteHeader
@@ -702,6 +759,7 @@ export function PlaceOrderDialog({
               bidSize={mergedData.bidSize}
               askSize={mergedData.askSize}
               isLoading={isLoading}
+              currency={currency}
             />
 
             {/* Market Depth Panel - only from WebSocket */}
@@ -787,10 +845,10 @@ export function PlaceOrderDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="NSE" className="font-mono">
+                    <SelectItem value="NSE" className={cn(OPTION, 'font-mono')}>
                       NSE
                     </SelectItem>
-                    <SelectItem value="BSE" className="font-mono">
+                    <SelectItem value="BSE" className={cn(OPTION, 'font-mono')}>
                       BSE
                     </SelectItem>
                   </SelectContent>
@@ -813,7 +871,7 @@ export function PlaceOrderDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {PRICE_TYPES.map((pt) => (
-                    <SelectItem key={pt.value} value={pt.value}>
+                    <SelectItem key={pt.value} value={pt.value} className={OPTION}>
                       {pt.label}
                     </SelectItem>
                   ))}
@@ -831,7 +889,7 @@ export function PlaceOrderDialog({
                   </SelectTrigger>
                   <SelectContent>
                     {productTypes.map((pt) => (
-                      <SelectItem key={pt.value} value={pt.value}>
+                      <SelectItem key={pt.value} value={pt.value} className={OPTION}>
                         <span className="font-mono font-medium">{pt.label}</span>
                         <span className="text-text-3">·</span>
                         <span className="text-text-2">{pt.word}</span>
@@ -856,7 +914,13 @@ export function PlaceOrderDialog({
           ) : null}
         </div>
 
-        <DialogFooter className={cn('shrink-0 flex-row gap-2 border-t px-5 py-3', RULE)}>
+        {/* On a phone the row stands clear of the home indicator. */}
+        <DialogFooter
+          className={cn(
+            'shrink-0 flex-row gap-2 border-t px-5 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]',
+            RULE
+          )}
+        >
           <Button
             variant="outline"
             size="lg"
