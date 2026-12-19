@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { agentQueryKeys, botRef, listBots } from '@/api/agent'
 import { AutomationsPage, type BotChoice } from '@/components/agent/automations/AutomationsPage'
-import { Navbar } from '@/components/layout/Navbar'
+import { AppChrome } from '@/components/layout/AppChrome'
 import { Button } from '@/components/ui/button'
 import { automationsPath, botOfAddress, routineOfAddress } from '@/lib/agent/automations'
 import { builtinOf } from '@/lib/agent/builtinBot'
@@ -32,8 +32,7 @@ export default function AgentAutomations() {
   )
 
   return (
-    <>
-      <Navbar fluid />
+    <AppChrome fill>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3 md:px-6">
           <Button asChild variant="ghost" size="sm">
@@ -53,6 +52,6 @@ export default function AgentAutomations() {
           onOpenChat={(conversationId) => navigate(`/agent/c/${conversationId}`)}
         />
       </div>
-    </>
+    </AppChrome>
   )
 }

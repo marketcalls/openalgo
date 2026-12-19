@@ -69,6 +69,7 @@ function SheetContent({
       >
         {children}
         <SheetPrimitive.Close
+          data-slot="sheet-close"
           // 44 on phones and 36 on tablets for the thumb; the glyph's centre
           // stays 28 from the top and the right, level with a 56 header.
           className="text-text-2 hover:bg-raised hover:text-foreground active:bg-pressed absolute top-1.5 right-1.5 inline-flex size-11 items-center justify-center rounded-md transition-colors duration-120 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none motion-reduce:transition-none md:top-2.5 md:right-2.5 md:size-9 xl:top-3 xl:right-3 xl:size-8"

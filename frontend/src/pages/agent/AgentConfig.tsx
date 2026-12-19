@@ -5,7 +5,7 @@
  * becomes a strip of tabs above the section.
  *
  * The route sits under `FullWidthLayout`, which renders no navigation of its
- * own, so this page renders `Navbar` itself exactly as /agent and /trading do.
+ * own, so this page renders the app frame (`AppChrome`) itself, as /agent does.
  * The layout gives it an `h-screen` flex column with `overflow-hidden`, so the
  * header bar is a `shrink-0` row and everything below it is one
  * `flex-1 min-h-0` scroll region. `min-h-0` is load-bearing: a flex item's
@@ -65,7 +65,7 @@ import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
 import { MoveAgentSection } from '@/components/agent/transfer/MoveAgentSection'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
-import { Navbar } from '@/components/layout/Navbar'
+import { AppChrome } from '@/components/layout/AppChrome'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -270,10 +270,7 @@ export default function AgentConfig() {
   if (open === null) return <Navigate to="/agent/config" replace />
 
   return (
-    <>
-      {/* Full-bleed page: the nav spans the viewport rather than Layout's
-          centred container. See NavbarProps.fluid. */}
-      <Navbar fluid />
+    <AppChrome fill>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3 sm:px-6">
           <Button asChild variant="ghost" size="sm">
@@ -296,6 +293,6 @@ export default function AgentConfig() {
           </div>
         </div>
       </div>
-    </>
+    </AppChrome>
   )
 }

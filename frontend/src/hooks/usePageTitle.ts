@@ -90,7 +90,7 @@ const DYNAMIC_TITLES: Array<{ pattern: RegExp; title: string }> = [
   { pattern: /^\/websocket\/test\/\d+$/, title: 'WebSocket Test' },
 ]
 
-function getPageTitle(pathname: string): string {
+export function getPageTitle(pathname: string): string {
   if (PAGE_TITLES[pathname]) {
     return PAGE_TITLES[pathname]
   }

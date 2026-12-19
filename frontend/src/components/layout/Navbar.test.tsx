@@ -146,11 +146,9 @@ describe('Navbar More menu', () => {
 
 describe('Navbar width', () => {
   /**
-   * The bar itself is always w-full; what changes is the inner wrapper. Pages
-   * under Layout share its `container mx-auto`, so the default has to keep
-   * that or every ordinary page's nav stops lining up with its content.
-   * Full-bleed pages like /trading render this navbar themselves with no such
-   * container, and a capped nav floats inset above an edge-to-edge chart.
+   * The bar itself is always w-full, and so is the inner wrapper now: owner
+   * decision 9 takes every page out of the centred container, so the bar
+   * spans the width with or without `fluid`.
    */
   function innerWrapper(container: HTMLElement) {
     const nav = container.querySelector('nav')
@@ -158,13 +156,14 @@ describe('Navbar width', () => {
     return nav.firstElementChild as HTMLElement
   }
 
-  it('is centred and width-capped by default, matching Layout', () => {
+  it('spans the full width by default, matching Layout', () => {
     const { container } = renderNavbar('/dashboard')
     const inner = innerWrapper(container)
 
-    expect(inner.className).toContain('container')
-    expect(inner.className).toContain('mx-auto')
-    expect(inner.className).not.toContain('w-full')
+    // Owner decision 9: no page sits in `container mx-auto` any more.
+    expect(inner.className).toContain('w-full')
+    expect(inner.className).not.toContain('container')
+    expect(inner.className).not.toContain('mx-auto')
   })
 
   it('spans the viewport when fluid, for full-bleed pages', () => {

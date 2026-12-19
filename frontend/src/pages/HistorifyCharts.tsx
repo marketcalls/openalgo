@@ -18,7 +18,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { historifyApi, historifyError } from '@/api/historify'
 import { ChartGrid, ChartLayoutPicker } from '@/components/chart/ChartGrid'
 import { HistorifyChartPane, type PaneState } from '@/components/historify/HistorifyChartPane'
-import { Navbar } from '@/components/layout/Navbar'
+import { AppChrome } from '@/components/layout/AppChrome'
 import { Button } from '@/components/ui/button'
 import { createHistorifyFeed } from '@/lib/chart/feeds/historifyFeed'
 import { layoutById } from '@/lib/chart/layouts'
@@ -275,8 +275,8 @@ export default function HistorifyCharts() {
   )
 
   return (
-    <>
-      <Navbar fluid />
+    // The charts keep their width with the rail folded.
+    <AppChrome fill railCollapsed>
       <div className="flex flex-1 flex-col overflow-hidden">
         <ChartGrid
           preset={preset}
@@ -302,6 +302,6 @@ export default function HistorifyCharts() {
           )}
         />
       </div>
-    </>
+    </AppChrome>
   )
 }

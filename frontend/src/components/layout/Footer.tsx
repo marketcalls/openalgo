@@ -30,15 +30,20 @@ export function Footer({ className }: FooterProps) {
   }, [])
 
   return (
-    <footer className={cn('mt-auto border-t bg-muted/30', className)}>
+    <footer
+      className={cn(
+        'mt-auto border-t border-line bg-canvas [--tw-border-style:var(--rule-style)]',
+        className
+      )}
+    >
       <div className="container mx-auto px-4 py-6">
-        <div className="flex flex-col md:flex-row items-center justify-center gap-2 md:gap-4 text-sm text-muted-foreground">
+        <div className="flex flex-col md:flex-row items-center justify-center gap-2 md:gap-4 text-sm text-text-2">
           <div className="flex items-center gap-2">
             <span>Copyright 2026</span>
             <span className="hidden md:inline">|</span>
             <a
               href="https://www.openalgo.in"
-              className="text-primary hover:underline font-medium"
+              className="font-medium text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current"
               target="_blank"
               rel="noopener noreferrer"
             >

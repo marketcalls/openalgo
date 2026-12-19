@@ -13,6 +13,9 @@ vi.mock('@/components/agent/AgentEvents', () => ({ AgentEvents: () => null }))
 vi.mock('./Navbar', () => ({ Navbar: () => null }))
 vi.mock('./Footer', () => ({ Footer: () => null }))
 vi.mock('./MobileBottomNav', () => ({ MobileBottomNav: () => null }))
+vi.mock('./AppChrome', () => ({
+  AppChrome: ({ children }: { children: ReactNode }) => <>{children}</>,
+}))
 
 function signIn(broker: string | null) {
   useAuthStore.setState({
