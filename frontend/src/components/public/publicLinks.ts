@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 
 /** The public pages that draw the public header. */
-export type PublicPage = 'home' | 'faq'
+export type PublicPage = 'home' | 'faq' | 'download'
 
 export interface PublicLink {
   href: string
@@ -18,7 +18,7 @@ export interface PublicLink {
   icon: LucideIcon
   /** The page this link opens, which the header marks as current. */
   page?: PublicPage
-  /** Listed only on this page: Varsity is on Home's header and menu, not FAQ's. */
+  /** Listed only on this page: Varsity is on Home's header and menu, not FAQ's or Download's. */
   only?: PublicPage
 }
 

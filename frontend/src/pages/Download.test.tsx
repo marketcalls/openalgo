@@ -24,6 +24,18 @@ describe('Download', () => {
     vi.restoreAllMocks()
   })
 
+  it('opens with the header Home and FAQ open with, Download marked current', () => {
+    renderDownload()
+
+    const header = screen.getByRole('banner')
+    expect(within(header).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/')
+    expect(within(header).getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', '/faq')
+    expect(within(header).getByRole('link', { name: 'Download' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+  })
+
   it('keeps every way to use OpenAlgo, with the Play and TV links', () => {
     renderDownload()
 

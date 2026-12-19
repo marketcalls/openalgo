@@ -10,9 +10,10 @@ import { linksFor, type PublicPage } from './publicLinks'
 import { RULE } from './publicStyles'
 
 /**
- * The header of Home and FAQ: the menu button below 1024, the logo, the links
- * from 1024 with the current page underlined in the accent, Download, and the
- * light and dark switch, which is locked in Analyze mode as in the app's top bar.
+ * The header of Home, FAQ and Download: the menu button below 1024, the logo,
+ * the links from 1024 with the current page underlined in the accent, Download
+ * (marked current on its own page), and the light and dark switch, which is
+ * locked in Analyze mode as in the app's top bar.
  */
 export function PublicHeader({ page }: { page: PublicPage }) {
   const { mode, appMode, toggleMode } = useThemeStore()
@@ -72,7 +73,7 @@ export function PublicHeader({ page }: { page: PublicPage }) {
         </div>
 
         <div className="flex items-center gap-1 md:gap-2">
-          <Link to="/download">
+          <Link to="/download" aria-current={page === 'download' ? 'page' : undefined}>
             {/* A 36 button in a 44 target on phones. */}
             <Button className="relative h-9 before:absolute before:inset-x-0 before:-inset-y-1 md:h-8 md:before:hidden">
               Download

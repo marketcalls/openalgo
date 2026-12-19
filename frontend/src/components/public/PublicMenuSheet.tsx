@@ -101,7 +101,11 @@ export function PublicMenuSheet({ page }: { page: PublicPage }) {
             <MenuRow key={link.href} link={link} current={link.page === page} onNavigate={close} />
           ))}
           <Button asChild size="touch" className="my-1 w-full">
-            <Link to="/download" onClick={close}>
+            <Link
+              to="/download"
+              aria-current={page === 'download' ? 'page' : undefined}
+              onClick={close}
+            >
               <Download className="size-5" />
               Download
             </Link>

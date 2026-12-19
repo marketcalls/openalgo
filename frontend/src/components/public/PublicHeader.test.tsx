@@ -8,7 +8,7 @@ import type { PublicPage } from './publicLinks'
 
 function renderHeader(page: PublicPage) {
   return render(
-    <MemoryRouter initialEntries={[page === 'home' ? '/' : '/faq']}>
+    <MemoryRouter initialEntries={[page === 'home' ? '/' : `/${page}`]}>
       <PublicHeader page={page} />
     </MemoryRouter>
   )
@@ -38,6 +38,15 @@ describe('PublicHeader', () => {
 
     expect(screen.queryByRole('link', { name: 'Varsity' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('marks Download current on the Download page and underlines no other link', () => {
+    renderHeader('download')
+
+    expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: 'FAQ' })).not.toHaveAttribute('aria-current')
+    expect(screen.queryByRole('link', { name: 'Varsity' })).not.toBeInTheDocument()
   })
 
   it('switches light and dark in Live mode', async () => {

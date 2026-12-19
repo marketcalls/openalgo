@@ -1,8 +1,8 @@
 import { Apple, Circle, Download as DownloadIcon, ExternalLink, Monitor } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
-import { DraftTape } from '@/components/layout/DraftTape'
 import { Footer } from '@/components/layout/Footer'
+import { PublicHeader } from '@/components/public/PublicHeader'
 import { DISPLAY, RULE, TEXT_LINK } from '@/components/public/publicStyles'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -582,8 +582,9 @@ function ProductDownloads({
 }) {
   const [selectedPlatform, setSelectedPlatform] = useState<Platform>(detectPlatform)
 
+  // The jump links land each card clear of the sticky header (56, 60 with the Analyzer tape).
   return (
-    <Card id={product.id} className="scroll-mt-12">
+    <Card id={product.id} className="scroll-mt-24">
       <div
         className={cn(
           'flex flex-col gap-3 border-b border-line p-4 sm:flex-row sm:items-start sm:justify-between md:p-6',
@@ -676,7 +677,7 @@ export default function Download() {
 
   return (
     <div className="flex min-h-screen flex-col bg-surface">
-      <DraftTape className="sticky top-0 z-30" />
+      <PublicHeader page="download" />
 
       {/* A centred column, as the page was before v3, by the owner's choice. */}
       <main className="mx-auto w-full max-w-4xl px-4 py-8 md:px-6 md:py-12">
