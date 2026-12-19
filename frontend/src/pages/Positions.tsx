@@ -1,14 +1,7 @@
 import { ChartCandlestick, Download, RefreshCw, X } from 'lucide-react'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { tradingApi } from '@/api/trading'
-import {
-  BookBand,
-  BookError,
-  FeedTag,
-  StaleNotice,
-  StatCell,
-  StatStrip,
-} from '@/components/books-a/BookParts'
+import { BookBand, FeedTag, StaleNotice, StatCell, StatStrip } from '@/components/books-a/BookParts'
 import {
   BookPhoneFooter,
   BookPhoneGroup,
@@ -34,6 +27,7 @@ import {
   PositionSettingsDialog,
 } from '@/components/books-a/PositionSettingsDialog'
 import { ActiveFiltersBar, CloseAllPositionsButton } from '@/components/books-a/PositionsBandParts'
+import { BookError } from '@/components/books-b/BookParts'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'

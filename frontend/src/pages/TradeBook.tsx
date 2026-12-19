@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { tradingApi } from '@/api/trading'
 import {
   ActiveFiltersRow,
-  BookEmpty,
   BookError,
   FilterChip,
   FilterDot,
@@ -39,6 +38,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Label } from '@/components/ui/label'
 import {
   Table,
@@ -482,9 +482,10 @@ export default function TradeBook() {
           ) : sortedAndFilteredTrades.length === 0 ? (
             <StateRow colSpan={columnCount}>
               {hasActiveFilters ? (
-                <BookEmpty
+                <EmptyState
                   icon={Funnel}
                   title="No trades match your filters"
+                  titleAs="p"
                   action={
                     <Button variant="ghost" size="sm" onClick={clearFilters}>
                       Clear Filters
@@ -492,7 +493,7 @@ export default function TradeBook() {
                   }
                 />
               ) : (
-                <BookEmpty icon={Inbox} title="No trades today" />
+                <EmptyState icon={Inbox} title="No trades today" titleAs="p" />
               )}
             </StateRow>
           ) : (

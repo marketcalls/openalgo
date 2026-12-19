@@ -1,5 +1,6 @@
 import type * as React from 'react'
 
+import { alertVariants } from '@/components/ui/alert'
 import { cn } from '@/lib/utils'
 import { INSET, MICRO, NOTE, RULE, TONE } from './toolClasses'
 
@@ -213,27 +214,21 @@ export function ScoreBar({ score, className }: { score: number; className?: stri
   )
 }
 
-const NOTICE_TONE = {
-  loss: 'bg-loss-soft border-loss/40 [&>svg]:text-loss',
-  warning: 'bg-warning-soft border-warning/40 [&>svg]:text-warning',
-  neutral: 'bg-raised border-line [&>svg]:text-text-2',
+// The Alert variant each tone draws in; destructive is Alert's name for the loss colour.
+const NOTICE_VARIANT = {
+  loss: 'destructive',
+  warning: 'warning',
+  neutral: 'default',
 } as const
 
-type NoticeProps = React.ComponentProps<'div'> & { tone: keyof typeof NOTICE_TONE }
+type NoticeProps = React.ComponentProps<'div'> & { tone: keyof typeof NOTICE_VARIANT }
 
 /**
- * A boxed message in the look of the app's Alert, without Alert's live-region role:
- * these messages were plain boxes before the reskin, and a reskin adds no role.
+ * A boxed message in the look of the app's Alert, with no live region: a screen
+ * reader reads it where it sits and is not interrupted when it appears.
  */
 export function Notice({ tone, className, ...props }: NoticeProps) {
   return (
-    <div
-      className={cn(
-        'text-foreground relative w-full rounded-md border p-3 text-sm leading-5 [&>svg]:absolute [&>svg]:top-3.5 [&>svg]:left-3 [&>svg]:size-4 [&>svg~*]:pl-6',
-        NOTICE_TONE[tone],
-        className
-      )}
-      {...props}
-    />
+    <div className={cn(alertVariants({ variant: NOTICE_VARIANT[tone] }), className)} {...props} />
   )
 }

@@ -486,7 +486,7 @@ export default function LogsPage() {
   )
 
   const emptyState = (
-    <EmptyState icon={FileText} title="No logs found for the selected date range" description="" />
+    <EmptyState icon={FileText} title="No logs found for the selected date range" />
   )
 
   const renderTable = () => (

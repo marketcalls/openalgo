@@ -1,14 +1,7 @@
 import { Download, RefreshCw, Wallet } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { tradingApi } from '@/api/trading'
-import {
-  BookBand,
-  BookError,
-  FeedTag,
-  StaleNotice,
-  StatCell,
-  StatStrip,
-} from '@/components/books-a/BookParts'
+import { BookBand, FeedTag, StaleNotice, StatCell, StatStrip } from '@/components/books-a/BookParts'
 import {
   BookPhoneFooter,
   BookPhoneRow,
@@ -25,6 +18,7 @@ import {
   PIN_START,
   signTone,
 } from '@/components/books-a/bookStyles'
+import { BookError } from '@/components/books-b/BookParts'
 import { PlaceOrderDialog } from '@/components/trading'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'

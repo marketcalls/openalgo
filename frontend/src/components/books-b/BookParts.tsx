@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronsUpDown, CircleAlert, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronsUpDown, CircleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { QuotesData } from '@/api/trading'
 import { Badge } from '@/components/ui/badge'
@@ -196,31 +196,16 @@ export function StateRow({ colSpan, children }: { colSpan: number; children: Rea
   )
 }
 
-/** A failed read, in the book's own words: never shown as an empty book or a zero. */
+/**
+ * A failed read, in the book's own words: never shown as an empty book or a
+ * zero. Positions and Investor Summary draw their failed reads with it too, so
+ * every book shows the same error.
+ */
 export function BookError({ message }: { message: string }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 px-6 py-12 text-center">
       <CircleAlert aria-hidden="true" className="text-loss size-6" />
       <p className="text-foreground text-sm leading-5">{message}</p>
-    </div>
-  )
-}
-
-/** An empty book: an icon, the page's own sentence and, when it has one, its button. */
-export function BookEmpty({
-  icon: Icon,
-  title,
-  action,
-}: {
-  icon: LucideIcon
-  title: string
-  action?: ReactNode
-}) {
-  return (
-    <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
-      <Icon aria-hidden="true" className="text-text-3 size-6" />
-      <p className="text-foreground pt-3 text-sm leading-5 font-medium">{title}</p>
-      {action ? <div className="flex pt-4">{action}</div> : null}
     </div>
   )
 }

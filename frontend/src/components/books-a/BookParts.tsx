@@ -1,4 +1,4 @@
-import { AlertTriangle, CircleAlert } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -80,16 +80,6 @@ export function StaleNotice() {
         <AlertTriangle />
         <AlertDescription>Data is being refreshed after tab was inactive...</AlertDescription>
       </Alert>
-    </div>
-  )
-}
-
-/** A failed read: the server's sentence under a loss mark, no button. */
-export function BookError({ message }: { message: string }) {
-  return (
-    <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-      <CircleAlert aria-hidden="true" className="text-loss size-5" />
-      <p className="text-foreground text-sm leading-5">{message}</p>
     </div>
   )
 }

@@ -356,7 +356,7 @@ export default function Analyzer() {
   const statValue = (value: number | undefined) =>
     isLoading ? <Skeleton className="my-1 h-4 w-10" /> : value === undefined ? '--' : value
 
-  const emptyState = <EmptyState icon={Inbox} title="No requests found" description="" />
+  const emptyState = <EmptyState icon={Inbox} title="No requests found" />
 
   const viewButton = (request: ApiRequest, stretch: boolean) => (
     <Button
