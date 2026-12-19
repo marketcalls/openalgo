@@ -89,7 +89,7 @@ export function ConnectionPanel({
               Connect
             </Button>
           ) : (
-            // Disconnect ends the session, so it is a destructive action (decision 18).
+            // Disconnect ends the session, so it is a destructive action.
             <Button
               size="sm"
               variant="danger-outline"

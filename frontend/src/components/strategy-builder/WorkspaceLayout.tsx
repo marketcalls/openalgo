@@ -15,7 +15,7 @@ interface WorkspaceLayoutProps {
   analysis: ReactNode
   /** The What-If strip, shared by every tab. */
   whatIf: ReactNode
-  /** The Positions panel, or null before the first leg (the source renders none). */
+  /** The Positions panel, or null before the first leg (the builder renders none). */
   positions: ReactNode | null
   /** The first-run card, shown in place of the analysis and Positions while there are no legs. */
   emptyCanvas: ReactNode
@@ -195,7 +195,7 @@ export function WorkspaceLayout({
             >
               {item.label}
               {item.value === 'positions' && hasLegs && (
-                <span className="rounded-full bg-raised px-1 font-mono text-[11px] leading-4 text-text-2">
+                <span className="rounded-full bg-raised px-1 font-mono text-xs leading-4 text-text-2">
                   {legCount}
                 </span>
               )}

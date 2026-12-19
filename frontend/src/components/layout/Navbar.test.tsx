@@ -146,9 +146,9 @@ describe('Navbar More menu', () => {
 
 describe('Navbar width', () => {
   /**
-   * The bar itself is always w-full, and so is the inner wrapper now: owner
-   * decision 9 takes every page out of the centred container, so the bar
-   * spans the width with or without `fluid`.
+   * The bar itself is always w-full, and so is the inner wrapper: no page sits
+   * in a centred container, so the bar spans the width with or without
+   * `fluid`.
    */
   function innerWrapper(container: HTMLElement) {
     const nav = container.querySelector('nav')
@@ -160,7 +160,7 @@ describe('Navbar width', () => {
     const { container } = renderNavbar('/dashboard')
     const inner = innerWrapper(container)
 
-    // Owner decision 9: no page sits in `container mx-auto` any more.
+    // No page sits in `container mx-auto`.
     expect(inner.className).toContain('w-full')
     expect(inner.className).not.toContain('container')
     expect(inner.className).not.toContain('mx-auto')

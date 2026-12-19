@@ -277,9 +277,8 @@ export default function HistorifyCharts() {
 
   /**
    * The phone's way back to Historify, first in the toolbar under the title.
-   * The board draws it in the phone top bar in place of the menu button, which
-   * the shared frame does not offer yet; the bottom bar's Menu still opens the
-   * navigation.
+   * The shared frame's phone top bar has no place for it, so it sits in the
+   * toolbar; the bottom bar's Menu opens the navigation.
    */
   const phoneBack = (
     <Button variant="ghost" size="icon" className="size-11 text-foreground" asChild>

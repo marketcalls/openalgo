@@ -243,7 +243,8 @@ export default function DeviceSignIn() {
     <AdminPage
       title="Device sign-in"
       aria-busy={loading || undefined}
-      // The first load blocks the page, as the spinner that stood here did; a refresh keeps it.
+      // The first load blocks the page, so nothing is acted on before the data arrives; a
+      // refresh leaves the page usable.
       inert={firstLoad || undefined}
     >
       <AdminBand

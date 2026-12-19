@@ -148,7 +148,7 @@ export function AutomationsPage({
       />
       <div className="flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          {/* Full width (decision 9): the list fills the tile on hairlines, the
+          {/* Full width: the list fills the tile on hairlines, the
               notices sit together above it on the page inset. */}
           <div className="w-full">
             <div className="space-y-2 px-3 pt-3 empty:hidden xl:px-4 xl:pt-4">

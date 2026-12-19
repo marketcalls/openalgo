@@ -350,7 +350,7 @@ export function ReportTab({
                     <TableHead className="text-right">Total</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody className={cn(FIGURE, 'text-[13px] xl:text-sm')}>
+                <TableBody className={cn(FIGURE, 'text-sm')}>
                   {data.trades.map((trade) => (
                     <TableRow key={trade.tradeid}>
                       <TableCell className="text-text-2 text-xs">{trade.timestamp}</TableCell>
@@ -417,7 +417,7 @@ function SummaryCell({
         className={cn(
           FIGURE,
           'font-medium [overflow-wrap:anywhere]',
-          strong ? 'text-2xl leading-8 xl:text-[28px] xl:leading-9' : 'text-xl leading-7'
+          strong ? 'text-2xl leading-8 xl:text-3xl xl:leading-9' : 'text-xl leading-7'
         )}
       >
         <WrappingFigure text={value} />
@@ -488,7 +488,7 @@ function CostTable({
           <TableHead className="text-right">Total</TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody className={cn(FIGURE, 'text-[13px] xl:text-sm')}>
+      <TableBody className={cn(FIGURE, 'text-sm')}>
         {rows.map((row) => (
           <TableRow key={row.name}>
             <TableCell className={cn(first === 'Segment' && 'font-sans')}>{row.name}</TableCell>

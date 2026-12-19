@@ -29,7 +29,7 @@ interface ConnectionState {
   isAuthenticated: boolean
 }
 
-/** The connection as a status pill: the dot carries the tone, the word stays the source's. */
+/** The connection as a status pill: the dot carries the tone. */
 export function ConnectionPill({
   isConnected,
   isAuthenticated,
@@ -100,7 +100,7 @@ export function StreamBand({
   const pillPart = (
     <ConnectionPill key="pill" isConnected={isConnected} isAuthenticated={isAuthenticated} />
   )
-  // Disconnect ends the stream, so it is a destructive action (decision 18).
+  // Disconnect ends the stream, so it is a destructive action.
   const buttonPart = (
     <div key="button" className="shrink-0 max-md:ml-auto">
       {!isConnected ? (

@@ -32,8 +32,8 @@ const BREAKPOINT_QUERY = { lg: LG_UP_QUERY, xl: XL_UP_QUERY } as const
 
 interface NavbarProps {
   /**
-   * Kept for callers that still pass it. The bar spans the full width either
-   * way now that no page sits in a centred container (decision 9).
+   * Accepted for callers that pass it. The bar spans the full width either
+   * way, because no page sits in a centred container.
    */
   fluid?: boolean
   /** The phone menu's open state, when the frame shares it with the bottom bar. */

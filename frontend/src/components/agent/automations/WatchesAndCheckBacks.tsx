@@ -132,7 +132,7 @@ function Row<T extends Watch | CheckBack>({
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:flex-nowrap xl:px-4">
       <span className="shrink-0 text-text-3 max-sm:mt-0.5 max-sm:self-start">{icon}</span>
-      {/* Below 640 the words take the first line whole, as the board has it, and
+      {/* Below 640 the words take the first line whole, and
           Open chat, the switch and Stop or Cancel drop to a second line. The
           title carries a symbol and a price, so it wraps rather than ending in
           an ellipsis. */}
@@ -160,7 +160,7 @@ function Row<T extends Watch | CheckBack>({
       <Button
         type="button"
         size="sm"
-        // Stopping a watch or cancelling a check-back ends it: danger-outline (decision 18).
+        // Stopping a watch or cancelling a check-back ends it, so it is danger-outline.
         variant="danger-outline"
         className="shrink-0 max-md:h-11 md:pointer-coarse:h-9"
         disabled={busy}

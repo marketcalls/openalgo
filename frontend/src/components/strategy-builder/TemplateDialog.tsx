@@ -244,7 +244,7 @@ export function TemplateDialog({
                   )}
                   {multiExpiry && (
                     <span
-                      className="inline-flex shrink-0 items-center rounded-sm bg-brand-soft px-1 font-mono text-[11px] leading-4 text-brand"
+                      className="inline-flex shrink-0 items-center rounded-sm bg-brand-soft px-1 font-mono text-xs leading-4 text-brand"
                       title={`Leg expires ${leg.resolvedExpiry}`}
                     >
                       {leg.resolvedExpiry}

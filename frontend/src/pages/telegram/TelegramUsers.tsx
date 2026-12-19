@@ -153,7 +153,7 @@ export default function TelegramUsers() {
     }
   }
 
-  // A date the server did not send reads as the missing-value dash (decision 12).
+  // A date the server did not send reads as the missing-value dash.
   const formatDate = (dateString: string | null) => {
     if (!dateString) return '--'
     return new Date(dateString).toLocaleString()

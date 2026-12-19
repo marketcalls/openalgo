@@ -97,7 +97,7 @@ function PnlCell({
 const FEED_TAG =
   'inline-flex items-center gap-1.5 rounded-full border border-line px-2 text-xs leading-5 text-text-2'
 
-const HEAD = 'h-8 text-[11px] leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
+const HEAD = 'h-8 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
 
 /** One P&L row: the leg, its current price (open legs only) and its P&L. */
 interface PnlRow {
@@ -136,7 +136,7 @@ function PnlPhoneList({
               </span>
               <span className="font-mono text-xs text-text-3 tabular-nums">{leg.expiry}</span>
               {isClosed && (
-                <span className="rounded-sm bg-raised px-1 text-[11px] leading-4 text-text-2">
+                <span className="rounded-sm bg-raised px-1 text-xs leading-4 text-text-2">
                   Closed
                 </span>
               )}
@@ -377,7 +377,7 @@ export function PnLTab({ legs, fnoExchange, fallbackPrices, formatCurrency }: Pn
                           {leg.expiry}
                         </span>
                         {isClosed && (
-                          <span className="rounded-sm bg-raised px-1 text-[11px] leading-4 text-text-2">
+                          <span className="rounded-sm bg-raised px-1 text-xs leading-4 text-text-2">
                             Closed
                           </span>
                         )}
@@ -412,7 +412,7 @@ export function PnLTab({ legs, fnoExchange, fallbackPrices, formatCurrency }: Pn
                 <TableRow>
                   <TableCell
                     colSpan={6}
-                    className="pl-4 text-[11px] leading-4 font-medium tracking-[0.06em] text-text-3 uppercase"
+                    className="pl-4 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase"
                   >
                     Total P&amp;L
                   </TableCell>

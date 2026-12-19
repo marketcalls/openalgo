@@ -29,8 +29,7 @@ const AI_TILES: {
 ]
 
 /**
- * Made for AI: two tiles. They are not links, so they carry no arrow
- * (decision 72).
+ * Made for AI: two tiles. They are not links, so they carry no arrow.
  */
 export function HomeAi() {
   return (

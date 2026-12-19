@@ -510,7 +510,7 @@ export default function Arbitrage() {
         <div
           className={`flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line py-2 ${INSET} ${RULE}`}
         >
-          <h2 className="text-[11px] leading-4 font-medium tracking-[0.06em] text-text-2 uppercase font-stretch-[90%]">
+          <h2 className="text-xs leading-4 font-medium tracking-[0.06em] text-text-2 uppercase font-stretch-[90%]">
             Filters
           </h2>
           {filterControls}
@@ -866,7 +866,7 @@ function PairItem({ row, onTrade }: { row: SpreadRow; onTrade: (row: SpreadRow) 
       <span className={`text-right font-mono font-semibold ${spreadTone(row)}`}>
         {spreadText(row)}
       </span>
-      <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-[13px]">
+      <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
         <dt className="text-text-2">Near</dt>
         <dd className="font-mono break-words">
           <span className="text-text-2">{row.pair.near.expiry}</span> {fmt(row.near?.bid)} /{' '}
@@ -897,7 +897,7 @@ function PairItem({ row, onTrade }: { row: SpreadRow; onTrade: (row: SpreadRow) 
   )
 }
 
-/** Which feed state the tag reads, in the order the page always checked them. */
+/** The feed's state as a tag: the first of REST fallback, Live, Authenticating and Connecting that holds. */
 function FeedState({
   fallback,
   authenticated,

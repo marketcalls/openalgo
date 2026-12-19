@@ -84,7 +84,7 @@ function Missing() {
   return <span className="text-text-3">--</span>
 }
 
-/** The Details cell: the same words the page has always built, with the symbol and ids in mono. */
+/** The Details cell: a cancel's order id, else the symbol, quantity and smart order size, with the symbol and ids in mono. */
 function RequestDetails({ request }: { request: ApiRequest }) {
   if (request.api_type === 'cancelorder') {
     return (
@@ -241,7 +241,7 @@ export default function Analyzer() {
   const stats = data?.stats
   const requests = data?.requests || []
 
-  // The form keeps its place while requests load, held off as the spinner that stood here held the page.
+  // The form keeps its place while requests load and is held off until they answer.
   const dateField = (
     id: string,
     label: string,

@@ -92,7 +92,7 @@ const DYNAMIC_TITLES: Array<{ pattern: RegExp; title: string }> = [
 
 /**
  * The browser tab's title for a path, written into document.title as
- * "<title> | OpenAlgo". The top bar reads it too, after its own board names
+ * "<title> | OpenAlgo". The top bar reads it too, after its own names
  * (`pageHeading` in components/layout/navPlace.ts).
  */
 export function getPageTitle(pathname: string): string {

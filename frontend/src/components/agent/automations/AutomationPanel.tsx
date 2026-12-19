@@ -448,7 +448,7 @@ function Actions(props: AutomationPanelProps & { state: ReturnType<typeof stateO
   const undoable = routine.undo !== null
   return (
     <div className="grid grid-cols-2 gap-2 border-t border-line px-4 py-3 [--tw-border-style:var(--rule-style)] max-md:[&_button]:h-11">
-      {/* Secondary: New automation stays the page's one primary (decision 50). */}
+      {/* Secondary: New automation stays the page's one primary. */}
       <Button type="button" variant="secondary" disabled={props.starting} onClick={props.onRun}>
         {props.starting ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
         {routine.trigger === 'schedule' ? 'Run now' : 'Test run'}

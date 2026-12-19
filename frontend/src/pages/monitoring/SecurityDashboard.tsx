@@ -1594,7 +1594,7 @@ export default function SecurityDashboard() {
                         })
                       }
                       className={cn(
-                        // The Switch primitive's look on the page's own button, whose handler stays as it is.
+                        // The Switch primitive's look, on the page's own button with the switch role.
                         'relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border p-px transition-colors outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid disabled:cursor-not-allowed disabled:opacity-50 max-md:before:absolute max-md:before:-inset-3.5',
                         formSettings.auto_ban_enabled
                           ? 'border-brand bg-brand'

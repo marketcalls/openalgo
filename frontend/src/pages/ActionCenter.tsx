@@ -154,7 +154,7 @@ function ReflowLabel({ children }: { children: string }) {
   return <span className="text-text-2 font-sans text-xs xl:hidden">{children} </span>
 }
 
-/** The name of an icon-only row action, longer on a phone (decision 55). */
+/** The name of an icon-only row action, longer on a phone. */
 function ActionName({ children }: { children: string }) {
   return (
     <>
@@ -186,7 +186,7 @@ function QuantityText({ value }: { value: number | string }) {
 
 /**
  * The server sends "0" or "-" when no price was set (a MARKET order), shown
- * as -- (decisions 12 and 54). Any other price keeps the server's own text.
+ * as --. Any other price keeps the server's own text.
  */
 const priceText = (value: number | string) =>
   isWord(value) || Number(value) ? String(value) : MISSING
@@ -480,7 +480,7 @@ export default function ActionCenterPage() {
 
   /*
    * From 768 Approve All sits on the band's first line, before Refresh; on a
-   * phone it is a full-width row under the tabs (decision 60). It mounts in
+   * phone it is a full-width row under the tabs. It mounts in
    * one place only, so keyboard and screen-reader order follow the screen.
    */
   const approveAll = (
@@ -490,7 +490,7 @@ export default function ActionCenterPage() {
         RULE
       )}
     >
-      {/* The page's one primary (decision 60 on a phone). */}
+      {/* The page's one primary; full width on a phone. */}
       <Button
         className={cn('w-full max-md:h-11 md:w-auto', TABLET_TOOL)}
         onClick={handleApproveAll}
@@ -935,7 +935,7 @@ export default function ActionCenterPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
-            {/* The final confirm is the one solid danger (decision 18). */}
+            {/* The final confirm is the one solid danger. */}
             <AlertDialogAction
               className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
               onClick={handleDelete}

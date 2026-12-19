@@ -232,7 +232,7 @@ export default function Sandbox() {
     }
   }
 
-  // The control for one setting. Which one follows the key, as before; the
+  // The control for one setting. Which one follows the key; the
   // Set button beside it is drawn once by the row.
   const renderConfigControl = (configKey: string, configData: ConfigItem): ReactNode => {
     // Reset Day selector

@@ -15,7 +15,7 @@ export interface Figure {
 const FIGURE_SIZE = {
   md: 'text-lg leading-7',
   lg: 'text-xl leading-7',
-  xl: 'text-2xl leading-8 xl:text-[28px] xl:leading-9',
+  xl: 'text-2xl leading-8 xl:text-3xl xl:leading-9',
 }
 
 /**

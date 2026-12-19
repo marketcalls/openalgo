@@ -4,7 +4,7 @@
  */
 import { formatIndian } from '@/lib/trading/format'
 
-/** What a figure reads when the server did not send it (decision 12). */
+/** What a figure reads when the server did not send it. */
 export const MISSING = '--'
 
 export const pct = (v: number | null | undefined, dp = 2) =>

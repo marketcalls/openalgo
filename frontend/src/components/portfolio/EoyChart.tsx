@@ -76,7 +76,7 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
           {ticks.map((t) => (
             <span
               key={t}
-              className="text-text-3 absolute right-1 -translate-y-1/2 font-mono text-[11px] tabular-nums"
+              className="text-text-3 absolute right-1 -translate-y-1/2 font-mono text-xs tabular-nums"
               style={{ top: `${y(t)}%` }}
             >
               {(t * 100).toFixed(0)}%
@@ -169,7 +169,7 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
         {years.map((r) => (
           <span
             key={r.year}
-            className="text-text-3 flex-1 text-center font-mono text-[11px] tabular-nums"
+            className="text-text-3 flex-1 text-center font-mono text-xs tabular-nums"
           >
             {r.year}
           </span>

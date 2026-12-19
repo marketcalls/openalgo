@@ -118,7 +118,7 @@ export default function AdminIndex() {
     <AdminPage
       title="Admin Dashboard"
       aria-busy={isLoading || undefined}
-      // The first load blocks the page, as the spinner that stood here did.
+      // The first load blocks the page, so nothing is acted on before the data arrives.
       inert={isLoading || undefined}
     >
       <AdminBand description="Manage system settings, market data, and configurations" />

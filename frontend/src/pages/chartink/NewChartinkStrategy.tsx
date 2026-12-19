@@ -28,7 +28,7 @@ const SECTION = cn(
 const FIELDS = 'min-w-0 space-y-4'
 
 /**
- * A time field: mono at every width, as the boards draw times. Below 768 the native clock
+ * A time field: mono at every width, since a time is a figure. Below 768 the native clock
  * button keeps its place but loses its own spacing, so a 12-hour value's AM or PM still
  * fits in a third of a 390 phone.
  */

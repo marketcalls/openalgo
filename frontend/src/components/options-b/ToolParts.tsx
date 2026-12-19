@@ -124,7 +124,7 @@ export function StatStrip({
               {sentences ? <dt className="sr-only">{`${item.label}: ${value}`}</dt> : null}
               <dt
                 aria-hidden={sentences || undefined}
-                className="text-[11px] leading-4 font-medium tracking-[0.06em] [overflow-wrap:anywhere] text-text-2 uppercase font-stretch-[90%]"
+                className="text-xs leading-4 font-medium tracking-[0.06em] [overflow-wrap:anywhere] text-text-2 uppercase font-stretch-[90%]"
               >
                 {item.label}
               </dt>
@@ -223,8 +223,7 @@ export function LineSwatch({ color, dashed = false }: { color: string; dashed?: 
 
 /**
  * Auto refresh as a toggle, not an action: outline while off, and the accent
- * on its soft ground while on, because the accent marks what is on. The words
- * stay the page's own.
+ * on its soft ground while on, because the accent marks what is on.
  */
 export function AutoToggle({
   on,

@@ -31,8 +31,7 @@ interface PlaygroundSidebarProps {
 
 /**
  * The Playground's endpoint list: search, the endpoints by category, and the
- * API key bar at the foot. The key stays masked until the trader shows it,
- * exactly as the page always had it.
+ * API key bar at the foot. The key stays masked until the trader shows it.
  */
 export function PlaygroundSidebar({
   isSidebarOpen,
@@ -52,8 +51,8 @@ export function PlaygroundSidebar({
     <>
       {/* On a phone the list is a 320 sheet on the overlay ground, from under
           the first band to the foot, over a scrim that dims the page. The
-          scrim lets taps through: closing the sheet on a tap is behaviour
-          that waits on the owner (P6), so the toggle still closes it. */}
+          scrim lets taps through, so a tap outside leaves the sheet open and
+          the toggle closes it. */}
       {isSidebarOpen && (
         <div
           aria-hidden="true"

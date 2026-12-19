@@ -9,8 +9,8 @@ import { TableCell, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
 /*
- * The parts the seven admin pages share (Paper AdminBand, AdminSummaryStrip and
- * the SectionPanel they sit in). Layout only: every page keeps its own data,
+ * The parts the seven admin pages share (the band, the summary strip and the
+ * section panels they sit in). Layout only: every page keeps its own data,
  * requests and handlers.
  */
 
@@ -38,8 +38,7 @@ type AdminPageProps = React.ComponentProps<'div'> & {
 
 /**
  * The page body edge to edge (the frame drops its padding for a data-page-flush root), so
- * the bands and panels meet the rail and the status strip on hairlines, as the boards draw
- * them. From 768 it fills the height between the top bar and the status strip (the space the
+ * the bands and panels meet the rail and the status strip on hairlines. From 768 it fills the height between the top bar and the status strip (the space the
  * frame leaves, --frame-h), so a summary strip sits at the foot even under a short list.
  */
 export function AdminPage({ title, className, children, ...props }: AdminPageProps) {

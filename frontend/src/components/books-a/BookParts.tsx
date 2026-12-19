@@ -85,16 +85,21 @@ export function StaleNotice() {
 }
 
 const VALUE_SIZE = {
-  // The figure the page is about: 28 on desktop and phone, 24 on tablet.
-  hero: 'text-[28px] leading-9 md:text-2xl md:leading-8 xl:text-[28px] xl:leading-9',
-  lg: 'text-xl leading-7 xl:text-[22px]',
+  // The figure the page is about: 30 on desktop and phone, 24 on tablet.
+  hero: 'text-3xl leading-9 md:text-2xl md:leading-8 xl:text-3xl xl:leading-9',
+  // lg, pair and trio are 18 below 1440 and 24 from there: from 1280 the open
+  // rail narrows the strip, and until 1440 a crore figure at 24 would break
+  // onto a second line. 1440 is written as 90rem: a breakpoint in rem sorts
+  // after md's, so it wins over md:text-lg.
+  lg: 'text-lg leading-7 min-[90rem]:text-2xl min-[90rem]:leading-8',
   // A strip of equal figures that sits two by two on a phone.
-  pair: 'text-xl leading-7 xl:text-[22px]',
+  pair: 'text-lg leading-7 min-[90rem]:text-2xl min-[90rem]:leading-8',
   // Three figures abreast under a hero on a phone.
-  trio: 'text-base leading-6 md:text-xl md:leading-7 xl:text-[22px]',
+  trio: 'text-base leading-6 md:text-lg md:leading-7 min-[90rem]:text-2xl min-[90rem]:leading-8',
   // A figure that follows the hero on a phone at a smaller size and matches
-  // it from 768 up; also the first of a pair strip.
-  'pair-lead': 'text-xl leading-7 md:text-2xl md:leading-8 xl:text-[28px] xl:leading-9',
+  // it from 768 up; also the first of a pair strip, the size of the others
+  // on a phone.
+  'pair-lead': 'text-lg leading-7 md:text-2xl md:leading-8 xl:text-3xl xl:leading-9',
 } as const
 
 /**

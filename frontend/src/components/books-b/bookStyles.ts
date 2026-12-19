@@ -9,7 +9,7 @@ export const RULE = '[--tw-border-style:var(--rule-style)]'
 export const MICRO =
   'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
-// The figure a page shows when the server has not sent one (decision 12).
+// The figure a page shows when the server has not sent one.
 export const MISSING = '--'
 
 /** Side, not outcome: buy blue, sell orange, anything else (MULTI, Multiple) neutral. */
@@ -42,19 +42,20 @@ export const SORT_BAR_ROW =
  */
 export const SORT_BAR_HIDE = 'max-md:sr-only'
 
-/** A filter group's micro label, as the source draws it: upper case by CSS. */
+/** A filter group's micro label: upper case by CSS, so the copy keeps its own casing. */
 export const FILTER_GROUP_LABEL = 'text-text-3 text-xs font-medium tracking-[0.06em] uppercase'
 
 /*
- * From 768 to 1279 a book scrolls sideways with Symbol pinned at the left
- * (decision 59). A pinned cell needs its own ground so figures pass under it.
+ * From 768 to 1279 a book scrolls sideways with Symbol pinned at the left,
+ * so each row keeps its name in view. A pinned cell needs its own ground so
+ * figures pass under it.
  */
 export const PIN = 'md:max-xl:sticky md:max-xl:z-10'
 export const PIN_SYMBOL = `${PIN} md:max-xl:left-0 md:max-xl:shadow-[inset_-1px_0_0_var(--color-line)]`
 export const PINNED_CELL = 'md:max-xl:bg-surface md:max-xl:group-hover/row:bg-raised'
 export const PINNED_HEAD = 'md:max-xl:bg-raised'
 
-// Band tools on a phone: 44 icon squares whose words stay as their names.
+// Band tools on a phone: 44 icon squares, named by their screen-reader-only words.
 export const PHONE_TOOL =
   'max-md:size-11 max-md:border-transparent max-md:bg-transparent max-md:px-0 max-md:[&_svg:not([class*=size-])]:size-5'
 

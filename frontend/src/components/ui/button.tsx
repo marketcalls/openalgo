@@ -6,8 +6,8 @@ import { cn } from '@/lib/utils'
 
 // Every variant carries a 1px border, transparent where none is drawn, so a
 // filled and an outlined button of one size are the same box. The padding is
-// one pixel short of the spec for that reason: border plus padding is the
-// 8 / 10 / 12 / 16 the spec measures from the outer edge.
+// one pixel short of the side inset for that reason: border plus padding is
+// the 8 / 10 / 12 / 16 inset DESIGN.md measures from the outer edge.
 //
 // Focus is an outline, not a box-shadow ring: an outline offset shows the
 // ground behind the button, so it reads on canvas, surface and overlay alike.

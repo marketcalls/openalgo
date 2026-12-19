@@ -18,7 +18,7 @@ export interface PublicLink {
   icon: LucideIcon
   /** The page this link opens, which the header marks as current. */
   page?: PublicPage
-  /** Listed only on this page: Varsity is on Home's header and menu, not FAQ's, as before. */
+  /** Listed only on this page: Varsity is on Home's header and menu, not FAQ's. */
   only?: PublicPage
 }
 

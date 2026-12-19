@@ -307,7 +307,7 @@ export default function HolidaysPage() {
     <AdminPage
       title="Market Holidays"
       aria-busy={isLoading || undefined}
-      // Each load blocks the page, as the spinner that stood here did.
+      // Each load blocks the page, so nothing is acted on while the data is read.
       inert={isLoading || undefined}
     >
       <AdminBand

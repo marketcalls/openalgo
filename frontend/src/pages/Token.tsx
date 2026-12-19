@@ -840,7 +840,7 @@ export default function Token() {
           </section>
         ) : null}
 
-        {/* Search Tips: keeps the alert role the source gave it. */}
+        {/* Search Tips, announced as an alert. */}
         <section
           role="alert"
           className={cn(

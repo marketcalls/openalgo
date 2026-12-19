@@ -239,8 +239,8 @@ function WorkflowRow({ workflow }: { workflow: WorkflowListItem }) {
           {workflow.name}
         </div>
         {workflow.description && (
-          // Two lines below 1024, as the cards showed, and one from 1024 where the column is
-          // wider than a card was; the title carries the full text to a pointer.
+          // Two lines below 1024, and one from 1024 where the column is wider; the title
+          // carries the full text to a pointer.
           <p
             title={workflow.description}
             className="text-text-2 col-start-2 row-start-3 min-w-0 pt-1 text-xs leading-4 max-lg:line-clamp-2 md:row-start-2 md:pt-0 lg:truncate"
@@ -846,7 +846,8 @@ export default function FlowIndex() {
           <div className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="file">Upload File</Label>
-              {/* Stays the native file input; only its button is drawn as an outline button. */}
+              {/* A native file input, so the browser's own file picker opens; only its
+                  button is drawn as an outline button. */}
               <Input
                 id="file"
                 type="file"

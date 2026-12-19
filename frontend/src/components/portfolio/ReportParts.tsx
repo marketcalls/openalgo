@@ -31,7 +31,7 @@ export function HeadRow({ children }: { children: React.ReactNode }) {
 /** The scale under a correlation grid: apart, none, together. */
 export function CorrelationLegend({ className }: { className?: string }) {
   return (
-    <div className={cn('flex items-center gap-2 font-mono text-[11px] leading-4', className)}>
+    <div className={cn('flex items-center gap-2 font-mono text-xs leading-4', className)}>
       <span className="text-text-3">-1</span>
       <span
         aria-hidden="true"

@@ -53,8 +53,7 @@ describe('MobileBottomNav', () => {
       renderWithRouter('/dashboard')
 
       const dashboardLink = screen.getByRole('link', { name: /dashboard/i })
-      // v3 marks the current place with the accent; text-primary is ink now
-      // (DESIGN-SPEC 3.1, PhoneBottomBar).
+      // The current place is marked with the accent; text-primary is ink.
       expect(dashboardLink).toHaveClass('text-brand')
       expect(dashboardLink).toHaveAttribute('aria-current', 'page')
     })
@@ -67,8 +66,7 @@ describe('MobileBottomNav', () => {
       expect(positionsLink).toHaveClass('text-brand')
     })
 
-    // Owner decision 57 moved Tradebook behind Menu; Orderbook stands in as
-    // the other book in the bar.
+    // Tradebook sits behind Menu; Orderbook is the other book in the bar.
     it('highlights Orderbook when on the orderbook route', () => {
       renderWithRouter('/orderbook')
 

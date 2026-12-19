@@ -21,7 +21,7 @@ export function PyBand({
   actionsClassName,
 }: {
   title: ReactNode
-  /** The ghost link back to the strategy list, as each sub-page had it. */
+  /** The ghost link back to the strategy list, on every sub-page. */
   back?: boolean
   /** Hides the back link's words where the band is short of room (it keeps its name). */
   backLabelClassName?: string

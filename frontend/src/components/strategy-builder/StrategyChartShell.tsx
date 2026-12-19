@@ -146,7 +146,8 @@ interface HoverPoint {
 /**
  * The readout box takes the overlay tokens, which the theme sets for light,
  * dark and Analyzer, so it sits on the chart as every other floating panel
- * does. The arguments stay so the call site and its memo are unchanged.
+ * does. The parameters go unused, because the variables follow the look by
+ * themselves.
  */
 function tooltipPalette(_mode: string, _appMode: string) {
   return {
@@ -428,7 +429,7 @@ export function StrategyChartShell({
           <BarChart3 />
           <span className="hidden sm:inline">Indicators</span>
           {activeIndicators.length > 0 ? (
-            <span className="rounded-full bg-brand-soft px-1.5 font-mono text-[11px] leading-4 text-brand">
+            <span className="rounded-full bg-brand-soft px-1.5 font-mono text-xs leading-4 text-brand">
               {activeIndicators.length}
             </span>
           ) : null}

@@ -70,7 +70,7 @@ function getTokenClassName(type: SyntaxToken['type']): string {
   }
 }
 
-// The reply's status as a pill: the dot carries the tone, the words stay the page's own.
+// The reply's status as a pill: the dot carries the tone and the words are in text colour.
 function getStatusTone(status: number | null) {
   if (!status) return 'status-off' as const
   if (status >= 200 && status < 300) return 'status-done' as const

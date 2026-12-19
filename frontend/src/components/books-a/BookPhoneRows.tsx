@@ -38,7 +38,7 @@ export function RowFigure({
 
 /**
  * One book row: symbol and tags over the labelled figures, the amounts at the
- * right. The amounts carry no visible label, as drawn; the table's column
+ * right. The amounts carry no visible label; the table's column
  * names still reach a screen reader through amountLabel and percentLabel.
  */
 export function BookPhoneRow({
@@ -169,7 +169,7 @@ export function BookPhoneSkeleton() {
 
 /**
  * The phone list's header: the first column's name, and a Sort menu with the
- * columns the desktop table sorts by (decision 46). Choosing a column does
+ * columns the desktop table sorts by. Choosing a column does
  * what a click on its table header does.
  */
 export function BookPhoneSortHeader<T extends string | number | null>({

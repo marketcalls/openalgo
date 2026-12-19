@@ -611,7 +611,7 @@ export function SignalLegCard({
                       : undefined
                   }
                   className={cn(
-                    'rounded-[3px] px-1.5 text-[11px] leading-none font-medium uppercase transition-colors max-md:min-w-11 max-md:px-3 max-md:text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+                    'rounded-[3px] px-1.5 text-xs leading-none font-medium uppercase transition-colors max-md:min-w-11 max-md:px-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
                     qtyMode === mode
                       ? 'bg-surface text-foreground shadow-[0_0_0_1px_var(--color-line)]'
                       : 'text-text-2 hover:text-foreground',

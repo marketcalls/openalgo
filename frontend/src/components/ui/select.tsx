@@ -32,7 +32,7 @@ function SelectTrigger({
       data-size={size}
       className={cn(
         // The input look: raised fill, 1px edge, text 10px in at the left and the chevron 8px in
-        // at the right once the 1px edge is counted, as Paper draws them at 32 and 28.
+        // at the right once the 1px edge is counted, at both 32 and 28.
         "group/select-trigger border-edge bg-raised text-foreground data-[placeholder]:text-text-3 [&_svg:not([class*='text-'])]:text-muted-foreground flex w-full items-center justify-between gap-2 rounded-md border py-2 text-sm whitespace-nowrap transition-colors outline-none disabled:cursor-not-allowed disabled:opacity-50 pr-[7px] pl-[9px] data-[size=default]:h-8 data-[size=sm]:h-7 data-[size=sm]:pr-[5px] data-[size=sm]:pl-[7px] data-[size=sm]:text-xs data-[state=open]:border-brand *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         'focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         'aria-invalid:border-loss',

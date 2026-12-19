@@ -15,8 +15,8 @@ import type { OptionChainRow, SearchInstrument } from '@/types/scalping'
 import { Field } from './ScalpParts'
 import { CONTROL_H, TRIGGER_H } from './scalpLook'
 
-// An open results list sits under its field on the overlay ground, in the
-// source's own markup: plain buttons, one per result. It stacks above the
+// An open results list sits under its field on the overlay ground, as plain
+// buttons, one per result. It stacks above the
 // phone's order dock (z-20), which would otherwise cover its last rows.
 const LIST_BOX =
   'absolute top-full left-0 z-30 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-line bg-overlay p-[3px] shadow-overlay'

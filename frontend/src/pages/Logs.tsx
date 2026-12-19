@@ -67,7 +67,7 @@ function requestField(data: Record<string, unknown>, key: string): string | unde
   return data[key] ? String(data[key]) : undefined
 }
 
-/** The fields a log row shows, read with the same presence rules as the source tiles. */
+/** The fields a log row shows. A field the request did not carry, or a price of 0, is left out. */
 function rowFields(log: LogEntry) {
   const data = log.request_data || {}
   const price = requestField(data, 'price')
@@ -372,7 +372,7 @@ export default function LogsPage() {
   }
 
   // The bands keep their place while the first page loads, with every control held off
-  // until the answer, as the spinner that stood here before held the whole page.
+  // until the answer, so no filter changes before the first page is in.
   const actions = (
     <>
       <Button

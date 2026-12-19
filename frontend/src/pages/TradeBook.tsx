@@ -344,7 +344,7 @@ export default function TradeBook() {
               <DialogHeader>
                 <DialogTitle>Trade Filters</DialogTitle>
                 <DialogDescription>
-                  {/* Crypto has no product to filter by (decision 62). */}
+                  {/* Crypto has no product to filter by. */}
                   {isCrypto
                     ? 'Filter trades by action or exchange.'
                     : 'Filter trades by action, exchange, or product'}

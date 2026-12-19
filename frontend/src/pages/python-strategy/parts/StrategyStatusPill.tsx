@@ -3,7 +3,7 @@ import { STATUS_LABELS } from '@/types/python-strategy'
 
 /*
  * The dot carries the status and the word stays in text colour. Green, red,
- * blue and orange mean money and sides in v3, so the host's statuses map onto
+ * blue and orange mean money and sides, so the host's statuses map onto
  * the state tones: running is the good, alive state; error is a loss; paused
  * waits on the calendar; a manual stop is simply off.
  */

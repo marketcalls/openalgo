@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
 type FilterBarProps = React.ComponentProps<'div'> & {
-  /** The page's own buttons at the right end, only those the page has today. */
+  /** The page's own buttons at the right end; the bar adds none of its own. */
   actions?: React.ReactNode
   /** A second row for the filters now applied: the page's own words, tags and Clear All. */
   activeFilters?: React.ReactNode

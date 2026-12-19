@@ -41,7 +41,7 @@ export function Field({
 // The key characters in the hint read as keys: mono, one step stronger.
 const KEY_PATTERN = /(↑\/→|↓\/←|↑|↓|→|←|F6|F7)/
 
-/** The keys hint, its key characters set apart. The words are the source's own. */
+/** The keys hint, its key characters set apart. */
 export function KeysHint({ text, className }: { text: string; className?: string }) {
   return (
     <span className={cn('text-xs leading-4 text-text-3', className)}>
@@ -59,7 +59,7 @@ export function KeysHint({ text, className }: { text: string; className?: string
   )
 }
 
-/** The feed's warning under the order deck, in the source's own words. */
+/** The feed's warning under the order deck. */
 export function FeedBanner({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div

@@ -36,7 +36,7 @@ export default function RateLimited() {
       <SignInSplit
         head={
           <div className="flex flex-col gap-3 lg:gap-4">
-            {/* One heading, read as before ("429 - Too Many Requests"), drawn as code over title. */}
+            {/* One heading, read as "429 - Too Many Requests", drawn as code over title. */}
             <h1 className="flex flex-col gap-2 text-foreground">
               <span className={cn(STATUS_CODE, 'text-warning')}>429</span>
               <span className="sr-only"> - </span>

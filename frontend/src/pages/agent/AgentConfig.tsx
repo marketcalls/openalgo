@@ -301,7 +301,7 @@ export default function AgentConfig() {
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <SectionList open={open} />
           <div key={open.slug} className="min-h-0 flex-1 overflow-y-auto">
-            {/* Full width (decision 9): groups are panels on hairlines, edge to edge. */}
+            {/* Full width: groups are panels on hairlines, edge to edge. */}
             <div className={cn('w-full pb-8', !open.wide && 'space-y-6')}>
               <Section name={open.title}>
                 <SectionBody slug={open.slug} connector={connector} />

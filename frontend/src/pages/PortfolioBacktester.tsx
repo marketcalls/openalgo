@@ -335,8 +335,8 @@ export default function PortfolioBacktester() {
         >
           {/* A holding row is compact (search takes the room, % inside the weight, an X for
               Remove) on phones and wherever the holdings column is under 34rem, as it is from
-              768 to about 900 beside the costs. The full row needs about 33rem; spilling past
-              its column put Remove under the costs panel. */}
+              768 to about 900 beside the costs. The full row needs about 33rem, and past its
+              column Remove would sit under the costs panel. */}
           <div className={cn(BODY, '@container space-y-2')}>
             {holdings.map((h, i) => (
               <div key={h.rowId} className="flex items-center gap-2">
@@ -371,7 +371,7 @@ export default function PortfolioBacktester() {
                     %
                   </span>
                 </div>
-                {/* Removing a holding is destructive, so danger-outline (decision 18). */}
+                {/* Removing a holding is destructive, so danger-outline. */}
                 <Button
                   variant="danger-outline"
                   size="sm"

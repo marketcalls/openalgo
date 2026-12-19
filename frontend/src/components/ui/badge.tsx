@@ -5,7 +5,7 @@ import type * as React from 'react'
 import { cn } from '@/lib/utils'
 
 // The 20px height comes from the 16px line, 1px padding and a 1px border
-// rather than a fixed h-5, because many callers still pass their own text size
+// rather than a fixed h-5, because many callers pass their own text size
 // and padding, and a fixed height would clip them.
 //
 // Codes (NSE, BUY, MIS, LIMIT) are mono and words are sans, but only the
@@ -15,8 +15,7 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        // The existing names keep their old treatment in v3 colours: default
-        // and destructive stay solid, secondary and outline stay quiet.
+        // Default and destructive are solid, secondary and outline are quiet.
         default: 'bg-ink text-on-ink [a&]:hover:bg-ink/88',
         secondary: 'bg-raised text-text-2 [a&]:hover:bg-pressed',
         destructive: 'bg-loss text-on-fill [a&]:hover:bg-loss/88',
@@ -29,8 +28,7 @@ const badgeVariants = cva(
         buy: 'bg-buy-soft text-buy',
         sell: 'bg-sell-soft text-sell',
         warning: 'bg-warning-soft text-warning',
-        // Info has no soft token; 16% of the strong colour is the soft ground
-        // the design draws for it.
+        // Info has no soft token, so its soft ground is 16% of the strong colour.
         info: 'bg-info/16 text-info',
         count: 'min-w-[18px] rounded-full bg-raised px-1 py-0 font-mono text-text-2',
         // Status pill: the dot carries the tone so the broker's word stays in

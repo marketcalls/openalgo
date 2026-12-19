@@ -236,7 +236,7 @@ function RingMeter({ value, stroke }: { value: number; stroke: string }) {
           className={stroke}
         />
       </svg>
-      <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] leading-none font-medium max-md:text-[10px]">
+      <span className="absolute inset-0 flex items-center justify-center font-mono text-xs leading-none font-medium">
         {Math.round(value)}%
       </span>
     </div>
@@ -1015,7 +1015,7 @@ function RecentPanel({
             <TableHeader>
               <TableRow className="hover:bg-transparent">
                 <TableHead className={cn(HEAD, 'w-46')}>Time</TableHead>
-                {/* Narrower below 1280, as on the tablet board, so Symbol keeps room. */}
+                {/* Narrower below 1280, so Symbol keeps room. */}
                 <TableHead className={cn(HEAD, 'w-34 xl:w-38')}>
                   {rated ? 'Order ID' : 'Reference'}
                 </TableHead>

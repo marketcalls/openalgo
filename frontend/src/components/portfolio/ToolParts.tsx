@@ -5,8 +5,8 @@ import { cn } from '@/lib/utils'
 import { INSET, MICRO, NOTE, RULE, TONE } from './toolClasses'
 
 /*
- * The parts the six portfolio tools share (Paper PortfolioToolHeader, HeadlineStrip and the
- * SectionPanel they tile). Layout only: every page keeps its own data, requests and handlers.
+ * The parts the six portfolio tools share (the page header, the headline strip and the
+ * section panels they tile). Layout only: every page keeps its own data, requests and handlers.
  */
 type ToolPageProps = React.ComponentProps<'div'> & {
   /** Room under the page for the phone action bar a builder pins above the bottom bar. */

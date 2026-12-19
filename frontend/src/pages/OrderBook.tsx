@@ -185,7 +185,7 @@ const ROW = cn(
 const PHONE_ACTION = 'max-md:h-11 max-md:w-[100px] max-md:px-4 max-md:text-sm'
 
 /*
- * Cancel and Modify pin at the right beside Symbol (decision 59), so nothing
+ * Cancel and Modify pin at the right beside Symbol, so nothing
  * a trader acts on scrolls away. Modify is 72 wide, so Cancel pins 72 in.
  * The scrolling columns fade out under Cancel's left edge in the cell's own
  * ground, the cue that the table scrolls on.
@@ -517,7 +517,7 @@ export default function OrderBook() {
   )
 
   // A price of 0 is one the order does not carry: a MARKET order's price, or
-  // no trigger (decisions 12 and 54).
+  // no trigger, so it reads as --.
   const priceOrMissing = (value: number) => (Number(value) ? formatCurrency(value) : MISSING)
   const hasRows = !isLoading && !error && sortedAndFilteredOrders.length > 0
   const columnCount = isCrypto ? 12 : 13
@@ -639,7 +639,7 @@ export default function OrderBook() {
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel className="max-md:h-11">Keep Orders</AlertDialogCancel>
-                    {/* The final confirm is the one solid danger (decision 18). */}
+                    {/* The final confirm is the one solid danger. */}
                     <AlertDialogAction
                       className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
                       onClick={handleCancelAllOrders}

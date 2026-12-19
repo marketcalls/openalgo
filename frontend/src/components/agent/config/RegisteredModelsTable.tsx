@@ -121,8 +121,8 @@ const SKELETON_ROWS = 3
 const PHONE_CARD =
   'max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-2 max-md:px-3 max-md:py-3 max-md:[&>td]:p-0'
 /**
- * The rule under each model row, dashed in Analyzer as the board draws it; the
- * shared table row leaves body rules solid.
+ * The rule under each model row, dashed in Analyzer like the other hairlines
+ * there; the shared table row leaves body rules solid.
  */
 const ROW_RULE = '[--tw-border-style:var(--rule-style)]'
 const PHONE_LINE =
@@ -549,7 +549,7 @@ export function RegisteredModelsTable() {
 
                     <TableCell data-label="Last test" className={cn('max-w-[16rem]', PHONE_LINE)}>
                       <div className="min-w-0">
-                        {/* Stacked in the table as the board has it, so the row fits at 1440. */}
+                        {/* Stacked in the table, so the row fits at 1440. */}
                         <div className="flex items-center gap-2 md:flex-col md:items-start md:gap-0">
                           {/* A state, not money: the status dot, never the profit colour as a fill. */}
                           {model.last_test_ok === true ? (

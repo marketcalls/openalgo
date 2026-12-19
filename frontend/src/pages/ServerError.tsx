@@ -44,7 +44,7 @@ export default function ServerError() {
       <SignInSplit
         head={
           <div className="flex flex-col gap-3 lg:gap-4">
-            {/* One heading, read as before ("500 - Internal Server Error"), drawn as code over title. */}
+            {/* One heading, read as "500 - Internal Server Error", drawn as code over title. */}
             <h1 className="flex flex-col gap-2 text-foreground">
               <span className={cn(STATUS_CODE, 'text-loss')}>500</span>
               <span className="sr-only"> - </span>

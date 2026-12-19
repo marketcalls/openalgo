@@ -6,10 +6,9 @@ import { PLATE_TITLE, RULE } from './signInStyles'
 
 /**
  * The frame of every page before the app opens: the sign-in pages, the broker
- * pages and the status pages. No rail, top bar or mode switch, as before;
- * the Analyzer tape, then a 48 band with the mark and the wordmark, then the
- * page body. The band is not a link, because these pages had no way home
- * from the mark before.
+ * pages and the status pages. No rail, top bar or mode switch: the Analyzer
+ * tape, then a 48 band with the mark and the wordmark, then the page body.
+ * The band is not a link.
  */
 export function SignInFrame({
   children,

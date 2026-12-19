@@ -223,7 +223,7 @@ export default function SandboxPnL() {
             <div
               className={cn(
                 FIGURE,
-                'text-[32px] leading-10 font-medium',
+                'text-3xl leading-9 font-medium',
                 summary.today_net_mtm === undefined
                   ? 'text-text-3'
                   : getPnLColor(summary.today_net_mtm)

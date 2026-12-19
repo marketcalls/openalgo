@@ -394,7 +394,7 @@ export default function OptionChain() {
     } as CSSProperties
   }, [data?.chain, visibleCeColumns, visiblePeColumns])
 
-  const settingLabel = 'text-text-3 text-[11px] leading-4 tracking-[0.06em] uppercase'
+  const settingLabel = 'text-text-3 text-xs leading-4 tracking-[0.06em] uppercase'
 
   return (
     <div data-page-flush className="flex flex-col">

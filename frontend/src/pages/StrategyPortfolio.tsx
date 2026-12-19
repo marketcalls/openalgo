@@ -237,7 +237,7 @@ function LegListItem({ leg, currentLtp }: LegRowProps) {
       <div className="flex flex-wrap gap-x-4">
         <span>
           Qty <span className="font-mono text-foreground tabular-nums">{qty}</span>{' '}
-          <span className="font-mono text-[11px]">
+          <span className="font-mono text-xs">
             ({leg.lots}×{leg.lotSize})
           </span>
         </span>
@@ -289,7 +289,7 @@ function LegTableRow({ leg, currentLtp }: LegRowProps) {
           >
             {leg.symbol || describeLeg(leg)}
           </span>
-          <span className="font-mono text-[11px] leading-4 text-text-3">{leg.expiry}</span>
+          <span className="font-mono text-xs leading-4 text-text-3">{leg.expiry}</span>
         </div>
       </td>
       <td className="px-3 py-2">
@@ -299,7 +299,7 @@ function LegTableRow({ leg, currentLtp }: LegRowProps) {
       </td>
       <td className="px-3 py-2 text-right font-mono tabular-nums">
         {qty}
-        <span className="ml-1 text-[11px] text-text-3">
+        <span className="ml-1 text-xs text-text-3">
           ({leg.lots}×{leg.lotSize})
         </span>
       </td>
@@ -324,13 +324,13 @@ function LegTableRow({ leg, currentLtp }: LegRowProps) {
 const FEED_TAG =
   'inline-flex items-center gap-1.5 rounded-full border border-line px-2 text-xs leading-5 text-text-2'
 
-const MICRO_LABEL = 'text-[11px] leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
+const MICRO_LABEL = 'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
 
 const CODE_TAG =
-  'inline-flex shrink-0 items-center rounded-sm bg-raised px-1 font-mono text-[11px] leading-4 text-text-2'
+  'inline-flex shrink-0 items-center rounded-sm bg-raised px-1 font-mono text-xs leading-4 text-text-2'
 
 const TH =
-  'h-8 px-3 text-[11px] leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-text-3 uppercase'
+  'h-8 px-3 text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-text-3 uppercase'
 
 /**
  * One strategy row, under column headings from 1024.
@@ -344,7 +344,7 @@ const TH =
 const ROW_GRID =
   'grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 md:px-6 lg:grid-cols-[16px_minmax(0,1fr)_104px_112px_120px] lg:gap-y-0 xl:grid-cols-[16px_minmax(0,1fr)_176px_200px_104px_112px_120px]'
 
-/** Expanded leg table column widths: narrower to 1279, the board's widths from 1280. */
+/** Expanded leg table column widths: narrower to 1279, the full widths from 1280. */
 const LEG_COL = {
   side: 'w-[88px] xl:w-24',
   qty: 'w-24 xl:w-28',

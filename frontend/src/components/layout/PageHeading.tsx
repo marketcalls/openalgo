@@ -26,7 +26,7 @@ export function PageHeading({ className }: { className?: string }) {
         // clips. So each parent first shrinks to a letter and an ellipsis,
         // then the outermost drops out whole with its slash, and the row
         // never starts with a bare slash. One parent stays whole and the
-        // title truncates, as before.
+        // title truncates.
         trail && 'h-7 flex-row-reverse flex-wrap justify-end overflow-clip',
         className
       )}

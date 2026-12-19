@@ -6,10 +6,10 @@ import { cn } from '@/lib/utils'
  * and moneyness past ATM are neutral mono tags.
  */
 
-/** Moneyness tag: ATM in the warning tone, as the source's amber; ITM and OTM neutral. */
+/** Moneyness tag: ATM in the warning tone; ITM and OTM neutral. */
 export function moneynessTagClass(kind: 'ATM' | 'ITM' | 'OTM'): string {
   return cn(
-    'inline-flex shrink-0 items-center rounded-sm px-1 font-mono text-[11px] leading-4 font-normal tracking-normal normal-case',
+    'inline-flex shrink-0 items-center rounded-sm px-1 font-mono text-xs leading-4 font-normal tracking-normal normal-case',
     kind === 'ATM' ? 'bg-warning-soft text-warning' : 'bg-raised text-text-2'
   )
 }
@@ -17,25 +17,24 @@ export function moneynessTagClass(kind: 'ATM' | 'ITM' | 'OTM'): string {
 /** The B or S chip: solid side hue. */
 export function sideChipClass(side: 'BUY' | 'SELL'): string {
   return cn(
-    'inline-flex shrink-0 items-center justify-center rounded-sm font-mono text-[11px] leading-4 font-medium',
+    'inline-flex shrink-0 items-center justify-center rounded-sm font-mono text-xs leading-4 font-medium',
     side === 'BUY' ? 'bg-buy text-on-fill' : 'bg-sell text-on-fill'
   )
 }
 
 /** A neutral mono code tag: CE, PE, FUT, an expiry, a lot count. */
 export const CODE_TAG =
-  'inline-flex shrink-0 items-center rounded-sm bg-raised px-1 font-mono text-[11px] leading-4 text-text-2'
+  'inline-flex shrink-0 items-center rounded-sm bg-raised px-1 font-mono text-xs leading-4 text-text-2'
 
 /** Micro label over a field or a figure. */
-export const MICRO_LABEL =
-  'text-[11px] leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
+export const MICRO_LABEL = 'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
 
 /** A panel hairline that turns dashed in Analyzer. */
 export const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
 
 /**
  * A notice inside a panel: the Alert primitive's grounds without its alert
- * role, so a notice that was a plain line before is not announced now.
+ * role, so the notice is not announced.
  */
 export function noticeClass(tone: 'loss' | 'warning' | 'info'): string {
   return cn(

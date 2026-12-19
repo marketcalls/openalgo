@@ -99,7 +99,7 @@ function KeyFigure({
 /** A symbol in a list row's lead: it wraps rather than losing characters to an ellipsis. */
 const LEAD_SYMBOL = cn(FIGURE, 'min-w-0 text-sm font-medium [overflow-wrap:anywhere]')
 
-/** A view with no rows: the source's own words under the view's icon. */
+/** A view with no rows: its message under the view's icon. */
 function EmptyView({
   icon,
   title,
@@ -186,7 +186,7 @@ export function DailyView({ rows, money, phone }: ViewProps<DailyPnL>) {
             <TableHead className="text-right">Portfolio Value</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className={cn(FIGURE, 'text-[13px] xl:text-sm')}>
+        <TableBody className={cn(FIGURE, 'text-sm')}>
           {rows.map((day) => (
             // One row per date: the table is unique on user and date.
             <TableRow key={day.date}>
@@ -289,7 +289,7 @@ export function PositionsView({ rows, money, phone }: ViewProps<Position>) {
             <TableHead>Last Updated</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className={cn(FIGURE, 'text-[13px] xl:text-sm')}>
+        <TableBody className={cn(FIGURE, 'text-sm')}>
           {rows.map((pos) => (
             // Unique on symbol, exchange and product (unique_position).
             <TableRow key={`${pos.symbol}:${pos.exchange}:${pos.product}`}>
@@ -376,7 +376,7 @@ export function HoldingsView({ rows, money, phone }: ViewProps<Holding>) {
             <TableHead>Settlement Date</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className={cn(FIGURE, 'text-[13px] xl:text-sm')}>
+        <TableBody className={cn(FIGURE, 'text-sm')}>
           {rows.map((holding) => (
             // Unique on symbol and exchange (unique_holding).
             <TableRow key={`${holding.symbol}:${holding.exchange}`}>
@@ -451,7 +451,7 @@ export function TradesView({ rows, money, phone }: ViewProps<Trade>) {
             <TableHead>Timestamp</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody className={cn(FIGURE, 'text-[13px] xl:text-sm')}>
+        <TableBody className={cn(FIGURE, 'text-sm')}>
           {rows.map((trade) => (
             <TableRow key={trade.tradeid}>
               <TableCell className="text-text-2 text-xs">{trade.tradeid.slice(0, 12)}...</TableCell>

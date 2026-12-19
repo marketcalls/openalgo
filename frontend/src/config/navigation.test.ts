@@ -48,8 +48,8 @@ describe('Navigation Config', () => {
 
     it('has the correct order: Dashboard, Orderbook, Positions, Trading', () => {
       const labels = bottomNavItems.map((item) => item.label)
-      // Owner decision 57: Trading joins the bar and Tradebook moves behind
-      // its Menu button, which is not a link and so not in this list.
+      // Trading is in the bar and Tradebook sits behind its Menu button, which
+      // is not a link and so not in this list.
       expect(labels).toEqual(['Dashboard', 'Orderbook', 'Positions', 'Trading'])
     })
   })

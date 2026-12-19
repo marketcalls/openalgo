@@ -40,7 +40,7 @@ describe('PositionsPanel probability of profit', () => {
   it('renders unavailable probability as a dash', () => {
     renderPanel(null)
 
-    // Decision 12: a missing value prints as '--' (was an em dash).
+    // A missing value prints as '--'.
     expect(screen.getByText('Prob. of Profit').nextElementSibling).toHaveTextContent('--')
   })
 

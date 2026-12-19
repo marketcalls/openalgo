@@ -1,6 +1,6 @@
 /*
  * How the stream consoles print figures. These are the pages' own rules,
- * moved here unchanged so the parts that draw them can share them: prices in
+ * kept in one place so the parts that draw them share them: prices in
  * en-IN with exactly two decimals, volume in K, L and Cr, times in en-IN.
  */
 

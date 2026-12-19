@@ -419,9 +419,9 @@ export default function PnLTracker() {
     loadPnLData()
   }, [loadPnLData])
 
-  // Until the day's first figures arrive they are missing, not zero (decision
-  // 12); a zero the server sends once loaded is a real 0.00. A Refresh keeps
-  // the figures already shown under its loading layer, as the source did.
+  // Until the day's first figures arrive they are missing, not zero; a zero
+  // the server sends once loaded is a real 0.00. A Refresh keeps the figures
+  // already shown under its loading layer.
   if (firstLoad === 'waiting' && isLoading) setFirstLoad('running')
   else if (firstLoad === 'running' && !isLoading) setFirstLoad('done')
   const figuresMissing = firstLoad !== 'done'

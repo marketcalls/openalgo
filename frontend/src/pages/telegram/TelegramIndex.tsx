@@ -301,8 +301,8 @@ export default function TelegramIndex() {
           )}
           {(bot_status.is_running || settling) && !stopping && (
             <Button
-              // Decision 18: an action on the page is outlined; solid red is
-              // only a confirm dialog's final button.
+              // An action on the page is outlined; solid red is only a confirm
+              // dialog's final button.
               variant="danger-outline"
               className={cn(TOUCH, 'max-md:flex-1')}
               onClick={handleStopBot}

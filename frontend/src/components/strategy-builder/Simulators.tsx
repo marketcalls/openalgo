@@ -64,7 +64,7 @@ function SliderRow({
             disabled && 'cursor-not-allowed opacity-50'
           )}
         />
-        <div className="flex justify-between font-mono text-[11px] leading-4 text-text-3 tabular-nums">
+        <div className="flex justify-between font-mono text-xs leading-4 text-text-3 tabular-nums">
           <span>{formatter(min)}</span>
           {centered && <span>0</span>}
           <span>{formatter(max)}</span>

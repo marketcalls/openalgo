@@ -61,7 +61,7 @@ interface MetricCellProps {
 function MetricCell({ label, value, sub }: MetricCellProps) {
   return (
     <div className="flex min-w-0 flex-col justify-center gap-0.5 border-line px-3 py-2 [--tw-border-style:var(--rule-style)] max-md:border-b max-md:[&:not(:nth-child(3n))]:border-r md:border-r md:px-4 lg:max-xl:flex-auto lg:max-xl:flex-row lg:max-xl:px-3 lg:max-xl:items-baseline lg:max-xl:gap-2 lg:max-xl:py-0">
-      <span className="text-[11px] font-medium uppercase leading-4 tracking-[0.06em] text-text-3 whitespace-nowrap">
+      <span className="text-xs font-medium uppercase leading-4 tracking-[0.06em] text-text-3 whitespace-nowrap">
         {label}
       </span>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
@@ -113,7 +113,7 @@ export function SymbolHeader({
       {/* Selectors: what is being analysed. */}
       <div className="flex min-w-0 items-center gap-3 border-b border-line px-3 py-2 [--tw-border-style:var(--rule-style)] md:px-4 xl:shrink-0 xl:flex-col xl:items-start xl:justify-center xl:gap-1 xl:border-r xl:border-b-0 xl:py-2.5">
         {/* A plain word, never the accent: it must not read as Analyzer mode. */}
-        <span className="hidden text-[11px] font-medium uppercase leading-4 tracking-[0.06em] text-text-3 md:inline">
+        <span className="hidden text-xs font-medium uppercase leading-4 tracking-[0.06em] text-text-3 md:inline">
           Analyzing
         </span>
 

@@ -8,7 +8,7 @@ const NAV_ENTRIES = navGroups.flatMap((group) => group.items)
 export const TOOL_HREFS = tools.map((tool) => tool.href)
 
 /**
- * Trails the boards draw that the navigation cannot give, outermost first:
+ * Trails the top bar shows that the navigation cannot give, outermost first:
  * a page outside its section's path (Telegram under Alerts, Health under
  * Logs), a rail group before the page (Data), or more than one level. A page
  * listed here shows exactly these parents; any other page takes its one
@@ -38,8 +38,8 @@ const PAGE_PARENTS: Record<string, readonly string[]> = {
 
 const DYNAMIC_PARENTS: Array<{ pattern: RegExp; parents: readonly string[] }> = [
   { pattern: /^\/historify\/charts\/[^/]+$/, parents: ['Data', 'Historify'] },
-  // The board puts the strategy's name after this once it has loaded; the
-  // name is the page's data, so the trail here is what shows before it.
+  // The strategy's name is the page's data, not the navigation's, so the
+  // trail ends at its list.
   { pattern: /^\/chartink\/[^/]+\/configure$/, parents: ['Chartink Strategies'] },
 ]
 
@@ -50,9 +50,9 @@ function listedParents(pathname: string): readonly string[] | undefined {
 }
 
 /**
- * The titles the boards draw in the top bar where they differ from the
- * browser tab's (usePageTitle). The tab keeps its own words; only the bar
- * reads these, so a board name never reaches document.title.
+ * The top bar's titles where they differ from the browser tab's
+ * (usePageTitle). The tab keeps its own words; only the bar reads these, so a
+ * bar title never reaches document.title.
  */
 const BAR_TITLES: Record<string, string> = {
   '/dashboard': 'Trading Dashboard',
@@ -117,9 +117,8 @@ function barTitleOf(pathname: string): string {
 
 /**
  * Shorter titles for the phone bar, which leaves about 214 px for the title,
- * too little for "TradingView Configuration". The chartink-platforms boards
- * draw these on phones (brief section 0.2, phone column); the bar from 768 up
- * keeps the full title, and the browser tab keeps its own (usePageTitle).
+ * too little for "TradingView Configuration". The bar from 768 up keeps the
+ * full title, and the browser tab keeps its own (usePageTitle).
  */
 const PHONE_TITLES: Record<string, string> = {
   '/platforms': 'Platforms',
@@ -141,7 +140,7 @@ function phoneTitleOf(pathname: string): string | undefined {
 
 /**
  * The top bar's title and the parents shown before it, outermost first. The
- * title is the board's name for the page, else the browser tab's title; a
+ * title is the bar's own name for the page, else the browser tab's title; a
  * page neither names takes its navigation label or its Tools hub title, so
  * the bar never reads a bare "OpenAlgo" where a label exists. `phoneTitle`,
  * set for a few pages only, replaces the title below 768.

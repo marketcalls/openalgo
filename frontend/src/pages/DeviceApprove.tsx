@@ -126,7 +126,7 @@ function errorOf(error: unknown): DevicesApiError {
 /**
  * The split every phase shares: the device mark and the title on the plate,
  * the work in the panel. Only the request has a heading of its own; every
- * other phase shows the plain title, as its card did.
+ * other phase shows the plain title.
  */
 function Shell({
   children,

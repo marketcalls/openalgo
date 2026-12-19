@@ -89,7 +89,7 @@ export function AllocationChart({ dates, symbols, series, average, height = 300 
               />
             )}
           </svg>
-          <div className="text-text-3 pointer-events-none absolute inset-y-0 -left-10 flex w-8 flex-col justify-between text-right font-mono text-[11px] leading-none tabular-nums">
+          <div className="text-text-3 pointer-events-none absolute inset-y-0 -left-10 flex w-8 flex-col justify-between text-right font-mono text-xs leading-none tabular-nums">
             <span>100%</span>
             <span>50%</span>
             <span>0%</span>
@@ -126,7 +126,7 @@ export function AllocationChart({ dates, symbols, series, average, height = 300 
         </div>
       </div>
 
-      <div className="text-text-3 ml-10 flex justify-between font-mono text-[11px] tabular-nums md:mr-48">
+      <div className="text-text-3 ml-10 flex justify-between font-mono text-xs tabular-nums md:mr-48">
         <span>{dates[0]}</span>
         <span>{dates[dates.length - 1]}</span>
       </div>

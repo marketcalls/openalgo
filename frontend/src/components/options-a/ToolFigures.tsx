@@ -29,7 +29,7 @@ export function ToolFigureStrip({ className, children, ...props }: React.Compone
 const CELL =
   'border-line flex flex-auto shrink-0 flex-col justify-center gap-0.5 border-r px-3 py-2 [--tw-border-style:var(--rule-style)] max-md:min-w-36 max-md:last:border-r-0 md:-mr-px md:-mb-px md:border-b xl:px-4'
 
-const LABEL = 'text-text-3 text-[11px] leading-4 font-normal tracking-[0.06em] uppercase'
+const LABEL = 'text-text-3 text-xs leading-4 font-normal tracking-[0.06em] uppercase'
 
 type ToolFigureProps = {
   label: string
@@ -37,7 +37,7 @@ type ToolFigureProps = {
   /**
    * The page writes this figure as one phrase, "Spot: 26,012.45". Label and
    * value then stay one element, with the label set on its first line, so the
-   * phrase reads and is found as the page has always written it.
+   * phrase reads and is found as one string.
    */
   joined?: boolean
   /** A line under the value in text-3, such as "Prev Close: 25,863.50". */
@@ -79,7 +79,7 @@ export function ToolFigure({
   const valueSize =
     size === 'lg' ? 'text-lg leading-6 md:text-2xl md:leading-7' : 'text-base leading-5'
   // Chrome sizes a block with a ::first-line style as if every line were set in
-  // the first line's 11px font, so a joined figure would claim too little room
+  // the first line's 12px font, so a joined figure would claim too little room
   // and its value would run past the cell. The value's own length in the mono
   // ch of its line keeps the cell wide enough for it.
   const joinedMinWidth =
@@ -96,7 +96,7 @@ export function ToolFigure({
           className={cn(
             'text-foreground font-mono whitespace-nowrap',
             valueSize,
-            'first-line:font-sans first-line:text-[11px] first-line:leading-4 first-line:font-normal first-line:tracking-[0.06em] first-line:text-text-3 first-line:uppercase',
+            'first-line:font-sans first-line:text-xs first-line:leading-4 first-line:font-normal first-line:tracking-[0.06em] first-line:text-text-3 first-line:uppercase',
             valueClassName
           )}
           style={joinedMinWidth}

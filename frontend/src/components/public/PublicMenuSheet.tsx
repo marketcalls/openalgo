@@ -56,7 +56,7 @@ function MenuRow({
       </Link>
     )
   }
-  // Another site opens in a new tab and leaves the sheet open, as it always has.
+  // Another site opens in a new tab and leaves the sheet open.
   return (
     <a href={link.href} target="_blank" rel="noopener noreferrer" className={className}>
       {content}
@@ -72,7 +72,7 @@ export function PublicMenuSheet({ page }: { page: PublicPage }) {
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   const links = linksFor(page)
-  // Download sits after FAQ, before the other sites, as the source lists it.
+  // Download sits after FAQ, before the other sites.
   const internal = links.filter((link) => link.internal)
   const external = links.filter((link) => !link.internal)
 

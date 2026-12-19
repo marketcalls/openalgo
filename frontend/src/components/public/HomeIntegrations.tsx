@@ -45,8 +45,8 @@ const INSET = 'px-4 md:px-6 xl:px-8'
 
 /**
  * The Integrates With list: one row per group on hairlines, the group as a
- * micro label and its names as rounded chips, as openalgo.in draws them (the
- * owner asked for that look). None of them is a link.
+ * micro label and its names as rounded chips, as openalgo.in draws them. None
+ * of them is a link.
  */
 export function HomeIntegrations({ className }: { className?: string }) {
   return (

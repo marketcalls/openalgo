@@ -12,7 +12,7 @@ export default function NotFound() {
       <SignInSplit
         head={
           <div className="flex flex-col gap-3 lg:gap-4">
-            {/* One heading, read as before ("404 - Page Not Found"), drawn as code over title. */}
+            {/* One heading, read as "404 - Page Not Found", drawn as code over title. */}
             <h1 className="flex flex-col gap-2 text-foreground">
               <span className={cn(STATUS_CODE, 'text-foreground')}>404</span>
               <span className="sr-only"> - </span>

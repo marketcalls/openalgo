@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 
 /**
  * threshold colours the fill by how full it is (loss below 50, warning from
- * 50, profit from 80). It stays the default because pages already pair their
+ * 50, profit from 80). It is the default because pages pair their
  * own words with those bands, such as the password strength labels and the
  * web search allowance measured as what remains. accent is for plain progress
  * that carries no health reading.
@@ -35,7 +35,7 @@ function fillFor(tone: ProgressTone, percentage: number, indeterminate: boolean)
 
 function Progress({ className, value, max = 100, tone = 'threshold', ...props }: ProgressProps) {
   // A page passes no value when the work has no known end (Master Contract
-  // while it downloads). It still reports 0 to assistive tech, as it always has.
+  // while it downloads). It reports 0 to assistive tech.
   const indeterminate = value === undefined
   const current = value ?? 0
   const percentage = Math.min(Math.max((current / max) * 100, 0), 100)

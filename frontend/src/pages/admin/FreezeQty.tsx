@@ -345,7 +345,7 @@ export default function FreezeQtyPage() {
     <AdminPage
       title="Freeze Quantities"
       aria-busy={isLoading || undefined}
-      // The first load blocks the page, as the spinner that stood here did.
+      // The first load blocks the page, so nothing is acted on before the data arrives.
       inert={isLoading || undefined}
     >
       <AdminBand

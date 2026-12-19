@@ -68,7 +68,7 @@ function getPnLColor(value: string | number): string {
   return 'text-foreground'
 }
 
-// From 1024 the funds sit in one row in the source's order.
+// From 1024 the funds sit in one row.
 const WIDE = LG_UP_QUERY
 
 /** A Quick Access tile: a grid cell from 768 up, a 56-high row on a phone. */
@@ -96,7 +96,7 @@ function QuickAccessTile({
         <card.icon aria-hidden="true" className="text-text-2 size-5 md:size-4" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 md:mt-1">
-        <h3 className="text-foreground text-sm leading-5 font-medium md:text-[15px] md:font-semibold">
+        <h3 className="text-foreground text-sm leading-5 font-medium md:font-semibold">
           {card.label}
         </h3>
         <p className="text-text-2 text-xs leading-4 md:text-sm md:leading-5">{card.description}</p>
@@ -413,7 +413,7 @@ export default function Dashboard() {
       className="md:col-span-3 lg:col-span-1"
     />
   )
-  // From 1024 the five figures sit in one row in the source's order. Below
+  // From 1024 the five figures sit in one row, balance first. Below
   // that the money P&L reads first: Available Balance across the top, then
   // the P&L pair, then Collateral and Utilised Margin. The order is the
   // document's, not a CSS reorder, so a screen reader and the keyboard follow

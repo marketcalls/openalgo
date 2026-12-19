@@ -234,7 +234,8 @@ export default function PortfolioAnalyzer() {
 
           <Panel className={STACKED} title="Holdings">
             {/* Phones fold the table into two columns: the symbol with its weight, exchange
-                and the quantity line, beside P&L with Current under it. Every figure stays. */}
+                and the quantity line, beside P&L with Current under it, so a phone shows
+                every figure the table has. */}
             <ReportTable>
               <HeadRow>
                 <th className={th()}>Symbol</th>

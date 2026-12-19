@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { getPageTitle } from '@/hooks/usePageTitle'
 import { pageHeading } from './navPlace'
 
-// The titles and trails the v3 boards draw in the top bar (step 4 titles
-// pass). Written out rather than read from the maps, so a changed entry fails.
+// The titles and trails the top bar shows. Written out rather than read from
+// the maps, so a changed entry fails.
 
 /** The heading from 768 up; the phone title has its own cases below. */
 function desktop(pathname: string) {
@@ -270,7 +270,7 @@ describe('getPageTitle', () => {
   })
 
   it('leaves the tab of a page the map does not name as plain OpenAlgo', () => {
-    // The top bar takes these from the navigation; the tab is unchanged.
+    // The top bar takes these from the navigation; the tab stays plain OpenAlgo.
     for (const pathname of ['/devices', '/alerts', '/trading', '/agent', '/arbitrage']) {
       expect(getPageTitle(pathname), pathname).toBe('OpenAlgo')
     }

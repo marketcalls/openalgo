@@ -37,7 +37,7 @@ type ToolControlBandProps = Omit<React.ComponentProps<'div'>, 'children'> & {
 
 /**
  * The band at the top of every options tool: the selectors at the left in the
- * source's order, the page's own toggles next, and Refresh at the far right.
+ * page's order, the page's own toggles next, and Refresh at the far right.
  */
 export function ToolControlBand({
   selectors,
@@ -98,7 +98,7 @@ export function ToolPanel({ title, meta, actions, className, children, ...props 
 }
 
 type ToolChartStateProps = Omit<React.ComponentProps<'div'>, 'children'> & {
-  /** The source's own sentence, kept word for word. */
+  /** The page's own sentence. */
   children: React.ReactNode
   /** A 16 spinner before the sentence while the page loads. */
   loading?: boolean

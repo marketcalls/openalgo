@@ -105,7 +105,7 @@ export function OrderUpdatesPanel<T extends OrderUpdateView>({
         {subscribed && (
           <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-profit" />
         )}
-        {/* The meta line wraps rather than truncates (decision 36). */}
+        {/* The meta line wraps rather than truncates, so none of it is hidden. */}
         <span className="min-w-0 text-xs leading-4 text-text-2 max-md:basis-full">
           {subscribed
             ? 'Live — fills, rejections and cancels stream here'

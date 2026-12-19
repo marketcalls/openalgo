@@ -136,7 +136,7 @@ const ACCENT_COLORS: {
   },
 ]
 
-// The seven sections, in the order the tabs have always had.
+// The seven sections, in tab order.
 const SECTIONS = [
   { value: 'account', label: 'Account', icon: Lock },
   { value: 'broker', label: 'Broker', icon: Key },
@@ -152,7 +152,7 @@ const RULE = '[--tw-border-style:var(--rule-style)]'
 
 // Below 1280 a band and a scrolling tab strip sit above the content; from 1280
 // the same Tabs list stands as a 240 column beside it. The list keeps its
-// horizontal orientation, so the arrow keys move between sections as before.
+// horizontal orientation, so the left and right arrow keys move between sections.
 const SECTION_COLUMN = `shrink-0 xl:w-60 xl:border-r xl:border-line ${RULE}`
 const SECTION_BAND = `flex h-11 items-center gap-1 border-b border-line pr-3 md:gap-2 md:px-2 xl:h-auto xl:flex-col xl:items-start xl:gap-3 xl:p-4 ${RULE}`
 const SECTION_STRIP = `flex h-11 w-full items-stretch justify-start gap-6 overflow-x-auto border-b border-line px-3 [scrollbar-width:none] md:h-10 md:gap-8 xl:h-auto xl:flex-col xl:gap-0.5 xl:overflow-visible xl:border-b-0 xl:px-0 xl:py-2 ${RULE}`
@@ -205,7 +205,7 @@ function tileClass(isSelected: boolean): string {
   )
 }
 
-// A tile with its picture above the words (decision 43).
+// A tile with its picture above the words.
 const TILE_WITH_PICTURE = 'flex-col items-stretch'
 
 function tileIconClass(isSelected: boolean): string {
@@ -1062,7 +1062,8 @@ export default function ProfilePage() {
             </Card>
           </TabsContent>
 
-          {/* Broker Tab: OpenAlgo Desktop's screen, so its cards, order and words stay. */}
+          {/* Broker Tab: a screen OpenAlgo Desktop defines (CLAUDE.md, Broker keys), so its
+              cards, their order and their words follow the desktop app. */}
           <TabsContent value="broker">
             {/* One place to edit broker keys (Broker Configuration); this tab
                 shows a summary and links to it and to Select Broker. */}
@@ -2099,8 +2100,8 @@ export default function ProfilePage() {
           {/* SMTP Tab: the form and its test on the left, the Gmail tips aside
               from 1024 and after the test on narrower screens. */}
           <TabsContent value="smtp" className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px]">
-            {/* The test row stays inside the form, as it always was, so Enter in
-                its field still submits the form. */}
+            {/* The test row stays inside the form, so Enter in its field submits
+                the form. */}
             <form onSubmit={handleSaveSmtp} className="lg:col-start-1 lg:row-start-1 lg:self-start">
               <Card className={PANEL}>
                 <CardHeader>

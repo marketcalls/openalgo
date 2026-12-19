@@ -183,8 +183,8 @@ function ActiveDevice({
 }
 
 function EndedDevice({ row }: { row: EndedDeviceRow }) {
-  // The row keeps its 60% opacity; the text inside steps up a tone so it
-  // still reads after it.
+  // An ended session's row is dimmed to 60%; the text inside steps up a tone
+  // so it still reads through the dimming.
   return (
     <li
       data-device-row="recent"

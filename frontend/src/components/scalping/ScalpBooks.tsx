@@ -41,13 +41,13 @@ const MISSING = '--'
 // ellipsis.
 const ROW_SYMBOL = 'min-w-0 font-mono text-sm font-medium [overflow-wrap:anywhere]'
 
-/** A fill's average price, or -- when the broker sent none (decision 12). */
+/** A fill's average price, or -- when the broker sent none. */
 function tradeAvgPrice(t: Trade): string {
   const avg = Number(t.average_price)
   return avg ? avg.toFixed(priceDecimals(t.exchange)) : MISSING
 }
 
-/** BUY on the buy tone, anything else on the sell tone, as the source colours it. */
+/** BUY on the buy tone, anything else on the sell tone. */
 function SideTag({ side }: { side: string }) {
   return (
     <Badge variant={side === 'BUY' ? 'buy' : 'sell'} className="font-mono">
@@ -99,8 +99,8 @@ function Fig({
 
 const LIST_ROW = cn('flex flex-col gap-1.5 border-b px-3 py-2.5', RULE)
 
-// On a phone the three tabs fill a 44 track and the current one is lifted, as
-// the phone boards draw them; the underline is the wider screens' mark.
+// On a phone the three tabs fill a 44 track and the current one is lifted;
+// the underline is the wider screens' mark.
 const PHONE_TAB =
   'max-md:rounded-sm max-md:border max-md:border-transparent max-md:after:hidden max-md:data-[state=active]:border-line max-md:data-[state=active]:bg-surface'
 
@@ -281,8 +281,7 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
                 </span>
               )}
             </div>
-            {/* The day's fills, which the phone board leaves out; kept, as the
-                source shows them, at full contrast. */}
+            {/* The day's fills, on a phone too, at full contrast. */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <Fig label="R. P&L" className={signTone(r.realizedPnl)}>
                 {r.realizedPnl.toFixed(2)}

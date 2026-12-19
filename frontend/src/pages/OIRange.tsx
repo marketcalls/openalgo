@@ -64,8 +64,7 @@ const DEFAULT_AROUND = 10
 const AROUND_OPTIONS = [5, 10, 15, 20] as const
 const AUTO_REFRESH_MS = 60_000
 
-const RANGE_LABEL =
-  'text-text-3 text-[11px] leading-4 tracking-[0.06em] whitespace-nowrap uppercase'
+const RANGE_LABEL = 'text-text-3 text-xs leading-4 tracking-[0.06em] whitespace-nowrap uppercase'
 // A number field with its minus and plus joined to it, 32 high, 44 on a phone.
 const STEPPER =
   'border-edge bg-raised flex h-8 items-stretch overflow-hidden rounded-md border has-[input:focus-visible]:border-brand max-md:h-11'

@@ -242,7 +242,7 @@ function EndButton({ kind, label }: { kind: Kind; label: string }) {
   })
   return (
     <>
-      {/* Unpair and Turn off both end the link to the app (decision 18). */}
+      {/* Unpair and Turn off both end the link to the app, so both are danger-outline. */}
       <Button
         type="button"
         size="sm"

@@ -17,7 +17,7 @@ export const RULE = '[--tw-border-style:var(--rule-style)]'
 /** Every control reaches 44 below 768. */
 export const TOUCH = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
 
-/** The tablet boards draw page buttons at 36 from 768 to 1279; desktop keeps the button's own size. */
+/** Page buttons are 36 from 768 to 1279, a size to tap on a tablet; desktop keeps the button's own size. */
 export const TABLET = 'md:max-xl:h-9 md:max-xl:px-[15px] md:max-xl:text-sm'
 
 /**

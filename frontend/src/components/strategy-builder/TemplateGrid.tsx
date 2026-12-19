@@ -127,7 +127,7 @@ export function TemplateGrid({ direction, onDirectionChange, onPick }: TemplateG
                   {tpl.name}
                 </h4>
                 {tpl.illustrativePreview && (
-                  <span className="shrink-0 rounded-sm bg-warning-soft px-1 text-[11px] leading-4 text-warning">
+                  <span className="shrink-0 rounded-sm bg-warning-soft px-1 text-xs leading-4 text-warning">
                     Illustrative
                   </span>
                 )}

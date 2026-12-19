@@ -11,8 +11,7 @@ interface TopBarProps {
 /**
  * The bar over the page in the side rail style: the page title, with its
  * parent for a sub-page, and the account controls. Below 768 it is the phone
- * bar, with the menu button in front of the title. No Jump to field
- * (decision 89).
+ * bar, with the menu button in front of the title. No Jump to field.
  */
 export function TopBar({ menuOpen, onMenuOpenChange }: TopBarProps) {
   return (

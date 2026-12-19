@@ -18,7 +18,7 @@ import {
 import { cn } from '@/lib/utils'
 import { RULE } from './EditorFrame'
 
-// Tablet hit areas reach 36 (decision 15); the 1280 band keeps the drawn 28.
+// Tablet hit areas reach 36 for touch; the 1280 band keeps 28.
 const TABLET_HIT = 'md:max-xl:size-9'
 
 interface ProfileMenuItem {

@@ -18,7 +18,7 @@ import type { FilterState, GroupingType } from './PositionSettingsDialog'
 
 /**
  * Close All and its confirmation. The page button is danger-outline and the
- * confirm's final button the one solid danger (decision 18); the page's own
+ * confirm's final button the one solid danger; the page's own
  * handler runs only from the confirm.
  */
 export function CloseAllPositionsButton({

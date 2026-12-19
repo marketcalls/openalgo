@@ -65,8 +65,8 @@ function formatDecimal(value: number | null, digits: number): string {
 }
 
 const HEAD =
-  'h-auto py-2 align-bottom text-right text-[11px] leading-4 font-medium tracking-[0.06em] whitespace-normal text-text-3 uppercase'
-/** The unit under a Greek's name: sentence case, as the board sets it. */
+  'h-auto py-2 align-bottom text-right text-xs leading-4 font-medium tracking-[0.06em] whitespace-normal text-text-3 uppercase'
+/** The unit under a Greek's name, in sentence case. */
 const UNIT = 'block font-normal tracking-normal normal-case'
 const CELL = 'py-2 text-right font-mono text-sm tabular-nums'
 /*
@@ -74,7 +74,7 @@ const CELL = 'py-2 text-right font-mono text-sm tabular-nums'
  * the totals (each row is a subgrid), so the Greek names stay over their
  * figures while a column widens to its longest figure. A figure never breaks,
  * so a sign always stays with its number; past the screen the block scrolls.
- * Figures are 12px, as the phone board sets them.
+ * Figures are 12px, so four columns fit a phone.
  */
 const PHONE_GRID = 'grid grid-cols-[repeat(4,minmax(max-content,1fr))] gap-x-2'
 const PHONE_ROW = 'col-span-full grid grid-cols-subgrid'

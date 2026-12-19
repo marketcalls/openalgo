@@ -445,8 +445,8 @@ export default function RemoteMcp() {
   }, [audit])
   const revoked = useMemo(() => clients.filter((c) => c.revoked_at), [clients])
 
-  // The first load draws placeholders; later loads keep the page and block it, as the
-  // spinner that stood here did.
+  // The first load draws placeholders; later loads keep the page and block it, so nothing
+  // is acted on while the settings are read again.
   const firstLoad = loading && !settings
 
   const settingsPanel =
@@ -667,7 +667,7 @@ export default function RemoteMcp() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[384px_minmax(0,1fr)] xl:grid-cols-[440px_minmax(0,1fr)]">
           {/* Settings card (always visible). It comes first in the DOM and on screen at every
-              width, as the source has it, so the reading and tab order follow what is drawn. */}
+              width, so the reading and tab order follow what is drawn. */}
           <div className={cn('min-w-0 border-b border-line lg:border-r lg:border-b-0', RULE)}>
             {settingsPanel}
           </div>
@@ -876,7 +876,7 @@ export default function RemoteMcp() {
                   const isOpen = expandedAudit === key
                   return (
                     <Fragment key={key}>
-                      {/* On phones a row is two lines, as the phone board draws it: tool and outcome,
+                      {/* On phones a row is two lines: tool and outcome,
                           then time, scope and latency. Tablets fold the time under the tool. */}
                       <TableRow
                         className="cursor-pointer max-md:grid max-md:grid-cols-[1rem_minmax(0,1fr)_auto_auto] max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2 max-md:[&>td]:p-0! md:[&>td]:py-1.5"

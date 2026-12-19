@@ -14,7 +14,7 @@ afterEach(() => {
 
 // Every path App.tsx routes, with a sample value for each parameter, and the
 // browser tab's title for it. Written out rather than read from the map, so a
-// changed entry fails. The top bar's board names are pinned in navPlace.test.
+// changed entry fails. The top bar's own names are pinned in navPlace.test.
 describe('usePageTitle', () => {
   it.each([
     ['/', 'Home | OpenAlgo'],

@@ -141,7 +141,7 @@ function StatusTag({ code }: { code: number }) {
   )
 }
 
-/** The share of an endpoint's calls that did not fail, toned as the source bands it. */
+/** The share of an endpoint's calls that did not fail, toned in three bands. */
 function successRate(data: { total: number; errors: number }) {
   if (data.total === 0) return { text: 'N/A', variant: 'outline' as const }
   const share = (data.total - data.errors) / data.total

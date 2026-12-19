@@ -428,7 +428,7 @@ export const OptionChainRow = React.memo(function OptionChainRow({
             {detailFields.map((field) => (
               <div
                 key={field}
-                className="text-text-3 h-5 text-center text-[11px] leading-5 tracking-[0.06em] uppercase"
+                className="text-text-3 h-5 text-center text-xs leading-5 tracking-[0.06em] uppercase"
               >
                 {COLUMN_DEFINITIONS.find((c) => columnField(c.key) === field)?.label}
               </div>

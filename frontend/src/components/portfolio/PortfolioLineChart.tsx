@@ -56,7 +56,7 @@ export function PortfolioLineChart({ series, height = 320, format }: Props) {
     // current look; the effect reruns when the look changes.
     const handles = series.map((s) => {
       const color = resolveCssColor(s.color)
-      // The fill fades the line's own colour to nothing, as the hex alphas did.
+      // The fill fades the line's own colour to nothing.
       const rgb =
         color
           .match(/[\d.]+/g)

@@ -17,8 +17,8 @@ export const CONTROL = 'h-11 md:h-8'
 export const FIGURE = 'font-mono tabular-nums'
 
 /**
- * Real tabs drawn as a segmented control, for the in-page views. The pages
- * and their tests read them as tabs, so only the look changes. 44 on a phone,
+ * Real tabs drawn as a segmented control, for the in-page views: assistive
+ * technology and the pages' tests read them as tabs. 44 on a phone,
  * where the track stretches; 28 from 768.
  */
 export const SEGMENTED_LIST =

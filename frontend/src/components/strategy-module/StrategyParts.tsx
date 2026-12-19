@@ -48,7 +48,8 @@ export function StratBand({
 /**
  * A section on hairlines: a 40 header with the title, its sentence beside it
  * from 768 up (under it on a phone, never cut short) and the actions at the
- * right end. It is a Card underneath, so the slots the page tests read stay.
+ * right end. It is a Card underneath, so the page tests find its card and
+ * card-header slots.
  */
 export function StratPanel({
   title,

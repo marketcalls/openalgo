@@ -169,7 +169,7 @@ export default function MasterContract() {
   const forceProbePendingRef = useRef(false)
   const refreshQueuedRef = useRef(false)
   const mountedRef = useRef(false)
-  // The boards order the header buttons and the panels differently by width;
+  // The header buttons and the panels take a different order at each width;
   // each is mounted once in the order it is drawn, so Tab and a screen reader
   // follow the screen.
   const phone = useMediaQuery(PHONE_QUERY)
@@ -378,7 +378,7 @@ export default function MasterContract() {
   )
   const exchangeEntries = Object.entries(status?.exchange_stats ?? {}).sort(([, a], [, b]) => b - a)
 
-  // Two columns filled top to bottom, as the boards list the exchanges.
+  // Two columns filled top to bottom, so the list reads down each column.
   const exchangePanel = (
     <Panel
       title="Exchange Statistics"

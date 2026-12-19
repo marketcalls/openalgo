@@ -86,8 +86,8 @@ import { useThemeStore } from '@/stores/themeStore'
 
 let nodeId = 0
 
-// Below 1280 the band takes two 48 rows and its controls reach the tablet 36 (decision 15);
-// the 40 band from 1280 keeps them at 28.
+// Below 1280 the band takes two 48 rows and its controls reach 36 to tap on a tablet; the
+// 40 band from 1280 keeps them at 28.
 const TABLET_BUTTON = 'md:max-xl:h-9 md:max-xl:px-[11px]'
 const TABLET_ICON = 'md:max-xl:size-9'
 
@@ -729,7 +729,7 @@ function FlowEditorContent() {
               Save
             </Button>
             {/* Run Now places orders in Live, so it sits in the open as an outline button,
-                never the primary. Same action and the same disabled rule as before. */}
+                never the primary. */}
             <Button
               variant="outline"
               size="sm"
@@ -812,7 +812,8 @@ function FlowEditorContent() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
-            {/* Stays the native file input; only its button is drawn as an outline button. */}
+            {/* A native file input, so the browser's own file picker opens; only its button
+                is drawn as an outline button. */}
             <input
               type="file"
               accept="application/json,.json"

@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { cn } from '@/lib/utils'
 
 /*
- * The pictures on the Profile Theme tab's tiles (decision 43): a chart in each
+ * The pictures on the Profile Theme tab's tiles: a chart in each
  * Theme Mode, the app's controls in each Accent Color, the frame in each
  * Navigation style. They are decoration beside the tile's own words, so they
  * are hidden from assistive tech and take no pointer events; the tile button
@@ -45,7 +45,7 @@ const CHART_LOOKS = {
   },
 } as const
 
-// A morning dip and a steady climb, as the boards draw it.
+// A morning dip and a steady climb.
 const CLOSES = [
   62, 57, 52, 55, 48, 44, 47, 41, 38, 43, 40, 46, 51, 48, 54, 59, 56, 62, 67, 63, 69, 74, 71, 78,
 ]

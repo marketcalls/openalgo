@@ -379,7 +379,7 @@ function ProfilePane({
 
       {/* Readouts */}
       <div
-        className={`flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-line py-2 text-[11px] leading-4 font-medium tracking-[0.06em] text-text-2 uppercase font-stretch-[90%] ${INSET} ${RULE}`}
+        className={`flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-line py-2 text-xs leading-4 font-medium tracking-[0.06em] text-text-2 uppercase font-stretch-[90%] ${INSET} ${RULE}`}
       >
         <span>
           Net {label}{' '}

@@ -9,13 +9,13 @@ export const RULE = '[--tw-border-style:var(--rule-style)]'
 export const MICRO =
   'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
-// The figure a page shows when the server has not sent one (decision 12).
+// The figure a page shows when the server has not sent one.
 export const MISSING = '--'
 
 /*
  * Below 1024 a book table is wider than the screen: its symbol and action
- * columns stay pinned and the rest scroll between them (decision 59). A
- * pinned cell needs its own ground, so the scrolled cells pass beneath it.
+ * columns stay pinned and the rest scroll between them. A pinned cell needs
+ * its own ground, so the scrolled cells pass beneath it.
  */
 const PIN = 'max-lg:sticky max-lg:z-10'
 export const PIN_START = `${PIN} max-lg:left-0 max-lg:shadow-[inset_-1px_0_0_0_var(--color-line)]`

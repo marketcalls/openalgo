@@ -315,8 +315,8 @@ export default function IVSmile() {
     }
 
     // The title is drawn in the panel header above the figure. The series key
-    // stays Plotly's own legend, so a click still hides a line and a double
-    // click shows it alone, and a saved picture still names both lines.
+    // is Plotly's own legend, so a click hides a line and a double click shows
+    // it alone, and a saved picture names both lines.
     const layout: Partial<PlotlyTypes.Layout> = {
       ...plotFrame(themeColors.look),
       hovermode: 'x unified' as const,

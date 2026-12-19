@@ -111,7 +111,7 @@ export default function TelegramAnalytics() {
     return stats.reduce((max, s) => (s.count > max.count ? s : max), stats[0])
   }
 
-  // A date the server did not send reads as the missing-value dash (decision 12).
+  // A date the server did not send reads as the missing-value dash.
   const formatDate = (dateString: string | null) => {
     if (!dateString) return '--'
     return new Date(dateString).toLocaleString()

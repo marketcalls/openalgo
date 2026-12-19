@@ -131,7 +131,7 @@ describe('AppChrome side rail', () => {
       expect(links, item.label).toHaveLength(1)
       expect(links[0]).toHaveAttribute('href', item.href)
     }
-    // The entries plus the logo, which leads to the dashboard as it always has.
+    // The entries plus the logo, which leads to the dashboard.
     expect(within(rail()).getAllByRole('link')).toHaveLength(
       navItems.length + profileMenuItems.length + 2
     )
@@ -213,7 +213,7 @@ describe('AppChrome on phones', () => {
     await user.click(screen.getByRole('button', { name: 'Menu' }))
 
     const sheet = await screen.findByRole('dialog', { name: 'Navigation Menu' })
-    // Decision 57: Tradebook left the bottom bar and is reached from here.
+    // Tradebook is not in the bottom bar, so it is reached from here.
     expect(within(sheet).getByRole('link', { name: 'Tradebook' })).toHaveAttribute(
       'href',
       '/tradebook'

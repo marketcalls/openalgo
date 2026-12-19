@@ -396,7 +396,7 @@ export function MetricGuide({ metrics }: { metrics: Record<string, number | null
                 )}
               </div>
 
-              <div className="text-text-3 mt-1 flex justify-between font-mono text-[11px] leading-4">
+              <div className="text-text-3 mt-1 flex justify-between font-mono text-xs leading-4">
                 {spec.stops.map((label) => (
                   <span key={label}>{label}</span>
                 ))}

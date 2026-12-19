@@ -166,7 +166,7 @@ export function PositionsPanel({
     <div className="flex min-w-0 flex-col bg-surface lg:h-full lg:min-h-0">
       {/* Header: title and count. On tablet landscape the switch above already
           names the panel, so the title stays for assistive technology only and
-          Select all leads, as the tablet board draws it. */}
+          Select all leads. */}
       <div className="flex h-10 shrink-0 items-baseline gap-2 px-4 pt-2.5 lg:max-xl:sr-only">
         <h3 className="text-sm leading-5 font-semibold text-foreground">Positions</h3>
         <p className="min-w-0 text-xs text-text-3">
@@ -186,7 +186,7 @@ export function PositionsPanel({
               title={allSelected ? 'Exclude all legs' : 'Include all legs'}
             />
             <label className="text-sm text-foreground">Select all</label>
-            <span className="rounded-sm bg-raised px-1 font-mono text-[11px] leading-4 text-text-2 tabular-nums">
+            <span className="rounded-sm bg-raised px-1 font-mono text-xs leading-4 text-text-2 tabular-nums">
               {activeCount}/{legs.length}
             </span>
           </>
@@ -260,7 +260,7 @@ export function PositionsPanel({
                     className={cn(
                       'size-6 transition-opacity outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                       isClosed
-                        ? 'inline-flex shrink-0 cursor-not-allowed items-center justify-center rounded-sm bg-raised font-mono text-[11px] text-text-3'
+                        ? 'inline-flex shrink-0 cursor-not-allowed items-center justify-center rounded-sm bg-raised font-mono text-xs text-text-3'
                         : cn(sideChipClass(leg.side), 'cursor-pointer hover:opacity-88')
                     )}
                   >
@@ -353,7 +353,7 @@ export function PositionsPanel({
 
         {/* The Greeks tab's four positional totals, beside the payoff. On
             tablet landscape they are one row of four, each name over its
-            figure, as the tablet board draws them; the group's title stays
+            figure; the group's title stays
             for assistive technology. A figure never breaks: a column widens
             to it instead. */}
         {positional && legs.length > 0 && (
@@ -384,7 +384,7 @@ export function PositionsPanel({
 
         {/* Metrics: one column, or two side by side on tablet landscape, where
             the left column has to show them above the actions. Row by row, so
-            Max Profit sits beside Max Loss as the tablet board pairs them.
+            Max Profit sits beside Max Loss.
             There a figure stays on one line and its name wraps instead, so a
             figure is never split; elsewhere the figure wraps rather than end
             in an ellipsis. */}
@@ -416,8 +416,7 @@ export function PositionsPanel({
 
       {/* Actions: pinned at the panel foot. On a phone they stay last in the
           panel and stick above the bottom bar while the panel is on screen. On
-          tablet landscape the band is as tight as the board draws it, so the
-          breakevens clear it. */}
+          tablet landscape the band is tight, so the breakevens clear it. */}
       {(onSaveStrategy || onExecute) && (
         <div
           className={cn(

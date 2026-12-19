@@ -38,7 +38,7 @@ interface AppChromeProps {
   fill?: boolean
   /** Start with the rail at 56 on every screen, for pages that want the width (chat, charts), until the trader opens it. */
   railCollapsed?: boolean
-  /** The phone bottom bar; the chat goes without it to keep its height (decision 49). */
+  /** The phone bottom bar; the chat goes without it to keep its height. */
   bottomBar?: boolean
 }
 

@@ -16,7 +16,7 @@ const alertVariants = cva(
         // destructive is the loss colour under its shadcn name, which pages and tests read.
         destructive: 'bg-loss-soft border-destructive/40 [&>svg]:text-destructive',
         warning: 'bg-warning-soft border-warning/40 [&>svg]:text-warning',
-        // No info-soft token exists, so the ground is info at the 16% the design draws.
+        // No info-soft token exists, so the ground is info at 16%.
         info: 'bg-info/16 border-info/40 [&>svg]:text-info',
         profit: 'bg-profit-soft border-profit/40 [&>svg]:text-profit',
       },

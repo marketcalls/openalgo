@@ -492,7 +492,7 @@ export function ConversationSidebar({
             )}
             {/* Pinned to the foot of the list, under a hairline, as one row. A
                 sticky box stops at the scroller's padding, so the row reaches
-                through the 8 px padding below it; rows no longer show there. */}
+                through the 8 px padding below it and no row shows through there. */}
             <div className="sticky -bottom-2 -mx-2 mt-auto -mb-2 flex items-center justify-between gap-1 border-t border-line bg-surface px-2 pt-1.5 pb-2 [--tw-border-style:var(--rule-style)]">
               {onCreateBot && (
                 <Button

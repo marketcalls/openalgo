@@ -1,15 +1,15 @@
 /*
- * The Flow canvas in the v3 look.
+ * The Flow canvas look.
  *
  * React Flow draws the pane, background, edges, handles, controls and minimap
  * itself, so they can only be restyled by class. Everything here is scoped to
- * the editor's canvas wrapper (.flow-canvas), which outranks the older
+ * the editor's canvas wrapper (.flow-canvas), which outranks the
  * .react-flow__* and .workflow-node rules in index.css; where those rules use
  * !important, these do too. Colours come from the theme tokens only, so the
  * same rules serve Live light, Live dark and Analyzer.
  *
  * Nodes are neutral: no category hues, because blue, orange, green and red mean
- * buy, sell, profit and loss in v3. The current node carries the accent.
+ * buy, sell, profit and loss. The current node carries the accent.
  */
 
 .flow-canvas {

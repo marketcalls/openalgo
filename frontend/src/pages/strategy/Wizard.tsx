@@ -522,8 +522,7 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
 
       <div className="flex min-w-0 flex-col gap-2">
         <p className={MICRO}>Universe</p>
-        {/* Two across at every width, as the boards draw them; only the kind
-            tiles carry a radio mark. */}
+        {/* Two across at every width; only the kind tiles carry a radio mark. */}
         <div className="grid grid-cols-2 gap-2">
           {UNIVERSE_TABS.map((option) => {
             const unavailable = isSignal && !SIGNAL_MODE_TABS.includes(option)

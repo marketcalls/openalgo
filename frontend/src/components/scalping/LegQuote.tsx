@@ -43,7 +43,7 @@ export function RangeBar({
           />
         )}
         <span
-          className="-translate-x-1/2 absolute top-0.5 text-[10px] leading-none text-foreground"
+          className="-translate-x-1/2 absolute top-0.5 text-xs leading-none text-foreground"
           style={{ left: `${ltpPct}%` }}
           title={`LTP ${ltp.toFixed(decimals)}`}
         >

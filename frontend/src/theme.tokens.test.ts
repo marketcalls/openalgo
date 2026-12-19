@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { COMPARISON_PALETTE } from './lib/trading/comparisonColors'
 
 /**
- * The v3 palette, written out from the design (palette.json in the design
- * hand-off), for Live light (:root), Live dark (.dark) and Analyzer (.analyzer).
+ * The palette for Live light (:root), Live dark (.dark) and Analyzer (.analyzer),
+ * written out in sRGB.
  * The stylesheet holds the same colours as oklch(), the form canvas charts and
  * the agent dashboard read at runtime; this converts each back to sRGB and
  * compares, so a typo in a lightness or a hue fails here rather than on screen.

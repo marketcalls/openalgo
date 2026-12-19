@@ -431,8 +431,7 @@ export default function StrategyDetail() {
       Edit
     </Button>
   )
-  // Back and Delete stay where the source has them (decision 87): Edit, Back,
-  // then Delete at the end of the row.
+  // The row reads Edit, Back, then Delete at its end.
   const backButton = (
     <Button variant="ghost" size={size} onClick={() => navigate('/strategy')}>
       Back
@@ -502,9 +501,9 @@ export default function StrategyDetail() {
     </div>
   )
 
-  // A phone reads top to bottom in the order the board draws: the strategy,
-  // its tags and meta, then the actions. The kill switch and the action the
-  // state calls for stay pinned under the top bar (decision 86); the rest sit
+  // A phone reads top to bottom: the strategy, its tags and meta, then the
+  // actions. The kill switch and the action the state calls for stay pinned
+  // under the top bar; the rest sit
   // under them with each disabled reason as a visible line, since a phone
   // cannot hover for a title.
   const phoneStateAction = stopButton || unlockButton || startButton

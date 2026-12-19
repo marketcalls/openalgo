@@ -56,7 +56,7 @@ export const navItems: NavItem[] = [
 ]
 
 // Items shown in mobile bottom navigation, before its Menu button. Tradebook
-// moved behind Menu to make room for Trading (owner decision 57).
+// is reached from Menu, so Trading fits in the bar.
 export const bottomNavItems: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/orderbook', label: 'Orderbook', icon: ClipboardList },
@@ -116,10 +116,9 @@ function entry(href: string): NavItem {
 
 /**
  * Every destination of the navbar and the profile menu, plus Docs, regrouped
- * for the side rail and the phone menu (DESIGN-SPEC section 5). Holdings and
- * Leverage are listed unconditionally here; `useNavGroups` drops whatever
- * `useProfileMenuItems` drops, so the broker's capabilities are still decided
- * in one place.
+ * for the side rail and the phone menu. Holdings and Leverage are listed
+ * unconditionally here; `useNavGroups` drops whatever `useProfileMenuItems`
+ * drops, so the broker's capabilities are decided in one place.
  */
 export const navGroups: NavGroup[] = [
   { label: 'Home', items: [entry('/dashboard')] },

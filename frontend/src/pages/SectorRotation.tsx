@@ -654,7 +654,7 @@ export default function SectorRotation() {
   const [isCapturing, setIsCapturing] = useState(false)
   const captureRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
-  // Phones read the map first (board a5Y0): the tail, the data source and the search move
+  // Phones read the map first: the tail, the data source and the search move
   // below the ranking. They are rendered there rather than moved with CSS order, so focus
   // and reading order follow the screen at every width.
   const phone = useMediaQuery(PHONE_QUERY)
@@ -812,7 +812,7 @@ export default function SectorRotation() {
   }
 
   // The tail and the data source sit beside the benchmark from md, and below the ranking on
-  // phones, each full width as the phone board draws them.
+  // phones, each full width.
   const sourceFields = (
     <>
       <div className="min-w-0 space-y-1.5 max-md:basis-full">
@@ -1067,7 +1067,7 @@ export default function SectorRotation() {
               <p className="text-text-2 text-sm leading-5">
                 <span className="text-foreground">{u.label}</span>: {u.reason}
               </p>
-              {/* Removing a symbol from the list is destructive: danger-outline (decision 18). */}
+              {/* Removing a symbol from the list is destructive: danger-outline. */}
               <Button
                 variant="danger-outline"
                 size="xs"

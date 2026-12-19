@@ -49,8 +49,8 @@ export const BaseNode = memo(function BaseNode({
 }: BaseNodeProps) {
   return (
     <div
-      // The frame, width floor and selected outline come from flowCanvas.css; the category no
-      // longer takes a colour, because every hue in v3 means a side, an outcome or a mode.
+      // The frame, width floor and selected outline come from flowCanvas.css; the category
+      // takes no colour, because every hue means a side, an outcome or a mode.
       data-category={category}
       className={cn('workflow-node', selected && 'selected', className)}
       style={{ minWidth }}

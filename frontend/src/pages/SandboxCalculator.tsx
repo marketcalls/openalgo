@@ -451,7 +451,7 @@ function Field({
   )
 }
 
-/** A group's heading: a centred band inside the card's inset, as the boards draw it. */
+/** A group's heading: a centred band inside the card's inset. */
 function Heading({ children }: { children: ReactNode }) {
   return (
     <div

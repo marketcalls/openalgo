@@ -545,7 +545,7 @@ export default function Positions() {
   })
 
   // The total and the counts read -- until the first answer, and after a
-  // failed read that left no positions (decision 12). A failed refresh keeps
+  // failed read that left no positions. A failed refresh keeps
   // the positions already loaded, and their live figures stay on screen.
   const statsMissing = isLoading || (error !== null && positions.length === 0)
   const columnCount = isCrypto ? 8 : 9
@@ -733,8 +733,9 @@ export default function Positions() {
                                   <Button
                                     variant="danger-outline"
                                     size="icon"
-                                    // A 36 target on tablet; on desktop the
-                                    // glyph alone in a 24 box, as drawn.
+                                    // A 36 target on tablet, where a finger
+                                    // presses it; on desktop, where a pointer
+                                    // does, the glyph alone in a 24 box.
                                     className="size-9 xl:size-6 xl:border-transparent"
                                     onClick={() => handleClosePosition(position)}
                                     aria-label={`Close ${position.symbol} position`}

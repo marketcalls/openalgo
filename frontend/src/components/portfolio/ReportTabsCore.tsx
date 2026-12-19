@@ -157,7 +157,7 @@ export function StatsTab({ result }: TabProps) {
   return (
     <>
       <Panel
-        // A heading, as it was: it introduces the guide and the table under it.
+        // A heading: it introduces the guide and the table under it.
         title={<h3>Understanding your results</h3>}
         note="What each number means, what good looks like, and where this portfolio landed."
       >
