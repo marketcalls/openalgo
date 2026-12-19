@@ -36,6 +36,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
   allowedProductsForLegs,
@@ -88,7 +89,6 @@ import { UnderlyingSearchField } from './wizard/UnderlyingSearchField'
 // the right. The Scheduler moves to the left column there, and stays last
 // below it, so the reading order always matches the screen.
 const WIDE = '(min-width: 1280px)'
-const PHONE = '(max-width: 767.98px)'
 
 /** A tab the wizard knows, or the default when a stored value is unfamiliar. */
 function asTab(value: string | undefined): UniverseTab {
@@ -105,7 +105,7 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
   const queryClient = useQueryClient()
   const isEdit = editing != null
   const wide = useMediaQuery(WIDE)
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
 
   const initialKind: StrategyKind = editing?.strategy_kind ?? 'batch'
   const storedTab = asTab(editing?.universe_tab)

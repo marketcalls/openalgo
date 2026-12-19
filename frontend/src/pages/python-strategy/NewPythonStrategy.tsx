@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
@@ -63,12 +64,10 @@ if __name__ == "__main__":
     main()
 `
 
-/** From 768 the buttons sit above the template; on a phone they are pinned below it. */
-const TABLET_UP = '(min-width: 768px)'
-
 export default function NewPythonStrategy() {
   const navigate = useNavigate()
-  const tabletUp = useMediaQuery(TABLET_UP)
+  // From 768 the buttons sit above the template; on a phone they are pinned below it.
+  const tabletUp = useMediaQuery(TABLET_UP_QUERY)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
   const [file, setFile] = useState<File | null>(null)

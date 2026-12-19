@@ -22,11 +22,9 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-
-/** Below 768 the tables become one list row per entry. */
-const PHONE = '(max-width: 767.98px)'
 
 /** Four views share a phone's width with the export button, so their labels stay at 12. */
 const VIEW_TRIGGER = cn(SEGMENTED_TRIGGER, 'px-1 text-xs md:px-[7px]')
@@ -45,7 +43,8 @@ export default function SandboxPnL() {
   const [data, setData] = useState<SandboxData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('daily')
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the tables become one list row per entry.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: one-time data load on mount; fetchData has no reactive inputs // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no inputs, so no reply can be superseded, and a reply after unmount only sets state React ignores
   useEffect(() => {

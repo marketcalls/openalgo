@@ -63,11 +63,9 @@ export const TABLET_TOOL = 'md:max-xl:h-9'
 
 /*
  * The phone width the band lays out for. The band mounts a group in one place
- * per width, so keyboard and screen-reader order follow what is drawn. It is
- * Tailwind's own max-md query, in rem, so it moves with the browser's default
- * font size exactly as the max-md and md classes do.
+ * per width, so keyboard and screen-reader order follow what is drawn.
  */
-export const PHONE_QUERY = '(width < 48rem)'
+export { PHONE_QUERY } from '@/lib/breakpoints'
 
 /**
  * The status pill's tone per status. Open and trigger pending are both

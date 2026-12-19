@@ -41,6 +41,7 @@ import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
@@ -118,7 +119,6 @@ const REFRESH_THROTTLE_MS = 400
 
 // The terminal's look. Phones get list rows and a pinned order dock; from
 // 1280 up each quote carries its own SL button on its title line.
-const PHONE = '(max-width: 767.98px)'
 const WIDE = '(min-width: 80rem)'
 
 // The feed badge's variants, as the pill's dot tones.
@@ -989,7 +989,7 @@ export default function Scalping() {
 
   // Where the terminal lays itself out: list rows and a pinned order dock on a
   // phone, the SL buttons on each quote's title line from 1280 up.
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const wide = useMediaQuery(WIDE)
   const slPlace: 'title' | 'deck' | 'phone' = phone ? 'phone' : wide ? 'title' : 'deck'
   const slClass = SL_BUTTON[slPlace]

@@ -40,6 +40,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
   formatIst,
@@ -50,10 +51,6 @@ import {
   universeTabLabel,
 } from '@/types/strategy_module'
 import { showToast } from '@/utils/toast'
-
-// Below 768 the table becomes one list row per strategy, so the P&L and the
-// actions are on screen without a sideways scroll.
-const PHONE = '(max-width: 767.98px)'
 
 // From 1280 every column has room; below it the tags and the second line fold
 // into the Name cell and the table keeps the P&L and the actions.
@@ -203,7 +200,9 @@ function StrategyTableRow({
 export default function StrategyList() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the table becomes one list row per strategy, so the P&L and the
+  // actions are on screen without a sideways scroll.
+  const phone = useMediaQuery(PHONE_QUERY)
   const [deleteTargetId, setDeleteTargetId] = useState<number | null>(null)
 
   const { data, isLoading, error } = useQuery({

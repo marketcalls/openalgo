@@ -43,14 +43,12 @@ import { calculateLiveStats, useLivePrice } from '@/hooks/useLivePrice'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
 import type { Holding, HoldingsStats } from '@/types/trading'
 import { showToast } from '@/utils/toast'
-
-// Below 768 the table becomes the phone list.
-const PHONE = '(max-width: 767.98px)'
 
 // Band buttons: 32 on desktop, 36 on tablet, 44 on a phone.
 const BAND_BUTTON = 'h-11 md:h-9 xl:h-8 max-md:px-4'
@@ -83,7 +81,8 @@ export default function Holdings() {
   const [error, setError] = useState<string | null>(null)
   const [showStaleWarning, setShowStaleWarning] = useState(false)
   const [orderIntent, setOrderIntent] = useState<HoldingOrderIntent | null>(null)
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the table becomes the phone list.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // Page visibility tracking for resource optimization
   const { isVisible, wasHidden, timeSinceHidden } = usePageVisibility()

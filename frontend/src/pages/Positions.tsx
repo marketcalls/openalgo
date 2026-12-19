@@ -53,6 +53,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -131,10 +132,6 @@ function calculatePnlPercent(position: Position): number {
   return 0
 }
 
-// Below 768 the table becomes the phone list. The test setup's matchMedia
-// answers false, so a test sees the table.
-const PHONE = '(max-width: 767.98px)'
-
 // The columns the table sorts by, offered by the phone list's Sort menu.
 const SORT_OPTIONS: Array<{ column: SortColumn; label: string }> = [
   { column: 0, label: 'Symbol' },
@@ -175,7 +172,9 @@ export default function Positions() {
   const [sortColumn, setSortColumn] = useState<SortColumn>(null)
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the table becomes the phone list. The test setup's matchMedia
+  // answers false, so a test sees the table.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // Centralized real-time price hook with WebSocket + MultiQuotes fallback
   // Automatically pauses when tab is hidden

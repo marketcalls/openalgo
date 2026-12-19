@@ -19,6 +19,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 
 interface ApiRequest {
@@ -58,7 +59,6 @@ interface AnalyzerData {
 // Below 1024 the requests are list rows; below 768 the date form moves into the Filters sheet.
 // The test setup answers every media query false, so tests see the table and the inline form.
 const LIST_ROWS = '(max-width: 1023.98px)'
-const PHONE = '(max-width: 767.98px)'
 
 // Hairlines that turn dashed in Analyzer.
 const RULE = '[--tw-border-style:var(--rule-style)]'
@@ -174,7 +174,7 @@ export default function Analyzer() {
   const [showDetailsDialog, setShowDetailsDialog] = useState(false)
 
   const listRows = useMediaQuery(LIST_ROWS)
-  const phone = useMediaQuery(PHONE)
+  const phone = useMediaQuery(PHONE_QUERY)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const dateFilterNote = useId()
 

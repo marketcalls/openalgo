@@ -17,6 +17,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { CHARGE_WORDS } from '@/lib/sandboxCharges'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -24,9 +25,6 @@ import { showToast } from '@/utils/toast'
 
 const TABS = ['plan', 'report'] as const
 type TabName = (typeof TABS)[number]
-
-/** Below 768 the plan and the report become blocks and rows in place of tables. */
-const PHONE = '(max-width: 767.98px)'
 
 function draftFrom(settings: ChargeSettings): Draft {
   return Object.fromEntries(
@@ -91,7 +89,8 @@ export default function SandboxCommissions() {
       ),
   })
 
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the plan and the report become blocks and rows in place of tables.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   if (settings.isLoading) {
     return (

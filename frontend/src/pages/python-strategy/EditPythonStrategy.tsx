@@ -27,6 +27,7 @@ import { PythonEditor } from '@/components/ui/python-editor'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { type NavStyle, useThemeStore } from '@/stores/themeStore'
 import type { PythonStrategy, PythonStrategyContent } from '@/types/python-strategy'
@@ -34,9 +35,6 @@ import { showToast } from '@/utils/toast'
 import { PyBand } from './parts/PyBand'
 import { StrategyStatusPill } from './parts/StrategyStatusPill'
 import { BAND_BUTTON, INSET, MICRO, RULE } from './parts/styles'
-
-/** From 768 the actions follow the desktop order; a phone puts Save beside the run control. */
-const TABLET_UP = '(min-width: 768px)'
 
 /**
  * From 768 the page fills to the status strip. The frame above it is 76 high
@@ -57,7 +55,8 @@ export default function EditPythonStrategy() {
   const [saving, setSaving] = useState(false)
   const [actionLoading, setActionLoading] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
-  const tabletUp = useMediaQuery(TABLET_UP)
+  // From 768 the actions follow the desktop order; a phone puts Save beside the run control.
+  const tabletUp = useMediaQuery(TABLET_UP_QUERY)
   const nav = useThemeStore((s) => s.nav)
 
   const hasChanges = code !== originalCode

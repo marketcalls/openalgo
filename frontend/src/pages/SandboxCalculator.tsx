@@ -25,12 +25,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { CHARGE_WORDS, describePlan, type Money, pnlColor } from '@/lib/sandboxCharges'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-
-/** Below 768 the plan link leaves the band: the section nav's Charges covers it. */
-const PHONE = '(max-width: 767.98px)'
 
 /** Inside a card, rows and headings run to the card's edges at the card's own inset. */
 const CARD_INSET = 'px-3 md:px-4'
@@ -101,7 +99,8 @@ export default function SandboxCalculator() {
   const money = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
   const settings = useQuery({ queryKey: CHARGE_SETTINGS_KEY, queryFn: sandboxChargesApi.settings })
   const [tab, setTab] = useState(INDIAN_TABS[0].key)
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the plan link leaves the band: the section nav's Charges covers it.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   if (settings.isLoading) {
     return (

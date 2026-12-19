@@ -44,6 +44,7 @@ import {
   type StrategyLiveState,
   useBrokerBook,
 } from '@/api/strategy_module'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import type { Leg, Order, Run, Strategy } from '@/types/strategy_module'
 import StrategyDetail, { OrdersTab, PositionsTab, TradesTab } from './Detail'
 import { RiskTab } from './detail/RiskTab'
@@ -1415,7 +1416,6 @@ describe('strategy exit action toasts describe proven state only', () => {
 })
 
 describe('phone layout keeps every figure and action in reach', () => {
-  const PHONE_QUERY = '(max-width: 767.98px)'
   const desktopMatchMedia = window.matchMedia
 
   beforeEach(() => {
