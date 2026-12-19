@@ -40,14 +40,14 @@ import database.telegram_db as telegram_db
 import services.chart_sync_modules as modules
 import utils.session as session_utils
 from database.engine_factory import create_db_engine
-from test.test_device_auth_guard import (
+from test_device_auth_guard import (
     LAN_DEVICE,
     bearer,
     device_env,  # noqa: F401
     device_token,
     forbid_web_session,
 )
-from test.test_device_auth_tokens import oauth_store  # noqa: F401
+from test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import oauth_tokens
 from utils.chart_sync.document import SCRUB_VERSION, parse_save_request, sha256_hex
 
