@@ -8,6 +8,7 @@ import {
   ICON_BOX,
   RULE,
   SECTION_Y,
+  TEXT_LINK,
   TILE,
   TITLE_LARGE,
 } from '@/components/public/publicStyles'
@@ -99,19 +100,23 @@ const faqData = [
     description: 'License terms and usage guidelines',
     questions: [
       {
-        question: 'Can I use OpenAlgo for my proprietary trading strategies?',
-        answer:
-          'Yes, you can use OpenAlgo for your personal or proprietary trading strategies. The AGPL license allows free use for personal trading. However, if you modify OpenAlgo and provide it as a service to others, you must make your modifications open source.',
-      },
-      {
-        question: 'Can I rebrand OpenAlgo for commercial use?',
-        answer:
-          'Under the AGPL license, you can modify OpenAlgo, but any derivative work must also be open source and credit the original project. For commercial licensing options that allow rebranding without open-source requirements, please contact the OpenAlgo team.',
-      },
-      {
-        question: 'Can I charge others for using my OpenAlgo setup?',
-        answer:
-          'If you provide OpenAlgo as a service to others (even if modified), the AGPL license requires you to share your source code. For commercial service offerings without this requirement, commercial licensing options are available.',
+        question: 'How is OpenAlgo licensed?',
+        answer: (
+          <>
+            OpenAlgo is open source under the AGPL 3.0 license, and using it is free, including for
+            commercial trading. What you may change, host, rebrand or charge for, what you must
+            share, and when a commercial license applies are all answered on the licensing page:{' '}
+            <a
+              href="https://openalgo.in/licensing"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={TEXT_LINK}
+            >
+              openalgo.in/licensing
+            </a>
+            .
+          </>
+        ),
       },
       {
         question: 'Can I use OpenAlgo with AI agents?',
