@@ -3,9 +3,10 @@
  * console, the order stream and the chart test. They live apart from the
  * components so those files export components only.
  */
+import { MICRO, RULE } from '@/lib/classes'
 
 // Panel hairlines turn dashed in Analyzer; row lines inside a table stay solid.
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { MICRO, RULE }
 
 /**
  * A larger touch target for the shared 16 x 28 Switch below 768, drawn by an
@@ -13,9 +14,6 @@ export const RULE = '[--tw-border-style:var(--rule-style)]'
  */
 export const SWITCH_TOUCH =
   'relative max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3.5'
-
-export const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /** A panel header: title at the left, actions at the right, on the panel's hairline. */
 export const PANEL_HEAD = `flex h-9 shrink-0 items-center gap-2 border-b border-line px-4 ${RULE} max-xl:px-3`

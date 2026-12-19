@@ -31,6 +31,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { BELOW_LG_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -66,16 +67,12 @@ interface TrafficStats {
   >
 }
 
-// A panel hairline, dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 // Below 1024 the tables become list rows. The test setup's matchMedia answers
 // false, so tests keep reading the tables.
 const LIST_QUERY = BELOW_LG_QUERY
 // Density 28 with a 12 inset.
 const HEAD = 'h-7 first:pl-3 last:pr-3'
 const CELL = 'h-7 py-0 text-xs leading-4 first:pl-3 last:pr-3'
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 const Missing = () => <span className="text-text-3">--</span>
 

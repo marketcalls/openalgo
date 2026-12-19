@@ -37,6 +37,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { needsPreviousClose, previousClose } from '@/lib/trading/previousClose'
 import { quotedInDollars } from '@/lib/trading/quoteCurrency'
@@ -46,13 +47,6 @@ import { showToast } from '@/utils/toast'
 import { PANEL_HEADER, PanelShell } from './panelShell'
 import { SymbolSearchDialog } from './SymbolSearchDialog'
 import { TB_HIT } from './toolbarStyles'
-
-/** A panel hairline: solid in Live, dashed in Analyzer. */
-const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
-
-/** A column label. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /** A dense menu row: 28 high, as menus in the terminal are. */
 const MENU_ROW = 'py-1'

@@ -32,22 +32,19 @@ import {
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { BELOW_LG_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 /** How often the figures and the records are read again. */
 const REFRESH_MS = 30000
 
-// A panel hairline, dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 // Below 1024 the tables become list rows. The test setup's matchMedia answers
 // false, so tests keep reading the tables.
 const LIST_QUERY = BELOW_LG_QUERY
 // Density 28 with a 12 inset.
 const HEAD = 'h-7 first:pl-3 last:pr-3'
 const CELL = 'h-7 py-0 text-xs leading-4 first:pl-3 last:pr-3'
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 // The flush panel every block of the page sits in.
 const PANEL = 'gap-0 rounded-none border-x-0 border-t-0 bg-surface'
 const PANEL_HEADER = 'flex min-h-10 flex-col gap-0.5 py-2.5 lg:flex-row lg:items-baseline lg:gap-3'

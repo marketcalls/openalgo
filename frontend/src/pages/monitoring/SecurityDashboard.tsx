@@ -63,6 +63,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { BELOW_LG_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -141,10 +142,6 @@ function SortIcon({ column, sort }: { column: string; sort: SortState }) {
   )
 }
 
-// Panel hairlines turn dashed in Analyzer; body row lines stay solid grid.
-const RULE = '[--tw-border-style:var(--rule-style)]'
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 // Below 1024 (tablet portrait and phone) the tables become list rows. The test setup's
 // matchMedia answers false, so a test sees the tables.
 const LIST_ROWS = BELOW_LG_QUERY

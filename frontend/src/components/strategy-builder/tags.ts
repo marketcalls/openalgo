@@ -30,7 +30,7 @@ export const CODE_TAG =
 export const MICRO_LABEL = 'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
 
 /** A panel hairline that turns dashed in Analyzer. */
-export const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
+export { RULE_LINE as RULE } from '@/lib/classes'
 
 /**
  * A notice inside a panel: the Alert primitive's grounds without its alert

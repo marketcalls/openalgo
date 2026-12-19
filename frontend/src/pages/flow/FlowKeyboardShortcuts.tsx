@@ -4,6 +4,7 @@
 import { ArrowLeft } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 interface ShortcutItem {
@@ -67,9 +68,6 @@ const shortcutSections: ShortcutSection[] = [
     ],
   },
 ]
-
-// Hairlines that turn dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 /**
  * Only real keys are drawn as caps. Gestures ("Scroll", "Drag from palette")

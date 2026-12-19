@@ -58,15 +58,9 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { MICRO, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
-
-// Hairlines that turn dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/** Field labels in the dialogs: the micro label look. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /** Every control reaches 44 on a phone. */
 const TOUCH = 'max-md:h-11 max-md:px-[15px]'

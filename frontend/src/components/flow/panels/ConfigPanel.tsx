@@ -20,6 +20,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { RULE } from '@/lib/classes'
 import type { PriceType } from '@/lib/flow/constants'
 import {
   DAYS_OF_WEEK,
@@ -79,7 +80,6 @@ import { TemplatableField } from './TemplatableField'
 /** The inspector column: 320 on the surface, a hairline to the canvas that turns dashed in Analyzer. */
 const PANEL = 'border-line bg-surface flex h-full w-80 shrink-0 flex-col border-l'
 const PANEL_HEAD = 'border-line flex min-h-12 items-center justify-between gap-2 border-b px-4 py-2'
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 // ===== LOCAL CONSTANTS =====
 

@@ -11,12 +11,11 @@ import {
 } from '@/components/ui/sheet'
 import { navSection } from '@/config/navigation'
 import { useNavGroups } from '@/hooks/useNavGroups'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { AccountModeActions } from './AccountControls'
 import { NavEntryLink } from './NavEntryLink'
 import { TOOL_HREFS } from './navPlace'
-
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 interface NavMenuSheetProps {
   open: boolean

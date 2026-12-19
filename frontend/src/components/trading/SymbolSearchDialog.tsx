@@ -4,17 +4,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { SEARCH_INPUT_ATTR } from '@/lib/trading/quickEntry'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
-
-/** A dialog hairline: solid in Live, dashed in Analyzer. */
-const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
-
-/** A column label. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /**
  * The operator keypad, in the order it is drawn. `1/` wraps the whole box

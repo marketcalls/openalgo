@@ -14,6 +14,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { MISSING } from '@/lib/classes'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
 import type { ScalpingPositionRow } from '@/types/scalping'
@@ -38,7 +39,6 @@ interface ScalpBooksProps {
 // wide positions book scrolls sideways.
 const NUM = 'text-right font-mono text-xs tabular-nums'
 const PIN = 'sticky left-0 z-[1] bg-surface group-hover:bg-raised'
-const MISSING = '--'
 // A symbol in a phone row wraps rather than losing its strike or side to an
 // ellipsis.
 const ROW_SYMBOL = 'min-w-0 font-mono text-sm font-medium [overflow-wrap:anywhere]'

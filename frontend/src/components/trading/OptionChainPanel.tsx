@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/select'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { useOptionChainLive } from '@/hooks/useOptionChainLive'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
 import { putCallRatio } from '@/lib/putCallRatio'
 import { formatRatio } from '@/lib/trading/format'
 import { ChromeIcon } from '@/lib/trading/glyphs'
@@ -102,13 +103,6 @@ const STRIKE_COUNT = 10
 
 /** The row and its column header share this, so the two cannot drift apart. */
 const ROW_GRID = 'grid grid-cols-[1fr_64px_1fr]'
-
-/** A panel hairline: solid in Live, dashed in Analyzer. */
-const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
-
-/** A column label. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /** A caption under the chain: where its numbers came from. */
 const CAPTION = 'shrink-0 border-t px-3 py-1.5 text-xs leading-4'

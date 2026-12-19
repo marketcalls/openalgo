@@ -89,6 +89,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { RULE } from '@/lib/classes'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -265,9 +266,6 @@ function getDateFromPreset(months: number): string {
   d.setMonth(d.getMonth() - months)
   return d.toISOString().split('T')[0]
 }
-
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 /** A job's status word with its dot: working is text-2, never the accent. */
 const JOB_STATUS_PILL = {

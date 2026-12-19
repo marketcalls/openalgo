@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { BELOW_LG_QUERY, PHONE_QUERY } from '@/lib/breakpoints'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 interface ApiRequest {
@@ -60,8 +61,6 @@ interface AnalyzerData {
 // The test setup answers every media query false, so tests see the table and the inline form.
 const LIST_ROWS = BELOW_LG_QUERY
 
-// Hairlines that turn dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 const MICRO =
   'text-text-3 text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap uppercase font-stretch-[90%]'
 

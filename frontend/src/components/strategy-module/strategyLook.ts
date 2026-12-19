@@ -6,14 +6,7 @@ import type { StrategyLiveStatus } from '@/api/strategy_module'
 import type { StrategyStatus } from '@/types/strategy_module'
 
 // Panel hairlines turn dashed in Analyzer; row lines inside a list stay solid.
-export const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/** The small uppercase label over a field, a stat or a group. */
-export const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
-/** Page and panel insets: 12 below 1280, 16 above. */
-export const INSET = 'px-3 xl:px-4'
+export { INSET, MICRO, RULE } from '@/lib/classes'
 
 /** A native select drawn like the Input primitive, 44 high on a phone. */
 export const SELECT_CLASS =

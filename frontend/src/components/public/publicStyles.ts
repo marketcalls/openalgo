@@ -2,9 +2,10 @@
  * Class strings the public pages (/, /faq, /download) share, so the three
  * keep one type scale and one set of gutters.
  */
+import { RULE } from '@/lib/classes'
 
 /** A panel hairline: solid in Live, dashed in Analyzer. */
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { RULE }
 
 /** Page gutters: 16 on phones, 24 on tablets, 48 on desktops. */
 export const GUTTER = 'px-4 md:px-6 xl:px-12'

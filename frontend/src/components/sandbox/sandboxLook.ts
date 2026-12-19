@@ -1,14 +1,14 @@
 // Class lists the four Sandbox pages share, so the section reads as one place.
 
 /** A panel hairline: dashed in Analyzer, solid in Live. */
-export const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
+export { RULE_LINE as RULE } from '@/lib/classes'
 
 /** The micro label over a group of figures or rows. */
 export const MICRO =
   'text-text-3 text-xs leading-4 font-medium tracking-[0.06em] uppercase font-stretch-[90%]'
 
 /** The inset every band and panel shares: 12 below 1280, 16 from there. */
-export const INSET = 'px-3 xl:px-4'
+export { INSET } from '@/lib/classes'
 
 /** Controls are 44 on a phone and 32 from 768. */
 export const CONTROL = 'h-11 md:h-8'

@@ -1,4 +1,5 @@
 import { RULE } from '@/components/platforms/parts'
+import { MICRO } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /*
@@ -15,8 +16,7 @@ import { cn } from '@/lib/utils'
 export const PAGE = 'flex min-h-full flex-col'
 
 /** Labels over figures and grid columns. */
-export const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
+export { MICRO }
 
 /** A panel title with its one-line note beside it, or under it on a phone. */
 export const PANEL_HEADER = 'flex flex-col gap-0.5 md:flex-row md:items-baseline md:gap-2'

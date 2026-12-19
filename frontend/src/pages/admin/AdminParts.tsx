@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { TableCell, TableRow } from '@/components/ui/table'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /*
@@ -15,7 +16,7 @@ import { cn } from '@/lib/utils'
  */
 
 /** A hairline that turns dashed in Analyzer. */
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { RULE }
 
 /** The micro label: 12 caps in text-3, as table heads draw it. */
 export const MICRO =

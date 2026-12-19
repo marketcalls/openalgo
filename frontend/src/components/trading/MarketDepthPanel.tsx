@@ -2,6 +2,7 @@
 // Collapsible market depth display for PlaceOrderDialog
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
 
@@ -20,12 +21,6 @@ export interface MarketDepthPanelProps {
   onToggle: () => void
   maxLevels?: number
 }
-
-/** A hairline between parts of the ladder: solid in Live, dashed in Analyzer. */
-const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
-
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /**
  * One price level.

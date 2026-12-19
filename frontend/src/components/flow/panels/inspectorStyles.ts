@@ -2,8 +2,7 @@
 // Shared looks for the Flow editor's node inspector and its field groups.
 
 /** A field's label: the app's micro label, as the Label primitive asks dense forms to pass. */
-export const FIELD_LABEL =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
+export { MICRO as FIELD_LABEL } from '@/lib/classes'
 
 /**
  * An Input or Textarea-height control in a field: 36 on a tablet, the dense-form 28 from 1280.

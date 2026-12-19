@@ -105,6 +105,7 @@ import {
 } from '@/components/ui/table'
 import { REASONING_CHOICES } from '@/lib/agent/reasoning'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /** How many columns a detail row has to span. */
@@ -124,7 +125,7 @@ const PHONE_CARD =
  * The rule under each model row, dashed in Analyzer like the other hairlines
  * there; the shared table row leaves body rules solid.
  */
-const ROW_RULE = '[--tw-border-style:var(--rule-style)]'
+const ROW_RULE = RULE
 const PHONE_LINE =
   'max-md:col-span-2 max-md:flex max-md:max-w-none max-md:gap-3 max-md:before:w-24 max-md:before:shrink-0 max-md:before:text-xs max-md:before:leading-5 max-md:before:text-text-3 max-md:before:content-[attr(data-label)]'
 

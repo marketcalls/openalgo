@@ -32,6 +32,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
+import { RULE_LINE as RULE } from '@/lib/classes'
 import { endedReason, formatDay, quotedName, timeAgo, viaPhrase } from '@/lib/deviceText'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -94,8 +95,6 @@ function Permissions({ labels }: { labels: { scope: string; label: string }[] })
 
 // One panel of the tiling: a hairline under it and none around it.
 const PANEL = 'border-0 border-b'
-// A rule drawn by the page itself, dashed in Analyzer like the panels'.
-const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
 // The lines between rows, dashed in Analyzer. The rule style does not inherit,
 // so it is set on each row, the element that draws the line.
 const ROWS = 'divide-grid divide-y [&>*]:[--tw-border-style:var(--rule-style)]'

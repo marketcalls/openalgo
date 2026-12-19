@@ -11,6 +11,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/co
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 
@@ -85,13 +86,6 @@ function formatHistoryLabel(e: SearchHistoryEntry): string {
 }
 
 // EXCHANGES and FNO_EXCHANGES are now dynamic — provided by useSupportedExchanges() hook
-
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/** Section labels over a group of fields. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /** The native selects, drawn as the app's select trigger. */
 const NATIVE_SELECT =

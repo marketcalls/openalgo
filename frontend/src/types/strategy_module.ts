@@ -12,6 +12,8 @@
 // vocabulary they read is what stops a second copy of "which products are legal"
 // from appearing next to the form that asks the question.
 
+import { MISSING } from '@/lib/classes'
+
 // ---------------------------------------------------------------------------
 // Enumerations - each one is the store's tuple of the same name
 // ---------------------------------------------------------------------------
@@ -1197,9 +1199,6 @@ export function favorablePeakPoints(
 // rather than as a real zero. A detail page is read, so there a zero is a
 // measurement and prints as one.
 // ---------------------------------------------------------------------------
-
-// A value the server did not send reads as two hyphens on every page.
-const MISSING = '--'
 
 /**
  * A timestamp in IST.

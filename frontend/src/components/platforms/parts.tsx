@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /*
@@ -15,7 +16,7 @@ import { cn } from '@/lib/utils'
  */
 
 /** A hairline that turns dashed in Analyzer. */
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { RULE }
 
 /** Every control reaches 44 below 768. */
 export const TOUCH = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'

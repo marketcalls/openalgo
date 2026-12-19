@@ -66,6 +66,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { BROKER_SETUP_PATH, initialProfileTab } from '@/lib/brokerProfiles'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { type AlertCategories, type ToastPosition, useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
@@ -146,9 +147,6 @@ const SECTIONS = [
   { value: 'smtp', label: 'SMTP', icon: Mail },
   { value: 'totp', label: 'TOTP', icon: Shield },
 ] as const
-
-// Hairlines turn dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 // Below 1280 a band and a scrolling tab strip sit above the content; from 1280
 // the same Tabs list stands as a 240 column beside it. The list keeps its

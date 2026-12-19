@@ -2,17 +2,18 @@
  * Class strings the portfolio tools share, kept apart from the components so a
  * page can import them without pulling in React.
  */
+import { INSET, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /** A hairline that turns dashed in Analyzer. */
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { RULE }
 
 /** The micro label: 12 caps in text-3, as table heads draw it. */
 export const MICRO =
   'text-text-3 text-xs leading-4 font-medium tracking-[0.06em] uppercase font-stretch-[90%]'
 
 /** Inset of a panel's content: 12 on touch widths, 16 on desktop. */
-export const INSET = 'px-3 xl:px-4'
+export { INSET }
 
 /** A field or select that a trader taps: 44 on phones, 36 from 768. */
 export const FIELD = 'h-11 md:h-9'

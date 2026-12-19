@@ -3,13 +3,11 @@ import { Link, useLocation } from 'react-router'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { isOffsite, type NavItem, navSection } from '@/config/navigation'
 import { useNavGroups } from '@/hooks/useNavGroups'
+import { RULE } from '@/lib/classes'
 import { tools } from '@/lib/tools'
 import { cn } from '@/lib/utils'
 import { NavEntryLink } from './NavEntryLink'
 import { TOOL_HREFS } from './navPlace'
-
-// Hairlines take the look's rule style, so they turn dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 // Rows are 36 on tablets, where the rail is tapped, and 28 from 1280.
 const ROW =

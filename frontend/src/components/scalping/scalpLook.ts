@@ -9,7 +9,7 @@ export const MICRO =
   'text-xs leading-4 font-medium tracking-[0.06em] uppercase font-stretch-[90%] text-text-3 whitespace-nowrap'
 
 /** A panel hairline, dashed in Analyzer. Add the border side on the element. */
-export const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
+export { RULE_LINE as RULE } from '@/lib/classes'
 
 /** Controls are 44 on a phone, 36 on a tablet and 28 on a desktop. */
 export const CONTROL_H = 'h-11 md:h-9 xl:h-7'

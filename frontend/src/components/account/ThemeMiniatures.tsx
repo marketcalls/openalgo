@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /*
@@ -11,9 +12,6 @@ import { cn } from '@/lib/utils'
  * Drawn from theme tokens only. Text is drawn as bars, so a picture carries no
  * words, symbol or market of its own.
  */
-
-// Lines that draw the current look turn dashed in Analyzer, like the page's.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 /*
  * The Theme Mode chart is drawn in the look its tile offers, not the look on

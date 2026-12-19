@@ -1,5 +1,6 @@
 import type * as React from 'react'
 
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /*
@@ -10,7 +11,6 @@ import { cn } from '@/lib/utils'
  * Hairlines set --tw-border-style rather than border-style, so they turn
  * dashed in Analyzer while a page's own border-dashed still wins.
  */
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 function Card({ className, ...props }: React.ComponentProps<'div'>) {
   return (

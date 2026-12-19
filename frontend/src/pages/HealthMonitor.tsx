@@ -66,6 +66,7 @@ import {
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { BELOW_LG_QUERY } from '@/lib/breakpoints'
+import { RULE } from '@/lib/classes'
 import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { cn } from '@/lib/utils'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
@@ -78,8 +79,6 @@ const MAX_CHART_POINTS = 1200
 
 type Status = 'pass' | 'warn' | 'fail' | 'unknown'
 
-/** A panel hairline: dashed in the Analyzer look. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
 /** Header and cells of the 28 px tables, 12 px in from the panel edge. */
 const HEAD = 'h-7 first:pl-3 last:pr-3'
 const CELL = 'py-1.5 text-xs leading-4 first:pl-3 last:pr-3'

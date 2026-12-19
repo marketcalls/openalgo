@@ -4,13 +4,7 @@
  */
 
 // Panel hairlines turn dashed in Analyzer; row lines inside a table stay solid.
-export const RULE = '[--tw-border-style:var(--rule-style)]'
-
-export const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
-// The figure a page shows when the server has not sent one.
-export const MISSING = '--'
+export { MICRO, MISSING, RULE } from '@/lib/classes'
 
 /** Side, not outcome: buy blue, sell orange, anything else (MULTI, Multiple) neutral. */
 export function sideVariant(action: unknown): 'buy' | 'sell' | 'secondary' {

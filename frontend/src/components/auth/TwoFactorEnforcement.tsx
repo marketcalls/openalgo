@@ -7,11 +7,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
-// Hairlines turn dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 const ROW = `flex min-h-14 items-center justify-between gap-4 border-t border-line px-(--card-pad) py-3 ${RULE}`
 // The switch is drawn 16 x 28; invisible padding takes its hit area to 44 on a
 // phone and 36 from 768.

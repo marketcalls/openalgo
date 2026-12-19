@@ -2,10 +2,11 @@
  * Number formats of the Backtest Report and the correlation colour scale it
  * shares with the Portfolio Analyzer.
  */
+import { MISSING } from '@/lib/classes'
 import { formatIndian } from '@/lib/trading/format'
 
 /** What a figure reads when the server did not send it. */
-export const MISSING = '--'
+export { MISSING }
 
 export const pct = (v: number | null | undefined, dp = 2) =>
   v === null || v === undefined ? MISSING : `${formatIndian(v * 100, dp)}%`

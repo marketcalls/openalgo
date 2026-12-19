@@ -7,10 +7,11 @@
 import type * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
+import { INSET, MISSING, RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /** A hairline that turns dashed in Analyzer. */
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { RULE }
 
 /** Touch heights: 44 on a phone, 36 on a tablet, 32 from 1280. */
 export const CONTROL = 'h-11 md:h-9 xl:h-8'
@@ -20,7 +21,7 @@ export const TRIGGER =
   'data-[size=default]:h-11 md:data-[size=default]:h-9 xl:data-[size=default]:h-8'
 
 /** The inset every band and panel shares: 12 up to 1280, 16 from there. */
-export const INSET = 'px-3 xl:px-4'
+export { INSET }
 
 /**
  * A data table's header row: 32 high, micro labels in text 3 on the raised
@@ -74,8 +75,6 @@ export type StatItem = {
   wide?: boolean
   key?: string
 }
-
-const MISSING = '--'
 
 function shownValue(value: React.ReactNode): React.ReactNode {
   return value === null || value === undefined || value === '' ? MISSING : value

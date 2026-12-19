@@ -24,7 +24,7 @@ export const FOCUS =
  * Analyzer, like every hairline between the terminal's bands; put it on the
  * element that draws the border.
  */
-export const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
+export { RULE_LINE as RULE } from '@/lib/classes'
 
 /** The micro label: section headings and field labels in a dense form. */
 export const MICRO =

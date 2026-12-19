@@ -1,5 +1,6 @@
 import type * as React from 'react'
 
+import { MISSING } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 type KeyValueTone = 'neutral' | 'auto' | 'profit' | 'loss' | 'buy' | 'sell'
@@ -25,8 +26,6 @@ type KeyValueListProps = Omit<React.ComponentProps<'dl'>, 'children'> & {
   /** Long values wrap at word boundaries and the row grows, instead of ending in an ellipsis. */
   wrap?: boolean
 }
-
-const MISSING = '--'
 
 const TONE_CLASS: Record<Exclude<KeyValueTone, 'auto'>, string> = {
   neutral: 'text-foreground',

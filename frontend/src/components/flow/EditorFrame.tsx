@@ -4,10 +4,11 @@
 
 import type { ReactNode } from 'react'
 import { DraftTape } from '@/components/layout/DraftTape'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /** Hairlines that turn dashed in Analyzer. */
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { RULE }
 
 /** The logo and wordmark at the band's left end. */
 export function EditorBrand({ className }: { className?: string }) {

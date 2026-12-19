@@ -9,6 +9,7 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { BELOW_XL_QUERY, PHONE_QUERY, TABLET_UP_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -75,15 +76,8 @@ function formatDuration(seconds: number | null): string {
   return `${minutes}m ${remainingSeconds}s`
 }
 
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
 /** Below 768 is a phone; 768 to 1279 lays the panels two up. */
 const TWO_UP = `${TABLET_UP_QUERY} and ${BELOW_XL_QUERY}`
-
-/** Labels over figures. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
 
 /** The download status word's tone; a word the map does not know keeps an empty ring. */
 const STATUS_PILL = {

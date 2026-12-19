@@ -13,10 +13,11 @@
  * Below 768 every control a finger presses reaches 44, the terminal's touch
  * height, while the drawn size on a desktop stays the dense one.
  */
+import { RULE_LINE as RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /** A hairline that turns dashed in Analyzer. Add the border side on the element. */
-export const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
+export { RULE }
 
 /** A micro label: 12px spaced capitals at 90% width, in the quietest text. */
 export const MICRO =

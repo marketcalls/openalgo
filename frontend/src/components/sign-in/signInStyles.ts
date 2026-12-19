@@ -5,7 +5,7 @@
  */
 
 /** A hairline: solid in Live, dashed in Analyzer. */
-export const RULE = '[--tw-border-style:var(--rule-style)]'
+export { RULE } from '@/lib/classes'
 
 /** The plate heading: Title on phones, Title large on tablets, Display from 1280. */
 export const PLATE_TITLE =

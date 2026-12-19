@@ -9,10 +9,8 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router'
 import { Badge } from '@/components/ui/badge'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
-
-// Hairlines that turn dashed in Analyzer.
-const RULE = '[--tw-border-style:var(--rule-style)]'
 
 export default function LogsIndex() {
   const logCards = [

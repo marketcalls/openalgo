@@ -2,6 +2,7 @@
 // Real-time quote header display for PlaceOrderDialog
 
 import { Badge } from '@/components/ui/badge'
+import { RULE_LINE as RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 export interface QuoteHeaderProps {
@@ -24,9 +25,6 @@ export interface QuoteHeaderProps {
    */
   currency?: string
 }
-
-/** The frame's hairline: solid in Live, dashed in Analyze. */
-const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
 
 /** A field label in the dense terminal forms. */
 const MICRO =

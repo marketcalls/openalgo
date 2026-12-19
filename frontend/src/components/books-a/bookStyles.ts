@@ -4,13 +4,7 @@
  */
 
 // Panel hairlines turn dashed in Analyzer; row lines inside a list stay solid.
-export const RULE = '[--tw-border-style:var(--rule-style)]'
-
-export const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
-// The figure a page shows when the server has not sent one.
-export const MISSING = '--'
+export { MICRO, MISSING, RULE } from '@/lib/classes'
 
 /*
  * Below 1024 a book table is wider than the screen: its symbol and action

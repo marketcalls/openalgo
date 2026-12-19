@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { currencySign } from '@/lib/trading/quoteCurrency'
 import { cn } from '@/lib/utils'
@@ -54,15 +55,8 @@ const EQUITY_PRODUCT_TYPES = [
   { value: 'MIS', label: 'MIS', word: 'Intraday' },
 ] as const
 
-/** A field label in the ticket. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
 /** A note under a field: lot size, tick size. */
 const NOTE = 'text-xs leading-4 text-text-3 whitespace-nowrap'
-
-/** The ticket's hairlines: solid in Live, dashed in Analyzer. */
-const RULE = 'border-line [--tw-border-style:var(--rule-style)]'
 
 /** 36 in the dialog, 44 where a finger does the pointing. */
 const CONTROL_HEIGHT = 'h-11 md:h-9'

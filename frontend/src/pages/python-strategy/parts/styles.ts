@@ -6,13 +6,7 @@ import { cn } from '@/lib/utils'
  */
 
 // Panel hairlines turn dashed in Analyzer; row lines inside a list stay solid.
-export const RULE = '[--tw-border-style:var(--rule-style)]'
-
-export const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
-/** The inset of a band, panel header or row: 12 below 1280, 16 from there. */
-export const INSET = 'px-3 xl:px-4'
+export { INSET, MICRO, RULE } from '@/lib/classes'
 
 /** A page action in a band: 44 on a phone, 36 on a tablet, 32 on desktop. */
 export const BAND_BUTTON = 'h-11 px-3 md:h-9 xl:h-8 xl:px-[11px]'
