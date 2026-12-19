@@ -205,7 +205,7 @@ export default function TelegramAnalytics() {
         <Table className="max-md:hidden md:max-lg:text-xs">
           <TableHeader>
             <TableRow>
-              <TableHead className="first:pl-3 xl:first:pl-4">User</TableHead>
+              <TableHead className="first:pl-3 lg:w-32 xl:first:pl-4">User</TableHead>
               <TableHead className="lg:w-50">OpenAlgo Account</TableHead>
               <TableHead className="lg:w-35">Status</TableHead>
               <TableHead className="lg:w-45 xl:w-55">Joined</TableHead>

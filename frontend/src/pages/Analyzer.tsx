@@ -359,7 +359,7 @@ export default function Analyzer() {
           <TableHead className={cn(HEAD, 'w-38')}>Timestamp</TableHead>
           <TableHead className={cn(HEAD, 'w-32')}>API Type</TableHead>
           <TableHead className={cn(HEAD, 'w-32')}>Source</TableHead>
-          <TableHead className={HEAD}>Details</TableHead>
+          <TableHead className={cn(HEAD, 'w-56')}>Details</TableHead>
           <TableHead className={cn(HEAD, 'w-22')}>Exchange</TableHead>
           <TableHead className={cn(HEAD, 'w-14')}>Action</TableHead>
           <TableHead className={cn(HEAD, 'w-24')}>Status</TableHead>

@@ -624,7 +624,7 @@ export default function ActionCenterPage() {
           <TableHeader className="max-xl:sr-only">
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-[120px]">Strategy</TableHead>
-              <TableHead>Symbol</TableHead>
+              <TableHead className="2xl:w-32">Symbol</TableHead>
               <TableHead className="w-[88px]">Exchange</TableHead>
               <TableHead className="w-[72px]">Action</TableHead>
               <TableHead className="w-[120px] text-right">Quantity</TableHead>

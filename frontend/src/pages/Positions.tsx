@@ -578,7 +578,7 @@ export default function Positions() {
               <SortableHeader
                 column={0}
                 label="Symbol"
-                className={cn(PIN_START, PIN_HEAD)}
+                className={cn('w-32 xl:w-36', PIN_START, PIN_HEAD)}
                 onSort={handleSort}
               />
               <TableHead className="w-20 xl:w-24">Exchange</TableHead>

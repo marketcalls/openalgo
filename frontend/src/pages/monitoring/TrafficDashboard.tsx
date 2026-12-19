@@ -291,7 +291,7 @@ function TrafficHeader() {
       <TableRow className="hover:bg-transparent">
         <TableHead className={cn(HEAD, 'w-44')}>Timestamp</TableHead>
         <TableHead className={cn(HEAD, 'w-18')}>Method</TableHead>
-        <TableHead className={HEAD}>Path</TableHead>
+        <TableHead className={cn(HEAD, 'w-56')}>Path</TableHead>
         <TableHead className={cn(HEAD, 'w-16')}>Status</TableHead>
         <TableHead className={cn(HEAD, 'w-24 text-right')}>Duration</TableHead>
         <TableHead className={cn(HEAD, 'w-34')}>Client IP</TableHead>
@@ -408,7 +408,7 @@ function TrafficLogsBody({
                     {log.method}
                   </Badge>
                 </TableCell>
-                <TableCell className={cn(MONITOR_CELL, 'w-full max-w-0 font-mono')}>
+                <TableCell className={cn(MONITOR_CELL, 'max-w-0 font-mono')}>
                   <span className="block truncate" title={log.path}>
                     {log.path}
                   </span>
@@ -498,7 +498,7 @@ function EndpointStatistics({
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className={HEAD}>Endpoint</TableHead>
+                <TableHead className={cn(HEAD, 'w-56')}>Endpoint</TableHead>
                 <TableHead className={cn(HEAD, 'w-32 text-right')}>Total Requests</TableHead>
                 <TableHead className={cn(HEAD, 'w-24 text-right')}>Errors</TableHead>
                 <TableHead className={cn(HEAD, 'w-32 text-right')}>Avg Duration</TableHead>

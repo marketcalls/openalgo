@@ -757,7 +757,7 @@ function EndpointPanel({ stats, listRows }: { stats: LatencyStats; listRows: boo
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className={HEAD}>Endpoint</TableHead>
+                <TableHead className={cn(HEAD, 'w-44')}>Endpoint</TableHead>
                 <TableHead className={cn(HEAD, 'w-24 text-right')}>{Noun}</TableHead>
                 <TableHead className={cn(HEAD, 'w-20 text-right')}>Failed</TableHead>
                 <TableHead className={cn(HEAD, 'w-28 text-right')}>Average</TableHead>
@@ -848,7 +848,7 @@ function BrokerPanel({ stats, listRows }: { stats: LatencyStats; listRows: boole
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className={HEAD}>Broker</TableHead>
+                <TableHead className={cn(HEAD, 'w-40')}>Broker</TableHead>
                 <TableHead className={cn(HEAD, 'w-28 text-right')}>Avg Latency</TableHead>
                 <TableHead className={cn(HEAD, 'w-28 text-right')}>Median (P50)</TableHead>
                 <TableHead className={cn(HEAD, 'w-32 text-right')}>Slowest 1% (P99)</TableHead>
@@ -978,7 +978,7 @@ function RecentPanel({
                   {rated ? 'Order ID' : 'Reference'}
                 </TableHead>
                 <TableHead className={cn(HEAD, 'w-20 xl:w-32')}>Broker</TableHead>
-                <TableHead className={HEAD}>Symbol</TableHead>
+                <TableHead className={cn(HEAD, '2xl:w-40')}>Symbol</TableHead>
                 <TableHead className={cn(HEAD, 'w-44')}>Endpoint</TableHead>
                 <TableHead className={cn(HEAD, 'w-24 text-right xl:w-28')}>Latency</TableHead>
                 <TableHead className={cn(HEAD, 'w-24 xl:w-26')}>Status</TableHead>

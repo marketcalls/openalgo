@@ -690,7 +690,7 @@ export default function OrderBook() {
                 <SortHead
                   label="Symbol"
                   {...sortProps('symbol')}
-                  className={cn(PIN_SYMBOL, PINNED_HEAD)}
+                  className={cn('2xl:w-32', PIN_SYMBOL, PINNED_HEAD)}
                 />
                 <TableHead className={cn('w-[72px]', SORT_BAR_HIDE)}>Exchange</TableHead>
                 <SortHead label="Action" {...sortProps('action')} className="w-16" />

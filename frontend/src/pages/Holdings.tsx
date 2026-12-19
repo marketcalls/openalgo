@@ -264,7 +264,7 @@ export default function Holdings() {
         <Table className={BOOK_TABLE}>
           <TableHeader>
             <TableRow>
-              <TableHead className={cn(PIN_START, PIN_HEAD)}>Trading Symbol</TableHead>
+              <TableHead className={cn('w-32 xl:w-36', PIN_START, PIN_HEAD)}>Trading Symbol</TableHead>
               <TableHead className="w-20 xl:w-24">Exchange</TableHead>
               <TableHead className="w-20 text-right xl:w-24">Quantity</TableHead>
               <TableHead className="w-28 text-right xl:w-30">Avg Price</TableHead>

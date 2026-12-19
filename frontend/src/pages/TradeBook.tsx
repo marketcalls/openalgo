@@ -448,7 +448,7 @@ export default function TradeBook() {
             <SortHead
               label="Symbol"
               {...sortProps('symbol')}
-              className={cn(PIN_SYMBOL, PINNED_HEAD)}
+              className={cn('md:w-32', PIN_SYMBOL, PINNED_HEAD)}
             />
             <TableHead className={cn('w-[72px]', SORT_BAR_HIDE)}>Exchange</TableHead>
             {!isCrypto && <TableHead className={cn('w-16', SORT_BAR_HIDE)}>Product</TableHead>}
