@@ -34,25 +34,46 @@ import {
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { tools } from '@/lib/tools'
+import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 
-const integrations = [
-  'Amibroker',
-  'TradingView',
-  'GoCharting',
-  'Python',
-  'MetaTrader',
-  'N8N',
-  'Java',
-  'Go',
-  '.NET',
-  'Node.js',
-  'Rust',
-  'ChartInk',
-  'Excel',
-  'Google Sheets',
-  'OpenClaw',
-  'Telegram',
+// The same groups and names as the Integrates with section on openalgo.in,
+// so the two front pages agree. No broker is named here.
+const INTEGRATIONS: { group: string; names: string[] }[] = [
+  {
+    group: 'Trading platforms',
+    names: [
+      'Amibroker',
+      'TradingView',
+      'GoCharting',
+      'MetaTrader',
+      'NinjaTrader',
+      'ChartInk',
+      'Excel',
+      'Google Sheets',
+    ],
+  },
+  {
+    group: 'SDK',
+    names: [
+      'Python',
+      'Node.js',
+      'Java',
+      '.NET',
+      'Go',
+      'Rust',
+      'R',
+      'MATLAB',
+      'MQL5',
+      'NinjaScript',
+    ],
+  },
+  {
+    group: 'Digital assistants',
+    names: ['OpenClaw', 'Hermes Agent', 'GrokBot', 'N8N', 'OpenBot', 'OpenMausBot'],
+  },
+  { group: 'Agents', names: ['Claude Code', 'OpenCode', 'Codex', 'Antigravity', 'Grok Build'] },
+  { group: 'Alerts', names: ['Telegram', 'WhatsApp', 'Slack', 'Discord'] },
 ]
 
 // Open Varsity (openalgo.in/learn) course count, shown in the hero pill.
@@ -298,19 +319,42 @@ export default function Home() {
 
         {/* Integrates With */}
         <section className="container mx-auto px-4 py-12 sm:py-16">
-          <p className="text-center text-xs sm:text-sm font-semibold uppercase tracking-[0.25em] text-amber-700 dark:text-amber-500 mb-6">
+          <h2
+            id="integrations-heading"
+            className="text-center text-xs sm:text-sm font-semibold uppercase tracking-[0.25em] text-amber-700 dark:text-amber-500 mb-6"
+          >
             Integrates With
-          </p>
-          <div className="flex flex-wrap justify-center gap-2 sm:gap-3 max-w-4xl mx-auto">
-            {integrations.map((name) => (
-              <span
-                key={name}
-                className="rounded-full border border-border bg-card/60 px-4 py-2 text-sm text-foreground/90 shadow-sm"
+          </h2>
+          <dl
+            aria-labelledby="integrations-heading"
+            className="mx-auto max-w-4xl rounded-xl border border-line bg-card/60 [--tw-border-style:var(--rule-style)]"
+          >
+            {INTEGRATIONS.map((row, index) => (
+              <div
+                key={row.group}
+                className={cn(
+                  'grid gap-3 px-5 py-4 sm:grid-cols-[11rem_1fr] sm:gap-6 sm:px-6',
+                  index > 0 && 'border-t border-line [--tw-border-style:var(--rule-style)]'
+                )}
               >
-                {name}
-              </span>
+                <dt className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground sm:pt-1.5">
+                  {row.group}
+                </dt>
+                <dd>
+                  <ul className="flex flex-wrap gap-2">
+                    {row.names.map((name) => (
+                      <li
+                        key={name}
+                        className="rounded-full border border-line px-3 py-1 text-sm text-text-2"
+                      >
+                        {name}
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
             ))}
-          </div>
+          </dl>
         </section>
 
         {/* One platform, many desks */}
