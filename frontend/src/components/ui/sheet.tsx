@@ -30,7 +30,8 @@ function SheetOverlay({
     <SheetPrimitive.Overlay
       data-slot="sheet-overlay"
       className={cn(
-        'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-[var(--scrim)]',
+        // The scrim fades in step with the panel, and only when motion is allowed.
+        'motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-[var(--scrim)] animation-duration-160 ease-out',
         className
       )}
       {...props}
@@ -52,7 +53,10 @@ function SheetContent({
       <SheetPrimitive.Content
         data-slot="sheet-content"
         className={cn(
-          'bg-overlay text-foreground border-line shadow-overlay data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col gap-4 transition ease-in-out data-[state=closed]:duration-300 data-[state=open]:duration-500',
+          // A panel moves in 160 ms, ease-out, opening and closing, and not at
+          // all under reduced motion: the animation is keyed on motion-safe
+          // because a motion-reduce override would lose to the data-state rule.
+          'bg-overlay text-foreground border-line shadow-overlay motion-safe:data-[state=open]:animate-in motion-safe:data-[state=closed]:animate-out fixed z-50 flex flex-col gap-4 animation-duration-160 ease-out',
           // The hairline runs along the open edge only, and the corners that
           // stand free of the screen edge are rounded.
           side === 'right' &&

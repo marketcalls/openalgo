@@ -20,6 +20,7 @@ import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
 import { PlaygroundResponse } from '@/components/developer/PlaygroundResponse'
 import { PlaygroundSidebar } from '@/components/developer/PlaygroundSidebar'
 import { MODE_PLATE } from '@/components/layout/AccountControls'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { WebSocketTesterPanel } from '@/components/playground/WebSocketTesterPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -738,6 +739,8 @@ export default function Playground() {
 
   return (
     <div className="flex h-full flex-col bg-canvas text-foreground">
+      {/* The page draws no app frame, so it draws the Analyzer tape itself. */}
+      <DraftTape />
       {/* Top band. From 768 it is one 40 row: the sidebar toggle, the logo,
           Dashboard, the request tabs, REST API or WebSocket and the account
           controls. On a phone the same items wrap into three rows: the

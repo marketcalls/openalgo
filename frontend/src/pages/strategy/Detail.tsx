@@ -518,7 +518,7 @@ export default function StrategyDetail() {
       </div>
       <div
         className={cn(
-          'bg-surface sticky top-12 z-20 flex flex-col gap-2 border-b border-line py-2',
+          'bg-surface sticky top-[calc(3rem+var(--tape-h,0px))] z-20 flex flex-col gap-2 border-b border-line py-2',
           INSET,
           RULE
         )}

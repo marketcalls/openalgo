@@ -1,7 +1,7 @@
 import { Apple, Circle, Download as DownloadIcon, ExternalLink, Monitor } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
-import { DraftTape } from '@/components/public/DraftTape'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { HairlineGrid } from '@/components/public/HairlineGrid'
 import { DISPLAY, RULE, TEXT_LINK, TILE } from '@/components/public/publicStyles'
 import { Badge } from '@/components/ui/badge'

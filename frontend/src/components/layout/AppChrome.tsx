@@ -3,6 +3,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
+import { DraftTape } from './DraftTape'
 import { MobileBottomNav } from './MobileBottomNav'
 import { Navbar } from './Navbar'
 import { PageHeading } from './PageHeading'
@@ -14,18 +15,26 @@ import { TopBar } from './TopBar'
 const ABOVE_BOTTOM_BAR = 'pb-[calc(3.5rem+env(safe-area-inset-bottom))]'
 
 /**
+ * The draft tape's height, set as --tape-h on the frame's root: 4px in
+ * Analyzer, where the tape runs along the top edge above the frame, and none in
+ * Live. The frame height, the rail and the bars pinned under the tape count it.
+ */
+const TAPE_HEIGHT = '[--tape-h:0px] [.analyzer_&]:[--tape-h:0.25rem]'
+
+/**
  * The height the frame takes from the viewport, set as --frame-h on the frame's
  * root so a flush page that fills the screen sizes itself with
  * calc(100dvh - var(--frame-h)) and fits under either navigation. From 768 it
  * is the 48 bar and the 28 status strip; the classic top bar adds its 1px rule
  * and the 40 title row. On a phone it is the app bar (48, or 49 with the top
- * bar's rule) and the space kept above the bottom bar. Only the frame that
- * scrolls with the document and keeps the bottom bar sets it: a fill frame's
- * page takes its height from the flex column instead.
+ * bar's rule) and the space kept above the bottom bar. The draft tape adds its
+ * height in Analyzer. Only the frame that scrolls with the document and keeps
+ * the bottom bar sets it: a fill frame's page takes its height from the flex
+ * column instead.
  */
 const FRAME_HEIGHT = {
-  rail: '[--frame-h:calc(7.25rem+env(safe-area-inset-bottom))] md:[--frame-h:4.75rem]',
-  top: '[--frame-h:calc(7.25rem+1px+env(safe-area-inset-bottom))] md:[--frame-h:calc(7.25rem+1px)]',
+  rail: '[--frame-h:calc(7.25rem+var(--tape-h)+env(safe-area-inset-bottom))] md:[--frame-h:calc(4.75rem+var(--tape-h))]',
+  top: '[--frame-h:calc(7.25rem+1px+var(--tape-h)+env(safe-area-inset-bottom))] md:[--frame-h:calc(7.25rem+1px+var(--tape-h))]',
 } as const
 
 interface AppChromeProps {
@@ -89,36 +98,46 @@ export function AppChrome({
   return (
     <div
       className={cn(
-        'flex bg-canvas',
+        'flex flex-col bg-canvas',
+        TAPE_HEIGHT,
         fill ? 'min-h-0 flex-1' : 'min-h-dvh',
-        !fill && bottomBar && FRAME_HEIGHT[nav]
+        // Keyed as the bars below are chosen: anything but the rail draws the top bar.
+        !fill && bottomBar && FRAME_HEIGHT[rail ? 'rail' : 'top']
       )}
     >
-      {rail && (
-        <SideRail
-          expanded={railExpanded}
-          onToggle={() => setRailExpanded(!railExpanded)}
-          className={cn('hidden md:flex', fill ? 'h-full' : 'sticky top-0 h-dvh self-start')}
-        />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {rail ? (
-          <TopBar menuOpen={menuOpen} onMenuOpenChange={setMenuOpen} />
-        ) : (
-          <>
-            <Navbar menuOpen={menuOpen} onMenuOpenChange={setMenuOpen} />
-            <div className="hidden h-10 shrink-0 items-end bg-surface px-3 md:flex xl:px-4">
-              <PageHeading />
-            </div>
-          </>
+      {/* While the document scrolls the tape stays pinned above the bars, on
+          the canvas so the page never shows between its stripes. */}
+      <DraftTape className={cn(!fill && 'sticky top-0 z-40 bg-canvas')} />
+      <div className={cn('flex flex-1', fill && 'min-h-0')}>
+        {rail && (
+          <SideRail
+            expanded={railExpanded}
+            onToggle={() => setRailExpanded(!railExpanded)}
+            className={cn(
+              'hidden md:flex',
+              fill ? 'h-full' : 'sticky top-(--tape-h) h-[calc(100dvh-var(--tape-h))] self-start'
+            )}
+          />
         )}
-        <main className={cn('flex-1 bg-surface', mainSpacing(fill, bottomBar))}>{children}</main>
-        {/* Only Layout's frame asks for the version: a fill frame belongs to a
-            full-screen page under FullWidthLayout, which sends no app-info request. */}
-        <StatusStrip
-          className={cn('hidden md:flex', !fill && 'sticky bottom-0 z-30')}
-          showVersion={!fill}
-        />
+        <div className="flex min-w-0 flex-1 flex-col">
+          {rail ? (
+            <TopBar menuOpen={menuOpen} onMenuOpenChange={setMenuOpen} />
+          ) : (
+            <>
+              <Navbar menuOpen={menuOpen} onMenuOpenChange={setMenuOpen} />
+              <div className="hidden h-10 shrink-0 items-end bg-surface px-3 md:flex xl:px-4">
+                <PageHeading />
+              </div>
+            </>
+          )}
+          <main className={cn('flex-1 bg-surface', mainSpacing(fill, bottomBar))}>{children}</main>
+          {/* Only Layout's frame asks for the version: a fill frame belongs to a
+              full-screen page under FullWidthLayout, which sends no app-info request. */}
+          <StatusStrip
+            className={cn('hidden md:flex', !fill && 'sticky bottom-0 z-30')}
+            showVersion={!fill}
+          />
+        </div>
       </div>
       {bottomBar && <MobileBottomNav onOpenMenu={() => setMenuOpen(true)} menuOpen={menuOpen} />}
     </div>

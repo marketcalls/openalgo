@@ -62,7 +62,8 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps = {}) {
   return (
     <nav
       aria-label="Main"
-      className="sticky top-0 z-40 w-full border-b border-line bg-canvas [--tw-border-style:var(--rule-style)]"
+      // Pinned under the Analyzer draft tape, whose height AppChrome sets as --tape-h.
+      className="sticky top-(--tape-h) z-40 w-full border-b border-line bg-canvas [--tw-border-style:var(--rule-style)]"
     >
       <div
         data-testid="navbar-row"

@@ -57,7 +57,7 @@ import {
   type LogEntry,
   NodePalette,
 } from '@/components/flow/panels'
-import { DraftTape } from '@/components/public/DraftTape'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {

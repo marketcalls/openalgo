@@ -3,7 +3,7 @@
 // loading, error and invalid-id states sit in.
 
 import type { ReactNode } from 'react'
-import { DraftTape } from '@/components/public/DraftTape'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { cn } from '@/lib/utils'
 
 /** Hairlines that turn dashed in Analyzer. */

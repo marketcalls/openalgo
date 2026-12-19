@@ -51,7 +51,7 @@ const WatchlistPanel = lazy(() =>
 )
 
 import type { MagnetMode } from 'openalgo-charts/draw'
-import { DraftTape } from '@/components/public/DraftTape'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { BacktestPanel } from '@/components/trading/BacktestPanel'
 import {
   BOTTOM_BAR_PX,

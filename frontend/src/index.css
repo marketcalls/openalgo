@@ -26,114 +26,6 @@
 
 /* Base styles */
 @layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 5.9% 10%;
-    --radius: 0.5rem;
-
-    /* Trading colors */
-    --profit: 142 76% 36%;
-    --profit-foreground: 0 0% 100%;
-    --loss: 0 84% 60%;
-    --loss-foreground: 0 0% 100%;
-    --buy: 217 91% 60%;
-    --buy-foreground: 0 0% 100%;
-    --sell: 25 95% 53%;
-    --sell-foreground: 0 0% 100%;
-  }
-
-  .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 240 4.9% 83.9%;
-
-    /* Trading colors (dark mode) */
-    --profit: 142 69% 58%;
-    --loss: 0 91% 71%;
-    --buy: 217 91% 65%;
-    --sell: 25 95% 63%;
-  }
-
-  /* Analyzer Mode */
-  .analyzer {
-    --background: oklch(0.16 0.02 280);
-    --foreground: oklch(0.95 0.02 280);
-    --card: oklch(0.2 0.025 280);
-    --card-foreground: oklch(0.95 0.02 280);
-    --popover: oklch(0.2 0.025 280);
-    --popover-foreground: oklch(0.95 0.02 280);
-    --primary: oklch(0.7 0.2 280);
-    --primary-foreground: oklch(0.98 0 0);
-    --secondary: oklch(0.28 0.03 280);
-    --secondary-foreground: oklch(0.95 0.02 280);
-    --muted: oklch(0.28 0.025 280);
-    --muted-foreground: oklch(0.7 0.03 280);
-    --accent: oklch(0.28 0.03 280);
-    --accent-foreground: oklch(0.95 0.02 280);
-    --destructive: oklch(0.65 0.2 25);
-    --destructive-foreground: oklch(0.98 0 0);
-    --border: oklch(0.35 0.04 280);
-    --input: oklch(0.35 0.04 280);
-    --ring: oklch(0.7 0.2 280);
-  }
-
-  /* Sandbox Mode - Amber/Orange unique theme (no dark variant) */
-  .sandbox {
-    --background: oklch(0.97 0.03 85);
-    --foreground: oklch(0.2 0.05 60);
-    --card: oklch(0.99 0.02 85);
-    --card-foreground: oklch(0.2 0.05 60);
-    --popover: oklch(0.99 0.02 85);
-    --popover-foreground: oklch(0.2 0.05 60);
-    --primary: oklch(0.7 0.18 70);
-    --primary-foreground: oklch(0.15 0.05 60);
-    --secondary: oklch(0.93 0.04 85);
-    --secondary-foreground: oklch(0.25 0.05 60);
-    --muted: oklch(0.93 0.03 85);
-    --muted-foreground: oklch(0.5 0.04 70);
-    --accent: oklch(0.93 0.04 85);
-    --accent-foreground: oklch(0.25 0.05 60);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.88 0.04 85);
-    --input: oklch(0.88 0.04 85);
-    --ring: oklch(0.7 0.18 70);
-  }
-}
-
-@layer base {
   * {
     @apply border-border;
   }
@@ -623,12 +515,16 @@
   filter: invert(1) brightness(2);
   background-color: rgba(255, 255, 255, 0.1);
 }
+/* Analyzer is a dark look, so at rest its glyph takes the Live dark filter. On
+   hover the filter comes off, because a filter inverts the ground as well: the
+   glyph is then the engine's own for the look's dark colour scheme, on the
+   pressed token, one step above the field's raised ground. */
 .analyzer .date-input-styled::-webkit-calendar-picker-indicator {
-  filter: invert(1) sepia(1) saturate(5) hue-rotate(240deg);
+  filter: invert(1) brightness(1.5);
 }
 .analyzer .date-input-styled::-webkit-calendar-picker-indicator:hover {
-  filter: invert(1) sepia(1) saturate(5) hue-rotate(240deg) brightness(1.3);
-  background-color: rgba(128, 90, 213, 0.2);
+  filter: none;
+  background-color: var(--pressed);
 }
 
 /* =============================================================================
@@ -921,27 +817,24 @@
 
 /* Scrollbar chrome, and why it is a literal colour rather than a token.
    ---------------------------------------------------------------------------
-   This file carries two incompatible token systems: the base :root and .dark
-   define channels ("240 3.8% 46.1%") for hsl(var(--x)), while .analyzer and the
-   accent themes define complete oklch() colours. hsl(var(--muted-foreground))
-   is therefore invalid under half of them, and an invalid scrollbar-color
-   silently falls back to `auto`, which paints the browser's light default on a
-   dark panel. That is exactly what shipped.
+   Every look defines its tokens as complete oklch() colours, so a rule that
+   wraps one in channels, hsl(var(--muted-foreground)), is invalid, and an
+   invalid scrollbar-color silently falls back to `auto`, which paints the
+   browser's light default on a dark panel.
 
    color-scheme is the real fix and covers more than scrollbars: it tells the
    engine to render every native control (scrollbars, selects, checkboxes, date
    pickers) in the matching palette. The scrollbar-color below is a literal
-   slate that reads on either theme, so it cannot be invalidated by whichever
-   token system is in force. */
+   slate that reads on either theme, so no token can invalidate it. */
 :root,
 .sandbox {
   color-scheme: light;
 }
 
-/* .analyzer is a dark palette (background oklch(0.16 ...)) applied INSTEAD of
-   .dark, not alongside it: the theme store removes 'dark' when it adds
-   'analyzer'. So it has to declare dark itself or every native control in
-   Analyze Mode renders light on a dark page. .sandbox is the light one. */
+/* .analyzer is a dark palette applied INSTEAD of .dark, not alongside it: the
+   theme store removes 'dark' when it adds 'analyzer'. So it has to declare dark
+   itself or every native control in Analyze Mode renders light on a dark page.
+   .sandbox is the light one. */
 .dark,
 .analyzer {
   color-scheme: dark;

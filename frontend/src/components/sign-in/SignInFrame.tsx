@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import type * as React from 'react'
-import { DraftTape } from '@/components/public/DraftTape'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { cn } from '@/lib/utils'
 import { PLATE_TITLE, RULE } from './signInStyles'
 

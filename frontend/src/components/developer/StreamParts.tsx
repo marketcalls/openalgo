@@ -130,7 +130,8 @@ export function StreamBand({
         className={cn(
           'flex flex-wrap items-center gap-x-3 border-b border-line bg-surface px-3 md:h-12 md:flex-nowrap md:px-4',
           RULE,
-          'max-md:sticky max-md:top-12 max-md:z-20 max-md:pt-1'
+          // On a phone it stays pinned under the app bar and the Analyzer draft tape.
+          'max-md:sticky max-md:top-[calc(3rem+var(--tape-h,0px))] max-md:z-20 max-md:pt-1'
         )}
       >
         {/* One row from 768; on a phone Auto-reconnect drops to a second row,
