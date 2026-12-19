@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -80,9 +81,6 @@ function formatConfigLabel(key: string): string {
     .join(' ')
 }
 
-/** Below 768 the reset moves to the end of the page, away from the thumb. */
-const PHONE = '(max-width: 767.98px)'
-
 /** The two expiry selects hold long options, so their rows go inline only in a wide column. */
 const WIDE_CONTROLS = new Set(['expiry_settlement_timing', 'option_expiry_settlement'])
 
@@ -109,7 +107,8 @@ export default function Sandbox() {
   const [isLoading, setIsLoading] = useState(true)
   const [isResetting, setIsResetting] = useState(false)
   const [showResetDialog, setShowResetDialog] = useState(false)
-  const phone = useMediaQuery(PHONE)
+  // Below 768 the reset moves to the end of the page, away from the thumb.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // Fetch configs on mount
   // biome-ignore lint/correctness/useExhaustiveDependencies: one-time config load on mount; fetchConfigs has no reactive inputs // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount with no dependencies, so no stale reply can land; fetchConfigs checks response.ok
@@ -363,6 +362,8 @@ export default function Sandbox() {
     // A row goes inline once its column has room for the label beside the
     // control; until then the control drops under the helper.
     const wide = WIDE_CONTROLS.has(configKey)
+    // Every row's button reads "Set"; the description names the setting it saves.
+    const labelId = `${configKey}-label`
     return (
       <div
         key={configKey}
@@ -375,6 +376,7 @@ export default function Sandbox() {
         )}
       >
         <Label
+          id={labelId}
           htmlFor={configKey}
           className={cn('row-start-1 min-w-0', wide ? '@xl:self-center' : '@md:self-center')}
         >
@@ -391,6 +393,7 @@ export default function Sandbox() {
           {renderConfigControl(configKey, configData)}
           <Button
             variant={isModified ? 'default' : 'secondary'}
+            aria-describedby={labelId}
             onClick={() => saveConfig(configKey)}
             className="h-11 px-[15px] md:h-8 md:px-[11px]"
           >
