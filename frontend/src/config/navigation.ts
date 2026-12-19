@@ -64,12 +64,6 @@ export const bottomNavItems: NavItem[] = [
   { href: '/trading', label: 'Trading', icon: CandlestickChart },
 ]
 
-// Paths in bottom nav (for filtering mobile sheet items)
-const bottomNavPaths = bottomNavItems.map((item) => item.href)
-
-// Secondary items for mobile sheet (items not in bottom nav)
-export const mobileSheetItems = navItems.filter((item) => !bottomNavPaths.includes(item.href))
-
 // Profile dropdown menu items
 export const profileMenuItems: NavItem[] = [
   { href: '/profile', label: 'Profile', icon: User },

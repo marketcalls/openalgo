@@ -3,7 +3,6 @@ import {
   bottomNavItems,
   externalLinks,
   isActiveRoute,
-  mobileSheetItems,
   navGroups,
   navItems,
   navSection,
@@ -52,26 +51,6 @@ describe('Navigation Config', () => {
       // Owner decision 57: Trading joins the bar and Tradebook moves behind
       // its Menu button, which is not a link and so not in this list.
       expect(labels).toEqual(['Dashboard', 'Orderbook', 'Positions', 'Trading'])
-    })
-  })
-
-  describe('mobileSheetItems', () => {
-    it('excludes items already in bottomNavItems', () => {
-      const bottomPaths = bottomNavItems.map((item) => item.href)
-      const sheetPaths = mobileSheetItems.map((item) => item.href)
-
-      sheetPaths.forEach((path) => {
-        expect(bottomPaths).not.toContain(path)
-      })
-    })
-
-    it('contains remaining nav items', () => {
-      const sheetLabels = mobileSheetItems.map((item) => item.label)
-      // Owner decision 57: Trading is in the bottom bar now, Tradebook is not.
-      expect(sheetLabels).toContain('Tradebook')
-      expect(sheetLabels).toContain('Platforms')
-      expect(sheetLabels).toContain('Logs')
-      expect(sheetLabels).toContain('Agent')
     })
   })
 

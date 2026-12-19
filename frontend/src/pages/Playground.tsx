@@ -20,6 +20,7 @@ import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
 import { PlaygroundResponse } from '@/components/developer/PlaygroundResponse'
 import { PlaygroundSidebar } from '@/components/developer/PlaygroundSidebar'
 import { MD_UP } from '@/components/developer/streamStyles'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { WebSocketTesterPanel } from '@/components/playground/WebSocketTesterPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -59,13 +60,6 @@ interface OpenTab {
   requestBody: string
   modified: boolean
 }
-
-/*
- * The mode plate as the app's top bar draws it (AccountControls): ink in
- * Live, the soft accent with a dashed edge in Analyzer, from the look's class.
- */
-const MODE_PLATE =
-  'inline-flex shrink-0 items-center rounded-sm border border-ink bg-ink font-mono text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-on-ink uppercase [.analyzer_&]:border-dashed [.analyzer_&]:border-brand [.analyzer_&]:bg-brand-soft [.analyzer_&]:text-brand'
 
 function isValidApiUrl(url: string, method?: string): { valid: boolean; error?: string } {
   // Allow WebSocket URLs for WS method

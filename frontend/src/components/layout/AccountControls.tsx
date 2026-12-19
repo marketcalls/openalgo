@@ -58,8 +58,10 @@ function useModeControls() {
 
 // Live is a solid ink plate. Analyzer redraws it as a dashed accent outline on
 // the soft accent through the .analyzer class, so the plate's colours come from
-// the look and never from the mode this component reads for its words.
-const MODE_PLATE =
+// the look and never from the mode this component reads for its words. Pages
+// that draw their own band import this one class and add only their own size and
+// hover, so every plate in the app reads the same.
+export const MODE_PLATE =
   'inline-flex shrink-0 items-center rounded-sm border border-ink bg-ink font-mono text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-on-ink uppercase [.analyzer_&]:border-dashed [.analyzer_&]:border-brand [.analyzer_&]:bg-brand-soft [.analyzer_&]:text-brand'
 
 function ModeGlyph({ toggling, live }: { toggling: boolean; live: boolean }) {

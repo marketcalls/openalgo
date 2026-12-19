@@ -5,6 +5,7 @@
 
 import { BarChart3, BookOpen, LogOut, Moon, Sun, Zap } from 'lucide-react'
 import type { ComponentType } from 'react'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -19,11 +20,6 @@ import { RULE } from './EditorFrame'
 
 // Tablet hit areas reach 36 (decision 15); the 1280 band keeps the drawn 28.
 const TABLET_HIT = 'md:max-xl:size-9'
-
-// The app header's mode plate: Live is a solid ink plate, and the .analyzer class redraws it as a
-// dashed accent outline, so the colours follow the look and never the mode read for the words.
-const MODE_PLATE =
-  'inline-flex shrink-0 items-center rounded-sm border border-ink bg-ink font-mono text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-on-ink uppercase [.analyzer_&]:border-dashed [.analyzer_&]:border-brand [.analyzer_&]:bg-brand-soft [.analyzer_&]:text-brand'
 
 interface ProfileMenuItem {
   href: string

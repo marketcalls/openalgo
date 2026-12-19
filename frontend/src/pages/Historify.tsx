@@ -33,6 +33,7 @@ import { Link, useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
 import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import {
   AlertDialog,
@@ -268,13 +269,6 @@ const RULE = '[--tw-border-style:var(--rule-style)]'
 
 /** Tailwind's md: below 768 the page is laid out for a phone. */
 const PHONE = '(max-width: 47.98rem)'
-
-/**
- * The mode plate: Live is a solid ink plate, and Analyzer redraws it as a
- * dashed accent outline through the .analyzer class, as the app's top bar does.
- */
-const MODE_PLATE =
-  'inline-flex h-6 shrink-0 cursor-pointer items-center rounded-sm border border-ink bg-ink px-2 font-mono text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-on-ink uppercase hover:bg-ink/88 [.analyzer_&]:border-dashed [.analyzer_&]:border-brand [.analyzer_&]:bg-brand-soft [.analyzer_&]:text-brand'
 
 /** A job's status word with its dot: working is text-2, never the accent. */
 const JOB_STATUS_PILL = {
@@ -1937,7 +1931,10 @@ export default function Historify() {
           )}
 
           {/* Mode Badge */}
-          <Badge className={MODE_PLATE} onClick={handleModeToggle}>
+          <Badge
+            className={cn(MODE_PLATE, 'h-6 cursor-pointer px-2 hover:bg-ink/88')}
+            onClick={handleModeToggle}
+          >
             <span className="hidden sm:inline">
               {appMode === 'live' ? 'Live Mode' : 'Analyze Mode'}
             </span>
