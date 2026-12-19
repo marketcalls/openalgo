@@ -23,7 +23,14 @@ import {
 } from '@/components/ui/select'
 import { EXCHANGES, ORDER_ACTIONS, PRICE_TYPES, PRODUCT_TYPES } from '@/lib/flow/constants'
 import { cn } from '@/lib/utils'
-
+import {
+  CHOICE_BUY,
+  CHOICE_OFF,
+  CHOICE_SELL,
+  FIELD_BUTTON,
+  FIELD_INPUT,
+  FIELD_SELECT,
+} from './inspectorStyles'
 import { TemplatableField } from './TemplatableField'
 
 interface FieldProps {
@@ -62,7 +69,7 @@ export function ExchangeField({
       placeholder="{{webhook.exchange}}"
     >
       <Select value={value as string} onValueChange={onChange}>
-        <SelectTrigger className="h-8">
+        <SelectTrigger className={FIELD_SELECT}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -94,12 +101,9 @@ export function ActionField({ value, onChange, label = 'Action', fallback = 'BUY
             type="button"
             onClick={() => onChange(a.value)}
             className={cn(
-              'rounded-lg border py-2 text-sm font-semibold',
-              value === a.value
-                ? a.value === 'BUY'
-                  ? 'bg-green-500/20 border-green-500 text-green-600'
-                  : 'bg-red-500/20 border-red-500 text-red-600'
-                : 'border-border bg-muted'
+              'rounded-md border text-sm font-semibold xl:text-xs',
+              FIELD_BUTTON,
+              value === a.value ? (a.value === 'BUY' ? CHOICE_BUY : CHOICE_SELL) : CHOICE_OFF
             )}
           >
             {a.label}
@@ -129,7 +133,7 @@ export function QuantityField({
       <Input
         type="number"
         min={min}
-        className="h-8"
+        className={FIELD_INPUT}
         value={value as number}
         onChange={(e) => {
           const parsed = parseInt(e.target.value, 10)
@@ -152,7 +156,7 @@ export function ProductField({ value, onChange, label = 'Product', fallback = 'M
       placeholder="{{webhook.product}}"
     >
       <Select value={value as string} onValueChange={onChange}>
-        <SelectTrigger className="h-8">
+        <SelectTrigger className={FIELD_SELECT}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -183,7 +187,7 @@ export function PriceTypeField({
       hint="Must resolve to MARKET, LIMIT, SL or SL-M."
     >
       <Select value={value as string} onValueChange={onChange}>
-        <SelectTrigger className="h-8">
+        <SelectTrigger className={FIELD_SELECT}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -230,7 +234,7 @@ export function ExpiryField({ value, onChange, options }: ExpiryFieldProps) {
       hint="A relative type, an exact date such as 28OCT25, or a reference."
     >
       <Select value={value as string} onValueChange={onChange}>
-        <SelectTrigger className="h-8">
+        <SelectTrigger className={FIELD_SELECT}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
