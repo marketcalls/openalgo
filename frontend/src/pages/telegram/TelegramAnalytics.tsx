@@ -2,6 +2,8 @@ import { ArrowLeft } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { Figure, PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
+import { RULE } from '@/components/platforms/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -21,40 +23,6 @@ import type {
   TelegramUser,
 } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
-
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/**
- * The page reaches the frame's edges so its panels tile on hairlines (decision 9): the
- * margins undo the frame's padding, and the height keeps the panel running to the status
- * strip.
- */
-const PAGE =
-  '-mx-3 -mt-3 flex min-h-[calc(100%+0.75rem)] flex-col md:-mb-3 md:min-h-[calc(100%+1.5rem)] xl:-m-4 xl:min-h-[calc(100%+2rem)]'
-
-/** Labels over figures. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
-/** A panel title with its one-line note beside it, or under it on a phone. */
-const PANEL_HEADER = 'flex flex-col gap-0.5 md:flex-row md:items-baseline md:gap-2'
-const PANEL_NOTE = 'md:text-xs md:leading-4'
-
-/** One figure under its label; four make a strip, two by two on a phone. */
-function Figure({ label, value }: { label: string; value: number }) {
-  return (
-    <div
-      className={cn(
-        'border-b border-line p-3 max-md:odd:border-r md:not-last:border-r xl:p-4',
-        RULE
-      )}
-    >
-      <p className={MICRO}>{label}</p>
-      <p className="mt-1 font-mono text-base leading-6 text-foreground">{value}</p>
-    </div>
-  )
-}
 
 /** A period's commands, most used first, each with its share as a neutral bar. */
 function CommandShares({
@@ -194,7 +162,7 @@ export default function TelegramAnalytics() {
   const recentUsers = safeUsers.slice(0, 10)
 
   return (
-    <div className={PAGE}>
+    <div data-page-flush className={PAGE}>
       {/* Header */}
       <div
         className={cn(

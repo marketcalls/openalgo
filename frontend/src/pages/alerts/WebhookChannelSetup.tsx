@@ -11,6 +11,8 @@ import {
   alertsErrorMessage,
   type WebhookChannelName,
 } from '@/api/alerts'
+import { PAGE } from '@/components/alerts/parts'
+import { RULE, TOUCH } from '@/components/platforms/parts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -30,20 +32,6 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/page-loader'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
-
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/**
- * The page reaches the frame's edges so its panels tile on hairlines (decision 9): the
- * margins undo the frame's padding, and the height keeps the column rule running to the
- * status strip.
- */
-const PAGE =
-  '-mx-3 -mt-3 flex min-h-[calc(100%+0.75rem)] flex-col md:-mb-3 md:min-h-[calc(100%+1.5rem)] xl:-m-4 xl:min-h-[calc(100%+2rem)]'
-
-/** Every control reaches 44 on a phone. */
-const TOUCH = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
 
 /** What differs between the providers: what a URL looks like and where to get one. */
 const PROVIDERS: Record<WebhookChannelName, { placeholder: string; steps: string[] }> = {
@@ -165,7 +153,7 @@ export default function WebhookChannelSetup({ channel: name }: { channel: Webhoo
   const saved = channel.status.configured
 
   return (
-    <div className={PAGE}>
+    <div data-page-flush className={PAGE}>
       <div
         className={cn(
           'border-b border-line bg-surface p-3 text-sm leading-5 text-text-2 xl:p-4',

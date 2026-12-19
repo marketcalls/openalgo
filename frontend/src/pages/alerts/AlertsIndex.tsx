@@ -11,6 +11,8 @@ import {
   alertsApi,
   alertsErrorMessage,
 } from '@/api/alerts'
+import { MICRO, PAGE } from '@/components/alerts/parts'
+import { RULE, TOUCH } from '@/components/platforms/parts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -21,29 +23,11 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/**
- * The page reaches the frame's edges so its panels tile on hairlines (decision 9): the
- * margins undo the frame's padding, and the height keeps the column rule running to the
- * status strip.
- */
-const PAGE =
-  '-mx-3 -mt-3 flex min-h-[calc(100%+0.75rem)] flex-col md:-mb-3 md:min-h-[calc(100%+1.5rem)] xl:-m-4 xl:min-h-[calc(100%+2rem)]'
-
 /** The band under the top bar that holds the page's description. */
 const BAND = cn(
   'min-h-14 border-b border-line bg-surface p-3 text-sm leading-5 text-text-2 xl:p-4',
   RULE
 )
-
-/** Column labels over a grid. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
-/** Every control reaches 44 on a phone. */
-const TOUCH = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
 
 /** On a phone a routing row puts the group over one checkbox per channel. */
 const PHONE_ROW = 'max-md:grid max-md:grid-cols-[repeat(var(--channels),minmax(0,1fr))]'
@@ -143,7 +127,7 @@ export default function AlertsIndex() {
 
   if (list.isError || !list.data) {
     return (
-      <div className={PAGE}>
+      <div data-page-flush className={PAGE}>
         <Band />
         <div className="p-3 xl:p-4">
           <Alert variant="destructive">
@@ -160,7 +144,7 @@ export default function AlertsIndex() {
   const { categories, channels } = list.data
 
   return (
-    <div className={PAGE}>
+    <div data-page-flush className={PAGE}>
       <Band />
 
       <div className="grid flex-1 content-start xl:grid-cols-[400px_minmax(0,1fr)] xl:content-stretch">

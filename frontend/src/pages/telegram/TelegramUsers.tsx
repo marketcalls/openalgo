@@ -2,6 +2,8 @@ import { ArrowLeft, Search, Send, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { Figure, PAGE } from '@/components/alerts/parts'
+import { RULE } from '@/components/platforms/parts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,38 +42,8 @@ import { cn } from '@/lib/utils'
 import type { CommandStats, TelegramUser } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
 
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/**
- * The page reaches the frame's edges so its panels tile on hairlines (decision 9): the
- * margins undo the frame's padding, and the height keeps the panel running to the status
- * strip.
- */
-const PAGE =
-  '-mx-3 -mt-3 flex min-h-[calc(100%+0.75rem)] flex-col md:-mb-3 md:min-h-[calc(100%+1.5rem)] xl:-m-4 xl:min-h-[calc(100%+2rem)]'
-
-/** Labels over figures. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
 /** Every control reaches 44 on a phone. */
 const TOUCH = 'max-md:h-11 max-md:px-[15px]'
-
-/** One figure under its label; four make a strip, two by two on a phone. */
-function Figure({ label, value }: { label: string; value: number }) {
-  return (
-    <div
-      className={cn(
-        'border-b border-line p-3 max-md:odd:border-r md:not-last:border-r xl:p-4',
-        RULE
-      )}
-    >
-      <p className={MICRO}>{label}</p>
-      <p className="mt-1 font-mono text-base leading-6 text-foreground">{value}</p>
-    </div>
-  )
-}
 
 export default function TelegramUsers() {
   const [users, setUsers] = useState<TelegramUser[]>([])
@@ -246,7 +218,7 @@ export default function TelegramUsers() {
   }
 
   return (
-    <div className={PAGE}>
+    <div data-page-flush className={PAGE}>
       {/* Header */}
       <div
         className={cn(

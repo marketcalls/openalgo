@@ -2,6 +2,8 @@ import { CircleAlert, Power, RefreshCcw, Send } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { whatsappApi } from '@/api/whatsapp'
+import { PAGE } from '@/components/alerts/parts'
+import { RULE, TOUCH } from '@/components/platforms/parts'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -27,17 +29,6 @@ import type {
 } from '@/types/whatsapp'
 import { showToast } from '@/utils/toast'
 
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/**
- * The page reaches the frame's edges so its panels tile on hairlines (decision 9): the
- * margins undo the frame's padding, and the height keeps the column rule running to the
- * status strip.
- */
-const PAGE =
-  '-mx-3 -mt-3 flex min-h-[calc(100%+0.75rem)] flex-col md:-mb-3 md:min-h-[calc(100%+1.5rem)] xl:-m-4 xl:min-h-[calc(100%+2rem)]'
-
 /** The status column beside the QR or the message form: 360 on a tablet, 400 from 1280. */
 const COLUMNS =
   'grid flex-1 content-start md:grid-cols-[360px_minmax(0,1fr)] md:content-stretch xl:grid-cols-[400px_minmax(0,1fr)]'
@@ -45,9 +36,6 @@ const COLUMNS =
 /** A strip for a sentence the server sent about a fault. */
 const FAULT =
   'flex items-start gap-2 rounded-md border border-destructive/40 bg-loss-soft p-3 text-sm leading-5 text-foreground'
-
-/** Every control reaches 44 on a phone. */
-const TOUCH = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
 
 /** A command set in running text. */
 const CODE = 'font-mono text-xs text-foreground'
@@ -275,7 +263,7 @@ export default function WhatsAppIndex() {
   const showCode = pairState?.status === 'awaiting_scan' && !!pairState.pair_code
 
   return (
-    <div className={PAGE}>
+    <div data-page-flush className={PAGE}>
       <header
         className={cn(
           'flex min-h-14 items-center border-b border-line bg-surface p-3 xl:px-4',

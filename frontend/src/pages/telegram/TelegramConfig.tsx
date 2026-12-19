@@ -11,6 +11,8 @@ import {
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
+import { RULE } from '@/components/platforms/parts'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -19,21 +21,6 @@ import { Spinner } from '@/components/ui/page-loader'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
-
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/**
- * The page reaches the frame's edges so its panels tile on hairlines (decision 9): the
- * margins undo the frame's padding, and the height keeps the column rule running to the
- * status strip.
- */
-const PAGE =
-  '-mx-3 -mt-3 flex min-h-[calc(100%+0.75rem)] flex-col md:-mb-3 md:min-h-[calc(100%+1.5rem)] xl:-m-4 xl:min-h-[calc(100%+2rem)]'
-
-/** A panel title with its one-line note beside it, or under it on a phone. */
-const PANEL_HEADER = 'flex flex-col gap-0.5 md:flex-row md:items-baseline md:gap-2'
-const PANEL_NOTE = 'md:text-xs md:leading-4'
 
 /** A command or value set in running text. */
 const CODE = 'rounded-sm bg-raised px-1 py-0.5 font-mono text-xs text-foreground'
@@ -123,7 +110,7 @@ export default function TelegramConfig() {
   }
 
   return (
-    <div className={PAGE}>
+    <div data-page-flush className={PAGE}>
       {/* Header */}
       <div
         className={cn(

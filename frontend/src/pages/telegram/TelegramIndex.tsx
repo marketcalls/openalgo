@@ -13,6 +13,8 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
 import { telegramApi } from '@/api/telegram'
+import { Figure, PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
+import { RULE, TOUCH } from '@/components/platforms/parts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,28 +42,6 @@ import { cn } from '@/lib/utils'
 import type { CommandStats, TelegramBotStatus, TelegramUser } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
 
-/** A hairline that turns dashed in Analyzer. */
-const RULE = '[--tw-border-style:var(--rule-style)]'
-
-/**
- * The page reaches the frame's edges so its panels tile on hairlines (decision 9): the
- * margins undo the frame's padding, and the height keeps the column rule running to the
- * status strip.
- */
-const PAGE =
-  '-mx-3 -mt-3 flex min-h-[calc(100%+0.75rem)] flex-col md:-mb-3 md:min-h-[calc(100%+1.5rem)] xl:-m-4 xl:min-h-[calc(100%+2rem)]'
-
-/** Labels over figures and table columns. */
-const MICRO =
-  'text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]'
-
-/** Every control reaches 44 on a phone. */
-const TOUCH = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
-
-/** A panel title with its one-line note beside it, or under it on a phone. */
-const PANEL_HEADER = 'flex flex-col gap-0.5 md:flex-row md:items-baseline md:gap-2'
-const PANEL_NOTE = 'md:text-xs md:leading-4'
-
 /** The bot's pages, each a row with its chevron always shown. */
 const BOT_PAGES: { to: string; icon: LucideIcon; title: string; description: string }[] = [
   {
@@ -78,21 +58,6 @@ const BOT_PAGES: { to: string; icon: LucideIcon; title: string; description: str
     description: 'View usage statistics',
   },
 ]
-
-/** One figure under its label; four make a strip, two by two on a phone. */
-function Figure({ label, value }: { label: string; value: number }) {
-  return (
-    <div
-      className={cn(
-        'border-b border-line p-3 max-md:odd:border-r md:not-last:border-r xl:p-4',
-        RULE
-      )}
-    >
-      <p className={MICRO}>{label}</p>
-      <p className="mt-1 font-mono text-base leading-6 text-foreground">{value}</p>
-    </div>
-  )
-}
 
 /** How often the page reads the bot status while the bot is reaching Telegram or stopping. */
 const STATUS_REFRESH_MS = 2000
@@ -311,7 +276,7 @@ export default function TelegramIndex() {
   const activeUsers = safeUsers.filter((u) => u.notifications_enabled).length
 
   return (
-    <div className={PAGE}>
+    <div data-page-flush className={PAGE}>
       {/* Header */}
       <div
         className={cn(
