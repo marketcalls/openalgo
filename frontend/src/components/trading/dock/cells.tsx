@@ -17,7 +17,7 @@ import { Badge } from '@/components/ui/badge'
 import { Spinner } from '@/components/ui/page-loader'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
-import { statusTone } from './blotter'
+import { type StatusTone, statusTone } from './blotter'
 import { direction } from './format'
 
 /** The table element of every book. */
@@ -76,14 +76,7 @@ export function toneClass(value: number): string {
   return 'text-text-2'
 }
 
-/** Buy and sell: a side, never an outcome, so blue and orange rather than green and red. */
-export function sideClass(action: string): string {
-  if (action === 'BUY') return 'text-buy'
-  if (action === 'SELL') return 'text-sell'
-  return ''
-}
-
-/** A net quantity is a side too: long in the buy colour, short in the sell colour. */
+/** A net quantity is a side, not an outcome: long in the buy colour, short in the sell colour. */
 export function netQtyClass(quantity: number): string {
   const d = direction(quantity)
   if (d === 'up') return 'text-buy'
@@ -150,13 +143,19 @@ export function SymbolCell({
   )
 }
 
-const STATUS_VARIANT = {
+/**
+ * The status pill for each order-status tone. Exported so any book that
+ * prints an order status reads it as `STATUS_VARIANT[statusTone(status)]`
+ * and words the broker sends ("trigger pending", "open pending") take the
+ * same tone everywhere.
+ */
+export const STATUS_VARIANT = {
   working: 'status-working',
   done: 'status-done',
   failed: 'status-failed',
   off: 'status-off',
   unknown: 'status-unknown',
-} as const
+} as const satisfies Record<StatusTone, string>
 
 /**
  * A status in the broker's own words, beside a dot that carries the tone.

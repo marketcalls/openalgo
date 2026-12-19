@@ -155,7 +155,7 @@ const COLUMNS: readonly Column[] = [
     label: 'Chg',
     width: 62,
     tone: true,
-    get: (q: Quote) => (q.change == null ? '-' : signed(q.change, q.decimals, q.grouping)),
+    get: (q: Quote) => (q.change == null ? '--' : signed(q.change, q.decimals, q.grouping)),
   },
   {
     id: 'changePercent',
@@ -164,26 +164,26 @@ const COLUMNS: readonly Column[] = [
     tone: true,
     // Two decimals whatever the instrument: a percentage is not a price.
     get: (q: Quote) =>
-      q.changePercent == null ? '-' : `${signed(q.changePercent, 2, q.grouping)}%`,
+      q.changePercent == null ? '--' : `${signed(q.changePercent, 2, q.grouping)}%`,
   },
   { id: 'volume', label: 'Vol', width: 58, get: (q: Quote) => compact(q.volume, q.grouping) },
   {
     id: 'high',
     label: 'High',
     width: PRICE_WIDTH,
-    get: (q: Quote) => (q.high ? fmt(q.high, q.decimals, q.grouping) : '-'),
+    get: (q: Quote) => (q.high ? fmt(q.high, q.decimals, q.grouping) : '--'),
   },
   {
     id: 'low',
     label: 'Low',
     width: PRICE_WIDTH,
-    get: (q: Quote) => (q.low ? fmt(q.low, q.decimals, q.grouping) : '-'),
+    get: (q: Quote) => (q.low ? fmt(q.low, q.decimals, q.grouping) : '--'),
   },
   {
     id: 'open',
     label: 'Open',
     width: PRICE_WIDTH,
-    get: (q: Quote) => (q.open ? fmt(q.open, q.decimals, q.grouping) : '-'),
+    get: (q: Quote) => (q.open ? fmt(q.open, q.decimals, q.grouping) : '--'),
   },
 ] as const
 type ColumnId = string
@@ -193,7 +193,7 @@ type ColumnId = string
  * raw volume does not fit a 58px column.
  */
 function compact(value: number | undefined, grouping: Grouping = 'en-IN'): string {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '-'
+  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '--'
   if (grouping === 'en-US') {
     if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`
     if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`
@@ -330,7 +330,7 @@ function moveFrom(prevClose: number, ltp: number): number {
  * the app's root error boundary turns that into a blank page.
  */
 function fmt(value: number, decimals = 2, grouping: Grouping = 'en-IN'): string {
-  if (!Number.isFinite(value)) return '-'
+  if (!Number.isFinite(value)) return '--'
   return value.toLocaleString(grouping, {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
@@ -1200,7 +1200,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                           : (!column.tone || direction === 'flat') && 'text-text-2'
                     )}
                   >
-                    {quote ? column.get(quote) : '-'}
+                    {quote ? column.get(quote) : '--'}
                   </span>
                 ))}
 

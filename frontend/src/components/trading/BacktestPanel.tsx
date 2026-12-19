@@ -46,8 +46,8 @@ import { cn } from '@/lib/utils'
 import { BacktestResultTabs } from './BacktestResultTabs'
 import { PANEL_HEADER, PanelShell } from './panelShell'
 import { FIELD, FOCUS, HELP, MICRO, NOTE, panelButton, RULE, TITLE } from './panels/panelStyles'
-import { FRAMED_SELECT, SelectFrame } from './panels/SelectFrame'
 import { StrategyInputs } from './StrategyInputs'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 /** The three chart facts a run is of. */
 export interface RunTarget {

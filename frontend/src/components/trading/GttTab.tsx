@@ -32,7 +32,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
 import type { GttOrder } from '@/types/trading'
 import { showToast } from '@/utils/toast'
-import { EmptyRows, SideTag, TABLE, TD, TH, TH_NUM } from './dock/cells'
+import { SideTag, TABLE, TD, TH, TH_NUM } from './dock/cells'
 
 interface ModifyForm {
   trigger_type: 'SINGLE' | 'OCO'
@@ -399,6 +399,12 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
         <div className="px-6 py-8 text-center">
           <p className="mx-auto max-w-[440px] text-sm font-medium text-foreground">{error}</p>
         </div>
+      ) : gtts.length === 0 ? (
+        // Outside the table, which is wider than a phone and scrolls sideways:
+        // a line centred across its twelve columns would sit off screen.
+        <div className="px-6 py-8 text-center">
+          <p className="text-sm font-medium text-foreground">No GTT orders</p>
+        </div>
       ) : (
         <div className="overflow-x-auto">
           <table className={TABLE}>
@@ -443,7 +449,6 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
               </tr>
             </thead>
             <tbody>
-              {gtts.length === 0 && <EmptyRows colSpan={12}>No GTT orders</EmptyRows>}
               {gtts.map((g) => {
                 const statusVariant =
                   GTT_STATUS_VARIANT[(g.status || '').toLowerCase()] ?? 'status-unknown'

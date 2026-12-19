@@ -154,7 +154,7 @@ export function MarketDepthPanel({
                     />
                   ))
                 ) : (
-                  <div className="flex h-6 items-center justify-center text-xs text-text-3">-</div>
+                  <div className="flex h-6 items-center justify-center text-xs text-text-3">--</div>
                 )}
               </div>
 
@@ -172,7 +172,7 @@ export function MarketDepthPanel({
                     />
                   ))
                 ) : (
-                  <div className="flex h-6 items-center justify-center text-xs text-text-3">-</div>
+                  <div className="flex h-6 items-center justify-center text-xs text-text-3">--</div>
                 )}
               </div>
             </div>

@@ -105,15 +105,6 @@ export const TAG = cn(
 /** The count beside a tab's name. */
 export const COUNT = badgeVariants({ variant: 'count' })
 
-/** Tones for the small tags and figures that carry meaning. */
-export const TONE = {
-  profit: 'text-profit',
-  loss: 'text-loss',
-  buy: 'text-buy',
-  sell: 'text-sell',
-  warning: 'text-warning',
-} as const
-
 /**
  * The mode plate: solid ink in Live, a dashed accent outline on the soft
  * accent in Analyzer, the same plate the toolbar's account controls draw.

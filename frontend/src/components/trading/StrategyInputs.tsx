@@ -33,7 +33,7 @@ import { Fragment, useId } from 'react'
 import { defaultValueOf, type InputDeclaration } from '@/lib/trading/backtestInputs'
 import { cn } from '@/lib/utils'
 import { FIELD_SM, HELP, MICRO } from './panels/panelStyles'
-import { FRAMED_SELECT, SelectFrame } from './panels/SelectFrame'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 /** Every control in a row is the same box, so a column of them lines up. */
 const CONTROL = cn(FIELD_SM, 'w-28 font-mono')

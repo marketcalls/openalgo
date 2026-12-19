@@ -70,9 +70,9 @@ import {
   TITLE,
   TITLED_WHEN_DISABLED,
 } from './panels/panelStyles'
-import { FRAMED_SELECT, SelectFrame } from './panels/SelectFrame'
 import { StrategyBooks } from './StrategyBooks'
 import { StrategyInputs } from './StrategyInputs'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 interface Props {
   /** The chart, for filling new settings from what the trader is looking at. */

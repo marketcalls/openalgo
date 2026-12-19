@@ -146,7 +146,7 @@ function readPrefs(): Prefs {
 
 /** Lakhs and crores: OI in raw units does not fit a 64px column. */
 function compact(value: number | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '-'
+  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '--'
   if (value >= 1e7) return `${(value / 1e7).toFixed(2)}Cr`
   if (value >= 1e5) return `${(value / 1e5).toFixed(2)}L`
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`
@@ -156,15 +156,15 @@ function compact(value: number | undefined): string {
 /**
  * One leg's value for the selected metric.
  *
- * Everything unavailable renders as a dash rather than a zero. A leg with no
+ * Everything unavailable renders as `--` rather than a zero. A leg with no
  * quote cannot be inverted, nor can one past its expiry cut-off, and printing
  * 0.00 would read as a real measurement of zero volatility or zero
  * sensitivity. That distinction is the whole reason to show Greeks at all.
  */
 function metricOf(leg: OptionData | null, metric: Metric): string {
-  if (!leg) return '-'
+  if (!leg) return '--'
 
-  if (metric === 'ltp') return leg.ltp > 0 ? leg.ltp.toFixed(2) : '-'
+  if (metric === 'ltp') return leg.ltp > 0 ? leg.ltp.toFixed(2) : '--'
   if (metric === 'oi') return compact(leg.oi)
   if (metric === 'volume') return compact(leg.volume)
 
@@ -180,7 +180,7 @@ function metricOf(leg: OptionData | null, metric: Metric): string {
             ? leg.theta
             : leg.vega
 
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--'
   return metric === 'iv' ? `${value.toFixed(dp)}%` : value.toFixed(dp)
 }
 
@@ -592,16 +592,15 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
         >
           <span className="flex items-baseline gap-1">
             <span className="text-text-3">Spot</span>
-            {/* The spot's colours are pinned by the panel's tests. */}
             <span
               className={cn(
                 'font-mono font-medium tabular-nums',
-                spotDirection === 'up' && 'text-emerald-600 dark:text-emerald-400',
-                spotDirection === 'down' && 'text-rose-600 dark:text-rose-400',
+                spotDirection === 'up' && 'text-profit',
+                spotDirection === 'down' && 'text-loss',
                 spotDirection === 'flat' && 'text-foreground'
               )}
             >
-              {chain.underlying_ltp?.toFixed(2) ?? '-'}
+              {chain.underlying_ltp?.toFixed(2) ?? '--'}
             </span>
           </span>
           <span className="flex items-baseline gap-1">
@@ -617,8 +616,11 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
             title={`Across ${rows.length} strikes on screen`}
           >
             <span className="text-text-3">PCR({rows.length})</span>
+            {/* No call open interest leaves no ratio. The terminal writes a
+                missing figure as --, while the shared formatter keeps the
+                single dash the option tool pages show. */}
             <span className="font-mono font-medium text-foreground tabular-nums">
-              {formatRatio(pcr)}
+              {pcr === null ? '--' : formatRatio(pcr)}
             </span>
           </span>
         </div>
@@ -717,12 +719,12 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                   <span className="pointer-events-none relative flex h-5 flex-1 items-center justify-start">
                     {/* Only while the cells show OI. A bar encoding one quantity
                         under a number showing another says two different things
-                        in the same cell with nothing to tell them apart. The
-                        gradient classes on both bars are pinned by the panel's
-                        tests. */}
+                        in the same cell with nothing to tell them apart. Calls
+                        take the profit tone and puts the loss tone, as the
+                        app's option chain page paints them. */}
                     {metric === 'oi' && (
                       <span
-                        className="absolute inset-y-0.5 right-0 bg-gradient-to-l from-emerald-500/25 to-transparent"
+                        className="absolute inset-y-0.5 right-0 bg-profit-soft"
                         style={{ width: `${Math.min(100, ((row.ce?.oi ?? 0) / peakOi) * 100)}%` }}
                         aria-hidden="true"
                       />
@@ -738,16 +740,16 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                   </span>
                 </div>
 
-                {/* ATM as a tinted, ringed chip rather than a filled one.
-                    `--primary` in this app is near-black in light and near-white
-                    in dark, so bg-primary would put the loudest element on the
-                    page in the middle of a 21-row table. The tint is pinned by
-                    the panel's tests; the ring takes the accent. */}
+                {/* ATM as a tinted, ringed chip rather than a filled one: a
+                    solid accent or `--primary` (near-black in light, near-white
+                    in dark) would put the loudest element on the page in the
+                    middle of a 21-row table. The soft accent and its ring mark
+                    it in every look. */}
                 <span
                   className={cn(
                     'flex items-center justify-center border-x border-grid tabular-nums',
                     atm
-                      ? 'bg-primary/10 font-medium text-foreground ring-1 ring-brand ring-inset'
+                      ? 'bg-brand-soft font-medium text-foreground ring-1 ring-brand ring-inset'
                       : 'text-text-2'
                   )}
                 >
@@ -794,7 +796,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
                     {/* Only while the cells show OI, as on the call side. */}
                     {metric === 'oi' && (
                       <span
-                        className="absolute inset-y-0.5 left-0 bg-gradient-to-r from-rose-500/25 to-transparent"
+                        className="absolute inset-y-0.5 left-0 bg-loss-soft"
                         style={{ width: `${Math.min(100, ((row.pe?.oi ?? 0) / peakOi) * 100)}%` }}
                         aria-hidden="true"
                       />

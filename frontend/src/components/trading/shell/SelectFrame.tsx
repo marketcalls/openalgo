@@ -1,8 +1,9 @@
 /**
- * The frame the shell's native selects sit in (the replay bar, the workspaces
- * dialog, the custom interval dialog), so each draws the terminal's own
- * chevron rather than the browser's arrow, which differs from one system to
- * the next.
+ * The frame every native select on the terminal sits in (the replay bar, the
+ * workspaces and custom interval dialogs, and the panels' forms), so each
+ * draws the terminal's own chevron rather than the browser's arrow, which
+ * differs from one system to the next. The chevron dims with a disabled
+ * select, so the pair reads as one control.
  *
  * The select itself is untouched: still native, so its keyboard, its option
  * list, its label and its change event stay exactly the browser's. Only the

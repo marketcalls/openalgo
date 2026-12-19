@@ -47,7 +47,7 @@ import {
   TITLE,
   underlineTab,
 } from './panels/panelStyles'
-import { FRAMED_SELECT, SelectFrame } from './panels/SelectFrame'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 interface Props {
   /** The chart's controller and clock, or null while no chart is ready. */
