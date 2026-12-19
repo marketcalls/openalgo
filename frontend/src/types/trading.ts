@@ -16,6 +16,9 @@ export interface Order {
   exchange: string
   action: 'BUY' | 'SELL'
   quantity: number
+  filled_quantity?: number | null
+  cancelled_quantity?: number | null
+  average_price?: number | null
   price: number
   trigger_price: number
   pricetype: 'MARKET' | 'LIMIT' | 'SL' | 'SL-M'

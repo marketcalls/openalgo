@@ -9,6 +9,7 @@ from database.settings_db import get_analyze_mode
 from extensions import emit_from_any_thread
 from services.tradebook_service import get_tradebook
 from utils.logging import get_logger
+from utils.order_execution import average_from_fills, confirmed_quantity, positive_price
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -55,6 +56,27 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
     _emit_analyzer_update({"request": analyzer_request, "response": error_response})
 
     return error_response
+
+
+def _execution_average(order, auth_token, broker):
+    filled = order.get("filled_quantity")
+    if confirmed_quantity(filled, order.get("quantity")) and filled == 0:
+        return 0.0
+    native = positive_price(order.get("average_price"))
+    if native is not None:
+        return native
+    if not confirmed_quantity(filled, order.get("quantity")):
+        return None
+
+    try:
+        success, response, _ = get_tradebook(
+            auth_token=auth_token, broker=broker, round_prices=False
+        )
+        if success and response.get("status") == "success":
+            return average_from_fills(response.get("data", []), order["orderid"], filled)
+    except Exception:
+        logger.exception("Could not read the fills for order %s", order["orderid"])
+    return None
 
 
 def get_order_status_with_auth(
@@ -192,9 +214,11 @@ def get_order_status_with_auth(
         f"[OrderStatus] Order status is '{order_status}', checking if tradebook lookup needed"
     )
 
-    # Only fetch average_price for complete orders
-    # Order statuses can be: open, complete, rejected
-    if order_status.lower() == "complete":
+    # Kite and Groww expose executions independently of the order lifecycle.
+    # Other brokers retain their complete-order tradebook lookup.
+    if broker in ("zerodha", "groww"):
+        average_price = _execution_average(order_found, auth_token, broker)
+    elif order_status.lower() == "complete":
         logger.info("[OrderStatus] Order is complete, fetching average price from tradebook")
         try:
             # Use tradebook_service to get trade data

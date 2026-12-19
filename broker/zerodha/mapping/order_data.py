@@ -7,6 +7,7 @@ from broker.zerodha.mapping.mcx_contract_size import (
 )
 from database.token_db import get_oa_symbol, get_symbol
 from utils.logging import get_logger
+from utils.order_execution import confirmed_quantity, order_execution_fields
 
 logger = get_logger(__name__)
 
@@ -131,12 +132,10 @@ def map_order_data(order_data):
             # Convert before the symbol is rewritten -- both forms resolve the
             # same underlying, but keeping the two rewrites together makes the
             # boundary obvious.
-            if "filled_quantity" in order:
-                # Kite reports integer counts. Validate before MCX conversion can
-                # truncate a malformed fraction. Missing evidence is not zero.
-                filled, total = order["filled_quantity"], order.get("quantity")
-                if type(filled) is not int or type(total) is not int or not 0 <= filled <= total:
-                    del order["filled_quantity"]
+            # Validate counts before the MCX unit conversion can truncate a fraction.
+            for field in ("filled_quantity", "cancelled_quantity"):
+                if field in order and not confirmed_quantity(order[field], order.get("quantity")):
+                    del order[field]
             _to_openalgo_quantities(order, _ORDER_QTY_FIELDS)
 
             # Check if a symbol was found; if so, update the trading_symbol in the current order
@@ -230,8 +229,7 @@ def transform_order_data(orders):
             "timestamp": order.get("order_timestamp", ""),
         }
 
-        if "filled_quantity" in order:
-            transformed_order["filled_quantity"] = order["filled_quantity"]
+        transformed_order.update(order_execution_fields(order))
         transformed_orders.append(transformed_order)
 
     return transformed_orders
