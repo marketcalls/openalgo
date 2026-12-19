@@ -25,8 +25,13 @@ import type { StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { type ChartTooltipRow, StrategyChartShell } from './StrategyChartShell'
+import { noticeClass } from './tags'
 
 const DEFAULT_INTERVALS = ['1m', '3m', '5m', '10m', '15m', '30m', '1h']
+
+/** A series switch in the legend: a 44px target on a phone, 24px with a pointer. */
+const LEGEND_TOGGLE =
+  'flex min-h-11 items-center gap-1.5 rounded-sm px-2 text-xs transition-colors md:min-h-6'
 
 /** Per-leg colours, cycled past the tenth leg. */
 const LEG_PALETTE = [
@@ -359,8 +364,8 @@ export default function MultiStrikeOITab({
 
   if (activeOptionLegs === 0) {
     return (
-      <div className="rounded-xl border bg-card p-8 text-center shadow-sm">
-        <div className="text-muted-foreground text-sm">
+      <div className="px-4 py-10 text-center">
+        <div className="text-sm text-text-2">
           Add at least one active option leg to see Multi Strike OI.
         </div>
       </div>
@@ -386,36 +391,32 @@ export default function MultiStrikeOITab({
         chartData ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
             <div>
-              <span className="text-muted-foreground">Spot </span>
-              <span className="font-medium" style={{ color: underlyingColor }}>
+              <span className="text-text-3">Spot </span>
+              <span className="font-mono font-medium" style={{ color: underlyingColor }}>
                 {chartData.underlying_ltp?.toLocaleString('en-IN', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
-                }) || '-'}
+                }) || '--'}
               </span>
             </div>
             <div>
-              <span className="text-muted-foreground">Legs </span>
-              <span className="font-medium">{legRows.length}</span>
+              <span className="text-text-3">Legs </span>
+              <span className="font-mono font-medium">{legRows.length}</span>
             </div>
           </div>
         ) : null
       }
       notices={
         <>
-          {loadError ? (
-            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-700 dark:text-red-400">
-              {loadError}
-            </div>
-          ) : null}
+          {loadError ? <div className={noticeClass('loss')}>{loadError}</div> : null}
           {missingOI > 0 ? (
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+            <div className={noticeClass('warning')}>
               {missingOI} leg{missingOI === 1 ? '' : 's'} returned no OI history. Your broker may
               not report historical open interest for options.
             </div>
           ) : null}
           {chartData && !chartData.underlying_available ? (
-            <div className="rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-[11px] text-blue-700 dark:text-blue-400">
+            <div className={noticeClass('info')}>
               Your broker does not return {interval} candles for the underlying index, so only leg
               OI is drawn. Try a coarser interval to see the underlying.
             </div>
@@ -429,12 +430,12 @@ export default function MultiStrikeOITab({
             onClick={() => toggle('__underlying__')}
             aria-pressed={!hidden.__underlying__}
             className={cn(
-              'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors',
-              !hidden.__underlying__ ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'
+              LEGEND_TOGGLE,
+              !hidden.__underlying__ ? 'bg-raised text-foreground' : 'text-text-3 hover:text-text-2'
             )}
           >
             <span
-              className="inline-block h-0.5 w-5 rounded"
+              className={cn('inline-block h-0.5 w-5', hidden.__underlying__ && 'opacity-50')}
               style={{ backgroundColor: underlyingColor }}
             />
             {underlying || 'Underlying'}
@@ -449,12 +450,12 @@ export default function MultiStrikeOITab({
                 aria-pressed={!hidden[key]}
                 title={leg.symbol}
                 className={cn(
-                  'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors',
-                  !hidden[key] ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'
+                  LEGEND_TOGGLE,
+                  !hidden[key] ? 'bg-raised text-foreground' : 'text-text-3 hover:text-text-2'
                 )}
               >
                 <span
-                  className="inline-block h-0.5 w-5 rounded"
+                  className={cn('inline-block h-0.5 w-5', hidden[key] && 'opacity-50')}
                   style={{ backgroundColor: LEG_PALETTE[i % LEG_PALETTE.length] }}
                 />
                 {legLabel(leg, chartData?.underlying ?? '')}

@@ -9,7 +9,13 @@
  * premium.
  */
 
-import { type Bar, CandleBuilder, type DataLoadingSnapshot, intervalToSeconds, type SeriesApi } from 'openalgo-charts'
+import {
+  type Bar,
+  CandleBuilder,
+  type DataLoadingSnapshot,
+  intervalToSeconds,
+  type SeriesApi,
+} from 'openalgo-charts'
 import type { Widget } from 'openalgo-charts/widget'
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -23,6 +29,7 @@ import type { StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { type ChartTooltipRow, StrategyChartShell } from './StrategyChartShell'
+import { noticeClass } from './tags'
 
 const DEFAULT_INTERVALS = ['1m', '3m', '5m', '10m', '15m', '30m', '1h']
 
@@ -406,8 +413,8 @@ export default function StrategyChartTab({
 
   if (activeOptionLegs === 0) {
     return (
-      <div className="rounded-xl border bg-card p-8 text-center shadow-sm">
-        <div className="text-muted-foreground text-sm">
+      <div className="px-4 py-10 text-center">
+        <div className="text-sm text-text-2">
           Add at least one active option leg to see the Strategy Chart.
         </div>
       </div>
@@ -443,21 +450,21 @@ export default function StrategyChartTab({
         chartData ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
             <div>
-              <span className="text-muted-foreground">Spot </span>
-              <span className="font-medium" style={{ color: colors.underlying }}>
+              <span className="text-text-3">Spot </span>
+              <span className="font-mono font-medium" style={{ color: colors.underlying }}>
                 {money(chartData.underlying_ltp)}
               </span>
             </div>
             <div>
-              <span className="text-muted-foreground">Entry {tagLabel} </span>
-              <span className="font-medium" style={{ color: colors.combined }}>
+              <span className="text-text-3">Entry {tagLabel} </span>
+              <span className="font-mono font-medium" style={{ color: colors.combined }}>
                 {money(chartData.entry_abs_premium)}
               </span>
             </div>
             {point ? (
               <div>
-                <span className="text-muted-foreground">Current </span>
-                <span className="font-semibold" style={{ color: colors.combined }}>
+                <span className="text-text-3">Current </span>
+                <span className="font-mono font-semibold" style={{ color: colors.combined }}>
                   {money(livePremium ?? point.combined_premium)}
                 </span>
               </div>
@@ -467,18 +474,14 @@ export default function StrategyChartTab({
       }
       notices={
         <>
-          {loadError ? (
-            <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-[11px] text-red-700 dark:text-red-400">
-              {loadError}
-            </div>
-          ) : null}
+          {loadError ? <div className={noticeClass('loss')}>{loadError}</div> : null}
           {hasFuturesLeg ? (
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-400">
+            <div className={noticeClass('warning')}>
               Futures legs are excluded from the combined premium: price levels are not premia.
             </div>
           ) : null}
           {chartData && !chartData.underlying_available ? (
-            <div className="rounded-md border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-[11px] text-blue-700 dark:text-blue-400">
+            <div className={noticeClass('info')}>
               Your broker does not return {interval} candles for the underlying index, so only the
               strategy premium is drawn. Try a coarser interval to see the underlying overlay.
             </div>
@@ -530,11 +533,14 @@ function LegendToggle({
       aria-pressed={on}
       title={on ? `Hide ${label}` : `Show ${label}`}
       className={cn(
-        'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors',
-        on ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'
+        'flex min-h-11 items-center gap-1.5 rounded-sm px-2 text-xs transition-colors md:min-h-6',
+        on ? 'bg-raised text-foreground' : 'text-text-3 hover:text-text-2'
       )}
     >
-      <span className="inline-block h-0.5 w-5 rounded" style={{ backgroundColor: color }} />
+      <span
+        className={cn('inline-block h-0.5 w-5', !on && 'opacity-50')}
+        style={{ backgroundColor: color }}
+      />
       {label}
     </button>
   )

@@ -144,7 +144,9 @@ describe('ManualLegBuilder listed contracts', () => {
       />
     )
 
-    expect(await screen.findAllByText('₹140.00')).toHaveLength(2)
+    // v3 shows the LTP once, in the header, at every width; the phone-only
+    // copy in the footer was a layout duplicate and is gone.
+    expect(await screen.findByText('₹140.00')).toBeInTheDocument()
     expect(screen.getByText('NIFTY13AUG2624600CE')).toBeVisible()
     expect(resolveContract).toHaveBeenCalledTimes(1)
 
