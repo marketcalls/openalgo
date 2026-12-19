@@ -208,3 +208,28 @@ def test_the_issue_633_answer_reads_its_positions(no_master_contract):
         "-300",
     )
     assert row["average_price"] == "116.08"
+
+
+
+# Issue #2547: XTS answers an overlapping position read with HTTP 429 and wraps the
+# refusal in {"err": true, "data": {...}}, so the broker's own sentence is nested.
+WRAPPED_RATE_LIMIT = {
+    "err": True,
+    "data": {
+        "type": "error",
+        "code": "e-apirl-0004",
+        "description": "abc_def have reached max limit for GET /portfolio/positions  to call this api.",
+        "result": None,
+    },
+}
+
+
+@pytest.mark.parametrize("broker", BROKERS)
+def test_a_wrapped_refusal_keeps_the_brokers_own_sentence(broker):
+    od = _module(broker)
+
+    with pytest.raises(ValueError) as refused:
+        od.transform_positions_data(od.map_position_data(WRAPPED_RATE_LIMIT))
+
+    assert "did not return your positions" in str(refused.value)
+    assert "reached max limit" in str(refused.value)
