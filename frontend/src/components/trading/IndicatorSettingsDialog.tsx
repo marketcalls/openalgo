@@ -42,7 +42,7 @@ import { isScriptInstance } from '@/lib/trading/openscriptFiles'
 import { scriptIntervalChoices } from '@/lib/trading/openscriptIntervals'
 import type { IndicatorField, IndicatorSettingsRequest, InputPick } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
-import { CloseButton, SelectCaret } from './dialogs/DialogParts'
+import { CloseButton } from './dialogs/DialogParts'
 import {
   BODY,
   FIELD,
@@ -63,6 +63,7 @@ import {
   tabClass,
 } from './dialogs/dialogLook'
 import { PlotStyleRow } from './PlotStyleRow'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { TickBox } from './TickBox'
 
 type BarSource = NonNullable<IndicatorSettingsRequest['barSource']>
@@ -144,9 +145,6 @@ const TEXT_TYPES = new Set(['text', 'time'])
 const TEXT_PLACEHOLDER: Record<string, string | undefined> = {
   time: 'YYYY-MM-DD HH:MM',
 }
-
-/** Shared control chrome: the dense forms' 28 high field box. */
-export const CONTROL = FIELD
 
 /** Input types drawn by a control of their own rather than the number box. */
 const NOT_NUMBER = new Set(['boolean', 'color', 'source', 'select', 'interval', ...TEXT_TYPES])
@@ -609,14 +607,14 @@ export function SettingsField({
             value: o,
           }))
     return row(
-      <div className="relative w-full min-w-0">
+      <SelectFrame className="w-full">
         <select
           id={id}
           disabled={off}
           value={String(value ?? '')}
           onChange={(e) => onChange(e.target.value)}
           aria-describedby={helpId}
-          className={cn(CONTROL, 'w-full cursor-pointer appearance-none truncate pr-6')}
+          className={cn(FIELD, FRAMED_SELECT, 'cursor-pointer truncate')}
         >
           {opts.map((o) => (
             <option key={o.value} value={o.value}>
@@ -624,8 +622,7 @@ export function SettingsField({
             </option>
           ))}
         </select>
-        <SelectCaret />
-      </div>
+      </SelectFrame>
     )
   }
 
@@ -642,7 +639,7 @@ export function SettingsField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={TEXT_PLACEHOLDER[field.type]}
         aria-describedby={helpId}
-        className={cn(CONTROL, 'w-full min-w-0 font-mono')}
+        className={cn(FIELD, 'w-full min-w-0 font-mono')}
       />
     )
   }
@@ -671,7 +668,7 @@ export function SettingsField({
   return row(
     <div
       className={cn(
-        CONTROL,
+        FIELD,
         // The box takes the field's look and its focus outline; the input in
         // it draws nothing of its own. FIELD's outline is keyed to the box's
         // own focus, which a div never has, so the box draws it while the

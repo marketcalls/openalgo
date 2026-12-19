@@ -4,7 +4,6 @@ import type { QuotesData } from '@/api/trading'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
-import { Skeleton } from '@/components/ui/skeleton'
 import { TableCell, TableHead, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 import { RULE } from './bookStyles'
@@ -207,41 +206,6 @@ export function BookError({ message }: { message: string }) {
       <CircleAlert aria-hidden="true" className="text-loss size-6" />
       <p className="text-foreground text-sm leading-5">{message}</p>
     </div>
-  )
-}
-
-/** Placeholder rows while the first read is on its way, one block per column. */
-export function SkeletonRows({
-  rows,
-  widths,
-  rowClassName,
-}: {
-  rows: number
-  /** One width class per column, in column order. */
-  widths: string[]
-  rowClassName?: string
-}) {
-  return (
-    <>
-      {Array.from({ length: rows }, (_, row) => (
-        // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows carry no data and never reorder
-        <TableRow
-          key={row}
-          aria-hidden="true"
-          className={cn(
-            'hover:bg-transparent max-md:flex max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-3 max-md:[&>td]:p-0! max-md:[&>td:nth-child(n+4)]:hidden',
-            rowClassName
-          )}
-        >
-          {widths.map((width, column) => (
-            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- one placeholder per fixed column
-            <TableCell key={column}>
-              <Skeleton className={cn('h-3', width)} />
-            </TableCell>
-          ))}
-        </TableRow>
-      ))}
-    </>
   )
 }
 

@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
+import { CloseButton } from './dialogs/DialogParts'
 import { MarketDepthPanel } from './MarketDepthPanel'
 import { QuoteHeader } from './QuoteHeader'
 
@@ -725,15 +726,7 @@ export function PlaceOrderDialog({
             {appMode === 'live' ? 'Live' : 'Analyze'}
           </span>
           <DialogClose asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-11 md:size-9 xl:size-7"
-            >
-              <ChromeIcon id="close" size={16} />
-              <span className="sr-only">Close</span>
-            </Button>
+            <CloseButton />
           </DialogClose>
         </DialogHeader>
 

@@ -1,7 +1,6 @@
 import { isPlainSymbol, parseExpression } from 'openalgo-charts/transform'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
@@ -9,6 +8,7 @@ import { ChromeIcon } from '@/lib/trading/glyphs'
 import { SEARCH_INPUT_ATTR } from '@/lib/trading/quickEntry'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
 
 /**
  * The operator keypad, in the order it is drawn. `1/` wraps the whole box
@@ -490,15 +490,7 @@ export function SymbolSearchDialog({
         <div className="flex shrink-0 items-center justify-between gap-3 pt-4 pr-4 pb-3 pl-5">
           <DialogTitle className="leading-6">{title}</DialogTitle>
           <DialogClose asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-11 md:size-9 xl:size-7"
-            >
-              <ChromeIcon id="close" size={16} />
-              <span className="sr-only">Close</span>
-            </Button>
+            <CloseButton />
           </DialogClose>
         </div>
 

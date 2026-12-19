@@ -24,13 +24,6 @@ export const PANEL_HEAD = `flex h-9 shrink-0 items-center gap-2 border-b border-
  */
 export const PILL_PLATE = 'rounded-full bg-raised px-2 py-0.5'
 
-/** Side, not outcome: buy blue, sell orange, anything else neutral. */
-export function sideVariant(action: string): 'buy' | 'sell' | 'secondary' {
-  if (action === 'BUY') return 'buy'
-  if (action === 'SELL') return 'sell'
-  return 'secondary'
-}
-
 export type ConsoleTone = 'info' | 'success' | 'error' | 'data' | 'warn'
 
 /** No green where nothing was made: a success line reads in text colour. */

@@ -105,17 +105,6 @@ export const TAG = cn(
 export const COUNT = badgeVariants({ variant: 'count' })
 
 /**
- * The mode plate: solid ink in Live, a dashed accent outline on the soft
- * accent in Analyzer, the same plate the toolbar's account controls draw.
- */
-export function modePlate(live: boolean) {
-  return cn(
-    'inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 font-mono text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap uppercase',
-    live ? 'border-ink bg-ink text-on-ink' : 'border-dashed border-brand bg-brand-soft text-brand'
-  )
-}
-
-/**
  * An underline tab in a panel's tab band: 12 / 500, the current one in text
  * colour over a 2px accent rule that sits on the band's own hairline.
  */

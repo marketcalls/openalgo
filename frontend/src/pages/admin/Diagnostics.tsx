@@ -11,6 +11,7 @@ import {
 import type * as React from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { adminApi } from '@/api/admin'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -333,14 +334,13 @@ export default function Diagnostics() {
         >
           <div>
             <div className={MICRO}>Trading Mode</div>
-            {/* Analyzer draws the mode as the dashed accent plate the top bar uses. */}
+            {/* Analyzer draws the mode as the plate the top bar wears. */}
             <div
-              className={cn(
-                'font-mono font-semibold',
+              className={
                 isAnalyze
-                  ? 'border-brand bg-brand-soft text-brand mt-0.5 inline-block rounded-sm border border-dashed px-1.5 text-sm leading-5'
-                  : 'text-foreground text-lg leading-6'
-              )}
+                  ? cn(MODE_PLATE, 'h-6 px-2')
+                  : 'text-foreground font-mono text-lg leading-6 font-semibold'
+              }
             >
               {info.mode.label}
             </div>

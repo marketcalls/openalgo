@@ -26,7 +26,7 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY } from '@/lib/breakpoints'
-import { CHARGE_WORDS, describePlan, type Money, pnlColor } from '@/lib/sandboxCharges'
+import { CHARGE_WORDS, describePlan, type Money, moneyOf, pnlColor } from '@/lib/sandboxCharges'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -96,7 +96,7 @@ function isPositive(value: string): boolean {
 
 export default function SandboxCalculator() {
   const { user } = useAuthStore()
-  const money = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
+  const money = useMemo(() => moneyOf(makeFormatCurrency(user?.broker)), [user?.broker])
   const settings = useQuery({ queryKey: CHARGE_SETTINGS_KEY, queryFn: sandboxChargesApi.settings })
   const [tab, setTab] = useState(INDIAN_TABS[0].key)
   // Below 768 the plan link leaves the band: the section nav's Charges covers it.

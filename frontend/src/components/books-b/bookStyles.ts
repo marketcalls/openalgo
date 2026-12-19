@@ -24,6 +24,13 @@ export const REFLOW_ROW =
   'max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-2 max-md:gap-y-1 max-md:px-3 max-md:py-2.5 max-md:[&>td]:p-0! max-md:before:basis-full max-md:after:basis-full'
 
 /**
+ * A placeholder row below 768, on wrapping lines as a book row is, with only
+ * its first three blocks.
+ */
+export const SKELETON_REFLOW_ROW =
+  'max-md:flex max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-3 max-md:[&>td]:p-0! max-md:[&>td:nth-child(n+4)]:hidden'
+
+/**
  * Below 768 the header row is a sort bar: the sortable labels only. Each
  * header cell fills the bar, so its tap target is 44 high above the hairline.
  */

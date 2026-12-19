@@ -1,6 +1,8 @@
 import { Activity, Briefcase, Calendar, type LucideIcon, Package } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { SideTag } from '@/components/trading/dock/cells'
 import { Badge } from '@/components/ui/badge'
+import { CodeTag } from '@/components/ui/data-parts'
 import { EmptyState } from '@/components/ui/empty-state'
 import {
   Table,
@@ -10,37 +12,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import type { Money } from '@/lib/sandboxCharges'
 import { cn } from '@/lib/utils'
-import {
-  type DailyPnL,
-  getPnLColor,
-  type Holding,
-  type Money,
-  type Position,
-  type Trade,
-} from './pnlTypes'
+import { type DailyPnL, getPnLColor, type Holding, type Position, type Trade } from './pnlTypes'
 import { FIGURE, INSET } from './sandboxLook'
-
-/** A code such as NSE or MIS: a neutral mono tag. */
-function CodeTag({ children }: { children: ReactNode }) {
-  return (
-    <Badge variant="secondary" className="font-mono">
-      {children}
-    </Badge>
-  )
-}
-
-/** BUY and SELL are sides, so they take the side tones. */
-function SideTag({ action }: { action: string }) {
-  return (
-    <Badge
-      variant={action === 'BUY' ? 'buy' : 'sell'}
-      className={cn('font-mono', action === 'BUY' ? 'bg-buy text-on-fill' : 'bg-sell text-on-fill')}
-    >
-      {action}
-    </Badge>
-  )
-}
 
 interface Fact {
   label: string

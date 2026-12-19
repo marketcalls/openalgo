@@ -8,6 +8,7 @@
  * chart beside two small ones, is drawn as it will sit.
  */
 import type { LayoutPreset } from '@/lib/chart/layouts'
+import { LINE_PX } from '@/lib/trading/glyphs'
 
 /** The frame inside the 20 by 16 glyph box. */
 const X0 = 1.5
@@ -74,7 +75,8 @@ export function LayoutGlyph({ preset }: { preset: LayoutPreset }) {
       height={16}
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.3}
+      // One viewBox unit to the pixel, so the engine's line is the stroke as it is.
+      strokeWidth={LINE_PX}
       aria-hidden="true"
       className="shrink-0 text-current"
       style={BOX}

@@ -1,14 +1,14 @@
 /**
  * The look the chart's own short forms share: chart settings, the Renko and
- * point and figure form, a study's settings, the study picker and the chart
- * data download.
+ * point and figure form, a study's settings, the study picker, the chart data
+ * download and a drawing's text.
  *
  * They are drawn over the pane they belong to rather than portalled, so each
  * brings its own scrim, panel, header, tab strip and footer. Written once here
- * so the five read as one family, and so a change to that family is an edit
+ * so they read as one family, and so a change to that family is an edit
  * in one place. Every colour is a theme token, so the three looks follow.
- * The two drawn parts, the close button and the select caret, are in
- * `DialogParts.tsx`, so this file holds class strings only.
+ * The close button is drawn in `DialogParts.tsx` and a select's caret by
+ * `shell/SelectFrame.tsx`, so this file holds class strings only.
  *
  * Below 768 every control a finger presses reaches 44, the terminal's touch
  * height, while the drawn size on a desktop stays the dense one.

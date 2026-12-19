@@ -2,7 +2,7 @@ import { Inbox } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { signTone } from '@/components/books-a/bookStyles'
 import { statusTone } from '@/components/trading/dock/blotter'
-import { STATUS_VARIANT } from '@/components/trading/dock/cells'
+import { SideTag, STATUS_VARIANT } from '@/components/trading/dock/cells'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -49,15 +49,6 @@ function tradeAvgPrice(t: Trade): string {
   return avg ? avg.toFixed(priceDecimals(t.exchange)) : MISSING
 }
 
-/** BUY on the buy tone, anything else on the sell tone. */
-function SideTag({ side }: { side: string }) {
-  return (
-    <Badge variant={side === 'BUY' ? 'buy' : 'sell'} className="font-mono">
-      {side}
-    </Badge>
-  )
-}
-
 /** A position's side; a flat row has none. */
 function PositionSide({ side }: { side: ScalpingPositionRow['side'] }) {
   if (side === '-') {
@@ -67,7 +58,7 @@ function PositionSide({ side }: { side: ScalpingPositionRow['side'] }) {
       </Badge>
     )
   }
-  return <SideTag side={side} />
+  return <SideTag action={side} />
 }
 
 function Empty({ children }: { children: ReactNode }) {
@@ -324,7 +315,7 @@ function OrdersTable({ orders }: { orders: Order[] }) {
               {o.symbol}
             </TableCell>
             <TableCell className="py-1">
-              <SideTag side={o.action} />
+              <SideTag action={o.action} />
             </TableCell>
             <TableCell className={cn(NUM, 'py-1')}>{o.quantity}</TableCell>
             <TableCell className="py-1 font-mono text-xs text-text-2">{o.pricetype}</TableCell>
@@ -357,7 +348,7 @@ function OrdersList({ orders }: { orders: Order[] }) {
           <div className="flex items-center justify-between gap-3">
             <span className="flex min-w-0 items-center gap-2">
               <span className={ROW_SYMBOL}>{o.symbol}</span>
-              <SideTag side={o.action} />
+              <SideTag action={o.action} />
             </span>
             <Badge variant={STATUS_VARIANT[statusTone(o.order_status)]}>{o.order_status}</Badge>
           </div>
@@ -398,7 +389,7 @@ function TradesTable({ trades }: { trades: Trade[] }) {
               {t.symbol}
             </TableCell>
             <TableCell className="py-1">
-              <SideTag side={t.action} />
+              <SideTag action={t.action} />
             </TableCell>
             <TableCell className={cn(NUM, 'py-1')}>{t.quantity}</TableCell>
             <TableCell className={cn(NUM, 'py-1', !Number(t.average_price) && 'text-text-3')}>
@@ -430,7 +421,7 @@ function TradesList({ trades }: { trades: Trade[] }) {
           <div className="flex items-center justify-between gap-3">
             <span className="flex min-w-0 items-center gap-2">
               <span className={ROW_SYMBOL}>{t.symbol}</span>
-              <SideTag side={t.action} />
+              <SideTag action={t.action} />
             </span>
             <Fig label="Avg Price">{tradeAvgPrice(t)}</Fig>
           </div>

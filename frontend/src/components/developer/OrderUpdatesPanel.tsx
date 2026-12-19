@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import { statusTone } from '@/components/trading/dock/blotter'
-import { STATUS_VARIANT } from '@/components/trading/dock/cells'
+import { SideTag, STATUS_VARIANT } from '@/components/trading/dock/cells'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,7 +12,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
-import { PANEL_HEAD, sideVariant } from './streamStyles'
+import { PANEL_HEAD } from './streamStyles'
 
 /** The fields of one order event the table shows. */
 export interface OrderUpdateView {
@@ -208,11 +208,7 @@ export function OrderUpdatesPanel<T extends OrderUpdateView>({
                       </span>
                     </TableCell>
                     <TableCell className="@max-[52rem]:order-[2]">
-                      {u.action && (
-                        <Badge variant={sideVariant(u.action)} className="font-mono">
-                          {u.action}
-                        </Badge>
-                      )}
+                      {u.action && <SideTag action={u.action} />}
                     </TableCell>
                     <TableCell className="text-text-2 @max-[52rem]:order-[5] @max-[52rem]:font-mono">
                       {u.pricetype}

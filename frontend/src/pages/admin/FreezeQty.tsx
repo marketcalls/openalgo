@@ -12,6 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { CodeTag, SkeletonRows } from '@/components/ui/data-parts'
 import {
   Dialog,
   DialogContent,
@@ -47,16 +48,12 @@ import {
   AdminSummaryStrip,
   BAND_BUTTON,
   BackArrow,
-  ExchangeTag,
+  FIELD,
   ROW_ICON,
-  SkeletonRows,
   TABLE_INSET,
 } from './AdminParts'
 
 const EXCHANGES = ['NFO', 'BFO', 'CDS', 'MCX']
-
-/** Dialog fields reach 44 on phones. */
-const FIELD = 'max-md:h-11!'
 
 type FreezeRowProps = {
   entry: FreezeQty
@@ -85,7 +82,7 @@ function FreezeRow({
   return (
     <TableRow className={cn('md:[&>td]:py-1', editing && 'bg-raised hover:bg-raised')}>
       <TableCell className="max-md:pr-1 max-md:py-1">
-        <ExchangeTag code={entry.exchange} />
+        <CodeTag>{entry.exchange}</CodeTag>
       </TableCell>
       <TableCell className="truncate font-mono font-medium max-md:w-full max-md:py-1">
         {entry.symbol}

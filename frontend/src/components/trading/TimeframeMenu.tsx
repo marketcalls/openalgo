@@ -12,6 +12,7 @@ import { ensureCalendarIntervals } from '@/lib/chart/intervalRegistry'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { IntervalGroup } from '@/lib/trading/intervals'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
 import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { TB_HIT } from './toolbarStyles'
 
@@ -360,14 +361,7 @@ function CustomIntervalDialog({
       >
         <div className="flex items-center justify-between gap-3 pt-4 pr-4 pb-2 pl-5">
           <DialogTitle>Add custom interval</DialogTitle>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-md text-text-2 transition-colors duration-120 ease-out hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-pressed motion-reduce:transition-none max-md:size-11"
-          >
-            <ChromeIcon id="close" size={16} />
-          </button>
+          <CloseButton onClick={onClose} />
         </div>
         <DialogDescription className="sr-only">
           Choose the interval type and a positive whole number.

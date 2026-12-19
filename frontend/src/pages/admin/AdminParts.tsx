@@ -1,16 +1,14 @@
 import { ArrowLeft } from 'lucide-react'
 import type * as React from 'react'
 import { Link } from 'react-router'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { TableCell, TableRow } from '@/components/ui/table'
 import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /*
- * The parts the seven admin pages share (the band, the summary strip and the
+ * The parts the admin pages share (the band, the summary strip and the
  * section panels they sit in). Layout only: every page keeps its own data,
  * requests and handlers.
  */
@@ -24,6 +22,9 @@ export const MICRO =
 
 /** A page action: 44 on phones, 36 on tablets, 32 on desktop. */
 export const BAND_BUTTON = 'h-11 px-[15px] md:h-9 xl:h-8 xl:px-[11px]'
+
+/** Dialog fields reach 44 on phones. */
+export const FIELD = 'max-md:h-11!'
 
 /** An icon action inside a row: a 44 target on phones, drawn at 24 from 768. */
 export const ROW_ICON = "size-11 md:size-6 [&_svg:not([class*='size-'])]:size-4"
@@ -103,7 +104,7 @@ export function AdminBand({ back, description, actions, className }: AdminBandPr
   )
 }
 
-/** The labelled "Back" button the newer admin pages carry. */
+/** The way back to the hub as the arrow with its word, "Back", beside it. */
 export function BackToAdmin() {
   return (
     <Button asChild variant="ghost" size="sm" className="h-11 md:h-7">
@@ -114,7 +115,7 @@ export function BackToAdmin() {
   )
 }
 
-/** The arrow back to the hub on the pages that draw it without a word. */
+/** The way back to the hub as the arrow alone, named for assistive technology. */
 export function BackArrow() {
   return (
     <Button asChild variant="ghost" size="icon-sm" className="size-11 md:size-7">
@@ -205,48 +206,5 @@ export function AdminSummaryStrip({ items, loading }: { items: SummaryItem[]; lo
         </div>
       ))}
     </dl>
-  )
-}
-
-/** An exchange code as sent: a neutral mono tag, filled or outlined. */
-export function ExchangeTag({
-  code,
-  outline = false,
-  className,
-}: {
-  code: string
-  outline?: boolean
-  className?: string
-}) {
-  return (
-    <Badge variant={outline ? 'outline' : 'secondary'} className={cn('font-mono', className)}>
-      {code}
-    </Badge>
-  )
-}
-
-/** Placeholder rows in the loaded table's shape while the first answer is out. */
-export function SkeletonRows({
-  rows,
-  widths,
-  className,
-}: {
-  rows: number
-  /** One Tailwind width per column. */
-  widths: string[]
-  className?: string
-}) {
-  return (
-    <>
-      {Array.from({ length: rows }, (_, row) => (
-        <TableRow key={row} aria-hidden="true" className={cn('hover:bg-transparent', className)}>
-          {widths.map((width, column) => (
-            <TableCell key={column}>
-              <Skeleton className={cn('h-3.5', width)} />
-            </TableCell>
-          ))}
-        </TableRow>
-      ))}
-    </>
   )
 }

@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY } from '@/lib/breakpoints'
-import { CHARGE_WORDS } from '@/lib/sandboxCharges'
+import { CHARGE_WORDS, moneyOf } from '@/lib/sandboxCharges'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
@@ -37,7 +37,7 @@ function draftFrom(settings: ChargeSettings): Draft {
 
 export default function SandboxCommissions() {
   const { user } = useAuthStore()
-  const money = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
+  const money = useMemo(() => moneyOf(makeFormatCurrency(user?.broker)), [user?.broker])
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const requested = searchParams.get('tab') as TabName | null

@@ -5,9 +5,9 @@ import { COMPARISON_SCALES, type ComparisonScale } from '@/lib/trading/compariso
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { SearchRow, TerminalComparisonState } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
-import { SelectCaret } from './dialogs/DialogParts'
 import { FIELD } from './dialogs/dialogLook'
 import { SymbolSearchDialog } from './SymbolSearchDialog'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { Tip } from './Tip'
 import { MenuChevron, TB_BTN, TB_COUNT, TB_LABEL_WIDE } from './toolbarStyles'
 
@@ -133,13 +133,13 @@ export function ComparisonMenu({
           <div className="space-y-1">
             <label className="flex items-center justify-between gap-3 text-xs leading-4 font-medium text-foreground">
               Scale
-              <span className="relative w-40 shrink-0">
+              <SelectFrame className="w-40 shrink-0">
                 <select
                   aria-label="Comparison scale"
                   aria-describedby={hintId}
                   value={state.mode}
                   onChange={(event) => onModeChange(event.target.value as ComparisonScale)}
-                  className={cn(FIELD, 'w-full cursor-pointer appearance-none truncate pr-6')}
+                  className={cn(FIELD, FRAMED_SELECT, 'cursor-pointer truncate')}
                 >
                   {COMPARISON_SCALES.map((item) => (
                     <option key={item.value} value={item.value}>
@@ -147,8 +147,7 @@ export function ComparisonMenu({
                     </option>
                   ))}
                 </select>
-                <SelectCaret />
-              </span>
+              </SelectFrame>
             </label>
             <p id={hintId} className="text-xs leading-4 text-text-3">
               {scale.hint}

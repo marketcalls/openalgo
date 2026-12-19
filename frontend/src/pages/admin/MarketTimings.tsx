@@ -2,6 +2,7 @@ import { Pencil, Save, Search, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { adminApi } from '@/api/admin'
 import { Button } from '@/components/ui/button'
+import { CodeTag, SkeletonRows } from '@/components/ui/data-parts'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -20,11 +21,9 @@ import {
   AdminPage,
   AdminPanel,
   BackArrow,
-  ExchangeTag,
   PanelNote,
   ROW_ICON,
   RULE,
-  SkeletonRows,
   TABLE_INSET,
 } from './AdminParts'
 
@@ -37,7 +36,7 @@ function SessionRows({ timings }: { timings: TodayTiming[] }) {
           key={timing.exchange}
           className="border-grid flex min-h-9 items-center justify-between gap-3 border-b px-(--card-pad) py-1 last:border-b-0 md:min-h-7"
         >
-          <ExchangeTag code={timing.exchange} />
+          <CodeTag>{timing.exchange}</CodeTag>
           <span className="font-mono text-sm leading-5 font-medium tabular-nums">
             {timing.start_time} - {timing.end_time}
           </span>
@@ -227,7 +226,7 @@ export default function MarketTimingsPage() {
                       )}
                     >
                       <TableCell>
-                        <ExchangeTag code={timing.exchange} />
+                        <CodeTag>{timing.exchange}</CodeTag>
                       </TableCell>
                       <TableCell>
                         {editingExchange === timing.exchange ? (

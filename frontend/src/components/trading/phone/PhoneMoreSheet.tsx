@@ -1,7 +1,7 @@
-import { Bot, FileCode2, FlaskConical, type LucideIcon, Shapes, Table2 } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { DOCK_TABS, type DockTab } from '@/components/trading/dock/dockState'
-import type { PanelId } from '@/components/trading/RightRail'
+import { type PanelId, RAIL_PANELS } from '@/components/trading/railPanels'
 import {
   Sheet,
   SheetContent,
@@ -10,8 +10,8 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
+import { TerminalGlyph } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
-import { PhoneGlyph } from './PhoneGlyph'
 import { SHEET_GROUP, SHEET_HEADER, SHEET_ROW, SHEET_ROW_IDLE, SHEET_ROW_ON } from './phoneStyles'
 
 interface Entry {
@@ -20,23 +20,11 @@ interface Entry {
 }
 
 /**
- * Every side panel but the watchlist, which has a tab of its own, in the
- * right rail's order and with its names and glyphs. A record rather than a
- * list, so a panel added to the rail fails the type check here until the
- * phone can open it too.
+ * Every side panel but the watchlist, which has a tab of its own, read from
+ * the right rail's own list: its order, names and glyphs, so a panel added to
+ * the rail opens on a phone too, and a renamed one reads the same on both.
  */
-const PANELS = {
-  options: { label: 'Option chain', icon: Table2 },
-  objects: { label: 'Objects', icon: Shapes },
-  alerts: { label: 'Alerts', icon: 'bell' },
-  data: { label: 'Data window', icon: 'crosshair' },
-  scripts: { label: 'Scripts', icon: FileCode2 },
-  backtest: { label: 'Backtest', icon: FlaskConical },
-  strategies: { label: 'Strategies', icon: 'trading' },
-  agent: { label: 'Agent', icon: Bot },
-} satisfies Record<Exclude<PanelId, 'watchlist'>, Entry>
-
-const PANEL_ORDER = Object.keys(PANELS) as (keyof typeof PANELS)[]
+const PANELS = RAIL_PANELS.filter((entry) => entry.id !== 'watchlist')
 
 /** The books the tab bar has no tab for, named as the dock names them, in the engine's glyphs. */
 const BOOK_ICONS = {
@@ -88,7 +76,7 @@ export function PhoneMoreSheet({
         }}
         className={cn(SHEET_ROW, current ? SHEET_ROW_ON : SHEET_ROW_IDLE)}
       >
-        <PhoneGlyph icon={entry.icon} size={20} />
+        <TerminalGlyph icon={entry.icon} size={20} />
         <span className="min-w-0 truncate">{entry.label}</span>
       </button>
     </li>
@@ -111,8 +99,8 @@ export function PhoneMoreSheet({
           Panels
         </p>
         <ul aria-label="Panels" className="grid grid-cols-2 gap-1 px-1">
-          {PANEL_ORDER.map((id) =>
-            row(id, PANELS[id], dock === null && panel === id, () => onPanel(id))
+          {PANELS.map((entry) =>
+            row(entry.id, entry, dock === null && panel === entry.id, () => onPanel(entry.id))
           )}
         </ul>
         <p aria-hidden="true" className={SHEET_GROUP}>

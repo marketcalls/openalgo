@@ -2,8 +2,8 @@ import { ClipboardList, type LucideIcon, TrendingUp } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { DockTab } from '@/components/trading/dock/dockState'
 import type { PanelId } from '@/components/trading/RightRail'
+import { TerminalGlyph } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
-import { PhoneGlyph } from './PhoneGlyph'
 import { PhoneMoreSheet } from './PhoneMoreSheet'
 import { TAB, TAB_BAR, TAB_IDLE, TAB_ON } from './phoneStyles'
 import { type PhoneView, phoneView, viewState } from './phoneViews'
@@ -74,7 +74,7 @@ export function PhoneTabBar({ panel, dock, onPanelChange, onDockChange }: Props)
               aria-current={view === current ? 'true' : undefined}
               className={cn(TAB, view === current ? TAB_ON : TAB_IDLE)}
             >
-              <PhoneGlyph icon={icon} size={20} />
+              <TerminalGlyph icon={icon} size={20} />
               <span className="text-xs leading-4 font-medium whitespace-nowrap">{label}</span>
             </button>
           )

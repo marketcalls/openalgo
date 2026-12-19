@@ -3,9 +3,11 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { DRAW_TOOL_METADATA } from '@/lib/trading/drawingToolMetadata'
-import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { DrawTextStyle } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
+import { FOOTER, FOOTER_ACTIONS, HEADER, PANEL, SCRIM, TITLE } from './dialogs/dialogLook'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { TickBox } from './TickBox'
 
 export interface TextRequest {
@@ -69,7 +71,7 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
 
   return (
     <div
-      className="absolute inset-0 z-40 flex items-center justify-center bg-[var(--scrim)]"
+      className={SCRIM}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="presentation"
     >
@@ -77,21 +79,10 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
           dialog: the body scrolls between the title and the buttons, so Ok and
           Cancel stay on screen. Its rows keep their height (no shrink), so the
           note field scrolls into view rather than being squeezed. */}
-      <div className="relative flex max-h-[calc(100%-1rem)] w-80 max-w-[calc(100%-2rem)] flex-col rounded-xl border border-line bg-overlay text-foreground shadow-overlay">
-        <div className="flex shrink-0 items-center pl-5 pr-14 pt-5">
-          <h3 className="min-w-0 truncate text-base font-semibold">
-            {DRAW_TOOL_METADATA[req.tool]?.name ?? 'Text'}
-          </h3>
-          {/* 32 on a desktop, 36 on a tablet and 44 on a phone, as every
-              dialog's close is, with its glyph level with the title. */}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="absolute right-2.5 top-2.5 inline-flex size-11 items-center justify-center rounded-md text-text-2 transition-colors duration-120 hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-pressed motion-reduce:transition-none md:right-3.5 md:top-3.5 md:size-9 xl:right-4 xl:top-4 xl:size-8"
-          >
-            <ChromeIcon id="close" />
-          </button>
+      <div className={cn(PANEL, 'w-80')}>
+        <div className={HEADER}>
+          <h3 className={TITLE}>{DRAW_TOOL_METADATA[req.tool]?.name ?? 'Text'}</h3>
+          <CloseButton onClick={onClose} />
         </div>
 
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 pb-5 pt-3 *:shrink-0">
@@ -104,12 +95,15 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
               aria-label="Font colour"
               className={swatch}
             />
-            <div className="relative">
+            <SelectFrame className="w-[68px] shrink-0">
               <select
                 value={v.fontSize}
                 onChange={(e) => set('fontSize', Number(e.target.value))}
                 aria-label="Font size"
-                className="h-7 w-[68px] cursor-pointer appearance-none rounded-md border border-edge bg-raised pl-2 pr-6 font-mono text-xs text-foreground outline-none transition-colors duration-120 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+                className={cn(
+                  'h-7 cursor-pointer rounded-md border border-edge bg-raised pl-2 font-mono text-xs text-foreground outline-none transition-colors duration-120 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+                  FRAMED_SELECT
+                )}
               >
                 {SIZES.map((n) => (
                   <option key={n} value={n}>
@@ -117,11 +111,7 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
                   </option>
                 ))}
               </select>
-              <ChromeIcon
-                id="chevron-down"
-                className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-text-3"
-              />
-            </div>
+            </SelectFrame>
             <button
               type="button"
               aria-label="Bold"
@@ -208,14 +198,15 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
           )}
         </div>
 
-        {/* A rule between parts of the panel, so it dashes in analyzer mode. */}
-        <div className="flex shrink-0 justify-end gap-2 border-t border-line px-5 py-3 [--tw-border-style:var(--rule-style)]">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="button" onClick={commit}>
-            Ok
-          </Button>
+        <div className={FOOTER}>
+          <div className={FOOTER_ACTIONS}>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={commit}>
+              Ok
+            </Button>
+          </div>
         </div>
       </div>
     </div>

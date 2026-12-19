@@ -46,6 +46,7 @@ import {
   startStrategy,
   strategyPositions,
 } from '@/api/openscriptRunner'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { type InputDeclaration, inputsOf, settingsFromForm } from '@/lib/trading/backtestInputs'
@@ -63,7 +64,6 @@ import {
   FIELD_SM,
   HELP,
   MICRO,
-  modePlate,
   NOTE,
   panelButton,
   RULE,
@@ -600,7 +600,7 @@ export function StrategiesPanel({ getChartContext }: Props) {
         <span
           // The same plate the toolbar's account controls wear, so the mode
           // reads as one thing wherever it is shown.
-          className={cn(modePlate(isLive), 'ml-auto')}
+          className={cn(MODE_PLATE, 'ml-auto h-5 px-1.5')}
           title={
             isLive
               ? 'Orders from a running strategy go to your broker'

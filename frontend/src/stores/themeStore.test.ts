@@ -26,7 +26,7 @@ describe('the saved accent', () => {
     expect(migrateAccent(42)).toBe('magenta')
   })
 
-  it('carries a theme saved before v3 across with the side rail', () => {
+  it('reads a stored theme with no navigation style as the side rail', () => {
     expect(migrateThemeState({ mode: 'dark', color: 'zinc', appMode: 'live' }, 0)).toEqual({
       mode: 'dark',
       color: 'ink',

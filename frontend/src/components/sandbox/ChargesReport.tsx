@@ -10,8 +10,8 @@ import {
   costReportKey,
   sandboxChargesApi,
 } from '@/api/sandbox-charges'
+import { SideTag } from '@/components/trading/dock/cells'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
@@ -26,8 +26,9 @@ import {
 } from '@/components/ui/table'
 import { type ChargeLine, chargeLinesFor, type Money } from '@/lib/sandboxCharges'
 import { cn } from '@/lib/utils'
-import { SandboxPanelHead, WrappingFigure } from './SandboxParts'
-import { FIGURE, INSET, MICRO, RULE } from './sandboxLook'
+import { FigureCell } from './PnLSummary'
+import { SandboxPanelHead } from './SandboxParts'
+import { FIGURE, INSET, RULE } from './sandboxLook'
 
 /** Today's date in the browser's own timezone, as the date input wants it. */
 function isoDate(date: Date): string {
@@ -41,18 +42,6 @@ function defaultRange(): { from: string; to: string } {
   const from = new Date(to)
   from.setDate(from.getDate() - 29)
   return { from: isoDate(from), to: isoDate(to) }
-}
-
-/** BUY and SELL are sides, so they take the side tones. */
-function SideTag({ action }: { action: string }) {
-  return (
-    <Badge
-      variant={action === 'BUY' ? 'buy' : 'sell'}
-      className={cn('font-mono', action === 'BUY' ? 'bg-buy text-on-fill' : 'bg-sell text-on-fill')}
-    >
-      {action}
-    </Badge>
-  )
 }
 
 /**
@@ -231,35 +220,39 @@ export function ReportTab({
                 crypto ? 'md:grid-cols-3' : 'md:grid-cols-6 xl:grid-cols-5'
               )}
             >
-              <SummaryCell
+              <FigureCell
                 label={crypto ? 'Total fees' : 'Total charges'}
-                value={money(data.totals.total_charges)}
-                note={share}
-                strong
+                text={money(data.totals.total_charges)}
+                caption={share}
+                size="xl"
                 className={cn('col-span-2', crypto ? 'md:col-span-1' : 'xl:col-span-1')}
               />
               {!crypto && (
-                <SummaryCell
+                <FigureCell
                   label="Brokerage"
-                  value={money(data.totals.brokerage)}
+                  text={money(data.totals.brokerage)}
+                  size="lg"
                   className="md:col-span-2 xl:col-span-1"
                 />
               )}
               {!crypto && (
-                <SummaryCell
+                <FigureCell
                   label="Statutory charges"
-                  value={money(statutory)}
+                  text={money(statutory)}
+                  size="lg"
                   className="md:col-span-2 xl:col-span-1"
                 />
               )}
-              <SummaryCell
+              <FigureCell
                 label="Turnover"
-                value={money(data.totals.turnover)}
+                text={money(data.totals.turnover)}
+                size="lg"
                 className={cn(!crypto && 'md:col-span-3 xl:col-span-1')}
               />
-              <SummaryCell
+              <FigureCell
                 label="Trades"
-                value={String(data.totals.trades)}
+                text={String(data.totals.trades)}
+                size="lg"
                 className={cn(!crypto && 'md:col-span-3 xl:col-span-1')}
               />
             </div>
@@ -382,47 +375,6 @@ export function ReportTab({
           </div>
         </>
       )}
-    </div>
-  )
-}
-
-/**
- * A figure of the summary strip. Its label, value and note share one parent. A
- * figure too wide for its cell wraps rather than hiding digits behind an ellipsis.
- */
-function SummaryCell({
-  label,
-  value,
-  note,
-  strong,
-  className,
-}: {
-  label: string
-  value: string
-  note?: string
-  strong?: boolean
-  /** The cell's span on the strip's grid. */
-  className?: string
-}) {
-  return (
-    <div
-      className={cn(
-        'flex min-w-0 flex-col gap-1 border-r border-b px-3 py-3 xl:px-4',
-        RULE,
-        className
-      )}
-    >
-      <div className={MICRO}>{label}</div>
-      <div
-        className={cn(
-          FIGURE,
-          'font-medium [overflow-wrap:anywhere]',
-          strong ? 'text-2xl leading-8 xl:text-3xl xl:leading-9' : 'text-xl leading-7'
-        )}
-      >
-        <WrappingFigure text={value} />
-      </div>
-      {note && <div className="text-text-3 text-xs leading-4">{note}</div>}
     </div>
   )
 }

@@ -29,8 +29,9 @@ import { Button } from '@/components/ui/button'
 import type { ChartSettingsPairField, ChartSettingsRequest } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { ColorPairRow } from './ChartSettingsDialog'
-import { CloseButton, SelectCaret } from './dialogs/DialogParts'
+import { CloseButton } from './dialogs/DialogParts'
 import {
+  FIELD,
   FOOTER,
   FOOTER_ACTIONS,
   HEADER,
@@ -43,7 +44,7 @@ import {
   TOUCH,
   TOUCH_BUTTON,
 } from './dialogs/dialogLook'
-import { CONTROL } from './IndicatorSettingsDialog'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 type Value = string | number | boolean
 export type BoxChartType = 'renko' | 'point-figure'
@@ -344,7 +345,7 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
                 aria-invalid={sizeError ? true : undefined}
                 aria-describedby={sizeError ? `${id}-size-error` : undefined}
                 className={cn(
-                  CONTROL,
+                  FIELD,
                   'w-full min-w-0 text-right font-mono tabular-nums',
                   sizeError && 'border-loss'
                 )}
@@ -381,7 +382,7 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
                   aria-invalid={lengthError ? true : undefined}
                   aria-describedby={lengthError ? `${id}-length-error` : undefined}
                   className={cn(
-                    CONTROL,
+                    FIELD,
                     'w-full min-w-0 text-right font-mono tabular-nums',
                     lengthError && 'border-loss'
                   )}
@@ -489,16 +490,15 @@ function Select({
   children: ReactNode
 }) {
   return (
-    <div className="relative w-full min-w-0">
+    <SelectFrame className="w-full">
       <select
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={cn(CONTROL, 'w-full cursor-pointer appearance-none truncate pr-6')}
+        className={cn(FIELD, FRAMED_SELECT, 'cursor-pointer truncate')}
       >
         {children}
       </select>
-      <SelectCaret />
-    </div>
+    </SelectFrame>
   )
 }

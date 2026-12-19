@@ -13,12 +13,13 @@ import {
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
-import { SkeletonRows, SummaryStrip } from '@/components/books-b/BookParts'
+import { SummaryStrip } from '@/components/books-b/BookParts'
 import {
   MICRO,
   MISSING,
   PHONE_TOOL,
   RULE,
+  SKELETON_REFLOW_ROW,
   sideVariant,
   TABLET_TOOL,
 } from '@/components/books-b/bookStyles'
@@ -38,6 +39,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
+import { SkeletonRows } from '@/components/ui/data-parts'
 import {
   Table,
   TableBody,
@@ -637,7 +639,8 @@ export default function ActionCenterPage() {
             {isLoading ? (
               <SkeletonRows
                 rows={6}
-                rowClassName="h-12 max-xl:block max-xl:h-auto"
+                rowClassName={cn(SKELETON_REFLOW_ROW, 'h-12 max-xl:block max-xl:h-auto')}
+                blockClassName="h-3"
                 widths={[
                   'w-20',
                   'w-24',

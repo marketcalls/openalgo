@@ -14,6 +14,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { CodeTag, SkeletonRows } from '@/components/ui/data-parts'
 import {
   Dialog,
   DialogContent,
@@ -49,14 +50,10 @@ import {
   AdminSummaryStrip,
   BAND_BUTTON,
   BackArrow,
-  ExchangeTag,
+  FIELD,
   ROW_ICON,
-  SkeletonRows,
   TABLE_INSET,
 } from './AdminParts'
-
-/** Dialog fields reach 44 on phones. */
-const FIELD = 'max-md:h-11!'
 
 const HOLIDAY_TYPES = [
   { value: 'TRADING_HOLIDAY', label: 'Trading Holiday' },
@@ -443,7 +440,9 @@ export default function HolidaysPage() {
                         <span className="text-text-3 font-mono text-xs max-md:hidden">--</span>
                       ) : (
                         holiday.closed_exchanges.map((ex) => (
-                          <ExchangeTag key={ex} code={ex} outline className="max-md:order-5" />
+                          <CodeTag key={ex} outline className="max-md:order-5">
+                            {ex}
+                          </CodeTag>
                         ))
                       )}
                     </div>
@@ -587,7 +586,7 @@ export default function HolidaysPage() {
                         key={ex.exchange}
                         className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5 sm:flex-nowrap"
                       >
-                        <ExchangeTag code={ex.exchange} className="min-w-12" />
+                        <CodeTag className="min-w-12">{ex.exchange}</CodeTag>
                         <div className="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:basis-auto">
                           <Input
                             type="time"

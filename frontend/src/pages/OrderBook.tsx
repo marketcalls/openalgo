@@ -16,7 +16,6 @@ import {
   FilterDot,
   MarketData,
   PhoneLabel,
-  SkeletonRows,
   SortHead,
   StateRow,
   SummaryStrip,
@@ -33,6 +32,7 @@ import {
   PINNED_HEAD,
   REFLOW_ROW,
   RULE,
+  SKELETON_REFLOW_ROW,
   SORT_BAR_HIDE,
   SORT_BAR_ROW,
   sideVariant,
@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { SkeletonRows } from '@/components/ui/data-parts'
 import {
   Dialog,
   DialogContent,
@@ -737,6 +738,8 @@ export default function OrderBook() {
               {isLoading ? (
                 <SkeletonRows
                   rows={8}
+                  rowClassName={SKELETON_REFLOW_ROW}
+                  blockClassName="h-3"
                   widths={[
                     'w-28',
                     'w-9',

@@ -71,9 +71,6 @@ export interface SandboxData {
   trades: Trade[]
 }
 
-/** A money figure, or the missing-value dash when the server sent none. */
-export type Money = (value: number | null | undefined) => string
-
 /** Profit and loss take their tones; zero stays ink. */
 export function getPnLColor(value: number): string {
   if (value > 0) return 'text-profit'

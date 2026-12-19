@@ -3,12 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { type Figure, FigureLine, StatStrip } from '@/components/sandbox/PnLSummary'
 import { DailyView, HoldingsView, PositionsView, TradesView } from '@/components/sandbox/PnLViews'
-import {
-  getPnLColor,
-  type Money,
-  type SandboxData,
-  type Summary,
-} from '@/components/sandbox/pnlTypes'
+import { getPnLColor, type SandboxData, type Summary } from '@/components/sandbox/pnlTypes'
 import { SandboxBand, SandboxBandText, SandboxSectionNav } from '@/components/sandbox/SandboxParts'
 import {
   FIGURE,
@@ -23,6 +18,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { moneyOf } from '@/lib/sandboxCharges'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 
@@ -73,9 +69,7 @@ export default function SandboxPnL() {
     window.location.href = `/sandbox/mypnl/export/${type}`
   }
 
-  // A figure the server did not send reads as the missing-value dash, never 0.00.
-  const money: Money = (value) =>
-    value === undefined || value === null ? '--' : formatCurrency(value)
+  const money = moneyOf(formatCurrency)
 
   if (isLoading) {
     return (

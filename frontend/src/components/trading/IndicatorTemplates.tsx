@@ -15,8 +15,9 @@ import type { ChartWorkspaceCatalogState } from '@/hooks/useChartWorkspaceCatalo
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { TradingTerminal } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
-import { SelectCaret } from './dialogs/DialogParts'
+import { CloseButton } from './dialogs/DialogParts'
 import { RULE, TOUCH_BUTTON } from './dialogs/dialogLook'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { Tip } from './Tip'
 import { TB_BTN, TB_LABEL_WIDE } from './toolbarStyles'
 
@@ -186,12 +187,15 @@ export function IndicatorTemplates({
           <label htmlFor={`${id}-saved`} className={label}>
             Saved template
           </label>
-          <div className="relative min-w-0">
+          <SelectFrame>
             <select
               id={`${id}-saved`}
               value={selected?.id ?? ''}
               disabled={disabled}
-              className="h-8 w-full min-w-0 cursor-pointer appearance-none truncate rounded-md border border-edge bg-raised pr-7 pl-[9px] text-base text-foreground outline-none transition-colors duration-120 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 md:text-sm"
+              className={cn(
+                'h-8 min-w-0 cursor-pointer truncate rounded-md border border-edge bg-raised pl-[9px] text-base text-foreground outline-none transition-colors duration-120 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 md:text-sm',
+                FRAMED_SELECT
+              )}
               onChange={(event) => setSelectedId(event.target.value)}
             >
               <option value="">Choose a template</option>
@@ -201,8 +205,7 @@ export function IndicatorTemplates({
                 </option>
               ))}
             </select>
-            <SelectCaret />
-          </div>
+          </SelectFrame>
           {catalog?.templates.length === 0 && (
             <p className="text-sm leading-5 text-text-2">No saved templates</p>
           )}
@@ -418,13 +421,7 @@ export function IndicatorTemplates({
           </div>
         </div>
         <DialogClose asChild>
-          <button
-            type="button"
-            className="text-text-2 hover:bg-raised hover:text-foreground active:bg-pressed absolute top-2.5 right-2.5 inline-flex size-11 items-center justify-center rounded-md transition-colors duration-120 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none motion-reduce:transition-none md:top-3.5 md:right-3.5 md:size-9 xl:top-4 xl:right-4 xl:size-8 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-5 md:[&_svg:not([class*='size-'])]:size-4"
-          >
-            <ChromeIcon id="close" />
-            <span className="sr-only">Close</span>
-          </button>
+          <CloseButton className="absolute top-2.5 right-2.5 md:top-3.5 md:right-3.5 xl:top-4 xl:right-4" />
         </DialogClose>
       </DialogContent>
     </Dialog>
