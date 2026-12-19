@@ -326,6 +326,75 @@ describe('the v3 colour tokens', () => {
     }
   })
 
+  it("prints each Profile accent swatch in its accent's own colour, light and dark", () => {
+    // Profile.tsx writes each swatch and the hex beside it as literal hex,
+    // because the swatch shows the accent the Live look would draw rather than
+    // the one in force; the stylesheet holds the same colours as oklch.
+    const PROFILE = readFileSync(path.join(__dirname, 'pages', 'Profile.tsx'), 'utf-8')
+    const list = /const ACCENT_COLORS[\s\S]*?\n\]\n/.exec(PROFILE)?.[0] ?? ''
+    const accents = [
+      ...list.matchAll(/value: '(\w+)',[\s\S]*?color: '([^']*)',\s*hex: \{([^}]*)\}/g),
+    ].map(([, value, swatch, hexes]) => ({
+      value,
+      swatch,
+      hex: Object.fromEntries(
+        [...hexes.matchAll(/(\w+): '(#[0-9A-Fa-f]{6})'/g)].map(([, look, hex]) => [look, hex])
+      ),
+    }))
+    expect(accents.map((a) => a.value)).toEqual(['magenta', 'violet', 'ink'])
+
+    // The block that sets each accent's --brand in a look, and the look's own
+    // block for a --brand that names another token.
+    const LOOK = { light: ':root', dark: '.dark', analyzer: '.analyzer' } as const
+    const BRAND: Record<string, Partial<Record<keyof typeof LOOK, string>>> = {
+      magenta: { light: ':root', dark: '.dark' },
+      violet: {
+        light: '[data-theme="violet"]:not(.analyzer)',
+        dark: '[data-theme="violet"].dark:not(.analyzer)',
+      },
+      ink: {
+        light: '[data-theme="ink"]:not(.analyzer)',
+        dark: '[data-theme="ink"]:not(.analyzer)',
+      },
+    }
+    const colourOf = (look: keyof typeof LOOK, value: string): string => {
+      const named = /^var\((--[\w-]+)\)$/.exec(value)
+      return named ? (block(LOOK[look]).get(named[1]) ?? '') : value
+    }
+
+    for (const accent of accents) {
+      expect(Object.keys(accent.hex), accent.value).toEqual(
+        expect.arrayContaining(['light', 'dark'])
+      )
+      for (const [look, hex] of Object.entries(accent.hex)) {
+        const key = look as keyof typeof LOOK
+        // Only a swatch drawn in bg-ink prints an Analyzer hex: Analyzer's own ink.
+        if (key === 'analyzer') expect(accent.swatch, `${accent.value} in Analyzer`).toBe('bg-ink')
+        const declared =
+          key === 'analyzer'
+            ? 'var(--ink)'
+            : (block(BRAND[accent.value][key] ?? '').get('--brand') ?? '')
+        const got = oklchToRgb(colourOf(key, declared))
+        const want = hexToRgb(hex)
+        for (let c = 0; c < 3; c++) {
+          expect(
+            Math.abs(got[c] - want[c]),
+            `${accent.value} ${look}: ${got} for ${hex}`
+          ).toBeLessThanOrEqual(1)
+        }
+      }
+      // A swatch drawn in literal hex draws the very colours it prints.
+      const light = /(?:^| )bg-\[(#[0-9A-Fa-f]{6})\]/.exec(accent.swatch)?.[1]
+      const dark = /dark:bg-\[(#[0-9A-Fa-f]{6})\]/.exec(accent.swatch)?.[1]
+      if (accent.swatch !== 'bg-ink') {
+        expect(light?.toUpperCase(), `${accent.value} swatch`).toBe(accent.hex.light.toUpperCase())
+        expect(dark?.toUpperCase(), `${accent.value} dark swatch`).toBe(
+          accent.hex.dark.toUpperCase()
+        )
+      }
+    }
+  })
+
   it('never lets a Live accent reach Analyzer', () => {
     const selectors = [...STYLES.matchAll(/^(\[data-theme=[^{]*)\{/gm)].map((m) => m[1].trim())
     expect(selectors.length).toBeGreaterThan(0)
