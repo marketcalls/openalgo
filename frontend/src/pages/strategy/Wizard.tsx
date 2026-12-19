@@ -520,8 +520,7 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
         ))}
       </div>
 
-      <div className="flex min-w-0 flex-col gap-2">
-        <p className={MICRO}>Universe</p>
+      <div className="flex min-w-0 flex-col">
         {/* Two across at every width; only the kind tiles carry a radio mark. */}
         <div className="grid grid-cols-2 gap-2">
           {UNIVERSE_TABS.map((option) => {

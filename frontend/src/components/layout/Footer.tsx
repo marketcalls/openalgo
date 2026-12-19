@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge'
 import { useAppVersion } from '@/hooks/useAppVersion'
 import { cn } from '@/lib/utils'
 import { useSessionStore } from '@/stores/sessionStore'
+import { COMMUNITY_LINKS } from './communityLinks'
 
 // 44 targets on phones, where the four links share one row.
 const SOCIAL =
@@ -69,45 +70,19 @@ export function Footer({ className }: FooterProps) {
 
           {/* Social links as words, not brand marks: one icon weight and no fills. */}
           <div className="-mx-2 flex items-center md:mx-0 md:gap-1">
-            <a
-              href="https://github.com/marketcalls/openalgo"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="GitHub"
-              className={SOCIAL}
-            >
-              GitHub
-            </a>
-            <a
-              href="https://openalgo.in/discord"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Discord"
-              title="Join our Discord community"
-              className={SOCIAL}
-            >
-              Discord
-            </a>
-            <a
-              href="https://x.com/openalgoHQ"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="X (Twitter)"
-              title="Follow us on X"
-              className={SOCIAL}
-            >
-              X
-            </a>
-            <a
-              href="https://www.youtube.com/@openalgo"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="YouTube"
-              title="Subscribe to our YouTube channel"
-              className={SOCIAL}
-            >
-              YouTube
-            </a>
+            {COMMUNITY_LINKS.map((link) => (
+              <a
+                key={link.href}
+                href={link.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={link.name}
+                title={link.title}
+                className={SOCIAL}
+              >
+                {link.label}
+              </a>
+            ))}
           </div>
         </div>
       </div>

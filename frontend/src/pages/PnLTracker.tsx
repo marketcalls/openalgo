@@ -108,6 +108,19 @@ interface PnLData {
   drawdown_series: PnLDataPoint[]
 }
 
+/** The four summary figures, as the last successful read sent them. */
+interface PnLMetrics {
+  currentMtm: number
+  maxMtm: number
+  maxMtmTime: string
+  minMtm: number
+  minMtmTime: string
+  maxDrawdown: number
+}
+
+/** What a high or low time reads when the server did not send one. */
+const MISSING_TIME = '--:--'
+
 export default function PnLTracker() {
   const mode = useThemeStore((state) => state.mode)
   const appMode = useThemeStore((state) => state.appMode)
@@ -117,16 +130,9 @@ export default function PnLTracker() {
   // State
   const [isLoading, setIsLoading] = useState(false)
   const [isCapturing, setIsCapturing] = useState(false)
-  // Whether the day's first load has ended: the figures read -- until then.
-  const [firstLoad, setFirstLoad] = useState<'waiting' | 'running' | 'done'>('waiting')
-  const [metrics, setMetrics] = useState({
-    currentMtm: 0,
-    maxMtm: 0,
-    maxMtmTime: '--:--',
-    minMtm: 0,
-    minMtmTime: '--:--',
-    maxDrawdown: 0,
-  })
+  // Null until a read succeeds, so a failed read reads -- and never a zero;
+  // a Refresh that fails keeps the figures of the last read that worked.
+  const [metrics, setMetrics] = useState<PnLMetrics | null>(null)
 
   // Refs
   const chartContainerRef = useRef<HTMLDivElement>(null)
@@ -253,9 +259,9 @@ export default function PnLTracker() {
         setMetrics({
           currentMtm: data.current_mtm,
           maxMtm: data.max_mtm,
-          maxMtmTime: data.max_mtm_time || '--:--',
+          maxMtmTime: data.max_mtm_time || MISSING_TIME,
           minMtm: data.min_mtm,
-          minMtmTime: data.min_mtm_time || '--:--',
+          minMtmTime: data.min_mtm_time || MISSING_TIME,
           maxDrawdown: data.max_drawdown,
         })
 
@@ -419,13 +425,8 @@ export default function PnLTracker() {
     loadPnLData()
   }, [loadPnLData])
 
-  // Until the day's first figures arrive they are missing, not zero; a zero
-  // the server sends once loaded is a real 0.00. A Refresh keeps the figures
-  // already shown under its loading layer.
-  if (firstLoad === 'waiting' && isLoading) setFirstLoad('running')
-  else if (firstLoad === 'running' && !isLoading) setFirstLoad('done')
-  const figuresMissing = firstLoad !== 'done'
-  const figure = (value: string) => (figuresMissing ? MISSING : value)
+  const figure = (value: number | undefined) =>
+    value === undefined ? MISSING : formatCurrency(value)
 
   return (
     <div data-page-flush className="flex min-w-0 flex-col">
@@ -481,39 +482,39 @@ export default function PnLTracker() {
         <StatStrip className="grid-cols-3 lg:grid-cols-[minmax(0,4fr)_repeat(3,minmax(0,3fr))]">
           <StatCell
             label="Current MTM"
-            value={figure(formatCurrency(metrics.currentMtm))}
-            tone={signTone(metrics.currentMtm)}
+            value={figure(metrics?.currentMtm)}
+            tone={metrics ? signTone(metrics.currentMtm) : undefined}
             size="hero"
             className="col-span-3 lg:col-span-1"
             caption={
-              figuresMissing ? (
-                MISSING
-              ) : (
+              metrics ? (
                 <span className={cn('font-mono', signTone(metrics.currentMtm))}>
                   {metrics.currentMtm >= 0 ? '+' : ''}
                   {((metrics.currentMtm / 100000) * 100).toFixed(2)}%
                 </span>
+              ) : (
+                MISSING
               )
             }
           />
           <StatCell
             label="Max MTM"
             size="trio"
-            value={figure(formatCurrency(metrics.maxMtm))}
+            value={figure(metrics?.maxMtm)}
             tone="text-profit"
-            caption={`at ${metrics.maxMtmTime}`}
+            caption={`at ${metrics?.maxMtmTime ?? MISSING_TIME}`}
           />
           <StatCell
             label="Min MTM"
             size="trio"
-            value={figure(formatCurrency(metrics.minMtm))}
+            value={figure(metrics?.minMtm)}
             tone="text-loss"
-            caption={`at ${metrics.minMtmTime}`}
+            caption={`at ${metrics?.minMtmTime ?? MISSING_TIME}`}
           />
           <StatCell
             label="Max Drawdown"
             size="trio"
-            value={figure(formatCurrency(Math.abs(metrics.maxDrawdown)))}
+            value={figure(metrics ? Math.abs(metrics.maxDrawdown) : undefined)}
             tone="text-warning"
             caption="Peak to trough"
           />

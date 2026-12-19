@@ -554,7 +554,7 @@ export default function HealthMonitor() {
         </div>
       </div>
 
-      <StatsPanels stats={stats} />
+      <StatsPanels loading={loading} stats={stats} />
 
       <HostPanels loading={loading} currentMetrics={currentMetrics} listRows={listRows} />
 
@@ -701,14 +701,17 @@ function LiveMetricCells({ metrics }: { metrics: CurrentMetrics }) {
   )
 }
 
-/** The 24 h figures in four panels; values wait as skeletons until stats arrive. */
-function StatsPanels({ stats }: { stats: HealthStats | null }) {
+/**
+ * The 24 h figures in four panels. Values are skeletons while the first read runs; a read that
+ * failed leaves stats null, and each value then reads as the missing dash, never as loading.
+ */
+function StatsPanels({ loading, stats }: { loading: boolean; stats: HealthStats | null }) {
   const pending = <Skeleton className="ml-auto h-3 w-12" />
   const statsList = (items: KeyValueItem[]) => (
     <CardContent className="py-1">
       <KeyValueList
         density={28}
-        items={stats ? items : items.map((item) => ({ ...item, value: pending }))}
+        items={loading && !stats ? items.map((item) => ({ ...item, value: pending })) : items}
       />
     </CardContent>
   )

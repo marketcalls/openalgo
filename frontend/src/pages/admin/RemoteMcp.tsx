@@ -695,7 +695,7 @@ export default function RemoteMcp() {
               </div>
             ) : null}
 
-            {/* Disabled state — short hint only; the toggle is in the settings card above */}
+            {/* Disabled state: a short hint only; the toggle is in the settings card */}
             {!mcpEnabled ? (
               <div className="p-3 xl:p-4">
                 <Alert>
@@ -703,8 +703,8 @@ export default function RemoteMcp() {
                   <AlertTitle>Remote MCP is currently disabled</AlertTitle>
                   <AlertDescription className="text-text-2">
                     Hosted AI clients can't reach <code className="font-mono">/mcp</code> right now.
-                    Enable it from the settings card above, then restart the service. Local stdio
-                    MCP (Claude Desktop / Cursor / Windsurf) is unaffected and works regardless.
+                    Enable it from the settings card, then restart the service. Local stdio MCP
+                    (Claude Desktop / Cursor / Windsurf) is unaffected and works regardless.
                   </AlertDescription>
                 </Alert>
               </div>

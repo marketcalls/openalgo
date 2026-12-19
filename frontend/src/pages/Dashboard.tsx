@@ -354,11 +354,12 @@ export default function Dashboard() {
     )
   }
 
-  // A figure while the funds load, when none arrived, or as the server sent it.
+  // A skeleton while the funds load, the missing dash for a figure that did not
+  // arrive (formatIndianNumber would read it as 0.00), or the figure as sent.
   const fund = (value: string | undefined): ReactNode => {
     if (isLoading) return <Skeleton aria-hidden="true" className="my-1.5 h-6 w-24" />
-    if (!marginData) return MISSING
-    return formatIndianNumber(value ?? '')
+    if (!marginData || value == null || value === '') return MISSING
+    return formatIndianNumber(value)
   }
 
   const balance = (

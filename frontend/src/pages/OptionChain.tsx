@@ -525,7 +525,11 @@ export default function OptionChain() {
                 <span className="sr-only">Chain settings</span>
               </Button>
             </SheetTrigger>
-            <SheetContent side="bottom" className="gap-0 pb-[env(safe-area-inset-bottom)]">
+            <SheetContent
+              side="bottom"
+              aria-describedby={undefined}
+              className="gap-0 pb-[env(safe-area-inset-bottom)]"
+            >
               <SheetHeader className="sr-only">
                 <SheetTitle>Chain settings</SheetTitle>
               </SheetHeader>

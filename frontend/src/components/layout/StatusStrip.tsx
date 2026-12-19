@@ -2,15 +2,9 @@ import { useAppVersion } from '@/hooks/useAppVersion'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useSessionStore } from '@/stores/sessionStore'
+import { COMMUNITY_LINKS } from './communityLinks'
 
 const LINK = 'rounded-sm outline-ring hover:text-foreground focus-visible:outline-2'
-
-const COMMUNITY = [
-  { href: 'https://github.com/marketcalls/openalgo', label: 'GitHub' },
-  { href: 'https://openalgo.in/discord', label: 'Discord' },
-  { href: 'https://x.com/openalgoHQ', label: 'X' },
-  { href: 'https://www.youtube.com/@openalgo', label: 'YouTube' },
-]
 
 function Rule({ className }: { className?: string }) {
   return <span aria-hidden="true" className={cn('h-3 w-px shrink-0 bg-line', className)} />
@@ -72,12 +66,14 @@ export function StatusStrip({ className, showVersion = false }: StatusStripProps
       <a href="https://www.openalgo.in" target="_blank" rel="noopener noreferrer" className={LINK}>
         www.openalgo.in
       </a>
-      {COMMUNITY.map((link) => (
+      {COMMUNITY_LINKS.map((link) => (
         <a
           key={link.href}
           href={link.href}
           target="_blank"
           rel="noopener noreferrer"
+          aria-label={link.name}
+          title={link.title}
           className={LINK}
         >
           {link.label}

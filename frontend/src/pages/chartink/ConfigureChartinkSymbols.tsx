@@ -501,7 +501,7 @@ export default function ConfigureChartinkSymbols() {
           {mappings.length === 0 ? (
             <div className="py-8 text-center text-sm leading-5 text-text-2">
               <p className="font-medium text-foreground">No symbols configured yet.</p>
-              <p className="text-sm">Add symbols using the form above.</p>
+              <p className="text-sm">Add symbols using the Add Symbols form.</p>
             </div>
           ) : (
             <Table className="max-md:block">
