@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### v3 Look Release
 
-185 commits since 2.0.4.3, excluding automated frontend build commits. A new
+188 commits since 2.0.4.3, excluding automated frontend build commits. A new
 look for every screen, and new wording on the home, download, sign-in and FAQ
 pages. There is no migration to run, and no Python or npm dependency is added.
 The app now ships its own typefaces, Mona Sans and Geist Mono (SIL Open Font
@@ -87,6 +87,9 @@ confirms a navigation choice with a toast, as it does an accent.
   Apple Silicon and Intel builds and ARM Linux packages, and the Chrome Plugin
   2.0.1, with options orders, live prices and a toolbar panel. It offered
   1.0.5, 0.1.0 and 1.0. The Excel Add-in stays at 1.0.7, its latest.
+- **The download page has the header** the home page and the FAQ open with:
+  their links, Download and the theme button, and the menu on a phone. It had
+  no header, so the only way back was the browser.
 
 ### Still not done
 
