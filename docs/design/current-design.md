@@ -1,9 +1,12 @@
-# OpenAlgo's design as it is today
+# OpenAlgo's design before v3 (9 Dec 2026)
 
-This document describes the visual design of the React frontend as the code
-builds it today, without judging it. The standard it is measured against is
-[`DESIGN.md`](../../DESIGN.md); the gap between the two, counted page by page,
-is [`ui-audit.md`](ui-audit.md).
+This records the visual design of the React frontend as the code built it at
+commit `0c6cc1da9`, before the v3 look, without judging it. Every statement
+below is true of that commit and not of the look now, which is what
+[`DESIGN.md`](../../DESIGN.md) describes and `frontend/src/index.css` and
+`frontend/src/components/ui/` build. The gap between this record and that
+standard, counted page by page at the same baseline, is
+[`ui-audit.md`](ui-audit.md).
 
 **How the numbers were taken.** Every count below comes from the source at
 commit `0c6cc1da9` (main, 9 Dec 2026). Every `.ts` and `.tsx` file under
