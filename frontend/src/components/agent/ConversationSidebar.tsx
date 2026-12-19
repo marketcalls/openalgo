@@ -71,7 +71,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
@@ -396,7 +396,15 @@ export function ConversationSidebar({
 
   if (collapsed) {
     return (
-      <div className={cn('flex w-12 shrink-0 flex-col border-r border-border py-2', className)}>
+      // On a phone the folded column would cost 48 of 390 px, so its two icons
+      // sit over the left of the chat header instead (the header leaves room).
+      <div
+        className={cn(
+          'flex w-12 shrink-0 flex-col border-r border-line bg-surface py-2 [--tw-border-style:var(--rule-style)]',
+          'max-md:absolute max-md:top-0 max-md:left-0 max-md:z-10 max-md:h-11 max-md:w-auto max-md:flex-row max-md:items-center max-md:border-r-0 max-md:bg-transparent max-md:px-1 max-md:py-0',
+          className
+        )}
+      >
         <SidebarTopRail
           onExpand={() => setCollapsed(false)}
           onSearch={openSearch}
@@ -411,7 +419,15 @@ export function ConversationSidebar({
 
   return (
     <aside
-      className={cn('flex w-64 shrink-0 flex-col border-r border-border', className)}
+      // Open on a phone, the list runs full width above the chat (the page
+      // turns its row into a column) rather than over it: picking a chat does
+      // not fold the list, so a list drawn over the thread would hide the chat
+      // just picked, and one beside it leaves the chat 134 of 390 px.
+      className={cn(
+        'flex w-64 shrink-0 flex-col border-r border-line bg-surface [--tw-border-style:var(--rule-style)]',
+        'max-md:max-h-[45%] max-md:w-full max-md:border-r-0 max-md:border-b',
+        className
+      )}
       aria-label="Conversations"
     >
       <SidebarTopRow
@@ -469,31 +485,36 @@ export function ConversationSidebar({
               />
             ))}
             {listing.isError && (
-              <p className="flex items-start gap-1.5 px-2 py-1 text-[11px] leading-relaxed text-destructive">
+              <p className="flex items-start gap-1.5 px-2 py-1 text-xs leading-relaxed text-loss">
                 <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span>{agentErrorMessage(listing.error, 'Could not load your bots')}</span>
               </p>
             )}
-            {onCreateBot && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="w-full justify-start text-muted-foreground"
-                onClick={onCreateBot}
-                disabled={busy}
-              >
-                <Plus className="h-4 w-4" aria-hidden />
-                New bot
-              </Button>
-            )}
-            <ArchivedBots bots={bots} busy={busy} onDeleteBot={onDeleteBot} />
+            {/* Pinned to the foot of the list, under a hairline, as one row. A
+                sticky box stops at the scroller's padding, so the row reaches
+                through the 8 px padding below it; rows no longer show there. */}
+            <div className="sticky -bottom-2 -mx-2 mt-auto -mb-2 flex items-center justify-between gap-1 border-t border-line bg-surface px-2 pt-1.5 pb-2 [--tw-border-style:var(--rule-style)]">
+              {onCreateBot && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start max-md:h-11 md:pointer-coarse:h-9"
+                  onClick={onCreateBot}
+                  disabled={busy}
+                >
+                  <Plus className="h-4 w-4" aria-hidden />
+                  New bot
+                </Button>
+              )}
+              <ArchivedBots bots={bots} busy={busy} onDeleteBot={onDeleteBot} />
+            </div>
           </>
         )}
       </ChatSearch>
 
       {(openError || deleteError) && (
-        <p className="shrink-0 border-t border-border px-3 py-2 text-[11px] leading-relaxed text-destructive">
+        <p className="shrink-0 border-t border-line px-3 py-2 text-xs leading-relaxed text-loss">
           {openError ?? deleteError}
         </p>
       )}
@@ -548,7 +569,7 @@ function DeleteConversationDialog({
           // full-screen overlay, so the sidebar's own error line is covered
           // while it is open and a refused delete would read as the Delete
           // button having done nothing at all.
-          <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+          <p className="flex items-start gap-1.5 text-sm leading-relaxed text-loss">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span>{error}</span>
           </p>
@@ -556,6 +577,7 @@ function DeleteConversationDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            className={buttonVariants({ variant: 'destructive' })}
             onClick={(event) => {
               // The dialog closes itself on action; the row is only gone once
               // the server says so, so the close is driven by the mutation.
@@ -693,7 +715,10 @@ function SectionAction({ label, title, disabled, onClick, children }: SectionAct
       type="button"
       variant="ghost"
       size="icon-sm"
-      className={cn('size-7 text-muted-foreground', ON_HOVER)}
+      className={cn(
+        'size-7 text-text-3 hover:text-foreground max-md:size-11 md:pointer-coarse:size-9',
+        ON_HOVER
+      )}
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
@@ -729,7 +754,7 @@ function SectionHeader({
     Boolean(isOwnBot(section.bot) && (onDeleteBot || onArchiveBot))
   return (
     <div
-      className="group flex items-center gap-0.5 rounded-lg pr-1 hover:bg-muted/60"
+      className="group flex items-center gap-0.5 rounded-md pr-1 transition-colors duration-120 hover:bg-raised motion-reduce:transition-none"
       onContextMenu={(event) => {
         if (!hasMenu) return
         event.preventDefault()
@@ -741,20 +766,18 @@ function SectionHeader({
         onClick={() => onToggle(section.id)}
         aria-expanded={open}
         aria-controls={listId}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pl-1.5 text-left"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:py-2.5"
       >
         <ChevronRight
           className={cn(
-            'h-3 w-3 shrink-0 text-muted-foreground transition-transform',
+            'h-3 w-3 shrink-0 text-text-3 transition-transform motion-reduce:transition-none',
             open && 'rotate-90'
           )}
           aria-hidden
         />
         <SectionMascot section={section} chats={chats} />
-        <span className="truncate text-sm font-medium">{section.name}</span>
-        {fetching && (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-muted-foreground" aria-hidden />
-        )}
+        <span className="truncate text-sm font-medium text-foreground">{section.name}</span>
+        {fetching && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-text-3" aria-hidden />}
       </button>
       <SectionActions
         section={section}
@@ -839,7 +862,7 @@ function BotSection({
             // Inline, and only here: the chat beside works without this list, so
             // a failed history load must not take the page down with it.
             <div className="space-y-1.5 py-1">
-              <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-destructive">
+              <p className="flex items-start gap-1.5 text-xs leading-relaxed text-loss">
                 <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span>{agentErrorMessage(chats.error, 'Could not load these chats')}</span>
               </p>
@@ -847,14 +870,14 @@ function BotSection({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7 w-full text-xs"
+                className="w-full"
                 onClick={() => void chats.refetch()}
               >
                 Try again
               </Button>
             </div>
           ) : conversations.length === 0 ? (
-            <p className="px-2 py-1.5 text-[11px] text-muted-foreground">No chats yet</p>
+            <p className="px-2 py-1.5 text-xs text-text-3">No chats yet</p>
           ) : (
             <ul className="space-y-0.5">
               {visible.map((conversation) => (
@@ -876,7 +899,7 @@ function BotSection({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 w-full justify-start px-2.5 text-[11px] text-muted-foreground"
+              className="w-full justify-start px-2.5 text-text-3"
               onClick={() => setShowAll((value) => !value)}
             >
               {showAll ? 'Show fewer' : `Show all (${conversations.length})`}
@@ -903,15 +926,21 @@ interface ChatRowProps {
 function RunningLine({
   conversation,
   color,
+  active,
 }: {
   conversation: Conversation
   color: string | null
+  /** The current chat: its pressed ground needs text-2 for the 12 px line to read. */
+  active: boolean
 }) {
   const step = useChatStep(conversation.id)
   const doing = STEP_WORDS[step ?? 'thinking']
   return (
     <span
-      className="flex min-w-0 items-center gap-1.5 text-[11px] leading-none text-muted-foreground"
+      className={cn(
+        'flex min-w-0 items-center gap-1.5 text-xs leading-none',
+        active ? 'text-text-2' : 'text-text-3'
+      )}
       data-testid="chat-row-status"
     >
       <WorkingDots color={color} size={4} />
@@ -927,34 +956,34 @@ function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete 
   return (
     <li
       className={cn(
-        'group relative flex items-center rounded-lg transition-colors',
-        active ? 'bg-muted' : 'hover:bg-muted/60'
+        'group relative flex items-center rounded-md transition-colors duration-120 motion-reduce:transition-none',
+        // The current chat reads as the rail's current item: pressed ground and an accent rule.
+        active ? 'bg-pressed' : 'hover:bg-raised'
       )}
     >
-      {active && (
-        <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary" aria-hidden />
-      )}
+      {active && <span className="absolute inset-y-0 left-0 w-0.5 bg-brand" aria-hidden />}
       <button
         type="button"
         onClick={() => onOpen(conversation.id)}
         disabled={busy}
         aria-current={active ? 'true' : undefined}
         title={`${label}\n${fullStamp(conversation.updated_at)}`}
-        className="flex min-w-0 flex-1 flex-col items-start gap-0.5 rounded-lg py-1.5 pr-9 pl-2.5 text-left disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex min-w-0 flex-1 flex-col items-start gap-1 rounded-md py-1.5 pr-9 pl-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:py-2.5 max-md:pr-12 md:pointer-coarse:pr-11"
       >
         <span
           className={cn(
             'w-full truncate text-sm leading-tight',
-            active ? 'font-medium text-foreground' : 'text-foreground/90'
+            active ? 'font-medium text-foreground' : 'text-text-2 group-hover:text-foreground'
           )}
         >
           {label}
         </span>
         <span className="flex items-center gap-2">
           {conversation.running ? (
-            <RunningLine conversation={conversation} color={color} />
+            <RunningLine conversation={conversation} color={color} active={active} />
           ) : (
-            <span className="text-[11px] leading-none text-muted-foreground">
+            // text-3 on the current chat's pressed ground is under 4.5:1 at 12 px.
+            <span className={cn('text-xs leading-none', active ? 'text-text-2' : 'text-text-3')}>
               {conversation.queued
                 ? `${conversation.queued} queued`
                 : formatRelative(conversation.updated_at)}
@@ -965,13 +994,16 @@ function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete 
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-hidden />
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-text-3" aria-hidden />
         ) : (
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            className={cn('size-7 text-muted-foreground hover:text-destructive', ON_HOVER)}
+            className={cn(
+              'size-7 text-text-3 hover:text-loss max-md:size-11 md:pointer-coarse:size-9',
+              ON_HOVER
+            )}
             onClick={() => onDelete(conversation)}
             disabled={busy}
             aria-label={`Delete ${label}`}

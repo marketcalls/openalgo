@@ -171,9 +171,10 @@ export function InboxButton({ bots, busy, onOpenChat }: InboxButtonProps) {
       </SidebarIconButton>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent side="left" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
-          <SheetHeader className="border-b border-border px-5 py-4">
+          {/* Right inset clears the sheet's Close button (44 on a phone, 32 from 1280). */}
+          <SheetHeader className="border-b border-line py-3 pr-14 pl-4 [--tw-border-style:var(--rule-style)] xl:pr-12">
             <SheetTitle>Inbox</SheetTitle>
-            <SheetDescription className="text-xs">
+            <SheetDescription className="text-xs text-text-2">
               What waits on you: approvals, questions, sign-ins and routines that could not run.
               Results go to each bot's chat.
             </SheetDescription>
@@ -242,8 +243,8 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
         {said}
       </p>
       {inbox.listError ? (
-        <div className="flex items-center gap-2 px-5 py-2">
-          <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">
+        <div className="flex items-center gap-2 px-4 py-2">
+          <p role="alert" className="min-w-0 flex-1 text-xs text-loss">
             {inbox.listError}
           </p>
           <Button type="button" size="sm" variant="outline" onClick={inbox.retry}>
@@ -252,7 +253,7 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
         </div>
       ) : null}
       {inbox.error ? (
-        <p role="alert" className="px-5 py-2 text-xs text-destructive">
+        <p role="alert" className="px-4 py-2 text-xs text-loss">
           {inbox.error}
         </p>
       ) : null}
@@ -275,14 +276,14 @@ export function InboxPanel({ inbox, bots, busy, onOpenChat, onLeave }: InboxPane
         />
       ) : !inbox.ready ? (
         inbox.listError ? null : (
-          <output className="block px-5 py-8 text-center text-sm text-muted-foreground">
+          <output className="block px-4 py-8 text-center text-sm text-text-2">
             Reading the inbox
           </output>
         )
       ) : rows.length === 0 ? (
-        <div className="px-5 py-8 text-center">
-          <p className="text-sm font-medium">Nothing waits on you.</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+        <div className="px-4 py-8 text-center">
+          <p className="text-sm font-medium text-foreground">Nothing waits on you.</p>
+          <p className="mt-1 text-xs text-text-2">
             When a bot needs an approval, an answer or a sign-in, or a routine could not run, it
             shows up here. What a routine found goes to its bot's chat.
           </p>
@@ -308,10 +309,11 @@ function KindLabel({ kind }: { kind: InboxItem['kind'] }) {
   return (
     <span
       className={cn(
-        'shrink-0 rounded px-1 text-[10px] font-medium',
+        'shrink-0 rounded-sm px-1.5 py-px text-xs font-medium',
+        // Amber waits on you; red is a run that failed or a channel that stopped.
         kind === 'failed' || kind === 'engine' || kind === 'channel'
-          ? 'bg-destructive/10 text-destructive'
-          : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+          ? 'bg-loss-soft text-loss'
+          : 'bg-warning-soft text-warning'
       )}
     >
       {KIND_LABELS[kind]}
@@ -336,23 +338,25 @@ function InboxRow({
     if (refocus) button.current?.focus()
   }, [refocus])
   return (
-    <li className="border-b border-border">
+    <li className="border-b border-line [--tw-border-style:var(--rule-style)]">
       <button
         ref={button}
         type="button"
-        className="block w-full px-4 py-2.5 text-left hover:bg-muted/50"
+        className="block w-full px-4 py-3 text-left transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
         onClick={onOpen}
         aria-label={`${KIND_LABELS[item.kind]}: ${sender}, ${item.subject}`}
       >
         <span className="flex items-center gap-1.5 text-xs">
-          <span className="truncate font-semibold">{sender}</span>
+          <span className="truncate font-semibold text-foreground">{sender}</span>
           <KindLabel kind={item.kind} />
-          <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+          <span className="ml-auto shrink-0 text-xs text-text-3">
             {formatRelative(item.created_at)}
           </span>
         </span>
-        <span className="mt-0.5 block truncate text-xs font-medium">{item.subject}</span>
-        <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">{item.text}</span>
+        <span className="mt-1 block truncate text-xs font-medium text-foreground">
+          {item.subject}
+        </span>
+        <span className="mt-0.5 line-clamp-2 block text-xs text-text-2">{item.text}</span>
       </button>
     </li>
   )
@@ -404,21 +408,29 @@ function InboxReading({
   }, [])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
-        <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={onBack}>
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-2 [--tw-border-style:var(--rule-style)]">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="max-md:h-11 md:pointer-coarse:h-9"
+          onClick={onBack}
+        >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
           All items
         </Button>
       </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
         <div className="flex items-center gap-1.5 text-xs">
-          <span className="truncate font-semibold">{sender}</span>
+          <span className="truncate font-semibold text-foreground">{sender}</span>
           <KindLabel kind={item.kind} />
-          <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
-            {istTime(item.created_at)}
-          </span>
+          <span className="ml-auto shrink-0 text-xs text-text-3">{istTime(item.created_at)}</span>
         </div>
-        <h3 ref={heading} tabIndex={-1} className="text-sm font-medium outline-none">
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          className="text-sm font-semibold text-foreground outline-none"
+        >
           {item.subject}
         </h3>
         {item.kind === 'approval' ? (
@@ -453,7 +465,7 @@ function InboxReading({
             <Link
               to={page.to}
               onClick={onLeave}
-              className="font-medium underline underline-offset-4"
+              className="font-medium text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current"
             >
               {page.text}
             </Link>
@@ -462,7 +474,7 @@ function InboxReading({
             <Link
               to={conversationPlace(chat, item.surface)}
               onClick={onLeave}
-              className="font-medium underline underline-offset-4"
+              className="font-medium text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current"
             >
               Open on the Trading page
             </Link>
@@ -470,7 +482,7 @@ function InboxReading({
           {chat !== null && item.surface !== 'chart' ? (
             <button
               type="button"
-              className="font-medium underline underline-offset-4 disabled:opacity-60"
+              className="font-medium text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current disabled:opacity-60"
               onClick={() => onOpenChat(chat)}
               disabled={busy}
             >
@@ -501,12 +513,11 @@ function ApprovalAnswer({ item, sending, locked, onAnswer }: AnswerProps) {
   }
   return (
     <div className="space-y-3">
-      {calls}
-      {item.card.paper ? (
-        <p className="text-xs text-muted-foreground">This goes to the Sandbox.</p>
-      ) : null}
+      {/* The parked calls in the approval's own card: warning edge on a warning tint. */}
+      <div className="rounded-sm border border-warning bg-warning-soft p-3">{calls}</div>
+      {item.card.paper ? <p className="text-xs text-text-2">This goes to the Sandbox.</p> : null}
       {item.expires_at ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-text-2">
           It expires at {istTime(item.expires_at)} if nobody answers.
         </p>
       ) : null}
@@ -631,7 +642,7 @@ function QuestionAnswer({ item, sending, locked, onAnswer }: AnswerProps) {
   return (
     <div className="space-y-3">
       {item.card.report ? (
-        <p className="max-h-60 overflow-y-auto rounded-md border border-border bg-muted/30 p-2 text-xs whitespace-pre-wrap">
+        <p className="max-h-60 overflow-y-auto rounded-md border border-line bg-raised p-2 text-xs whitespace-pre-wrap">
           {item.card.report}
         </p>
       ) : null}

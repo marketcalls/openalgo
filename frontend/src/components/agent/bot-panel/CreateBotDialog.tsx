@@ -94,7 +94,7 @@ function CreateBotForm({
         onChange={(event) => setName(event.target.value)}
         className="mt-4 text-center"
       />
-      <p className="mt-4 mb-2 text-[12px] font-medium text-muted-foreground">Shape</p>
+      <p className="mt-4 mb-2 text-xs font-medium text-text-2">Shape</p>
       <ShapeGrid
         shape={shape}
         color={color}
@@ -104,7 +104,7 @@ function CreateBotForm({
           cheer()
         }}
       />
-      <p className="mt-4 mb-2 text-[12px] font-medium text-muted-foreground">Colour</p>
+      <p className="mt-4 mb-2 text-xs font-medium text-text-2">Colour</p>
       <fieldset
         aria-label="Colour"
         className="m-0 grid grid-cols-6 justify-items-center gap-y-2.5 border-0 p-0 sm:flex sm:flex-wrap sm:justify-center sm:gap-1.5"
@@ -122,15 +122,12 @@ function CreateBotForm({
         ))}
       </fieldset>
       {error ? (
-        <p
-          role="alert"
-          className="mt-4 flex items-start gap-1.5 text-sm leading-relaxed text-destructive"
-        >
+        <p role="alert" className="mt-4 flex items-start gap-1.5 text-sm leading-relaxed text-loss">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>{error}</span>
         </p>
       ) : null}
-      <DialogFooter className="mt-5 flex-row justify-end gap-2">
+      <DialogFooter className="mt-5 gap-2">
         {onImportFile ? <ImportFileButton onFile={onImportFile} /> : null}
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
@@ -150,7 +147,7 @@ function ImportFileButton({ onFile }: { onFile: (file: File) => void }) {
       <Button
         type="button"
         variant="ghost"
-        className="mr-auto text-muted-foreground"
+        className="sm:mr-auto"
         onClick={() => input.current?.click()}
       >
         Import a file

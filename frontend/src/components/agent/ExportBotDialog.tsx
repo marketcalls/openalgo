@@ -104,7 +104,7 @@ function ExportForm({ bot, onDone }: { bot: MemoryBot; onDone: () => void }) {
           />
           <label htmlFor={memoryId} className="text-sm leading-5">
             Include its memory
-            <span className="block text-xs text-muted-foreground">{memoryHint(notes)}</span>
+            <span className="block text-xs text-text-3">{memoryHint(notes)}</span>
           </label>
         </div>
         <div className="flex items-start gap-2.5">
@@ -117,15 +117,12 @@ function ExportForm({ bot, onDone }: { bot: MemoryBot; onDone: () => void }) {
           />
           <label htmlFor={chatsId} className="text-sm leading-5">
             Include its chats
-            <span className="block text-xs text-muted-foreground">{chatsHint(summary)}</span>
+            <span className="block text-xs text-text-3">{chatsHint(summary)}</span>
           </label>
         </div>
       </div>
       {save.error ? (
-        <p
-          role="alert"
-          className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive"
-        >
+        <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed text-loss">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>{agentErrorMessage(save.error, 'Could not export the bot')}</span>
         </p>

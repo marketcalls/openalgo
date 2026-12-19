@@ -14,8 +14,8 @@ import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import {
   type AgentSurface,
   agentErrorMessage,
-  type BotListing,
   agentQueryKeys,
+  type BotListing,
   type MessageHit,
   SEARCH_MIN_CHARS,
   searchMessages,
@@ -87,7 +87,10 @@ export function ChatSearch({
     [activeId, onClear, onFocusMessage, onOpenChat]
   )
   return (
-    <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-2">
+    // Scroll padding covers the pinned New bot row (up to 44 on a phone, 36 on a
+    // tablet) and the 8 of padding it sticks above, so a chat row that focus
+    // scrolls into view lands above that row rather than under it.
+    <div className="flex min-h-0 flex-1 scroll-pb-14 flex-col gap-1 overflow-y-auto px-2 pt-2 pb-2 max-md:scroll-pb-16">
       {isSearching(query) ? (
         <MessageSearchResults
           query={query}
@@ -132,7 +135,7 @@ export function MessageSearchResults({
 
   if (results.isError) {
     return (
-      <p className="flex items-start gap-1.5 px-2 py-1 text-[11px] leading-relaxed text-destructive">
+      <p className="flex items-start gap-1.5 px-2 py-1 text-xs leading-relaxed text-loss">
         <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
         <span>{agentErrorMessage(results.error, 'Could not search your chats')}</span>
       </p>
@@ -140,7 +143,7 @@ export function MessageSearchResults({
   }
   if (results.isPending || !isSearching(settled)) {
     return (
-      <p className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-muted-foreground">
+      <p className="flex items-center gap-1.5 px-2 py-1 text-xs text-text-3">
         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
         Searching
       </p>
@@ -148,7 +151,7 @@ export function MessageSearchResults({
   }
   return (
     <section aria-label="Messages found">
-      <p className="px-2 pt-1 pb-0.5 text-[11px] text-muted-foreground" aria-live="polite">
+      <p className="px-2 pt-1 pb-0.5 text-xs text-text-3" aria-live="polite">
         {hits.length === 0
           ? `No messages contain "${settled}"`
           : `Messages, ${hits.length}${hits.length === SEARCH_SHOWN ? ' or more' : ''}`}
@@ -185,21 +188,21 @@ function HitRow({ hit, author, busy, onOpen }: HitRowProps) {
       type="button"
       onClick={() => onOpen(hit)}
       disabled={busy}
-      className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex w-full flex-col items-start gap-0.5 rounded-md px-2.5 py-1.5 text-left transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none pointer-coarse:py-2.5"
     >
-      <span className="flex w-full min-w-0 items-baseline gap-1.5 text-[11px] leading-tight text-muted-foreground">
-        <span className="truncate font-medium text-foreground/90">{title}</span>
+      <span className="flex w-full min-w-0 items-baseline gap-1.5 text-xs leading-tight text-text-3">
+        <span className="truncate font-medium text-foreground">{title}</span>
         <span className="shrink-0">{formatRelative(hit.created_at)}</span>
       </span>
       <span
         className={cn(
           'line-clamp-2 w-full text-xs leading-snug break-words',
-          hit.role === 'user' ? 'text-foreground' : 'text-muted-foreground'
+          hit.role === 'user' ? 'text-foreground' : 'text-text-2'
         )}
       >
         <span className="font-medium">{author}: </span>
         {before}
-        {match && <mark className="rounded-sm bg-primary/20 px-0.5 text-foreground">{match}</mark>}
+        {match && <mark className="rounded-sm bg-brand-soft px-0.5 text-foreground">{match}</mark>}
         {after}
       </span>
     </button>
