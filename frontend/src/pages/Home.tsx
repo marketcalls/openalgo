@@ -273,8 +273,8 @@ export default function Home() {
               <span className="block text-primary">Trading Platform</span>
             </h1>
             <p className="text-lg sm:text-xl font-semibold mb-6 text-primary">
-              For algo, options and discretionary traders. Open source, community driven,
-              self-hosted.
+              A modern, self-hosted trading terminal built for the next decade. Open source and
+              community driven.
             </p>
             <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto mb-10">
               Chart, trade and automate across 40 brokers, with AI agents built in.
