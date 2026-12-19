@@ -789,22 +789,29 @@ export default function Playground() {
               {activeTab ? (
                 <>
                   {/* URL Bar */}
-                  <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 [--tw-border-style:var(--rule-style)] max-md:h-16">
+                  <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 [--tw-border-style:var(--rule-style)] max-md:h-auto max-md:min-h-16 max-md:py-2">
                     <Badge variant="secondary" className="shrink-0 font-mono">
                       {method}
                     </Badge>
-                    {/* A phone shows the path only; the full URL stays in the field's title,
-                        and the host stays readable to a screen reader. */}
+                    {/* From 768 the URL keeps one line and the path is cut; a phone wraps it,
+                        the path under the host when both do not fit, so none of it is lost.
+                        The full URL also stays in the field's title. */}
                     <div
-                      className="relative flex h-8 min-w-0 flex-1 items-center overflow-hidden rounded-md bg-raised px-3 font-mono text-sm whitespace-nowrap max-md:h-11"
+                      className="relative flex h-8 min-w-0 flex-1 items-center overflow-hidden rounded-md bg-raised px-3 font-mono text-sm whitespace-nowrap max-md:h-auto max-md:min-h-11 max-md:flex-wrap max-md:py-1.5 max-md:whitespace-normal"
                       title={method === 'WS' ? url : `${hostServer}${url}`}
                     >
                       {method === 'WS' ? (
-                        <span className="truncate text-foreground">{url}</span>
+                        <span className="text-foreground max-md:min-w-0 max-md:[overflow-wrap:anywhere] md:truncate">
+                          {url}
+                        </span>
                       ) : (
                         <>
-                          <span className="shrink-0 text-text-3 max-md:sr-only">{hostServer}</span>
-                          <span className="truncate text-foreground">{url}</span>
+                          <span className="text-text-3 max-md:min-w-0 max-md:[overflow-wrap:anywhere] md:shrink-0">
+                            {hostServer}
+                          </span>
+                          <span className="text-foreground max-md:min-w-0 max-md:[overflow-wrap:anywhere] md:truncate">
+                            {url}
+                          </span>
                         </>
                       )}
                     </div>
