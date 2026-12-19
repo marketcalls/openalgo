@@ -196,7 +196,7 @@ export function GridDividers({ cells, weights, onChange, onCommit, onReset }: Pr
               <span
                 aria-hidden="true"
                 className={cn(
-                  'rounded-full bg-primary/0 transition-colors group-hover:bg-primary/60 group-focus-visible:bg-primary',
+                  'rounded-full bg-transparent transition-colors duration-120 ease-out group-hover:bg-brand/60 group-focus-visible:bg-brand motion-reduce:transition-none',
                   vertical ? 'h-10 max-h-full w-[3px]' : 'h-[3px] w-10 max-w-full'
                 )}
               />

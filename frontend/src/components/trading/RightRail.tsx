@@ -12,7 +12,7 @@ import { Bot, FileCode2, FlaskConical, type LucideIcon, Shapes, Table2 } from 'l
 import { useEffect, useRef } from 'react'
 import { ChromeIcon, lineStroke24 } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
-import { RAIL_BTN, RAIL_BTN_ON, RAIL_GLYPH_PX } from './railStyles'
+import { RAIL_BTN, RAIL_BTN_ON, RAIL_GLYPH_PX, RAIL_GROUND } from './railStyles'
 import { Tip } from './Tip'
 
 const PANELS = [
@@ -155,7 +155,7 @@ export function RightRail({ active, onSelect }: Props) {
   }, [active])
 
   return (
-    <div className="oa-rail border-l pb-1.5">
+    <div className={cn('oa-rail border-l py-1', RAIL_GROUND)}>
       {PANELS.map(({ id, label, icon: Icon, hint }) => {
         const isOpen = active === id
         return (
@@ -174,7 +174,14 @@ export function RightRail({ active, onSelect }: Props) {
                 // only way back to a full-width chart, so the button that opened
                 // a panel has to be the button that puts it away.
                 onClick={() => onSelect(isOpen ? null : id)}
-                className={cn(RAIL_BTN, isOpen && RAIL_BTN_ON)}
+                // The open panel's button sits on the accent's soft ground with
+                // no edge, in every look. The utilities outrank the rail
+                // stylesheet's selected state, which is shared with the
+                // drawing rail.
+                className={cn(
+                  RAIL_BTN,
+                  isOpen && [RAIL_BTN_ON, 'border-transparent bg-brand-soft']
+                )}
                 aria-label={label}
                 aria-expanded={isOpen}
                 // Only while the panel exists. Pointing aria-controls at an id

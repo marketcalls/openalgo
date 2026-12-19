@@ -11,6 +11,13 @@
  * pointer, and a soft accent fill for the selected one.
  */
 
+/**
+ * A rail's own ground and its hairline: the canvas the toolbar band is drawn
+ * on, so the band and both rails read as one frame around the chart. The
+ * hairline turns dashed in Analyze with the rest of the terminal's rules.
+ */
+export const RAIL_GROUND = 'border-line bg-canvas [--tw-border-style:var(--rule-style)]'
+
 /** A rail button. Its states come from the stylesheet. */
 export const RAIL_BTN = 'oa-rail__btn'
 

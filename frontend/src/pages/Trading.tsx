@@ -50,6 +50,7 @@ const WatchlistPanel = lazy(() =>
 )
 
 import type { MagnetMode } from 'openalgo-charts/draw'
+import { DraftTape } from '@/components/public/DraftTape'
 import { BacktestPanel } from '@/components/trading/BacktestPanel'
 import {
   BOTTOM_BAR_PX,
@@ -74,9 +75,17 @@ import { GridDividers } from '@/components/trading/GridDividers'
 import { IndicatorTemplates } from '@/components/trading/IndicatorTemplates'
 import { ObjectsPanel } from '@/components/trading/ObjectsPanel'
 import { isPanelId, type PanelId, RightRail } from '@/components/trading/RightRail'
+import { LayoutGlyph } from '@/components/trading/shell/LayoutGlyph'
+import {
+  ACCOUNT_HIT,
+  BOOT_LINK,
+  BOOT_STATE,
+  STRIP,
+  TERMINAL_BAND,
+} from '@/components/trading/shell/shellStyles'
 import { TickBox } from '@/components/trading/TickBox'
 import { Tip } from '@/components/trading/Tip'
-import { TB_BTN, TB_ICON, TB_ON, ToolbarDivider } from '@/components/trading/toolbarStyles'
+import { TB_BTN, TB_HIT, TB_ICON, TB_ON, ToolbarDivider } from '@/components/trading/toolbarStyles'
 import { WorkspaceGrid } from '@/components/trading/WorkspaceGrid'
 import { WorkspaceMenu } from '@/components/trading/WorkspaceMenu'
 import { type ReplayPickSource, WorkspaceReplayBar } from '@/components/trading/WorkspaceReplayBar'
@@ -85,6 +94,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -95,7 +105,7 @@ import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
 import { PANEL_CHAT_PARAM, readPanelChat } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
-import { LAYOUTS, LayoutIcon, type LayoutPreset } from '@/lib/chart/layouts'
+import { LAYOUTS, type LayoutPreset } from '@/lib/chart/layouts'
 import { clearLog, fetchLog, type LoggedFire } from '@/lib/trading/alertLog'
 import { alertRuntimeKey, removeWorkspaceAlertRuntime } from '@/lib/trading/alertRuntime'
 import { historyChord } from '@/lib/trading/chartHistory'
@@ -1532,31 +1542,50 @@ function TradingWorkspace({ account }: { account: string | null }) {
               onSelect={() => changeLayout(l.id)}
               title={l.label}
               className={cn(
-                'flex aspect-square flex-col items-center justify-center gap-1 rounded border',
+                'flex aspect-square flex-col items-center justify-center gap-1 rounded-md border p-0',
+                // The current preset keeps its accent edge while it has focus,
+                // and takes the menu's own focus ground like every other tile,
+                // so the keyboard can always see where it is.
                 l.id === layoutId
-                  ? 'border-primary bg-primary/10 text-primary'
-                  : 'text-muted-foreground'
+                  ? 'border-brand bg-brand-soft text-brand'
+                  : 'border-line text-text-2 focus:text-foreground'
               )}
             >
-              <LayoutIcon preset={l} />
-              <span className="text-[9px] font-medium">{l.cells.length}</span>
+              <LayoutGlyph preset={l} />
+              <span
+                className={cn(
+                  'font-mono text-xs leading-4 font-medium',
+                  l.id === layoutId ? 'text-brand' : 'text-text-3'
+                )}
+              >
+                {l.cells.length}
+              </span>
             </DropdownMenuItem>
           ))}
         </div>
         {chartIds.length > 1 && (
           <>
             <DropdownMenuSeparator />
-            <div className="px-2 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+            <DropdownMenuLabel className="flex h-6 items-center py-0">
               Selected chart
-            </div>
+            </DropdownMenuLabel>
             {chartIds.map((id, index) => (
               <DropdownMenuItem
                 key={id}
                 onSelect={() => focusPane(terminalsRef.current[id] ?? null, id)}
-                className={cn('text-[13px]', id === focusedPane && 'bg-primary/10 text-primary')}
+                className={cn(
+                  'h-7 text-xs',
+                  // The accent text keeps saying this is the selected chart
+                  // while it has focus, and a ring shows the keyboard where it
+                  // is: the menu's focus ground alone sits too close to the
+                  // selected ground to be seen.
+                  id === focusedPane &&
+                    'bg-brand-soft text-brand focus:text-brand focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid'
+                )}
               >
                 Chart {index + 1}
-                {paneSymbols[id] ? `: ${paneSymbols[id]}` : ''}
+                {paneSymbols[id] ? ': ' : ''}
+                {paneSymbols[id] && <span className="font-mono">{paneSymbols[id]}</span>}
               </DropdownMenuItem>
             ))}
           </>
@@ -1565,7 +1594,10 @@ function TradingWorkspace({ account }: { account: string | null }) {
         {chartSync.devicesReading && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-[13px]" onSelect={() => void chartSync.mirror()}>
+            <DropdownMenuItem
+              className="px-2 py-1.5 text-xs"
+              onSelect={() => void chartSync.mirror()}
+            >
               Send this browser's charts to your devices
             </DropdownMenuItem>
           </>
@@ -1613,9 +1645,9 @@ function TradingWorkspace({ account }: { account: string | null }) {
         </span>
       </Tip>
       <DropdownMenuContent align="start" className="w-56">
-        <div className="px-2 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+        <DropdownMenuLabel className="flex h-6 items-center py-0">
           Sync across panes
-        </div>
+        </DropdownMenuLabel>
         {(
           [
             ['crosshair', 'Crosshair', 'Mirror the hovered bar'],
@@ -1634,7 +1666,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
           // Independent switches keep the menu open while they are set.
           <label
             key={key}
-            className="flex w-full cursor-pointer items-start gap-2.5 rounded px-2 py-1.5 text-left transition-colors hover:bg-accent"
+            className="flex w-full cursor-pointer items-start gap-2 rounded-sm px-2 py-1 text-left text-xs leading-4 transition-colors duration-120 ease-out hover:bg-pressed motion-reduce:transition-none max-md:py-2"
           >
             <TickBox
               checked={sync[key]}
@@ -1647,8 +1679,8 @@ function TradingWorkspace({ account }: { account: string | null }) {
               className="mt-0.5"
             />
             <span className="min-w-0 flex-1">
-              <span className="block text-[13px] leading-5">{label}</span>
-              <span className="block text-[11px] leading-4 text-muted-foreground">{hint}</span>
+              <span className="block font-medium text-foreground">{label}</span>
+              <span className="block text-text-2">{hint}</span>
             </span>
           </label>
         ))}
@@ -1674,10 +1706,11 @@ function TradingWorkspace({ account }: { account: string | null }) {
     >
       <label
         className={cn(
-          'flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-md px-2 text-xs font-medium transition-colors',
+          'flex h-[var(--tb-size,1.75rem)] shrink-0 cursor-pointer select-none items-center gap-1 rounded-md border pr-2 pl-1 text-xs leading-4 font-medium transition-colors duration-120 ease-out motion-reduce:transition-none',
+          TB_HIT,
           armed
-            ? 'bg-destructive/15 text-destructive ring-1 ring-inset ring-destructive/40'
-            : 'text-foreground/80 hover:bg-accent hover:text-foreground'
+            ? 'border-loss bg-loss-soft text-loss'
+            : 'border-transparent text-text-2 hover:bg-surface hover:text-foreground'
         )}
       >
         <Switch
@@ -1689,7 +1722,10 @@ function TradingWorkspace({ account }: { account: string | null }) {
           // Left on the app's accent it was a pale switch inside a red control
           // saying two different things about one state, and the accent is what
           // every harmless toggle on the page is already wearing.
-          className={cn(armed && 'data-[state=checked]:bg-destructive')}
+          className={cn(
+            armed &&
+              'data-[state=checked]:border-loss data-[state=checked]:bg-loss [&>span]:data-[state=checked]:bg-on-fill'
+          )}
         />
         {/* One control, not two. The switch and a badge beside it were the same
           state said twice, and the badge said it in the loudest colour in the
@@ -1702,7 +1738,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
           and the red are what do the shouting. The word itself only has to
           say which way the switch is thrown, and a trader should not have to
           learn a second vocabulary to read a toggle. */}
-        <span className="whitespace-nowrap">
+        <span className="whitespace-nowrap pl-0.5">
           {/* The name stays at every width, because "off" alone does not say
             what is off. The state word is the part that gives way: the switch
             beside it already shows the state, and when it is on the whole
@@ -1735,28 +1771,34 @@ function TradingWorkspace({ account }: { account: string | null }) {
   return (
     <ChartOrderBridgeContext.Provider value={orderBridge}>
       <div className="flex flex-1 flex-col overflow-hidden">
+        <DraftTape />
         {/* Rail + grid */}
         <div aria-live="polite">
           {autosave.error && (
-            <p role="alert" className="px-3 py-1 text-sm text-destructive">
+            <p role="alert" className={cn(STRIP, 'text-loss')}>
               Workspace not saved: {autosave.error}
             </p>
           )}
           {workspaceMessage !== 'Saved' && workspaceMessage !== 'Unsaved' && (
-            <p role="alert" className="px-3 py-1 text-sm text-destructive">
+            <p role="alert" className={cn(STRIP, 'text-loss')}>
               {workspaceMessage}
             </p>
           )}
           {workspace.pending && (
-            <output className="flex items-center gap-3 px-3 py-1 text-sm">
+            <output className={cn(STRIP, 'gap-3 py-0 text-foreground')}>
               Loading workspace...
-              <Button variant="ghost" size="sm" onClick={workspace.cancel}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-sm text-foreground"
+                onClick={workspace.cancel}
+              >
                 Cancel
               </Button>
             </output>
           )}
           {workspace.error && (
-            <p role="alert" className="px-3 py-1 text-sm text-destructive">
+            <p role="alert" className={cn(STRIP, 'text-loss')}>
               {workspace.error}
             </p>
           )}
@@ -1767,21 +1809,30 @@ function TradingWorkspace({ account }: { account: string | null }) {
             Analyze, light or dark, the profile menu) sit at the two ends of
             this row instead. They stay put while the chart controls between
             them scroll on a narrow screen. */}
-        <div className="oa-terminal-band flex h-10 shrink-0 items-center border-b">
+        <div className={TERMINAL_BAND}>
           <Tip tip={{ title: 'Dashboard', sub: 'Leave the terminal for the dashboard' }}>
-            <Link to="/dashboard" aria-label="Dashboard" className={cn(TB_BTN, 'ml-1 gap-1')}>
-              <ChromeIcon id="chevron-left" size={14} className="opacity-70" />
+            <Link
+              to="/dashboard"
+              aria-label="Dashboard"
+              className={cn(TB_BTN, 'gap-1 max-md:w-7 max-md:px-0 md:pr-2 md:pl-1')}
+            >
+              <ChromeIcon id="chevron-left" size={16} className="text-text-3" />
               <span className="hidden md:inline">Dashboard</span>
             </Link>
           </Tip>
           <ToolbarDivider />
+          {/* Below 1640 the chart controls can outrun the row and scroll, so
+              their right end fades into the band to say there is more; the
+              padding behind the fade lets the last control scroll clear of it.
+              1640 is where the row fits in Analyze, whose mode plate is the
+              wider one; the width query stops one pixel short of it. */}
           <div
             ref={setToolbarHost}
-            className="h-full min-w-0 flex-1 [&>[role=toolbar]]:h-full"
+            className="relative h-full min-w-0 flex-1 [&>[role=toolbar]]:h-full max-[1640px]:[&>[role=toolbar]]:pr-8 max-[1640px]:after:pointer-events-none max-[1640px]:after:absolute max-[1640px]:after:inset-y-0 max-[1640px]:after:right-0 max-[1640px]:after:w-8 max-[1640px]:after:bg-linear-to-r max-[1640px]:after:from-transparent max-[1640px]:after:via-canvas max-[1640px]:after:via-50% max-[1640px]:after:to-canvas max-[1640px]:after:content-['']"
             data-workspace-toolbar
           />
           <ToolbarDivider />
-          <div className="flex shrink-0 items-center gap-0.5 pr-2">
+          <div className={cn('flex shrink-0 items-center gap-1 pr-2 pl-0.5', ACCOUNT_HIT)}>
             <AccountControls variant="toolbar" />
           </div>
         </div>
@@ -1815,11 +1866,11 @@ function TradingWorkspace({ account }: { account: string | null }) {
               onShortcut={onDrawKey}
             />
           )}
-          <div className="relative min-h-0 min-w-0 flex-1">
+          <div className="relative min-h-0 min-w-0 flex-1 bg-canvas">
             {noApiKey ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-                <p className="text-sm text-muted-foreground">No API key found for charting.</p>
-                <a href="/apikey" className="text-sm font-medium text-primary underline">
+              <div className={BOOT_STATE}>
+                <p>No API key found for charting.</p>
+                <a href="/apikey" className={BOOT_LINK}>
                   Generate an API key
                 </a>
               </div>
@@ -1977,9 +2028,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
                 />
               </div>
             ) : (
-              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                Loading charting terminal…
-              </div>
+              <div className={BOOT_STATE}>Loading charting terminal…</div>
             )}
           </div>
 
