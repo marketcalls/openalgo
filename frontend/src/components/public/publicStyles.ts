@@ -10,6 +10,15 @@ export { RULE }
 /** Page gutters: 16 on phones, 24 on tablets, 48 on desktops. */
 export const GUTTER = 'px-4 md:px-6 xl:px-12'
 
+/**
+ * The home page's column. Home reads as a centred column, one section at a
+ * time, by the owner's choice; /faq and /download run the full width.
+ */
+export const HOME_COLUMN = 'mx-auto w-full max-w-6xl'
+
+/** A home section's padding: 48 on phones, 64 on tablets, 80 on desktops. */
+export const HOME_SECTION_Y = 'py-12 md:py-16 xl:py-20'
+
 /** Section padding: 24 on phones, 32 on tablets, 48 on desktops. */
 export const SECTION_Y = 'py-6 md:py-8 xl:py-12'
 

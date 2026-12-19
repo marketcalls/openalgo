@@ -460,7 +460,9 @@ ones named at the end of this section: no page sits in a centred container.
   insets grow from 12 to 16px).
 - **Columns:** 4 below 768px, 8 from 768px, 12 from 1024px, with gutters equal
   to the page padding. Cards span whole columns. Every page uses the full
-  width: no centred maximum container.
+  width: no centred maximum container. The home page is the one exception: its
+  sections sit in a centred column up to 1152px, one at a time, by the owner's
+  choice.
 - **[layout.align]** Siblings in a row share their top edge, and siblings in a
   column share their left edge, to the pixel.
 - **[layout.scroll]** The page never scrolls sideways at any width. A wide

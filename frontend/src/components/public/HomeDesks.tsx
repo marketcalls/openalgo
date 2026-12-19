@@ -1,8 +1,7 @@
 import { Blocks, CandlestickChart, Server, ShieldCheck, Sigma, Zap } from 'lucide-react'
 import { tools } from '@/lib/tools'
 import { cn } from '@/lib/utils'
-import { HairlineGrid } from './HairlineGrid'
-import { GUTTER, ICON_BOX, TILE } from './publicStyles'
+import { GUTTER, HOME_COLUMN, HOME_SECTION_Y, ICON_BOX, RULE } from './publicStyles'
 import { SectionHead } from './SectionHead'
 
 // The surfaces that share one broker session and feed inside a single
@@ -42,10 +41,10 @@ const platformDesks = [
   },
 ]
 
-/** One platform, many desks: six tiles, as rows with the icon at the left on phones. */
+/** One platform, many desks: six cards under a centred head. */
 export function HomeDesks() {
   return (
-    <section>
+    <section className={cn(HOME_SECTION_Y, GUTTER)}>
       <SectionHead
         icon={Server}
         label="One platform, many desks"
@@ -57,28 +56,22 @@ export function HomeDesks() {
         }
         lede="Execution is only the starting point. Charting, no-code strategy building, options analytics, scalping and sandbox testing all run inside the same self-hosted stack."
       />
-      <HairlineGrid className="sm:grid-cols-2 lg:grid-cols-3">
+      <div className={cn(HOME_COLUMN, 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:gap-5')}>
         {platformDesks.map((desk) => (
           <div
             key={desk.title}
-            className={cn(
-              TILE,
-              'grid grid-cols-[auto_1fr] gap-x-4 py-4 sm:grid-cols-1 sm:gap-y-3 md:py-6 xl:py-8',
-              GUTTER
-            )}
+            className={cn('flex flex-col gap-3 border border-line bg-card p-5 md:p-6', RULE)}
           >
-            <div className={cn(ICON_BOX, 'sm:mb-3')}>
+            <div className={ICON_BOX}>
               <desk.icon aria-hidden="true" className="size-4" />
             </div>
-            <div className="flex min-w-0 flex-col gap-1">
-              <h3 className="text-base leading-6 font-semibold text-foreground md:text-lg md:leading-7">
-                {desk.title}
-              </h3>
-              <p className="text-sm leading-5 text-text-2">{desk.desc}</p>
-            </div>
+            <h3 className="text-base leading-6 font-semibold text-foreground md:text-lg md:leading-7">
+              {desk.title}
+            </h3>
+            <p className="text-sm leading-5 text-text-2">{desk.desc}</p>
           </div>
         ))}
-      </HairlineGrid>
+      </div>
     </section>
   )
 }

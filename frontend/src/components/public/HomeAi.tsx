@@ -1,8 +1,7 @@
 import { Bot, type LucideIcon, Sparkles, Wand2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
-import { HairlineGrid } from './HairlineGrid'
-import { GUTTER, MICRO, TILE } from './publicStyles'
+import { GUTTER, HOME_COLUMN, HOME_SECTION_Y, MICRO, RULE } from './publicStyles'
 import { SectionHead } from './SectionHead'
 
 const AI_TILES: {
@@ -29,22 +28,23 @@ const AI_TILES: {
 ]
 
 /**
- * Made for AI: two tiles. They are not links, so they carry no arrow.
+ * Made for AI: two cards under a centred head. They are not links, so they
+ * carry no arrow.
  */
 export function HomeAi() {
   return (
-    <section>
+    <section className={cn(HOME_SECTION_Y, GUTTER)}>
       <SectionHead
         icon={Sparkles}
         label="Made for AI"
         title="Trade & Research With Your AI"
         lede="Two simple ways to bring AI into your trading - talk to your account like a trading desk, or give your AI a toolkit to chart, scan, and backtest for you."
       />
-      <HairlineGrid className="md:grid-cols-2">
+      <div className={cn(HOME_COLUMN, 'grid gap-4 md:grid-cols-2 xl:gap-5')}>
         {AI_TILES.map((tile) => (
           <div
             key={tile.title}
-            className={cn(TILE, 'flex flex-col gap-4 py-6 md:py-8 xl:py-10', GUTTER)}
+            className={cn('flex flex-col gap-4 border border-line bg-card p-5 md:p-6 xl:p-8', RULE)}
           >
             <div className="flex items-start gap-3 md:gap-4">
               <div className="flex size-10 shrink-0 items-center justify-center rounded-md border border-line bg-raised text-text-2">
@@ -69,7 +69,7 @@ export function HomeAi() {
             </div>
           </div>
         ))}
-      </HairlineGrid>
+      </div>
     </section>
   )
 }
