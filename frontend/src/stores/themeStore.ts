@@ -11,8 +11,8 @@ export type NavStyle = 'rail' | 'top'
 const NEUTRAL_ACCENTS = new Set(['zinc', 'slate', 'gray', 'neutral', 'stone', 'ink'])
 
 /**
- * An accent saved before v3 offered eight swatches, mapped to the three it
- * offers now: violet stays Violet, the greys become Ink, and every other value,
+ * An accent saved from the earlier eight swatches, mapped to the three offered
+ * now: violet stays Violet, the greys become Ink, and every other value,
  * including an unreadable one, becomes the default Magenta.
  */
 export function migrateAccent(saved: unknown): ThemeColor {
@@ -103,7 +103,7 @@ export const useThemeStore = create<ThemeStore>()(
 
       // Kept here rather than in the frame, because the frame is drawn anew on
       // every reload and by each page that draws its own (the agent, Historify
-      // charts), and each new one forgot a fold the trader had chosen.
+      // charts), so a fold kept in the frame would be lost each time.
       setRailExpanded: (railExpanded) => set({ railExpanded }),
 
       setAppMode: (appMode) => {
@@ -118,7 +118,8 @@ export const useThemeStore = create<ThemeStore>()(
             const savedMode = get().mode
             document.documentElement.classList.toggle('dark', savedMode === 'dark')
           } else {
-            // Analyzer mode uses its own dark purple theme (like dracula)
+            // Analyzer has its own look, a petrol ground with a cyan accent,
+            // whatever light or dark the trader saved.
             document.documentElement.classList.add('analyzer')
           }
         }

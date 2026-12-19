@@ -23,7 +23,7 @@ Unlike Telegram, WhatsApp has no separate "bot account" concept. The OpenAlgo se
 #### 1. Pair Your WhatsApp Device in OpenAlgo
 
 1. Log in to OpenAlgo.
-2. From the profile dropdown (top-right) click **WhatsApp Bot**, or navigate to `/whatsapp`.
+2. From the profile dropdown (top-right) click **Alerts**, then the WhatsApp card's setup link, or navigate to `/whatsapp`.
 3. Click **Start pairing**. A QR code renders inline on the page.
 4. On your phone: open WhatsApp → **Settings** → **Linked devices** → **Link a device** → scan the QR.
 5. The QR refreshes automatically every ~30 seconds. Each refresh streams a fresh `whatsapp_qr` SocketIO event to your browser, so the UI swaps the image without polling.

@@ -13,7 +13,8 @@ and supply fields the live quote stream does not report.
 
 ## Opening It
 
-Navigate to **Trading** in the top bar, or go to
+Choose **Trading** under **Terminals** in the side rail (in the top bar if you
+chose that style, or in the bottom bar on a phone), or go to
 `http://127.0.0.1:5000/trading`.
 
 You need an API key before the chart can load history. If none exists the page
@@ -21,7 +22,7 @@ says so and links to `/apikey`.
 
 ## The Layout
 
-The terminal occupies the full viewport with no application navbar. **Dashboard**, the mode switch, theme toggle and profile menu stay accessible in its toolbar; the other controls can scroll or collapse to icons as the screen narrows. The broker badge appears where space permits. **Live/Analyze** has the same instance-wide effect as it does elsewhere in OpenAlgo.
+The terminal occupies the full viewport without the app's own navigation (the side rail, or the top bar if you chose that style). **Dashboard**, the mode switch, theme toggle and profile menu stay accessible in its toolbar; the other controls can scroll or collapse to icons as the screen narrows. The broker badge appears where space permits. **Live/Analyze** has the same instance-wide effect as it does elsewhere in OpenAlgo.
 
 | Region | What it holds |
 |---|---|
