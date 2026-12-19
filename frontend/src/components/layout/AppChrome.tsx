@@ -93,7 +93,12 @@ export function AppChrome({
           </>
         )}
         <main className={cn('flex-1 bg-surface', mainSpacing(fill, bottomBar))}>{children}</main>
-        <StatusStrip className={cn('hidden md:flex', !fill && 'sticky bottom-0 z-30')} />
+        {/* Only Layout's frame asks for the version: a fill frame belongs to a
+            full-screen page under FullWidthLayout, which sends no app-info request. */}
+        <StatusStrip
+          className={cn('hidden md:flex', !fill && 'sticky bottom-0 z-30')}
+          showVersion={!fill}
+        />
       </div>
       {bottomBar && <MobileBottomNav onOpenMenu={() => setMenuOpen(true)} menuOpen={menuOpen} />}
     </div>

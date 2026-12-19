@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router'
@@ -10,10 +10,36 @@ import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
 import { useSessionStore } from '@/stores/sessionStore'
 import { useThemeStore } from '@/stores/themeStore'
+import { showToast } from '@/utils/toast'
 import { AppChrome } from './AppChrome'
 
 // The badge asks the server for releases; nothing here is about it.
 vi.mock('./UpdateBadge', () => ({ UpdateBadge: () => null }))
+
+vi.mock('@/utils/toast', () => ({
+  showToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+
+const realToggleAppMode = useThemeStore.getState().toggleAppMode
+
+/** The server's /auth/app-info reply; any other request is a route it does not serve. */
+function stubServer(version = '2.0.4.2') {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === '/auth/app-info') {
+      return new Response(JSON.stringify({ status: 'success', version }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    return new Response(JSON.stringify({ status: 'error' }), { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function appInfoRequests(fetchMock: ReturnType<typeof stubServer>) {
+  return fetchMock.mock.calls.filter(([input]) => String(input) === '/auth/app-info')
+}
 
 type Capabilities = { broker_type: 'IN_stock' | 'crypto'; leverage_config: boolean }
 
@@ -24,13 +50,11 @@ function setBroker({ broker_type, leverage_config }: Capabilities) {
   })
 }
 
-function renderChrome(pathname: string, props: Partial<ComponentProps<typeof AppChrome>> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  client.setQueryData(UPDATE_STATUS_KEY, {
-    enabled: true,
-    current_version: '2.0.4.2',
-    update: null,
-  })
+function renderChrome(
+  pathname: string,
+  props: Partial<ComponentProps<typeof AppChrome>> = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[pathname]}>
@@ -47,6 +71,7 @@ function rail() {
 }
 
 beforeEach(() => {
+  stubServer()
   useThemeStore.setState({ nav: 'rail', railExpanded: null })
   useAuthStore.setState({
     isAuthenticated: true,
@@ -57,7 +82,15 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useThemeStore.setState({ nav: 'rail', railExpanded: null })
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.clearAllMocks()
+  useThemeStore.setState({
+    nav: 'rail',
+    railExpanded: null,
+    appMode: 'live',
+    toggleAppMode: realToggleAppMode,
+  })
   useAuthStore.setState({ user: null, isAuthenticated: false })
   useSessionStore.setState({ activeSessionCount: 0 })
   useBrokerStore.setState({ capabilities: null, isLoaded: false })
@@ -204,14 +237,99 @@ describe('AppChrome on phones', () => {
   })
 })
 
+describe('AppChrome phone sheet mode switch', () => {
+  async function openSheet() {
+    const user = userEvent.setup()
+    renderChrome('/orderbook')
+    await user.click(screen.getByRole('button', { name: 'Menu' }))
+    return screen.findByRole('dialog', { name: 'Navigation Menu' })
+  }
+
+  it('confirms the switch into Analyze mode and warns 2 seconds later', async () => {
+    const toggleAppMode = vi.fn(async () => {
+      useThemeStore.setState({ appMode: 'analyzer' })
+      return { success: true }
+    })
+    useThemeStore.setState({ toggleAppMode })
+    const sheet = await openSheet()
+
+    vi.useFakeTimers()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Switch to Analyze mode' }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(toggleAppMode).toHaveBeenCalledTimes(1)
+    expect(showToast.success).toHaveBeenCalledWith('Switched to Analyze mode')
+    act(() => {
+      vi.advanceTimersByTime(1999)
+    })
+    expect(showToast.warning).not.toHaveBeenCalled()
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(showToast.warning).toHaveBeenCalledWith(
+      'Analyzer (Sandbox) mode is for testing purposes only',
+      undefined,
+      { duration: 10000 }
+    )
+    expect(showToast.error).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the reason the store gives', 'Could not reach the server', 'Could not reach the server'],
+    ['the fallback words when the store gives none', undefined, 'Failed to toggle mode'],
+  ])('shows %s when the switch fails', async (_case, message, shown) => {
+    useThemeStore.setState({ toggleAppMode: vi.fn(async () => ({ success: false, message })) })
+    const sheet = await openSheet()
+
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Switch to Analyze mode' }))
+
+    await waitFor(() => expect(showToast.error).toHaveBeenCalledWith(shown))
+    expect(showToast.success).not.toHaveBeenCalled()
+    expect(showToast.warning).not.toHaveBeenCalled()
+  })
+})
+
 describe('AppChrome status strip', () => {
-  it('shows the broker, sessions, version and copyright it already holds', () => {
+  it('shows the broker, sessions, version and copyright', async () => {
+    const fetchMock = stubServer('2.0.4.2')
     renderChrome('/dashboard')
 
     const strip = screen.getByRole('contentinfo')
     expect(within(strip).getByText('zerodha')).toBeInTheDocument()
     expect(within(strip).getByText('3 sessions')).toBeInTheDocument()
-    expect(within(strip).getByText('v2.0.4.2')).toBeInTheDocument()
+    expect(await within(strip).findByText('v2.0.4.2')).toBeInTheDocument()
     expect(within(strip).getByText('Copyright 2026')).toBeInTheDocument()
+    expect(appInfoRequests(fetchMock)).toHaveLength(1)
+  })
+
+  it("takes the version from /auth/app-info, never from the update badge's reply", async () => {
+    const fetchMock = stubServer('2.0.4.2')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(UPDATE_STATUS_KEY, {
+      enabled: true,
+      current_version: '9.9.9.9',
+      update: null,
+    })
+    renderChrome('/dashboard', {}, client)
+
+    const strip = screen.getByRole('contentinfo')
+    expect(await within(strip).findByText('v2.0.4.2')).toBeInTheDocument()
+    expect(within(strip).queryByText('v9.9.9.9')).not.toBeInTheDocument()
+    expect(appInfoRequests(fetchMock)).toEqual([['/auth/app-info']])
+  })
+
+  it('sends no app-info request and shows no version in a full-screen page frame', async () => {
+    const fetchMock = stubServer('2.0.4.2')
+    renderChrome('/agent', { fill: true })
+
+    const strip = screen.getByRole('contentinfo')
+    expect(within(strip).getByText('zerodha')).toBeInTheDocument()
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(appInfoRequests(fetchMock)).toHaveLength(0)
+    expect(within(strip).queryByText(/^v\d/)).not.toBeInTheDocument()
   })
 })
