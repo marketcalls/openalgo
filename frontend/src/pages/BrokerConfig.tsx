@@ -1,6 +1,23 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, Loader2, RotateCcw, Save, Trash2 } from 'lucide-react'
-import { type FormEvent, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  ChevronDown,
+  CircleAlert,
+  Info,
+  RotateCcw,
+  Save,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react'
+import {
+  type ComponentProps,
+  type FormEvent,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   BrokerConfigError,
@@ -12,6 +29,15 @@ import {
   brokerStatus,
 } from '@/api/broker-config'
 import { BrokerSwitchConfirm } from '@/components/auth/BrokerSwitchConfirm'
+import { PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import {
+  ACTION,
+  CAPTION,
+  FIELD,
+  FIELD_STACK,
+  FORM_STACK,
+  LEAD,
+} from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -24,10 +50,11 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
 
@@ -44,6 +71,27 @@ import { useBrokerStore } from '@/stores/brokerStore'
 
 const KEEP_HINT = 'Leave blank to keep the saved value.'
 
+/*
+ * The native selects keep a solid background and the text colour: the browser
+ * paints the open list with the select's own background over white, and its
+ * text in the select's colour, so a see-through select left the list unreadable.
+ */
+const NATIVE_SELECT =
+  'peer flex h-11 w-full appearance-none rounded-md border border-edge bg-background pr-9 pl-3 text-sm text-foreground transition-colors focus-visible:border-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 lg:h-9'
+
+/** A native select drawn as the library trigger: the browser's arrow gives way to the chevron. */
+function NativeSelect({ className, ...props }: ComponentProps<'select'>) {
+  return (
+    <div className="relative">
+      <select className={cn(NATIVE_SELECT, className)} {...props} />
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-text-2 peer-disabled:opacity-50"
+      />
+    </div>
+  )
+}
+
 type Drafts = Partial<Record<BrokerKeyName, string>>
 
 function FieldInput({
@@ -57,17 +105,17 @@ function FieldInput({
 }) {
   const id = `broker-field-${field.key}`
   return (
-    <div className="space-y-2">
+    <div className={FIELD_STACK}>
       <Label htmlFor={id}>
         {field.label}
         {!field.saved && !field.required && (
-          <span className="ml-1 text-muted-foreground">(optional)</span>
+          <span className="ml-1 font-normal text-text-3">(optional)</span>
         )}
       </Label>
       {field.saved && (
-        <p className="text-xs" data-testid={`saved-${field.key}`}>
-          <span className="text-muted-foreground">Saved: </span>
-          <code className="break-all">{field.saved}</code>
+        <p className="-mt-1 text-xs leading-4" data-testid={`saved-${field.key}`}>
+          <span className="text-text-2">Saved: </span>
+          <code className="font-mono break-all text-foreground">{field.saved}</code>
         </p>
       )}
       <Input
@@ -78,8 +126,9 @@ function FieldInput({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={field.saved ? KEEP_HINT : `Enter ${field.label}`}
+        className={FIELD}
       />
-      <p className="text-xs text-muted-foreground">
+      <p className={CAPTION}>
         {field.hint}
         {field.saved ? ` ${KEEP_HINT}` : ''}
       </p>
@@ -278,9 +327,11 @@ export default function BrokerConfig() {
 
   if (list.isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin" aria-label="Loading brokers" />
-      </div>
+      <SignInFrame>
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner size={32} aria-hidden={false} aria-label="Loading brokers" />
+        </div>
+      </SignInFrame>
     )
   }
 
@@ -290,53 +341,56 @@ export default function BrokerConfig() {
   }
 
   return (
-    <div className="min-h-screen bg-background py-8 px-4">
-      <div className="container mx-auto max-w-2xl space-y-6">
-        <div className="space-y-2">
-          <Link
-            to="/broker"
-            className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Back to Select Broker
-          </Link>
-          <h1 className="text-2xl font-bold tracking-tight">Broker Configuration</h1>
-          <p className="text-sm text-muted-foreground">
-            Save the keys for each broker you use. Keys stay saved per broker, so switching back to
-            a broker needs only a login. One broker is logged in at a time.
-          </p>
-        </div>
+    <SignInFrame>
+      <form onSubmit={handleSave} className="flex flex-1 flex-col">
+        <SignInSplit
+          head={
+            <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-3 lg:gap-4">
+                <Link
+                  to="/broker"
+                  className="inline-flex h-11 w-fit items-center gap-1.5 rounded-sm text-sm leading-5 text-text-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:h-auto"
+                >
+                  <ArrowLeft aria-hidden="true" className="size-4" />
+                  Back to Select Broker
+                </Link>
+                <PlateTitle>Broker Configuration</PlateTitle>
+                <p className={LEAD}>
+                  Save the keys for each broker you use. Keys stay saved per broker, so switching
+                  back to a broker needs only a login. One broker is logged in at a time.
+                </p>
+              </div>
 
-        {list.error && !(list.error instanceof BrokerConfigError && list.error.status === 401) && (
-          <Alert variant="destructive">
-            <AlertDescription>
-              {list.error instanceof Error
-                ? list.error.message
-                : 'Could not load your brokers. Try again.'}
-            </AlertDescription>
-          </Alert>
-        )}
+              {list.error &&
+                !(list.error instanceof BrokerConfigError && list.error.status === 401) && (
+                  <Alert variant="destructive">
+                    <CircleAlert />
+                    <AlertDescription>
+                      {list.error instanceof Error
+                        ? list.error.message
+                        : 'Could not load your brokers. Try again.'}
+                    </AlertDescription>
+                  </Alert>
+                )}
+            </div>
+          }
+          panelHead={
+            <div className="flex flex-col gap-5">
+              <div className="flex flex-col gap-1">
+                <div className="text-lg leading-7 font-semibold text-foreground">
+                  API Credentials
+                </div>
+                <div className="text-sm leading-5 text-text-2">
+                  Choose a broker, then enter the keys from its app.
+                </div>
+              </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>API Credentials</CardTitle>
-            <CardDescription>Choose a broker, then enter the keys from its app.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSave} className="space-y-5">
-              <div className="space-y-2">
+              <div className={FIELD_STACK}>
                 <Label htmlFor="broker-select">Broker</Label>
-                {/* A solid background, as every other native select in the app
-                    has. The browser paints the open list with the select's own
-                    background over white, and its text in the select's colour.
-                    The text input look (transparent, or the input token at 30%
-                    in dark mode) left the list white with the theme's near-white
-                    text on it, so only the highlighted broker could be read. */}
-                <select
+                <NativeSelect
                   id="broker-select"
                   value={selected}
                   onChange={(e) => chooseBroker(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                 >
                   <option value="">Select a broker...</option>
                   {brokers.map((b) => (
@@ -344,14 +398,14 @@ export default function BrokerConfig() {
                       {optionLabel(b)}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
 
               {broker && (
                 <>
                   <div className="flex items-center gap-2">
                     {broker.active ? (
-                      <Badge className="bg-green-600 text-white">Active</Badge>
+                      <Badge variant="profit">Active</Badge>
                     ) : broker.configured ? (
                       <Badge variant="secondary">Configured</Badge>
                     ) : (
@@ -360,127 +414,130 @@ export default function BrokerConfig() {
                   </div>
 
                   <div
-                    className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground"
+                    className="rounded-md border border-line bg-raised p-3 text-sm leading-5 text-text-2"
                     data-testid="broker-banner"
                   >
                     {broker.banner}
                   </div>
-
-                  {broker.fields.map((f) => (
-                    <FieldInput
-                      key={`${broker.id}-${f.key}`}
-                      field={f}
-                      value={drafts[f.key] ?? ''}
-                      onChange={(v) => setDrafts((d) => ({ ...d, [f.key]: v }))}
-                    />
-                  ))}
-
-                  {broker.redirect_url !== null && (
-                    <div className="space-y-2">
-                      <Label htmlFor="broker-redirect-url">Redirect URL</Label>
-                      <Input
-                        id="broker-redirect-url"
-                        type="url"
-                        spellCheck={false}
-                        value={redirectDraft}
-                        onChange={(e) => setRedirectDraft(e.target.value)}
-                        placeholder={redirectAutomatic}
-                      />
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-xs text-muted-foreground">
-                          {redirectDraft.trim() === '' || redirectDraft.trim() === redirectAutomatic
-                            ? 'Automatic: your Host Server URL.'
-                            : 'Custom address.'}{' '}
-                          {broker.redirect_hint}
-                        </p>
-                        {redirectDraft.trim() !== redirectAutomatic && (
-                          <Button
-                            type="button"
-                            variant="link"
-                            size="sm"
-                            className="h-auto p-0"
-                            onClick={() => setRedirectDraft(redirectAutomatic)}
-                          >
-                            <RotateCcw className="mr-1 h-3 w-3" />
-                            Use automatic
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {(broker.rate_plans?.length ?? 0) > 0 && (
-                    <div className="space-y-2">
-                      <Label htmlFor="broker-rate-plan">API plan</Label>
-                      <select
-                        id="broker-rate-plan"
-                        value={broker.rate_plan ?? broker.rate_plans?.[0]?.id ?? ''}
-                        disabled={planSaving}
-                        onChange={(e) => choosePlan(broker.id, e.target.value)}
-                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
-                      >
-                        {broker.rate_plans?.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.label}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-xs text-muted-foreground" data-testid="rate-plan-hint">
-                        {
-                          broker.rate_plans?.find(
-                            (p) => p.id === (broker.rate_plan ?? broker.rate_plans?.[0]?.id)
-                          )?.hint
-                        }{' '}
-                        OpenAlgo paces {broker.name} requests to stay within these limits. It
-                        applies at once and does not sign you out.
-                      </p>
-                    </div>
-                  )}
-
-                  {message && (
-                    <Alert role="status">
-                      <AlertDescription>{message}</AlertDescription>
-                    </Alert>
-                  )}
-                  {error && (
-                    <Alert variant="destructive" role="alert">
-                      <AlertDescription>{error}</AlertDescription>
-                    </Alert>
-                  )}
-
-                  <div className="flex flex-wrap gap-3">
-                    <Button type="submit" disabled={saving || !hasChanges}>
-                      {saving ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <Save className="mr-2 h-4 w-4" />
-                      )}
-                      {saving ? 'Saving...' : 'Save'}
-                    </Button>
-                    {broker.configured && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="text-destructive"
-                        disabled={forgetting}
-                        onClick={() => setConfirmForget(true)}
-                      >
-                        <Trash2 className="mr-2 h-4 w-4" />
-                        Forget this broker
-                      </Button>
-                    )}
-                    {broker.configured && !broker.active && (
-                      <Button asChild type="button" variant="ghost">
-                        <Link to="/broker">Log in</Link>
-                      </Button>
-                    )}
-                  </div>
                 </>
               )}
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+            </div>
+          }
+          panel={
+            broker ? (
+              <div className={FORM_STACK}>
+                {broker.fields.map((f) => (
+                  <FieldInput
+                    key={`${broker.id}-${f.key}`}
+                    field={f}
+                    value={drafts[f.key] ?? ''}
+                    onChange={(v) => setDrafts((d) => ({ ...d, [f.key]: v }))}
+                  />
+                ))}
+
+                {broker.redirect_url !== null && (
+                  <div className={FIELD_STACK}>
+                    <Label htmlFor="broker-redirect-url">Redirect URL</Label>
+                    <Input
+                      id="broker-redirect-url"
+                      type="url"
+                      spellCheck={false}
+                      value={redirectDraft}
+                      onChange={(e) => setRedirectDraft(e.target.value)}
+                      placeholder={redirectAutomatic}
+                      className={cn(FIELD, 'font-mono')}
+                    />
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className={CAPTION}>
+                        {redirectDraft.trim() === '' || redirectDraft.trim() === redirectAutomatic
+                          ? 'Automatic: your Host Server URL.'
+                          : 'Custom address.'}{' '}
+                        {broker.redirect_hint}
+                      </p>
+                      {redirectDraft.trim() !== redirectAutomatic && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="h-11 p-0 text-xs lg:h-auto"
+                          onClick={() => setRedirectDraft(redirectAutomatic)}
+                        >
+                          <RotateCcw />
+                          Use automatic
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {(broker.rate_plans?.length ?? 0) > 0 && (
+                  <div className={FIELD_STACK}>
+                    <Label htmlFor="broker-rate-plan">API plan</Label>
+                    <NativeSelect
+                      id="broker-rate-plan"
+                      value={broker.rate_plan ?? broker.rate_plans?.[0]?.id ?? ''}
+                      disabled={planSaving}
+                      onChange={(e) => choosePlan(broker.id, e.target.value)}
+                    >
+                      {broker.rate_plans?.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                    <p className={CAPTION} data-testid="rate-plan-hint">
+                      {
+                        broker.rate_plans?.find(
+                          (p) => p.id === (broker.rate_plan ?? broker.rate_plans?.[0]?.id)
+                        )?.hint
+                      }{' '}
+                      OpenAlgo paces {broker.name} requests to stay within these limits. It applies
+                      at once and does not sign you out.
+                    </p>
+                  </div>
+                )}
+
+                {message && (
+                  <Alert role="status">
+                    <Info />
+                    <AlertDescription>{message}</AlertDescription>
+                  </Alert>
+                )}
+                {error && (
+                  <Alert variant="destructive" role="alert">
+                    <CircleAlert />
+                    <AlertDescription>{error}</AlertDescription>
+                  </Alert>
+                )}
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                  <Button type="submit" className={ACTION} disabled={saving || !hasChanges}>
+                    {saving ? <Spinner /> : <Save />}
+                    {saving ? 'Saving...' : 'Save'}
+                  </Button>
+                  {broker.configured && (
+                    <Button
+                      type="button"
+                      variant="danger-outline"
+                      className={ACTION}
+                      disabled={forgetting}
+                      onClick={() => setConfirmForget(true)}
+                    >
+                      <Trash2 />
+                      Forget this broker
+                    </Button>
+                  )}
+                  {broker.configured && !broker.active && (
+                    <Button asChild type="button" variant="ghost" className={ACTION}>
+                      <Link to="/broker">Log in</Link>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : null
+          }
+        />
+      </form>
 
       <BrokerSwitchConfirm
         from={confirmNewKeys && broker ? broker.name : null}
@@ -497,7 +554,7 @@ export default function BrokerConfig() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-yellow-500" />
+              <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-warning" />
               Forget {broker?.name}?
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
@@ -516,13 +573,17 @@ export default function BrokerConfig() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleForget}>
+            <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
+            {/* Forgetting removes saved keys, so the action takes the loss colour. */}
+            <AlertDialogAction
+              className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
+              onClick={handleForget}
+            >
               {broker?.active ? 'Sign out and forget' : 'Forget'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </SignInFrame>
   )
 }
