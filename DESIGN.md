@@ -66,12 +66,15 @@ the Tailwind utilities the tokens generate (`bg-surface`, `text-profit`,
 (`text-green-600`), an arbitrary value (`text-[#16a34a]`, `rounded-[7px]`) or
 a hex literal.
 
-Every colour token is one complete CSS colour (an `oklch()` value) and is
-mapped into `@theme`, so a utility exists for it. A token that is not mapped
-has no utility and renders nothing. The names in brackets below are the
-shadcn aliases: each holds the same value as its role in every look, so
-`bg-card` and `bg-surface` paint one colour. shadcn's `accent` is the hover
-fill (`raised`), not the accent colour, which is `brand`.
+Every colour token except the two translucent ones is one complete CSS colour
+(an `oklch()` value) and is mapped into `@theme`, so a utility exists for it.
+A token that is not mapped has no utility and renders nothing. The
+translucent ones are the scrim behind a dialog or sheet and the colour inside
+the overlay shadow: `rgba()` values in every look, read as `var(--scrim)` and
+through `shadow-overlay`. The names in brackets below are the shadcn aliases:
+each holds the same value as its role in every look, so `bg-card` and
+`bg-surface` paint one colour. shadcn's `accent` is the hover fill
+(`raised`), not the accent colour, which is `brand`.
 
 ### Colour roles
 
@@ -172,7 +175,7 @@ Live dark and 5.8:1 and up in Analyzer, and 1.5 to 2.7:1 in Live light.
 
 Short of the bar as measured, and reported by the suite until the tokens move:
 `text-3` on `pressed` in every look; in Live light, `sell` and `warning` on
-`pressed` and on their own soft grounds (a SELL tag, a warning tag or alert);
+`pressed` and on their own soft grounds (a SELL tag, a warning tag);
 in Live dark, `edge` on `overlay` and `pressed` (a field in a dialog); and
 every series colour on white.
 
@@ -222,19 +225,20 @@ in it too: a petrol blueprint ground with a cyan accent (`#6CE6F1`, with
 info mark never reads as the current thing. It also changes line style: the
 hairlines between panels, bands and rails are dashed (`--rule-style`), the
 chart grid is dotted, and the mode plate is a dashed accent outline on
-`brand-soft` where Live's is solid ink. Row separators and the edges of
-controls stay solid. The light and dark toggle is disabled while it is on. It
-defines every token above, is held to every contrast rule above, and no Live
-accent reaches it. It is repainted through tokens alone: no `!important`
-override of a palette class. The stylesheet still holds such overrides for the
-pages that draw with palette classes, and they go as those pages move to
-tokens.
+`brand-soft` where Live's is solid ink. It adds the draft tape, a 4px
+diagonal hatch in `brand` along the top edge of every page. Row separators
+and the edges of controls stay solid. The light and dark toggle is disabled
+while it is on. It defines every token above, is held to every contrast rule
+above, and no Live accent reaches it. It is repainted through tokens alone:
+no `!important` override of a palette class. The stylesheet still holds such
+overrides for the pages that draw with palette classes, and they go as those
+pages move to tokens.
 
 ### Charts
 
 Chart libraries draw on a canvas and cannot read CSS variables or `oklch()`,
-so one module resolves the tokens to `rgb()` at runtime and hands every chart
-the same roles, rebuilt when the look changes:
+so one module resolves the tokens to `rgb()` at runtime, rebuilt when the
+look changes, and the canvas charts take these roles from it:
 
 - Buy and sell markers and the depth ladder use `buy` and `sell`; a
   position's P&L and its stop and target bands use `profit` and `loss`.
@@ -248,8 +252,11 @@ the same roles, rebuilt when the look changes:
   pair tuned for the ground: a darker pair on white, so the last-price tag's
   white text reads on it, and one pair for every dark ground, Analyzer
   included, so an up candle means the same in every look.
-- The tool charts (Plotly) read the same tokens through the same module and
-  set figures in Geist Mono and words in Mona Sans.
+- The tool charts (Plotly) resolve the same tokens through the same module
+  and set figures in Geist Mono and words in Mona Sans, with roles of their
+  own: tick labels are `text-3`, axis titles and legends `text-2`, axis and
+  zero lines `line-strong`, and calls and puts use `profit` and `loss`. The
+  grid is `grid`, dotted in Analyzer as on the canvas charts.
 
 No chart page defines its own colours.
 
@@ -288,7 +295,7 @@ offset, no blur), the selected row's inset rule (no blur), or the layer of
 | 10 | sticky table headers and sticky first columns |
 | 20 | floating controls inside a page (chart toolbars, resize handles) |
 | 30 | the status strip |
-| 40 | the top bar and the classic navbar |
+| 40 | the top bar, the classic navbar and the Analyzer draft tape |
 | 50 | the phone bottom bar, the scrim behind a dialog or sheet, dialogs, sheets, popovers, menus, selects, tooltips |
 
 Toasts sit above everything through the toast library's own layer.
@@ -335,7 +342,7 @@ Six sizes. Each size has one line height.
   36px and 48px for their headline.
 - **[type.sizes-per-view]** A view uses at most five of the six sizes.
 - **[type.weight]** Three weights: 400 for text and figures, 500 for labels,
-  column headers, buttons and tabs, 600 for titles and KPI figures. No 700.
+  column headers, buttons, tabs and KPI figures, 600 for titles. No 700.
 - **[type.leading]** Line height is between 1.0 and 1.75 times the size;
   a paragraph that wraps to two lines or more is at least 1.4. `leading-none`
   is for single-line figures and badges only.
@@ -388,10 +395,10 @@ charts' legends, dialogs and toasts.
 edge of a bordered box: a button's padding plus its 1px border, so 11px inside
 the border counts as 12. 2px is for hairline insets only (a badge's vertical
 padding, the space inside a segmented control). 6px is for the tight insets of
-small parts: an icon to its label inside a button, tab or tag, a tag's sides,
-a menu item's or tooltip's top and bottom, and the band around a filter bar's
-controls. 10px is the side inset of a 28px button and of the text in an input
-or select. 14px is not on the scale.
+small parts: an icon to its label inside a button or tab, a menu item's or
+tooltip's top and bottom, and the band around a filter bar's controls. 10px is
+the side inset of a 28px button and of the text in an input or a 32px select.
+14px is not on the scale.
 
 | Space | Value |
 | --- | --- |
@@ -401,13 +408,16 @@ or select. 14px is not on the scale.
 | Inside a card, between groups | 16px |
 | Label to its control | 8px |
 | Between form fields | 16px |
-| Icon to its label | 6px inside a button, tab or tag; 8px elsewhere |
+| Icon to its label | 6px inside a button or tab; 4px inside a tag and in the phone bottom bar, where the label sits under the icon; 12px in a side rail row; 8px elsewhere |
 
 ### The frame
 
-Every signed-in page sits in one frame, drawn edge to edge: no page sits in a
-centred container.
+Signed-in pages sit in one frame, drawn edge to edge, except the full-screen
+ones named at the end of this section: no page sits in a centred container.
 
+- **Draft tape**, in Analyzer only: 4px across the top, above the rail and
+  the bar, and pinned there while the page scrolls; the rail and the top bar
+  stick under it.
 - **Side rail**, the default navigation from 768px (Profile, Theme,
   Navigation offers the classic top bar instead): `canvas` ground and a right
   hairline; 240px wide with labels under group micro labels from 1280px, and
@@ -427,14 +437,18 @@ centred container.
 - **Body**: `surface` ground, with the page padding above.
 - **Status strip**: 28px at the foot from 768px, sticky on a page that
   scrolls, `canvas` ground and a top hairline, Geist Mono 12px in `text-3`:
-  the broker, the session count, the version and the project's links. It
-  takes the footer's place on signed-in pages.
+  the broker, the session count and the project's links, and the version on
+  every page but the agent and the Historify charts. It takes the footer's
+  place on signed-in pages.
 - **Phone**, below 768px: a 56px bottom bar plus the safe area, fixed, on
   `canvas` with a top hairline; its Menu item opens the grouped navigation in
   a sheet. The body keeps space above the bar.
 - The agent and the Historify charts fill the height between the bars and
   scroll inside themselves. The chart terminal at `/trading` draws no frame:
-  one toolbar band carries Dashboard and the same account controls.
+  one toolbar band carries Dashboard and the same account controls. The Flow
+  editor's canvas, the Historify page and the Playground draw no frame either,
+  each with a band of its own. Each page without the frame draws the draft
+  tape itself.
 
 ### Grid and breakpoints
 
@@ -465,7 +479,9 @@ centred container.
   chain shows at least 15 strikes.
 - Table rows are 36px high by default, 32px in compact tables and 28px in the
   terminal (dock, watchlist, option chain); a touch list below 768px uses 44px
-  rows. Elsewhere a single-line row is never taller than 40px.
+  rows. The shared Table's rows render 37px, its 36px cells plus the 1px
+  separator under every row but the last. Elsewhere a single-line row is
+  never taller than 40px.
 - Below 768px a trading table becomes a list of rows of two lines (symbol and
   figures) or scrolls inside its container; it never shrinks text below 12px
   to fit.
@@ -527,10 +543,10 @@ form or the page header) contains at most one visible `default` button.
 
 | Component | Variants and sizes | Use |
 | --- | --- | --- |
-| Badge | `default` (ink), `secondary`, `outline`, `destructive`; the tones `accent`, `profit`, `loss`, `buy`, `sell`, `warning` and `info` (soft ground, strong text); `count` (an 18px mono pill); and the status pills `status-working`, `status-done`, `status-failed`, `status-warning`, `status-off` and `status-unknown` (a 6px tone dot, the label in text colour; working is `text-2`, never the accent). 20px high, 12px 500, 6px sides, `rounded-sm`; a code is mono | statuses, sides and codes; never a variant the component does not define |
+| Badge | `default` (ink), `secondary`, `outline`, `destructive`, and the tones `accent`, `profit`, `loss`, `buy`, `sell`, `warning` and `info` (soft ground, strong text): 20px high, 12px 500, `rounded-sm`, an icon 4px from its label, the sides 7px from the outer edge (6px inside the 1px border), which is short of the scale. `count`: an 18px mono pill. The status pills `status-working`, `status-done`, `status-failed`, `status-warning`, `status-off` and `status-unknown`: a 6px tone dot (an empty ring for unknown) 6px before the label, the label 12px 400 in text colour with no ground and no side padding; working's dot is `text-2`, never the accent. A code is mono | statuses, sides and codes; never a variant the component does not define |
 | Card | one style: `card` ground, a 1px `line` edge (dashed in Analyzer), square corners, no shadow, a 12px inset (16px from 1280px); a header of at least 40px with a hairline only when a body follows, title 14px at 600, description 14px `text-2`, action, content, footer | every grouped surface |
 | Table | one style: a 32px header of micro labels in `text-3` on `raised`, over a `line` hairline; rows of 36px cells (8px padding, 16px at the row's ends), each but the last over a 1px `grid` separator, so a row takes 37px; hover `raised`; the selected row `pressed` with a 2px `brand` rule at its left; numeric cells right-aligned and tabular; sticky header in scrolling tables. A page sets the 32px and 28px rows of a denser table on its cells | every tabular list |
-| Input, Textarea, Select | 32px (a Select also 28px `sm`); a `raised` fill and a 1px `edge`, the text 10px in from the outer edge, placeholder `text-3`, 14px text (16px below 768px); on focus a `brand` edge and the 2px `ring` outline; `aria-invalid` gives a `loss` edge and a message under the field | forms |
+| Input, Textarea, Select | an Input and a Select 32px (a Select also 28px `sm`), a Textarea at least 80px; a `raised` fill and a 1px `edge`; the text 10px in from the outer edge, except at a Textarea's sides (12px) and in a 28px Select (8px); placeholder `text-3`; 14px text, which an Input and a Textarea raise to 16px below 768px and a Select keeps (12px at `sm`); on focus a `brand` edge and the 2px `ring` outline; `aria-invalid` gives a `loss` edge and a message under the field | forms |
 | Checkbox, Switch | a 16px box, `rounded-sm`, checked in `brand` with an `on-brand` tick; a 28 x 16px switch track with a 12px knob, off `raised` with an `edge` outline, on `brand`; 24 x 24px target with their label | booleans |
 | Tabs | underline tabs: a 36px list on the band's hairline (dashed in Analyzer), labels 14px 500 in `text-2`; the current tab in text colour with a 2px `brand` underline sitting on the hairline | switching views of one subject |
 | Segmented | a `raised` track, 28 or 32px, 2px inside; segments 12px 500 in `text-2`, the chosen one on `surface` with a 1px `line`; mono labels for codes such as MIS and NRML; a radio group to assistive technology, moved with the arrow keys, Home and End | one choice from a short set |
@@ -539,7 +555,7 @@ form or the page header) contains at most one visible `default` button.
 | Dialog | `max-w-lg` default, `rounded-xl`, `overlay` ground, a 1px `line`, `shadow-overlay` over the scrim, 20px padding; title 16px 600, description, footer with the primary on the right; the close button 44px on a phone, 36px on a tablet, 32px from 1280px | a focused task |
 | AlertDialog | as Dialog at 400px wide; the action on the right, solid `destructive` when it cannot be undone; cancel focused first | confirming an irreversible action |
 | Sheet | side panels and the mobile menu: `overlay` ground, a `line` along the open edge, `rounded-xl` on the corners that stand free, `shadow-overlay` over the scrim | navigation and secondary panels |
-| Popover, DropdownMenu, Select content | `rounded-lg`, `overlay` ground, a 1px `line`, `shadow-overlay`, a 4px inset; items 32px, `rounded-sm`, the pointed-at item `pressed`, a chosen item's check in `brand` at the right, a destructive item in `loss`; shortcuts mono 12px `text-3` | menus |
+| Popover, DropdownMenu, Select content | `rounded-lg`, `overlay` ground, a 1px `line`, `shadow-overlay`; a menu or select list holds its items 4px in from its outer edge, and a popover pads its content 12px inside its line; items 32px, `rounded-sm`, the pointed-at item `pressed`, a chosen item's check in `brand` at the right, a destructive item in `loss`; shortcuts mono 12px `text-3` | menus |
 | Tooltip | an `ink` ground, `on-ink` text, 12px 500, `rounded-md`, 6 x 8px padding, at most 260px wide; on hover and on focus | naming an icon, explaining a figure |
 | Alert | `default`, `destructive`, `warning`, `info`, `profit`: a soft ground with a 40 percent tone edge (`raised` and `line` for `default`), `rounded-md`, 12px padding, a 16px icon in the tone, 14px text | an inline message that stays |
 | Toast | `success`, `error`, `warning`, `info`: an `overlay` ground, a 1px `line`, `rounded-lg`, `shadow-overlay`, 12px padding, title 14px 500, description 12px `text-2`; the type shows only in the icon's tone (`profit`, `loss`, `warning`, `info`), and the close button stays visible | a transient result of an action; never the only place an error is shown |
@@ -547,7 +563,7 @@ form or the page header) contains at most one visible `default` button.
 | EmptyState | a 24px icon in `text-3`, title 14px 500, one sentence 12px `text-2`, at most one action | an empty list |
 | ErrorState (to build) | the cause, the next action, a Retry button | a failed read |
 | PageHeader | `h1` at 24px (600, widened to 112.5 percent) over a one-line 14px description, or a 48px compact band with a 16px title beside it; actions on the right; `surface` ground and a bottom hairline, inset 12px (16px from 1280px) | the top of a page body |
-| StatTile (to build) | label 12px, figure 24px tabular, change signed | KPI figures |
+| StatTile (to build) | label 12px, figure 18px mono tabular at 500, change signed | KPI figures |
 | Money, Price, Pnl (to build) | formatting by the rules in [Numbers](#numbers) | every figure |
 
 **[component.raw]** No hand-built clickable element: no `<button>` styled by
@@ -582,12 +598,13 @@ says the feed is reconnecting.
 
 ## Motion
 
-- **[motion.duration]** Transitions and animations last 100 to 300ms: 150ms
-  for colour changes on hover and press, 200ms for popovers, menus, dialogs and
-  toasts, 300ms for sheets and side panels. Continuous indicators (a spinner,
-  a live dot, a skeleton's pulse) are exempt.
-- Easing: `cubic-bezier(0.22, 1, 0.36, 1)` for anything entering,
-  `cubic-bezier(0.4, 0, 1, 1)` for anything leaving.
+- **[motion.duration]** Transitions and animations last 100 to 200ms: 120ms
+  for colour changes on hover and press, 150ms for popovers, menus, selects
+  and tooltips, 160ms for sheets and side panels, 200ms for dialogs.
+  Continuous indicators (a spinner, a live dot, a skeleton's pulse) are
+  exempt.
+- Easing: `ease-out` for hover, press and sheets; popovers, menus and
+  dialogs open and close on the animation library's own `ease`.
 - Motion explains a change of place (a sheet sliding in); it never decorates.
   A price tick may flash its cell for at most 300ms.
 - **[motion.reduced]** Under `prefers-reduced-motion: reduce`, nothing moves:
@@ -638,9 +655,10 @@ The words follow `CLAUDE.md`; the design adds tone.
   runs each page in all three.
 - Live light and Live dark change token values only, so screenshots of one
   view in the two differ in colour alone. Analyzer also dashes the hairlines
-  between panels, bands and rails and dots the chart grid, so that it is never
-  mistaken for Live. Layout, spacing, type and component structure are
-  identical in all three.
+  between panels, bands and rails, dots the chart grid and draws the draft
+  tape, so that it is never mistaken for Live. Layout, spacing, type and
+  component structure are identical in all three, but for the tape's 4px at
+  the top edge.
 - Colour differences between looks live in the tokens, so components need no
   `dark:` colour variants: `text-profit`, not `text-green-600
   dark:text-green-400`. The line style lives in a token too (`--rule-style`),

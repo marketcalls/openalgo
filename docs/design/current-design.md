@@ -2,8 +2,8 @@
 
 This records the visual design of the React frontend as the code built it at
 commit `0c6cc1da9`, before the v3 look, without judging it. Every statement
-below is true of that commit and not of the look now, which is what
-[`DESIGN.md`](../../DESIGN.md) describes and `frontend/src/index.css` and
+below describes that commit, not the look now, which
+[`DESIGN.md`](../../DESIGN.md) sets out and `frontend/src/index.css` and
 `frontend/src/components/ui/` build. The gap between this record and that
 standard, counted page by page at the same baseline, is
 [`ui-audit.md`](ui-audit.md).
