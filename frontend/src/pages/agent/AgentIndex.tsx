@@ -59,7 +59,7 @@ export default function AgentIndex() {
     return (
       <AgentShell>
         <div className="flex min-h-0 flex-1 items-center justify-center">
-          <span className="text-sm text-muted-foreground">Checking agent configuration</span>
+          <span className="text-sm text-text-2">Checking agent configuration</span>
         </div>
       </AgentShell>
     )
