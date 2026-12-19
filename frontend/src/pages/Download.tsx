@@ -2,6 +2,7 @@ import { Apple, Circle, Download as DownloadIcon, ExternalLink, Monitor } from '
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { DraftTape } from '@/components/layout/DraftTape'
+import { Footer } from '@/components/layout/Footer'
 import { DISPLAY, RULE, TEXT_LINK } from '@/components/public/publicStyles'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -747,6 +748,7 @@ export default function Download() {
           ))}
         </div>
       </main>
+      <Footer />
     </div>
   )
 }

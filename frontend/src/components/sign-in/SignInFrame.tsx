@@ -1,14 +1,15 @@
 import type { LucideIcon } from 'lucide-react'
 import type * as React from 'react'
 import { DraftTape } from '@/components/layout/DraftTape'
+import { Footer } from '@/components/layout/Footer'
 import { cn } from '@/lib/utils'
 import { PLATE_TITLE, RULE } from './signInStyles'
 
 /**
  * The frame of every page before the app opens: the sign-in pages, the broker
  * pages and the status pages. No rail, top bar or mode switch: the Analyzer
- * tape, then a 48 band with the mark and the wordmark, then the page body.
- * The band is not a link.
+ * tape, then a 48 band with the mark and the wordmark, then the page body,
+ * then the footer the home page ends with. The band is not a link.
  */
 export function SignInFrame({
   children,
@@ -37,6 +38,7 @@ export function SignInFrame({
       >
         {children}
       </main>
+      <Footer />
     </div>
   )
 }

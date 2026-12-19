@@ -439,7 +439,9 @@ ones named at the end of this section: no page sits in a centred container.
   scrolls, `canvas` ground and a top hairline, Geist Mono 12px in `text-3`:
   the broker, the session count and the project's links, and the version on
   every page but the agent and the Historify charts. It takes the footer's
-  place on signed-in pages.
+  place on signed-in pages. Every page outside the frame (home, FAQ,
+  download, sign-in, set-up, reset password, the broker pages and the status
+  pages) ends with the one footer, by the owner's choice.
 - **Phone**, below 768px: a 56px bottom bar plus the safe area, fixed, on
   `canvas` with a top hairline; its Menu item opens the grouped navigation in
   a sheet. The body keeps space above the bar.

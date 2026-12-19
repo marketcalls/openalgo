@@ -12,6 +12,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { DraftTape } from '@/components/layout/DraftTape'
+import { Footer } from '@/components/layout/Footer'
 import { PlateTitle } from '@/components/sign-in/SignInFrame'
 import {
   ACTION,
@@ -441,7 +442,8 @@ export default function Login() {
 /**
  * The sign-in page as main laid it out: the welcome and the form side by side
  * from 1024, centred on the screen, with no band above (the form carries the
- * mark). The Analyzer tape still runs along the top.
+ * mark). The Analyzer tape still runs along the top, and the footer every page
+ * before the app opens ends with sits at the foot.
  */
 function LoginFrame({ children }: { children: ReactNode }) {
   return (
@@ -450,6 +452,7 @@ function LoginFrame({ children }: { children: ReactNode }) {
       <main className="flex flex-1 items-center justify-center px-4 py-8 md:px-6 md:py-12">
         {children}
       </main>
+      <Footer />
     </div>
   )
 }
