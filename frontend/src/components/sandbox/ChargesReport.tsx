@@ -214,6 +214,7 @@ export function ReportTab({
             icon={Receipt}
             title="No sandbox trades between these dates."
             description="Charges are recorded on each trade as it fills, from the release that introduced them."
+            titleAs="p"
           />
         </div>
       )}

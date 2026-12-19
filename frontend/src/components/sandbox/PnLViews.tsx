@@ -111,7 +111,7 @@ function EmptyView({
 }) {
   return (
     <div className="py-8">
-      <EmptyState icon={icon} title={title} description={description} />
+      <EmptyState icon={icon} title={title} description={description} titleAs="p" />
     </div>
   )
 }
