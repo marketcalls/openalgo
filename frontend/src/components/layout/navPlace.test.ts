@@ -122,12 +122,151 @@ describe('pageHeading', () => {
     })
     expect(pageHeading('/sandbox/calculator')).toEqual({ title: 'Sandbox', parents: [] })
   })
+
+  // Every path App.tsx routes, with a sample value for each parameter.
+  it.each([
+    ['/', 'Home'],
+    ['/faq', 'FAQ'],
+    ['/setup', 'Setup'],
+    ['/login', 'Login'],
+    ['/reset-password', 'Reset Password'],
+    ['/download', 'Download'],
+    ['/error', 'OpenAlgo'],
+    ['/rate-limited', 'OpenAlgo'],
+    ['/device', 'OpenAlgo'],
+    ['/broker', 'Select Broker'],
+    ['/broker/config', 'Broker Configuration'],
+    ['/broker/zerodha/totp', 'OpenAlgo'],
+    ['/broker/samco/auth', 'OpenAlgo'],
+    ['/zerodha/auth', 'OpenAlgo'],
+    ['/dashboard', 'Trading Dashboard'],
+    ['/positions', 'Positions'],
+    ['/orderbook', 'Order Book'],
+    ['/tradebook', 'Trade Book'],
+    ['/holdings', 'Investor Summary'],
+    ['/search/token', 'Symbol Search'],
+    ['/search', 'Search Results'],
+    ['/apikey', 'API Key'],
+    ['/platforms', 'Trading Platforms'],
+    ['/tradingview', 'TradingView Configuration'],
+    ['/portfolio-backtester', 'Portfolio Backtester'],
+    ['/portfolio-backtester/results', 'Backtest Report'],
+    ['/portfolio', 'OpenAlgo'],
+    ['/sip-backtester', 'SIP Backtester'],
+    ['/sip-backtester/results', 'SIP Backtester'],
+    ['/portfolio-analyzer', 'Portfolio Analyzer'],
+    ['/sector-rotation', 'Sector Rotation'],
+    ['/gocharting', 'GoCharting Configuration'],
+    ['/pnl-tracker', 'P&L Tracker'],
+    ['/sandbox', 'Sandbox Configuration'],
+    ['/sandbox/mypnl', 'My P&L History'],
+    ['/sandbox/commissions', 'Sandbox Charges'],
+    ['/sandbox/calculator', 'Sandbox'],
+    ['/analyzer', 'Sandbox Request Monitor'],
+    ['/tools', 'Tools'],
+    ['/scalping', 'Scalping Terminal'],
+    ['/optionchain', 'Option Chain'],
+    ['/ivchart', 'Option Greeks'],
+    ['/oitracker', 'OI Tracker'],
+    ['/oirange', 'OI Range'],
+    ['/gammadensity', 'Gamma Density'],
+    ['/maxpain', 'Max Pain'],
+    ['/straddle', 'Straddle Chart'],
+    ['/straddlepnl', 'Straddle P&L'],
+    ['/volsurface', 'Vol Surface'],
+    ['/gex', 'GEX Dashboard'],
+    ['/strikeprofile', 'Strike Profile'],
+    ['/ivsmile', 'IV Smile'],
+    ['/oiprofile', 'OI Profile'],
+    ['/arbitrage', 'Arbitrage'],
+    ['/strategybuilder', 'Strategy Builder'],
+    ['/strategybuilder/portfolio', 'Strategy Portfolio'],
+    ['/tools/strategy', 'Tools'],
+    ['/tools/strategy/portfolio', 'Tools'],
+    ['/websocket/test', 'WebSocket Console'],
+    ['/websocket/order', 'Order Stream'],
+    ['/chart/test', 'Chart Test'],
+    ['/websocket/test/20', 'WebSocket Console'],
+    ['/websocket/test/30', 'WebSocket Console'],
+    ['/websocket/test/50', 'WebSocket Console'],
+    ['/python', 'Python Strategies'],
+    ['/python/new', 'Add Python Strategy'],
+    ['/python/7/edit', 'Edit Strategy'],
+    ['/python/7/logs', 'Strategy Logs'],
+    ['/python/7/schedule', 'Edit Schedule'],
+    ['/python/guide', 'Python Strategy Guide'],
+    ['/strategy', 'Strategies'],
+    ['/strategy/new', 'New strategy'],
+    ['/strategy/12', 'Strategy'],
+    ['/strategy/12/edit', 'Edit Strategy'],
+    ['/chartink', 'Chartink Strategies'],
+    ['/chartink/new', 'Create Chartink Strategy'],
+    ['/chartink/12', 'View Chartink Strategy'],
+    ['/chartink/12/configure', 'Configure Symbols'],
+    ['/flow', 'Flow Editor'],
+    ['/flow/shortcuts', 'Keyboard Shortcuts'],
+    ['/leverage', 'Leverage'],
+    ['/admin', 'Admin Dashboard'],
+    ['/admin/freeze', 'Freeze Quantities'],
+    ['/admin/holidays', 'Market Holidays'],
+    ['/admin/timings', 'Market Timings'],
+    ['/admin/diagnostics', 'Diagnostics'],
+    ['/admin/remote-mcp', 'Remote MCP'],
+    ['/admin/device-sign-in', 'Device sign-in'],
+    ['/telegram', 'Telegram Bot'],
+    ['/telegram/config', 'Bot Configuration'],
+    ['/telegram/users', 'Telegram Users'],
+    ['/telegram/analytics', 'Bot Analytics'],
+    ['/whatsapp', 'WhatsApp Bot'],
+    ['/alerts', 'Alerts'],
+    ['/slack', 'Slack alerts'],
+    ['/discord', 'Discord alerts'],
+    ['/logs', 'Logs & Monitoring'],
+    ['/logs/live', 'Live Trading Logs'],
+    ['/logs/sandbox', 'Sandbox Request Monitor'],
+    ['/logs/security', 'Security Dashboard'],
+    ['/logs/traffic', 'Traffic Dashboard'],
+    ['/logs/latency', 'Latency Monitor'],
+    ['/health', 'System Health Monitor'],
+    ['/profile', 'Profile Settings'],
+    ['/master-contract', 'Master Contract'],
+    ['/action-center', 'Action Center'],
+    ['/devices', 'Connected devices'],
+    ['/playground', 'Playground'],
+    ['/trading', 'Trading'],
+    ['/agent', 'Agent'],
+    ['/agent/c/42', 'Agent'],
+    ['/agent/inbox', 'Agent'],
+    ['/agent/config', 'Agent settings'],
+    ['/agent/config/models', 'Agent settings'],
+    ['/agent/config/connectors/mcp/nse-india', 'Agent settings'],
+    ['/agent/automations', 'Automations'],
+    ['/agent/automations/desk', 'Automations'],
+    ['/historify', 'Historify'],
+    ['/historify/charts', 'Historify Charts'],
+    ['/historify/charts/RELIANCE', 'Historify Charts'],
+    ['/flow/editor/3', 'Flow Editor'],
+    ['/no-such-page', 'OpenAlgo'],
+  ])('gives %s the bar title %s', (pathname, title) => {
+    expect(pageHeading(pathname).title).toBe(title)
+  })
 })
 
 describe('getPageTitle', () => {
-  it('names the tab with the board title where the map holds one', () => {
-    expect(getPageTitle('/logs/latency')).toBe('Latency Monitor')
-    expect(getPageTitle('/admin/remote-mcp')).toBe('Remote MCP')
+  it('keeps the tab title apart from the board name the bar shows', () => {
+    expect(getPageTitle('/logs/latency')).toBe('Latency')
+    expect(pageHeading('/logs/latency').title).toBe('Latency Monitor')
+    expect(getPageTitle('/dashboard')).toBe('Dashboard')
+    expect(pageHeading('/dashboard').title).toBe('Trading Dashboard')
+    expect(getPageTitle('/python/7/schedule')).toBe('Schedule Strategy')
+    expect(pageHeading('/python/7/schedule').title).toBe('Edit Schedule')
+  })
+
+  it('leaves the tab of a page only the bar names as plain OpenAlgo', () => {
+    expect(getPageTitle('/admin/remote-mcp')).toBe('OpenAlgo')
+    expect(pageHeading('/admin/remote-mcp').title).toBe('Remote MCP')
+    expect(getPageTitle('/agent/config/models')).toBe('OpenAlgo')
+    expect(pageHeading('/agent/config/models').title).toBe('Agent settings')
   })
 
   it('leaves the tab of a page the map does not name as plain OpenAlgo', () => {

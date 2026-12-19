@@ -50,10 +50,76 @@ function listedParents(pathname: string): readonly string[] | undefined {
 }
 
 /**
+ * The titles the boards draw in the top bar where they differ from the
+ * browser tab's (usePageTitle). The tab keeps its own words; only the bar
+ * reads these, so a board name never reaches document.title.
+ */
+const BAR_TITLES: Record<string, string> = {
+  '/dashboard': 'Trading Dashboard',
+  '/holdings': 'Investor Summary',
+  '/search': 'Search Results',
+  '/search/token': 'Symbol Search',
+  '/platforms': 'Trading Platforms',
+  '/tradingview': 'TradingView Configuration',
+  '/gocharting': 'GoCharting Configuration',
+  '/portfolio-backtester/results': 'Backtest Report',
+  '/sandbox': 'Sandbox Configuration',
+  '/sandbox/mypnl': 'My P&L History',
+  '/sandbox/commissions': 'Sandbox Charges',
+  '/analyzer': 'Sandbox Request Monitor',
+  '/scalping': 'Scalping Terminal',
+  '/ivchart': 'Option Greeks',
+  '/websocket/test': 'WebSocket Console',
+  '/chart/test': 'Chart Test',
+  '/python/new': 'Add Python Strategy',
+  '/strategy/new': 'New strategy',
+  '/chartink/new': 'Create Chartink Strategy',
+  '/flow': 'Flow Editor',
+  '/flow/shortcuts': 'Keyboard Shortcuts',
+  '/admin': 'Admin Dashboard',
+  '/admin/freeze': 'Freeze Quantities',
+  '/admin/holidays': 'Market Holidays',
+  '/admin/diagnostics': 'Diagnostics',
+  '/admin/remote-mcp': 'Remote MCP',
+  '/admin/device-sign-in': 'Device sign-in',
+  '/telegram': 'Telegram Bot',
+  '/telegram/config': 'Bot Configuration',
+  '/telegram/analytics': 'Bot Analytics',
+  '/whatsapp': 'WhatsApp Bot',
+  '/slack': 'Slack alerts',
+  '/discord': 'Discord alerts',
+  '/logs': 'Logs & Monitoring',
+  '/logs/live': 'Live Trading Logs',
+  '/logs/sandbox': 'Sandbox Request Monitor',
+  '/logs/security': 'Security Dashboard',
+  '/logs/traffic': 'Traffic Dashboard',
+  '/logs/latency': 'Latency Monitor',
+  '/health': 'System Health Monitor',
+  '/profile': 'Profile Settings',
+}
+
+const DYNAMIC_BAR_TITLES: Array<{ pattern: RegExp; title: string }> = [
+  { pattern: /^\/python\/[^/]+\/schedule$/, title: 'Edit Schedule' },
+  { pattern: /^\/chartink\/[^/]+\/configure$/, title: 'Configure Symbols' },
+  { pattern: /^\/websocket\/test\/\d+$/, title: 'WebSocket Console' },
+  // /agent/config/:section? and the connector page inside it.
+  { pattern: /^\/agent\/config(?:\/[^/]+|\/connectors\/[^/]+\/[^/]+)?$/, title: 'Agent settings' },
+  { pattern: /^\/agent\/automations(?:\/[^/]+)?$/, title: 'Automations' },
+]
+
+function barTitleOf(pathname: string): string {
+  return (
+    BAR_TITLES[pathname] ??
+    DYNAMIC_BAR_TITLES.find(({ pattern }) => pattern.test(pathname))?.title ??
+    getPageTitle(pathname)
+  )
+}
+
+/**
  * Shorter titles for the phone bar, which leaves about 214 px for the title,
  * too little for "TradingView Configuration". The chartink-platforms boards
- * draw these on phones (brief section 0.2, phone column); the browser tab and
- * the bar from 768 up keep the full title.
+ * draw these on phones (brief section 0.2, phone column); the bar from 768 up
+ * keeps the full title, and the browser tab keeps its own (usePageTitle).
  */
 const PHONE_TITLES: Record<string, string> = {
   '/platforms': 'Platforms',
@@ -75,8 +141,8 @@ function phoneTitleOf(pathname: string): string | undefined {
 
 /**
  * The top bar's title and the parents shown before it, outermost first. The
- * title comes from the same map as the browser tab; a page that map does not
- * name takes its navigation label or its Tools hub title (decision 17), so
+ * title is the board's name for the page, else the browser tab's title; a
+ * page neither names takes its navigation label or its Tools hub title, so
  * the bar never reads a bare "OpenAlgo" where a label exists. `phoneTitle`,
  * set for a few pages only, replaces the title below 768.
  */
@@ -86,7 +152,7 @@ export function pageHeading(pathname: string): {
   parents: readonly string[]
 } {
   const section = navSection(pathname, NAV_ENTRIES, TOOL_HREFS)
-  let title = getPageTitle(pathname)
+  let title = barTitleOf(pathname)
   if (title === 'OpenAlgo') {
     const tool =
       tools.find((candidate) => candidate.href === pathname) ??
