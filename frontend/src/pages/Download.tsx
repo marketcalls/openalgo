@@ -1,9 +1,11 @@
-import { Apple, Download as DownloadIcon, ExternalLink, Monitor } from 'lucide-react'
+import { Apple, Circle, Download as DownloadIcon, ExternalLink, Monitor } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
+import { DraftTape } from '@/components/public/DraftTape'
+import { HairlineGrid } from '@/components/public/HairlineGrid'
+import { DISPLAY, RULE, TEXT_LINK, TILE } from '@/components/public/publicStyles'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
   TableBody,
@@ -13,6 +15,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
+
+// Download keeps a 40 desktop gutter (48 on Home and FAQ), so three companion
+// columns keep a readable table.
+const INSET = 'px-4 md:px-6 xl:px-10'
 
 type Platform = 'windows' | 'mac' | 'linux'
 
@@ -47,7 +54,7 @@ interface Product {
 
 function Code({ children }: { children: ReactNode }) {
   return (
-    <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+    <code className="rounded-sm bg-raised px-1 py-px font-mono text-xs text-foreground [overflow-wrap:anywhere]">
       {children}
     </code>
   )
@@ -55,12 +62,7 @@ function Code({ children }: { children: ReactNode }) {
 
 function ExternalTextLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-primary underline-offset-4 hover:underline"
-    >
+    <a href={href} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>
       {children}
     </a>
   )
@@ -434,7 +436,7 @@ function PlatformLabel({ platform }: { platform: Platform }) {
   if (platform === 'mac') {
     return (
       <>
-        <Apple className="h-4 w-4" />
+        <Apple aria-hidden="true" />
         macOS
       </>
     )
@@ -442,41 +444,57 @@ function PlatformLabel({ platform }: { platform: Platform }) {
   if (platform === 'linux') {
     return (
       <>
-        <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z" />
-        </svg>
+        <Circle aria-hidden="true" />
         Linux
       </>
     )
   }
   return (
     <>
-      <Monitor className="h-4 w-4" />
+      <Monitor aria-hidden="true" />
       Windows
     </>
   )
 }
 
-function DownloadTable({ items, version }: { items: DownloadItem[]; version: string }) {
+function DownloadTable({
+  items,
+  version,
+  primaryFirst = false,
+  ruleTop = false,
+}: {
+  items: DownloadItem[]
+  version: string
+  /** The first row is the page's one primary: OpenAlgo Desktop for this computer. */
+  primaryFirst?: boolean
+  /** A table with no tabs above it draws its own top rule. */
+  ruleTop?: boolean
+}) {
   return (
-    <div className="rounded-md border">
+    <div className={cn('border-b border-line', ruleTop && 'border-t', RULE)}>
       <Table>
         <TableHeader>
-          <TableRow>
+          <TableRow className="hover:bg-transparent">
             <TableHead>Platform</TableHead>
             <TableHead className="hidden sm:table-cell">Version</TableHead>
             <TableHead className="text-right">Download</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {items.map((item) => (
-            <TableRow key={item.url}>
+          {items.map((item, index) => (
+            <TableRow key={item.url} className="h-14 md:h-11">
               <TableCell className="whitespace-normal font-medium">{item.platform}</TableCell>
-              <TableCell className="hidden sm:table-cell">v{version}</TableCell>
+              <TableCell className="hidden font-mono text-text-2 sm:table-cell">
+                v{version}
+              </TableCell>
               <TableCell className="w-px text-right">
-                <Button size="sm" asChild>
+                <Button
+                  variant={primaryFirst && index === 0 ? 'default' : 'secondary'}
+                  asChild
+                  className="max-md:h-11"
+                >
                   <a href={item.url} target="_blank" rel="noopener noreferrer">
-                    <DownloadIcon className="mr-2 h-4 w-4" />
+                    <DownloadIcon />
                     {item.label}
                   </a>
                 </Button>
@@ -493,17 +511,22 @@ function ListBlock({
   title,
   items,
   ordered,
+  className,
 }: {
   title: string
   items: ReactNode[]
   ordered?: boolean
+  className?: string
 }) {
   const ListTag = ordered ? 'ol' : 'ul'
   return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold">{title}</h3>
+    <div className={cn('space-y-2', className)}>
+      <h3 className="text-sm leading-5 font-semibold text-foreground">{title}</h3>
       <ListTag
-        className={`space-y-1.5 pl-5 text-sm text-muted-foreground ${ordered ? 'list-decimal' : 'list-disc'}`}
+        className={cn(
+          'space-y-1.5 pl-5 text-sm leading-5 text-text-2 marker:text-text-3',
+          ordered ? 'list-decimal' : 'list-disc'
+        )}
       >
         {items.map((item, index) => (
           // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the items are fixed text from the product definitions, never reordered or edited, and an ordered list's steps are identified by their position
@@ -514,38 +537,167 @@ function ListBlock({
   )
 }
 
-function ProductDownloads({ product }: { product: Product }) {
+/**
+ * Name, version and licence, Release notes and the description. In a desktop
+ * column (compact) Release notes moves under the description so the name keeps
+ * one line.
+ */
+function ProductHead({ product, compact = false }: { product: Product; compact?: boolean }) {
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2">
+      <div
+        className={cn(
+          'col-span-2 text-2xl leading-8 font-semibold tracking-[-0.02em] text-foreground font-stretch-[112.5%] md:col-span-1',
+          compact && 'xl:col-span-2'
+        )}
+      >
+        {product.name}
+      </div>
+      <div className="col-start-1 row-start-2 flex flex-wrap items-center gap-2">
+        <Badge variant="secondary" className="font-mono">
+          v{product.version}
+        </Badge>
+        <Badge variant="outline" className="font-mono">
+          {product.license}
+        </Badge>
+      </div>
+      <div
+        className={cn(
+          'col-span-2 row-start-3 mt-1 text-sm leading-5 text-text-2',
+          !compact && 'xl:text-base xl:leading-6'
+        )}
+      >
+        {product.description}
+      </div>
+      <Button
+        variant="outline"
+        asChild
+        className={cn(
+          'col-start-2 row-start-2 max-md:h-11 md:row-span-2 md:row-start-1 md:self-start',
+          compact && 'xl:col-start-1 xl:row-span-1 xl:row-start-4 xl:mt-1 xl:justify-self-start'
+        )}
+      >
+        <a href={product.releaseUrl} target="_blank" rel="noopener noreferrer">
+          <ExternalLink />
+          Release notes
+        </a>
+      </Button>
+    </div>
+  )
+}
+
+function ProductFiles({
+  product,
+  primaryFirst = false,
+}: {
+  product: Product
+  primaryFirst?: boolean
+}) {
   const [selectedPlatform, setSelectedPlatform] = useState<Platform>(detectPlatform)
 
-  return (
-    <Card id={product.id} className="scroll-mt-24">
-      <CardHeader>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <CardTitle className="text-2xl">{product.name}</CardTitle>
-              <Badge variant="secondary">v{product.version}</Badge>
-              <Badge variant="outline">{product.license}</Badge>
-            </div>
-            <CardDescription>{product.description}</CardDescription>
-          </div>
-          <Button variant="outline" size="sm" asChild className="shrink-0">
-            <a href={product.releaseUrl} target="_blank" rel="noopener noreferrer">
-              <ExternalLink className="mr-2 h-4 w-4" />
-              Release notes
-            </a>
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {product.sections.map((section) => (
-            <ListBlock key={section.title} title={section.title} items={section.items} />
+  if (product.downloads) {
+    return (
+      <Tabs
+        value={selectedPlatform}
+        onValueChange={(value) => setSelectedPlatform(value as Platform)}
+        className="gap-0"
+      >
+        <TabsList className="h-11 w-full md:h-10 xl:h-9">
+          {platformOrder.map((platform) => (
+            <TabsTrigger key={platform} value={platform} className="flex-none">
+              <PlatformLabel platform={platform} />
+            </TabsTrigger>
           ))}
-        </div>
+        </TabsList>
 
+        {platformOrder.map((platform) => (
+          <TabsContent key={platform} value={platform}>
+            <DownloadTable
+              items={product.downloads?.[platform] ?? []}
+              version={product.version}
+              primaryFirst={primaryFirst}
+            />
+          </TabsContent>
+        ))}
+      </Tabs>
+    )
+  }
+  if (product.files) {
+    return <DownloadTable items={product.files} version={product.version} ruleTop />
+  }
+  return null
+}
+
+function Checksums({ url }: { url: string }) {
+  return (
+    <p className="text-sm leading-5 text-text-2">
+      To check a download, compare its checksum with{' '}
+      <ExternalTextLink href={url}>SHA256SUMS.txt</ExternalTextLink>.
+    </p>
+  )
+}
+
+/**
+ * OpenAlgo Desktop: the head, the download for this computer and what to know
+ * at the left, the feature lists at the right, so the download sits in the
+ * first screen.
+ */
+function DesktopProduct({ product }: { product: Product }) {
+  return (
+    <section
+      id={product.id}
+      className={cn(
+        'grid scroll-mt-1 border-b border-line lg:grid-cols-[minmax(0,1fr)_26rem] xl:grid-cols-2',
+        RULE
+      )}
+    >
+      <div className={cn('flex min-w-0 flex-col gap-6 py-6 md:py-8 xl:py-10', INSET)}>
+        <ProductHead product={product} />
+        <ProductFiles product={product} primaryFirst />
+        {product.notes && <ListBlock title="Good to know" items={product.notes} />}
+        {product.checksumsUrl && <Checksums url={product.checksumsUrl} />}
+      </div>
+      <div
+        className={cn(
+          'flex min-w-0 flex-col gap-6 border-t border-line py-6 md:py-8 lg:border-t-0 lg:border-l xl:py-10',
+          INSET,
+          RULE
+        )}
+      >
+        {product.sections.map((section) => (
+          <ListBlock key={section.title} title={section.title} items={section.items} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/**
+ * A companion app. On desktops it is one of three columns and on phones one
+ * stack: head, download, feature lists, then requirements, install steps and
+ * notes. On a 1024 tablet it splits like OpenAlgo Desktop, the download and
+ * the steps at the left, the lists and notes at the right; the two side
+ * wrappers dissolve into the stack at the other widths, and order sets the
+ * stack's sequence.
+ */
+function CompanionProduct({ product }: { product: Product }) {
+  const side = 'contents lg:max-xl:flex lg:max-xl:min-w-0 lg:max-xl:flex-col lg:max-xl:gap-6'
+  return (
+    <section
+      id={product.id}
+      className={cn(
+        TILE,
+        'flex scroll-mt-1 flex-col gap-6 max-md:py-6 md:max-lg:py-8 xl:py-10',
+        'lg:max-xl:grid lg:max-xl:grid-cols-[minmax(0,1fr)_26rem] lg:max-xl:gap-0'
+      )}
+    >
+      <div className={cn(side, 'lg:max-xl:py-8')}>
+        <div className={cn('order-1 flex flex-col gap-6', INSET)}>
+          <ProductHead product={product} compact />
+          <ProductFiles product={product} />
+        </div>
         {(product.requirements || product.installSteps) && (
-          <div className="grid gap-6 sm:grid-cols-2">
+          <div className={cn('order-3 flex flex-col gap-6', INSET)}>
             {product.requirements && (
               <ListBlock title="Requirements" items={product.requirements} />
             )}
@@ -554,115 +706,113 @@ function ProductDownloads({ product }: { product: Product }) {
             )}
           </div>
         )}
-
-        {product.downloads && (
-          <Tabs
-            value={selectedPlatform}
-            onValueChange={(value) => setSelectedPlatform(value as Platform)}
-          >
-            <TabsList className="mb-6 grid w-full grid-cols-3">
-              {platformOrder.map((platform) => (
-                <TabsTrigger key={platform} value={platform} className="flex items-center gap-2">
-                  <PlatformLabel platform={platform} />
-                </TabsTrigger>
-              ))}
-            </TabsList>
-
-            {platformOrder.map((platform) => (
-              <TabsContent key={platform} value={platform}>
-                <DownloadTable
-                  items={product.downloads?.[platform] ?? []}
-                  version={product.version}
-                />
-              </TabsContent>
-            ))}
-          </Tabs>
+      </div>
+      <div className={cn(side, 'border-line lg:max-xl:border-l lg:max-xl:py-8', RULE)}>
+        <div className={cn('order-2 flex flex-col gap-6', INSET)}>
+          {product.sections.map((section) => (
+            <ListBlock key={section.title} title={section.title} items={section.items} />
+          ))}
+        </div>
+        {product.notes && (
+          <ListBlock title="Good to know" items={product.notes} className={cn('order-4', INSET)} />
         )}
-
-        {product.files && <DownloadTable items={product.files} version={product.version} />}
-
-        {product.notes && <ListBlock title="Good to know" items={product.notes} />}
-
-        {product.checksumsUrl && (
-          <p className="text-sm text-muted-foreground">
-            To check a download, compare its checksum with{' '}
-            <ExternalTextLink href={product.checksumsUrl}>SHA256SUMS.txt</ExternalTextLink>.
-          </p>
-        )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }
 
 export default function Download() {
+  const [desktop, ...companions] = products
+
   return (
-    <div className="container mx-auto max-w-4xl px-4 py-8">
-      <h1 className="mb-3 text-center text-4xl font-bold">
-        Download <span className="text-primary">OpenAlgo</span>
-      </h1>
-      <p className="mx-auto mb-6 max-w-2xl text-center text-muted-foreground">
-        OpenAlgo Desktop runs the whole platform on your own computer. FastScalper, the Chrome
-        Plugin and the Excel Add-in are companion apps that place orders through an OpenAlgo you
-        already run, on your computer or on your server.
-      </p>
+    <div className="flex min-h-screen flex-col bg-surface">
+      <DraftTape className="sticky top-0 z-30" />
 
-      <Card className="mb-8">
-        <CardHeader>
-          <CardTitle className="text-lg">Ways to use OpenAlgo</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[10rem_1fr]">
-            {WAYS_TO_USE.map((way) => (
-              <div key={way.name} className="contents">
-                <dt className="font-medium">{way.name}</dt>
-                <dd className="text-muted-foreground">{way.detail}</dd>
-              </div>
-            ))}
-          </dl>
-        </CardContent>
-      </Card>
-
-      <nav aria-label="Downloads" className="mb-8 flex flex-wrap justify-center gap-2">
-        {products.map((product) => (
-          <Button key={product.id} variant="outline" size="sm" asChild>
-            <a href={`#${product.id}`}>{product.name}</a>
-          </Button>
-        ))}
-      </nav>
-
-      <div className="space-y-8">
-        <ProductDownloads product={products[0]} />
-
-        <Card className="border-dashed">
-          <CardHeader>
-            <CardTitle className="text-lg">Before you use a companion app</CardTitle>
-            <CardDescription>
-              FastScalper, the Chrome Plugin and the Excel Add-in need these from your OpenAlgo.
-              OpenAlgo Desktop needs none of them: it is OpenAlgo.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted-foreground">
-              <li>OpenAlgo running, on this computer or on your server.</li>
-              <li>
-                An API key, from the{' '}
-                <Link to="/apikey" className="text-primary underline-offset-4 hover:underline">
-                  API Key
-                </Link>{' '}
-                page.
-              </li>
-              <li>
-                The host URL of your OpenAlgo, for example <Code>http://127.0.0.1:5000</Code>.
-              </li>
-              <li>Your broker logged in to OpenAlgo.</li>
-            </ol>
-          </CardContent>
-        </Card>
-
-        {products.slice(1).map((product) => (
-          <ProductDownloads key={product.id} product={product} />
-        ))}
+      <div
+        className={cn(
+          'grid gap-4 border-b border-line py-6 md:grid-cols-[minmax(0,1fr)_auto] md:gap-x-10 md:py-8 xl:grid-cols-2 xl:gap-x-12 xl:py-10',
+          INSET,
+          RULE
+        )}
+      >
+        <h1 className={cn(DISPLAY, 'text-foreground md:col-span-2 xl:col-span-1')}>
+          Download <span className="text-text-2">OpenAlgo</span>
+        </h1>
+        <p className="max-w-[45rem] text-sm leading-5 text-text-2 md:text-base md:leading-6 xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:self-center">
+          OpenAlgo Desktop runs the whole platform on your own computer. FastScalper, the Chrome
+          Plugin and the Excel Add-in are companion apps that place orders through an OpenAlgo you
+          already run, on your computer or on your server.
+        </p>
+        <nav
+          aria-label="Downloads"
+          className="grid grid-cols-2 gap-2 md:w-[26rem] md:self-center xl:col-start-1 xl:row-start-2 xl:flex xl:w-auto xl:flex-wrap"
+        >
+          {products.map((product) => (
+            <Button
+              key={product.id}
+              variant="outline"
+              asChild
+              className="max-md:h-11 md:max-xl:h-9"
+            >
+              <a href={`#${product.id}`}>{product.name}</a>
+            </Button>
+          ))}
+        </nav>
       </div>
+
+      <div className={cn('border-b border-line py-6 md:py-8', INSET, RULE)}>
+        <div className="mb-4 text-lg leading-7 font-semibold text-foreground">
+          Ways to use OpenAlgo
+        </div>
+        <dl className="grid gap-x-8 gap-y-4 text-sm leading-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          {WAYS_TO_USE.map((way) => (
+            <div key={way.name} className="flex flex-col gap-1">
+              <dt className="font-semibold text-foreground">{way.name}</dt>
+              <dd className="text-text-2">{way.detail}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+
+      <DesktopProduct product={desktop} />
+
+      <div
+        className={cn(
+          'grid gap-4 border-b border-line bg-canvas py-6 md:grid-cols-2 md:gap-x-10 md:py-8 xl:gap-x-12',
+          INSET,
+          RULE
+        )}
+      >
+        <div className="flex flex-col gap-1">
+          <div className="text-lg leading-7 font-semibold text-foreground">
+            Before you use a companion app
+          </div>
+          <div className="text-sm leading-5 text-text-2">
+            FastScalper, the Chrome Plugin and the Excel Add-in need these from your OpenAlgo.
+            OpenAlgo Desktop needs none of them: it is OpenAlgo.
+          </div>
+        </div>
+        <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-5 text-text-2 marker:text-text-3">
+          <li>OpenAlgo running, on this computer or on your server.</li>
+          <li>
+            An API key, from the{' '}
+            <Link to="/apikey" className={TEXT_LINK}>
+              API Key
+            </Link>{' '}
+            page.
+          </li>
+          <li>
+            The host URL of your OpenAlgo, for example <Code>http://127.0.0.1:5000</Code>.
+          </li>
+          <li>Your broker logged in to OpenAlgo.</li>
+        </ol>
+      </div>
+
+      <HairlineGrid className="xl:grid-cols-3">
+        {companions.map((product) => (
+          <CompanionProduct key={product.id} product={product} />
+        ))}
+      </HairlineGrid>
     </div>
   )
 }
