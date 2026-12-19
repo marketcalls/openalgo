@@ -135,7 +135,7 @@ describe('AppChrome side rail', () => {
     const logs = within(rail()).getByRole('link', { name: 'Logs' })
     expect(logs).not.toHaveAttribute('aria-current')
     expect(logs).toHaveClass('bg-pressed')
-    expect(screen.getByRole('banner')).toHaveTextContent('Logs/Live Logs')
+    expect(screen.getByRole('banner')).toHaveTextContent('Logs/Live Trading Logs')
   })
 
   it('starts folded below 1280 and opens on the toggle', async () => {
