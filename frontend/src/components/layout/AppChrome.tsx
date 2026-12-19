@@ -23,7 +23,7 @@ interface AppChromeProps {
    * Otherwise the document scrolls and the bars stay pinned.
    */
   fill?: boolean
-  /** Start with the rail at 56 on every screen, for pages that want the width (chat, charts). */
+  /** Start with the rail at 56 on every screen, for pages that want the width (chat, charts), until the trader opens it. */
   railCollapsed?: boolean
   /** The phone bottom bar; the chat goes without it to keep its height (decision 49). */
   bottomBar?: boolean
@@ -45,9 +45,10 @@ export function AppChrome({
   const nav = useThemeStore((state) => state.nav)
   const [menuOpen, setMenuOpen] = useState(false)
   const wide = useMediaQuery(WIDE)
-  // Held here and nowhere else: the rail starts from the screen width on every
-  // visit, and the trader's toggle lasts while the frame is mounted.
-  const [railChoice, setRailChoice] = useState<boolean | null>(null)
+  // Until the trader folds or opens the rail it follows the screen width, and
+  // pages that want the width start it folded; after that it stays as they left it.
+  const railChoice = useThemeStore((state) => state.railExpanded)
+  const setRailExpanded = useThemeStore((state) => state.setRailExpanded)
   const railExpanded = railChoice ?? (wide && !railCollapsed)
   const rail = nav === 'rail'
 
@@ -56,7 +57,7 @@ export function AppChrome({
       {rail && (
         <SideRail
           expanded={railExpanded}
-          onToggle={() => setRailChoice(!railExpanded)}
+          onToggle={() => setRailExpanded(!railExpanded)}
           className={cn('hidden md:flex', fill ? 'h-full' : 'sticky top-0 h-dvh self-start')}
         />
       )}

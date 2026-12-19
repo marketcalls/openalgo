@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UPDATE_STATUS_KEY } from '@/api/updateCheck'
@@ -23,7 +24,7 @@ function setBroker({ broker_type, leverage_config }: Capabilities) {
   })
 }
 
-function renderChrome(pathname: string) {
+function renderChrome(pathname: string, props: Partial<ComponentProps<typeof AppChrome>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(UPDATE_STATUS_KEY, {
     enabled: true,
@@ -33,7 +34,7 @@ function renderChrome(pathname: string) {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[pathname]}>
-        <AppChrome>
+        <AppChrome {...props}>
           <p>page body</p>
         </AppChrome>
       </MemoryRouter>
@@ -46,7 +47,7 @@ function rail() {
 }
 
 beforeEach(() => {
-  useThemeStore.setState({ nav: 'rail' })
+  useThemeStore.setState({ nav: 'rail', railExpanded: null })
   useAuthStore.setState({
     isAuthenticated: true,
     user: { username: 'trader', broker: 'zerodha', isLoggedIn: true, loginTime: null },
@@ -56,7 +57,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  useThemeStore.setState({ nav: 'rail' })
+  useThemeStore.setState({ nav: 'rail', railExpanded: null })
   useAuthStore.setState({ user: null, isAuthenticated: false })
   useSessionStore.setState({ activeSessionCount: 0 })
   useBrokerStore.setState({ capabilities: null, isLoaded: false })
@@ -145,6 +146,29 @@ describe('AppChrome side rail', () => {
     await user.click(screen.getByRole('button', { name: 'Expand navigation' }))
     expect(rail()).toHaveAttribute('data-state', 'expanded')
     expect(screen.getByRole('button', { name: 'Collapse navigation' })).toBeInTheDocument()
+  })
+
+  it('keeps the fold the trader chose when the frame is drawn again', async () => {
+    const user = userEvent.setup()
+    const first = renderChrome('/dashboard')
+    await user.click(screen.getByRole('button', { name: 'Expand navigation' }))
+    await user.click(screen.getByRole('button', { name: 'Collapse navigation' }))
+    await user.click(screen.getByRole('button', { name: 'Expand navigation' }))
+    first.unmount()
+
+    // A reload, or a page that draws its own frame, draws a new one.
+    renderChrome('/positions')
+    expect(rail()).toHaveAttribute('data-state', 'expanded')
+  })
+
+  it('opens the rail on a page that starts it folded once the trader has opened it', async () => {
+    const user = userEvent.setup()
+    const first = renderChrome('/dashboard')
+    await user.click(screen.getByRole('button', { name: 'Expand navigation' }))
+    first.unmount()
+
+    renderChrome('/agent', { fill: true, railCollapsed: true })
+    expect(rail()).toHaveAttribute('data-state', 'expanded')
   })
 })
 

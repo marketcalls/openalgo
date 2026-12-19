@@ -2,7 +2,7 @@
 
 ## Navigation
 
-On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that; **Collapse** at its foot folds or opens it. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
+On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that; **Collapse** at its foot folds or opens it, and it stays as you left it on every page and after a reload. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
 
 Prefer tabs across the top? Choose **Top bar** under **Profile, Theme, Navigation**. **Tradebook** and **Trading** then move into **More** on smaller desktops, as do **Platforms**, **Strategies**, **Logs** and **Tools** when space is limited. The choice is kept in this browser and stays available in Analyze mode.
 

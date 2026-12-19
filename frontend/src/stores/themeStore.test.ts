@@ -44,7 +44,13 @@ describe('the saved accent', () => {
 
 describe('the theme store', () => {
   beforeEach(() => {
-    useThemeStore.setState({ mode: 'light', color: 'magenta', appMode: 'live', nav: 'rail' })
+    useThemeStore.setState({
+      mode: 'light',
+      color: 'magenta',
+      appMode: 'live',
+      nav: 'rail',
+      railExpanded: null,
+    })
   })
 
   it('keeps its storage key and saves the navigation style with the theme', () => {
@@ -56,7 +62,20 @@ describe('the theme store', () => {
       color: 'magenta',
       appMode: 'live',
       nav: 'rail',
+      railExpanded: null,
     })
+  })
+
+  it('follows the screen width until the trader folds or opens the rail', () => {
+    expect(useThemeStore.getInitialState().railExpanded).toBeNull()
+  })
+
+  it('saves the fold the trader chose, in Analyze mode too', () => {
+    useThemeStore.setState({ appMode: 'analyzer' })
+    useThemeStore.getState().setRailExpanded(false)
+    expect(useThemeStore.persist.getOptions().partialize?.(useThemeStore.getState())).toMatchObject(
+      { railExpanded: false }
+    )
   })
 
   it('starts on the side rail with the Magenta accent', () => {

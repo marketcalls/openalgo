@@ -2,20 +2,21 @@
 
 ## State
 
-`frontend/src/stores/themeStore.ts` is a persisted Zustand store with four related values:
+`frontend/src/stores/themeStore.ts` is a persisted Zustand store with five related values:
 
 | Value | Options | Purpose |
 |---|---|---|
 | `mode` | `light`, `dark` | User preference in live mode |
 | `color` | `magenta` (default), `violet`, `ink` | Accent theme |
 | `nav` | `rail` (default), `top` | Side rail or top bar on desktop and tablet; phones always use the bottom bar |
+| `railExpanded` | `null` (default), `true`, `false` | The side rail open or folded as the trader last left it; `null` follows the screen width, and pages that want the width (the agent, Historify charts) start it folded |
 | `appMode` | `live`, `analyzer` | Backend trading mode reflected in UI |
 
 The store persists under `openalgo-theme` at version 1. Its migration maps an older accent name to the nearest current one (violet stays violet, the greys become ink, any other becomes magenta) and gives a store saved before navigation styles existed the side rail. Rehydration applies the `.dark` class, `.analyzer` class, and `data-theme` attribute to the document root.
 
 ## Mode Rules
 
-Live mode permits light/dark and accent changes. Analyzer mode applies its dedicated analyzer theme and suppresses user theme/accent mutations until the app returns to live mode. The navigation style is layout, not colour, so it can be changed in either mode. Backend mode is synchronized from `/auth/analyzer-mode`; toggles use a CSRF token and `/auth/analyzer-toggle`.
+Live mode permits light/dark and accent changes. Analyzer mode applies its dedicated analyzer theme and suppresses user theme/accent mutations until the app returns to live mode. The navigation style and the rail's fold are layout, not colour, so they can be changed in either mode. Backend mode is synchronized from `/auth/analyzer-mode`; toggles use a CSRF token and `/auth/analyzer-toggle`.
 
 Mode-change listeners allow data-heavy pages to refetch or reset state when moving between live and analyzer sources.
 

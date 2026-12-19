@@ -51,11 +51,17 @@ interface ThemeStore {
   color: ThemeColor
   appMode: AppMode
   nav: NavStyle
+  /**
+   * The side rail folded (false) or open (true), as the trader last left it.
+   * Null until they press its toggle, so the rail follows the screen width.
+   */
+  railExpanded: boolean | null
   isTogglingMode: boolean
 
   setMode: (mode: ThemeMode) => void
   setColor: (color: ThemeColor) => void
   setNav: (nav: NavStyle) => void
+  setRailExpanded: (expanded: boolean) => void
   setAppMode: (appMode: AppMode) => void
   toggleMode: () => void
   toggleAppMode: () => Promise<{ success: boolean; message?: string }>
@@ -69,6 +75,7 @@ export const useThemeStore = create<ThemeStore>()(
       color: 'magenta',
       appMode: 'live',
       nav: 'rail',
+      railExpanded: null,
       isTogglingMode: false,
 
       setMode: (mode) => {
@@ -93,6 +100,11 @@ export const useThemeStore = create<ThemeStore>()(
 
       // Where the navigation sits is layout, not colour, so Analyze mode allows it.
       setNav: (nav) => set({ nav }),
+
+      // Kept here rather than in the frame, because the frame is drawn anew on
+      // every reload and by each page that draws its own (the agent, Historify
+      // charts), and each new one forgot a fold the trader had chosen.
+      setRailExpanded: (railExpanded) => set({ railExpanded }),
 
       setAppMode: (appMode) => {
         const previousMode = get().appMode
@@ -206,6 +218,7 @@ export const useThemeStore = create<ThemeStore>()(
         color: state.color,
         appMode: state.appMode, // Persist appMode for visual continuity across logout
         nav: state.nav,
+        railExpanded: state.railExpanded,
       }),
       onRehydrateStorage: () => (state) => {
         // Apply theme on rehydration
