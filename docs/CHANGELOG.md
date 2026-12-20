@@ -50,7 +50,8 @@ confirms a navigation choice with a toast, as it does an accent.
   read in lakh and crore (L, Cr) on Indian exchanges.
 - **Every page is restyled**, the /trading terminal with its panels and
   dialogs included, and so are the toasts. The sign-in and setup pages keep
-  their welcome and form side by side. The home, download, sign-in and FAQ
+  their welcome and form side by side, and Select Broker keeps its broker
+  cards in a centred column. The home, download, sign-in and FAQ
   pages also get new wording: the home page keeps its centred sections, one
   after another, with its integrations grouped as on openalgo.in, the download
   page keeps its cards, one after another, and lists every way to use

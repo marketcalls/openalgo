@@ -6,20 +6,14 @@ import { cn } from '@/lib/utils'
 import { PLATE_TITLE, RULE } from './signInStyles'
 
 /**
- * The frame of the pages before the app opens (Reset Password, the broker
- * pages and the status pages); Sign in and Setup use CentredSignInFrame. No
- * rail, top bar or mode switch: the Analyzer tape, then a 48 band with the
- * mark and the wordmark, then the page body, then the footer the home page
- * ends with. The band is not a link.
+ * The frame of the pages before the app opens (Reset Password, Broker
+ * Configuration and the other broker sign-in pages, and the status pages);
+ * Sign in, Setup and Select Broker use CentredSignInFrame. No rail, top bar or
+ * mode switch: the Analyzer tape, then a 48 band with the mark and the
+ * wordmark, then the page body, then the footer the home page ends with. The
+ * band is not a link.
  */
-export function SignInFrame({
-  children,
-  ground = 'canvas',
-}: {
-  children: React.ReactNode
-  /** canvas under a split body (the plate); surface under a page body such as Select Broker. */
-  ground?: 'canvas' | 'surface'
-}) {
+export function SignInFrame({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-foreground">
       <DraftTape />
@@ -34,27 +28,38 @@ export function SignInFrame({
           OpenAlgo
         </span>
       </header>
-      <main
-        className={cn('flex flex-1 flex-col', ground === 'surface' ? 'bg-surface' : 'bg-canvas')}
-      >
-        {children}
-      </main>
+      <main className="flex flex-1 flex-col bg-canvas">{children}</main>
       <Footer />
     </div>
   )
 }
 
 /**
- * Sign in and Setup as main laid them out, by the owner's choice: the page's
- * welcome and its form side by side from 1024, centred on the screen, with no
- * band above. The Analyzer tape still runs along the top, and the footer every
- * page before the app opens ends with sits at the foot.
+ * Sign in, Setup and Select Broker as main laid them out, by the owner's
+ * choice: the page in a centred column, with no band above. The Analyzer tape
+ * still runs along the top, and the footer every page before the app opens
+ * ends with sits at the foot.
  */
-export function CentredSignInFrame({ children }: { children: React.ReactNode }) {
+export function CentredSignInFrame({
+  children,
+  place = 'middle',
+}: {
+  children: React.ReactNode
+  /**
+   * middle for a form (Sign in, Setup); top for a list that can outgrow the
+   * screen (Select Broker), so a search that shortens it does not move it.
+   */
+  place?: 'middle' | 'top'
+}) {
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-foreground">
       <DraftTape />
-      <main className="flex flex-1 items-center justify-center px-4 py-8 md:px-6 md:py-12">
+      <main
+        className={cn(
+          'flex flex-1 justify-center px-4 py-8 md:px-6 md:py-12',
+          place === 'middle' ? 'items-center' : 'items-start'
+        )}
+      >
         {children}
       </main>
       <Footer />
