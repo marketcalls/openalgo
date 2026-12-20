@@ -79,8 +79,8 @@ export const PRICE_TYPES = [
 ] as const
 
 export const ORDER_ACTIONS = [
-  { value: 'BUY', label: 'BUY', color: 'badge-buy' },
-  { value: 'SELL', label: 'SELL', color: 'badge-sell' },
+  { value: 'BUY', label: 'BUY' },
+  { value: 'SELL', label: 'SELL' },
 ] as const
 
 // =============================================================================

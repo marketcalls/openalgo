@@ -26,16 +26,16 @@ export const TimeConditionNode = memo(({ data, selected }: TimeConditionNodeProp
   const operatorLabel = operatorLabels[data.operator] || '='
 
   return (
-    <div className={cn('workflow-node node-condition min-w-[120px]', selected && 'selected')}>
+    <div className={cn('workflow-node node-condition', selected && 'selected')}>
       <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
           <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
             <Clock className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Time</div>
-            <div className="text-[9px] text-muted-foreground">
+            <div className="text-sm leading-5 font-medium">Time</div>
+            <div className="text-xs text-text-2">
               {data.conditionType === 'entry'
                 ? 'Entry'
                 : data.conditionType === 'exit'
@@ -45,22 +45,20 @@ export const TimeConditionNode = memo(({ data, selected }: TimeConditionNodeProp
           </div>
         </div>
         <div className="space-y-1">
-          <div className="flex items-center justify-between rounded bg-muted/50 px-1.5 py-1">
-            <span className="text-[10px] text-muted-foreground">Time</span>
-            <span className="mono-data text-[10px] font-medium">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-text-2">Time</span>
+            <span className="mono-data text-xs font-medium">
               {operatorLabel} {data.targetTime || '09:30'}
             </span>
           </div>
           {data.label && (
-            <div className="text-center text-[9px] text-muted-foreground truncate">
-              {data.label}
-            </div>
+            <div className="text-center text-xs text-text-2 truncate">{data.label}</div>
           )}
         </div>
         {/* Handle labels */}
-        <div className="mt-2 flex justify-between px-1 text-[8px]">
-          <span className="text-buy">Yes</span>
-          <span className="text-sell">No</span>
+        <div className="mt-2 flex justify-between px-1 text-xs">
+          <span className="text-text-2">Yes</span>
+          <span className="text-text-2">No</span>
         </div>
       </div>
       {/* True output (left) - Condition met */}
@@ -68,7 +66,7 @@ export const TimeConditionNode = memo(({ data, selected }: TimeConditionNodeProp
         type="source"
         position={Position.Bottom}
         id="yes"
-        className="!bottom-0 !left-1/4 !translate-y-1/2 !bg-buy"
+        className="!bottom-0 !left-1/4 !translate-y-1/2"
         style={{ left: '25%' }}
       />
       {/* False output (right) - Condition not met */}
@@ -76,7 +74,7 @@ export const TimeConditionNode = memo(({ data, selected }: TimeConditionNodeProp
         type="source"
         position={Position.Bottom}
         id="no"
-        className="!bottom-0 !left-3/4 !translate-y-1/2 !bg-sell"
+        className="!bottom-0 !left-3/4 !translate-y-1/2 !bg-surface !border-edge"
         style={{ left: '75%' }}
       />
     </div>

@@ -342,21 +342,32 @@ def env_broker(values=None):
     return broker_from_redirect_url(values["redirect_url"])
 
 
-#: API key layouts some brokers need, as "field:::field". (separators, message)
-_KEY_FORMATS = {
-    "fivepaisa": (2, "5paisa API key must be in format: 'User_Key:::User_ID:::client_id'"),
-    "flattrade": (1, "Flattrade API key must be in format: 'client_id:::api_key'"),
-    "dhan": (1, "Dhan API key must be in format: 'client_id:::api_key'"),
-}
+def key_format_error(broker: str, api_key: str) -> str | None:
+    """Why an API key does not hold the values its broker reads, or None when it does.
 
+    A broker that reads several values joined by ``:::`` lists them as the
+    ``parts`` of its key in ``utils.broker_setup_guide``; Broker Configuration
+    asks for each in its own box and joins them. A save is refused unless the
+    key has exactly those values, none empty.
+    """
+    from utils.broker_setup_guide import KEY_PART_SEPARATOR, guide
 
-def key_format_error(broker, api_key):
-    """Why an API key does not fit its broker's layout, or None when it does."""
-    expected = _KEY_FORMATS.get(broker)
-    if not expected or not api_key:
+    if not api_key:
         return None
-    separators, message = expected
-    return None if api_key.count(":::") == separators else message
+    entry = guide(broker)
+    field = next((f for f in entry["fields"] if f["key"] == "api_key"), None)
+    parts = field.get("parts", ()) if field else ()
+    if not parts:
+        return None
+    values = api_key.split(KEY_PART_SEPARATOR)
+    if len(values) != len(parts):
+        labels = [part["label"] for part in parts]
+        named = ", ".join(labels[:-1]) + " and " + labels[-1]
+        return f"{entry['name']} needs the {named}, each in its own box."
+    for part, value in zip(parts, values, strict=True):
+        if not value.strip():
+            return f"Enter the {part['label']} to save {entry['name']}."
+    return None
 
 
 def enabled_brokers():

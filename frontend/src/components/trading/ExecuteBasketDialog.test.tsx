@@ -188,11 +188,14 @@ describe('ExecuteBasketDialog', () => {
       />
     )
 
-    expect(screen.getAllByText('B')[0]).toHaveClass('bg-emerald-700', 'text-white')
-    expect(screen.getByText('S')).toHaveClass('bg-rose-700', 'text-white')
-    expect(screen.getByText('CE')).toHaveClass('bg-emerald-700', 'text-white')
-    expect(screen.getByText('PE')).toHaveClass('bg-rose-700', 'text-white')
-    expect(screen.getByText('FUT')).toHaveClass('bg-sky-700', 'text-white')
+    // The chips take their colours from the theme tokens, whose pairs are
+    // chosen for contrast in every look: sides are solid buy and sell fills under
+    // on-fill text, and the instrument codes are neutral tags.
+    expect(screen.getAllByText('B')[0]).toHaveClass('bg-buy', 'text-on-fill')
+    expect(screen.getByText('S')).toHaveClass('bg-sell', 'text-on-fill')
+    expect(screen.getByText('CE')).toHaveClass('bg-raised', 'text-text-2')
+    expect(screen.getByText('PE')).toHaveClass('bg-raised', 'text-text-2')
+    expect(screen.getByText('FUT')).toHaveClass('bg-raised', 'text-text-2')
   })
 
   it('preserves row and global choices when live metadata refreshes the same contracts', async () => {

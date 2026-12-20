@@ -57,7 +57,7 @@ export function TransferImport({
     return (
       <div className="space-y-4">
         <TransferResultView result={save.data} />
-        <div className="flex justify-end">
+        <div className="flex flex-col sm:flex-row sm:justify-end">
           <Button type="button" onClick={onClose}>
             Done
           </Button>
@@ -83,7 +83,9 @@ export function TransferImport({
           )}
         />
       ) : null}
-      <div className="flex justify-end gap-2">
+      {/* Stacked below 640 as every phone dialog footer is, in DOM order so
+          the focus order follows what is drawn. */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
         <Button type="button" variant="ghost" onClick={onCancel} disabled={save.isPending}>
           Cancel
         </Button>
@@ -108,7 +110,7 @@ export function TransferImport({
 
 function AlertLine({ message }: { message: string }) {
   return (
-    <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+    <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed text-loss">
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <span>{message}</span>
     </p>

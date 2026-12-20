@@ -2,10 +2,12 @@
 // Loads a strategy, then hands it to the wizard to edit in place.
 
 import { useQuery } from '@tanstack/react-query'
+import { CircleAlert } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router'
 import { getStrategy, strategyQueryKeys } from '@/api/strategy_module'
+import { PageState } from '@/components/strategy-module/StrategyParts'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Spinner } from '@/components/ui/page-loader'
 import StrategyWizard from './Wizard'
 
 export default function StrategyEdit() {
@@ -27,19 +29,29 @@ export default function StrategyEdit() {
   })
 
   if (isLoading) {
-    return <div className="py-12 text-center text-sm text-muted-foreground">Loading strategy…</div>
+    return (
+      <PageState>
+        <div className="text-text-2 flex items-center gap-2 text-sm">
+          <Spinner />
+          Loading strategy…
+        </div>
+      </PageState>
+    )
   }
 
   if (error || !strategy) {
     return (
-      <Card>
-        <CardContent className="space-y-3 p-6 text-center">
-          <p className="text-sm text-destructive">Failed to load strategy.</p>
-          <Button variant="outline" onClick={() => navigate('/strategy')}>
-            Back to list
-          </Button>
-        </CardContent>
-      </Card>
+      <PageState>
+        <CircleAlert aria-hidden="true" className="text-loss size-6" />
+        <p className="text-foreground text-sm font-medium">Failed to load strategy.</p>
+        <Button
+          variant="outline"
+          className="max-md:h-11 max-md:w-full"
+          onClick={() => navigate('/strategy')}
+        >
+          Back to list
+        </Button>
+      </PageState>
     )
   }
 
@@ -48,17 +60,19 @@ export default function StrategyEdit() {
   // told the whole thing was refused.
   if (strategy.status === 'running') {
     return (
-      <Card>
-        <CardContent className="space-y-3 p-6 text-center">
-          <p className="text-sm">
-            This strategy is currently <span className="font-mono">{strategy.status}</span>. Stop it
-            before editing.
-          </p>
-          <Button variant="outline" onClick={() => navigate(`/strategy/${strategy.id}`)}>
-            Back to detail
-          </Button>
-        </CardContent>
-      </Card>
+      <PageState>
+        <p className="text-foreground text-sm">
+          This strategy is currently <span className="font-mono">{strategy.status}</span>. Stop it
+          before editing.
+        </p>
+        <Button
+          variant="outline"
+          className="max-md:h-11 max-md:w-full"
+          onClick={() => navigate(`/strategy/${strategy.id}`)}
+        >
+          Back to detail
+        </Button>
+      </PageState>
     )
   }
 

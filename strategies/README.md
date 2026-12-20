@@ -5,7 +5,7 @@ A complete web-based strategy hosting and scheduling system for OpenAlgo, access
 
 ## Execution mode
 
-Select a mode on upload or stop a strategy and change its mode on its card.
+Select a mode on upload or stop a strategy and change the mode under its name in the list.
 Scheduled launches and restarts use the saved choice.
 
 - **Account default** follows the platform setting and preserves legacy behavior.

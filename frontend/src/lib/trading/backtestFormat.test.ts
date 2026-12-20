@@ -23,6 +23,15 @@ describe('backtest money and moments, as a trader reads them', () => {
     expect(signedPercent(-12.4)).toBe('-12.40%')
   })
 
+  it('writes -- for a figure with no value, not a lone minus that reads as a sign', () => {
+    for (const missing of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(moneyText(missing)).toBe('--')
+      expect(compactMoney(missing)).toBe('--')
+      expect(signedPercent(missing)).toBe('--')
+      expect(signedMoney(missing)).toBe('--')
+    }
+  })
+
   it('writes a moment in the run zone', () => {
     const at = Date.UTC(2026, 8, 15, 3, 31) / 1000 // 09:01 IST
     expect(momentText(at, 'Asia/Kolkata')).toMatch(/15 Sept? 2026, 09:01/)

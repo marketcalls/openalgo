@@ -1,8 +1,13 @@
 /** Edit drawing content with only the controls supported by its published schema. */
+import { useEffect, useId, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { DRAW_TOOL_METADATA } from '@/lib/trading/drawingToolMetadata'
-import { useEffect, useRef, useState } from 'react'
 import type { DrawTextStyle } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
+import { FOOTER, FOOTER_ACTIONS, HEADER, PANEL, SCRIM, TITLE } from './dialogs/dialogLook'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { TickBox } from './TickBox'
 
 export interface TextRequest {
@@ -22,6 +27,7 @@ const SIZES = [10, 11, 12, 14, 16, 20, 24, 28, 32, 40]
 export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
   const [v, setV] = useState<DrawTextStyle | null>(null)
   const ref = useRef<HTMLTextAreaElement>(null)
+  const wrapId = useId()
 
   useEffect(() => {
     setV(req ? { ...req.style } : null)
@@ -55,42 +61,32 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
   }
 
   const tog =
-    'flex h-7 w-7 items-center justify-center rounded border border-border text-[13px] transition-colors hover:bg-accent'
-  const swatch = 'h-7 w-9 shrink-0 cursor-pointer rounded border border-border bg-transparent p-0.5'
+    'flex size-7 items-center justify-center rounded-md border border-edge text-sm text-foreground transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none'
+  const togOn = 'border-brand bg-brand-soft text-brand hover:bg-brand-soft'
+  // The browser's colour well, drawn as the 36 by 28 swatch button: the edge
+  // and raised ground of a control, the colour inset 28 by 20.
+  const swatch =
+    'h-7 w-9 shrink-0 cursor-pointer appearance-none rounded-md border border-edge bg-raised p-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed [&::-moz-color-swatch]:rounded-sm [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0'
+  const line = 'flex h-7 items-center gap-2 text-sm text-foreground'
 
   return (
     <div
-      className="absolute inset-0 z-40 flex items-center justify-center bg-black/50"
+      className={SCRIM}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="presentation"
     >
-      <div className="w-80 rounded-lg border bg-popover shadow-2xl">
-        <div className="flex items-center justify-between border-b px-4 py-2.5">
-          <h3 className="text-[15px] font-semibold tracking-tight">
-            {DRAW_TOOL_METADATA[req.tool]?.name ?? 'Text'}
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="-mr-1 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+      {/* Capped to the pane, which in a four-chart grid is shorter than the
+          dialog: the body scrolls between the title and the buttons, so Ok and
+          Cancel stay on screen. Its rows keep their height (no shrink), so the
+          note field scrolls into view rather than being squeezed. */}
+      <div className={cn(PANEL, 'w-80')}>
+        <div className={HEADER}>
+          <h3 className={TITLE}>{DRAW_TOOL_METADATA[req.tool]?.name ?? 'Text'}</h3>
+          <CloseButton onClick={onClose} />
         </div>
 
-        <div className="space-y-3 px-4 py-3">
-          {/* Colour, size, bold, italic — one row, as a text properties panel shows it. */}
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 pb-5 pt-3 *:shrink-0">
+          {/* Colour, size, bold, italic: one row, as a text properties panel shows it. */}
           <div className="flex items-center gap-2">
             <input
               type="color"
@@ -99,12 +95,15 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
               aria-label="Font colour"
               className={swatch}
             />
-            <div className="relative">
+            <SelectFrame className="w-[68px] shrink-0">
               <select
                 value={v.fontSize}
                 onChange={(e) => set('fontSize', Number(e.target.value))}
                 aria-label="Font size"
-                className="h-7 w-[68px] appearance-none rounded border border-border bg-background pl-2 pr-6 text-[13px] outline-none transition-colors hover:bg-accent focus:border-primary"
+                className={cn(
+                  'h-7 cursor-pointer rounded-md border border-edge bg-raised pl-2 font-mono text-xs text-foreground outline-none transition-colors duration-120 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+                  FRAMED_SELECT
+                )}
               >
                 {SIZES.map((n) => (
                   <option key={n} value={n}>
@@ -112,29 +111,13 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
                   </option>
                 ))}
               </select>
-              <svg
-                viewBox="0 0 24 24"
-                className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M6 9l6 6 6-6" />
-              </svg>
-            </div>
+            </SelectFrame>
             <button
               type="button"
               aria-label="Bold"
               aria-pressed={v.bold}
               onClick={() => set('bold', !v.bold)}
-              className={cn(
-                tog,
-                'font-bold',
-                v.bold && 'border-primary/50 bg-primary/15 text-primary'
-              )}
+              className={cn(tog, 'font-bold', v.bold && togOn)}
             >
               B
             </button>
@@ -143,23 +126,19 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
               aria-label="Italic"
               aria-pressed={v.italic}
               onClick={() => set('italic', !v.italic)}
-              className={cn(
-                tog,
-                'italic',
-                v.italic && 'border-primary/50 bg-primary/15 text-primary'
-              )}
+              className={cn(tog, 'italic', v.italic && togOn)}
             >
               I
             </button>
           </div>
 
           {req.tool === 'table' && (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-text-2">
               Separate columns with | and use Shift+Enter for a new row. The first row is the
               header.
             </p>
           )}
-          <textarea
+          <Textarea
             ref={ref}
             value={v.text}
             onChange={(e) => set('text', e.target.value)}
@@ -174,13 +153,13 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
             }}
             rows={4}
             placeholder="Type a note. Shift+Enter for a new line."
-            className="w-full resize-none rounded border border-border bg-background p-2 text-[13px] outline-none focus:border-primary"
+            className="min-h-0 resize-none"
           />
 
           {/* Each toggle owns its colour, which stays visible but inert while
-              the toggle is off — so its value survives being switched off. */}
+              the toggle is off, so its value survives being switched off. */}
           {supports('backgroundColor') && (
-            <label className="flex items-center gap-2 text-[13px]">
+            <label className={line}>
               {supports('background') && (
                 <TickBox checked={v.background} onChange={(next) => set('background', next)} />
               )}
@@ -191,13 +170,13 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
                 onChange={(e) => set('backgroundColor', e.target.value)}
                 aria-label="Background colour"
                 disabled={!v.background}
-                className={cn(swatch, !v.background && 'opacity-40')}
+                className={cn(swatch, !v.background && 'opacity-50')}
               />
             </label>
           )}
 
           {supports('border') && (
-            <label className="flex items-center gap-2 text-[13px]">
+            <label className={line}>
               <TickBox checked={v.border} onChange={(next) => set('border', next)} />
               <span className="flex-1">Border</span>
               <input
@@ -206,34 +185,28 @@ export function DrawingTextDialog({ req, onSubmit, onClose }: Props) {
                 onChange={(e) => set('borderColor', e.target.value)}
                 aria-label="Border colour"
                 disabled={!v.border}
-                className={cn(swatch, !v.border && 'opacity-40')}
+                className={cn(swatch, !v.border && 'opacity-50')}
               />
             </label>
           )}
 
           {supports('wrap') && (
-            <label className="flex items-center gap-2 text-[13px]">
-              <TickBox checked={v.wrap} onChange={(next) => set('wrap', next)} />
+            <label htmlFor={wrapId} className={line}>
+              <TickBox id={wrapId} checked={v.wrap} onChange={(next) => set('wrap', next)} />
               <span className="flex-1">Text wrap</span>
             </label>
           )}
         </div>
 
-        <div className="flex justify-end gap-2 border-t px-4 py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded border border-foreground/25 px-3.5 py-1 text-[13px] transition-colors hover:border-foreground/50 hover:bg-accent"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={commit}
-            className="rounded bg-foreground px-5 py-1 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
-          >
-            Ok
-          </button>
+        <div className={FOOTER}>
+          <div className={FOOTER_ACTIONS}>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="button" onClick={commit}>
+              Ok
+            </Button>
+          </div>
         </div>
       </div>
     </div>

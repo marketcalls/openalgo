@@ -6,7 +6,6 @@
  */
 
 import { useState } from 'react'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -19,6 +18,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { DockOrder } from './blotter'
+import { SideTag } from './cells'
 
 export interface ModifyValues {
   quantity: number
@@ -84,17 +84,18 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
     <Dialog open={order !== null} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[380px]">
         <DialogHeader>
+          {/* The side stays inside the title, where it is part of the dialog's name. */}
           <DialogTitle className="flex items-center gap-2">
             Modify order
-            {order && (
-              <Badge variant={order.action === 'BUY' ? 'default' : 'destructive'}>
-                {order.action}
-              </Badge>
-            )}
+            {order && <SideTag action={order.action} />}
           </DialogTitle>
           <DialogDescription>
-            {order?.symbol} on {order?.exchange}, {order?.pricetype} {order?.product}, id{' '}
-            <span className="font-mono">{order?.orderid}</span>
+            <span className="font-mono font-medium text-foreground">{order?.symbol}</span> on{' '}
+            <span className="font-mono text-foreground">{order?.exchange}</span>,{' '}
+            <span className="font-mono text-foreground">
+              {order?.pricetype} {order?.product}
+            </span>
+            , id <span className="font-mono text-foreground">{order?.orderid}</span>
           </DialogDescription>
         </DialogHeader>
         <form
@@ -113,7 +114,7 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
               step={1}
               value={values.quantity}
               onChange={(e) => setValues((v) => ({ ...v, quantity: Number(e.target.value) }))}
-              className="h-8 text-right tabular-nums"
+              className="h-8 text-right font-mono tabular-nums"
             />
           </div>
           {withPrice && (
@@ -126,7 +127,7 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
                 step="any"
                 value={values.price}
                 onChange={(e) => setValues((v) => ({ ...v, price: Number(e.target.value) }))}
-                className="h-8 text-right tabular-nums"
+                className="h-8 text-right font-mono tabular-nums"
               />
             </div>
           )}
@@ -142,11 +143,11 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
                 onChange={(e) =>
                   setValues((v) => ({ ...v, trigger_price: Number(e.target.value) }))
                 }
-                className="h-8 text-right tabular-nums"
+                className="h-8 text-right font-mono tabular-nums"
               />
             </div>
           )}
-          <DialogFooter>
+          <DialogFooter className="pt-1">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Keep as is
             </Button>

@@ -2,11 +2,13 @@
 
 ## Navigation
 
-The desktop interface uses a top navigation bar. **Dashboard**, **Orderbook** and **Positions** remain on the bar; **Tradebook** and **Trading** move into **More** on smaller desktops. **Platforms**, **Strategies**, **Logs** and **Tools** also move into **More** when space is limited.
+On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that; **Collapse** at its foot folds or opens it, and it stays as you left it on every page and after a reload. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
 
-On mobile, the bottom bar opens Dashboard, Orderbook, Tradebook and Positions. **Toggle menu** opens the remaining navigation and quick-access links.
+Prefer tabs across the top? Choose **Top bar** under **Profile, Theme, Navigation**. **Tradebook**, **Trading** and **Agent** then move into **More** on smaller desktops, as do **Platforms**, **Strategies**, **Logs** and **Tools** when space is limited. The choice is kept in this browser and stays available in Analyze mode.
 
-The charting terminal at `/trading` fills the viewport and has its own toolbar with **Dashboard**, mode control, theme toggle and profile menu. See [Charting Terminal](../32-charting-terminal/README.md).
+On phones, the bottom bar opens Dashboard, Orderbook, Positions and Trading. **Menu** opens every other page, with the Live and Analyze switch and the theme switch at the top.
+
+The charting terminal at `/trading` fills the viewport and has its own toolbar with **Dashboard**, mode control, theme toggle and profile menu. See [Charting Terminal](../32-charting-terminal/README.md). The agent and the Historify chart view start with the rail folded to icons, to give the page the width, until you fold or open it yourself.
 
 ## Main Destinations
 
@@ -24,7 +26,7 @@ The charting terminal at `/trading` fills the viewport and has its own toolbar w
 
 ## Profile Menu and Quick Access
 
-The profile menu opens **Profile**, **API Key**, **Action Center**, **Agent**, **Master Contract**, **Telegram Bot**, **WhatsApp Bot**, **Holdings**, **Flow Editor**, **Scalping**, **Python Strategies**, **PnL Tracker**, **Historify**, **Search**, **Sandbox**, **Leverage** and **Admin**.
+The profile menu opens **Profile**, **API Key**, **Action Center**, **Connected devices**, **Master Contract**, **Alerts**, **Holdings**, **Flow Editor**, **Scalping**, **Python Strategies**, **PnL Tracker**, **Historify**, **Search**, **Sandbox**, **Leverage**, **Admin** and **Docs**. Each of them is also in the side rail and the phone menu. The Telegram and WhatsApp pages open from **Alerts**.
 
 Entries follow broker capabilities: Holdings is hidden for a crypto broker, and Leverage appears only when the broker supports leverage configuration.
 

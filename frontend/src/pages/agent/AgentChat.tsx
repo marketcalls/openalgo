@@ -137,10 +137,11 @@ import { cn } from '@/lib/utils'
  * The reading column shared by the thread and the composer.
  *
  * They must be the same width or the box you type into stops lining up with
- * the answers it produces.
+ * the answers it produces. 880 rather than 768, so approval JSON, tables and
+ * cards have room on a wide screen while prose keeps a reading measure.
  */
 
-const COLUMN = 'mx-auto w-full max-w-3xl'
+const COLUMN = 'mx-auto w-full max-w-[55rem]'
 
 /**
  * The surfaces this page serves, and therefore lists.
@@ -823,10 +824,14 @@ export default function AgentChat() {
 
   return (
     <ViewHostContext.Provider value={viewHost}>
-      <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        data-agent-ui
+        className="group/agent relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-md:has-[>aside[aria-label=Conversations]]:flex-col"
+      >
         {/* The sidebar owns its own width and its own right border; the column
             beside it is min-w-0 so a wide tool result shrinks the thread rather
-            than pushing the page sideways. */}
+            than pushing the page sideways. Below 768 an open list stacks above
+            the chat instead, so the chat keeps the full width. */}
         <ConversationSidebar
           activeId={conversationId}
           activeBotId={botId}
@@ -898,13 +903,16 @@ export default function AgentChat() {
         />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Chrome spans the surface. Only the reading column is capped. */}
-          <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-            <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight">
+          {/* A 44 band. On a phone the folded conversation icons sit over its
+              left end, so it leaves them room there; with the list open above
+              it, the icons are in the list and it needs no room. */}
+          <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3 [--tw-border-style:var(--rule-style)] max-md:pl-24 max-md:group-has-[>aside[aria-label=Conversations]]/agent:pl-3 xl:px-4">
+            <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight text-foreground">
               <button
                 type="button"
                 onClick={() => togglePanel(botId)}
                 aria-expanded={panelOpenFor(botId)}
-                className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
+                className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
                 title={`About ${botName}`}
               >
                 <BotAvatar
@@ -924,9 +932,7 @@ export default function AgentChat() {
                   is started, opened or deleted. */}
               {showUsage && totals.turns > 0 && (
                 <div className="hidden items-center gap-1.5 sm:flex">
-                  <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
-                    Total
-                  </span>
+                  <span className="text-xs leading-none text-text-3">Total</span>
                   <ConversationUsageBadge totals={totals} engineTitle={threadEngineTitle} />
                 </div>
               )}
@@ -943,7 +949,7 @@ export default function AgentChat() {
                 asChild
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+                className="shrink-0 pointer-coarse:size-11"
               >
                 <Link to="/agent/config" aria-label="Agent settings">
                   <SlidersHorizontal className="h-4 w-4" aria-hidden />
@@ -973,7 +979,7 @@ export default function AgentChat() {
                 />
                 {setupOffered ? (
                   describing ? (
-                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    <p className="max-w-sm text-sm leading-relaxed text-text-2">
                       Describe the job below, and {botName} sets itself up for it.
                     </p>
                   ) : (
@@ -986,8 +992,8 @@ export default function AgentChat() {
                   )
                 ) : conversationId === null ? (
                   <>
-                    <p className="text-sm font-medium">Ask {botName}</p>
-                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    <p className="text-sm font-semibold text-foreground">Ask {botName}</p>
+                    <p className="max-w-sm text-sm leading-relaxed text-text-2">
                       It reads your platform through the same service layer the rest of OpenAlgo
                       uses, and it can write an OpenAlgo strategy or a Flow workflow for you to
                       review.
@@ -1001,8 +1007,10 @@ export default function AgentChat() {
                      gets into this state when a run was interrupted before its
                      first message was stored. */
                   <>
-                    <p className="text-sm font-medium">This conversation is empty</p>
-                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    <p className="text-sm font-semibold text-foreground">
+                      This conversation is empty
+                    </p>
+                    <p className="max-w-sm text-sm leading-relaxed text-text-2">
                       Nothing was stored against it, which happens when a run was interrupted before
                       it answered. Ask something below to carry on in this thread.
                     </p>
@@ -1010,7 +1018,7 @@ export default function AgentChat() {
                 )}
               </div>
             ) : (
-              <div className={cn(COLUMN, 'space-y-6 px-4 py-4')}>
+              <div className={cn(COLUMN, 'space-y-6 px-3 py-4 md:px-4')}>
                 {/* A quiet record of what was actually said out loud, placed
                     after the message that had just been said when it was heard.
                     Messages themselves render in the order `messages` holds them
@@ -1056,8 +1064,8 @@ export default function AgentChat() {
             )}
           </div>
 
-          <div className="shrink-0 border-t border-border">
-            <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
+          <div className="shrink-0">
+            <div className={cn(COLUMN, 'space-y-2 px-3 pt-2 pb-3 md:px-4')}>
               {(error || editError || modelError || routeError) && (
                 <Alert variant="destructive" className="py-2">
                   <AlertCircle className="h-4 w-4" aria-hidden />
@@ -1102,13 +1110,13 @@ export default function AgentChat() {
                 onRestart={waiting.restart}
               />
               {describing ? (
-                <div className="flex items-center gap-2 self-start rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2 self-start rounded-full bg-raised px-3 py-1 text-xs text-text-2">
                   <span>Your next message is the job {botName} sets itself up for</span>
                   <button
                     type="button"
                     onClick={() => setDescribingFor(null)}
                     aria-label="Back to the starting points"
-                    className="rounded-full p-0.5 hover:bg-foreground/[0.08] hover:text-foreground"
+                    className="rounded-full p-0.5 hover:bg-pressed hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:p-2"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden />
                   </button>
@@ -1190,8 +1198,8 @@ function SpokenLine({ line, agentName }: { line: VoiceTranscriptLine; agentName:
   return (
     <p
       className={cn(
-        'border-l-2 border-muted pl-3 text-xs leading-relaxed',
-        line.role === 'trader' ? 'text-foreground/80' : 'text-muted-foreground',
+        'border-l-2 border-line-strong pl-3 text-xs leading-relaxed',
+        line.role === 'trader' ? 'text-foreground' : 'text-text-2',
         !line.final && 'opacity-60'
       )}
     >

@@ -14,9 +14,10 @@
  * Close". Only this table had missed it.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { render, screen, userEvent, within } from '@/test/test-utils'
 import type { Position } from '@/types/trading'
-import { render, screen, within } from '@/test/test-utils'
 
 const mocks = vi.hoisted(() => ({
   getPositions: vi.fn(),
@@ -143,7 +144,7 @@ describe('Positions close button', () => {
 
     expect(quantityCell).toHaveTextContent('0')
     expect(quantityCell.className).toContain('text-muted-foreground')
-    expect(quantityCell.className).not.toContain('text-red-600')
+    expect(quantityCell.className).not.toContain('text-sell')
   })
 
   it('treats a string zero quantity as closed, not as open', async () => {
@@ -170,5 +171,79 @@ describe('Positions close button', () => {
     await renderPositions([CLOSED_POSITION])
 
     expect(screen.getByRole('button', { name: /Close All/ })).toBeDisabled()
+  })
+})
+
+describe('Positions close button on the phone list', () => {
+  // Below 768 the page draws a list in place of the table, and each list row
+  // decides on its own whether it offers Close.
+  const desktopMatchMedia = window.matchMedia
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === PHONE_QUERY,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+  })
+
+  afterEach(() => {
+    window.matchMedia = desktopMatchMedia
+  })
+
+  async function renderPhoneList(positions: Position[]) {
+    await renderPositions(positions)
+    // The rows on the page are the phone list's, not the table's.
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  }
+
+  it('offers Close on a position that is still open', async () => {
+    await renderPhoneList([OPEN_POSITION])
+
+    expect(
+      screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` })
+    ).toBeInTheDocument()
+  })
+
+  it('THE DEFECT: offers no Close on a position already squared off', async () => {
+    await renderPhoneList([CLOSED_POSITION])
+
+    expect(
+      screen.queryByRole('button', { name: `Close ${CLOSED_POSITION.symbol} position` })
+    ).not.toBeInTheDocument()
+  })
+
+  it('treats a string zero quantity as closed, not as open', async () => {
+    await renderPhoneList([{ ...CLOSED_POSITION, quantity: '0' } as unknown as Position])
+
+    expect(
+      screen.queryByRole('button', { name: `Close ${CLOSED_POSITION.symbol} position` })
+    ).not.toBeInTheDocument()
+  })
+
+  it('never sends a close request for a squared-off position', async () => {
+    mocks.closePosition.mockResolvedValue({ status: 'error', message: 'Close refused' })
+    const user = userEvent.setup()
+    await renderPhoneList([OPEN_POSITION, CLOSED_POSITION])
+
+    // Press every Close a row offers: only the open position's reaches the
+    // endpoint, so the squared-off row can never ask the engine for an exit.
+    for (const button of screen.getAllByRole('button', { name: /^Close .+ position$/ })) {
+      await user.click(button)
+    }
+
+    expect(mocks.closePosition).toHaveBeenCalledTimes(1)
+    expect(mocks.closePosition).toHaveBeenCalledWith(
+      OPEN_POSITION.symbol,
+      OPEN_POSITION.exchange,
+      OPEN_POSITION.product
+    )
   })
 })

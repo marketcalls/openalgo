@@ -35,9 +35,21 @@ describe('SymbolHeader selectors', () => {
     const header = screen.getByTestId('symbol-header')
     const selectors = screen.getByTestId('symbol-selectors')
     expect(header).not.toHaveClass('overflow-hidden')
-    expect(selectors).toHaveClass('grid', 'w-full', 'min-w-0', 'grid-cols-1', 'sm:w-auto')
+    // The three selectors share one phone row whose columns are fractions of
+    // the width, so each shrinks rather than clips; from md they take their own
+    // widths. Panels have no radius, and the metrics band does not clip its
+    // cells.
+    expect(selectors).toHaveClass('grid', 'w-full', 'min-w-0', 'md:w-auto')
+    expect(selectors.className).toMatch(/(^| )grid-cols-\[\d+fr_\d+fr_\d+fr\]/)
     expect(selectors).not.toHaveClass('overflow-hidden')
-    expect(screen.getByTestId('symbol-metrics')).toHaveClass('overflow-hidden', 'rounded-b-xl')
+    for (const trigger of [
+      screen.getByRole('combobox', { name: /exchange/i }),
+      screen.getByRole('combobox', { name: /option expiry/i }),
+    ]) {
+      expect(trigger).toHaveClass('w-full', 'min-w-0')
+    }
+    expect(screen.getByTestId('symbol-metrics')).toHaveClass('min-w-0')
+    expect(screen.getByTestId('symbol-metrics')).not.toHaveClass('overflow-hidden')
     for (const name of ['Derivative exchange', 'Underlying', 'Option expiry']) {
       expect(screen.getByRole('combobox', { name })).toHaveClass('w-full', 'min-w-0')
     }

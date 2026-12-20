@@ -9,10 +9,11 @@
  */
 
 import { type ReactNode, useState } from 'react'
+import { momentText, moneyText, signedMoney, signedPercent } from '@/lib/trading/backtestFormat'
 import type { BacktestOutcome } from '@/lib/trading/backtestRun'
 import { cn } from '@/lib/utils'
-import { momentText, moneyText, signedMoney, signedPercent } from '@/lib/trading/backtestFormat'
 import { BacktestChart, type CurveKind, type CurvePoint, seriesFrom } from './BacktestChart'
+import { MICRO, NOTE, segment } from './panels/panelStyles'
 
 type Tab = 'equity' | 'drawdown' | 'trades'
 
@@ -65,28 +66,26 @@ export function BacktestResultTabs({ outcome, money }: Props) {
       trades.length === 0 ? (
         <Empty>This run took no trades.</Empty>
       ) : (
-        <div className="max-h-60 overflow-y-auto rounded border border-border">
-          <table className="w-full text-[10px]">
-            <thead className="sticky top-0 bg-muted/60 text-muted-foreground">
-              <tr>
-                <th className="px-1.5 py-1 text-left font-normal">Side</th>
-                <th className="px-1.5 py-1 text-right font-normal">Entry</th>
-                <th className="px-1.5 py-1 text-right font-normal">Exit</th>
-                <th className="px-1.5 py-1 text-right font-normal">Net</th>
+        <div className="max-h-60 overflow-y-auto rounded-md border border-line">
+          <table className="w-full text-xs">
+            <thead className={cn('sticky top-0 bg-raised', MICRO)}>
+              <tr className="h-7">
+                <th className="px-2 text-left font-medium">Side</th>
+                <th className="px-2 text-right font-medium">Entry</th>
+                <th className="px-2 text-right font-medium">Exit</th>
+                <th className="px-2 text-right font-medium">Net</th>
               </tr>
             </thead>
-            <tbody className="font-mono tabular-nums">
+            <tbody className="font-mono tabular-nums text-foreground">
               {trades.map((t) => (
-                <tr key={String(t.index)} className="border-t border-border">
-                  <td className="px-1.5 py-1">{String(t.side)}</td>
-                  <td className="px-1.5 py-1 text-right">{money(t.entryPrice)}</td>
-                  <td className="px-1.5 py-1 text-right">
-                    {t.isOpen ? 'open' : money(t.exitPrice)}
-                  </td>
+                <tr key={String(t.index)} className="h-7 border-t border-grid hover:bg-raised">
+                  <td className="px-2">{String(t.side)}</td>
+                  <td className="px-2 text-right">{money(t.entryPrice)}</td>
+                  <td className="px-2 text-right">{t.isOpen ? 'open' : money(t.exitPrice)}</td>
                   <td
                     className={cn(
-                      'px-1.5 py-1 text-right',
-                      Number(t.netProfit) >= 0 ? 'text-emerald-500' : 'text-destructive'
+                      'px-2 text-right',
+                      Number(t.netProfit) >= 0 ? 'text-profit' : 'text-loss'
                     )}
                   >
                     {money(t.netProfit)}
@@ -109,9 +108,7 @@ export function BacktestResultTabs({ outcome, money }: Props) {
     // Keyed by tab, so switching builds the chart afresh for the series shown.
     body = (
       <div className="flex flex-col gap-1">
-        <p className="text-[11px] tabular-nums text-muted-foreground">
-          {headline(points, tab, currency, timeZone)}
-        </p>
+        <p className={cn(NOTE, 'tabular-nums')}>{headline(points, tab, currency, timeZone)}</p>
         <BacktestChart
           key={tab}
           points={points}
@@ -133,12 +130,7 @@ export function BacktestResultTabs({ outcome, money }: Props) {
             role="tab"
             aria-selected={tab === id}
             onClick={() => choose(id)}
-            className={cn(
-              'h-6 rounded px-2 text-[11px] transition-colors',
-              tab === id
-                ? 'bg-accent font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
-            )}
+            className={segment(tab === id)}
           >
             {label}
             {id === 'trades' && trades.length > 0 ? ` (${trades.length})` : ''}
@@ -154,7 +146,7 @@ export function BacktestResultTabs({ outcome, money }: Props) {
 
 function Empty({ children }: { children: ReactNode }) {
   return (
-    <p className="flex h-24 items-center justify-center rounded border border-dashed border-border px-3 text-center text-[11px] text-muted-foreground">
+    <p className="flex h-24 items-center justify-center rounded-md border border-dashed border-line px-3 text-center text-xs text-text-3">
       {children}
     </p>
   )
@@ -179,8 +171,10 @@ export function headline(
     const pct = first.value !== 0 ? (change / first.value) * 100 : 0
     return (
       <>
-        <span className="font-medium text-foreground">Equity {moneyText(last.value, currency)}</span>
-        <span className={change >= 0 ? 'text-emerald-500' : 'text-destructive'}>
+        <span className="font-medium text-foreground">
+          Equity {moneyText(last.value, currency)}
+        </span>
+        <span className={change >= 0 ? 'text-profit' : 'text-loss'}>
           {` ${signedMoney(change, currency)} (${signedPercent(pct)})`}
         </span>
         {` from ${moneyText(first.value, currency)} at the start`}
@@ -195,7 +189,7 @@ export function headline(
   return (
     <>
       <span className="font-medium text-foreground">Deepest drawdown </span>
-      <span className="text-destructive">
+      <span className="text-loss">
         {moneyText(deepest.value, currency)}
         {pct !== undefined ? ` (${signedPercent(pct)})` : ''}
       </span>

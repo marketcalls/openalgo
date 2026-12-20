@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   bottomNavItems,
+  externalLinks,
   isActiveRoute,
-  mobileSheetItems,
+  navGroups,
   navItems,
+  navSection,
   profileMenuItems,
 } from './navigation'
 
@@ -44,28 +46,11 @@ describe('Navigation Config', () => {
       expect(bottomNavItems).toHaveLength(4)
     })
 
-    it('has the correct order: Dashboard, Orderbook, Tradebook, Positions', () => {
+    it('has the correct order: Dashboard, Orderbook, Positions, Trading', () => {
       const labels = bottomNavItems.map((item) => item.label)
-      expect(labels).toEqual(['Dashboard', 'Orderbook', 'Tradebook', 'Positions'])
-    })
-  })
-
-  describe('mobileSheetItems', () => {
-    it('excludes items already in bottomNavItems', () => {
-      const bottomPaths = bottomNavItems.map((item) => item.href)
-      const sheetPaths = mobileSheetItems.map((item) => item.href)
-
-      sheetPaths.forEach((path) => {
-        expect(bottomPaths).not.toContain(path)
-      })
-    })
-
-    it('contains remaining nav items', () => {
-      const sheetLabels = mobileSheetItems.map((item) => item.label)
-      expect(sheetLabels).toContain('Trading')
-      expect(sheetLabels).toContain('Platforms')
-      expect(sheetLabels).toContain('Logs')
-      expect(sheetLabels).toContain('Agent')
+      // Trading is in the bar and Tradebook sits behind its Menu button, which
+      // is not a link and so not in this list.
+      expect(labels).toEqual(['Dashboard', 'Orderbook', 'Positions', 'Trading'])
     })
   })
 
@@ -100,6 +85,64 @@ describe('Navigation Config', () => {
       // name that merely starts with the href may light the tab up.
       expect(isActiveRoute('/dashboard/sub', '/dashboard')).toBe(false)
       expect(isActiveRoute('/orderbookextra', '/orderbook')).toBe(false)
+    })
+  })
+
+  describe('navGroups', () => {
+    const grouped = navGroups.flatMap((group) => group.items)
+
+    it('holds the seven groups in the order the rail shows them', () => {
+      expect(navGroups.map((group) => group.label)).toEqual([
+        'Home',
+        'Books',
+        'Terminals',
+        'Tools',
+        'Automate',
+        'Data',
+        'System',
+      ])
+    })
+
+    it('lists every navbar and profile menu entry, and Docs, exactly once', () => {
+      const expected = [
+        ...navItems.map((item) => item.href),
+        ...profileMenuItems.map((item) => item.href),
+        externalLinks.docs.href,
+      ]
+      const hrefs = grouped.map((item) => item.href)
+
+      expect(new Set(hrefs).size).toBe(hrefs.length)
+      expect([...hrefs].sort()).toEqual([...expected].sort())
+    })
+
+    it("keeps each entry's label and icon from the menu it came from", () => {
+      for (const item of [...navItems, ...profileMenuItems]) {
+        const regrouped = grouped.find((candidate) => candidate.href === item.href)
+        expect(regrouped?.label).toBe(item.label)
+        expect(regrouped?.icon).toBe(item.icon)
+      }
+    })
+  })
+
+  describe('navSection', () => {
+    const entries = navGroups.flatMap((group) => group.items)
+
+    it('is the page itself when it has an entry', () => {
+      expect(navSection('/logs', entries)?.href).toBe('/logs')
+    })
+
+    it('is the entry whose path is the longest prefix of a sub-page', () => {
+      expect(navSection('/logs/live', entries)?.href).toBe('/logs')
+      expect(navSection('/python/42/edit', entries)?.href).toBe('/python')
+    })
+
+    it('does not match a longer name that merely starts with an entry', () => {
+      expect(navSection('/orderbookextra', entries)).toBeUndefined()
+    })
+
+    it('puts a page the Tools hub lists under Tools', () => {
+      expect(navSection('/optionchain', entries, ['/optionchain'])?.href).toBe('/tools')
+      expect(navSection('/optionchain', entries)).toBeUndefined()
     })
   })
 })
