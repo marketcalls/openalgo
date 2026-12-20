@@ -4,14 +4,14 @@
 
 **This release gives every screen of OpenAlgo a new look, the v3 look: one frame for the signed-in pages with a side rail or a top bar, three looks (Live light, Live dark and Analyzer, which no one can mistake for a live screen), its own typefaces, and buy and sell colours that never mean profit and loss. Broker Configuration now asks for each part of a joined broker key in its own box and links to each broker's setup page, and three security advisories in the frontend's development tools are cleared.**
 
-This is the first release after 2.0.4.3, with 14 commits since that release, excluding automated frontend build commits and including this release. One of them is the v3 look (#2864), squashed from 188 commits. The v3 look is skin only: no route, socket event or server behaviour changed with it, apart from each new page now opening at its top. The one server change is Broker Configuration's, which now joins a key's parts for you and checks Shoonya, TradeSmart and Zebu keys on save.
+This is the first release after 2.0.4.3, with 15 commits since that release, excluding automated frontend build commits and including this release. One of them is the v3 look (#2864), squashed from 188 commits. The v3 look is skin only: no route, socket event or server behaviour changed with it, apart from each new page now opening at its top. The one server change is Broker Configuration's, which now joins a key's parts for you and checks Shoonya, TradeSmart and Zebu keys on save.
 
 To upgrade:
 - **Migrations:** none. `cd upgrade && uv run migrate_all.py` has nothing new to run.
 - **Dependencies:** no Python dependency changed. The frontend ships already built; three of its development tools moved for security advisories, which a production install never runs.
 - **Your settings:** a saved accent is mapped to the three on offer (violet stays Violet, the greys become Ink, any other becomes Magenta). The navigation style (side rail or top bar) is a new setting under Profile, Theme.
 - **Broker keys:** keys saved before keep working. Keys in `.env` keep the joined form.
-- **Node.js, only if you installed Agent engines with npm on your own server:** update that server's Node.js to 22.24.0, 24.24.0 or 26.15.1 or later, because Claude Code, Codex or OpenCode installed through `npm install -g` run on it. Node.js 26 before 26.15.1 can be made to crash or run code by malformed JSON (CVE-2026-143945, critical); 22 and 24 do not have that one. On Ubuntu with NodeSource, `sudo apt update && sudo apt install nodejs`; with nvm, `nvm install 22` (or your line) and reinstall the engines. OpenAlgo itself needs no Node.js, and the Docker image has none: there, engines use their makers' own installers.
+- **Node.js, only if you installed Agent engines with npm on your own server:** update that server's Node.js to 22.24.0, 24.24.0 or 26.15.1 or later: Claude Code installed through `npm install -g` runs on it, and Codex and OpenCode installed that way start from it. Node.js 26 before 26.15.1 can be made to crash or run code by malformed JSON (CVE-2026-143945, critical); 22 and 24 do not have that one. On Ubuntu with NodeSource, `sudo apt update && sudo apt install nodejs`; with nvm, `nvm install 22` (or your line) and reinstall the engines. OpenAlgo itself needs no Node.js, and the Docker image has none: there, engines use their makers' own installers.
 
 **Highlights**
 
@@ -45,6 +45,7 @@ To upgrade:
 - No Python dependency changed, and no package is added.
 - Frontend development tools: vite **8.1.6 to 8.1.7**, css-what **7.0.0 to 8.1.0** (an npm override, because svgo 4.1.0, the newest, still asks for 7), semver **7.7.3 to 7.8.6**.
 - Building the frontend needs Node.js **22.24.0, 24.24.0 or 26.15.1** or later (was 22.23.4, 24.22.1 or 26.12.1); `.nvmrc` 24.22.1 to 24.24.0.
+- Known and not yet fixable: orjson 3.12.0 carries four advisories published on 8 to 10 December (PYSEC-2026-4403 to 4406), and no release fixes them yet; 3.13.0, the newest, is affected too. OpenAlgo's own code does not call orjson; kaleido needs it and plotly uses it to serialise OpenAlgo's own chart data. It moves when a fixed release appears.
 - Mona Sans and Geist Mono are bundled with the frontend, each under the SIL Open Font License 1.1 with its licence file beside it.
 
 **Contributors**

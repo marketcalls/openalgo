@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### v3 Look Release
 
-14 commits since 2.0.4.3, excluding automated frontend build commits and
+15 commits since 2.0.4.3, excluding automated frontend build commits and
 including this release; one of them is the v3 look (#2864), squashed from 188.
 Full notes:
 [version-2.0.4.4-released.md](releases/version-2.0.4.4-released.md).
@@ -78,8 +78,8 @@ accent.
 
 - **If you installed Agent engines with npm on your own server** (Claude
   Code, Codex or OpenCode through `npm install -g`), update that server's
-  Node.js to 22.24.0, 24.24.0 or 26.15.1 or later, because those engines run
-  on it. The December Node.js security releases fix 17 issues, and Node.js
+  Node.js to 22.24.0, 24.24.0 or 26.15.1 or later: Claude Code installed
+  that way runs on it, and Codex and OpenCode start from it. The December Node.js security releases fix 17 issues, and Node.js
   26 before 26.15.1 can be made to crash or run code by malformed JSON
   (CVE-2026-143945, critical). Node.js 22 and 24 do not have that one. On
   Ubuntu with NodeSource, `sudo apt update && sudo apt install nodejs`; with
@@ -177,6 +177,12 @@ These wait for after this release.
   later (`engines` in `frontend/package.json`, and `.nvmrc` to 24.24.0). CI
   and the Docker build already use 22.24.0. Installed servers do not need
   Node.js; the frontend arrives prebuilt.
+- Known and not yet fixable: orjson 3.12.0 carries four advisories
+  published on 8 to 10 December (PYSEC-2026-4403 to 4406: hash collisions
+  and a use-after-free in loads, heap overflows in dumps), and no release
+  fixes them yet; 3.13.0, the newest, is affected too. OpenAlgo's own code
+  does not call orjson; kaleido needs it and plotly uses it to serialise
+  OpenAlgo's own chart data. It moves when a fixed release appears.
 
 ### For contributors
 
