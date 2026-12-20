@@ -27,7 +27,8 @@ function writeDismissed(version: string): void {
   }
 }
 
-const LINK = 'text-sm font-medium text-primary underline-offset-4 hover:underline'
+const LINK =
+  'rounded-sm text-sm font-medium text-foreground underline decoration-current/45 underline-offset-4 outline-ring hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2'
 
 /**
  * A newer OpenAlgo release, in the header: a quiet badge, and a panel with
@@ -57,12 +58,13 @@ export function UpdateBadge() {
       <PopoverTrigger asChild>
         <Button
           variant="outline"
-          size="sm"
-          className="text-xs"
+          // Drawn 32 high on every screen; on phones an invisible band takes
+          // the tap target to 44 without crowding the 48px bar.
+          className="relative px-2.5 text-xs before:absolute before:inset-x-0 before:-inset-y-1.5 md:before:hidden"
           aria-label={`OpenAlgo ${update.version} is available`}
           title={`OpenAlgo ${update.version} is available`}
         >
-          <CircleArrowUp className="h-4 w-4" aria-hidden="true" />
+          <CircleArrowUp className="size-4" aria-hidden="true" />
           {/* From md the tabs need the room, so the label waits for 2xl. */}
           <span className="md:hidden">Update</span>
           <span className="hidden 2xl:inline">v{update.version} available</span>
@@ -74,7 +76,7 @@ export function UpdateBadge() {
       >
         <div className="space-y-1">
           <h2 className="text-sm font-semibold">OpenAlgo {update.version} is available</h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-text-2">
             {update.name}
             {published && `, published ${published}`}. This install runs {data.current_version}.
           </p>
@@ -82,7 +84,7 @@ export function UpdateBadge() {
 
         {update.highlights.length > 0 && (
           <section className="space-y-1">
-            <h3 className="text-xs font-medium text-muted-foreground">What is new</h3>
+            <h3 className="text-xs font-medium text-text-2">What is new</h3>
             <ul className="list-disc space-y-1 pl-4 text-sm">
               {update.highlights.map((point) => (
                 <li key={point}>{point}</li>
@@ -93,7 +95,7 @@ export function UpdateBadge() {
 
         {update.steps.length > 0 && (
           <section className="space-y-1">
-            <h3 className="text-xs font-medium text-muted-foreground">
+            <h3 className="text-xs font-medium text-text-2">
               How to update ({update.install.label})
             </h3>
             <ol className="list-decimal space-y-2 pl-4 text-sm">
@@ -101,7 +103,7 @@ export function UpdateBadge() {
                 <li key={step.text}>
                   <p>{step.text}</p>
                   {step.commands.length > 0 && (
-                    <pre className="mt-1 whitespace-pre-wrap break-all rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                    <pre className="mt-1 whitespace-pre-wrap break-all rounded-md border border-line bg-raised px-2 py-1 font-mono text-xs">
                       {step.commands.join('\n')}
                     </pre>
                   )}

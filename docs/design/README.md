@@ -73,7 +73,7 @@ The current plugin inventory contains 39 broker directories with `plugin.json`. 
 | [43 Toast Notifications](./43-toast-notifications/) | Browser notification categories |
 | [44 PnL Tracker](./44-pnl-tracker/) | Live P&L charting |
 | [46 Search](./46-search/) | Contract and underlying search |
-| [49 Themes](./49-themes/) | Theme and accent persistence |
+| [49 Themes](./49-themes/) | Theme, accent and navigation style persistence |
 | [51 Broker And System Config](./51-broker-system-config/) | Environment and broker configuration boundaries |
 | [52 Broker Factory](./52-broker-factory/) | WebSocket adapter construction |
 

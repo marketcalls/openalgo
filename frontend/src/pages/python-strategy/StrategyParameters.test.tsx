@@ -54,7 +54,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  vi.resetAllMocks()
+  get.mockReset()
+  post.mockReset()
   window.history.pushState(null, '', '/')
 })
 

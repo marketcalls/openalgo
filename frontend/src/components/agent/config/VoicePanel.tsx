@@ -68,7 +68,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -83,6 +83,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
+import { PASSED_DOT } from './SettingsList'
 
 /** The bounds `voice_confirm_window_seconds` is stored under, as input hints. */
 const MIN_IDLE_TIMEOUT = 30
@@ -338,7 +339,7 @@ export function VoicePanel() {
 
       {config && form ? (
         <>
-          <div className="rounded-lg border border-border">
+          <div className="rounded-md border border-line">
             <div className="flex items-start gap-3 p-4">
               <Switch
                 id={`${fieldId}-enabled`}
@@ -454,7 +455,7 @@ export function VoicePanel() {
                   an `or`. Rendering it as a peer would show a switch that looks
                   like it decides something on an instance where it decides
                   nothing. */}
-            <div className="rounded-lg border border-border border-l-4 border-l-muted-foreground/40">
+            <div className="rounded-md border border-line border-l-4 border-l-muted-foreground/40">
               <div className="flex items-start gap-3 p-4">
                 <Switch
                   id={`${fieldId}-voice-trading`}
@@ -478,7 +479,7 @@ export function VoicePanel() {
                   </p>
 
                   {config.trading_enabled_master ? null : (
-                    <p className="rounded-md bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                    <p className="rounded-md bg-raised px-3 py-2 text-sm text-muted-foreground">
                       The agent's Trading switch is currently off, so turning this on has no effect.
                       Order tools stay withheld on every surface, spoken or typed, until that switch
                       is on.
@@ -592,7 +593,7 @@ export function VoicePanel() {
               </p>
             </div>
 
-            <div className="space-y-2 rounded-lg border p-4">
+            <div className="space-y-2 rounded-md border p-4">
               <Label htmlFor={`${fieldId}-key`} className="text-xs">
                 API key
               </Label>
@@ -635,7 +636,7 @@ export function VoicePanel() {
                 {config.key.has_value ? (
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="danger-outline"
                     disabled={removeKey.isPending}
                     onClick={() => setClearingKey(true)}
                   >
@@ -674,6 +675,7 @@ export function VoicePanel() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
               onClick={() => {
                 removeKey.mutate()
                 setClearingKey(false)
@@ -693,12 +695,11 @@ function TestResult({ test }: { test: TestOutcome }) {
     <div
       className={cn(
         'rounded-md border px-3 py-2 text-xs',
-        test.ok
-          ? 'border-emerald-500/50 bg-emerald-50 text-emerald-900 dark:border-emerald-600/60 dark:bg-emerald-950/40 dark:text-emerald-200'
-          : 'border-destructive/50 bg-destructive/5 text-destructive'
+        // A pass is a state, not money: a quiet box with the done dot.
+        test.ok ? 'border-line bg-raised text-foreground' : 'border-loss bg-loss-soft text-loss'
       )}
     >
-      <p>{test.message}</p>
+      <p className={cn(test.ok && PASSED_DOT)}>{test.message}</p>
       <p className="mt-1 tabular-nums opacity-80">
         {test.latencyMs} ms{test.model ? `, ${test.model}` : ''}
       </p>

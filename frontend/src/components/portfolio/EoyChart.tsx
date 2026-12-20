@@ -42,8 +42,7 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
 
   const y = (v: number) => ((top - v) / range) * 100
   const zero = y(0)
-  const average =
-    years.reduce((sum, r) => sum + (r.portfolio ?? 0), 0) / years.length
+  const average = years.reduce((sum, r) => sum + (r.portfolio ?? 0), 0) / years.length
 
   const ticks: number[] = []
   for (let v = bottom; v <= top + 1e-9; v += step) ticks.push(Number(v.toFixed(4)))
@@ -53,17 +52,20 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-end gap-4 text-xs">
+      <div className="text-text-2 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs leading-4">
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2.5 w-4 rounded-sm bg-amber-400" />
+          <span aria-hidden="true" className="bg-text-3 inline-block h-2.5 w-3 rounded-[1px]" />
           {benchmarkLabel}
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-2.5 w-4 rounded-sm bg-blue-500" />
+          <span aria-hidden="true" className="bg-foreground inline-block h-2.5 w-3 rounded-[1px]" />
           Portfolio
         </span>
         <span className="flex items-center gap-1.5">
-          <span className="inline-block h-px w-4 border-t border-dashed border-rose-500" />
+          <span
+            aria-hidden="true"
+            className="border-loss inline-block w-3 border-t border-dashed"
+          />
           average year
         </span>
       </div>
@@ -74,7 +76,7 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
           {ticks.map((t) => (
             <span
               key={t}
-              className="absolute right-1 -translate-y-1/2 text-[10px] tabular-nums text-muted-foreground"
+              className="text-text-3 absolute right-1 -translate-y-1/2 font-mono text-xs tabular-nums"
               style={{ top: `${y(t)}%` }}
             >
               {(t * 100).toFixed(0)}%
@@ -101,7 +103,7 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
               stroke="currentColor"
               strokeWidth="0.15"
               vectorEffect="non-scaling-stroke"
-              className="text-border"
+              className="text-grid"
             />
           ))}
 
@@ -115,14 +117,15 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
             strokeWidth="0.4"
             strokeDasharray="2 2"
             vectorEffect="non-scaling-stroke"
-            className="text-foreground/70"
+            className="text-text-3"
           />
           <line
             x1="0"
             x2="100"
             y1={y(average)}
             y2={y(average)}
-            stroke="#f43f5e"
+            stroke="currentColor"
+            className="text-loss"
             strokeWidth="0.4"
             strokeDasharray="3 2"
             vectorEffect="non-scaling-stroke"
@@ -135,14 +138,14 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
               bars.push({
                 v: r.benchmark,
                 x: centre - barW - 0.6,
-                fill: '#fbbf24',
+                fill: 'var(--text-3)',
                 label: benchmarkLabel,
               })
             }
             bars.push({
               v: r.portfolio ?? 0,
               x: centre + 0.6,
-              fill: '#3b82f6',
+              fill: 'var(--foreground)',
               label: 'Portfolio',
             })
             return bars.map((b) => (
@@ -166,7 +169,7 @@ export function EoyChart({ rows, benchmarkLabel = 'Benchmark', height = 300 }: P
         {years.map((r) => (
           <span
             key={r.year}
-            className="flex-1 text-center text-[10px] tabular-nums text-muted-foreground"
+            className="text-text-3 flex-1 text-center font-mono text-xs tabular-nums"
           >
             {r.year}
           </span>

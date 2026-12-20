@@ -59,7 +59,7 @@ export function ChatCommandLevel({ conversationId, disabled }: ChatCommandLevelP
         <DropdownMenuTrigger
           disabled={disabled || save.isPending}
           aria-label={`Commands in this chat: ${levelLabel(current)}. Change`}
-          className="group flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[13px] text-muted-foreground hover:bg-foreground/[0.05] disabled:opacity-50"
+          className="group flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-[13px] text-text-2 hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50 data-[state=open]:bg-pressed pointer-coarse:h-9"
         >
           <SquareTerminal size={14} aria-hidden className="shrink-0" />
           <span className="truncate">{levelLabel(current)}</span>
@@ -74,9 +74,7 @@ export function ChatCommandLevel({ conversationId, disabled }: ChatCommandLevelP
             <DropdownMenuRadioItem value={FOLLOWS} className="items-start">
               <span className="flex flex-col">
                 <span className="text-[13px]">As the bot</span>
-                <span className="text-[12px] text-muted-foreground">
-                  {levelLabel(shown.bot_level)}
-                </span>
+                <span className="text-xs text-text-3">{levelLabel(shown.bot_level)}</span>
               </span>
             </DropdownMenuRadioItem>
             {COMMAND_LEVELS.map((item) => (

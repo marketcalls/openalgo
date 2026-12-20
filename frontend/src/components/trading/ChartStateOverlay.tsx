@@ -8,7 +8,9 @@
  * the card away. Only the card itself takes the pointer, and the loading
  * dots take nothing.
  */
+import { buttonVariants } from '@/components/ui/button'
 import { type ChartStateView, chartStateCopy } from '@/lib/trading/chartState'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -16,9 +18,6 @@ interface Props {
   onRetry(): void
   onDismiss(): void
 }
-
-const BUTTON =
-  'rounded border border-border px-2 py-1 text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
 
 export function ChartStateOverlay({ view, onRetry, onDismiss }: Props) {
   if (!view || view.kind === 'ready') return null
@@ -33,34 +32,48 @@ export function ChartStateOverlay({ view, onRetry, onDismiss }: Props) {
         role={copy.role}
         aria-live={copy.role === 'alert' ? 'assertive' : 'polite'}
         className={cn(
-          'max-w-[min(22rem,100%)] rounded-lg border border-border bg-popover/95 text-center shadow-lg backdrop-blur',
-          loading ? 'px-3 py-2' : 'pointer-events-auto px-4 py-3'
+          'max-w-[min(22rem,100%)] rounded-lg border border-line bg-overlay text-center text-foreground shadow-overlay',
+          loading ? 'px-4 py-3' : 'pointer-events-auto flex flex-col items-center gap-3 p-4'
         )}
       >
         {loading ? (
-          <div className="flex flex-col items-center gap-1.5">
+          <div className="flex flex-col items-center gap-2">
             <span className="flex gap-1" aria-hidden="true">
               {[0, 1, 2].map((i) => (
                 <span
                   key={i}
-                  className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground motion-reduce:animate-none"
+                  className="size-1.5 animate-bounce rounded-full bg-text-2 motion-reduce:animate-none"
                   style={{ animationDelay: `${i * 150}ms` }}
                 />
               ))}
             </span>
-            <span className="text-[11px] text-muted-foreground">{copy.title}</span>
+            <span className="text-xs text-text-2">{copy.title}</span>
           </div>
         ) : (
           <>
-            <p className="break-words text-sm font-medium text-foreground">{copy.title}</p>
-            <p className="mt-1 break-words text-xs leading-relaxed text-muted-foreground">
-              {copy.text}
-            </p>
-            <div className="mt-3 flex justify-center gap-2">
-              <button type="button" className={BUTTON} onClick={onRetry}>
+            {/* A failed load in the loss tone; no data is a quiet notice. */}
+            <ChromeIcon
+              id={view.kind === 'error' ? 'error' : 'info'}
+              size={16}
+              className={view.kind === 'error' ? 'text-loss' : 'text-text-3'}
+            />
+            <div className="flex flex-col items-center gap-1">
+              <p className="break-words text-sm font-medium text-foreground">{copy.title}</p>
+              <p className="break-words text-xs leading-4 text-text-2">{copy.text}</p>
+            </div>
+            <div className="flex justify-center gap-2 pt-1">
+              <button
+                type="button"
+                className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
+                onClick={onRetry}
+              >
                 Try again
               </button>
-              <button type="button" className={BUTTON} onClick={onDismiss}>
+              <button
+                type="button"
+                className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }))}
+                onClick={onDismiss}
+              >
                 Dismiss
               </button>
             </div>

@@ -121,7 +121,7 @@ function ToolRow({
         ) : null}
         <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           {tool.destructive_hint === true ? (
-            <span className="text-amber-700 dark:text-amber-400">Deletes or overwrites</span>
+            <span className="text-warning">Deletes or overwrites</span>
           ) : null}
           {tool.locked ? <span>Always asks first or stays blocked</span> : null}
           {tool.own_permission === null ? (
@@ -177,7 +177,7 @@ function ToolGroup({
     onChange(Object.fromEntries(target.map((tool) => [tool.name, next])))
   }
   return (
-    <section aria-labelledby={headingId} className="rounded-lg border border-border">
+    <section aria-labelledby={headingId} className="rounded-md border border-line">
       <div className="flex items-center gap-3 border-b border-border px-4 py-2.5">
         <h4 id={headingId} className="min-w-0 flex-1 text-sm font-medium">
           {label} <span className="font-normal text-muted-foreground">({tools.length})</span>
@@ -221,7 +221,7 @@ function ToolGroup({
 function NotAvailable({ tools }: { tools: McpUnavailableTool[] }) {
   if (tools.length === 0) return null
   return (
-    <details className="rounded-lg border border-border px-4 py-3 text-sm">
+    <details className="rounded-md border border-line px-4 py-3 text-sm">
       <summary className="cursor-pointer text-muted-foreground">
         Not available ({tools.length})
       </summary>
@@ -270,7 +270,7 @@ function ServerPermissions({
   return (
     <section className="space-y-3" aria-label={heading ?? undefined}>
       {heading ? <h3 className="text-sm font-medium">{heading}</h3> : null}
-      <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
+      <div className="flex items-center gap-3 rounded-md border border-line px-4 py-3">
         <div className="min-w-0 flex-1">
           <p className="text-sm">Default for tools without their own setting</p>
           <p className="text-xs text-muted-foreground">
@@ -293,7 +293,7 @@ function ServerPermissions({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {error}
         </p>
       ) : null}
@@ -313,7 +313,7 @@ function SignInFirst({
 }) {
   const expired = signInNeeded(connector) === 'expired'
   return (
-    <div className="space-y-3 rounded-lg border border-dashed border-border px-4 py-8 text-center">
+    <div className="space-y-3 rounded-md border border-dashed border-border px-4 py-8 text-center">
       <p className="text-sm">
         {expired
           ? `OpenAlgo lost access to ${connector.title}. Reconnect to load its tools. Until then the agent cannot use it.`

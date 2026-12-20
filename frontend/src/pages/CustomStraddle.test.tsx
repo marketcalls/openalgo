@@ -306,6 +306,9 @@ describe('CustomStraddle', () => {
     await renderSimulated()
     const built = chart()
     const lightTheme = built.options.theme
+    // The mount already coloured the synthetic future, and its token reads the
+    // same in every look here, so the restyle is proven by a further call.
+    const syntheticBeforeDark = synthetic().applyOptions.mock.calls.length
 
     act(() => {
       useThemeStore.setState({ mode: 'dark' })
@@ -315,8 +318,11 @@ describe('CustomStraddle', () => {
     expect(dark.upColor).not.toBe(lightTheme.upColor)
     // Still the losing run, now in the dark theme's loss colour.
     expect(dark.lastPriceUp).toBe(dark.downColor)
+    // The synthetic future is a reference line in a theme token (text 3),
+    // handed back unresolved where there is no canvas, as here.
+    expect(synthetic().applyOptions.mock.calls.length).toBeGreaterThan(syntheticBeforeDark)
     expect(synthetic().applyOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ color: '#60a5fa' })
+      expect.objectContaining({ color: 'var(--text-3)' })
     )
 
     // Analyzer shares the dark pair, so what proves the switch landed is that

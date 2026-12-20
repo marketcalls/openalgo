@@ -3,7 +3,7 @@
 ## Configure and Start
 
 1. Create a Telegram bot with BotFather and keep its token private.
-2. Open **Telegram Bot** from the profile menu (`/telegram`), then **Bot Configuration** (`/telegram/config`).
+2. Open **Alerts** from the profile menu and follow the Telegram card's setup link (`/telegram`), then **Bot Configuration** (`/telegram/config`).
 3. Save the token, Broadcast Messages preference and per-user message rate limit. Leave the token field empty when changing settings without replacing a saved token.
 4. Return to the Telegram dashboard and start the bot. Check its running status. A bot you leave running starts again by itself after a restart.
 5. Open a private chat with your bot and send `/start`, then link your OpenAlgo account:

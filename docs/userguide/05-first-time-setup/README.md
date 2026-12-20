@@ -61,7 +61,7 @@ Open the profile menu and choose **API Key** (`/apikey`). Generate a key and use
 
 ## Rehearse the First Order
 
-Use the header's mode control to switch to **Analyze**, verify the badge, and follow [Placing Your First Order](../10-placing-first-order/README.md). Analyzer sends supported orders to the sandbox; market data still depends on the broker. Confirm the sandbox order, trade and position before choosing Live.
+Use the header's mode control to switch to **Analyze** (on a phone, open **Menu**; the switch is at its top), verify the badge, and follow [Placing Your First Order](../10-placing-first-order/README.md). Analyzer sends supported orders to the sandbox; market data still depends on the broker. Confirm the sandbox order, trade and position before choosing Live.
 
 Configure [two-factor authentication](../28-two-factor-auth/README.md) from Profile and review [security settings](../27-security-settings/README.md) before exposing an installation beyond your own machine.
 

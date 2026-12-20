@@ -16,29 +16,27 @@ interface WaitUntilNodeProps {
 
 export const WaitUntilNode = memo(({ data, selected }: WaitUntilNodeProps) => {
   return (
-    <div className={cn('workflow-node node-utility min-w-[120px]', selected && 'selected')}>
+    <div className={cn('workflow-node node-utility', selected && 'selected')}>
       <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="node-icon flex h-5 w-5 items-center justify-center rounded bg-amber-500/10">
-            <Hourglass className="h-3 w-3 text-amber-500" />
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
+            <Hourglass className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Wait Until</div>
-            <div className="text-[9px] text-muted-foreground">Pause execution</div>
+            <div className="text-sm leading-5 font-medium">Wait Until</div>
+            <div className="text-xs text-text-2">Pause execution</div>
           </div>
         </div>
         <div className="space-y-1">
-          <div className="flex items-center justify-between rounded bg-muted/50 px-1.5 py-1">
-            <span className="text-[10px] text-muted-foreground">Time</span>
-            <span className="mono-data text-[10px] font-medium text-amber-500">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-text-2">Time</span>
+            <span className="mono-data text-xs font-medium text-foreground">
               {data.targetTime || '09:30'}
             </span>
           </div>
           {data.label && (
-            <div className="text-center text-[9px] text-muted-foreground truncate">
-              {data.label}
-            </div>
+            <div className="text-center text-xs text-text-2 truncate">{data.label}</div>
           )}
         </div>
       </div>

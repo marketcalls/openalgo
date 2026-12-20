@@ -65,7 +65,8 @@ The description shows how the change was verified, not that it was:
   name, the gthread gates, and `npm run lint`, `npm run test:run` and
   `npm run build` when `frontend/` changed);
 - for a fix, the test and its failure on the old code;
-- for a screen, screenshots in light and dark, at desktop and narrow widths;
+- for a screen, screenshots in Live light, Live dark and Analyzer, at desktop
+  and narrow widths;
 - for server behaviour, a run against an isolated fixture app, never the
   operator's live app, broker account or databases;
 - for anything that moves money (orders, quantities, lots, P&L, charges, risk
