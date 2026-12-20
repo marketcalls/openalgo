@@ -1,1 +1,0 @@
-import{m as e}from"./react-vendor-DswVLT3R.js";import{t}from"./utils-DvfVCE70.js";var n=e();function r({className:e,...r}){return(0,n.jsx)(`div`,{className:`overflow-hidden`,children:(0,n.jsx)(`div`,{className:t(`grid w-[calc(100%+1px)]`,e),...r})})}export{r as t};
