@@ -15,6 +15,7 @@ import {
 } from '@/api/agentEngines'
 
 const INSTALL_POLL_MS = 1500
+
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -336,7 +337,7 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
         Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked against
         the release OpenAlgo was tested on. A copy you install yourself always comes first.
       </p>
-      {failed ? <p className="text-sm text-destructive">{failed}</p> : null}
+      {failed ? <p className="text-sm text-loss">{failed}</p> : null}
       <Button type="button" size="sm" disabled={install.isPending} onClick={() => install.mutate()}>
         {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
       </Button>
@@ -375,7 +376,7 @@ function NeedsAttention({
     : `${engine.title} was found but did not answer when asked for its version.`
   return (
     <div className="space-y-2">
-      <p className="text-sm text-destructive">{engine.reason?.trim() || fallback}</p>
+      <p className="text-sm text-loss">{engine.reason?.trim() || fallback}</p>
       {engine.needs_update ? <InstallHelp engine={engine} /> : null}
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
     </div>
@@ -569,7 +570,7 @@ export function EngineRows() {
 
       {listing.isError ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-3">
-          <p className="min-w-0 flex-1 text-sm text-destructive">
+          <p className="min-w-0 flex-1 text-sm text-loss">
             {engineErrorMessage(listing.error, 'OpenAlgo could not list the engines.')}
           </p>
           <Button
@@ -599,7 +600,7 @@ export function EngineRows() {
       ) : null}
 
       {rescanError ? (
-        <p role="alert" className="px-4 py-3 text-sm text-destructive">
+        <p role="alert" className="px-4 py-3 text-sm text-loss">
           {rescanError}
         </p>
       ) : null}

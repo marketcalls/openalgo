@@ -37,7 +37,7 @@ function FinalState({ title, flow }: { title: string; flow: EngineSignInFlow }) 
       className={cn(
         'block rounded-md border px-3 py-2 text-sm',
         flow.state === 'failed'
-          ? 'border-destructive/50 text-destructive'
+          ? 'border-loss bg-loss-soft text-loss'
           : 'border-border text-muted-foreground'
       )}
     >
@@ -119,11 +119,11 @@ export function DeviceCodeCard({
   const refused = flow.verification_url !== null && link === null
 
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-4">
+    <div className="space-y-3 rounded-md border border-line bg-raised p-4">
       <p className="text-sm font-medium">Sign in to {title}</p>
 
       {refused ? (
-        <p className="text-sm text-destructive">
+        <p className="text-sm text-loss">
           {title} printed a sign-in link that is not on its vendor's own site, so OpenAlgo is not
           showing the link or its code. Cancel this sign-in and try again.
         </p>

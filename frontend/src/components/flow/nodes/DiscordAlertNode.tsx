@@ -22,25 +22,20 @@ export const DiscordAlertNode = memo(({ data, selected }: DiscordAlertNodeProps)
     : 'No message'
 
   return (
-    <div
-      className={cn(
-        'workflow-node min-w-[120px] border-l-muted-foreground',
-        selected && 'selected'
-      )}
-    >
+    <div className={cn('workflow-node', selected && 'selected')}>
       <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded bg-[#5865F2]/20 text-[#5865F2]">
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
             <MessagesSquare className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Discord</div>
-            <div className="text-[9px] text-muted-foreground">Saved webhook</div>
+            <div className="text-sm leading-5 font-medium">Discord</div>
+            <div className="text-xs text-text-2">Saved webhook</div>
           </div>
         </div>
-        <div className="rounded bg-muted/50 px-1.5 py-1">
-          <span className="text-[9px] text-muted-foreground line-clamp-2">{truncatedMessage}</span>
+        <div>
+          <span className="text-xs text-text-2 line-clamp-2">{truncatedMessage}</span>
         </div>
       </div>
       <Handle type="source" position={Position.Bottom} className="!bottom-0 !translate-y-1/2" />

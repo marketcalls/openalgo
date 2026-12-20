@@ -373,7 +373,7 @@ describe('formatting', () => {
     expect(formatTime('09:15:07 04-09-2026')).toMatch(/09:15:07/)
     expect(formatTime('04-09-2026 15:29:59')).toMatch(/15:29:59/)
     expect(formatTime('2026-09-04T10:00:01')).toMatch(/10:00:01/)
-    expect(formatTime('')).toBe('-')
+    expect(formatTime('')).toBe('--')
     expect(formatTime('later')).toBe('later')
   })
 })

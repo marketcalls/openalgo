@@ -46,10 +46,12 @@ export function WebSocketTesterPanel({ apiKey, initialMessage }: WebSocketTester
     }
   }
 
+  // From 1024 the connection and composer take a 448 column beside the log;
+  // below that they stack, the composer above the log.
   return (
-    <div className="flex h-full w-full">
+    <div className="flex h-full w-full max-lg:flex-col max-lg:overflow-y-auto">
       {/* Left Panel - Connection and Composer */}
-      <div className="w-[450px] flex flex-col gap-3 p-3 border-r border-border">
+      <div className="flex shrink-0 flex-col border-line bg-surface [--tw-border-style:var(--rule-style)] lg:w-[448px] lg:border-r max-lg:border-b">
         {/* Connection Panel */}
         <ConnectionPanel
           isConnected={isConnected}
@@ -67,13 +69,13 @@ export function WebSocketTesterPanel({ apiKey, initialMessage }: WebSocketTester
 
         {/* Error Display */}
         {error && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-2 text-xs text-red-400">
+          <div className="border-b border-line bg-loss-soft px-4 py-2 text-xs text-loss [--tw-border-style:var(--rule-style)] max-xl:px-3">
             {error}
           </div>
         )}
 
         {/* Message Composer */}
-        <div className="flex-1 min-h-0">
+        <div className="min-h-0 flex-1 max-lg:h-[360px] max-lg:flex-none">
           <MessageComposer
             value={messageBody}
             onChange={setMessageBody}
@@ -85,7 +87,7 @@ export function WebSocketTesterPanel({ apiKey, initialMessage }: WebSocketTester
       </div>
 
       {/* Right Panel - Message Log */}
-      <div className="flex-1 min-w-0">
+      <div className="min-w-0 flex-1 max-lg:min-h-[480px]">
         <MessageLog messages={messages} onClear={clearMessages} onExport={exportMessages} />
       </div>
     </div>

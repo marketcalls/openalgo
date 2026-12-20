@@ -2,7 +2,7 @@
 
 ## Application Shell
 
-`frontend/src/App.tsx` defines public, authenticated, standard-layout, and full-width routes. `frontend/src/components/layout/Layout.tsx` owns the standard navigation shell; `FullWidthLayout.tsx` is used for dense workspaces. `frontend/src/config/navigation.ts` determines visible navigation groups.
+`frontend/src/App.tsx` defines public, authenticated, standard-layout, and full-width routes. `frontend/src/components/layout/Layout.tsx` wraps every standard page in `AppChrome.tsx`, the one frame: the side rail or the top bar, the page title, the status strip, and on phones the bottom bar and the menu sheet. `FullWidthLayout.tsx` is used for dense workspaces; the agent's pages and the Historify chart page under it draw `AppChrome` themselves. `frontend/src/config/navigation.ts` determines the navigation entries and the side rail's groups.
 
 ## Operational Pages
 

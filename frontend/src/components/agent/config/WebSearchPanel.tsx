@@ -61,7 +61,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
@@ -75,9 +75,10 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
-import { DirectFetchSwitch } from './DirectFetchSwitch'
-import { fetchRoutingState } from './settingsStatus'
 import { showToast } from '@/utils/toast'
+import { DirectFetchSwitch } from './DirectFetchSwitch'
+import { PASSED_DOT } from './SettingsList'
+import { fetchRoutingState } from './settingsStatus'
 
 /** The bounds the settings module enforces, mirrored only as input hints. */
 const MAX_CALLS_PER_TURN = 50
@@ -605,6 +606,7 @@ export function WebSearchPanel() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
               onClick={() => {
                 if (clearing) clearKey.mutate(clearing.id)
                 setClearing(null)
@@ -645,8 +647,8 @@ function RoutingNotice({ state }: { state: { text: string; warn: boolean } }) {
       className={cn(
         'rounded-md border px-3 py-2 text-sm',
         state.warn
-          ? 'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-600 dark:bg-amber-950/50 dark:text-amber-200'
-          : 'bg-muted/40 text-muted-foreground'
+          ? 'border-warning bg-warning-soft text-foreground'
+          : 'bg-raised text-muted-foreground'
       )}
     >
       {state.text}
@@ -666,7 +668,7 @@ function UsageMeter({ config }: { config: WebSearchConfig }) {
 
   if (cap === 0) {
     return (
-      <div className="rounded-md border border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-600 dark:bg-amber-950/50 dark:text-amber-200">
+      <div className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-sm text-foreground">
         The daily cap is 0, so the agent will not search or open web pages at all.
       </div>
     )
@@ -720,18 +722,18 @@ function ProviderRow({
   const hasDraft = keyDraft.trim() !== ''
 
   return (
-    <div className="space-y-3 rounded-lg border p-4">
+    <div className="space-y-3 rounded-md border p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{provider.label}</span>
             {selected ? <Badge variant="secondary">Selected</Badge> : null}
             <Badge variant="outline">{resultKindLabel(provider)}</Badge>
-            <Badge variant="outline" className="font-mono text-[11px]">
+            <Badge variant="outline" className="font-mono text-xs">
               {provider.tool}
             </Badge>
             {provider.fetch ? (
-              <Badge variant="outline" className="font-mono text-[11px]">
+              <Badge variant="outline" className="font-mono text-xs">
                 web_fetch
               </Badge>
             ) : null}
@@ -777,7 +779,12 @@ function ProviderRow({
               Test
             </Button>
             {provider.has_api_key ? (
-              <Button size="sm" variant="ghost" disabled={clearingKey} onClick={onClearKey}>
+              <Button
+                size="sm"
+                variant="danger-outline"
+                disabled={clearingKey}
+                onClick={onClearKey}
+              >
                 Remove key
               </Button>
             ) : null}
@@ -822,12 +829,11 @@ function TestResult({ provider, test }: { provider: WebSearchProvider; test: Tes
     <div
       className={cn(
         'rounded-md border px-3 py-2 text-xs',
-        test.ok
-          ? 'border-emerald-500/50 bg-emerald-50 text-emerald-900 dark:border-emerald-600/60 dark:bg-emerald-950/40 dark:text-emerald-200'
-          : 'border-destructive/50 bg-destructive/5 text-destructive'
+        // A pass is a state, not money: a quiet box with the done dot.
+        test.ok ? 'border-line bg-raised text-foreground' : 'border-loss bg-loss-soft text-loss'
       )}
     >
-      <p>{test.message}</p>
+      <p className={cn(test.ok && PASSED_DOT)}>{test.message}</p>
       <p className="mt-1 tabular-nums opacity-80">
         {test.latencyMs} ms
         {test.ok ? `, ${test.resultCount} result${test.resultCount === 1 ? '' : 's'}` : ''}

@@ -11,6 +11,13 @@
  * pointer, and a soft accent fill for the selected one.
  */
 
+/**
+ * A rail's own ground and its hairline: the canvas the toolbar band is drawn
+ * on, so the band and both rails read as one frame around the chart. The
+ * hairline turns dashed in Analyze with the rest of the terminal's rules.
+ */
+export const RAIL_GROUND = 'border-line bg-canvas [--tw-border-style:var(--rule-style)]'
+
 /** A rail button. Its states come from the stylesheet. */
 export const RAIL_BTN = 'oa-rail__btn'
 
@@ -19,9 +26,8 @@ export const RAIL_BTN = 'oa-rail__btn'
  * that carries `aria-pressed` gets the same look from the attribute, so it
  * needs no class.
  *
- * Reported once as not differentiated at all: a faint tint behind a muted
- * glyph is a shade of grey on a dark ground. The accent on the glyph itself
- * is what carries it, and in the analyzer the violet edge as well.
+ * A faint tint behind a muted glyph is a shade of grey on a dark ground and
+ * does not read as on, so the accent on the glyph itself is what carries it.
  */
 export const RAIL_BTN_ON = 'is-on'
 

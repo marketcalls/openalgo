@@ -68,18 +68,22 @@ export function CodeBoxes({
 
   return (
     <div className="relative w-full">
-      <div className="flex items-center justify-center gap-1 sm:gap-2" aria-hidden="true">
+      <div className="flex items-center justify-start gap-1 sm:gap-2" aria-hidden="true">
         {positions.map((position) => (
           <Fragment key={position}>
             {groupSize && position > 0 && position % groupSize === 0 ? (
-              <span className="shrink-0 text-muted-foreground">-</span>
+              <span className="w-3 shrink-0 text-center font-mono text-lg text-text-3">-</span>
             ) : null}
             <div
               data-slot="code-box"
               data-active={position === active}
-              className="flex h-11 min-w-0 max-w-10 flex-1 items-center justify-center rounded-md border border-input bg-transparent font-mono text-lg font-semibold shadow-xs transition-[color,box-shadow] data-[active=true]:border-ring data-[active=true]:ring-[3px] data-[active=true]:ring-ring/50 dark:bg-input/30 sm:h-12 sm:text-xl"
+              className="flex h-11 min-w-0 max-w-11 flex-1 items-center justify-center rounded-md border border-edge bg-raised font-mono text-lg font-medium text-foreground transition-colors data-[active=true]:border-brand data-[active=true]:outline-2 data-[active=true]:outline-offset-2 data-[active=true]:outline-brand sm:h-12"
             >
               {value[position] ?? ''}
+              {/* The input's own caret is hidden, so the empty box that takes the next key draws one. */}
+              {position === active && value[position] === undefined ? (
+                <span className="h-5 w-px bg-foreground" />
+              ) : null}
             </div>
           </Fragment>
         ))}

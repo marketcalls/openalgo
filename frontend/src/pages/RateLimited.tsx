@@ -1,8 +1,12 @@
-import { Clock, Home, RefreshCw } from 'lucide-react'
+import { Clock, House, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import { SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import { ACTION, LEAD, RULE, STATUS_CODE, STATUS_TITLE } from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { KeyValueList } from '@/components/ui/key-value-list'
+import { cn } from '@/lib/utils'
 
 export default function RateLimited() {
   const [countdown, setCountdown] = useState(60)
@@ -28,98 +32,90 @@ export default function RateLimited() {
   }
 
   return (
-    <div className="min-h-[calc(100vh-16rem)] flex items-center justify-center p-4">
-      <div className="text-center max-w-md">
-        {/* Floating yoga illustration */}
-        <div className="mb-8">
-          <img
-            src="/images/yoga.png"
-            alt="Meditation illustration"
-            className="w-64 h-64 mx-auto animate-float"
-            onError={(e) => {
-              e.currentTarget.style.display = 'none'
-            }}
-          />
-        </div>
-
-        <h1 className="text-5xl font-bold mb-4">
-          <span className="text-orange-500">429</span> - Too Many Requests
-        </h1>
-
-        <p className="text-xl text-muted-foreground mb-6">
-          You've made too many requests in a short period. Please take a moment and try again.
-        </p>
-
-        {/* Rate Limit Info */}
-        <Alert variant="warning" className="mb-8 text-left">
-          <Clock className="h-5 w-5" />
-          <AlertTitle>Rate Limit Exceeded</AlertTitle>
-          <AlertDescription>
-            To ensure fair usage and protect the system, request limits are enforced.
-            <br />
-            <br />
-            <strong>Common limits:</strong>
-            <ul className="list-disc list-inside mt-2 space-y-1">
-              <li>Login: 5 attempts per minute</li>
-              <li>Orders: 10 per second</li>
-              <li>API calls: 50 per second</li>
-            </ul>
-          </AlertDescription>
-        </Alert>
-
-        {/* Countdown Timer */}
-        <div className="mb-8">
-          {!canRetry ? (
-            <div className="text-center">
-              <div className="text-4xl font-mono font-bold text-orange-500 mb-2">{countdown}s</div>
-              <p className="text-muted-foreground">Wait before retrying</p>
+    <SignInFrame>
+      <SignInSplit
+        head={
+          <div className="flex flex-col gap-3 lg:gap-4">
+            {/* One heading, read as "429 - Too Many Requests", drawn as code over title. */}
+            <h1 className="flex flex-col gap-2 text-foreground">
+              <span className={cn(STATUS_CODE, 'text-warning')}>429</span>
+              <span className="sr-only"> - </span>
+              <span className={STATUS_TITLE}>Too Many Requests</span>
+            </h1>
+            <p className={LEAD}>
+              You've made too many requests in a short period. Please take a moment and try again.
+            </p>
+          </div>
+        }
+        panel={
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-4">
+              <Alert variant="warning">
+                <Clock />
+                <AlertTitle>Rate Limit Exceeded</AlertTitle>
+                <AlertDescription>
+                  To ensure fair usage and protect the system, request limits are enforced.
+                </AlertDescription>
+              </Alert>
+              <div className="flex flex-col gap-1">
+                <strong className="text-sm leading-5 font-medium text-foreground">
+                  Common limits:
+                </strong>
+                <KeyValueList
+                  items={[
+                    { label: 'Login', value: '5 attempts per minute', mono: false },
+                    { label: 'Orders', value: '10 per second', mono: false },
+                    { label: 'API calls', value: '50 per second', mono: false },
+                  ]}
+                />
+              </div>
             </div>
-          ) : (
-            <p className="text-green-600 dark:text-green-400 font-medium">You can retry now!</p>
-          )}
-        </div>
 
-        <div className="flex flex-wrap justify-center gap-4 mb-8">
-          <Button
-            variant={canRetry ? 'default' : 'outline'}
-            onClick={handleRetry}
-            disabled={!canRetry}
-          >
-            <RefreshCw className={`h-4 w-4 mr-2 ${!canRetry ? 'animate-spin' : ''}`} />
-            {canRetry ? 'Retry Now' : 'Please Wait...'}
-          </Button>
+            <div className={cn('border-t border-line pt-5', RULE)}>
+              {!canRetry ? (
+                <div className="flex items-baseline gap-3">
+                  <div className="font-mono text-3xl leading-9 font-semibold text-warning tabular-nums">
+                    {countdown}s
+                  </div>
+                  <p className="text-sm leading-5 text-text-2">Wait before retrying</p>
+                </div>
+              ) : (
+                <p className="text-sm leading-9 font-medium text-profit">You can retry now!</p>
+              )}
+            </div>
 
-          <Button variant="outline" asChild>
-            <Link to="/">
-              <Home className="h-4 w-4 mr-2" />
-              Back to Home
-            </Link>
-          </Button>
-        </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+              <Button
+                variant={canRetry ? 'default' : 'outline'}
+                className={ACTION}
+                onClick={handleRetry}
+                disabled={!canRetry}
+              >
+                <RefreshCw className={cn(!canRetry && 'animate-spin motion-reduce:animate-none')} />
+                {canRetry ? 'Retry Now' : 'Please Wait...'}
+              </Button>
 
-        {/* Tips */}
-        <div className="text-sm text-muted-foreground">
-          <p className="mb-2">
-            <strong>Tips to avoid rate limits:</strong>
-          </p>
-          <ul className="list-disc list-inside text-left space-y-1">
-            <li>Space out your API requests</li>
-            <li>Use batch endpoints when available</li>
-            <li>Cache responses locally when possible</li>
-          </ul>
-        </div>
-      </div>
+              <Button variant="outline" className={ACTION} asChild>
+                <Link to="/">
+                  <House />
+                  Back to Home
+                </Link>
+              </Button>
+            </div>
 
-      <style>{`
-        @keyframes float {
-          0% { transform: translateY(0px); }
-          50% { transform: translateY(-10px); }
-          100% { transform: translateY(0px); }
+            <div className="text-sm leading-5 text-text-2">
+              <p className="mb-1">
+                <strong className="font-medium text-foreground">Tips to avoid rate limits:</strong>
+              </p>
+              <ul className="list-inside list-disc marker:text-text-3">
+                <li>Space out your API requests</li>
+                <li>Use batch endpoints when available</li>
+                <li>Cache responses locally when possible</li>
+              </ul>
+            </div>
+          </div>
         }
-        .animate-float {
-          animation: float 3s ease-in-out infinite;
-        }
-      `}</style>
-    </div>
+      />
+    </SignInFrame>
   )
 }

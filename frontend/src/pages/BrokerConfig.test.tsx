@@ -44,6 +44,8 @@ function serve(answer: Record<string, unknown> = { status: 'success', message: '
       const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
       if (url === '/api/broker/list') return json({ status: 'success', data: list })
       if (url === '/auth/csrf-token') return json({ csrf_token: 'tok' })
+      // The footer's version label, read by the frame on every page before the app opens.
+      if (url === '/auth/app-info') return json({ status: 'success', version: '2.0.4.3' })
       const method = init?.method ?? 'GET'
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined })
       return json(answer)

@@ -1,12 +1,14 @@
-import { ArrowLeft, Info, Zap } from 'lucide-react'
+import { Info } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useNavigate } from 'react-router'
 import { chartinkApi } from '@/api/chartink'
+import { PageBand, PageRoot, RULE } from '@/components/platforms/parts'
+import { CONTROL, TRIGGER } from '@/components/platforms/WebhookBuilder'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
 import {
   Select,
   SelectContent,
@@ -14,7 +16,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
+
+/** A settings section: its title and description at the left, the fields at the right. */
+const SECTION = cn(
+  'grid gap-4 border-b border-line p-3 md:grid-cols-[200px_minmax(0,560px)] md:gap-6 md:py-4 lg:grid-cols-[240px_minmax(0,560px)] xl:grid-cols-[320px_minmax(0,560px)] xl:p-4',
+  RULE
+)
+
+const FIELDS = 'min-w-0 space-y-4'
+
+/**
+ * A time field: mono at every width, since a time is a figure. Below 768 the native clock
+ * button keeps its place but loses its own spacing, so a 12-hour value's AM or PM still
+ * fits in a third of a 390 phone.
+ */
+const TIME = cn(
+  CONTROL,
+  'font-mono max-md:px-2 max-md:[&::-webkit-calendar-picker-indicator]:ms-0 max-md:[&::-webkit-calendar-picker-indicator]:p-0'
+)
 
 export default function NewChartinkStrategy() {
   const navigate = useNavigate()
@@ -98,36 +119,23 @@ export default function NewChartinkStrategy() {
     : ''
 
   return (
-    <div className="container mx-auto py-6 max-w-2xl space-y-6">
-      {/* Back Button */}
-      <Button variant="ghost" asChild>
-        <Link to="/chartink">
-          <ArrowLeft className="h-4 w-4 mr-2" />
-          Back to Chartink Strategies
-        </Link>
-      </Button>
+    <PageRoot>
+      <PageBand
+        title="Create Chartink Strategy"
+        description="Set up a new Chartink webhook strategy to receive screener alerts"
+        back={{ to: '/chartink', label: 'Back to Chartink Strategies' }}
+      />
 
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Create Chartink Strategy</h1>
-        <p className="text-muted-foreground">
-          Set up a new Chartink webhook strategy to receive screener alerts
-        </p>
-      </div>
-
-      {/* Form */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Zap className="h-5 w-5" />
-            Strategy Details
-          </CardTitle>
-          <CardDescription>
-            Configure your Chartink strategy settings (NSE/BSE only)
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-6">
+      {/* Form: each section has its description at the left and its fields at the right */}
+      <form onSubmit={handleSubmit}>
+        <div className={SECTION}>
+          <div className="space-y-1">
+            <div className="text-sm leading-5 font-semibold text-foreground">Strategy Details</div>
+            <div className="text-sm leading-5 text-text-2">
+              Configure your Chartink strategy settings (NSE/BSE only)
+            </div>
+          </div>
+          <div className={FIELDS}>
             {/* Strategy Name */}
             <div className="space-y-2">
               <Label htmlFor="name">Strategy Name</Label>
@@ -136,10 +144,10 @@ export default function NewChartinkStrategy() {
                 placeholder="My Chartink Strategy"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className={errors.name ? 'border-red-500' : ''}
+                className={cn(CONTROL, errors.name && 'border-loss')}
               />
-              {errors.name && <p className="text-sm text-red-500">{errors.name}</p>}
-              <p className="text-xs text-muted-foreground">
+              {errors.name && <p className="text-xs leading-4 text-loss">{errors.name}</p>}
+              <p className="text-xs leading-4 text-text-2">
                 3-50 characters. Letters, numbers, spaces, hyphens, and underscores only.
               </p>
             </div>
@@ -147,10 +155,12 @@ export default function NewChartinkStrategy() {
             {/* Final Name Preview */}
             {finalName && (
               <Alert>
-                <Info className="h-4 w-4" />
+                <Info />
                 <AlertDescription>
                   Final strategy name:{' '}
-                  <code className="bg-muted px-1 rounded font-mono">{finalName}</code>
+                  <code className="rounded-sm bg-pressed px-1 font-mono text-xs wrap-anywhere">
+                    {finalName}
+                  </code>
                 </AlertDescription>
               </Alert>
             )}
@@ -162,7 +172,7 @@ export default function NewChartinkStrategy() {
                 value={formData.strategy_type}
                 onValueChange={(value) => setFormData({ ...formData, strategy_type: value })}
               >
-                <SelectTrigger>
+                <SelectTrigger className={TRIGGER}>
                   <SelectValue placeholder="Select type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -170,71 +180,87 @@ export default function NewChartinkStrategy() {
                   <SelectItem value="positional">Positional</SelectItem>
                 </SelectContent>
               </Select>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs leading-4 text-text-2">
                 Intraday strategies have trading hours and auto square-off.
               </p>
             </div>
+          </div>
+        </div>
 
-            {/* Intraday Time Settings */}
-            {formData.strategy_type === 'intraday' && (
-              <div className="space-y-4 p-4 border rounded-lg bg-muted/50">
-                <h4 className="font-medium">Trading Hours</h4>
-
-                <div className="grid grid-cols-3 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="start_time">Start Time</Label>
-                    <Input
-                      id="start_time"
-                      type="time"
-                      value={formData.start_time}
-                      onChange={(e) => setFormData({ ...formData, start_time: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="end_time">End Time</Label>
-                    <Input
-                      id="end_time"
-                      type="time"
-                      value={formData.end_time}
-                      onChange={(e) => setFormData({ ...formData, end_time: e.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="squareoff_time">Square Off</Label>
-                    <Input
-                      id="squareoff_time"
-                      type="time"
-                      value={formData.squareoff_time}
-                      onChange={(e) => setFormData({ ...formData, squareoff_time: e.target.value })}
-                    />
-                  </div>
-                </div>
-
-                {errors.time && <p className="text-sm text-red-500">{errors.time}</p>}
-                <p className="text-xs text-muted-foreground">
-                  Orders will only be placed during trading hours. Positions will be squared off at
-                  the specified time.
-                </p>
-              </div>
-            )}
-
-            {/* Submit */}
-            <div className="flex gap-3 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                className="flex-1"
-                onClick={() => navigate('/chartink')}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" className="flex-1" disabled={loading}>
-                {loading ? 'Creating...' : 'Create Strategy'}
-              </Button>
+        {/* Intraday Time Settings */}
+        {formData.strategy_type === 'intraday' && (
+          <div className={SECTION}>
+            <div className="space-y-1">
+              <h4 className="text-sm leading-5 font-semibold text-foreground">Trading Hours</h4>
+              <p className="text-sm leading-5 text-text-2">
+                Orders will only be placed during trading hours. Positions will be squared off at
+                the specified time.
+              </p>
             </div>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+            <div className={FIELDS}>
+              <div className="grid grid-cols-3 gap-2 md:gap-4">
+                <div className="space-y-2">
+                  <Label htmlFor="start_time">Start Time</Label>
+                  <Input
+                    id="start_time"
+                    type="time"
+                    value={formData.start_time}
+                    onChange={(e) => setFormData({ ...formData, start_time: e.target.value })}
+                    className={TIME}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="end_time">End Time</Label>
+                  <Input
+                    id="end_time"
+                    type="time"
+                    value={formData.end_time}
+                    onChange={(e) => setFormData({ ...formData, end_time: e.target.value })}
+                    className={TIME}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="squareoff_time">Square Off</Label>
+                  <Input
+                    id="squareoff_time"
+                    type="time"
+                    value={formData.squareoff_time}
+                    onChange={(e) => setFormData({ ...formData, squareoff_time: e.target.value })}
+                    className={TIME}
+                  />
+                </div>
+              </div>
+
+              {errors.time && <p className="text-xs leading-4 text-loss">{errors.time}</p>}
+            </div>
+          </div>
+        )}
+
+        {/* Submit */}
+        <div className={cn(SECTION, 'py-3 md:py-3 xl:py-3')}>
+          <div className="max-md:hidden" />
+          <div className={'flex min-w-0 gap-2 md:justify-end'}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              className="max-md:h-11 max-md:flex-1"
+              onClick={() => navigate('/chartink')}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="lg"
+              className="max-md:h-11 max-md:flex-1"
+              disabled={loading}
+            >
+              {loading && <Spinner />}
+              {loading ? 'Creating...' : 'Create Strategy'}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </PageRoot>
   )
 }

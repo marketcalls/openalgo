@@ -74,16 +74,14 @@ export function EngineKeys({ engine }: { engine: EngineSnapshot }) {
           {saved.map((key) => (
             <li key={key.env} className="flex flex-wrap items-center gap-2 text-sm">
               <span
-                className={
-                  key.readable === false ? 'min-w-0 flex-1 text-destructive' : 'min-w-0 flex-1'
-                }
+                className={key.readable === false ? 'min-w-0 flex-1 text-loss' : 'min-w-0 flex-1'}
               >
                 {savedText(key)}
               </span>
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="danger-outline"
                 disabled={busy}
                 onClick={() => remove.mutate(key.env)}
               >
@@ -131,7 +129,7 @@ export function EngineKeys({ engine }: { engine: EngineSnapshot }) {
         </Button>
       </form>
       {failure ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {failure}
         </p>
       ) : null}

@@ -1,13 +1,23 @@
-import { Check, Info, Loader2 } from 'lucide-react'
+import { Check, CircleAlert, Info } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
+import { fetchCSRFToken } from '@/api/client'
+import { PasswordRules } from '@/components/sign-in/PasswordRules'
+import { PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import {
+  ACTION,
+  CAPTION,
+  FIELD,
+  FIELD_STACK,
+  FORM_STACK,
+  LEAD,
+} from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
 import { Progress } from '@/components/ui/progress'
-import { fetchCSRFToken } from '@/api/client'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -41,21 +51,6 @@ function checkPasswordRequirements(password: string): PasswordRequirements {
   }
 }
 
-/** One password rule, ticked once it is met. */
-function RequirementItem({ met, children }: { met: boolean; children: React.ReactNode }) {
-  return (
-    <div
-      className={cn(
-        'flex items-center gap-2 text-sm py-1 transition-colors',
-        met ? 'text-green-500' : 'text-muted-foreground'
-      )}
-    >
-      <Check className={cn('h-4 w-4', met ? 'opacity-100' : 'opacity-0')} />
-      <span>{children}</span>
-    </div>
-  )
-}
-
 export default function Setup() {
   const navigate = useNavigate()
   const [isLoading, setIsLoading] = useState(false)
@@ -87,9 +82,9 @@ export default function Setup() {
   const canSubmit = allRequirementsMet && passwordsMatch && allFieldsFilled
 
   const getStrengthLabel = () => {
-    if (passwordStrength >= 80) return { label: 'Strong', color: 'text-green-500' }
-    if (passwordStrength >= 50) return { label: 'Medium', color: 'text-yellow-500' }
-    if (passwordStrength > 0) return { label: 'Weak', color: 'text-red-500' }
+    if (passwordStrength >= 80) return { label: 'Strong', color: 'text-profit' }
+    if (passwordStrength >= 50) return { label: 'Medium', color: 'text-warning' }
+    if (passwordStrength > 0) return { label: 'Weak', color: 'text-loss' }
     return { label: '', color: '' }
   }
 
@@ -155,162 +150,136 @@ export default function Setup() {
   }
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center py-12 px-4">
-      <div className="container max-w-6xl">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center">
-          {/* Left side content */}
-          <div className="space-y-6 lg:pr-8">
-            <div className="space-y-4">
-              <h1 className="text-4xl lg:text-5xl font-bold leading-tight">
-                Initial <span className="text-primary">Setup</span>
-              </h1>
-              <p className="text-lg lg:text-xl text-muted-foreground leading-relaxed">
-                Welcome to OpenAlgo! Create your administrator account to get started with
-                algorithmic trading. This account will have full access to manage the platform.
-              </p>
+    <SignInFrame>
+      <SignInSplit
+        head={
+          <div className="flex flex-col gap-3 lg:gap-4">
+            <PlateTitle className="text-text-2">
+              Initial <span className="text-foreground">Setup</span>
+            </PlateTitle>
+            <p className={LEAD}>
+              Welcome to OpenAlgo! Create your administrator account to get started with algorithmic
+              trading. This account will have full access to manage the platform.
+            </p>
+          </div>
+        }
+        rest={
+          <Alert>
+            <Info />
+            <AlertDescription className="text-text-2">
+              <strong className="mb-0.5 block font-medium text-foreground">First Time Setup</strong>
+              This form will create the initial administrator account. After signing in, open your
+              Profile and scan the TOTP QR code there to enable two-factor authentication and
+              TOTP-based password resets.
+            </AlertDescription>
+          </Alert>
+        }
+        panel={
+          <form onSubmit={handleSubmit} className={FORM_STACK}>
+            <div className={FIELD_STACK}>
+              <Label htmlFor="username">Username</Label>
+              <Input
+                id="username"
+                name="username"
+                type="text"
+                placeholder="Choose a username"
+                value={formData.username}
+                onChange={handleInputChange}
+                required
+                disabled={isLoading}
+                autoComplete="username"
+                className={FIELD}
+              />
             </div>
 
-            <Alert>
-              <Info className="h-5 w-5" />
-              <AlertDescription>
-                <strong className="block mb-1">First Time Setup</strong>
-                This form will create the initial administrator account. After signing in, open your
-                Profile and scan the TOTP QR code there to enable two-factor authentication and
-                TOTP-based password resets.
-              </AlertDescription>
-            </Alert>
-          </div>
+            <div className={FIELD_STACK}>
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                name="email"
+                type="email"
+                placeholder="Enter your email"
+                value={formData.email}
+                onChange={handleInputChange}
+                required
+                disabled={isLoading}
+                className={FIELD}
+              />
+            </div>
 
-          {/* Right side setup form */}
-          <div className="w-full">
-            <Card>
-              <CardContent className="p-6 lg:p-8">
-                <form onSubmit={handleSubmit} className="space-y-5">
-                  {/* Username */}
-                  <div className="space-y-2">
-                    <Label htmlFor="username">Username</Label>
-                    <Input
-                      id="username"
-                      name="username"
-                      type="text"
-                      placeholder="Choose a username"
-                      value={formData.username}
-                      onChange={handleInputChange}
-                      required
-                      disabled={isLoading}
-                      autoComplete="username"
-                    />
-                  </div>
+            <div className={FIELD_STACK}>
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                name="password"
+                type="password"
+                placeholder="Choose a password"
+                value={formData.password}
+                onChange={handleInputChange}
+                required
+                disabled={isLoading}
+                autoComplete="new-password"
+                className={FIELD}
+              />
+              {/* The meter fills in the threshold colours; the label repeats its band in words. */}
+              <Progress value={passwordStrength} />
+              {strengthInfo.label && (
+                <p className={cn(CAPTION, 'font-medium', strengthInfo.color)}>
+                  {strengthInfo.label}
+                </p>
+              )}
+            </div>
 
-                  {/* Email */}
-                  <div className="space-y-2">
-                    <Label htmlFor="email">Email</Label>
-                    <Input
-                      id="email"
-                      name="email"
-                      type="email"
-                      placeholder="Enter your email"
-                      value={formData.email}
-                      onChange={handleInputChange}
-                      required
-                      disabled={isLoading}
-                    />
-                  </div>
+            <div className={FIELD_STACK}>
+              <Label htmlFor="confirmPassword">Confirm Password</Label>
+              <Input
+                id="confirmPassword"
+                name="confirmPassword"
+                type="password"
+                placeholder="Confirm your password"
+                value={formData.confirmPassword}
+                onChange={handleInputChange}
+                required
+                disabled={isLoading}
+                autoComplete="new-password"
+                className={FIELD}
+              />
+              {formData.confirmPassword && (
+                <p className={cn(CAPTION, passwordsMatch ? 'text-profit' : 'text-loss')}>
+                  {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
+                </p>
+              )}
+            </div>
 
-                  {/* Password */}
-                  <div className="space-y-2">
-                    <Label htmlFor="password">Password</Label>
-                    <Input
-                      id="password"
-                      name="password"
-                      type="password"
-                      placeholder="Choose a password"
-                      value={formData.password}
-                      onChange={handleInputChange}
-                      required
-                      disabled={isLoading}
-                      autoComplete="new-password"
-                    />
-                    {/* Password Strength Meter */}
-                    <Progress value={passwordStrength} className="h-2" />
-                    {strengthInfo.label && (
-                      <p className={cn('text-xs font-medium', strengthInfo.color)}>
-                        {strengthInfo.label}
-                      </p>
-                    )}
-                  </div>
+            <PasswordRules met={requirements} />
 
-                  {/* Confirm Password */}
-                  <div className="space-y-2">
-                    <Label htmlFor="confirmPassword">Confirm Password</Label>
-                    <Input
-                      id="confirmPassword"
-                      name="confirmPassword"
-                      type="password"
-                      placeholder="Confirm your password"
-                      value={formData.confirmPassword}
-                      onChange={handleInputChange}
-                      required
-                      disabled={isLoading}
-                      autoComplete="new-password"
-                    />
-                    {formData.confirmPassword && (
-                      <p
-                        className={cn(
-                          'text-xs',
-                          passwordsMatch ? 'text-green-500' : 'text-red-500'
-                        )}
-                      >
-                        {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
-                      </p>
-                    )}
-                  </div>
+            {error && (
+              <Alert variant="destructive">
+                <CircleAlert aria-hidden="true" />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
 
-                  {/* Password Requirements */}
-                  <div className="bg-muted rounded-lg p-4 space-y-1">
-                    <RequirementItem met={requirements.length}>
-                      Minimum 8 characters
-                    </RequirementItem>
-                    <RequirementItem met={requirements.uppercase}>
-                      At least 1 uppercase letter (A-Z)
-                    </RequirementItem>
-                    <RequirementItem met={requirements.lowercase}>
-                      At least 1 lowercase letter (a-z)
-                    </RequirementItem>
-                    <RequirementItem met={requirements.number}>
-                      At least 1 number (0-9)
-                    </RequirementItem>
-                    <RequirementItem met={requirements.special}>
-                      At least 1 special character (!@#$%^&*)
-                    </RequirementItem>
-                  </div>
-
-                  {error && (
-                    <Alert variant="destructive">
-                      <AlertDescription>{error}</AlertDescription>
-                    </Alert>
-                  )}
-
-                  {/* Submit Button */}
-                  <Button type="submit" className="w-full" disabled={!canSubmit || isLoading}>
-                    {isLoading ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Creating Account...
-                      </>
-                    ) : (
-                      <>
-                        <Check className="mr-2 h-4 w-4" />
-                        Create Account
-                      </>
-                    )}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </div>
-    </div>
+            <Button
+              type="submit"
+              className={cn(ACTION, 'w-full')}
+              disabled={!canSubmit || isLoading}
+            >
+              {isLoading ? (
+                <>
+                  <Spinner />
+                  Creating Account...
+                </>
+              ) : (
+                <>
+                  <Check />
+                  Create Account
+                </>
+              )}
+            </Button>
+          </form>
+        }
+      />
+    </SignInFrame>
   )
 }

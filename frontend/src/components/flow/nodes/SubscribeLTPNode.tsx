@@ -11,32 +11,32 @@ interface SubscribeLTPNodeProps {
 
 export const SubscribeLTPNode = memo(({ data, selected }: SubscribeLTPNodeProps) => {
   return (
-    <div className={cn('workflow-node min-w-[120px] border-l-green-500', selected && 'selected')}>
+    <div className={cn('workflow-node', selected && 'selected')}>
       <Handle type="target" position={Position.Top} />
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded bg-green-500/20 text-green-500">
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
             <Radio className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Subscribe LTP</div>
-            <div className="text-[9px] text-muted-foreground">Real-time</div>
+            <div className="text-sm leading-5 font-medium">Subscribe LTP</div>
+            <div className="text-xs text-text-2">Real-time</div>
           </div>
         </div>
         {data.symbol && (
-          <div className="mt-1 space-y-0.5 text-[10px]">
+          <div className="mt-1 space-y-0.5 text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Symbol:</span>
+              <span className="text-text-2">Symbol:</span>
               <span className="mono-data font-medium">{data.symbol}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">Exchange:</span>
+              <span className="text-text-2">Exchange:</span>
               <span className="mono-data">{data.exchange || 'NSE'}</span>
             </div>
             {data.outputVariable && (
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Output:</span>
-                <span className="mono-data text-green-500">{`{{${data.outputVariable}}}`}</span>
+                <span className="text-text-2">Output:</span>
+                <span className="mono-data text-text-2">{`{{${data.outputVariable}}}`}</span>
               </div>
             )}
           </div>

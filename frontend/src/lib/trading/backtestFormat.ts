@@ -28,7 +28,7 @@ function symbolFor(currency: string): string {
  * read as `1,00,000.00`.
  */
 export function moneyText(value: number, currency = 'INR'): string {
-  if (!Number.isFinite(value)) return '-'
+  if (!Number.isFinite(value)) return '--'
   const abs = Math.abs(value)
   const locale = currency === 'INR' ? 'en-IN' : 'en-US'
   // Paise and cents only where they matter: on small amounts, and never on
@@ -47,7 +47,7 @@ export function moneyText(value: number, currency = 'INR'): string {
  * an Indian reader says it.
  */
 export function compactMoney(value: number, currency = 'INR'): string {
-  if (!Number.isFinite(value)) return '-'
+  if (!Number.isFinite(value)) return '--'
   const abs = Math.abs(value)
   const sign = signOf(value)
   const symbol = symbolFor(currency)
@@ -64,14 +64,14 @@ export function compactMoney(value: number, currency = 'INR'): string {
 
 /** A percentage with its sign: `+0.80%`, `-12.40%`, `0.00%`. */
 export function signedPercent(value: number): string {
-  if (!Number.isFinite(value)) return '-'
+  if (!Number.isFinite(value)) return '--'
   const fixed = value.toFixed(2)
   return value > 0 ? `+${fixed}%` : `${fixed}%`
 }
 
 /** A change in money with its sign: `+₹800`, `-₹500`. */
 export function signedMoney(value: number, currency = 'INR'): string {
-  if (!Number.isFinite(value)) return '-'
+  if (!Number.isFinite(value)) return '--'
   return value > 0 ? `+${moneyText(value, currency)}` : moneyText(value, currency)
 }
 

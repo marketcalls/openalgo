@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -27,7 +28,7 @@ import { showToast } from '@/utils/toast'
  * session, and it keeps the warning identical to the one users already know
  * from the navbar.
  */
-export function BrokerAuthSignOut() {
+export function BrokerAuthSignOut({ className }: { className?: string }) {
   const navigate = useNavigate()
   const { logout } = useAuthStore()
   const [isSigningOut, setIsSigningOut] = useState(false)
@@ -63,9 +64,12 @@ export function BrokerAuthSignOut() {
         type="button"
         onClick={() => setShowConfirm(true)}
         disabled={isSigningOut}
-        className="text-muted-foreground hover:text-foreground hover:underline inline-flex items-center gap-1 disabled:opacity-60"
+        className={cn(
+          'inline-flex items-center gap-1.5 rounded-sm text-sm leading-5 text-text-2 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50',
+          className
+        )}
       >
-        <LogOut className="h-3 w-3" />
+        <LogOut aria-hidden="true" className="size-3.5 shrink-0" />
         {isSigningOut ? 'Signing out...' : 'Sign out'}
       </button>
       <LogoutConfirmDialog

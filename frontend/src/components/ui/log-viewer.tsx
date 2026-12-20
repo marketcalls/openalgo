@@ -46,87 +46,88 @@ const logMode = StreamLanguage.define({
   },
 })
 
-// Custom theme for log viewing
+// Every colour is a token, so one theme serves Live light, Live dark and Analyzer;
+// isDark only marks the theme dark for CodeMirror's own base rules.
 const createLogTheme = (isDark: boolean): Extension => {
   return createTheme({
     theme: isDark ? 'dark' : 'light',
     settings: {
-      background: isDark ? '#111827' : '#f8fafc',
-      foreground: isDark ? '#d1d5db' : '#334155',
-      caret: isDark ? '#38bdf8' : '#0284c7',
-      selection: isDark ? 'rgba(56, 189, 248, 0.2)' : 'rgba(2, 132, 199, 0.2)',
-      selectionMatch: isDark ? 'rgba(56, 189, 248, 0.1)' : 'rgba(2, 132, 199, 0.1)',
-      lineHighlight: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
-      gutterBackground: 'transparent',
-      gutterForeground: isDark ? 'rgba(255, 255, 255, 0.3)' : 'rgba(0, 0, 0, 0.3)',
-      gutterBorder: 'transparent',
+      background: 'var(--surface)',
+      foreground: 'var(--foreground)',
+      caret: 'var(--brand)',
+      selection: 'var(--brand-soft)',
+      selectionMatch: 'var(--pressed)',
+      gutterBackground: 'var(--canvas)',
+      gutterForeground: 'var(--text-3)',
+      gutterActiveForeground: 'var(--foreground)',
     },
     styles: [
-      // Errors - red
-      { tag: t.invalid, color: isDark ? '#f87171' : '#dc2626', fontWeight: 'bold' },
-      // Warnings - yellow/amber
-      { tag: t.keyword, color: isDark ? '#fbbf24' : '#d97706' },
-      // Success - green
-      { tag: t.string, color: isDark ? '#34d399' : '#059669' },
-      // Info - blue
-      { tag: t.comment, color: isDark ? '#60a5fa' : '#2563eb' },
-      // Debug - gray
-      { tag: t.meta, color: isDark ? '#9ca3af' : '#64748b' },
-      // Timestamps - cyan
-      { tag: t.number, color: isDark ? '#22d3ee' : '#0891b2' },
+      // logMode borrows these tags: ERROR is invalid, WARNING keyword, SUCCESS string,
+      // INFO comment, DEBUG meta and a timestamp number.
+      { tag: t.invalid, color: 'var(--loss)', fontWeight: '500' },
+      { tag: t.keyword, color: 'var(--warning)' },
+      { tag: t.string, color: 'var(--profit)' },
+      { tag: t.comment, color: 'var(--info)' },
+      { tag: t.meta, color: 'var(--text-3)' },
+      { tag: t.number, color: 'var(--text-2)' },
     ],
   })
 }
 
-// Editor base styling
-const createBaseTheme = (isDark: boolean): Extension => {
-  const borderColor = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)'
-  const gutterBg = isDark ? 'rgba(255, 255, 255, 0.02)' : 'rgba(0, 0, 0, 0.02)'
+const MONO = "'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
 
-  return EditorView.theme({
-    '&': {
-      fontSize: '12px',
-      fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
-      height: '100%',
-      backgroundColor: isDark ? '#111827' : '#f8fafc',
-    },
-    '&.cm-editor': {
-      height: '100%',
-    },
-    '.cm-scroller': {
-      overflow: 'auto',
-      height: '100%',
-    },
-    '.cm-content': {
-      padding: '12px 0',
-      lineHeight: '20px',
-    },
-    '.cm-line': {
-      padding: '0 12px',
-    },
-    '.cm-gutters': {
-      backgroundColor: gutterBg,
-      borderRight: `1px solid ${borderColor}`,
-      paddingRight: '4px',
-    },
-    '.cm-gutter': {
-      minWidth: '48px',
-    },
-    '.cm-gutterElement': {
-      padding: '0 8px 0 12px',
-      lineHeight: '20px',
-    },
-    '&.cm-focused': {
-      outline: 'none',
-    },
-    '.cm-activeLine': {
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.02)',
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.03)',
-    },
-  })
-}
+const baseTheme: Extension = EditorView.theme({
+  '&': {
+    fontSize: '12px',
+    height: '100%',
+  },
+  '&.cm-editor': {
+    height: '100%',
+  },
+  // CodeMirror sets its own monospace on the scroller, so the family goes there.
+  '.cm-scroller': {
+    overflow: 'auto',
+    height: '100%',
+    fontFamily: MONO,
+  },
+  '.cm-content': {
+    padding: '4px 0',
+    lineHeight: '20px',
+  },
+  '.cm-line': {
+    padding: '0 12px',
+  },
+  '.cm-gutters': {
+    borderRight: '1px var(--rule-style) var(--line)',
+  },
+  '.cm-lineNumbers': {
+    minWidth: '40px',
+  },
+  '.cm-lineNumbers .cm-gutterElement': {
+    padding: '0 8px 0 12px',
+    lineHeight: '20px',
+  },
+  '&.cm-focused': {
+    outline: 'none',
+  },
+  // The selection is drawn beneath the lines, so the current line is a tint that lets it show.
+  '.cm-activeLine': {
+    backgroundColor: 'color-mix(in oklab, var(--foreground) 5%, transparent)',
+  },
+  '.cm-activeLineGutter': {
+    backgroundColor: 'transparent',
+  },
+  '.cm-panels': {
+    backgroundColor: 'var(--canvas)',
+    color: 'var(--foreground)',
+  },
+  '.cm-panels.cm-panels-top': {
+    borderBottom: '1px var(--rule-style) var(--line)',
+  },
+  '.cm-panels.cm-panels-bottom': {
+    borderTop: '1px var(--rule-style) var(--line)',
+  },
+})
 
 export function LogViewer({
   value,
@@ -136,7 +137,7 @@ export function LogViewer({
   reverseOrder = false,
 }: LogViewerProps) {
   const { mode, appMode } = useThemeStore()
-  // Dark mode when: explicit dark theme OR analyzer mode (always dark purple theme)
+  // Dark mode when: explicit dark theme OR analyzer mode (always a dark look)
   const isDark = mode === 'dark' || appMode === 'analyzer'
 
   const editorRef = useRef<ReactCodeMirrorRef>(null)
@@ -155,7 +156,7 @@ export function LogViewer({
     return [
       logMode,
       createLogTheme(isDark),
-      createBaseTheme(isDark),
+      baseTheme,
       EditorView.lineWrapping,
       EditorView.editable.of(false),
     ]
@@ -217,14 +218,15 @@ export function LogViewer({
   }, [displayValue, followTail, reverseOrder])
 
   return (
-    <div className={`rounded-lg overflow-hidden ${className}`}>
+    <div className={`overflow-hidden rounded-md border border-line ${className}`}>
       <CodeMirror
         ref={editorRef}
         value={displayValue}
         extensions={extensions}
         readOnly={true}
         height={height}
-        theme={isDark ? 'dark' : 'light'}
+        // The library's one-dark and light themes would outrank the token theme above.
+        theme="none"
         basicSetup={{
           lineNumbers: true,
           highlightActiveLineGutter: true,
