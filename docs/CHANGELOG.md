@@ -93,6 +93,15 @@ confirms a navigation choice with a toast, as it does an accent.
   their links, Download and the theme button, and the menu on a phone. It had
   no header, so the only way back was the browser.
 
+### Fixes
+
+- **Select Broker after your OpenAlgo sign-in ends** takes you to sign in.
+  It showed "Cannot read properties of null (reading 'data')" instead: the
+  page did not ask for a JSON answer, so the server sent it the login page,
+  which it could not read. Broker Configuration reads its answers the same
+  way and is fixed with it. An answer the broker pages cannot read now says
+  so and asks you to reload, rather than failing with a script error.
+
 ### Still not done
 
 These wait for after this release.
