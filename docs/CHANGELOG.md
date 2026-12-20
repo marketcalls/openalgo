@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### v3 Look Release
 
-12 commits since 2.0.4.3, excluding automated frontend build commits and
+14 commits since 2.0.4.3, excluding automated frontend build commits and
 including this release; one of them is the v3 look (#2864), squashed from 188.
 Full notes:
 [version-2.0.4.4-released.md](releases/version-2.0.4.4-released.md).
@@ -73,6 +73,19 @@ accent.
   opens as a bottom sheet with 44 px rows. From 768 to 1279 px a side panel
   opens as a drawer over the chart, so the chart keeps its width. From
   1280 px the layout is unchanged.
+
+### Action needed
+
+- **If you installed Agent engines with npm on your own server** (Claude
+  Code, Codex or OpenCode through `npm install -g`), update that server's
+  Node.js to 22.24.0, 24.24.0 or 26.15.1 or later, because those engines run
+  on it. The December Node.js security releases fix 17 issues, and Node.js
+  26 before 26.15.1 can be made to crash or run code by malformed JSON
+  (CVE-2026-143945, critical). Node.js 22 and 24 do not have that one. On
+  Ubuntu with NodeSource, `sudo apt update && sudo apt install nodejs`; with
+  nvm, `nvm install 22` (or your line) and reinstall the engines. OpenAlgo
+  itself needs no Node.js, and the Docker image has none: there, engines
+  use their makers' own installers.
 
 ### What changes for traders
 
@@ -159,6 +172,11 @@ These wait for after this release.
     coverage tool.
 
   `npm audit` reports no known vulnerabilities.
+- Building the frontend yourself needs a Node.js from the December security
+  releases: 22.24.0 or later on 22, 24.24.0 or later on 24, or 26.15.1 or
+  later (`engines` in `frontend/package.json`, and `.nvmrc` to 24.24.0). CI
+  and the Docker build already use 22.24.0. Installed servers do not need
+  Node.js; the frontend arrives prebuilt.
 
 ### For contributors
 
