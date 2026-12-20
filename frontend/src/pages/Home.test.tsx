@@ -67,7 +67,7 @@ describe('Home', () => {
         'Google Sheets',
       ],
       ['Python', 'Node.js', 'Java', '.NET', 'Go', 'Rust', 'R', 'MATLAB', 'MQL5', 'NinjaScript'],
-      ['OpenClaw', 'Hermes Agent', 'GrokBot', 'N8N', 'OpenBot', 'OpenMausBot'],
+      ['OpenClaw', 'Hermes Agent', 'GrokBot', 'N8N', 'OpenBot'],
       ['Claude Code', 'OpenCode', 'Codex', 'Antigravity', 'Grok Build'],
       ['Telegram', 'WhatsApp', 'Slack', 'Discord'],
     ])

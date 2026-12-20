@@ -2,7 +2,9 @@ import { cn } from '@/lib/utils'
 import { GUTTER, HOME_SECTION_Y, MICRO, RULE } from './publicStyles'
 
 // The same groups and names as the Integrates with section on openalgo.in,
-// so the two front pages agree. No broker is named here.
+// so the two front pages agree, but for one: a project OpenAlgo's code is
+// ported from is named only in its files' attribution headers
+// (test_attribution_names.py). No broker is named here.
 const INTEGRATIONS: { group: string; names: string[] }[] = [
   {
     group: 'Trading platforms',
@@ -34,7 +36,7 @@ const INTEGRATIONS: { group: string; names: string[] }[] = [
   },
   {
     group: 'Digital assistants',
-    names: ['OpenClaw', 'Hermes Agent', 'GrokBot', 'N8N', 'OpenBot', 'OpenMausBot'],
+    names: ['OpenClaw', 'Hermes Agent', 'GrokBot', 'N8N', 'OpenBot'],
   },
   { group: 'Agents', names: ['Claude Code', 'OpenCode', 'Codex', 'Antigravity', 'Grok Build'] },
   { group: 'Alerts', names: ['Telegram', 'WhatsApp', 'Slack', 'Discord'] },

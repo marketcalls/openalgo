@@ -10,7 +10,7 @@ fix, live in [docs/releases](releases/).
 
 ### v3 Look Release
 
-188 commits since 2.0.4.3, excluding automated frontend build commits. A new
+189 commits since 2.0.4.3, excluding automated frontend build commits. A new
 look for every screen, and new wording on the home, download, sign-in and FAQ
 pages. There is no migration to run, and no Python or npm dependency is added.
 The app now ships its own typefaces, Mona Sans and Geist Mono (SIL Open Font
