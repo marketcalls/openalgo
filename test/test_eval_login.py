@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -164,6 +165,24 @@ class TestCaseFiles:
         assert set(known) <= ids
 
 
+def _outside_known(result: dict[str, Any] | None, known: set[str]) -> str:
+    """The cases a failed run got wrong beyond its known failures, each with what it missed.
+
+    The scorecard stays on the runner, so without this a failure in CI names
+    only the count of cases that passed.
+    """
+    if result is None:
+        return "the run wrote no result\n"
+    failed = {case["id"] for case in result["cases"] if not case["passed"]}
+    lines = [
+        f"failed: {case['id']}: {'; '.join(case['misses'])}"
+        for case in result["cases"]
+        if case["id"] in failed - known
+    ]
+    lines += [f"known failure that passed: {case_id}" for case_id in sorted(known - failed)]
+    return "\n".join(lines) + "\n"
+
+
 @pytest.mark.timeout(600)
 def test_the_login_gate_runs_green_apart_from_its_known_failures(tmp_path):
     out = tmp_path / "report"
@@ -175,15 +194,19 @@ def test_the_login_gate_runs_green_apart_from_its_known_failures(tmp_path):
         timeout=540,
         check=False,
     )
-    assert finished.returncode == 0, finished.stdout[-3000:] + finished.stderr[-3000:]
-    result = json.loads((out / "suites" / "login.json").read_text(encoding="utf-8"))
-    assert result["error"] is None
+    written = out / "suites" / "login.json"
+    result = json.loads(written.read_text(encoding="utf-8")) if written.exists() else None
     known = {
         item["id"]
         for item in json.loads((THRESHOLDS / "login.json").read_text(encoding="utf-8"))[
             "known_failures"
         ]
     }
+    assert finished.returncode == 0, (
+        _outside_known(result, known) + finished.stdout[-3000:] + finished.stderr[-3000:]
+    )
+    assert result is not None
+    assert result["error"] is None
     failed = {case["id"] for case in result["cases"] if not case["passed"]}
     assert failed == known
     assert {case["id"] for case in result["cases"]} == {
