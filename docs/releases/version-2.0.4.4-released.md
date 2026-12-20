@@ -4,13 +4,14 @@
 
 **This release gives every screen of OpenAlgo a new look, the v3 look: one frame for the signed-in pages with a side rail or a top bar, three looks (Live light, Live dark and Analyzer, which no one can mistake for a live screen), its own typefaces, and buy and sell colours that never mean profit and loss. Broker Configuration now asks for each part of a joined broker key in its own box and links to each broker's setup page, and three security advisories in the frontend's development tools are cleared.**
 
-This is the first release after 2.0.4.3, with 12 commits since that release, excluding automated frontend build commits and including this release. One of them is the v3 look (#2864), squashed from 188 commits. The v3 look is skin only: no route, socket event or server behaviour changed with it, apart from each new page now opening at its top. The one server change is Broker Configuration's, which now joins a key's parts for you and checks Shoonya, TradeSmart and Zebu keys on save.
+This is the first release after 2.0.4.3, with 14 commits since that release, excluding automated frontend build commits and including this release. One of them is the v3 look (#2864), squashed from 188 commits. The v3 look is skin only: no route, socket event or server behaviour changed with it, apart from each new page now opening at its top. The one server change is Broker Configuration's, which now joins a key's parts for you and checks Shoonya, TradeSmart and Zebu keys on save.
 
 To upgrade:
 - **Migrations:** none. `cd upgrade && uv run migrate_all.py` has nothing new to run.
 - **Dependencies:** no Python dependency changed. The frontend ships already built; three of its development tools moved for security advisories, which a production install never runs.
 - **Your settings:** a saved accent is mapped to the three on offer (violet stays Violet, the greys become Ink, any other becomes Magenta). The navigation style (side rail or top bar) is a new setting under Profile, Theme.
 - **Broker keys:** keys saved before keep working. Keys in `.env` keep the joined form.
+- **Node.js, only if you installed Agent engines with npm on your own server:** update that server's Node.js to 22.24.0, 24.24.0 or 26.15.1 or later, because Claude Code, Codex or OpenCode installed through `npm install -g` run on it. Node.js 26 before 26.15.1 can be made to crash or run code by malformed JSON (CVE-2026-143945, critical); 22 and 24 do not have that one. On Ubuntu with NodeSource, `sudo apt update && sudo apt install nodejs`; with nvm, `nvm install 22` (or your line) and reinstall the engines. OpenAlgo itself needs no Node.js, and the Docker image has none: there, engines use their makers' own installers.
 
 **Highlights**
 
@@ -28,6 +29,7 @@ To upgrade:
 - **Each broker's setup page (`c58e6bde7`)**: under the broker's note, "How to get your {broker} keys" opens the broker's page on docs.openalgo.in, which shows where the broker lists each key. CoinDCX and Delta Exchange have no page there yet, so they show no link.
 - **Select Broker after your sign-in ends (`123499819`)**: it takes you to sign in. It showed "Cannot read properties of null (reading 'data')" instead, because the page did not ask for a JSON answer and could not read the login page the server sent. Broker Configuration is fixed with it, and an answer the broker pages cannot read now asks you to reload.
 - **Security advisories cleared (`170d6abc9`)**: vite to 8.1.7 (GHSA-p4f5-76q4-ffq7, critical: the development server, when reachable from the network, let a caller run code), css-what to 8.1.0 (GHSA-4x64-245j-54h4) and semver to 7.8.6 (GHSA-rfgr-cjwv-66j6). All three are development tools a production install never runs. `npm audit` reports no known vulnerabilities.
+- **The December Node.js security releases (`71e8b2cbd`)**: Node.js 22.24.0, 24.24.0 and 26.15.0 fix 17 issues, four of them high, and 26.15.1 fixes a critical memory corruption in JSON.parse. Building the frontend now needs one of them (`engines` and `.nvmrc`); CI and the Docker build already use 22.24.0. Owners who run npm-installed Agent engines on their own server should update that server's Node.js (above).
 - **How OpenAlgo is built (#2858 `485aba2b2`, #2859 `166c16afe`, `fd39b55a7`, `9a02aa7ab`)**: the quick check and its Stop hook run on macOS and Windows, the building-with-Claude-Code page covers Docker and what protects main, the login eval names the cases it failed, and the CoinDCX tests fake the rate limiter's clock for their module alone.
 
 **Still not done**
@@ -42,11 +44,12 @@ To upgrade:
 
 - No Python dependency changed, and no package is added.
 - Frontend development tools: vite **8.1.6 to 8.1.7**, css-what **7.0.0 to 8.1.0** (an npm override, because svgo 4.1.0, the newest, still asks for 7), semver **7.7.3 to 7.8.6**.
+- Building the frontend needs Node.js **22.24.0, 24.24.0 or 26.15.1** or later (was 22.23.4, 24.22.1 or 26.12.1); `.nvmrc` 24.22.1 to 24.24.0.
 - Mona Sans and Geist Mono are bundled with the frontend, each under the SIL Open Font License 1.1 with its licence file beside it.
 
 **Contributors**
 
-- **@marketcalls**: the v3 look, Setup and Select Broker in their familiar layout, the broker key boxes and setup links, the Select Broker fix, the security updates, the Claude Code check and the release.
+- **@marketcalls**: the v3 look, Setup and Select Broker in their familiar layout, the broker key boxes and setup links, the Select Broker fix, the security updates, the Node.js floor, the Claude Code check and the release.
 
 **Links**
 

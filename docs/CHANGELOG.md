@@ -190,7 +190,8 @@ These wait for after this release.
 
 - **@marketcalls**: the v3 look, Setup and Select Broker in their familiar
   layout, the broker key boxes and setup links, the Select Broker fix, the
-  security updates, the Claude Code check and the release.
+  security updates, the Node.js floor, the Claude Code check and the
+  release.
 
 ## [2.0.4.3] - 2026-12-18
 
