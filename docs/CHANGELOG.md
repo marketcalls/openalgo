@@ -6,20 +6,27 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release
 
-189 commits since 2.0.4.3, excluding automated frontend build commits. A new
-look for every screen, and new wording on the home, download, sign-in and FAQ
-pages. There is no migration to run, and no Python or npm dependency is added.
-The app now ships its own typefaces, Mona Sans and Geist Mono (SIL Open Font
-License, about 380 KB), served by your install. Skin only, apart from each new
-page now opening at its top: no route, socket event or server behaviour
-changed. The toasts keep their words, though a few on a strategy's page and in
-the Strategy Builder now take a colon or a full stop where they had a dash.
-The theme store gains the navigation style and the rail fold, and Profile
-confirms a navigation choice with a toast, as it does an accent.
+15 commits since 2.0.4.3, excluding automated frontend build commits and
+including this release; one of them is the v3 look (#2864), squashed from 188.
+Full notes:
+[version-2.0.4.4-released.md](releases/version-2.0.4.4-released.md).
+A new look for every screen, and new wording on the home, download, sign-in
+and FAQ pages. There is no migration to run, and no Python dependency changed;
+three frontend development tools move for security advisories (Dependencies
+below). The app now ships its own typefaces, Mona Sans and Geist Mono (SIL
+Open Font License, about 380 KB), served by your install. The v3 look is skin
+only, apart from each new page now opening at its top: no route, socket event
+or server behaviour changed with it. The one server change is Broker
+Configuration's, which now joins a key's parts for you and checks Shoonya,
+TradeSmart and Zebu keys on save. The toasts keep their words, though a few on
+a strategy's page and in the Strategy Builder now take a colon or a full stop
+where they had a dash. The theme store gains the navigation style and the rail
+fold, and Profile confirms a navigation choice with a toast, as it does an
+accent.
 
 ### Highlights
 
@@ -49,12 +56,14 @@ confirms a navigation choice with a toast, as it does an accent.
   coin a fractional lot counts in, and the OI Profile's open interest axes
   read in lakh and crore (L, Cr) on Indian exchanges.
 - **Every page is restyled**, the /trading terminal with its panels and
-  dialogs included, and so are the toasts. The home, download, sign-in and FAQ
+  dialogs included, and so are the toasts. The sign-in and setup pages keep
+  their welcome and form side by side, and Select Broker keeps its broker
+  cards in a centred column. The home, download, sign-in and FAQ
   pages also get new wording: the home page keeps its centred sections, one
   after another, with its integrations grouped as on openalgo.in, the download
   page keeps its cards, one after another, and lists every way to use
-  OpenAlgo, the sign-in page keeps its welcome and form side by side and calls
-  OpenAlgo a complete trading ecosystem, and the FAQ calls it a self-hosted
+  OpenAlgo, the sign-in page calls OpenAlgo a complete trading ecosystem, and
+  the FAQ calls it a self-hosted
   trading ecosystem, lists every broker plugin, crypto exchanges included,
   says how to use it with AI agents (the Agent, the MCP server and the REST
   API), and answers licensing in one question that links to
@@ -64,6 +73,19 @@ confirms a navigation choice with a toast, as it does an accent.
   opens as a bottom sheet with 44 px rows. From 768 to 1279 px a side panel
   opens as a drawer over the chart, so the chart keeps its width. From
   1280 px the layout is unchanged.
+
+### Action needed
+
+- **If you installed Agent engines with npm on your own server** (Claude
+  Code, Codex or OpenCode through `npm install -g`), update that server's
+  Node.js to 22.24.0, 24.24.0 or 26.15.1 or later: Claude Code installed
+  that way runs on it, and Codex and OpenCode start from it. The December Node.js security releases fix 17 issues, and Node.js
+  26 before 26.15.1 can be made to crash or run code by malformed JSON
+  (CVE-2026-143945, critical). Node.js 22 and 24 do not have that one. On
+  Ubuntu with NodeSource, `sudo apt update && sudo apt install nodejs`; with
+  nvm, `nvm install 22` (or your line) and reinstall the engines. OpenAlgo
+  itself needs no Node.js, and the Docker image has none: there, engines
+  use their makers' own installers.
 
 ### What changes for traders
 
@@ -90,6 +112,26 @@ confirms a navigation choice with a toast, as it does an accent.
 - **The download page has the header** the home page and the FAQ open with:
   their links, Download and the theme button, and the menu on a phone. It had
   no header, so the only way back was the browser.
+- **Broker Configuration asks for each part of a joined key in its own box.**
+  5paisa, Dhan, Flattrade, Shoonya, TradeSmart and Zebu read one key made of
+  two or three values joined by `:::`, which the page asked you to type that
+  way. It now has a box for each value (for 5paisa: User Key, User ID and
+  Client Code) and joins them for you. A new key is saved only with every
+  box filled; leave them all blank to keep the saved one. Shoonya, TradeSmart
+  and Zebu keys are now checked on save as the other three were. Keys in
+  `.env` keep the joined form.
+- **Broker Configuration links to each broker's setup page** on
+  docs.openalgo.in, which shows where the broker lists each key. CoinDCX
+  and Delta Exchange have no page there yet, so they show no link.
+
+### Fixes
+
+- **Select Broker after your OpenAlgo sign-in ends** takes you to sign in.
+  It showed "Cannot read properties of null (reading 'data')" instead: the
+  page did not ask for a JSON answer, so the server sent it the login page,
+  which it could not read. Broker Configuration reads its answers the same
+  way and is fixed with it. An answer the broker pages cannot read now says
+  so and asks you to reload, rather than failing with a script error.
 
 ### Still not done
 
@@ -114,13 +156,48 @@ These wait for after this release.
 
 ### Dependencies
 
-- No Python or npm dependency changed. Mona Sans and Geist Mono are bundled
-  with the frontend, each under the SIL Open Font License 1.1 with its
-  licence file beside it.
+- No Python dependency changed, and no package is added. Mona Sans and Geist
+  Mono are bundled with the frontend, each under the SIL Open Font License
+  1.1 with its licence file beside it.
+- Three security advisories cleared, all in the frontend's development
+  tools. A production install serves the frontend already built and never
+  runs them, so nothing changes for a running install:
+  - vite to **8.1.7** (GHSA-p4f5-76q4-ffq7, critical): the development
+    server, when reachable from the network, let a caller run code on the
+    machine.
+  - css-what to **8.1.0** (GHSA-4x64-245j-54h4, moderate), through an npm
+    override, because svgo 4.1.0, the newest, still asks for 7. Its exports
+    and parsing are unchanged for svgo's calls.
+  - semver to **7.8.6** (GHSA-rfgr-cjwv-66j6, moderate), under the test
+    coverage tool.
+
+  `npm audit` reports no known vulnerabilities.
+- Building the frontend yourself needs a Node.js from the December security
+  releases: 22.24.0 or later on 22, 24.24.0 or later on 24, or 26.15.1 or
+  later (`engines` in `frontend/package.json`, and `.nvmrc` to 24.24.0). CI
+  and the Docker build already use 22.24.0. Installed servers do not need
+  Node.js; the frontend arrives prebuilt.
+- Known and not yet fixable: orjson 3.12.0 carries four advisories
+  published on 8 to 10 December (PYSEC-2026-4403 to 4406: hash collisions
+  and a use-after-free in loads, heap overflows in dumps), and no release
+  fixes them yet; 3.13.0, the newest, is affected too. OpenAlgo's own code
+  does not call orjson; kaleido needs it and plotly uses it to serialise
+  OpenAlgo's own chart data. It moves when a fixed release appears.
+
+### For contributors
+
+- The Claude Code quick check and its Stop hook run on macOS and Windows,
+  and the building-with-Claude-Code page covers Docker and what protects
+  main (#2858, #2859).
+- The login eval names the cases it failed, and the CoinDCX tests fake the
+  rate limiter's clock for their module alone.
 
 ### Contributors
 
-- **@marketcalls**: the v3 look.
+- **@marketcalls**: the v3 look, Setup and Select Broker in their familiar
+  layout, the broker key boxes and setup links, the Select Broker fix, the
+  security updates, the Node.js floor, the Claude Code check and the
+  release.
 
 ## [2.0.4.3] - 2026-12-18
 

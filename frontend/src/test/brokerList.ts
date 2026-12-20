@@ -42,6 +42,7 @@ export function brokerEntry(
         : signIn === 'form'
           ? `Login with ${name} opens a short form in OpenAlgo.`
           : `Login with ${name} signs you in with one click using the keys you saved.`,
+    docs_url: `https://docs.openalgo.in/connect-brokers/brokers/${id}`,
     fields: [{ ...KEY }, { ...SECRET }],
     redirect_url: redirect,
     redirect_url_automatic: redirect,

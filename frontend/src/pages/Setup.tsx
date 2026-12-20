@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
 import { PasswordRules } from '@/components/sign-in/PasswordRules'
-import { PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import { CentredSignInFrame, PlateTitle } from '@/components/sign-in/SignInFrame'
 import {
   ACTION,
   CAPTION,
@@ -11,6 +11,7 @@ import {
   FIELD_STACK,
   FORM_STACK,
   LEAD,
+  RULE,
 } from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -150,9 +151,11 @@ export default function Setup() {
   }
 
   return (
-    <SignInFrame>
-      <SignInSplit
-        head={
+    <CentredSignInFrame>
+      {/* As main laid it out: the heading and the note lead on a phone, and from
+          1024 they sit at the left of the form. */}
+      <div className="grid w-full max-w-6xl grid-cols-1 items-center gap-8 lg:grid-cols-2 lg:gap-16">
+        <div className="flex flex-col gap-6 lg:pr-8">
           <div className="flex flex-col gap-3 lg:gap-4">
             <PlateTitle className="text-text-2">
               Initial <span className="text-foreground">Setup</span>
@@ -162,8 +165,6 @@ export default function Setup() {
               trading. This account will have full access to manage the platform.
             </p>
           </div>
-        }
-        rest={
           <Alert>
             <Info />
             <AlertDescription className="text-text-2">
@@ -173,8 +174,12 @@ export default function Setup() {
               TOTP-based password resets.
             </AlertDescription>
           </Alert>
-        }
-        panel={
+        </div>
+
+        <section
+          aria-label="Administrator account"
+          className={cn('w-full border border-line bg-surface px-4 py-6 md:px-8 md:py-8', RULE)}
+        >
           <form onSubmit={handleSubmit} className={FORM_STACK}>
             <div className={FIELD_STACK}>
               <Label htmlFor="username">Username</Label>
@@ -278,8 +283,8 @@ export default function Setup() {
               )}
             </Button>
           </form>
-        }
-      />
-    </SignInFrame>
+        </section>
+      </div>
+    </CentredSignInFrame>
   )
 }

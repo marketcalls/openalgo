@@ -11,12 +11,11 @@ import {
 } from '@/api/broker-config'
 import { BrokerAuthSignOut } from '@/components/auth/BrokerAuthSignOut'
 import { BrokerSwitchConfirm } from '@/components/auth/BrokerSwitchConfirm'
-import { HairlineGrid } from '@/components/public/HairlineGrid'
-import { SignInFrame } from '@/components/sign-in/SignInFrame'
-import { RULE } from '@/components/sign-in/signInStyles'
+import { CentredSignInFrame } from '@/components/sign-in/SignInFrame'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/page-loader'
 import {
@@ -29,9 +28,6 @@ import {
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
-
-/** A page band: full width, its own hairline under it. */
-const BAND = cn('border-b border-line px-4 md:px-6', RULE)
 
 /** Page controls: 44 on touch widths, 36 on tablets, 32 from 1280. */
 const CONTROL = 'h-11 md:h-9 xl:h-8'
@@ -244,51 +240,47 @@ export default function BrokerSelect() {
 
   if (list.isLoading) {
     return (
-      <SignInFrame ground="surface">
-        <div className="flex flex-1 items-center justify-center">
-          <Spinner size={32} aria-hidden={false} aria-label="Loading brokers" />
-        </div>
-      </SignInFrame>
+      <CentredSignInFrame>
+        <Spinner size={32} aria-hidden={false} aria-label="Loading brokers" />
+      </CentredSignInFrame>
     )
   }
 
   return (
-    <SignInFrame ground="surface">
-      <div
-        className={cn(BAND, 'flex flex-col gap-4 py-5 md:flex-row md:items-end md:justify-between')}
-      >
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl leading-8 font-semibold tracking-[-0.02em] font-stretch-[112.5%] text-foreground">
-            Select Broker
-          </h1>
-          <p className="text-sm leading-5 text-text-2">
-            {user?.username ? (
-              <>
-                Welcome, <span className="font-medium text-foreground">{user.username}</span>.{' '}
-              </>
-            ) : null}
-            Save keys for as many brokers as you like; one broker is logged in at a time.
-          </p>
+    <CentredSignInFrame place="top">
+      <div className="flex w-full max-w-6xl flex-col gap-6">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h1 className="text-2xl leading-8 font-semibold tracking-[-0.02em] font-stretch-[112.5%] text-foreground">
+              Select Broker
+            </h1>
+            <p className="text-sm leading-5 text-text-2">
+              {user?.username ? (
+                <>
+                  Welcome, <span className="font-medium text-foreground">{user.username}</span>.{' '}
+                </>
+              ) : null}
+              Save keys for as many brokers as you like; one broker is logged in at a time.
+            </p>
+          </div>
+          <div className="grid shrink-0 grid-cols-2 items-center gap-2 md:flex md:gap-3">
+            <Button asChild variant="outline" className={cn(CONTROL, 'col-span-2')}>
+              <Link to={BROKER_SETUP_PATH}>
+                <Settings />
+                Broker Configuration
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" className={cn(CONTROL, 'text-text-2')}>
+              <a href="https://docs.openalgo.in" target="_blank" rel="noopener noreferrer">
+                <BookOpen />
+                Documentation
+              </a>
+            </Button>
+            <BrokerAuthSignOut className={cn(CONTROL, 'justify-center')} />
+          </div>
         </div>
-        <div className="grid shrink-0 grid-cols-2 items-center gap-2 md:flex md:gap-3">
-          <Button asChild variant="outline" className={cn(CONTROL, 'col-span-2')}>
-            <Link to={BROKER_SETUP_PATH}>
-              <Settings />
-              Broker Configuration
-            </Link>
-          </Button>
-          <Button asChild variant="ghost" className={cn(CONTROL, 'text-text-2')}>
-            <a href="https://docs.openalgo.in" target="_blank" rel="noopener noreferrer">
-              <BookOpen />
-              Documentation
-            </a>
-          </Button>
-          <BrokerAuthSignOut className={cn(CONTROL, 'justify-center')} />
-        </div>
-      </div>
 
-      {(pageError || list.error) && (
-        <div className={cn(BAND, 'py-3')}>
+        {(pageError || list.error) && (
           <Alert variant="destructive">
             <AlertDescription>
               {pageError ??
@@ -297,10 +289,8 @@ export default function BrokerSelect() {
                   : 'Could not load your brokers. Try again.')}
             </AlertDescription>
           </Alert>
-        </div>
-      )}
+        )}
 
-      <div className={cn(BAND, 'flex flex-col gap-3 py-3')}>
         <div className="relative w-full md:max-w-sm">
           <Search
             aria-hidden="true"
@@ -318,108 +308,107 @@ export default function BrokerSelect() {
         {shown.length === 0 && !list.error && (
           <p className="text-sm leading-5 text-text-2">No broker matches "{filter}".</p>
         )}
-      </div>
 
-      <HairlineGrid className="grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {shown.map((broker) => {
-          const error = cardError?.broker === broker.id ? cardError.message : null
-          const note = DATA_SUBSCRIPTION_NOTE[broker.id]
-          // A broker with no keys reads as one compact row on a phone: the
-          // exchanges at the left and Configure beside them.
-          const compact = !broker.configured && !broker.active && !error
-          return (
-            <div
-              key={broker.id}
-              data-testid={`broker-card-${broker.id}`}
-              className={cn(
-                'relative flex min-w-0 flex-col gap-3 border-r border-b border-line p-4',
-                RULE,
-                compact &&
-                  'max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-end max-md:gap-x-4',
-                // The logged-in broker is the current thing: a 2px accent rule at its left.
-                broker.active &&
-                  'before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-brand'
-              )}
-            >
-              <div className="flex items-center justify-between gap-2 max-md:col-span-2">
-                <div className="min-w-0 break-words text-base leading-6 font-semibold text-foreground">
-                  {broker.name}
-                </div>
-                <StatusBadge broker={broker} />
-              </div>
-              <p className="font-mono text-xs leading-4 text-text-2">
-                {broker.exchanges.length > 0
-                  ? `Exchanges: ${broker.exchanges.join(', ')}`
-                  : 'Exchanges: not listed'}
-              </p>
-              <div className="mt-auto flex flex-col gap-3">
-                {note && (broker.configured || broker.active) && (
-                  <p className="flex gap-2 text-xs leading-4 text-warning">
-                    <Info aria-hidden="true" className="size-4 shrink-0" />
-                    {note}
-                  </p>
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {shown.map((broker) => {
+            const error = cardError?.broker === broker.id ? cardError.message : null
+            const note = DATA_SUBSCRIPTION_NOTE[broker.id]
+            // A broker with no keys reads as one compact row on a phone: the
+            // exchanges at the left and Configure beside them.
+            const compact = !broker.configured && !broker.active && !error
+            return (
+              <Card
+                key={broker.id}
+                data-testid={`broker-card-${broker.id}`}
+                className={cn(
+                  'relative min-w-0 gap-3 p-4',
+                  compact &&
+                    'max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-end max-md:gap-x-4',
+                  // The logged-in broker is the current thing: a 2px accent rule at its left.
+                  broker.active &&
+                    'before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-brand'
                 )}
-                {error && (
-                  <Alert variant="destructive" role="alert">
-                    <AlertDescription>{error}</AlertDescription>
-                  </Alert>
-                )}
-                {opensDashboard(broker) ? (
-                  <Button
-                    className={CARD_ACTION}
-                    onClick={() => openDashboard(broker)}
-                    disabled={starting !== null}
-                  >
-                    {starting === broker.id ? (
-                      <>
-                        <Spinner />
-                        Opening...
-                      </>
-                    ) : (
-                      'Open Dashboard'
-                    )}
-                  </Button>
-                ) : broker.configured ? (
-                  <Button
-                    variant={primaryLogin === broker.id ? 'default' : 'secondary'}
-                    className={CARD_ACTION}
-                    onClick={() => handleLogin(broker)}
-                    disabled={starting !== null}
-                  >
-                    {starting === broker.id ? (
-                      <>
-                        <Spinner />
-                        Connecting...
-                      </>
-                    ) : (
-                      `Login with ${broker.name}`
-                    )}
-                  </Button>
-                ) : (
-                  <Button
-                    asChild
-                    variant="outline"
-                    className={cn(CARD_ACTION, compact && 'max-md:w-auto max-md:px-4')}
-                  >
-                    <Link to={brokerConfigPath(broker.id)}>Configure</Link>
-                  </Button>
-                )}
-                {broker.configured && (
-                  <div className="text-center text-xs leading-4">
-                    <Link
-                      to={brokerConfigPath(broker.id)}
-                      className="inline-flex h-11 items-center rounded-sm text-text-2 underline md:h-6 underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                      aria-label={`Edit ${broker.name} keys`}
-                    >
-                      Edit keys
-                    </Link>
+              >
+                <div className="flex items-center justify-between gap-2 max-md:col-span-2">
+                  <div className="min-w-0 break-words text-base leading-6 font-semibold text-foreground">
+                    {broker.name}
                   </div>
-                )}
-              </div>
-            </div>
-          )
-        })}
-      </HairlineGrid>
+                  <StatusBadge broker={broker} />
+                </div>
+                <p className="font-mono text-xs leading-4 text-text-2">
+                  {broker.exchanges.length > 0
+                    ? `Exchanges: ${broker.exchanges.join(', ')}`
+                    : 'Exchanges: not listed'}
+                </p>
+                <div className="mt-auto flex flex-col gap-3">
+                  {note && (broker.configured || broker.active) && (
+                    <p className="flex gap-2 text-xs leading-4 text-warning">
+                      <Info aria-hidden="true" className="size-4 shrink-0" />
+                      {note}
+                    </p>
+                  )}
+                  {error && (
+                    <Alert variant="destructive" role="alert">
+                      <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                  )}
+                  {opensDashboard(broker) ? (
+                    <Button
+                      className={CARD_ACTION}
+                      onClick={() => openDashboard(broker)}
+                      disabled={starting !== null}
+                    >
+                      {starting === broker.id ? (
+                        <>
+                          <Spinner />
+                          Opening...
+                        </>
+                      ) : (
+                        'Open Dashboard'
+                      )}
+                    </Button>
+                  ) : broker.configured ? (
+                    <Button
+                      variant={primaryLogin === broker.id ? 'default' : 'secondary'}
+                      className={CARD_ACTION}
+                      onClick={() => handleLogin(broker)}
+                      disabled={starting !== null}
+                    >
+                      {starting === broker.id ? (
+                        <>
+                          <Spinner />
+                          Connecting...
+                        </>
+                      ) : (
+                        `Login with ${broker.name}`
+                      )}
+                    </Button>
+                  ) : (
+                    <Button
+                      asChild
+                      variant="outline"
+                      className={cn(CARD_ACTION, compact && 'max-md:w-auto max-md:px-4')}
+                    >
+                      <Link to={brokerConfigPath(broker.id)}>Configure</Link>
+                    </Button>
+                  )}
+                  {broker.configured && (
+                    <div className="text-center text-xs leading-4">
+                      <Link
+                        to={brokerConfigPath(broker.id)}
+                        className="inline-flex h-11 items-center rounded-sm text-text-2 underline md:h-6 underline-offset-4 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        aria-label={`Edit ${broker.name} keys`}
+                      >
+                        Edit keys
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            )
+          })}
+        </div>
+      </div>
 
       <BrokerSwitchConfirm
         from={pendingLogin ? nameOf(pendingLogin.from) : null}
@@ -427,6 +416,6 @@ export default function BrokerSelect() {
         onCancel={() => setPendingLogin(null)}
         onConfirm={confirmLogin}
       />
-    </SignInFrame>
+    </CentredSignInFrame>
   )
 }
