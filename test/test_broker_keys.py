@@ -2384,7 +2384,8 @@ def test_dhan_consent_needs_a_started_login(stores, environment, monkeypatch):
 
     client.post("/auth/broker/login", json={"broker": "dhan"})
     started = client.get("/dhan/initiate-oauth")
-    assert started.status_code == 200
+    assert started.status_code == 302
+    assert started.headers["Location"] == "https://auth.dhan.co/login"
     assert asked == ["1100"]
 
 
