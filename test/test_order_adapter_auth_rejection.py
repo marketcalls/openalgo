@@ -82,3 +82,15 @@ class TestRetryLoopStandsDown:
         assert source.count("self._auth_rejected = False") >= 2, (
             "_auth_rejected must be initialised and reset in connect()"
         )
+
+    def test_auth_rejection_warning_is_actionable_without_status_code(self):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(
+            os.path.join(repo_root, "websocket_proxy", "order_adapter.py"),
+            encoding="utf-8",
+        ) as f:
+            source = f.read()
+        assert "has ended your session, so live order" in source
+        assert "updates have stopped. Log in to {self.broker_name} again" in source
+        assert "Order-update WS token rejected" not in source
+        assert "self.logger.debug(" in source
