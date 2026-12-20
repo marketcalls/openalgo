@@ -74,8 +74,6 @@ type SignInSplitProps = {
   panel: React.ReactNode
   /** Context read once (alerts, links). Last when the body stacks. */
   rest?: React.ReactNode
-  /** Login only: its panel carries its own title, so it leads when the body stacks. */
-  panelFirst?: boolean
 }
 
 const INNER = 'w-full max-w-[35rem]'
@@ -84,26 +82,18 @@ function present(node: React.ReactNode): boolean {
   return node !== undefined && node !== null && node !== false
 }
 
-type Blocks = { hasRest: boolean; hasPanelHead: boolean; panelFirst: boolean }
+type Blocks = { hasRest: boolean; hasPanelHead: boolean }
 
 /** Where each block of the split sits, stacked and from 1024. */
-function splitClasses({ hasRest, hasPanelHead, panelFirst }: Blocks) {
-  // With a rest or a panel head below it the head hands the gap on; on its own it fills the plate.
-  let headPad = 'pb-6 md:pb-8 lg:row-span-2'
-  if (hasRest && panelFirst) headPad = 'pb-0'
-  else if (hasRest || hasPanelHead) headPad = 'pb-6 md:pb-8 lg:pb-0'
+function splitClasses({ hasRest, hasPanelHead }: Blocks) {
   return {
     grid: hasPanelHead ? 'lg:grid-rows-[auto_auto_1fr]' : 'lg:grid-rows-[auto_1fr]',
-    head: cn(headPad, panelFirst && 'max-lg:border-t'),
+    // With a rest or a panel head below it the head hands the gap on; on its own it fills the plate.
+    head: hasRest || hasPanelHead ? 'pb-6 md:pb-8 lg:pb-0' : 'pb-6 md:pb-8 lg:row-span-2',
     // Under a panel head the fields follow its section 20 below, as one form.
-    panel: hasPanelHead
-      ? 'pt-5 md:pt-5 lg:row-span-3 lg:pt-8'
-      : cn('lg:row-span-2', !panelFirst && 'max-lg:border-t'),
+    panel: hasPanelHead ? 'pt-5 md:pt-5 lg:row-span-3 lg:pt-8' : 'lg:row-span-2 max-lg:border-t',
     panelHead: hasRest ? 'lg:pb-6' : 'lg:row-span-2 lg:pb-12',
-    rest: cn(
-      hasPanelHead ? 'lg:row-start-3' : 'lg:row-start-2',
-      !panelFirst && 'max-lg:border-t md:max-lg:pt-8'
-    ),
+    rest: cn(hasPanelHead ? 'lg:row-start-3' : 'lg:row-start-2', 'max-lg:border-t md:max-lg:pt-8'),
   }
 }
 
@@ -113,28 +103,11 @@ function splitClasses({ hasRest, hasPanelHead, panelFirst }: Blocks) {
  * 1024 one column, in reading order: the plate head, the panel, the rest of
  * the plate, so the page title never falls below the form.
  */
-export function SignInSplit({
-  head,
-  panelHead,
-  panel,
-  rest,
-  panelFirst = false,
-}: SignInSplitProps) {
+export function SignInSplit({ head, panelHead, panel, rest }: SignInSplitProps) {
   const hasRest = present(rest)
   // Rendered once and placed by the grid, so its fields keep one id and one tab stop.
-  const hasPanelHead = present(panelHead) && !panelFirst
-  const place = splitClasses({ hasRest, hasPanelHead, panelFirst })
-  const panelBlock = (
-    <div
-      className={cn(
-        'border-line bg-surface px-4 py-6 md:px-8 md:py-8 lg:col-start-2 lg:row-start-1 lg:border-l lg:pb-12 xl:px-12 xl:pt-12',
-        place.panel,
-        RULE
-      )}
-    >
-      <div className={INNER}>{panel}</div>
-    </div>
-  )
+  const hasPanelHead = present(panelHead)
+  const place = splitClasses({ hasRest, hasPanelHead })
   return (
     // Stacked, the last block grows to the foot of the screen so its ground does too.
     <div
@@ -143,7 +116,6 @@ export function SignInSplit({
         place.grid
       )}
     >
-      {panelFirst && panelBlock}
       <div
         className={cn(
           'border-line bg-canvas px-4 pt-6 md:px-8 md:pt-8 lg:col-start-1 lg:row-start-1 xl:px-16 xl:pt-12',
@@ -166,7 +138,15 @@ export function SignInSplit({
           <div className={cn(INNER, 'border-line lg:border-t lg:pt-6', RULE)}>{panelHead}</div>
         </div>
       )}
-      {!panelFirst && panelBlock}
+      <div
+        className={cn(
+          'border-line bg-surface px-4 py-6 md:px-8 md:py-8 lg:col-start-2 lg:row-start-1 lg:border-l lg:pb-12 xl:px-12 xl:pt-12',
+          place.panel,
+          RULE
+        )}
+      >
+        <div className={INNER}>{panel}</div>
+      </div>
       {hasRest && (
         <div
           className={cn(
