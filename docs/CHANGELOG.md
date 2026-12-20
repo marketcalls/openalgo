@@ -6,20 +6,27 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release
 
-189 commits since 2.0.4.3, excluding automated frontend build commits. A new
-look for every screen, and new wording on the home, download, sign-in and FAQ
-pages. There is no migration to run, and no Python or npm dependency is added.
-The app now ships its own typefaces, Mona Sans and Geist Mono (SIL Open Font
-License, about 380 KB), served by your install. Skin only, apart from each new
-page now opening at its top: no route, socket event or server behaviour
-changed. The toasts keep their words, though a few on a strategy's page and in
-the Strategy Builder now take a colon or a full stop where they had a dash.
-The theme store gains the navigation style and the rail fold, and Profile
-confirms a navigation choice with a toast, as it does an accent.
+12 commits since 2.0.4.3, excluding automated frontend build commits and
+including this release; one of them is the v3 look (#2864), squashed from 188.
+Full notes:
+[version-2.0.4.4-released.md](releases/version-2.0.4.4-released.md).
+A new look for every screen, and new wording on the home, download, sign-in
+and FAQ pages. There is no migration to run, and no Python dependency changed;
+three frontend development tools move for security advisories (Dependencies
+below). The app now ships its own typefaces, Mona Sans and Geist Mono (SIL
+Open Font License, about 380 KB), served by your install. The v3 look is skin
+only, apart from each new page now opening at its top: no route, socket event
+or server behaviour changed with it. The one server change is Broker
+Configuration's, which now joins a key's parts for you and checks Shoonya,
+TradeSmart and Zebu keys on save. The toasts keep their words, though a few on
+a strategy's page and in the Strategy Builder now take a colon or a full stop
+where they had a dash. The theme store gains the navigation style and the rail
+fold, and Profile confirms a navigation choice with a toast, as it does an
+accent.
 
 ### Highlights
 
@@ -153,9 +160,19 @@ These wait for after this release.
 
   `npm audit` reports no known vulnerabilities.
 
+### For contributors
+
+- The Claude Code quick check and its Stop hook run on macOS and Windows,
+  and the building-with-Claude-Code page covers Docker and what protects
+  main (#2858, #2859).
+- The login eval names the cases it failed, and the CoinDCX tests fake the
+  rate limiter's clock for their module alone.
+
 ### Contributors
 
-- **@marketcalls**: the v3 look.
+- **@marketcalls**: the v3 look, Setup and Select Broker in their familiar
+  layout, the broker key boxes and setup links, the Select Broker fix, the
+  security updates, the Claude Code check and the release.
 
 ## [2.0.4.3] - 2026-12-18
 
