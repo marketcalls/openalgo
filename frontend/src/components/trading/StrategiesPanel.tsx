@@ -34,7 +34,7 @@
  * Rewording them here would lose the part that says what to do.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearSettings,
   closeStrategy,
@@ -225,6 +225,7 @@ function Holding({
  * the one nobody remembered would be the one a trader could not set.
  */
 function DeploymentForm({
+  children,
   draft,
   setDraft,
   declarations,
@@ -237,6 +238,8 @@ function DeploymentForm({
   busy,
   saveLabel,
 }: {
+  /** The strategy picker, only present when creating a deployment. */
+  children?: ReactNode
   draft: RunSettings
   setDraft(next: RunSettings): void
   declarations: InputDeclaration[]
@@ -249,35 +252,45 @@ function DeploymentForm({
   busy: boolean
   saveLabel: string
 }) {
+  // The new form sits above the list. Its fields scroll independently of the
+  // buttons. An existing deployment already scrolls with its row in the list.
+  const creating = children != null
   const ready = Boolean(
     draft.file && draft.symbol.trim() && draft.exchange.trim() && draft.interval.trim()
   )
   return (
     <>
-      <InstrumentPicker
-        symbol={draft.symbol}
-        exchange={draft.exchange}
-        interval={draft.interval}
-        product={draft.product}
-        onChange={(next) => setDraft({ ...draft, ...next })}
-      />
+      <div
+        className={
+          creating ? 'flex min-h-0 scroll-py-1 flex-col gap-2 overflow-y-auto p-3' : 'contents'
+        }
+      >
+        {children}
+        <InstrumentPicker
+          symbol={draft.symbol}
+          exchange={draft.exchange}
+          interval={draft.interval}
+          product={draft.product}
+          onChange={(next) => setDraft({ ...draft, ...next })}
+        />
 
-      <StrategyInputs
-        declarations={declarations}
-        edited={typed}
-        onChange={(key, value) => setTyped((held) => ({ ...held, [key]: value }))}
-        note="A box left empty uses the script's own default. A running strategy reads these when it starts, so stop it and start it again to apply a change."
-      />
+        <StrategyInputs
+          declarations={declarations}
+          edited={typed}
+          onChange={(key, value) => setTyped((held) => ({ ...held, [key]: value }))}
+          note="A box left empty uses the script's own default. A running strategy reads these when it starts, so stop it and start it again to apply a change."
+        />
 
-      {sizeNote && <p className={HELP}>{sizeNote}</p>}
+        {sizeNote && <p className={HELP}>{sizeNote}</p>}
 
-      <p className={NOTE}>
-        The instrument and the interval are part of what this deployment is. Changing either one
-        makes a second deployment rather than moving this one, so the strategy you are already
-        running is left exactly where it is.
-      </p>
+        <p className={NOTE}>
+          The instrument and the interval are part of what this deployment is. Changing either one
+          makes a second deployment rather than moving this one, so the strategy you are already
+          running is left exactly where it is.
+        </p>
+      </div>
 
-      <div className="flex gap-1.5">
+      <div className={cn('flex shrink-0 gap-1.5', creating && [RULE, 'border-t px-3 py-2'])}>
         <button
           type="button"
           className={panelButton('default', 'sm', cn('flex-1', TITLED_WHEN_DISABLED))}
@@ -632,24 +645,7 @@ export function StrategiesPanel({ getChartContext }: Props) {
       </div>
 
       {editing === NEW && draft && (
-        <div className={cn('flex flex-col gap-2 border-b bg-surface px-3 py-3', RULE)}>
-          <label className={MICRO} htmlFor="deploy-script">
-            Strategy
-          </label>
-          <SelectFrame>
-            <select
-              id="deploy-script"
-              className={cn(FIELD_SM, FRAMED_SELECT, 'font-mono')}
-              value={draft.file}
-              onChange={(e) => openEditor(NEW, e.target.value)}
-            >
-              {strategies.map((one) => (
-                <option key={one} value={one}>
-                  {one}
-                </option>
-              ))}
-            </select>
-          </SelectFrame>
+        <div className={cn('flex min-h-0 flex-col border-b bg-surface', RULE)}>
           <DeploymentForm
             draft={draft}
             setDraft={setDraft}
@@ -667,11 +663,30 @@ export function StrategiesPanel({ getChartContext }: Props) {
             onRemove={null}
             busy={busy === NEW}
             saveLabel="Deploy"
-          />
+          >
+            <label className={MICRO} htmlFor="deploy-script">
+              Strategy
+            </label>
+            <SelectFrame>
+              <select
+                id="deploy-script"
+                className={cn(FIELD_SM, FRAMED_SELECT, 'font-mono')}
+                value={draft.file}
+                onChange={(e) => openEditor(NEW, e.target.value)}
+              >
+                {strategies.map((one) => (
+                  <option key={one} value={one}>
+                    {one}
+                  </option>
+                ))}
+              </select>
+            </SelectFrame>
+          </DeploymentForm>
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {/* Keep the deployment list and its stop controls reachable while the form is open. */}
+      <div className="flex min-h-[min(20%,8rem)] flex-1 scroll-py-1 flex-col overflow-y-auto">
         {/* The notes sit in from the panel's edge. The deployments below run to
             it, flat on the panel's ground with a hairline between each, so the
             list reads as rows rather than as a stack of cards. */}
