@@ -462,11 +462,12 @@ ones named at the end of this section: no page sits in a centred container.
   insets grow from 12 to 16px).
 - **Columns:** 4 below 768px, 8 from 768px, 12 from 1024px, with gutters equal
   to the page padding. Cards span whole columns. Every page uses the full
-  width: no centred maximum container. The home, download and sign-in pages
-  are the exceptions, by the owner's choice: the home page's sections sit in a
-  centred column up to 1152px, one at a time, the download page's cards sit
-  one after another in a centred column up to 896px, and the sign-in page sets
-  its welcome and its form side by side in the middle of the screen.
+  width: no centred maximum container. The home, download, sign-in and setup
+  pages are the exceptions, by the owner's choice: the home page's sections
+  sit in a centred column up to 1152px, one at a time, the download page's
+  cards sit one after another in a centred column up to 896px, and the sign-in
+  and setup pages set their welcome and their form side by side in the middle
+  of the screen.
 - **[layout.align]** Siblings in a row share their top edge, and siblings in a
   column share their left edge, to the pixel.
 - **[layout.scroll]** The page never scrolls sideways at any width. A wide

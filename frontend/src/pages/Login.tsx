@@ -9,11 +9,9 @@ import {
   MessageCircle,
   ShieldCheck,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { DraftTape } from '@/components/layout/DraftTape'
-import { Footer } from '@/components/layout/Footer'
-import { PlateTitle } from '@/components/sign-in/SignInFrame'
+import { CentredSignInFrame, PlateTitle } from '@/components/sign-in/SignInFrame'
 import {
   ACTION,
   FIELD,
@@ -233,14 +231,14 @@ export default function Login() {
   // Show loading while checking setup
   if (isCheckingSetup) {
     return (
-      <LoginFrame>
+      <CentredSignInFrame>
         <Spinner size={32} className="text-text-2" />
-      </LoginFrame>
+      </CentredSignInFrame>
     )
   }
 
   return (
-    <LoginFrame>
+    <CentredSignInFrame>
       {/* The form comes first in the page, so it leads on a phone and takes the
           first Tab; from 1024 it sits at the right of the welcome. */}
       <div className="flex w-full max-w-6xl flex-col items-center gap-8 lg:flex-row-reverse lg:justify-between lg:gap-16">
@@ -435,24 +433,6 @@ export default function Login() {
           </div>
         </div>
       </div>
-    </LoginFrame>
-  )
-}
-
-/**
- * The sign-in page as main laid it out: the welcome and the form side by side
- * from 1024, centred on the screen, with no band above (the form carries the
- * mark). The Analyzer tape still runs along the top, and the footer every page
- * before the app opens ends with sits at the foot.
- */
-function LoginFrame({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex min-h-dvh flex-col bg-canvas text-foreground">
-      <DraftTape />
-      <main className="flex flex-1 items-center justify-center px-4 py-8 md:px-6 md:py-12">
-        {children}
-      </main>
-      <Footer />
-    </div>
+    </CentredSignInFrame>
   )
 }

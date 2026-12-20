@@ -49,12 +49,13 @@ confirms a navigation choice with a toast, as it does an accent.
   coin a fractional lot counts in, and the OI Profile's open interest axes
   read in lakh and crore (L, Cr) on Indian exchanges.
 - **Every page is restyled**, the /trading terminal with its panels and
-  dialogs included, and so are the toasts. The home, download, sign-in and FAQ
+  dialogs included, and so are the toasts. The sign-in and setup pages keep
+  their welcome and form side by side. The home, download, sign-in and FAQ
   pages also get new wording: the home page keeps its centred sections, one
   after another, with its integrations grouped as on openalgo.in, the download
   page keeps its cards, one after another, and lists every way to use
-  OpenAlgo, the sign-in page keeps its welcome and form side by side and calls
-  OpenAlgo a complete trading ecosystem, and the FAQ calls it a self-hosted
+  OpenAlgo, the sign-in page calls OpenAlgo a complete trading ecosystem, and
+  the FAQ calls it a self-hosted
   trading ecosystem, lists every broker plugin, crypto exchanges included,
   says how to use it with AI agents (the Agent, the MCP server and the REST
   API), and answers licensing in one question that links to

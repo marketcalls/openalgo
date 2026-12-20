@@ -6,10 +6,11 @@ import { cn } from '@/lib/utils'
 import { PLATE_TITLE, RULE } from './signInStyles'
 
 /**
- * The frame of every page before the app opens: the sign-in pages, the broker
- * pages and the status pages. No rail, top bar or mode switch: the Analyzer
- * tape, then a 48 band with the mark and the wordmark, then the page body,
- * then the footer the home page ends with. The band is not a link.
+ * The frame of the pages before the app opens (Reset Password, the broker
+ * pages and the status pages); Sign in and Setup use CentredSignInFrame. No
+ * rail, top bar or mode switch: the Analyzer tape, then a 48 band with the
+ * mark and the wordmark, then the page body, then the footer the home page
+ * ends with. The band is not a link.
  */
 export function SignInFrame({
   children,
@@ -36,6 +37,24 @@ export function SignInFrame({
       <main
         className={cn('flex flex-1 flex-col', ground === 'surface' ? 'bg-surface' : 'bg-canvas')}
       >
+        {children}
+      </main>
+      <Footer />
+    </div>
+  )
+}
+
+/**
+ * Sign in and Setup as main laid them out, by the owner's choice: the page's
+ * welcome and its form side by side from 1024, centred on the screen, with no
+ * band above. The Analyzer tape still runs along the top, and the footer every
+ * page before the app opens ends with sits at the foot.
+ */
+export function CentredSignInFrame({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col bg-canvas text-foreground">
+      <DraftTape />
+      <main className="flex flex-1 items-center justify-center px-4 py-8 md:px-6 md:py-12">
         {children}
       </main>
       <Footer />
