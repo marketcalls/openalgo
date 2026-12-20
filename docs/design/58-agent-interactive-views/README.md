@@ -215,16 +215,15 @@ chart again. openalgo-charts 2.7.5 colours the last-price tag by the last
 bar's own move, so the tag takes the tone too; otherwise a down day ending on
 an up bar shows a green tag on a red line.
 
-The colours are the chart theme's buy and sell pair (`CANDLE_PAIRS` in
+The colours are the candle pair (`CANDLE_PAIRS` in
 `frontend/src/lib/trading/chartTheme.ts`, which is `RETURN_COLORS`): the
 candles' own green and red, chosen per ground, dark in dark mode and in the
 analyzer, light otherwise. Every up and down price colour in a view reads
 that one pair through `returnColors(dark)`, so candles, lines, areas and
 sparklines agree in light, dark and analyzer mode. The `--buy` and `--sell`
-CSS variables in `index.css` were not used: they are blue (217 91% 60%) and
-orange (25 95% 53%), the order buttons' colours, and the analyzer does not
-redefine them, so they would draw the light values on the analyzer's dark
-ground.
+tokens are not used: they are the order sides' blue and orange, which the
+chart theme gives the engine's Buy and Sell, and an up day is an outcome,
+not a side.
 
 react-components 0.0.6 draws a mini chart at 100px at least, keeps only the
 latest points that fit (one per 20px), and scales from zero. A `Sparkline`

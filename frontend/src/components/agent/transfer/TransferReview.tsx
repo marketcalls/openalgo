@@ -138,7 +138,7 @@ function BotReview({
   return (
     <section
       aria-label={`Bot ${bot.name}`}
-      className="space-y-3 rounded-lg border border-border px-3 py-3"
+      className="space-y-3 rounded-md border border-line px-3 py-3"
     >
       <div className="flex items-center gap-3">
         <BotAvatar

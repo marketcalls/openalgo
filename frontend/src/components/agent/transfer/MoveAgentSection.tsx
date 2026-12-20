@@ -41,7 +41,7 @@ export function MoveAgentSection() {
   const choose = (value: TransferUpload, key: string) => setUpload({ value, key })
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <ExportGroup />
       <ImportGroup onUpload={choose} />
       <AssistantGroup onUpload={choose} />
@@ -94,7 +94,7 @@ function ExportGroup() {
           </Button>
         }
       />
-      <div className="flex items-start gap-2.5 px-4 py-3">
+      <div className="flex items-start gap-2.5 px-3 py-3 md:px-4">
         <Checkbox
           id={checkboxId}
           checked={withChats}
@@ -104,7 +104,7 @@ function ExportGroup() {
         />
         <label htmlFor={checkboxId} className="text-sm leading-5">
           Include the chats
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs text-text-3">
             {shown
               ? chatsHint(shown.chats.count, shown.chats.messages, shown.chats.bytes)
               : 'Counting the chats.'}{' '}
@@ -121,7 +121,7 @@ function ExportGroup() {
 
 function ErrorLine({ message }: { message: string }) {
   return (
-    <p role="alert" className="flex items-start gap-1.5 px-4 py-3 text-sm text-destructive">
+    <p role="alert" className="flex items-start gap-1.5 px-3 py-3 text-sm text-loss md:px-4">
       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <span>{message}</span>
     </p>
@@ -272,10 +272,10 @@ function AssistantGroup({ onUpload }: { onUpload: (upload: TransferUpload, key: 
           className="h-64 font-mono text-xs"
         />
       </SettingsItem>
-      <div className="space-y-2 px-4 py-3">
+      <div className="space-y-2 px-3 py-3 md:px-4">
         <label htmlFor={replyId} className="text-sm">
           2. Paste its reply
-          <span className="block text-xs text-muted-foreground">
+          <span className="block text-xs text-text-3">
             Paste all of it: words around the JSON, code fences and curly quotes are cleaned up. Or
             save the reply as a file and choose it under Import.
           </span>

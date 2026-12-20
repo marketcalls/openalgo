@@ -55,19 +55,14 @@ export const navItems: NavItem[] = [
   { href: '/tools', label: 'Tools', icon: Wrench, collapseBelow: 'xl' },
 ]
 
-// Items shown in mobile bottom navigation
+// Items shown in mobile bottom navigation, before its Menu button. Tradebook
+// is reached from Menu, so Trading fits in the bar.
 export const bottomNavItems: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/orderbook', label: 'Orderbook', icon: ClipboardList },
-  { href: '/tradebook', label: 'Tradebook', icon: FileText },
   { href: '/positions', label: 'Positions', icon: TrendingUp },
+  { href: '/trading', label: 'Trading', icon: CandlestickChart },
 ]
-
-// Paths in bottom nav (for filtering mobile sheet items)
-const bottomNavPaths = bottomNavItems.map((item) => item.href)
-
-// Secondary items for mobile sheet (items not in bottom nav)
-export const mobileSheetItems = navItems.filter((item) => !bottomNavPaths.includes(item.href))
 
 // Profile dropdown menu items
 export const profileMenuItems: NavItem[] = [
@@ -104,4 +99,95 @@ export const externalLinks = {
 // Every nav item is a leaf route, so an exact match is all that is needed.
 export function isActiveRoute(pathname: string, href: string): boolean {
   return pathname === href
+}
+
+export interface NavGroup {
+  label: string
+  items: NavItem[]
+}
+
+// Looked up rather than restated, so a group can never carry a label, icon or
+// path that differs from the menus above.
+function entry(href: string): NavItem {
+  const item = [...navItems, ...profileMenuItems].find((candidate) => candidate.href === href)
+  if (!item) throw new Error(`No navigation entry for ${href}`)
+  return item
+}
+
+/**
+ * Every destination of the navbar and the profile menu, plus Docs, regrouped
+ * for the side rail and the phone menu. Holdings and Leverage are listed
+ * unconditionally here; `useNavGroups` drops whatever `useProfileMenuItems`
+ * drops, so the broker's capabilities are decided in one place.
+ */
+export const navGroups: NavGroup[] = [
+  { label: 'Home', items: [entry('/dashboard')] },
+  {
+    label: 'Books',
+    items: [
+      entry('/positions'),
+      entry('/orderbook'),
+      entry('/tradebook'),
+      entry('/holdings'),
+      entry('/pnl-tracker'),
+      entry('/action-center'),
+    ],
+  },
+  { label: 'Terminals', items: [entry('/trading'), entry('/scalping'), entry('/agent')] },
+  { label: 'Tools', items: [entry('/tools')] },
+  {
+    label: 'Automate',
+    items: [
+      entry('/strategy'),
+      entry('/python'),
+      entry('/flow'),
+      entry('/platforms'),
+      entry('/alerts'),
+    ],
+  },
+  {
+    label: 'Data',
+    items: [entry('/historify'), entry('/search/token'), entry('/master-contract')],
+  },
+  {
+    label: 'System',
+    items: [
+      entry('/logs'),
+      entry('/sandbox'),
+      entry('/apikey'),
+      entry('/devices'),
+      entry('/leverage'),
+      entry('/admin'),
+      entry('/profile'),
+      { ...externalLinks.docs, external: true },
+    ],
+  },
+]
+
+/** A link that leaves OpenAlgo for another site, opened in a new tab. */
+export function isOffsite(item: NavItem): boolean {
+  return /^https?:\/\//.test(item.href)
+}
+
+/**
+ * The entry a page belongs to, for drawing it as the current place: its own
+ * entry, else the one whose path is the longest prefix of the page's (Live
+ * Logs under Logs), else Tools for a page the Tools hub lists. Only an exact
+ * match is the current page for assistive technology (`isActiveRoute`); this
+ * is the look alone.
+ */
+export function navSection(
+  pathname: string,
+  items: NavItem[],
+  toolHrefs: readonly string[] = []
+): NavItem | undefined {
+  let best: NavItem | undefined
+  for (const item of items) {
+    if (isOffsite(item)) continue
+    const inside = pathname === item.href || pathname.startsWith(`${item.href}/`)
+    if (inside && (!best || item.href.length > best.href.length)) best = item
+  }
+  if (best) return best
+  const inTools = toolHrefs.some((href) => pathname === href || pathname.startsWith(`${href}/`))
+  return inTools ? items.find((item) => item.href === '/tools') : undefined
 }

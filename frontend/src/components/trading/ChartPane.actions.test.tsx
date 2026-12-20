@@ -409,3 +409,75 @@ describe('study rows and Alerts in the chart menu', () => {
     expect(owner.historyPress).toHaveBeenCalledWith('undo')
   })
 })
+
+/**
+ * The toolbar's quantity box counts lots wherever the instrument trades in
+ * them, because the order multiplies the box by the lot size. Its word, which
+ * is also the box's accessible name, has to say so on every exchange: a coin
+ * word over a box of 0.001-coin lots would read 1 as one whole coin.
+ */
+describe("the toolbar's quantity word", () => {
+  it('says Lots on a crypto contract with a fractional lot, never the coin', async () => {
+    const { view, owner } = await mount(null)
+    act(() =>
+      owner.options.callbacks.onSymbolLoaded({
+        ...NIFTY_FUT,
+        symbol: 'BTCUSDT',
+        exchange: 'CRYPTO',
+        name: 'BTC',
+        lotsize: 0.001,
+        productOptions: [],
+        product: 'NRML',
+      })
+    )
+    expect(view.getByRole('spinbutton', { name: 'Lots' })).toBeInTheDocument()
+    expect(view.queryByText('BTC', { selector: 'label' })).toBeNull()
+  })
+
+  it('says Qty where the box counts units', async () => {
+    const { view, owner } = await mount(null)
+    act(() =>
+      owner.options.callbacks.onSymbolLoaded({
+        ...NIFTY_FUT,
+        symbol: 'RELIANCE',
+        exchange: 'NSE',
+        name: 'RELIANCE',
+        lots: false,
+        lotsize: 1,
+        productOptions: ['MIS', 'CNC'],
+        product: 'MIS',
+      })
+    )
+    expect(view.getByRole('spinbutton', { name: 'Qty' })).toBeInTheDocument()
+  })
+})
+
+/**
+ * Where the toolbar row is longer than the screen, its end scrolls under the
+ * band's fade. Full screen and the snapshot come before the chart credit, so
+ * what runs under the fade is the credit, never an action, and Tab reaches
+ * them in the order the row reads. The credit is one link at every width,
+ * whose label carries the feed's state.
+ */
+describe("the toolbar's end", () => {
+  it('keeps full screen and the snapshot ahead of the chart credit, one link with the feed state', async () => {
+    const { view, owner } = await mount(null)
+    act(() =>
+      owner.options.callbacks.onBrandingChange?.({
+        href: 'https://credit.invalid/',
+        label: 'Chart credit',
+      })
+    )
+    const credit = view.getByRole('link', { name: 'Chart credit' })
+    const fullscreen = view.getByRole('button', { name: 'Toggle full screen chart' })
+    const snapshot = view.getByRole('button', { name: 'Chart snapshot' })
+    const follows = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(fullscreen, snapshot)).toBe(true)
+    expect(follows(snapshot, credit)).toBe(true)
+    fireEvent.pointerEnter(credit)
+    const tip = await view.findByRole('tooltip')
+    expect(tip).toHaveTextContent('Chart credit')
+    expect(tip).toHaveTextContent(/WebSocket \w+/)
+  })
+})

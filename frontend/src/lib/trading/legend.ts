@@ -9,12 +9,13 @@
  * showing the same numbers instead of two hand-maintained copies drifting.
  *
  * Runs carry a semantic tone, not a colour. The DOM renderer stays relative to
- * the CSS theme (inherit the foreground, dim the meta with opacity) so a theme
- * toggle recolours it with no repaint, while the canvas renderer resolves the
- * tone to a concrete colour, which is all a canvas can paint.
+ * the CSS theme (inherit the foreground, dim the meta with opacity, the look's
+ * profit and loss tokens for the bar's direction) so a theme toggle recolours
+ * it with no repaint, while the canvas renderer resolves the tone to a
+ * concrete colour, which is all a canvas can paint.
  */
 
-/** Candle direction colours, shared by the OHLC legend and the last-price line. */
+/** Candle direction colours for the canvas: the exported legend and the last-price line. */
 export const UP = '#26a69a'
 export const DN = '#ef5350'
 /** Last-price colour before any bar exists to take a direction from. */
@@ -166,12 +167,17 @@ const esc = (s: unknown) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string
   )
 
-/** Inline style per tone for the DOM overlay; empty means inherit the theme. */
+/**
+ * Inline style per tone for the DOM overlay; empty means inherit the theme.
+ * The bar's direction reads the look's profit and loss tokens, so it holds
+ * text contrast on every pane ground. They are the root variables: the
+ * `--color-*` aliases are folded into the utilities and not set at run time.
+ */
 const HTML_TONE_STYLE: Record<LegendTone, string> = {
   symbol: '',
   meta: 'opacity:.55',
-  up: `color:${UP}`,
-  down: `color:${DN}`,
+  up: 'color:var(--profit)',
+  down: 'color:var(--loss)',
   ltp: `color:${LTP_NEUTRAL}`,
 }
 

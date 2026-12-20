@@ -1,0 +1,151 @@
+import { render } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, describe, expect, it } from 'vitest'
+import { usePageTitle } from './usePageTitle'
+
+function TitledPage() {
+  usePageTitle()
+  return null
+}
+
+afterEach(() => {
+  document.title = ''
+})
+
+// Every path App.tsx routes, with a sample value for each parameter, and the
+// browser tab's title for it. Written out rather than read from the map, so a
+// changed entry fails. The top bar's own names are pinned in navPlace.test.
+describe('usePageTitle', () => {
+  it.each([
+    ['/', 'Home | OpenAlgo'],
+    ['/faq', 'FAQ | OpenAlgo'],
+    ['/setup', 'Setup | OpenAlgo'],
+    ['/login', 'Login | OpenAlgo'],
+    ['/reset-password', 'Reset Password | OpenAlgo'],
+    ['/download', 'Download | OpenAlgo'],
+    ['/error', 'OpenAlgo'],
+    ['/rate-limited', 'OpenAlgo'],
+    ['/device', 'OpenAlgo'],
+    ['/broker', 'Select Broker | OpenAlgo'],
+    ['/broker/config', 'Broker Configuration | OpenAlgo'],
+    ['/broker/zerodha/totp', 'OpenAlgo'],
+    ['/broker/samco/auth', 'OpenAlgo'],
+    ['/zerodha/auth', 'OpenAlgo'],
+    ['/dashboard', 'Dashboard | OpenAlgo'],
+    ['/positions', 'Positions | OpenAlgo'],
+    ['/orderbook', 'Order Book | OpenAlgo'],
+    ['/tradebook', 'Trade Book | OpenAlgo'],
+    ['/holdings', 'Holdings | OpenAlgo'],
+    ['/search/token', 'Token Search | OpenAlgo'],
+    ['/search', 'Search | OpenAlgo'],
+    ['/apikey', 'API Key | OpenAlgo'],
+    ['/platforms', 'Platforms | OpenAlgo'],
+    ['/tradingview', 'TradingView | OpenAlgo'],
+    ['/portfolio-backtester', 'OpenAlgo'],
+    ['/portfolio-backtester/results', 'OpenAlgo'],
+    ['/portfolio', 'OpenAlgo'],
+    ['/sip-backtester', 'OpenAlgo'],
+    ['/sip-backtester/results', 'OpenAlgo'],
+    ['/portfolio-analyzer', 'OpenAlgo'],
+    ['/sector-rotation', 'OpenAlgo'],
+    ['/gocharting', 'GoCharting | OpenAlgo'],
+    ['/pnl-tracker', 'P&L Tracker | OpenAlgo'],
+    ['/sandbox', 'Sandbox | OpenAlgo'],
+    ['/sandbox/mypnl', 'Sandbox P&L | OpenAlgo'],
+    ['/sandbox/commissions', 'OpenAlgo'],
+    ['/sandbox/calculator', 'OpenAlgo'],
+    ['/analyzer', 'Analyzer | OpenAlgo'],
+    ['/tools', 'Tools | OpenAlgo'],
+    ['/scalping', 'OpenAlgo'],
+    ['/optionchain', 'Option Chain | OpenAlgo'],
+    ['/ivchart', 'IV Chart | OpenAlgo'],
+    ['/oitracker', 'OI Tracker | OpenAlgo'],
+    ['/oirange', 'OI Range | OpenAlgo'],
+    ['/gammadensity', 'Gamma Density | OpenAlgo'],
+    ['/maxpain', 'Max Pain | OpenAlgo'],
+    ['/straddle', 'Straddle Chart | OpenAlgo'],
+    ['/straddlepnl', 'Straddle P&L | OpenAlgo'],
+    ['/volsurface', 'Vol Surface | OpenAlgo'],
+    ['/gex', 'GEX Dashboard | OpenAlgo'],
+    ['/strikeprofile', 'Strike Profile | OpenAlgo'],
+    ['/ivsmile', 'IV Smile | OpenAlgo'],
+    ['/oiprofile', 'OI Profile | OpenAlgo'],
+    ['/arbitrage', 'OpenAlgo'],
+    ['/strategybuilder', 'Strategy Builder | OpenAlgo'],
+    ['/strategybuilder/portfolio', 'Strategy Portfolio | OpenAlgo'],
+    ['/tools/strategy', 'OpenAlgo'],
+    ['/tools/strategy/portfolio', 'OpenAlgo'],
+    ['/websocket/test', 'WebSocket Test | OpenAlgo'],
+    ['/websocket/order', 'Order Stream | OpenAlgo'],
+    ['/chart/test', 'OpenAlgo'],
+    ['/websocket/test/20', 'WebSocket Test | OpenAlgo'],
+    ['/websocket/test/30', 'WebSocket Test | OpenAlgo'],
+    ['/websocket/test/50', 'WebSocket Test | OpenAlgo'],
+    ['/python', 'Python Strategies | OpenAlgo'],
+    ['/python/new', 'New Python Strategy | OpenAlgo'],
+    ['/python/7/edit', 'Edit Strategy | OpenAlgo'],
+    ['/python/7/logs', 'Strategy Logs | OpenAlgo'],
+    ['/python/7/schedule', 'Schedule Strategy | OpenAlgo'],
+    ['/python/guide', 'Python Strategy Guide | OpenAlgo'],
+    ['/strategy', 'Strategies | OpenAlgo'],
+    ['/strategy/new', 'New Strategy | OpenAlgo'],
+    ['/strategy/12', 'Strategy | OpenAlgo'],
+    ['/strategy/12/edit', 'Edit Strategy | OpenAlgo'],
+    ['/chartink', 'Chartink Strategies | OpenAlgo'],
+    ['/chartink/new', 'New Chartink Strategy | OpenAlgo'],
+    ['/chartink/12', 'View Chartink Strategy | OpenAlgo'],
+    ['/chartink/12/configure', 'Configure Chartink | OpenAlgo'],
+    ['/flow', 'Flow | OpenAlgo'],
+    ['/flow/shortcuts', 'Flow Shortcuts | OpenAlgo'],
+    ['/leverage', 'Leverage | OpenAlgo'],
+    ['/admin', 'Admin | OpenAlgo'],
+    ['/admin/freeze', 'Freeze Qty | OpenAlgo'],
+    ['/admin/holidays', 'Holidays | OpenAlgo'],
+    ['/admin/timings', 'Market Timings | OpenAlgo'],
+    ['/admin/diagnostics', 'OpenAlgo'],
+    ['/admin/remote-mcp', 'OpenAlgo'],
+    ['/admin/device-sign-in', 'OpenAlgo'],
+    ['/telegram', 'Telegram | OpenAlgo'],
+    ['/telegram/config', 'Telegram Config | OpenAlgo'],
+    ['/telegram/users', 'Telegram Users | OpenAlgo'],
+    ['/telegram/analytics', 'Telegram Analytics | OpenAlgo'],
+    ['/whatsapp', 'OpenAlgo'],
+    ['/alerts', 'OpenAlgo'],
+    ['/slack', 'OpenAlgo'],
+    ['/discord', 'OpenAlgo'],
+    ['/logs', 'Logs | OpenAlgo'],
+    ['/logs/live', 'Live Logs | OpenAlgo'],
+    ['/logs/sandbox', 'Sandbox Logs | OpenAlgo'],
+    ['/logs/security', 'Security | OpenAlgo'],
+    ['/logs/traffic', 'Traffic | OpenAlgo'],
+    ['/logs/latency', 'Latency | OpenAlgo'],
+    ['/health', 'Health Monitor | OpenAlgo'],
+    ['/profile', 'Profile | OpenAlgo'],
+    ['/master-contract', 'Master Contract | OpenAlgo'],
+    ['/action-center', 'Action Center | OpenAlgo'],
+    ['/devices', 'OpenAlgo'],
+    ['/playground', 'Playground | OpenAlgo'],
+    ['/trading', 'OpenAlgo'],
+    ['/agent', 'OpenAlgo'],
+    ['/agent/c/42', 'OpenAlgo'],
+    ['/agent/inbox', 'OpenAlgo'],
+    ['/agent/config', 'OpenAlgo'],
+    ['/agent/config/models', 'OpenAlgo'],
+    ['/agent/config/connectors/mcp/nse-india', 'OpenAlgo'],
+    ['/agent/automations', 'OpenAlgo'],
+    ['/agent/automations/desk', 'OpenAlgo'],
+    ['/historify', 'Historify | OpenAlgo'],
+    ['/historify/charts', 'Historify Charts | OpenAlgo'],
+    ['/historify/charts/RELIANCE', 'Historify Charts | OpenAlgo'],
+    ['/flow/editor/3', 'Flow Editor | OpenAlgo'],
+    ['/no-such-page', 'OpenAlgo'],
+  ])('titles the tab of %s as %s', (pathname, title) => {
+    render(
+      <MemoryRouter initialEntries={[pathname]}>
+        <TitledPage />
+      </MemoryRouter>
+    )
+
+    expect(document.title).toBe(title)
+  })
+})

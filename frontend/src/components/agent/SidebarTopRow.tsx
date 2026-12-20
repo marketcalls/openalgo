@@ -30,7 +30,7 @@ function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
     <div className="@container relative min-w-0 flex-1">
       {!query && (
         <Search
-          className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-muted-foreground @max-[5.5rem]:hidden"
+          className="pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2 text-text-3 @max-[5.5rem]:hidden"
           aria-hidden
         />
       )}
@@ -49,7 +49,7 @@ function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
         aria-keyshortcuts={SEARCH_ARIA_KEYS}
         title={`${SEARCH_LABEL} (${SEARCH_KEYS})`}
         className={cn(
-          'rounded-full [&::-webkit-search-cancel-button]:hidden',
+          'rounded-full max-md:h-11 [&::-webkit-search-cancel-button]:hidden',
           query ? 'pe-8' : 'ps-8 pe-2 @max-[5.5rem]:ps-3'
         )}
       />
@@ -61,7 +61,7 @@ function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
           onClick={onClear}
           aria-label="Clear the search"
           title="Clear"
-          className="absolute top-1/2 right-1 size-6 -translate-y-1/2 rounded-full text-muted-foreground"
+          className="absolute top-1/2 right-1 size-6 -translate-y-1/2 rounded-full text-text-3 max-md:size-9"
         >
           <X className="h-4 w-4" aria-hidden />
         </Button>
@@ -71,6 +71,8 @@ function SearchPill({ query, onQuery, onClear, inputRef }: SearchPillProps) {
 }
 
 interface PageIconsProps {
+  /** The phone's folded row: Automations and New chat wait in the open list. */
+  folded?: boolean
   bots: BotListing
   busy: boolean
   /** Open a stored conversation an Inbox item belongs to. */
@@ -79,14 +81,14 @@ interface PageIconsProps {
 }
 
 /** Inbox, Automations and New chat, in that order, laid out by the caller. */
-function PageIcons({ bots, busy, onOpenChat, onNewChat }: PageIconsProps) {
+function PageIcons({ folded = false, bots, busy, onOpenChat, onNewChat }: PageIconsProps) {
   return (
     <>
       <InboxButton bots={bots} busy={busy} onOpenChat={onOpenChat} />
-      <SidebarIconLink to={automationsPath('all')} label="Automations">
+      <SidebarIconLink to={automationsPath('all')} label="Automations" phoneHidden={folded}>
         <CalendarClock className="h-4 w-4" aria-hidden />
       </SidebarIconLink>
-      <SidebarIconButton label="New chat" onClick={onNewChat} disabled={busy}>
+      <SidebarIconButton label="New chat" onClick={onNewChat} disabled={busy} phoneHidden={folded}>
         <Plus className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
     </>
@@ -110,7 +112,7 @@ export function SidebarTopRow({
   ...icons
 }: SidebarTopRowProps) {
   return (
-    <div className="flex shrink-0 items-center gap-1 px-2 py-2">
+    <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2 [--tw-border-style:var(--rule-style)] max-md:h-14">
       <SidebarIconButton label="Hide conversations" onClick={onCollapse}>
         <PanelLeftClose className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
@@ -128,7 +130,7 @@ interface SidebarTopRailProps extends PageIconsProps {
 
 export function SidebarTopRail({ onExpand, onSearch, ...icons }: SidebarTopRailProps) {
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className="flex flex-col items-center gap-1 max-md:flex-row">
       <SidebarIconButton label="Show conversations" onClick={onExpand}>
         <PanelLeftOpen className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
@@ -137,10 +139,11 @@ export function SidebarTopRail({ onExpand, onSearch, ...icons }: SidebarTopRailP
         keys={SEARCH_KEYS}
         aria-keyshortcuts={SEARCH_ARIA_KEYS}
         onClick={onSearch}
+        phoneHidden
       >
         <Search className="h-4 w-4" aria-hidden />
       </SidebarIconButton>
-      <PageIcons {...icons} />
+      <PageIcons folded {...icons} />
     </div>
   )
 }

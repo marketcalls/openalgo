@@ -23,10 +23,10 @@ export function StatusMark({ state, className }: { state: AutomationState; class
     return <Hourglass aria-label={word} className={cn('size-4 text-foreground', className)} />
   }
   if (state === 'done') {
-    return <Check aria-label={word} className={cn('size-4 text-muted-foreground', className)} />
+    return <Check aria-label={word} className={cn('size-4 text-text-3', className)} />
   }
   if (state === 'needs-you') {
-    return <AlertTriangle aria-label={word} className={cn('size-4 text-destructive', className)} />
+    return <AlertTriangle aria-label={word} className={cn('size-4 text-loss', className)} />
   }
   return (
     <span
@@ -37,7 +37,7 @@ export function StatusMark({ state, className }: { state: AutomationState; class
       <span
         className={cn(
           'size-2 rounded-full',
-          state === 'on' ? 'bg-primary' : 'border border-muted-foreground'
+          state === 'on' ? 'bg-foreground' : 'border border-text-2'
         )}
       />
     </span>
@@ -67,7 +67,7 @@ export function Field({
     <div className={cn('min-w-0 flex-1 space-y-2', className)}>
       <Label htmlFor={id}>{label}</Label>
       {children(id)}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      {hint ? <p className="text-xs text-text-3">{hint}</p> : null}
     </div>
   )
 }
@@ -109,5 +109,5 @@ export function DeleteAutomationDialog({
 
 /** A small heading over a group in a panel or dialog. */
 export function GroupHeading({ children }: { children: ReactNode }) {
-  return <h3 className="text-xs font-medium text-muted-foreground">{children}</h3>
+  return <h3 className="text-xs font-medium text-text-3">{children}</h3>
 }

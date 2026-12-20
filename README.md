@@ -243,7 +243,9 @@ Real-time notifications and command execution:
 - **CodeMirror** for Python and JSON editing with syntax highlighting and themes
 - **xyflow/React Flow** for visual Flow strategy builder
 - **OpenAlgo Charts** for every chart: the trading terminal, scalping, P&L and market data visualization
-- Light and Dark themes with 8 accent colors
+- Live light and Live dark looks with a Magenta, Violet or Ink accent, and a distinct Analyzer look so sandbox orders are never mistaken for live ones
+- Navigation in a side rail or a top bar
+- Mona Sans and Geist Mono shipped with the app
 - Mobile-friendly responsive design
 
 ## Supported Platforms
@@ -446,6 +448,8 @@ The AI Agent at `/agent` is deliberately LLM-agnostic. The agent loop and the pr
 - **[Radix UI](https://www.radix-ui.com)** - MIT License - Unstyled, accessible UI components
 - **[Tailwind CSS](https://tailwindcss.com)** - MIT License - Utility-first CSS framework
 - **[Lucide](https://lucide.dev)** - ISC License - Beautiful & consistent icon library
+- **[Mona Sans](https://github.com/github/mona-sans)** - SIL Open Font License 1.1 - The typeface for words
+- **[Geist Mono](https://github.com/vercel/geist-font)** - SIL Open Font License 1.1 - The typeface for figures, symbols and IDs
 
 ### Data Visualization
 - **[OpenAlgo Charts](https://github.com/marketcalls/openalgo-charts)** - Apache 2.0 - Financial charting engine behind every chart in the app

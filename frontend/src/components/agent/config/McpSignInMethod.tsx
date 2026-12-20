@@ -163,7 +163,7 @@ export function McpSignInMethodFields({
                     <span className="flex items-center gap-2">
                       {METHOD_LABEL[method]}
                       {method === detected ? (
-                        <span className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground">
+                        <span className="rounded bg-muted px-1.5 text-xs text-muted-foreground">
                           Detected
                         </span>
                       ) : null}

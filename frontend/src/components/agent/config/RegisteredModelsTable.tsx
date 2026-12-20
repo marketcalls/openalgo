@@ -74,7 +74,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -105,12 +105,29 @@ import {
 } from '@/components/ui/table'
 import { REASONING_CHOICES } from '@/lib/agent/reasoning'
 import { isSubscriptionModel, SUBSCRIPTION_BADGE } from '@/lib/agent/subscription'
+import { RULE } from '@/lib/classes'
+import { cn } from '@/lib/utils'
 
 /** How many columns a detail row has to span. */
 const COLUMN_COUNT = 8
 
 /** How many placeholder rows the first load shows. */
 const SKELETON_ROWS = 3
+
+/**
+ * Below 768 a model row is a card: name and Enabled on top, a labelled line
+ * per column (the header's own words, from each cell's data-label), then
+ * Default and the actions. The cells are the table's own, so nothing is drawn twice.
+ */
+const PHONE_CARD =
+  'max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-2 max-md:px-3 max-md:py-3 max-md:[&>td]:p-0'
+/**
+ * The rule under each model row, dashed in Analyzer like the other hairlines
+ * there; the shared table row leaves body rules solid.
+ */
+const ROW_RULE = RULE
+const PHONE_LINE =
+  'max-md:col-span-2 max-md:flex max-md:max-w-none max-md:gap-3 max-md:before:w-24 max-md:before:shrink-0 max-md:before:text-xs max-md:before:leading-5 max-md:before:text-text-3 max-md:before:content-[attr(data-label)]'
 
 /** Names for the kinds `ag_provider_model.provider_kind` accepts. */
 const PROVIDER_LABELS: Record<ProviderKind, string> = {
@@ -323,7 +340,7 @@ export function RegisteredModelsTable() {
 
   if (isPending) {
     return (
-      <div className="space-y-2" aria-busy="true">
+      <div className="space-y-2 p-4" aria-busy="true">
         <span className="sr-only">Loading configured models</span>
         {Array.from({ length: SKELETON_ROWS }, (_, index) => (
           <Skeleton key={`model-row-${index}`} className="h-12 w-full" />
@@ -334,8 +351,8 @@ export function RegisteredModelsTable() {
 
   if (isError) {
     return (
-      <div className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4">
-        <p className="flex items-start gap-2 text-sm leading-relaxed text-destructive">
+      <div className="space-y-3 border-b border-line bg-loss-soft/40 p-4 [--tw-border-style:var(--rule-style)]">
+        <p className="flex items-start gap-2 text-sm leading-relaxed text-loss">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <span>{agentErrorMessage(listError, 'Could not load your configured models')}</span>
         </p>
@@ -348,7 +365,7 @@ export function RegisteredModelsTable() {
 
   if (models.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border">
+      <div className="border-b border-line [--tw-border-style:var(--rule-style)]">
         <EmptyState
           icon={Cpu}
           title="No models configured yet"
@@ -360,9 +377,11 @@ export function RegisteredModelsTable() {
 
   return (
     <>
-      <div className="rounded-lg border border-border">
-        <Table>
-          <TableHeader>
+      {/* Edge to edge in the section; below 768 each row is a card of
+          labelled lines (the header's own words), drawn from the same cells. */}
+      <div className="border-b border-line [--tw-border-style:var(--rule-style)]">
+        <Table className="max-md:block">
+          <TableHeader className="max-md:hidden">
             <TableRow>
               <TableHead>Model</TableHead>
               <TableHead>Provider</TableHead>
@@ -374,7 +393,7 @@ export function RegisteredModelsTable() {
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="max-md:block">
             {models.map((model) => {
               const fresh = results[model.id]
               const rowError = rowErrors[model.id]
@@ -390,14 +409,20 @@ export function RegisteredModelsTable() {
 
               return (
                 <Fragment key={model.id}>
-                  <TableRow className={detailOpen ? 'border-b-0' : undefined}>
-                    <TableCell className="max-w-[18rem]">
-                      <div className="truncate font-medium" title={model.display_name}>
+                  <TableRow className={cn(PHONE_CARD, ROW_RULE, detailOpen && 'border-b-0')}>
+                    {/* first: and last: below, because the cell's own first:pl-4 and
+                        last:pr-4 outrank a plain phone padding. A phone card has
+                        room for the whole name, so there it wraps. */}
+                    <TableCell className="max-w-[18rem] max-md:col-start-1 max-md:row-start-1 max-md:max-w-none max-md:first:pl-0">
+                      <div
+                        className="truncate font-medium text-foreground max-md:whitespace-normal max-md:[overflow-wrap:anywhere]"
+                        title={model.display_name}
+                      >
                         {model.display_name}
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <div
-                          className="truncate font-mono text-xs text-muted-foreground"
+                          className="truncate font-mono text-xs text-text-3 max-md:whitespace-normal max-md:[overflow-wrap:anywhere]"
                           title={model.model_name}
                         >
                           {model.model_name}
@@ -423,52 +448,55 @@ export function RegisteredModelsTable() {
                       ) : null}
                     </TableCell>
 
-                    <TableCell className="text-sm text-muted-foreground">
+                    <TableCell
+                      data-label="Provider"
+                      className={cn('text-sm text-text-2', PHONE_LINE)}
+                    >
                       {providerLabel(model.provider_kind)}
                     </TableCell>
 
-                    <TableCell className="max-w-[14rem]">
-                      {onPlan ? (
-                        // A plan row has no key of its own, so its credential is
-                        // described from where the credential is: the OAuth
-                        // session in the subscription panel above.
-                        planFingerprint ? (
+                    <TableCell data-label="Key" className={cn('max-w-[14rem]', PHONE_LINE)}>
+                      <div className="min-w-0">
+                        {onPlan ? (
+                          // A plan row has no key of its own, so its credential is
+                          // described from where the credential is: the OAuth
+                          // session in the subscription panel above.
+                          planFingerprint ? (
+                            <>
+                              <div
+                                className="truncate font-mono text-xs text-text-2"
+                                title={planFingerprint}
+                              >
+                                {planFingerprint}
+                              </div>
+                              <div className="truncate text-xs text-text-3">
+                                your ChatGPT plan sign-in
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-xs text-text-2">No plan connected yet</span>
+                          )
+                        ) : model.has_api_key ? (
                           <>
                             <div
-                              className="truncate font-mono text-xs text-muted-foreground"
-                              title={planFingerprint}
+                              className="truncate font-mono text-xs text-text-2"
+                              title={model.api_key_fingerprint ?? ''}
                             >
-                              {planFingerprint}
+                              {model.api_key_fingerprint}
                             </div>
-                            <div className="truncate text-[11px] text-muted-foreground/80">
-                              your ChatGPT plan sign-in
+                            <div className="truncate text-xs text-text-3">
+                              {keySourceLabel(model)}
                             </div>
                           </>
                         ) : (
-                          <span className="text-xs text-muted-foreground">
-                            No plan connected yet
+                          <span className="text-xs text-text-2">
+                            {needsKey ? 'No key stored' : 'No key needed'}
                           </span>
-                        )
-                      ) : model.has_api_key ? (
-                        <>
-                          <div
-                            className="truncate font-mono text-xs text-muted-foreground"
-                            title={model.api_key_fingerprint ?? ''}
-                          >
-                            {model.api_key_fingerprint}
-                          </div>
-                          <div className="truncate text-[11px] text-muted-foreground/80">
-                            {keySourceLabel(model)}
-                          </div>
-                        </>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">
-                          {needsKey ? 'No key stored' : 'No key needed'}
-                        </span>
-                      )}
+                        )}
+                      </div>
                     </TableCell>
 
-                    <TableCell>
+                    <TableCell data-label="Capabilities" className={PHONE_LINE}>
                       <div className="flex flex-wrap gap-1">
                         {model.supports_reasoning && (
                           <Select
@@ -485,9 +513,9 @@ export function RegisteredModelsTable() {
                               size="sm"
                               aria-label={`Reasoning for ${model.display_name}`}
                               title="How hard this model thinks in a chat whose reasoning is left on Auto"
-                              className="h-6 w-auto gap-1 rounded-full px-2.5 text-xs"
+                              className="h-6 w-auto gap-1 rounded-full px-2.5 text-xs max-md:h-9"
                             >
-                              <span className="text-muted-foreground">Reasoning</span>
+                              <span className="text-text-3">Reasoning</span>
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -507,7 +535,7 @@ export function RegisteredModelsTable() {
                         {model.tools_unreliable && (
                           <Badge
                             variant="outline"
-                            className="border-amber-500/50 font-normal text-amber-700 dark:text-amber-400"
+                            className="border-warning font-normal text-warning"
                           >
                             Tools unreliable
                           </Badge>
@@ -515,61 +543,61 @@ export function RegisteredModelsTable() {
                         {!model.supports_reasoning &&
                           !model.supports_vision &&
                           !model.tools_unreliable && (
-                            <span className="text-xs text-muted-foreground">Text and tools</span>
+                            <span className="text-xs text-text-2">Text and tools</span>
                           )}
                       </div>
                     </TableCell>
 
-                    <TableCell className="max-w-[16rem]">
-                      <div className="flex items-center gap-2">
-                        {model.last_test_ok === true ? (
-                          <Badge
-                            variant="outline"
-                            className="border-emerald-500/50 font-normal text-emerald-700 dark:text-emerald-400"
-                          >
-                            Passed
-                          </Badge>
-                        ) : model.last_test_ok === false ? (
-                          <Badge variant="destructive" className="font-normal">
-                            Failed
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" className="font-normal text-muted-foreground">
-                            Not tested
-                          </Badge>
-                        )}
-                        <span
-                          className="text-xs text-muted-foreground"
-                          title={fullStamp(model.last_tested_at)}
-                        >
-                          {relativeTime(model.last_tested_at)}
-                        </span>
-                      </div>
-                      {fresh?.ok && (
-                        <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                          {fresh.latency_ms} ms
-                        </div>
-                      )}
-                      {hasDetail && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setOpenDetails((prev) => ({ ...prev, [model.id]: !detailOpen }))
-                          }
-                          aria-expanded={detailOpen}
-                          className="mt-0.5 inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                        >
-                          {detailOpen ? (
-                            <ChevronDown className="h-3 w-3" aria-hidden />
+                    <TableCell data-label="Last test" className={cn('max-w-[16rem]', PHONE_LINE)}>
+                      <div className="min-w-0">
+                        {/* Stacked in the table, so the row fits at 1440. */}
+                        <div className="flex items-center gap-2 md:flex-col md:items-start md:gap-0">
+                          {/* A state, not money: the status dot, never the profit colour as a fill. */}
+                          {model.last_test_ok === true ? (
+                            <Badge variant="status-done">Passed</Badge>
+                          ) : model.last_test_ok === false ? (
+                            <Badge variant="status-failed">Failed</Badge>
                           ) : (
-                            <ChevronRight className="h-3 w-3" aria-hidden />
+                            <Badge variant="status-off" className="text-text-2">
+                              Not tested
+                            </Badge>
                           )}
-                          {detailOpen ? 'Hide details' : 'Details'}
-                        </button>
-                      )}
+                          <span
+                            className="text-xs text-text-3"
+                            title={fullStamp(model.last_tested_at)}
+                          >
+                            {relativeTime(model.last_tested_at)}
+                          </span>
+                        </div>
+                        {fresh?.ok && (
+                          <div className="mt-0.5 font-mono text-xs text-text-3 tabular-nums">
+                            {fresh.latency_ms} ms
+                          </div>
+                        )}
+                        {hasDetail && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenDetails((prev) => ({ ...prev, [model.id]: !detailOpen }))
+                            }
+                            aria-expanded={detailOpen}
+                            className="mt-0.5 inline-flex items-center gap-0.5 text-xs text-text-2 underline-offset-2 hover:text-foreground hover:underline pointer-coarse:py-1.5"
+                          >
+                            {detailOpen ? (
+                              <ChevronDown className="h-3 w-3" aria-hidden />
+                            ) : (
+                              <ChevronRight className="h-3 w-3" aria-hidden />
+                            )}
+                            {detailOpen ? 'Hide details' : 'Details'}
+                          </button>
+                        )}
+                      </div>
                     </TableCell>
 
-                    <TableCell className="text-center">
+                    <TableCell
+                      data-label="Enabled"
+                      className="text-center max-md:col-start-2 max-md:row-start-1 max-md:flex max-md:items-start max-md:justify-end max-md:gap-2 max-md:text-xs max-md:text-text-3 max-md:before:content-[attr(data-label)]"
+                    >
                       <Switch
                         checked={model.enabled}
                         disabled={toggling}
@@ -580,39 +608,50 @@ export function RegisteredModelsTable() {
                       />
                     </TableCell>
 
-                    <TableCell className="text-center">
-                      {promoting ? (
-                        <Loader2
-                          className="mx-auto h-4 w-4 animate-spin text-muted-foreground"
-                          aria-hidden
-                        />
-                      ) : (
-                        // The row that already holds the default is left
-                        // enabled. A checked radio fires no change event when
-                        // it is clicked again, so nothing can happen, and a
-                        // disabled one is drawn desaturated by the browser
-                        // whatever the accent colour says: the current default
-                        // then reads as unselected, which is the one thing
-                        // this column exists to say.
-                        <input
-                          type="radio"
-                          name="agent-default-model"
-                          className="h-4 w-4 accent-primary disabled:cursor-not-allowed disabled:opacity-50"
-                          checked={model.is_default}
-                          disabled={!model.is_default && (!canPromote || promote.isPending)}
-                          aria-label={defaultReason(model)}
-                          title={defaultReason(model)}
-                          onChange={() => promote.mutate(model.id)}
-                        />
-                      )}
+                    <TableCell
+                      data-label="Default"
+                      className="text-center max-md:col-start-1 max-md:flex max-md:items-center max-md:text-sm"
+                    >
+                      {/* A label, so on a phone the word Default is part of a
+                          44 px target. The radio keeps its own aria-label. */}
+                      <label
+                        data-label="Default"
+                        className="inline-flex items-center gap-2 align-middle max-md:min-h-11 max-md:after:content-[attr(data-label)]"
+                      >
+                        {promoting ? (
+                          <Loader2
+                            className="mx-auto h-4 w-4 animate-spin text-text-3 max-md:mx-0"
+                            aria-hidden
+                          />
+                        ) : (
+                          // The row that already holds the default is left
+                          // enabled. A checked radio fires no change event when
+                          // it is clicked again, so nothing can happen, and a
+                          // disabled one is drawn desaturated by the browser
+                          // whatever the accent colour says: the current default
+                          // then reads as unselected, which is the one thing
+                          // this column exists to say.
+                          <input
+                            type="radio"
+                            name="agent-default-model"
+                            className="h-4 w-4 accent-brand disabled:cursor-not-allowed disabled:opacity-50 max-md:size-5"
+                            checked={model.is_default}
+                            disabled={!model.is_default && (!canPromote || promote.isPending)}
+                            aria-label={defaultReason(model)}
+                            title={defaultReason(model)}
+                            onChange={() => promote.mutate(model.id)}
+                          />
+                        )}
+                      </label>
                     </TableCell>
 
-                    <TableCell className="text-right">
+                    <TableCell className="text-right max-md:col-start-2 max-md:last:pr-0">
                       <div className="flex items-center justify-end gap-1">
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
+                          className="max-md:h-11"
                           disabled={testing}
                           onClick={() => test.mutate(model.id)}
                           title={
@@ -630,6 +669,7 @@ export function RegisteredModelsTable() {
                           type="button"
                           variant="ghost"
                           size="icon-sm"
+                          className="max-md:size-11"
                           aria-label={`Edit ${model.display_name}`}
                           title="Edit this model"
                           onClick={() => {
@@ -643,7 +683,7 @@ export function RegisteredModelsTable() {
                           type="button"
                           variant="ghost"
                           size="icon-sm"
-                          className="text-muted-foreground hover:text-destructive"
+                          className="text-text-3 hover:text-loss max-md:size-11"
                           aria-label={`Remove ${model.display_name}`}
                           title="Remove this model"
                           onClick={() => {
@@ -658,11 +698,14 @@ export function RegisteredModelsTable() {
                   </TableRow>
 
                   {detailOpen && hasDetail && (
-                    <TableRow className="bg-muted/40 hover:bg-muted/40">
-                      <TableCell colSpan={COLUMN_COUNT} className="whitespace-normal py-3">
+                    <TableRow className={cn('bg-raised hover:bg-raised max-md:block', ROW_RULE)}>
+                      <TableCell
+                        colSpan={COLUMN_COUNT}
+                        className="whitespace-normal py-3 max-md:block"
+                      >
                         <div className="space-y-2 text-xs leading-relaxed">
                           {rowError && (
-                            <p className="flex items-start gap-1.5 text-destructive">
+                            <p className="flex items-start gap-1.5 text-loss">
                               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                               <span>{rowError}</span>
                             </p>
@@ -674,7 +717,7 @@ export function RegisteredModelsTable() {
                                   ? `The provider answered in ${fresh.latency_ms} ms`
                                   : `The test failed after ${fresh.latency_ms} ms`}
                               </p>
-                              <p className="mt-0.5 break-words whitespace-pre-wrap text-muted-foreground">
+                              <p className="mt-0.5 break-words whitespace-pre-wrap text-text-2">
                                 {fresh.message}
                               </p>
                             </div>
@@ -687,13 +730,13 @@ export function RegisteredModelsTable() {
                                   ? ` ${relativeTime(model.last_tested_at)}`
                                   : ''}
                               </p>
-                              <p className="mt-0.5 break-words whitespace-pre-wrap text-muted-foreground">
+                              <p className="mt-0.5 break-words whitespace-pre-wrap text-text-2">
                                 {storedError}
                               </p>
                             </div>
                           )}
                           {model.base_url && (
-                            <p className="text-muted-foreground">
+                            <p className="text-text-2">
                               Endpoint <span className="font-mono">{model.base_url}</span>
                             </p>
                           )}
@@ -708,7 +751,7 @@ export function RegisteredModelsTable() {
         </Table>
       </div>
 
-      <p className="mt-2 max-w-4xl text-xs leading-relaxed text-muted-foreground">
+      <p className="max-w-4xl px-4 pt-2 pb-4 text-xs leading-relaxed text-text-3">
         The default model answers wherever no model is picked. It has to be enabled and to have
         passed a test, which for an engine is its safety test on the program installed now. An
         engine as the default answers new chats, chat apps, routines and the chart assistant; only
@@ -753,12 +796,12 @@ export function RegisteredModelsTable() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           {removing && models.length === 1 ? (
-            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm leading-relaxed text-amber-800 dark:text-amber-300">
+            <p className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-sm leading-relaxed text-foreground">
               This is the only model you have configured. Removing it leaves the agent unconfigured,
               and /agent goes back to the setup screen until another one is added and tested.
             </p>
           ) : removing?.is_default ? (
-            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm leading-relaxed text-amber-800 dark:text-amber-300">
+            <p className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-sm leading-relaxed text-foreground">
               This is the default model. The server hands the default to another enabled API model
               that has passed a test, and the agent is unconfigured until it has one.
             </p>
@@ -768,7 +811,7 @@ export function RegisteredModelsTable() {
             // full-screen overlay, so the row's own detail area is covered while
             // it is open and a refused delete would read as a button that did
             // nothing at all.
-            <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+            <p className="flex items-start gap-1.5 text-sm leading-relaxed text-loss">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>{rowErrors[removing.id]}</span>
             </p>
@@ -776,6 +819,7 @@ export function RegisteredModelsTable() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
               onClick={(event) => {
                 // The dialog closes itself on action; the row is only gone once
                 // the server says so, so the close is driven by the mutation.
@@ -797,7 +841,7 @@ function SignInNeeded({ sentence }: { sentence: string }) {
   return (
     <Link
       to={sectionPath('engines')}
-      className="mt-0.5 block text-xs text-amber-700 underline-offset-2 hover:underline dark:text-amber-400"
+      className="mt-0.5 block text-xs text-warning underline-offset-2 hover:underline"
     >
       {sentence}
     </Link>
@@ -960,7 +1004,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                 value={baseUrl}
                 onChange={(event) => setBaseUrl(event.target.value)}
               />
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-xs leading-relaxed text-text-3">
                 The server connects to this address. Changing it clears the test result and the
                 default status: the credentials were tested against the old endpoint and say nothing
                 about this one.
@@ -980,7 +1024,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
               />
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-xs leading-relaxed text-text-3">
                 {model.has_api_key
                   ? `Stored key ${model.api_key_fingerprint}, ${keySourceLabel(model)}. Leave this blank and it is kept exactly as it is.`
                   : 'No key is stored for this model yet, so it cannot be tested until one is.'}
@@ -989,7 +1033,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
           )}
 
           {onPlan && (
-            <p className="text-xs leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-relaxed text-text-3">
               This model runs on your ChatGPT plan, so it has no API key. Its credential is the
               sign-in in the ChatGPT plan section, and disconnecting there stops this model rather
               than anything typed here.
@@ -1010,7 +1054,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
                   <SelectItem value="model">This model only</SelectItem>
                 </SelectContent>
               </Select>
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-xs leading-relaxed text-text-3">
                 One key normally serves every model of a provider, so saving at that scope replaces
                 the credential the other {providerLabel(model.provider_kind)} models use as well.
                 Choose this model only for a second account with the same provider.
@@ -1073,7 +1117,7 @@ function EditModelDialog({ model, open, onOpenChange, onSaved }: EditModelDialog
           </div>
 
           {error && (
-            <p role="alert" className="flex items-start gap-1.5 text-sm text-destructive">
+            <p role="alert" className="flex items-start gap-1.5 text-sm text-loss">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>{error}</span>
             </p>
@@ -1114,7 +1158,7 @@ function ToggleRow({ id, label, hint, checked, onCheckedChange }: ToggleRowProps
         <Label htmlFor={id} className="cursor-pointer">
           {label}
         </Label>
-        <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
+        <p className="text-xs leading-relaxed text-text-3">{hint}</p>
       </div>
       <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} />
     </div>

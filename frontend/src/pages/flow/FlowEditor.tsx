@@ -8,7 +8,6 @@ import {
   type Edge,
   MiniMap,
   type Node,
-  Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -17,24 +16,22 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { showToast } from '@/utils/toast'
 import '@xyflow/react/dist/style.css'
+import '@/components/flow/flowCanvas.css'
 import {
+  AlertCircle,
   ArrowLeft,
-  BarChart3,
-  BookOpen,
+  CirclePlay,
   Download,
   FileJson,
   Home,
   Keyboard,
   Loader2,
-  LogOut,
-  Moon,
   MoreVertical,
   Pause,
   Play,
+  RefreshCw,
   Save,
-  Sun,
   Terminal,
-  Zap,
 } from 'lucide-react'
 import { authApi } from '@/api/auth'
 import {
@@ -48,6 +45,8 @@ import {
   updateWorkflow,
 } from '@/api/flow'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
+import { EditorAccount } from '@/components/flow/EditorAccount'
+import { EditorBrand, EditorStateShell, RULE } from '@/components/flow/EditorFrame'
 import { edgeTypes } from '@/components/flow/edges'
 // Import Flow components
 import { nodeTypes } from '@/components/flow/nodes'
@@ -58,6 +57,7 @@ import {
   type LogEntry,
   NodePalette,
 } from '@/components/flow/panels'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -72,10 +72,10 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/page-loader'
 import { Textarea } from '@/components/ui/textarea'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
 import { DEFAULT_NODE_DATA } from '@/lib/flow/constants'
@@ -85,6 +85,11 @@ import { useFlowWorkflowStore } from '@/stores/flowWorkflowStore'
 import { useThemeStore } from '@/stores/themeStore'
 
 let nodeId = 0
+
+// Below 1280 the band takes two 48 rows and its controls reach 36 to tap on a tablet; the
+// 40 band from 1280 keeps them at 28.
+const TABLET_BUTTON = 'md:max-xl:h-9 md:max-xl:px-[11px]'
+const TABLET_ICON = 'md:max-xl:size-9'
 
 /**
  * Fill in the output-variable name the config panel displays for a node that
@@ -567,22 +572,15 @@ function FlowEditorContent() {
   // Handle invalid ID - redirect to flow list
   if (!id || id === 'undefined' || Number.isNaN(Number(id))) {
     return (
-      <div className="flex h-screen flex-col bg-background text-foreground">
-        <div className="h-12 border-b border-border flex items-center px-2 bg-card/50">
-          <div className="flex items-center gap-2 px-2">
-            <img src="/images/android-chrome-192x192.png" alt="OpenAlgo" className="w-6 h-6" />
-            <span className="font-semibold text-sm">openalgo</span>
-          </div>
-          <div className="flex-1" />
-        </div>
-        <div className="flex-1 flex flex-col items-center justify-center gap-4">
-          <p className="text-muted-foreground">Invalid workflow ID</p>
-          <Button onClick={() => navigate('/flow')}>
-            <ArrowLeft className="mr-2 h-4 w-4" />
+      <EditorStateShell>
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6">
+          <p className="text-text-2 text-sm leading-5">Invalid workflow ID</p>
+          <Button className="max-md:h-11" onClick={() => navigate('/flow')}>
+            <ArrowLeft />
             Back to Workflows
           </Button>
         </div>
-      </div>
+      </EditorStateShell>
     )
   }
 
@@ -592,176 +590,219 @@ function FlowEditorContent() {
   // the name to the store default. Never render the canvas without its data.
   if (isError) {
     return (
-      <div className="flex h-screen flex-col bg-background text-foreground">
-        <div className="h-12 border-b border-border flex items-center px-2 bg-card/50">
-          <div className="flex items-center gap-2 px-2">
-            <img src="/images/android-chrome-192x192.png" alt="OpenAlgo" className="w-6 h-6" />
-            <span className="font-semibold text-sm">openalgo</span>
-          </div>
-          <div className="flex-1" />
-        </div>
-        <div className="flex-1 flex items-center justify-center">
-          <div className="max-w-md text-center space-y-4 px-6">
-            <h2 className="text-lg font-semibold">Could not load this workflow</h2>
-            <p className="text-sm text-muted-foreground">
+      <EditorStateShell>
+        <div className="flex flex-1 items-center justify-center">
+          <div className="flex max-w-md flex-col items-center px-6 text-center">
+            <AlertCircle className="text-loss size-6" aria-hidden="true" />
+            <h2 className="text-foreground pt-3 text-sm leading-5 font-medium">
+              Could not load this workflow
+            </h2>
+            <p className="text-text-2 pt-1 text-xs leading-4">
               {loadError instanceof Error ? loadError.message : 'The workflow could not be loaded.'}
             </p>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-text-2 pt-6 text-sm leading-5">
               Editing is disabled so the stored workflow is not overwritten.
             </p>
-            <div className="flex items-center justify-center gap-2">
-              <Button size="sm" onClick={() => refetch()}>
+            <div className="flex items-center justify-center gap-2 pt-3">
+              <Button size="sm" className="max-md:h-11" onClick={() => refetch()}>
+                <RefreshCw />
                 Retry
               </Button>
-              <Button variant="outline" size="sm" onClick={() => navigate('/flow')}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="max-md:h-11"
+                onClick={() => navigate('/flow')}
+              >
+                <ArrowLeft />
                 Back to workflows
               </Button>
             </div>
           </div>
         </div>
-      </div>
+      </EditorStateShell>
     )
   }
 
   if (isLoading) {
     return (
-      <div className="flex h-screen flex-col bg-background text-foreground">
-        {/* Top Header Bar */}
-        <div className="h-12 border-b border-border flex items-center px-2 bg-card/50">
-          <div className="flex items-center gap-2 px-2">
-            <img src="/images/android-chrome-192x192.png" alt="OpenAlgo" className="w-6 h-6" />
-            <span className="font-semibold text-sm">openalgo</span>
-          </div>
-          <div className="flex-1" />
+      <EditorStateShell>
+        <div className="text-text-3 flex flex-1 items-center justify-center">
+          <Spinner size={24} />
         </div>
-        <div className="flex-1 flex items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-        </div>
-      </div>
+      </EditorStateShell>
     )
   }
 
+  const runPending = executeMutation.isPending || saveMutation.isPending
+
+  // One cluster, drawn in the row each band layout gives it.
+  const accountProps = {
+    broker: user?.broker,
+    username: user?.username,
+    appMode,
+    mode,
+    isTogglingMode,
+    onModeToggle: handleModeToggle,
+    onThemeToggle: toggleMode,
+    profileMenuItems,
+    onNavigate: (href: string) => navigate(href),
+    onLogout: () => setShowLogoutDialog(true),
+  }
+
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
-      {/* Top Header Bar */}
-      <div className="h-12 border-b border-border flex items-center px-2 bg-card/50">
-        {/* Left: Logo */}
-        <div className="flex items-center gap-2 px-2">
-          <img src="/images/android-chrome-192x192.png" alt="OpenAlgo" className="w-6 h-6" />
-          <span className="font-semibold text-sm">openalgo</span>
+    <div className="bg-surface text-foreground flex h-screen flex-col">
+      <DraftTape />
+      {/* One 40 band from 1280: brand and Dashboard, the workflow, its actions, then the
+          account. Narrower, the account shares the first row with the brand and the
+          workflow and its actions take a second. The account is rendered once per layout,
+          each where it is drawn, so Tab and a screen reader follow the screen at every width;
+          the copy a layout hides is display:none, out of the tab order and the tree. */}
+      <header
+        className={cn(
+          'border-line bg-canvas flex shrink-0 flex-col border-b xl:h-10 xl:flex-row xl:items-center xl:gap-2 xl:px-3',
+          RULE
+        )}
+      >
+        <div
+          className={cn('border-line flex h-12 items-center gap-2 border-b px-3 xl:contents', RULE)}
+        >
+          {/* Left: Logo and the way home */}
+          <div className="flex shrink-0 items-center gap-3">
+            <EditorBrand />
+            <Button variant="ghost" size="sm" className={TABLET_BUTTON} asChild>
+              <Link to="/dashboard">
+                <Home />
+                Dashboard
+              </Link>
+            </Button>
+          </div>
+
+          {/* Right of the first row, below 1280: the account, as the app's header draws it */}
+          <EditorAccount className="ml-auto xl:hidden" {...accountProps} />
         </div>
 
-        {/* Center: Workflow Name */}
-        <div className="flex-1 flex items-center justify-center">
-          <span className="text-sm font-medium text-muted-foreground">Flow Editor</span>
-        </div>
-
-        {/* Right: Actions */}
-        <div className="flex items-center gap-2 px-2">
-          {/* Mode Badge */}
-          <Badge
-            variant={appMode === 'live' ? 'default' : 'secondary'}
-            className={cn(
-              'text-xs',
-              appMode === 'analyzer' && 'bg-purple-500 hover:bg-purple-600 text-white'
-            )}
+        {/* Workflow toolbar. Each part is its own item, so only the name input gives way (down
+            to 112) and the actions stay on screen from 768; narrower, the row scrolls. */}
+        <div className="flex h-12 min-w-0 items-center gap-2 overflow-x-auto px-3 xl:contents">
+          <span
+            aria-hidden="true"
+            className={cn('border-line mr-1 hidden h-5 border-l xl:block', RULE)}
+          />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={TABLET_ICON}
+            onClick={() => navigate('/flow')}
+            aria-label="Back to flows list"
           >
-            <span className="hidden sm:inline">
-              {appMode === 'live' ? 'Live Mode' : 'Analyze Mode'}
-            </span>
-            <span className="sm:hidden">{appMode === 'live' ? 'Live' : 'Analyze'}</span>
+            <ArrowLeft />
+          </Button>
+          <span className="text-text-3 hidden shrink-0 text-xs leading-4 md:inline">
+            Flow Editor<span aria-hidden="true"> /</span>
+          </span>
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="hover:border-edge focus:border-edge h-7 w-48 min-w-28 border-transparent bg-transparent px-2 text-sm font-medium md:max-xl:h-9 xl:w-60"
+          />
+          {isModified && (
+            <span className="text-warning shrink-0 text-xs leading-4 font-medium">Unsaved</span>
+          )}
+          {/* Whether this automation is live sits beside its name, one glance from the mode plate. */}
+          <Badge
+            variant={isActive ? 'status-done' : 'status-off'}
+            className="bg-raised shrink-0 px-2 py-0.5"
+          >
+            {isActive ? 'Workflow active' : 'Workflow inactive'}
           </Badge>
 
-          {/* Mode Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={handleModeToggle}
-            disabled={isTogglingMode}
-            title={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
-            aria-label={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
-          >
-            {isTogglingMode ? (
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-            ) : appMode === 'live' ? (
-              <Zap className="h-4 w-4" />
-            ) : (
-              <BarChart3 className="h-4 w-4" />
-            )}
-          </Button>
-
-          {/* Theme Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={toggleMode}
-            disabled={appMode !== 'live'}
-            title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-            aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-          >
-            {mode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
-
-          <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
-            <Link to="/dashboard">
-              <Home className="h-3.5 w-3.5 mr-1.5" />
-              Dashboard
-            </Link>
-          </Button>
-
-          {/* Profile Dropdown */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className={TABLET_BUTTON}
+              onClick={() => saveMutation.mutate()}
+              disabled={saveMutation.isPending || !isModified}
+            >
+              {saveMutation.isPending ? <Loader2 className="animate-spin" /> : <Save />}
+              Save
+            </Button>
+            {/* Run Now places orders in Live, so it sits in the open as an outline button,
+                never the primary. */}
+            <Button
+              variant="outline"
+              size="sm"
+              className={TABLET_BUTTON}
+              onClick={() => executeMutation.mutate()}
+              disabled={runPending}
+            >
+              {executeMutation.isPending ? <Loader2 className="animate-spin" /> : <CirclePlay />}
+              Run Now
+            </Button>
+            {isActive ? (
               <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 rounded-full bg-primary text-primary-foreground"
-                aria-label="Open profile menu"
+                variant="outline"
+                size="sm"
+                className={TABLET_BUTTON}
+                onClick={() => deactivateMutation.mutate()}
+                disabled={deactivateMutation.isPending || saveMutation.isPending}
               >
-                <span className="text-sm font-medium">
-                  {user?.username?.[0]?.toUpperCase() || 'O'}
-                </span>
+                {deactivateMutation.isPending ? <Loader2 className="animate-spin" /> : <Pause />}
+                Deactivate
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              {profileMenuItems.map((item) => (
-                <DropdownMenuItem
-                  key={item.href}
-                  onSelect={() => navigate(item.href)}
-                  className="cursor-pointer"
-                >
-                  <item.icon className="h-4 w-4 mr-2" />
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuItem asChild>
-                <a
-                  href="https://docs.openalgo.in"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2"
-                >
-                  <BookOpen className="h-4 w-4" />
-                  Docs
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => setShowLogoutDialog(true)}
-                className="text-destructive focus:text-destructive"
+            ) : (
+              <Button
+                size="sm"
+                className={TABLET_BUTTON}
+                onClick={() => activateMutation.mutate()}
+                disabled={activateMutation.isPending || saveMutation.isPending}
               >
-                <LogOut className="h-4 w-4 mr-2" />
-                Logout
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                {activateMutation.isPending ? <Loader2 className="animate-spin" /> : <Play />}
+                Activate
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className={TABLET_ICON}
+                  aria-label="Workflow actions"
+                >
+                  <MoreVertical />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onClick={() => setShowLogPanel(!showLogPanel)}>
+                  <Terminal />
+                  {showLogPanel ? 'Hide Logs' : 'Show Logs'}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={handleExport}>
+                  <Download />
+                  Export Workflow
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setShowReplaceDialog(true)}>
+                  <FileJson />
+                  Replace from JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link to="/flow/shortcuts">
+                    <Keyboard />
+                    Keyboard Shortcuts
+                  </Link>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
-      </div>
+
+        {/* Last in the 1280 band: the account, after the workflow's actions */}
+        <EditorAccount className="hidden xl:flex" {...accountProps} />
+      </header>
 
       <Dialog open={showReplaceDialog} onOpenChange={setShowReplaceDialog}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Replace from JSON</DialogTitle>
             <DialogDescription>
@@ -771,10 +812,15 @@ function FlowEditorContent() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2">
+            {/* A native file input, so the browser's own file picker opens; only its button
+                is drawn as an outline button. */}
             <input
               type="file"
               accept="application/json,.json"
-              className="text-xs"
+              className={cn(
+                'text-text-2 block w-full cursor-pointer text-xs',
+                'file:border-edge file:text-foreground file:hover:bg-raised file:mr-3 file:h-7 file:cursor-pointer file:rounded-md file:border file:border-solid file:bg-transparent file:px-[9px] file:text-xs file:font-medium max-md:file:h-11'
+              )}
               onChange={(e) => {
                 const file = e.target.files?.[0]
                 if (!file) return
@@ -793,22 +839,33 @@ function FlowEditorContent() {
               className="h-64 font-mono text-xs"
               placeholder='{ "name": "...", "nodes": [...], "edges": [...] }'
               value={replaceJson}
+              aria-invalid={replaceError ? true : undefined}
               onChange={(e) => {
                 setReplaceJson(e.target.value)
                 setReplaceError(null)
               }}
             />
-            {replaceError && <p className="text-xs text-destructive">{replaceError}</p>}
-            <p className="text-[10px] text-muted-foreground">
+            {replaceError && <p className="text-loss text-xs leading-4">{replaceError}</p>}
+            <p className="text-text-2 text-xs leading-4">
               Validated the same way as Import: a graph that could not run is rejected with the
               reason, rather than saved to fail later.
             </p>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowReplaceDialog(false)}>
+            <Button
+              variant="outline"
+              className="max-md:h-11"
+              onClick={() => setShowReplaceDialog(false)}
+            >
               Cancel
             </Button>
-            <Button onClick={handleReplaceFromJson} disabled={replaceBusy || !replaceJson.trim()}>
+            {/* It overwrites the graph, so the final button is solid danger. */}
+            <Button
+              variant="destructive"
+              className="max-md:h-11"
+              onClick={handleReplaceFromJson}
+              disabled={replaceBusy || !replaceJson.trim()}
+            >
               {replaceBusy ? 'Replacing...' : 'Replace'}
             </Button>
           </DialogFooter>
@@ -821,172 +878,62 @@ function FlowEditorContent() {
         onConfirm={handleLogout}
       />
 
-      {/* Workflow Toolbar */}
-      <div className="flex items-center justify-between border-b border-border bg-card px-4 py-2">
-        <div className="flex items-center gap-3">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => navigate('/flow')}
-            aria-label="Back to flows list"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="h-8 w-64 border-transparent bg-transparent px-2 font-medium hover:border-border focus:border-border"
-          />
-          {isModified && <span className="text-xs text-muted-foreground">Unsaved</span>}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending || !isModified}
-          >
-            {saveMutation.isPending ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="mr-2 h-4 w-4" />
-            )}
-            Save
-          </Button>
-          {isActive ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => deactivateMutation.mutate()}
-              disabled={deactivateMutation.isPending || saveMutation.isPending}
-            >
-              {deactivateMutation.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Pause className="mr-2 h-4 w-4" />
-              )}
-              Deactivate
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              onClick={() => activateMutation.mutate()}
-              disabled={activateMutation.isPending || saveMutation.isPending}
-            >
-              {activateMutation.isPending ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Play className="mr-2 h-4 w-4" />
-              )}
-              Activate
-            </Button>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Workflow actions">
-                <MoreVertical className="h-4 w-4" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                onClick={() => executeMutation.mutate()}
-                disabled={executeMutation.isPending || saveMutation.isPending}
-              >
-                Run Now
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setShowLogPanel(!showLogPanel)}>
-                <Terminal className="mr-2 h-4 w-4" />
-                {showLogPanel ? 'Hide Logs' : 'Show Logs'}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={handleExport}>
-                <Download className="mr-2 h-4 w-4" />
-                Export Workflow
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setShowReplaceDialog(true)}>
-                <FileJson className="mr-2 h-4 w-4" />
-                Replace from JSON
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link to="/flow/shortcuts">
-                  <Keyboard className="mr-2 h-4 w-4" />
-                  Keyboard Shortcuts
-                </Link>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-
       {/* Main content */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Node Palette - Left Sidebar */}
-        <div className="w-56 flex-shrink-0">
+        <div className="w-60 flex-shrink-0">
           <NodePalette onDragStart={handleDragStart} onAdd={handleAddNode} />
         </div>
 
-        {/* Canvas */}
-        <div ref={reactFlowWrapper} className="flex-1">
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            onNodeClick={handleNodeClick}
-            onEdgeClick={handleEdgeClick}
-            onPaneClick={handlePaneClick}
-            onDragOver={handleDragOver}
-            onDrop={handleDrop}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            fitView
-            fitViewOptions={{ maxZoom: 1 }}
-            snapToGrid
-            snapGrid={[16, 16]}
-            deleteKeyCode={null}
-            defaultEdgeOptions={{
-              type: 'insertable',
-              animated: true,
-            }}
-            connectionLineStyle={{ stroke: 'hsl(var(--primary))', strokeWidth: 2 }}
-            connectionRadius={30}
-            connectOnClick={true}
-          >
-            <Background gap={16} size={1} />
-            <Controls />
-            <MiniMap nodeStrokeWidth={3} pannable zoomable />
-            <Panel position="bottom-center" className="mb-4">
-              <div
-                className={cn(
-                  'flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm',
-                  isActive && 'border-green-500/30 bg-green-500/5'
-                )}
-              >
-                <div
-                  className={cn(
-                    'h-2 w-2 rounded-full',
-                    isActive ? 'bg-green-500' : 'bg-muted-foreground'
-                  )}
-                />
-                <span className="text-muted-foreground">
-                  {isActive ? 'Workflow active' : 'Workflow inactive'}
-                </span>
-              </div>
-            </Panel>
-          </ReactFlow>
+        <div className="flex min-w-0 flex-1 flex-col">
+          {/* Canvas */}
+          <div ref={reactFlowWrapper} className="flow-canvas min-h-0 flex-1">
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              onNodeClick={handleNodeClick}
+              onEdgeClick={handleEdgeClick}
+              onPaneClick={handlePaneClick}
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
+              nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              fitView
+              fitViewOptions={{ maxZoom: 1 }}
+              snapToGrid
+              snapGrid={[16, 16]}
+              deleteKeyCode={null}
+              defaultEdgeOptions={{
+                type: 'insertable',
+                animated: true,
+              }}
+              connectionLineStyle={{ stroke: 'var(--brand)', strokeWidth: 2 }}
+              connectionRadius={30}
+              connectOnClick={true}
+            >
+              <Background gap={16} size={1} color="var(--flow-dot)" />
+              <Controls />
+              <MiniMap nodeStrokeWidth={3} pannable zoomable />
+            </ReactFlow>
+          </div>
+
+          {/* Execution Log Panel - a dock under the canvas (when shown and no node is selected) */}
+          {showLogPanel && !selectedNodeId && (
+            <div className={cn('border-line h-40 shrink-0 border-t xl:h-50', RULE)}>
+              <ExecutionLogPanel
+                logs={executionLogs}
+                status={executionStatus}
+                onClose={() => setShowLogPanel(false)}
+              />
+            </div>
+          )}
         </div>
 
         {/* Config Panel - Right Sidebar (when node selected) */}
         {selectedNodeId && <ConfigPanel />}
-
-        {/* Execution Log Panel - Right Sidebar (when shown) */}
-        {showLogPanel && !selectedNodeId && (
-          <ExecutionLogPanel
-            logs={executionLogs}
-            status={executionStatus}
-            onClose={() => setShowLogPanel(false)}
-          />
-        )}
       </div>
     </div>
   )

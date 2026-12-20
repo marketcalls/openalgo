@@ -22,16 +22,21 @@ export function RunAllDaySwitch({
   onCheckedChange(checked: boolean): void
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
-      <div className="space-y-1">
+    <div className="border-line flex min-h-16 items-start justify-between gap-4 rounded-md border p-3 [--tw-border-style:var(--rule-style)] md:min-h-0">
+      <div className="flex min-w-0 flex-col gap-1">
         <Label htmlFor="run_24x7">Run 24/7</Label>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-text-2 text-xs leading-4">
           {checked
             ? 'The schedule never stops this strategy. It runs until you stop it, and if the script exits on its own it is started again at 00:00 IST.'
             : 'The strategy runs only between the start and stop time below, on the days you pick.'}
         </p>
       </div>
-      <Switch id="run_24x7" checked={checked} onCheckedChange={onCheckedChange} />
+      <Switch
+        id="run_24x7"
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        className="mt-0.5"
+      />
     </div>
   )
 }

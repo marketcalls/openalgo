@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Square,
   Sun,
@@ -32,6 +33,8 @@ import { Link, useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
 import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import {
   AlertDialog,
@@ -45,7 +48,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
@@ -84,7 +86,10 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { RULE } from '@/lib/classes'
 import { readJsonReply } from '@/lib/jsonReply'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -262,6 +267,47 @@ function getDateFromPreset(months: number): string {
   return d.toISOString().split('T')[0]
 }
 
+/** A job's status word with its dot: working is text-2, never the accent. */
+const JOB_STATUS_PILL = {
+  pending: 'status-working',
+  running: 'status-working',
+  paused: 'status-warning',
+  completed: 'status-done',
+  completed_with_errors: 'status-warning',
+  failed: 'status-failed',
+  cancelled: 'status-off',
+} as const
+
+function jobStatusPill(status: string) {
+  return JOB_STATUS_PILL[status as keyof typeof JOB_STATUS_PILL] ?? 'status-unknown'
+}
+
+/** The symbol search's suggestions under an add field. */
+function SymbolSuggestions({
+  results,
+  onPick,
+}: {
+  results: SearchResult[]
+  onPick: (result: SearchResult) => void
+}) {
+  return (
+    <div className="absolute top-full right-0 left-0 z-50 mt-1 max-h-60 overflow-auto rounded-md border border-line bg-popover shadow-overlay">
+      {results.map((result) => (
+        <div
+          key={`${result.symbol}-${result.exchange}`}
+          className="cursor-pointer px-3 py-2 hover:bg-raised max-md:py-2.5"
+          onClick={() => onPick(result)}
+        >
+          <div className="font-mono text-sm font-medium">{result.symbol}</div>
+          <div className="text-xs text-text-2">
+            {result.name} - {result.exchange}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function Historify() {
   const { appMode, toggleAppMode, mode, toggleMode, isTogglingMode } = useThemeStore()
   const { user, logout } = useAuthStore()
@@ -269,6 +315,10 @@ export default function Historify() {
   const profileMenuItems = useProfileMenuItems()
   const navigate = useNavigate()
   const [showLogoutDialog, setShowLogoutDialog] = useState(false)
+  // The Watchlist tab and its download bar are laid out differently on a
+  // phone; each part is mounted in the order it is drawn so Tab follows the screen.
+  // Below 768 the page is laid out for a phone.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   // Core state
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([])
@@ -909,27 +959,15 @@ export default function Historify() {
 
   const getScheduleStatusBadge = (schedule: Schedule) => {
     if (!schedule.is_enabled) {
-      return <Badge variant="secondary">Disabled</Badge>
+      return <Badge variant="status-off">Disabled</Badge>
     }
     if (schedule.is_paused) {
-      return (
-        <Badge variant="outline" className="border-yellow-500 text-yellow-600">
-          Paused
-        </Badge>
-      )
+      return <Badge variant="status-warning">Paused</Badge>
     }
     if (schedule.status === 'running') {
-      return (
-        <Badge variant="default" className="bg-blue-500">
-          Running
-        </Badge>
-      )
+      return <Badge variant="status-working">Running</Badge>
     }
-    return (
-      <Badge variant="default" className="bg-green-500">
-        Active
-      </Badge>
-    )
+    return <Badge variant="status-done">Active</Badge>
   }
 
   const formatScheduleFrequency = (schedule: Schedule) => {
@@ -1493,25 +1531,6 @@ export default function Historify() {
   //   })
   // }
 
-  const getJobStatusColor = (status: string) => {
-    switch (status) {
-      case 'running':
-        return 'bg-blue-500'
-      case 'paused':
-        return 'bg-yellow-500'
-      case 'completed':
-        return 'bg-green-500'
-      case 'completed_with_errors':
-        return 'bg-orange-500'
-      case 'failed':
-        return 'bg-red-500'
-      case 'cancelled':
-        return 'bg-gray-500'
-      default:
-        return 'bg-gray-400'
-    }
-  }
-
   const handleModeToggle = async () => {
     const result = await toggleAppMode()
     if (result.success) {
@@ -1534,174 +1553,479 @@ export default function Historify() {
     }
   }
 
-  // Render
-  return (
-    <div className="h-full flex flex-col bg-background">
-      {/* Header */}
-      <div className="border-b border-border bg-card/50">
-        <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
-          <div className="flex items-center gap-3">
-            <Database className="h-6 w-6 text-primary" />
-            <div>
-              <h1 className="text-lg font-semibold">Historify</h1>
-              <p className="text-xs text-muted-foreground hidden sm:block">
-                Historical Data Management
-              </p>
-            </div>
-          </div>
-
-          <div className="flex-1" />
-
-          {/* Stats Cards - Responsive */}
-          <div className="flex flex-wrap gap-2">
-            <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/50 rounded-lg">
-              <HardDrive className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm font-medium">{stats.database_size_mb.toFixed(1)} MB</span>
-            </div>
-            <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/50 rounded-lg">
-              <BarChart3 className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm font-medium">{stats.total_records.toLocaleString()}</span>
-            </div>
-            <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/50 rounded-lg">
-              <TrendingUp className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm font-medium">{stats.total_symbols}</span>
-            </div>
-          </div>
-
-          {/* Right Controls */}
-          <div className="flex items-center gap-2">
-            {/* Broker Badge */}
-            {user?.broker && (
-              <Badge variant="outline" className="text-xs font-medium">
-                {user.broker.toUpperCase()}
-              </Badge>
-            )}
-
-            {/* Mode Badge */}
-            <Badge
-              variant={appMode === 'live' ? 'default' : 'secondary'}
-              className={cn(
-                'text-xs cursor-pointer',
-                appMode === 'analyzer' && 'bg-purple-500 hover:bg-purple-600 text-white'
-              )}
-              onClick={handleModeToggle}
-            >
-              {appMode === 'live' ? (
-                <Zap className="h-3 w-3 mr-1" />
-              ) : (
-                <BarChart3 className="h-3 w-3 mr-1" />
-              )}
-              <span className="hidden sm:inline">
-                {appMode === 'live' ? 'Live Mode' : 'Analyze Mode'}
-              </span>
-              <span className="sm:hidden">{appMode === 'live' ? 'Live' : 'Analyze'}</span>
-            </Badge>
-
-            {/* Mode Toggle Button */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={handleModeToggle}
-              disabled={isTogglingMode}
-              title={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
-              aria-label={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
-            >
-              {isTogglingMode ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : appMode === 'live' ? (
-                <Zap className="h-4 w-4" />
-              ) : (
-                <BarChart3 className="h-4 w-4" />
-              )}
-            </Button>
-
-            {/* Theme Toggle */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={toggleMode}
-              disabled={appMode !== 'live'}
-              title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-              aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-            >
-              {mode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
-
-            {/* Charts Link - navigates with first available symbol */}
-            <Link
-              to={
-                watchlist.length > 0
-                  ? `/historify/charts/${watchlist[0].symbol}?exchange=${watchlist[0].exchange}&interval=D`
-                  : groupedCatalog.length > 0
-                    ? `/historify/charts/${groupedCatalog[0].symbol}?exchange=${groupedCatalog[0].exchange}&interval=D`
-                    : '/historify/charts'
-              }
-            >
-              <Button variant="outline" size="sm">
-                <LineChart className="h-4 w-4 mr-1" />
-                <span className="hidden sm:inline">Charts</span>
-              </Button>
-            </Link>
-
-            {/* Dashboard Link */}
-            <Link to="/dashboard">
-              <Button variant="outline" size="sm">
-                <Home className="h-4 w-4 mr-1" />
-                <span className="hidden sm:inline">Dashboard</span>
-              </Button>
-            </Link>
-
-            {/* Profile Menu */}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+  // The Watchlist tab's parts, each mounted once in the order it is drawn.
+  const watchlistSettings = (
+    <section className={cn('border-b border-line md:border-b-0', RULE)}>
+      <div
+        className={cn('flex min-h-11 items-center gap-2 border-b border-line px-3 xl:px-4', RULE)}
+      >
+        <Settings className="size-4 text-text-2 md:hidden" />
+        <h2 className="text-sm leading-5 font-semibold">Download Settings</h2>
+      </div>
+      <div className="space-y-4 px-3 py-3 xl:px-4">
+        {/* Date Range Quick Buttons */}
+        <div>
+          <Label className="mb-2 block text-sm text-text-2">Quick Date Range</Label>
+          <div className="flex rounded-md bg-raised p-0.5">
+            {DATE_PRESETS.map((preset) => {
+              const isSelected = startDate === getDateFromPreset(preset.months)
+              return (
                 <Button
+                  key={preset.label}
                   variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 rounded-full bg-primary text-primary-foreground"
-                  aria-label="Open profile menu"
+                  size="sm"
+                  className={cn(
+                    'min-w-0 flex-1 font-mono text-text-2 max-md:h-11',
+                    isSelected && 'bg-surface text-foreground shadow-xs hover:bg-surface'
+                  )}
+                  onClick={() => {
+                    setStartDate(getDateFromPreset(preset.months))
+                    setEndDate(new Date().toISOString().split('T')[0])
+                  }}
                 >
-                  <span className="text-sm font-medium">
-                    {user?.username?.[0]?.toUpperCase() || 'O'}
-                  </span>
+                  {preset.label}
                 </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                {profileMenuItems.map((item) => (
-                  <DropdownMenuItem
-                    key={item.href}
-                    onSelect={() => navigate(item.href)}
-                    className="cursor-pointer"
-                  >
-                    <item.icon className="h-4 w-4 mr-2" />
-                    {item.label}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuItem asChild>
-                  <a
-                    href="https://docs.openalgo.in"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2"
-                  >
-                    <BookOpen className="h-4 w-4" />
-                    Docs
-                  </a>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => setShowLogoutDialog(true)}
-                  className="text-destructive focus:text-destructive"
-                >
-                  <LogOut className="h-4 w-4 mr-2" />
-                  Logout
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              )
+            })}
           </div>
         </div>
+
+        {/* Custom Date Range */}
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label className="text-sm text-text-2">From</Label>
+            <Input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="mt-1 font-mono max-md:h-11"
+            />
+          </div>
+          <div>
+            <Label className="text-sm text-text-2">To</Label>
+            <Input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="mt-1 font-mono max-md:h-11"
+            />
+          </div>
+        </div>
+
+        {/* Interval Selection */}
+        <div>
+          <Label className="text-sm text-text-2">Interval</Label>
+          <Select value={selectedInterval} onValueChange={setSelectedInterval}>
+            <SelectTrigger className="mt-1 w-full max-md:data-[size=default]:h-11">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(historifyIntervals?.storage_intervals || ['1m', 'D']).map((int) => (
+                <SelectItem key={int} value={int}>
+                  {int === '1m' ? '1 Minute' : int === 'D' ? 'Daily' : int}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="mt-1 text-xs leading-4 text-text-3">
+            Other timeframes (5m, 15m, 30m, 1h) computed from 1m data
+          </p>
+        </div>
+
+        {/* Incremental Download Toggle */}
+        <div className="flex items-center justify-between gap-3 rounded-md border border-line p-3">
+          <div>
+            <Label className="font-medium">Incremental Download</Label>
+            <p className="text-xs leading-4 text-text-2">
+              Only download new data after last timestamp
+            </p>
+          </div>
+          <Switch checked={incrementalDownload} onCheckedChange={setIncrementalDownload} />
+        </div>
       </div>
+    </section>
+  )
+
+  const watchlistDownloadButton = (
+    <Button
+      className={cn(
+        'h-10 w-full max-md:h-11',
+        phone && watchlistSelectedSymbols.size === 0 && 'col-span-2'
+      )}
+      onClick={() => {
+        if (watchlistSelectedSymbols.size === 0) {
+          downloadWatchlist()
+        } else {
+          const selectedSymbols = watchlist
+            .filter((w) => watchlistSelectedSymbols.has(`${w.symbol}:${w.exchange}`))
+            .map((w) => ({ symbol: w.symbol, exchange: w.exchange }))
+          createDownloadJob(selectedSymbols, 'watchlist')
+        }
+      }}
+      disabled={watchlist.length === 0}
+    >
+      <DownloadCloud />
+      {watchlistSelectedSymbols.size > 0
+        ? `Download Selected (${watchlistSelectedSymbols.size})`
+        : `Download All (${watchlist.length})`}
+    </Button>
+  )
+  const watchlistClearSelection =
+    watchlistSelectedSymbols.size > 0 ? (
+      <Button
+        variant="outline"
+        className="w-full max-md:h-11"
+        onClick={() => setWatchlistSelectedSymbols(new Set())}
+      >
+        Clear Selection
+      </Button>
+    ) : null
+
+  // Download Buttons: stacked under the settings from 768; on a phone one bar
+  // pinned to the bottom, with Clear Selection beside the primary.
+  const watchlistDownload = phone ? (
+    <div
+      className={cn(
+        'sticky bottom-0 z-10 mt-auto grid grid-cols-2 gap-2 border-t border-line bg-surface p-3',
+        RULE
+      )}
+    >
+      {watchlistClearSelection}
+      {watchlistDownloadButton}
+    </div>
+  ) : (
+    <div className="space-y-2 px-3 pb-3 xl:px-4">
+      {watchlistDownloadButton}
+      {watchlistClearSelection}
+    </div>
+  )
+
+  // The title wraps above its buttons when a selection leaves no room beside them.
+  const watchlistHeader = (
+    <div
+      className={cn(
+        'flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5 xl:px-4',
+        RULE
+      )}
+    >
+      <h2 className="flex items-center gap-2 text-sm leading-5 font-semibold">
+        Symbols
+        <Badge variant="count">{watchlist.length}</Badge>
+        {watchlistSelectedSymbols.size > 0 && (
+          <Badge variant="accent">{watchlistSelectedSymbols.size} selected</Badge>
+        )}
+      </h2>
+      <div className="ml-auto flex gap-2">
+        {watchlistSelectedSymbols.size > 0 && (
+          <Button
+            variant="danger-outline"
+            size="sm"
+            onClick={() => setBulkWatchlistDeleteDialogOpen(true)}
+            className="max-md:h-11 max-md:text-sm"
+          >
+            <Trash2 />
+            Delete ({watchlistSelectedSymbols.size})
+          </Button>
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          className="max-md:h-11 max-md:px-[15px] max-md:text-sm"
+          onClick={() => {
+            if (watchlistSelectedSymbols.size === watchlist.length) {
+              setWatchlistSelectedSymbols(new Set())
+            } else {
+              setWatchlistSelectedSymbols(
+                new Set(watchlist.map((w) => `${w.symbol}:${w.exchange}`))
+              )
+            }
+          }}
+        >
+          {watchlistSelectedSymbols.size === watchlist.length ? 'Deselect All' : 'Select All'}
+        </Button>
+      </div>
+    </div>
+  )
+
+  const watchlistAddRow = (
+    <div className={cn('border-b border-line px-3 py-2.5 xl:px-4', RULE)}>
+      <div className="flex flex-col gap-2 lg:flex-row">
+        <div className="relative flex-1" ref={searchContainerRef}>
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
+          <Input
+            placeholder="Search symbol to add..."
+            value={newSymbol}
+            onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
+            className="pl-8 max-md:h-11"
+          />
+          {showSearchResults && searchResults.length > 0 && (
+            <SymbolSuggestions
+              results={searchResults}
+              onPick={(result) => {
+                setNewSymbol(result.symbol)
+                setNewExchange(result.exchange)
+                setShowSearchResults(false)
+              }}
+            />
+          )}
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 lg:flex">
+          <Select value={newExchange} onValueChange={setNewExchange}>
+            <SelectTrigger className="w-full font-mono max-md:data-[size=default]:h-11 lg:w-28">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {exchanges.map((ex) => (
+                <SelectItem key={ex} value={ex} className="font-mono">
+                  {ex}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button variant="secondary" onClick={addToWatchlist} className="max-md:h-11">
+            <Plus />
+            Add
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setBulkAddDialogOpen(true)}
+            className="max-md:h-11"
+          >
+            <ListPlus />
+            Bulk
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+
+  const watchlistTable = (
+    <ScrollArea className="md:min-h-0 md:flex-1">
+      <Table className="md:[&_td]:py-0.5">
+        <TableHeader className="max-md:sr-only max-md:focus-within:not-sr-only">
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="w-10">
+              <Checkbox
+                checked={watchlistSelectedSymbols.size === watchlist.length && watchlist.length > 0}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    setWatchlistSelectedSymbols(
+                      new Set(watchlist.map((w) => `${w.symbol}:${w.exchange}`))
+                    )
+                  } else {
+                    setWatchlistSelectedSymbols(new Set())
+                  }
+                }}
+              />
+            </TableHead>
+            <TableHead>Symbol</TableHead>
+            <TableHead className="hidden sm:table-cell">Exchange</TableHead>
+            <TableHead className="hidden md:table-cell">Added</TableHead>
+            <TableHead className="w-20 text-right">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {watchlist.length === 0 ? (
+            <TableRow className="hover:bg-transparent">
+              <TableCell colSpan={5} className="py-12 text-center text-text-2">
+                <Target className="mx-auto mb-3 size-6 text-text-3" />
+                <p className="text-sm font-medium text-foreground">No symbols in watchlist</p>
+                <p className="mt-1 text-sm">Add symbols using the search above</p>
+              </TableCell>
+            </TableRow>
+          ) : (
+            watchlist.map((item) => (
+              <TableRow
+                key={item.id}
+                data-state={
+                  watchlistSelectedSymbols.has(`${item.symbol}:${item.exchange}`)
+                    ? 'selected'
+                    : undefined
+                }
+              >
+                <TableCell className="max-md:py-2">
+                  <Checkbox
+                    checked={watchlistSelectedSymbols.has(`${item.symbol}:${item.exchange}`)}
+                    onCheckedChange={() => {
+                      setWatchlistSelectedSymbols((prev) => {
+                        const next = new Set(prev)
+                        const key = `${item.symbol}:${item.exchange}`
+                        if (next.has(key)) next.delete(key)
+                        else next.add(key)
+                        return next
+                      })
+                    }}
+                  />
+                </TableCell>
+                <TableCell className="font-mono font-medium max-md:py-2">
+                  {item.symbol}
+                  <span className="block text-xs font-normal text-text-3 sm:hidden">
+                    ({item.exchange})
+                  </span>
+                </TableCell>
+                <TableCell className="hidden sm:table-cell">
+                  <Badge variant="outline" className="font-mono">
+                    {item.exchange}
+                  </Badge>
+                </TableCell>
+                <TableCell className="hidden font-mono text-text-2 md:table-cell">
+                  {new Date(item.added_at).toLocaleDateString()}
+                </TableCell>
+                <TableCell className="max-md:py-1">
+                  <div className="flex items-center justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-text-2 max-md:size-11"
+                      asChild
+                      title="View chart"
+                      aria-label="View chart"
+                    >
+                      <Link
+                        to={`/historify/charts/${item.symbol}?exchange=${item.exchange}&interval=D`}
+                      >
+                        <LineChart />
+                      </Link>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-loss hover:text-loss max-md:size-11"
+                      onClick={() => removeFromWatchlist(item.symbol, item.exchange)}
+                      title="Remove from watchlist"
+                      aria-label={`Remove ${item.symbol} from watchlist`}
+                    >
+                      <X />
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))
+          )}
+        </TableBody>
+      </Table>
+    </ScrollArea>
+  )
+
+  // Render
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-surface">
+      {/* The page draws no app frame, so it draws the Analyzer tape itself. */}
+      <DraftTape />
+      {/* Header: the page's own title and account controls, then its band */}
+      <header
+        className={cn(
+          'flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-canvas px-3 py-1 xl:px-4',
+          RULE
+        )}
+      >
+        <h1 className="flex-auto text-base leading-6 font-semibold">Historify</h1>
+
+        {/* Right Controls */}
+        <div className="ml-auto flex items-center gap-1 md:gap-2">
+          {/* Broker Badge */}
+          {user?.broker && (
+            <Badge variant="outline" className="font-mono">
+              {user.broker.toUpperCase()}
+            </Badge>
+          )}
+
+          {/* Mode Badge */}
+          <Badge
+            className={cn(MODE_PLATE, 'h-6 cursor-pointer px-2 hover:bg-ink/88')}
+            onClick={handleModeToggle}
+          >
+            <span className="hidden sm:inline">
+              {appMode === 'live' ? 'Live Mode' : 'Analyze Mode'}
+            </span>
+            <span className="sm:hidden">{appMode === 'live' ? 'Live' : 'Analyze'}</span>
+          </Badge>
+
+          {/* Mode Toggle Button */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="max-md:size-11"
+            onClick={handleModeToggle}
+            disabled={isTogglingMode}
+            title={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
+            aria-label={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
+          >
+            {isTogglingMode ? (
+              <Loader2 className="animate-spin" />
+            ) : appMode === 'live' ? (
+              <Zap />
+            ) : (
+              <BarChart3 />
+            )}
+          </Button>
+
+          {/* Theme Toggle */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="max-md:size-11"
+            onClick={toggleMode}
+            disabled={appMode !== 'live'}
+            title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+            aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+          >
+            {mode === 'light' ? <Sun /> : <Moon />}
+          </Button>
+
+          {/* Dashboard Link */}
+          <Link to="/dashboard">
+            <Button variant="outline" className="max-md:h-11 max-sm:w-11 max-sm:px-0">
+              <Home />
+              <span className="hidden sm:inline">Dashboard</span>
+            </Button>
+          </Link>
+
+          {/* Profile Menu */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="group rounded-full hover:bg-transparent active:bg-transparent data-[state=open]:bg-transparent max-md:size-11"
+                aria-label="Open profile menu"
+              >
+                <span className="flex size-7 items-center justify-center rounded-full bg-ink text-xs leading-4 font-semibold text-on-ink uppercase outline-brand outline-offset-2 group-hover:bg-ink/88 group-data-[state=open]:outline-2">
+                  {user?.username?.[0]?.toUpperCase() || 'O'}
+                </span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              {profileMenuItems.map((item) => (
+                <DropdownMenuItem
+                  key={item.href}
+                  onSelect={() => navigate(item.href)}
+                  className="cursor-pointer"
+                >
+                  <item.icon className="size-4" />
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuItem asChild>
+                <a
+                  href="https://docs.openalgo.in"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2"
+                >
+                  <BookOpen className="size-4" />
+                  Docs
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onClick={() => setShowLogoutDialog(true)}>
+                <LogOut className="size-4" />
+                Logout
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
 
       <LogoutConfirmDialog
         open={showLogoutDialog}
@@ -1709,44 +2033,99 @@ export default function Historify() {
         onConfirm={handleLogout}
       />
 
+      {/* Band: the sub-line, the stats and Charts */}
+      <div
+        className={cn(
+          'flex min-h-12 shrink-0 items-center gap-3 border-b border-line px-3 py-1.5 md:gap-4 xl:px-4',
+          RULE
+        )}
+      >
+        <p className="shrink-0 text-sm leading-5 text-text-2 max-sm:hidden">
+          Historical Data Management
+        </p>
+        <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line max-sm:hidden" />
+
+        {/* Stats */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-1">
+          <span className="flex items-center gap-1.5">
+            <HardDrive className="size-4 text-text-3" />
+            <span className="font-mono text-sm font-medium">
+              {stats.database_size_mb.toFixed(1)} MB
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <BarChart3 className="size-4 text-text-3" />
+            <span className="font-mono text-sm font-medium">
+              {stats.total_records.toLocaleString()}
+            </span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <TrendingUp className="size-4 text-text-3" />
+            <span className="font-mono text-sm font-medium">{stats.total_symbols}</span>
+          </span>
+        </div>
+
+        {/* Charts Link - navigates with first available symbol */}
+        <Link
+          to={
+            watchlist.length > 0
+              ? `/historify/charts/${watchlist[0].symbol}?exchange=${watchlist[0].exchange}&interval=D`
+              : groupedCatalog.length > 0
+                ? `/historify/charts/${groupedCatalog[0].symbol}?exchange=${groupedCatalog[0].exchange}&interval=D`
+                : '/historify/charts'
+          }
+          className="shrink-0"
+        >
+          <Button variant="outline" className="max-md:h-11 max-sm:w-11 max-sm:px-0">
+            <LineChart />
+            <span className="hidden sm:inline">Charts</span>
+          </Button>
+        </Link>
+      </div>
+
       {/* Main Content */}
-      <div className="flex-1 overflow-hidden">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="h-full flex flex-col">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <Tabs
+          value={activeTab}
+          onValueChange={setActiveTab}
+          className="flex min-h-0 flex-1 flex-col gap-0"
+        >
           {/* Tab Navigation - Scrollable on mobile */}
-          <div className="border-b border-border px-4 overflow-x-auto">
-            <TabsList className="h-10 bg-transparent w-max min-w-full sm:w-auto">
-              <TabsTrigger value="watchlist" className="gap-1.5 data-[state=active]:bg-muted">
-                <Target className="h-4 w-4" />
+          <div
+            className={cn(
+              'shrink-0 overflow-x-auto border-b border-line px-1 [scrollbar-width:none] xl:px-2',
+              RULE
+            )}
+          >
+            <TabsList className="h-10 w-max border-b-0 max-md:h-11">
+              <TabsTrigger value="watchlist" className="flex-none">
+                <Target />
                 <span className="hidden sm:inline">Watchlist</span>
                 <span className="sm:hidden">Watch</span>
-                {watchlist.length > 0 && (
-                  <Badge variant="secondary" className="ml-1 h-5 min-w-5 text-xs">
-                    {watchlist.length}
-                  </Badge>
-                )}
+                {watchlist.length > 0 && <Badge variant="count">{watchlist.length}</Badge>}
               </TabsTrigger>
-              <TabsTrigger value="scheduler" className="gap-1.5 data-[state=active]:bg-muted">
-                <RefreshCw className="h-4 w-4" />
+              <TabsTrigger value="scheduler" className="flex-none">
+                <RefreshCw />
                 <span className="hidden sm:inline">Scheduler</span>
                 <span className="sm:hidden">Sched</span>
                 {schedules.filter((s) => s.is_enabled && !s.is_paused).length > 0 && (
-                  <Badge variant="default" className="ml-1 h-5 min-w-5 text-xs bg-green-500">
+                  <Badge variant="count" className="bg-profit-soft text-profit">
                     {schedules.filter((s) => s.is_enabled && !s.is_paused).length}
                   </Badge>
                 )}
               </TabsTrigger>
-              <TabsTrigger value="jobs" className="gap-1.5 data-[state=active]:bg-muted">
-                <DownloadCloud className="h-4 w-4" />
+              <TabsTrigger value="jobs" className="flex-none">
+                <DownloadCloud />
                 <span className="hidden sm:inline">Download Jobs</span>
                 <span className="sm:hidden">Jobs</span>
                 {jobs.filter((j) => j.status === 'running' || j.status === 'paused').length > 0 && (
-                  <Badge variant="default" className="ml-1 h-5 min-w-5 text-xs bg-blue-500">
+                  <Badge variant="count" className="bg-info/16 text-info">
                     {jobs.filter((j) => j.status === 'running' || j.status === 'paused').length}
                   </Badge>
                 )}
               </TabsTrigger>
-              <TabsTrigger value="catalog" className="gap-1.5 data-[state=active]:bg-muted">
-                <Database className="h-4 w-4" />
+              <TabsTrigger value="catalog" className="flex-none">
+                <Database />
                 <span className="hidden sm:inline">Export/Import</span>
                 <span className="sm:hidden">Export</span>
               </TabsTrigger>
@@ -1754,1054 +2133,781 @@ export default function Historify() {
           </div>
 
           {/* Tab Content */}
-          <div className="flex-1 overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-hidden">
             {/* Export/Import Tab */}
-            <TabsContent value="catalog" className="h-full m-0 p-4 overflow-auto">
-              <div className="space-y-4">
-                {/* Quick Add Symbol */}
-                <Card>
-                  <CardContent className="p-4">
-                    <div className="flex flex-col sm:flex-row gap-3">
-                      <div className="flex-1 relative" ref={searchContainerRef}>
-                        <Input
-                          placeholder="Quick add symbol to watchlist..."
-                          value={newSymbol}
-                          onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
-                          className="h-9"
-                        />
-                        {showSearchResults && searchResults.length > 0 && (
-                          <div className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-lg z-50 max-h-60 overflow-auto">
-                            {searchResults.map((result) => (
-                              <div
-                                key={`${result.symbol}-${result.exchange}`}
-                                className="px-3 py-2 hover:bg-muted cursor-pointer"
-                                onClick={() => {
-                                  setNewSymbol(result.symbol)
-                                  setNewExchange(result.exchange)
-                                  setShowSearchResults(false)
-                                }}
-                              >
-                                <div className="font-medium">{result.symbol}</div>
-                                <div className="text-xs text-muted-foreground">
-                                  {result.name} - {result.exchange}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      <Select value={newExchange} onValueChange={setNewExchange}>
-                        <SelectTrigger className="w-full sm:w-28 h-9">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {exchanges.map((ex) => (
-                            <SelectItem key={ex} value={ex}>
-                              {ex}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button onClick={addToWatchlist} className="h-9" size="sm">
-                        <Plus className="h-4 w-4 mr-1" />
-                        Add to Watchlist
-                      </Button>
-                      <Button
-                        variant="outline"
-                        onClick={() => setBulkAddDialogOpen(true)}
-                        className="h-9"
-                        size="sm"
-                      >
-                        <ListPlus className="h-4 w-4 mr-1" />
-                        Bulk
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* Filters */}
-                <Card>
-                  <CardContent className="p-4">
-                    <div className="flex flex-col sm:flex-row gap-3">
-                      <div className="flex-1">
-                        <Input
-                          placeholder="Filter symbols..."
-                          value={catalogFilter.search}
-                          onChange={(e) =>
-                            setCatalogFilter((prev) => ({ ...prev, search: e.target.value }))
-                          }
-                          className="h-9"
-                        />
-                      </div>
-                      <Select
-                        value={catalogFilter.exchange || '__all__'}
-                        onValueChange={(v) =>
-                          setCatalogFilter((prev) => ({ ...prev, exchange: v }))
-                        }
-                      >
-                        <SelectTrigger className="w-full sm:w-32 h-9">
-                          <SelectValue placeholder="Exchange" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">All</SelectItem>
-                          {exchanges.map((ex) => (
-                            <SelectItem key={ex} value={ex}>
-                              {ex}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Select
-                        value={catalogFilter.interval || '__all__'}
-                        onValueChange={(v) =>
-                          setCatalogFilter((prev) => ({ ...prev, interval: v }))
-                        }
-                      >
-                        <SelectTrigger
-                          className="w-full sm:w-32 h-9"
-                          title="Filter symbols that have this interval"
-                        >
-                          <SelectValue placeholder="Has Interval" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">All Intervals</SelectItem>
-                          {(historifyIntervals?.storage_intervals || ['1m', 'D']).map((int) => (
-                            <SelectItem key={int} value={int}>
-                              Has {int}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <div className="flex gap-2">
-                        {catalogSelectedSymbols.size > 0 && (
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => setBulkDeleteDialogOpen(true)}
-                            className="h-9"
-                          >
-                            <Trash2 className="h-4 w-4 mr-1" />
-                            Delete ({catalogSelectedSymbols.size})
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setExportDialogOpen(true)}
-                          disabled={catalog.length === 0}
-                          className="h-9"
-                        >
-                          <FileDown className="h-4 w-4 mr-1" />
-                          Export
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setUploadDialogOpen(true)}
-                          className="h-9"
-                        >
-                          <Upload className="h-4 w-4 mr-1" />
-                          Import
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* Catalog Table - Grouped by Symbol */}
-                <Card>
-                  <ScrollArea className="h-[calc(100vh-380px)]">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead className="w-10">
-                            <Checkbox
-                              checked={
-                                catalogSelectedSymbols.size === filteredGroupedCatalog.length &&
-                                filteredGroupedCatalog.length > 0
-                              }
-                              onCheckedChange={(checked) => {
-                                if (checked) {
-                                  setCatalogSelectedSymbols(
-                                    new Set(
-                                      filteredGroupedCatalog.map((c) => `${c.symbol}:${c.exchange}`)
-                                    )
-                                  )
-                                } else {
-                                  setCatalogSelectedSymbols(new Set())
-                                }
-                              }}
-                            />
-                          </TableHead>
-                          <TableHead>Symbol</TableHead>
-                          <TableHead className="hidden sm:table-cell">Exchange</TableHead>
-                          <TableHead>Available Intervals</TableHead>
-                          <TableHead className="text-right hidden sm:table-cell">
-                            Total Records
-                          </TableHead>
-                          <TableHead className="hidden md:table-cell">Date Range</TableHead>
-                          <TableHead className="w-20"></TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {filteredGroupedCatalog.length === 0 ? (
-                          <TableRow>
-                            <TableCell
-                              colSpan={7}
-                              className="text-center py-8 text-muted-foreground"
-                            >
-                              No data available. Add symbols to watchlist and download data.
-                            </TableCell>
-                          </TableRow>
-                        ) : (
-                          filteredGroupedCatalog.map((item) => (
-                            <TableRow key={`${item.symbol}-${item.exchange}`}>
-                              <TableCell>
-                                <Checkbox
-                                  checked={catalogSelectedSymbols.has(
-                                    `${item.symbol}:${item.exchange}`
-                                  )}
-                                  onCheckedChange={() =>
-                                    toggleCatalogSymbol(item.symbol, item.exchange)
-                                  }
-                                />
-                              </TableCell>
-                              <TableCell className="font-medium">
-                                <div>
-                                  {item.symbol}
-                                  <span className="sm:hidden text-xs text-muted-foreground ml-1">
-                                    ({item.exchange})
-                                  </span>
-                                </div>
-                              </TableCell>
-                              <TableCell className="hidden sm:table-cell">
-                                <Badge variant="outline">{item.exchange}</Badge>
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-wrap gap-1">
-                                  {item.intervals.map((int) => (
-                                    <Badge
-                                      key={int.interval}
-                                      variant={
-                                        int.interval === '1m'
-                                          ? 'default'
-                                          : int.interval === 'D'
-                                            ? 'secondary'
-                                            : 'outline'
-                                      }
-                                      className="text-xs cursor-pointer hover:bg-primary/80"
-                                      title={`${int.record_count.toLocaleString()} records (${int.first_date} - ${int.last_date})`}
-                                      onClick={() => {
-                                        // Navigate to charts with this interval
-                                        window.location.href = `/historify/charts/${item.symbol}?exchange=${item.exchange}&interval=${int.interval}`
-                                      }}
-                                    >
-                                      {int.interval}
-                                      <span className="ml-1 opacity-70">
-                                        {int.record_count > 1000
-                                          ? `${Math.round(int.record_count / 1000)}k`
-                                          : int.record_count}
-                                      </span>
-                                    </Badge>
-                                  ))}
-                                </div>
-                              </TableCell>
-                              <TableCell className="text-right hidden sm:table-cell">
-                                {item.total_records.toLocaleString()}
-                              </TableCell>
-                              <TableCell className="hidden md:table-cell text-muted-foreground text-sm">
-                                {item.earliest_date} - {item.latest_date}
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex gap-1">
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7"
-                                    asChild
-                                    aria-label={`View ${item.symbol} chart`}
-                                  >
-                                    <Link
-                                      to={`/historify/charts/${item.symbol}?exchange=${item.exchange}&interval=${item.intervals[0]?.interval || 'D'}`}
-                                    >
-                                      <LineChart className="h-3.5 w-3.5" />
-                                    </Link>
-                                  </Button>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-7 w-7 text-destructive hover:text-destructive"
-                                    onClick={() => {
-                                      setDeleteTarget({
-                                        symbol: item.symbol,
-                                        exchange: item.exchange,
-                                      })
-                                      setDeleteDialogOpen(true)
-                                    }}
-                                    aria-label={`Delete ${item.symbol} from watchlist`}
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </Button>
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          ))
-                        )}
-                      </TableBody>
-                    </Table>
-                  </ScrollArea>
-                </Card>
-              </div>
-            </TabsContent>
-
-            {/* Watchlist Tab - Two Column Layout */}
-            <TabsContent value="watchlist" className="h-full m-0 p-4 overflow-auto">
-              {/* Add Symbol Row */}
-              <Card className="mb-4">
-                <CardContent className="p-4">
-                  <div className="flex flex-col sm:flex-row gap-3">
-                    <div className="flex-1 relative" ref={searchContainerRef}>
-                      <Input
-                        placeholder="Search symbol to add..."
-                        value={newSymbol}
-                        onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
-                        className="h-9"
+            <TabsContent
+              value="catalog"
+              className="m-0 flex h-full min-h-0 flex-col overflow-auto md:overflow-hidden"
+            >
+              {/* Quick Add Symbol */}
+              <div className={cn('shrink-0 border-b border-line px-3 py-2.5 xl:px-4', RULE)}>
+                <div className="flex flex-col gap-2 md:flex-row md:items-center">
+                  <div className="relative md:w-[340px]" ref={searchContainerRef}>
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
+                    <Input
+                      placeholder="Quick add symbol to watchlist..."
+                      value={newSymbol}
+                      onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
+                      className="pl-8 max-md:h-11"
+                    />
+                    {showSearchResults && searchResults.length > 0 && (
+                      <SymbolSuggestions
+                        results={searchResults}
+                        onPick={(result) => {
+                          setNewSymbol(result.symbol)
+                          setNewExchange(result.exchange)
+                          setShowSearchResults(false)
+                        }}
                       />
-                      {showSearchResults && searchResults.length > 0 && (
-                        <div className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-md shadow-lg z-50 max-h-60 overflow-auto">
-                          {searchResults.map((result) => (
-                            <div
-                              key={`${result.symbol}-${result.exchange}`}
-                              className="px-3 py-2 hover:bg-muted cursor-pointer"
-                              onClick={() => {
-                                setNewSymbol(result.symbol)
-                                setNewExchange(result.exchange)
-                                setShowSearchResults(false)
-                              }}
-                            >
-                              <div className="font-medium">{result.symbol}</div>
-                              <div className="text-xs text-muted-foreground">
-                                {result.name} - {result.exchange}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 md:flex">
                     <Select value={newExchange} onValueChange={setNewExchange}>
-                      <SelectTrigger className="w-full sm:w-28 h-9">
+                      <SelectTrigger className="w-full font-mono max-md:data-[size=default]:h-11 md:w-28">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         {exchanges.map((ex) => (
-                          <SelectItem key={ex} value={ex}>
+                          <SelectItem key={ex} value={ex} className="font-mono">
                             {ex}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
-                    <Button onClick={addToWatchlist} className="h-9">
-                      <Plus className="h-4 w-4 mr-1" />
-                      Add
+                    <Button onClick={addToWatchlist} className="max-md:h-11">
+                      <Plus />
+                      Add to Watchlist
                     </Button>
                     <Button
                       variant="outline"
                       onClick={() => setBulkAddDialogOpen(true)}
-                      className="h-9"
+                      className="max-md:h-11"
                     >
-                      <ListPlus className="h-4 w-4 mr-1" />
+                      <ListPlus />
                       Bulk
                     </Button>
                   </div>
-                </CardContent>
-              </Card>
-
-              {/* Two Column Layout */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-[calc(100vh-240px)]">
-                {/* Left Column - Download Settings */}
-                <Card className="flex flex-col">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="text-base flex items-center gap-2">
-                      <Settings className="h-4 w-4" />
-                      Download Settings
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="flex-1 overflow-auto">
-                    <div className="space-y-4">
-                      {/* Date Range Quick Buttons */}
-                      <div>
-                        <Label className="text-sm text-muted-foreground mb-2 block">
-                          Quick Date Range
-                        </Label>
-                        <div className="flex flex-wrap gap-2">
-                          {DATE_PRESETS.map((preset) => {
-                            const isSelected = startDate === getDateFromPreset(preset.months)
-                            return (
-                              <Button
-                                key={preset.label}
-                                variant={isSelected ? 'default' : 'outline'}
-                                size="sm"
-                                className={cn(
-                                  'h-8 min-w-[3rem]',
-                                  isSelected &&
-                                    'ring-2 ring-primary ring-offset-2 ring-offset-background'
-                                )}
-                                onClick={() => {
-                                  setStartDate(getDateFromPreset(preset.months))
-                                  setEndDate(new Date().toISOString().split('T')[0])
-                                }}
-                              >
-                                {preset.label}
-                              </Button>
-                            )
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Custom Date Range */}
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <Label className="text-sm text-muted-foreground">From</Label>
-                          <Input
-                            type="date"
-                            value={startDate}
-                            onChange={(e) => setStartDate(e.target.value)}
-                            className="h-9 mt-1"
-                          />
-                        </div>
-                        <div>
-                          <Label className="text-sm text-muted-foreground">To</Label>
-                          <Input
-                            type="date"
-                            value={endDate}
-                            onChange={(e) => setEndDate(e.target.value)}
-                            className="h-9 mt-1"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Interval Selection */}
-                      <div>
-                        <Label className="text-sm text-muted-foreground">Interval</Label>
-                        <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-                          <SelectTrigger className="h-9 mt-1">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {(historifyIntervals?.storage_intervals || ['1m', 'D']).map((int) => (
-                              <SelectItem key={int} value={int}>
-                                {int === '1m' ? '1 Minute' : int === 'D' ? 'Daily' : int}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-[10px] text-muted-foreground mt-1">
-                          Other timeframes (5m, 15m, 30m, 1h) computed from 1m data
-                        </p>
-                      </div>
-
-                      {/* Incremental Download Toggle */}
-                      <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                        <div>
-                          <Label className="font-medium">Incremental Download</Label>
-                          <p className="text-xs text-muted-foreground">
-                            Only download new data after last timestamp
-                          </p>
-                        </div>
-                        <Switch
-                          checked={incrementalDownload}
-                          onCheckedChange={setIncrementalDownload}
-                        />
-                      </div>
-
-                      {/* Download Buttons */}
-                      <div className="space-y-2 pt-2">
-                        <Button
-                          className="w-full h-10"
-                          onClick={() => {
-                            if (watchlistSelectedSymbols.size === 0) {
-                              downloadWatchlist()
-                            } else {
-                              const selectedSymbols = watchlist
-                                .filter((w) =>
-                                  watchlistSelectedSymbols.has(`${w.symbol}:${w.exchange}`)
-                                )
-                                .map((w) => ({ symbol: w.symbol, exchange: w.exchange }))
-                              createDownloadJob(selectedSymbols, 'watchlist')
-                            }
-                          }}
-                          disabled={watchlist.length === 0}
-                        >
-                          <DownloadCloud className="h-4 w-4 mr-2" />
-                          {watchlistSelectedSymbols.size > 0
-                            ? `Download Selected (${watchlistSelectedSymbols.size})`
-                            : `Download All (${watchlist.length})`}
-                        </Button>
-                        {watchlistSelectedSymbols.size > 0 && (
-                          <Button
-                            variant="outline"
-                            className="w-full h-9"
-                            onClick={() => setWatchlistSelectedSymbols(new Set())}
-                          >
-                            Clear Selection
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {/* Right Column - Symbol List */}
-                <Card className="flex flex-col">
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="text-base">
-                        Symbols ({watchlist.length})
-                        {watchlistSelectedSymbols.size > 0 && (
-                          <Badge className="ml-2">{watchlistSelectedSymbols.size} selected</Badge>
-                        )}
-                      </CardTitle>
-                      <div className="flex gap-2">
-                        {watchlistSelectedSymbols.size > 0 && (
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => setBulkWatchlistDeleteDialogOpen(true)}
-                          >
-                            <Trash2 className="h-4 w-4 mr-1" />
-                            Delete ({watchlistSelectedSymbols.size})
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            if (watchlistSelectedSymbols.size === watchlist.length) {
-                              setWatchlistSelectedSymbols(new Set())
-                            } else {
-                              setWatchlistSelectedSymbols(
-                                new Set(watchlist.map((w) => `${w.symbol}:${w.exchange}`))
-                              )
-                            }
-                          }}
-                        >
-                          {watchlistSelectedSymbols.size === watchlist.length
-                            ? 'Deselect All'
-                            : 'Select All'}
-                        </Button>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="flex-1 p-0 overflow-hidden">
-                    <ScrollArea className="h-full">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead className="w-10">
-                              <Checkbox
-                                checked={
-                                  watchlistSelectedSymbols.size === watchlist.length &&
-                                  watchlist.length > 0
-                                }
-                                onCheckedChange={(checked) => {
-                                  if (checked) {
-                                    setWatchlistSelectedSymbols(
-                                      new Set(watchlist.map((w) => `${w.symbol}:${w.exchange}`))
-                                    )
-                                  } else {
-                                    setWatchlistSelectedSymbols(new Set())
-                                  }
-                                }}
-                              />
-                            </TableHead>
-                            <TableHead>Symbol</TableHead>
-                            <TableHead className="hidden sm:table-cell">Exchange</TableHead>
-                            <TableHead className="hidden md:table-cell">Added</TableHead>
-                            <TableHead className="w-20 text-right">Actions</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {watchlist.length === 0 ? (
-                            <TableRow>
-                              <TableCell
-                                colSpan={5}
-                                className="text-center py-12 text-muted-foreground"
-                              >
-                                <Target className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                                <p>No symbols in watchlist</p>
-                                <p className="text-sm mt-1">Add symbols using the search above</p>
-                              </TableCell>
-                            </TableRow>
-                          ) : (
-                            watchlist.map((item) => (
-                              <TableRow
-                                key={item.id}
-                                className={cn(
-                                  watchlistSelectedSymbols.has(`${item.symbol}:${item.exchange}`) &&
-                                    'bg-muted/50'
-                                )}
-                              >
-                                <TableCell>
-                                  <Checkbox
-                                    checked={watchlistSelectedSymbols.has(
-                                      `${item.symbol}:${item.exchange}`
-                                    )}
-                                    onCheckedChange={() => {
-                                      setWatchlistSelectedSymbols((prev) => {
-                                        const next = new Set(prev)
-                                        const key = `${item.symbol}:${item.exchange}`
-                                        if (next.has(key)) next.delete(key)
-                                        else next.add(key)
-                                        return next
-                                      })
-                                    }}
-                                  />
-                                </TableCell>
-                                <TableCell className="font-medium">
-                                  {item.symbol}
-                                  <span className="sm:hidden text-xs text-muted-foreground ml-1">
-                                    ({item.exchange})
-                                  </span>
-                                </TableCell>
-                                <TableCell className="hidden sm:table-cell">
-                                  <Badge variant="outline">{item.exchange}</Badge>
-                                </TableCell>
-                                <TableCell className="hidden md:table-cell text-muted-foreground text-sm">
-                                  {new Date(item.added_at).toLocaleDateString()}
-                                </TableCell>
-                                <TableCell>
-                                  <div className="flex items-center justify-end gap-1">
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="h-7 w-7"
-                                      asChild
-                                      title="View chart"
-                                      aria-label="View chart"
-                                    >
-                                      <Link
-                                        to={`/historify/charts/${item.symbol}?exchange=${item.exchange}&interval=D`}
-                                      >
-                                        <LineChart className="h-4 w-4" />
-                                      </Link>
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="h-7 w-7 text-destructive hover:text-destructive"
-                                      onClick={() =>
-                                        removeFromWatchlist(item.symbol, item.exchange)
-                                      }
-                                      title="Remove from watchlist"
-                                      aria-label={`Remove ${item.symbol} from watchlist`}
-                                    >
-                                      <X className="h-4 w-4" />
-                                    </Button>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            ))
-                          )}
-                        </TableBody>
-                      </Table>
-                    </ScrollArea>
-                  </CardContent>
-                </Card>
+                </div>
               </div>
+
+              {/* Filters */}
+              <div className={cn('shrink-0 border-b border-line px-3 py-2.5 xl:px-4', RULE)}>
+                <div className="grid grid-cols-2 gap-2 md:flex md:items-center">
+                  <div className="relative col-span-2 md:w-60">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
+                    <Input
+                      placeholder="Filter symbols..."
+                      value={catalogFilter.search}
+                      onChange={(e) =>
+                        setCatalogFilter((prev) => ({ ...prev, search: e.target.value }))
+                      }
+                      className="pl-8 max-md:h-11"
+                    />
+                  </div>
+                  <Select
+                    value={catalogFilter.exchange || '__all__'}
+                    onValueChange={(v) => setCatalogFilter((prev) => ({ ...prev, exchange: v }))}
+                  >
+                    <SelectTrigger className="w-full max-md:data-[size=default]:h-11 md:w-32">
+                      <SelectValue placeholder="Exchange" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">All</SelectItem>
+                      {exchanges.map((ex) => (
+                        <SelectItem key={ex} value={ex} className="font-mono">
+                          {ex}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select
+                    value={catalogFilter.interval || '__all__'}
+                    onValueChange={(v) => setCatalogFilter((prev) => ({ ...prev, interval: v }))}
+                  >
+                    <SelectTrigger
+                      className="w-full max-md:data-[size=default]:h-11 md:w-36"
+                      title="Filter symbols that have this interval"
+                    >
+                      <SelectValue placeholder="Has Interval" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">All Intervals</SelectItem>
+                      {(historifyIntervals?.storage_intervals || ['1m', 'D']).map((int) => (
+                        <SelectItem key={int} value={int}>
+                          Has {int}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <div className="col-span-2 flex flex-wrap gap-2 max-md:grid max-md:grid-cols-2 md:ml-auto">
+                    {catalogSelectedSymbols.size > 0 && (
+                      <Button
+                        variant="danger-outline"
+                        onClick={() => setBulkDeleteDialogOpen(true)}
+                        className="max-md:col-span-2 max-md:h-11"
+                      >
+                        <Trash2 />
+                        Delete ({catalogSelectedSymbols.size})
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      onClick={() => setExportDialogOpen(true)}
+                      disabled={catalog.length === 0}
+                      className="max-md:h-11"
+                    >
+                      <FileDown />
+                      Export
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => setUploadDialogOpen(true)}
+                      className="max-md:h-11"
+                    >
+                      <Upload />
+                      Import
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Catalog Table - Grouped by Symbol */}
+              <ScrollArea className="md:min-h-0 md:flex-1">
+                <Table className="md:[&_td]:py-0.5">
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-10">
+                        <Checkbox
+                          checked={
+                            catalogSelectedSymbols.size === filteredGroupedCatalog.length &&
+                            filteredGroupedCatalog.length > 0
+                          }
+                          onCheckedChange={(checked) => {
+                            if (checked) {
+                              setCatalogSelectedSymbols(
+                                new Set(
+                                  filteredGroupedCatalog.map((c) => `${c.symbol}:${c.exchange}`)
+                                )
+                              )
+                            } else {
+                              setCatalogSelectedSymbols(new Set())
+                            }
+                          }}
+                        />
+                      </TableHead>
+                      <TableHead>Symbol</TableHead>
+                      <TableHead className="hidden sm:table-cell">Exchange</TableHead>
+                      <TableHead className="hidden sm:table-cell">Available Intervals</TableHead>
+                      <TableHead className="text-right hidden sm:table-cell">
+                        Total Records
+                      </TableHead>
+                      <TableHead className="hidden md:table-cell">Date Range</TableHead>
+                      <TableHead className="w-20"></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredGroupedCatalog.length === 0 ? (
+                      <TableRow className="hover:bg-transparent">
+                        <TableCell colSpan={7} className="py-8 text-center text-text-2">
+                          No data available. Add symbols to watchlist and download data.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      filteredGroupedCatalog.map((item) => {
+                        const intervalChips = (
+                          <div className="flex flex-wrap gap-1">
+                            {item.intervals.map((int) => (
+                              <Badge
+                                key={int.interval}
+                                variant={
+                                  int.interval === '1m'
+                                    ? 'default'
+                                    : int.interval === 'D'
+                                      ? 'secondary'
+                                      : 'outline'
+                                }
+                                className="h-6 cursor-pointer px-2 font-mono hover:opacity-88 max-md:h-8"
+                                title={`${int.record_count.toLocaleString()} records (${int.first_date} - ${int.last_date})`}
+                                onClick={() => {
+                                  // Navigate to charts with this interval
+                                  window.location.href = `/historify/charts/${item.symbol}?exchange=${item.exchange}&interval=${int.interval}`
+                                }}
+                              >
+                                {int.interval}
+                                <span className="ml-1 opacity-70">
+                                  {int.record_count > 1000
+                                    ? `${Math.round(int.record_count / 1000)}k`
+                                    : int.record_count}
+                                </span>
+                              </Badge>
+                            ))}
+                          </div>
+                        )
+                        return (
+                          <TableRow
+                            key={`${item.symbol}-${item.exchange}`}
+                            data-state={
+                              catalogSelectedSymbols.has(`${item.symbol}:${item.exchange}`)
+                                ? 'selected'
+                                : undefined
+                            }
+                          >
+                            <TableCell>
+                              <Checkbox
+                                checked={catalogSelectedSymbols.has(
+                                  `${item.symbol}:${item.exchange}`
+                                )}
+                                onCheckedChange={() =>
+                                  toggleCatalogSymbol(item.symbol, item.exchange)
+                                }
+                              />
+                            </TableCell>
+                            {/* Below 640 the intervals stack under the symbol, so the row
+                              actions stay in view. */}
+                            <TableCell className="font-mono font-medium max-sm:whitespace-normal">
+                              <div className="[overflow-wrap:anywhere]">
+                                {item.symbol}
+                                <span className="block text-xs font-normal text-text-3 sm:hidden">
+                                  ({item.exchange})
+                                </span>
+                              </div>
+                              <div className="mt-1.5 font-normal sm:hidden">{intervalChips}</div>
+                            </TableCell>
+                            <TableCell className="hidden sm:table-cell">
+                              <Badge variant="outline" className="font-mono">
+                                {item.exchange}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="hidden sm:table-cell">{intervalChips}</TableCell>
+                            <TableCell className="text-right font-mono hidden sm:table-cell">
+                              {item.total_records.toLocaleString()}
+                            </TableCell>
+                            <TableCell className="hidden font-mono whitespace-normal text-text-2 md:table-cell">
+                              {item.earliest_date} - {item.latest_date}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex justify-end gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="text-text-2 max-md:size-11"
+                                  asChild
+                                  aria-label={`View ${item.symbol} chart`}
+                                >
+                                  <Link
+                                    to={`/historify/charts/${item.symbol}?exchange=${item.exchange}&interval=${item.intervals[0]?.interval || 'D'}`}
+                                  >
+                                    <LineChart />
+                                  </Link>
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="text-loss hover:text-loss max-md:size-11"
+                                  onClick={() => {
+                                    setDeleteTarget({
+                                      symbol: item.symbol,
+                                      exchange: item.exchange,
+                                    })
+                                    setDeleteDialogOpen(true)
+                                  }}
+                                  aria-label={`Delete ${item.symbol} from watchlist`}
+                                >
+                                  <Trash2 />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </ScrollArea>
+            </TabsContent>
+
+            {/* Watchlist Tab - Two Column Layout from 768. A phone stacks the add row,
+                the settings, the symbols, then the download bar pinned last. The
+                scroll padding keeps a focused row clear of that bar. */}
+            <TabsContent
+              value="watchlist"
+              className="m-0 h-full overflow-auto max-md:scroll-pb-18 md:overflow-hidden"
+            >
+              {phone ? (
+                <div className="flex min-h-full flex-col">
+                  {watchlistAddRow}
+                  {watchlistSettings}
+                  {watchlistHeader}
+                  {watchlistTable}
+                  {watchlistDownload}
+                </div>
+              ) : (
+                <div className="grid h-full grid-cols-[320px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)]">
+                  {/* Left Column - Download Settings */}
+                  <div
+                    className={cn('flex min-h-0 flex-col overflow-auto border-r border-line', RULE)}
+                  >
+                    {watchlistSettings}
+                    {watchlistDownload}
+                  </div>
+
+                  {/* Right Column - Symbol List */}
+                  <div className="flex min-h-0 flex-col">
+                    {watchlistHeader}
+                    {watchlistAddRow}
+                    {watchlistTable}
+                  </div>
+                </div>
+              )}
             </TabsContent>
 
             {/* Download Jobs Tab */}
-            <TabsContent value="jobs" className="h-full m-0 p-4 overflow-auto">
-              <div className="space-y-4">
-                {/* Jobs List */}
-                <Card>
-                  <CardHeader className="pb-3">
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="text-base">Download Jobs</CardTitle>
-                      <Button variant="outline" size="sm" onClick={loadJobs} disabled={jobsLoading}>
-                        <RefreshCw className={cn('h-4 w-4 mr-1', jobsLoading && 'animate-spin')} />
-                        Refresh
-                      </Button>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    <ScrollArea className="h-[calc(100vh-280px)]">
-                      {jobs.length === 0 ? (
-                        <div className="text-center py-12 text-muted-foreground">
-                          <DownloadCloud className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                          <p>No download jobs yet</p>
-                          <p className="text-sm mt-1">Start a download from the Watchlist tab</p>
-                        </div>
-                      ) : (
-                        <div className="divide-y divide-border">
-                          {jobs.map((job) => {
-                            const progress = jobProgress[job.id]
-                            const percent =
-                              progress?.percent ||
-                              (job.total_symbols > 0
-                                ? Math.round((job.completed_symbols / job.total_symbols) * 100)
-                                : 0)
-
-                            return (
-                              <div key={job.id} className="p-4 hover:bg-muted/50 transition-colors">
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                  <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-2 mb-1">
-                                      <div
-                                        className={cn(
-                                          'w-2 h-2 rounded-full',
-                                          getJobStatusColor(job.status)
-                                        )}
-                                      />
-                                      <span className="font-medium truncate">Job {job.id}</span>
-                                      <Badge variant="outline" className="text-xs">
-                                        {job.job_type}
-                                      </Badge>
-                                      <Badge
-                                        variant={
-                                          job.status === 'running'
-                                            ? 'default'
-                                            : job.status === 'paused'
-                                              ? 'secondary'
-                                              : 'outline'
-                                        }
-                                        className="text-xs"
-                                      >
-                                        {job.status}
-                                      </Badge>
-                                    </div>
-                                    <div className="text-sm text-muted-foreground">
-                                      {job.interval} | {job.start_date} to {job.end_date}
-                                    </div>
-                                    <div className="flex items-center gap-4 mt-2 text-sm">
-                                      <span className="flex items-center gap-1">
-                                        <CheckCircle className="h-3.5 w-3.5 text-green-500" />
-                                        {job.completed_symbols}
-                                      </span>
-                                      {job.failed_symbols > 0 && (
-                                        <span className="flex items-center gap-1 text-red-500">
-                                          <XCircle className="h-3.5 w-3.5" />
-                                          {job.failed_symbols}
-                                        </span>
-                                      )}
-                                      <span className="text-muted-foreground">
-                                        / {job.total_symbols} total
-                                      </span>
-                                    </div>
-                                    {(job.status === 'running' || job.status === 'paused') && (
-                                      <div className="mt-2">
-                                        <Progress value={percent} className="h-1.5" />
-                                        {progress && (
-                                          <div className="text-xs text-muted-foreground mt-1">
-                                            Downloading: {progress.symbol} ({percent}%)
-                                          </div>
-                                        )}
-                                      </div>
-                                    )}
-                                  </div>
-
-                                  {/* Job Actions */}
-                                  <div className="flex items-center gap-2">
-                                    {job.status === 'running' && (
-                                      <>
-                                        <Button
-                                          variant="outline"
-                                          size="sm"
-                                          onClick={() => pauseJob(job.id)}
-                                        >
-                                          <Pause className="h-4 w-4" />
-                                        </Button>
-                                        <Button
-                                          variant="outline"
-                                          size="sm"
-                                          className="text-destructive"
-                                          onClick={() => cancelJob(job.id)}
-                                        >
-                                          <Square className="h-4 w-4" />
-                                        </Button>
-                                      </>
-                                    )}
-                                    {job.status === 'paused' && (
-                                      <>
-                                        <Button
-                                          variant="outline"
-                                          size="sm"
-                                          onClick={() => resumeJob(job.id)}
-                                        >
-                                          <Play className="h-4 w-4" />
-                                        </Button>
-                                        <Button
-                                          variant="outline"
-                                          size="sm"
-                                          className="text-destructive"
-                                          onClick={() => cancelJob(job.id)}
-                                        >
-                                          <Square className="h-4 w-4" />
-                                        </Button>
-                                      </>
-                                    )}
-                                    {(job.status === 'completed_with_errors' ||
-                                      job.status === 'failed') &&
-                                      job.failed_symbols > 0 && (
-                                        <Button
-                                          variant="outline"
-                                          size="sm"
-                                          onClick={() => retryJob(job.id)}
-                                        >
-                                          <RefreshCw className="h-4 w-4 mr-1" />
-                                          Retry
-                                        </Button>
-                                      )}
-                                    {job.status !== 'running' && job.status !== 'paused' && (
-                                      <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="text-destructive"
-                                        onClick={() => deleteJob(job.id)}
-                                      >
-                                        <Trash2 className="h-4 w-4" />
-                                      </Button>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </ScrollArea>
-                  </CardContent>
-                </Card>
+            <TabsContent value="jobs" className="m-0 flex h-full min-h-0 flex-col overflow-hidden">
+              {/* Jobs List */}
+              <div
+                className={cn(
+                  'flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5 xl:px-4',
+                  RULE
+                )}
+              >
+                <h2 className="text-sm leading-5 font-semibold">Download Jobs</h2>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={loadJobs}
+                  disabled={jobsLoading}
+                  className="max-md:h-11 max-md:text-sm"
+                >
+                  <RefreshCw className={cn(jobsLoading && 'animate-spin')} />
+                  Refresh
+                </Button>
               </div>
+              <ScrollArea className="min-h-0 flex-1">
+                {jobs.length === 0 ? (
+                  <div className="px-3 py-12 text-center text-text-2">
+                    <DownloadCloud className="mx-auto mb-3 size-6 text-text-3" />
+                    <p className="text-sm font-medium text-foreground">No download jobs yet</p>
+                    <p className="mt-1 text-sm">Start a download from the Watchlist tab</p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-line md:grid md:grid-cols-[minmax(0,1fr)_11rem_10rem_auto] md:gap-x-4 xl:grid-cols-[minmax(0,17rem)_12rem_10rem_minmax(0,1fr)_auto] [&>*]:[--tw-border-style:var(--rule-style)]">
+                    {jobs.map((job) => {
+                      const progress = jobProgress[job.id]
+                      const percent =
+                        progress?.percent ||
+                        (job.total_symbols > 0
+                          ? Math.round((job.completed_symbols / job.total_symbols) * 100)
+                          : 0)
+                      const progressBlock =
+                        job.status === 'running' || job.status === 'paused' ? (
+                          <>
+                            <Progress value={percent} tone="accent" />
+                            {progress && (
+                              <div className="mt-1 text-xs text-text-2">
+                                Downloading: {progress.symbol} ({percent}%)
+                              </div>
+                            )}
+                          </>
+                        ) : null
+
+                      // One line per job from 768: the job, its status, the counts,
+                      // the progress (its own column from 1280, a line under the row
+                      // before that) and the actions. A phone stacks them. The list
+                      // owns the column tracks and each row is a subgrid of them, so
+                      // status and counts line up however many actions a row has.
+                      return (
+                        <div
+                          key={job.id}
+                          className="flex flex-col gap-2 px-3 py-3 transition-colors hover:bg-raised/60 md:col-span-full md:grid md:grid-cols-subgrid md:items-center md:gap-x-4 xl:px-4"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-medium [overflow-wrap:anywhere]">
+                                Job {job.id}
+                              </span>
+                              <Badge variant="outline" className="font-mono">
+                                {job.job_type}
+                              </Badge>
+                            </div>
+                            <div className="mt-0.5 font-mono text-xs leading-4 text-text-2">
+                              {job.interval} | {job.start_date} to {job.end_date}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 md:contents">
+                            <Badge variant={jobStatusPill(job.status)} className="font-mono">
+                              {job.status}
+                            </Badge>
+                            <div className="flex items-center gap-3 text-sm">
+                              <span className="flex items-center gap-1 font-mono">
+                                <CheckCircle className="size-3.5 text-profit" />
+                                {job.completed_symbols}
+                              </span>
+                              {job.failed_symbols > 0 && (
+                                <span className="flex items-center gap-1 font-mono text-loss">
+                                  <XCircle className="size-3.5" />
+                                  {job.failed_symbols}
+                                </span>
+                              )}
+                              <span className="font-mono text-xs text-text-3">
+                                / {job.total_symbols} total
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="min-w-0 max-md:empty:hidden md:max-xl:hidden xl:max-w-80">
+                            {progressBlock}
+                          </div>
+
+                          {/* Job Actions */}
+                          <div className="flex items-center gap-2 md:justify-end">
+                            {job.status === 'running' && (
+                              <>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => pauseJob(job.id)}
+                                  className="max-md:size-11"
+                                  aria-label="Pause"
+                                >
+                                  <Pause />
+                                </Button>
+                                <Button
+                                  variant="danger-outline"
+                                  size="sm"
+                                  onClick={() => cancelJob(job.id)}
+                                  className="max-md:size-11"
+                                  aria-label="Cancel"
+                                >
+                                  <Square />
+                                </Button>
+                              </>
+                            )}
+                            {job.status === 'paused' && (
+                              <>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => resumeJob(job.id)}
+                                  className="max-md:size-11"
+                                  aria-label="Resume"
+                                >
+                                  <Play />
+                                </Button>
+                                <Button
+                                  variant="danger-outline"
+                                  size="sm"
+                                  onClick={() => cancelJob(job.id)}
+                                  className="max-md:size-11"
+                                  aria-label="Cancel"
+                                >
+                                  <Square />
+                                </Button>
+                              </>
+                            )}
+                            {(job.status === 'completed_with_errors' || job.status === 'failed') &&
+                              job.failed_symbols > 0 && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => retryJob(job.id)}
+                                  className="max-md:h-11 max-md:text-sm"
+                                >
+                                  <RefreshCw />
+                                  Retry
+                                </Button>
+                              )}
+                            {job.status !== 'running' && job.status !== 'paused' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-loss hover:text-loss max-md:size-11"
+                                onClick={() => deleteJob(job.id)}
+                                aria-label="Delete"
+                              >
+                                <Trash2 />
+                              </Button>
+                            )}
+                          </div>
+
+                          {progressBlock && (
+                            <div className="hidden min-w-0 md:col-span-full md:max-xl:block">
+                              {progressBlock}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </ScrollArea>
             </TabsContent>
 
             {/* Scheduler Tab */}
-            <TabsContent value="scheduler" className="h-full m-0 p-4 overflow-auto">
-              <div className="space-y-4">
-                {/* Header with Create button */}
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-lg font-semibold">Scheduled Downloads</h2>
-                    <p className="text-sm text-muted-foreground">
-                      Automate data downloads on a schedule
-                    </p>
-                  </div>
-                  <Button onClick={() => openScheduleDialog()}>
-                    <Plus className="h-4 w-4 mr-1" />
-                    Create Schedule
-                  </Button>
+            <TabsContent value="scheduler" className="m-0 h-full overflow-auto">
+              {/* Header with Create button */}
+              <div
+                className={cn(
+                  'flex items-center justify-between gap-3 border-b border-line px-3 py-2.5 xl:px-4',
+                  RULE
+                )}
+              >
+                <div className="min-w-0">
+                  <h2 className="text-base leading-6 font-semibold">Scheduled Downloads</h2>
+                  <p className="text-xs leading-4 text-text-2">
+                    Automate data downloads on a schedule
+                  </p>
                 </div>
-
-                {/* Schedules List */}
-                <Card>
-                  <CardContent className="p-0">
-                    {schedulesLoading ? (
-                      <div className="flex items-center justify-center py-12">
-                        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                      </div>
-                    ) : schedules.length === 0 ? (
-                      <div className="text-center py-12 text-muted-foreground">
-                        <RefreshCw className="h-12 w-12 mx-auto mb-3 opacity-50" />
-                        <p>No schedules created yet</p>
-                        <p className="text-sm">Create a schedule to automate data downloads</p>
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-border">
-                        {schedules.map((schedule) => (
-                          <div key={schedule.id} className="p-4">
-                            <div className="flex items-start justify-between">
-                              <div className="flex-1">
-                                <div className="flex items-center gap-2 mb-1">
-                                  <h3 className="font-medium">{schedule.name}</h3>
-                                  {getScheduleStatusBadge(schedule)}
-                                  <Badge variant="outline">
-                                    {schedule.data_interval === '1m' ? '1 Min' : 'Daily'}
-                                  </Badge>
-                                </div>
-                                <p className="text-sm text-muted-foreground">
-                                  {formatScheduleFrequency(schedule)}
-                                  {schedule.description && ` - ${schedule.description}`}
-                                </p>
-                                <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
-                                  {schedule.next_run_at && (
-                                    <span>
-                                      Next: {new Date(schedule.next_run_at).toLocaleString()}
-                                    </span>
-                                  )}
-                                  {schedule.last_run_at && (
-                                    <span>
-                                      Last: {new Date(schedule.last_run_at).toLocaleString()}
-                                    </span>
-                                  )}
-                                  <span>
-                                    Runs: {schedule.total_runs} ({schedule.successful_runs} ok,{' '}
-                                    {schedule.failed_runs} failed)
-                                  </span>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                {/* Enable/Disable Toggle */}
-                                <Switch
-                                  checked={schedule.is_enabled}
-                                  onCheckedChange={() => handleToggleScheduleEnabled(schedule)}
-                                  title={
-                                    schedule.is_enabled ? 'Disable schedule' : 'Enable schedule'
-                                  }
-                                />
-                                {/* Pause/Resume */}
-                                {schedule.is_enabled && (
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    className="h-8 w-8"
-                                    onClick={() => handlePauseResumeSchedule(schedule)}
-                                    title={schedule.is_paused ? 'Resume' : 'Pause'}
-                                    aria-label={
-                                      schedule.is_paused ? 'Resume schedule' : 'Pause schedule'
-                                    }
-                                  >
-                                    {schedule.is_paused ? (
-                                      <Play className="h-4 w-4" />
-                                    ) : (
-                                      <Pause className="h-4 w-4" />
-                                    )}
-                                  </Button>
-                                )}
-                                {/* Trigger Now */}
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8"
-                                  onClick={() => handleTriggerSchedule(schedule.id)}
-                                  disabled={!schedule.is_enabled || schedule.status === 'running'}
-                                  title="Run now"
-                                  aria-label="Run schedule now"
-                                >
-                                  <Zap className="h-4 w-4" />
-                                </Button>
-                                {/* Edit */}
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8"
-                                  onClick={() => openScheduleDialog(schedule)}
-                                  title="Edit"
-                                  aria-label="Edit schedule"
-                                >
-                                  <Settings className="h-4 w-4" />
-                                </Button>
-                                {/* View History */}
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8"
-                                  onClick={() => {
-                                    if (expandedSchedule === schedule.id) {
-                                      setExpandedSchedule(null)
-                                    } else {
-                                      setExpandedSchedule(schedule.id)
-                                      loadScheduleExecutions(schedule.id)
-                                    }
-                                  }}
-                                  title="View history"
-                                  aria-label={
-                                    expandedSchedule === schedule.id
-                                      ? 'Collapse schedule details'
-                                      : 'Expand schedule details'
-                                  }
-                                >
-                                  {expandedSchedule === schedule.id ? (
-                                    <X className="h-4 w-4" />
-                                  ) : (
-                                    <BarChart3 className="h-4 w-4" />
-                                  )}
-                                </Button>
-                                {/* Delete */}
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-8 w-8 text-destructive hover:text-destructive"
-                                  onClick={() => handleDeleteSchedule(schedule.id)}
-                                  title="Delete"
-                                  aria-label="Delete schedule"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              </div>
-                            </div>
-
-                            {/* Execution History (expandable) */}
-                            {expandedSchedule === schedule.id && (
-                              <div className="mt-4 pt-4 border-t border-border">
-                                <h4 className="text-sm font-medium mb-2">Recent Executions</h4>
-                                {!scheduleExecutions[schedule.id] ||
-                                scheduleExecutions[schedule.id].length === 0 ? (
-                                  <p className="text-sm text-muted-foreground">No executions yet</p>
-                                ) : (
-                                  <Table>
-                                    <TableHeader>
-                                      <TableRow>
-                                        <TableHead>Time</TableHead>
-                                        <TableHead>Status</TableHead>
-                                        <TableHead className="text-right">Symbols</TableHead>
-                                        <TableHead className="text-right">Records</TableHead>
-                                        <TableHead>Error</TableHead>
-                                      </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                      {scheduleExecutions[schedule.id].map((exec) => (
-                                        <TableRow key={exec.id}>
-                                          <TableCell className="text-sm">
-                                            {new Date(exec.started_at).toLocaleString()}
-                                          </TableCell>
-                                          <TableCell>
-                                            <Badge
-                                              variant={
-                                                exec.status === 'completed'
-                                                  ? 'default'
-                                                  : exec.status === 'running'
-                                                    ? 'secondary'
-                                                    : 'destructive'
-                                              }
-                                              className={
-                                                exec.status === 'completed'
-                                                  ? 'bg-green-500'
-                                                  : exec.status === 'running'
-                                                    ? 'bg-blue-500'
-                                                    : ''
-                                              }
-                                            >
-                                              {exec.status}
-                                            </Badge>
-                                          </TableCell>
-                                          <TableCell className="text-right text-sm">
-                                            {exec.symbols_success}/{exec.symbols_processed}
-                                            {exec.symbols_failed > 0 && (
-                                              <span className="text-destructive ml-1">
-                                                ({exec.symbols_failed} failed)
-                                              </span>
-                                            )}
-                                          </TableCell>
-                                          <TableCell className="text-right text-sm">
-                                            {exec.records_downloaded.toLocaleString()}
-                                          </TableCell>
-                                          <TableCell className="text-sm text-destructive max-w-[200px] truncate">
-                                            {exec.error_message}
-                                          </TableCell>
-                                        </TableRow>
-                                      ))}
-                                    </TableBody>
-                                  </Table>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
+                <Button onClick={() => openScheduleDialog()} className="shrink-0 max-md:h-11">
+                  <Plus />
+                  Create Schedule
+                </Button>
               </div>
+
+              {/* Schedules List */}
+              {schedulesLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="size-6 animate-spin text-text-2" />
+                </div>
+              ) : schedules.length === 0 ? (
+                <div className="px-3 py-12 text-center text-text-2">
+                  <RefreshCw className="mx-auto mb-3 size-6 text-text-3" />
+                  <p className="text-sm font-medium text-foreground">No schedules created yet</p>
+                  <p className="text-sm">Create a schedule to automate data downloads</p>
+                </div>
+              ) : (
+                <div
+                  className={cn(
+                    'divide-y divide-line border-b border-line [&>*]:[--tw-border-style:var(--rule-style)]',
+                    RULE
+                  )}
+                >
+                  {schedules.map((schedule) => (
+                    <div key={schedule.id} className="px-3 py-3 xl:px-4">
+                      <div className="flex flex-col items-start justify-between gap-2 md:flex-row">
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-1 flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-semibold">{schedule.name}</h3>
+                            {getScheduleStatusBadge(schedule)}
+                            <Badge variant="outline">
+                              {schedule.data_interval === '1m' ? '1 Min' : 'Daily'}
+                            </Badge>
+                          </div>
+                          <p className="text-sm text-text-2">
+                            {formatScheduleFrequency(schedule)}
+                            {schedule.description && ` - ${schedule.description}`}
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-text-3">
+                            {schedule.next_run_at && (
+                              <span>Next: {new Date(schedule.next_run_at).toLocaleString()}</span>
+                            )}
+                            {schedule.last_run_at && (
+                              <span>Last: {new Date(schedule.last_run_at).toLocaleString()}</span>
+                            )}
+                            <span>
+                              Runs: {schedule.total_runs} ({schedule.successful_runs} ok,{' '}
+                              {schedule.failed_runs} failed)
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 max-md:-ml-2">
+                          {/* Enable/Disable Toggle */}
+                          <Switch
+                            checked={schedule.is_enabled}
+                            onCheckedChange={() => handleToggleScheduleEnabled(schedule)}
+                            title={schedule.is_enabled ? 'Disable schedule' : 'Enable schedule'}
+                            className="mx-2"
+                          />
+                          {/* Pause/Resume */}
+                          {schedule.is_enabled && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="text-text-2 max-md:size-11"
+                              onClick={() => handlePauseResumeSchedule(schedule)}
+                              title={schedule.is_paused ? 'Resume' : 'Pause'}
+                              aria-label={schedule.is_paused ? 'Resume schedule' : 'Pause schedule'}
+                            >
+                              {schedule.is_paused ? <Play /> : <Pause />}
+                            </Button>
+                          )}
+                          {/* Trigger Now */}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="text-text-2 max-md:size-11"
+                            onClick={() => handleTriggerSchedule(schedule.id)}
+                            disabled={!schedule.is_enabled || schedule.status === 'running'}
+                            title="Run now"
+                            aria-label="Run schedule now"
+                          >
+                            <Zap />
+                          </Button>
+                          {/* Edit */}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="text-text-2 max-md:size-11"
+                            onClick={() => openScheduleDialog(schedule)}
+                            title="Edit"
+                            aria-label="Edit schedule"
+                          >
+                            <Settings />
+                          </Button>
+                          {/* View History */}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className={cn(
+                              'text-text-2 max-md:size-11',
+                              expandedSchedule === schedule.id && 'bg-pressed text-foreground'
+                            )}
+                            onClick={() => {
+                              if (expandedSchedule === schedule.id) {
+                                setExpandedSchedule(null)
+                              } else {
+                                setExpandedSchedule(schedule.id)
+                                loadScheduleExecutions(schedule.id)
+                              }
+                            }}
+                            title="View history"
+                            aria-label={
+                              expandedSchedule === schedule.id
+                                ? 'Collapse schedule details'
+                                : 'Expand schedule details'
+                            }
+                          >
+                            {expandedSchedule === schedule.id ? <X /> : <BarChart3 />}
+                          </Button>
+                          {/* Delete */}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="text-loss hover:text-loss max-md:size-11"
+                            onClick={() => handleDeleteSchedule(schedule.id)}
+                            title="Delete"
+                            aria-label="Delete schedule"
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Execution History (expandable) */}
+                      {expandedSchedule === schedule.id && (
+                        <div className="mt-3">
+                          <h4 className="mb-2 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase">
+                            Recent Executions
+                          </h4>
+                          {!scheduleExecutions[schedule.id] ||
+                          scheduleExecutions[schedule.id].length === 0 ? (
+                            <p className="text-sm text-text-2">No executions yet</p>
+                          ) : (
+                            <>
+                              {/* A phone lists each run: the time and status, then the counts and any error. */}
+                              <ul
+                                className={cn(
+                                  'divide-y divide-line rounded-md border border-line md:hidden [&>*]:[--tw-border-style:var(--rule-style)]',
+                                  RULE
+                                )}
+                              >
+                                {scheduleExecutions[schedule.id].map((exec) => (
+                                  <li key={exec.id} className="space-y-0.5 px-3 py-2">
+                                    <div className="flex items-center justify-between gap-3">
+                                      <span className="font-mono text-sm">
+                                        {new Date(exec.started_at).toLocaleString()}
+                                      </span>
+                                      <Badge
+                                        variant={jobStatusPill(exec.status)}
+                                        className="font-mono"
+                                      >
+                                        {exec.status}
+                                      </Badge>
+                                    </div>
+                                    <div className="flex flex-wrap gap-x-4 text-sm text-text-2">
+                                      <span>
+                                        Symbols{' '}
+                                        <span className="font-mono text-foreground">
+                                          {exec.symbols_success}/{exec.symbols_processed}
+                                        </span>
+                                        {exec.symbols_failed > 0 && (
+                                          <span className="ml-1 font-mono text-loss">
+                                            ({exec.symbols_failed} failed)
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span>
+                                        Records{' '}
+                                        <span className="font-mono text-foreground">
+                                          {exec.records_downloaded.toLocaleString()}
+                                        </span>
+                                      </span>
+                                    </div>
+                                    {exec.error_message && (
+                                      <p className="text-sm text-loss [overflow-wrap:anywhere]">
+                                        {exec.error_message}
+                                      </p>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                              <div
+                                className={cn(
+                                  'overflow-x-auto rounded-md border border-line max-md:hidden',
+                                  RULE
+                                )}
+                              >
+                                <Table>
+                                  <TableHeader>
+                                    <TableRow className="hover:bg-transparent">
+                                      <TableHead>Time</TableHead>
+                                      <TableHead>Status</TableHead>
+                                      <TableHead className="text-right">Symbols</TableHead>
+                                      <TableHead className="text-right">Records</TableHead>
+                                      <TableHead>Error</TableHead>
+                                    </TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                    {scheduleExecutions[schedule.id].map((exec) => (
+                                      <TableRow key={exec.id}>
+                                        <TableCell className="font-mono">
+                                          {new Date(exec.started_at).toLocaleString()}
+                                        </TableCell>
+                                        <TableCell>
+                                          <Badge
+                                            variant={jobStatusPill(exec.status)}
+                                            className="font-mono"
+                                          >
+                                            {exec.status}
+                                          </Badge>
+                                        </TableCell>
+                                        <TableCell className="text-right font-mono">
+                                          {exec.symbols_success}/{exec.symbols_processed}
+                                          {exec.symbols_failed > 0 && (
+                                            <span className="ml-1 text-loss">
+                                              ({exec.symbols_failed} failed)
+                                            </span>
+                                          )}
+                                        </TableCell>
+                                        <TableCell className="text-right font-mono">
+                                          {exec.records_downloaded.toLocaleString()}
+                                        </TableCell>
+                                        <TableCell className="max-w-[200px] whitespace-normal text-loss [overflow-wrap:anywhere]">
+                                          {exec.error_message}
+                                        </TableCell>
+                                      </TableRow>
+                                    ))}
+                                  </TableBody>
+                                </Table>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </TabsContent>
           </div>
         </Tabs>
@@ -2831,7 +2937,7 @@ export default function Historify() {
                 value={scheduleName}
                 onChange={(e) => setScheduleName(e.target.value)}
                 placeholder="Daily Watchlist Update"
-                className="mt-1"
+                className="mt-1 max-md:h-11"
               />
             </div>
             <div>
@@ -2840,7 +2946,7 @@ export default function Historify() {
                 value={scheduleDescription}
                 onChange={(e) => setScheduleDescription(e.target.value)}
                 placeholder="Downloads daily data for all watchlist symbols"
-                className="mt-1"
+                className="mt-1 max-md:h-11"
               />
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -2850,7 +2956,7 @@ export default function Historify() {
                   value={scheduleType}
                   onValueChange={(v) => setScheduleType(v as 'interval' | 'daily')}
                 >
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2865,7 +2971,7 @@ export default function Historify() {
                   value={scheduleDataInterval}
                   onValueChange={(v) => setScheduleDataInterval(v as '1m' | 'D')}
                 >
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2884,7 +2990,7 @@ export default function Historify() {
                     value={String(scheduleIntervalValue)}
                     onValueChange={(v) => setScheduleIntervalValue(parseInt(v, 10))}
                   >
-                    <SelectTrigger className="mt-1">
+                    <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2901,7 +3007,7 @@ export default function Historify() {
                     value={scheduleIntervalUnit}
                     onValueChange={(v) => setScheduleIntervalUnit(v as 'minutes' | 'hours')}
                   >
-                    <SelectTrigger className="mt-1">
+                    <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2935,7 +3041,7 @@ export default function Historify() {
                       )
                     }}
                   >
-                    <SelectTrigger className="w-20">
+                    <SelectTrigger className="w-20 max-md:data-[size=default]:h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2954,7 +3060,7 @@ export default function Historify() {
                       setScheduleTimeOfDay(`${h.toString().padStart(2, '0')}:${v}`)
                     }}
                   >
-                    <SelectTrigger className="w-20">
+                    <SelectTrigger className="w-20 max-md:data-[size=default]:h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2981,7 +3087,7 @@ export default function Historify() {
                       )
                     }}
                   >
-                    <SelectTrigger className="w-20">
+                    <SelectTrigger className="w-20 max-md:data-[size=default]:h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3001,9 +3107,9 @@ export default function Historify() {
                 max="30"
                 value={scheduleLookbackDays}
                 onChange={(e) => setScheduleLookbackDays(parseInt(e.target.value, 10) || 1)}
-                className="mt-1"
+                className="mt-1 max-md:h-11"
               />
-              <p className="text-xs text-muted-foreground mt-1">
+              <p className="text-xs text-text-2 mt-1">
                 Incremental download from watchlist. Lookback used only for new symbols.
               </p>
             </div>
@@ -3015,10 +3121,15 @@ export default function Historify() {
                 setScheduleDialogOpen(false)
                 resetScheduleForm()
               }}
+              className="max-md:h-11"
             >
               Cancel
             </Button>
-            <Button onClick={handleCreateOrUpdateSchedule} disabled={isCreatingSchedule}>
+            <Button
+              onClick={handleCreateOrUpdateSchedule}
+              disabled={isCreatingSchedule}
+              className="max-md:h-11"
+            >
               {isCreatingSchedule && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
               {editingSchedule ? 'Update' : 'Create'}
             </Button>
@@ -3051,12 +3162,12 @@ NIFTY24DEC25000CE,NFO"
             rows={8}
           />
           {bulkAddFailures.length > 0 && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
-              <p className="font-medium text-destructive">
+            <div className="rounded-md border border-loss/40 bg-loss-soft p-3 text-sm">
+              <p className="font-medium text-loss">
                 {bulkAddFailures.length} symbol{bulkAddFailures.length === 1 ? ' was' : 's were'}{' '}
                 not added. Correct them above and add again.
               </p>
-              <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto text-muted-foreground">
+              <ul className="mt-2 max-h-32 space-y-1 overflow-y-auto text-text-2">
                 {bulkAddFailures.map((f) => (
                   <li key={`${f.symbol}:${f.exchange}`}>
                     <span className="font-mono text-foreground">
@@ -3075,10 +3186,11 @@ NIFTY24DEC25000CE,NFO"
                 setBulkAddDialogOpen(false)
                 setBulkAddFailures([])
               }}
+              className="max-md:h-11"
             >
               Cancel
             </Button>
-            <Button onClick={handleBulkAdd} disabled={isBulkAdding}>
+            <Button onClick={handleBulkAdd} disabled={isBulkAdding} className="max-md:h-11">
               {isBulkAdding && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
               Add Symbols
             </Button>
@@ -3100,14 +3212,14 @@ NIFTY24DEC25000CE,NFO"
                 value={uploadSymbol}
                 onChange={(e) => setUploadSymbol(e.target.value.toUpperCase())}
                 placeholder="RELIANCE"
-                className="mt-1"
+                className="mt-1 max-md:h-11"
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label>Exchange</Label>
                 <Select value={uploadExchange} onValueChange={setUploadExchange}>
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3122,7 +3234,7 @@ NIFTY24DEC25000CE,NFO"
               <div>
                 <Label>Interval</Label>
                 <Select value={uploadInterval} onValueChange={setUploadInterval}>
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3133,9 +3245,7 @@ NIFTY24DEC25000CE,NFO"
                     ))}
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Only 1min and Daily data can be stored
-                </p>
+                <p className="text-xs text-text-2 mt-1">Only 1min and Daily data can be stored</p>
               </div>
             </div>
             <div>
@@ -3145,28 +3255,32 @@ NIFTY24DEC25000CE,NFO"
                 type="file"
                 accept=".csv,.parquet"
                 onChange={handleFileChange}
-                className="mt-1"
+                className="mt-1 max-md:h-11"
               />
               {uploadFile && (
-                <p className="text-sm text-muted-foreground mt-1">Selected: {uploadFile.name}</p>
+                <p className="text-sm text-text-2 mt-1">Selected: {uploadFile.name}</p>
               )}
-              <p className="text-xs text-muted-foreground mt-2">
+              <p className="text-xs text-text-2 mt-2">
                 Download sample:{' '}
-                <a href="/historify/api/sample/csv" className="text-primary hover:underline">
+                <a href="/historify/api/sample/csv" className="text-brand hover:underline">
                   CSV
                 </a>
                 {' | '}
-                <a href="/historify/api/sample/parquet" className="text-primary hover:underline">
+                <a href="/historify/api/sample/parquet" className="text-brand hover:underline">
                   Parquet
                 </a>
               </p>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setUploadDialogOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => setUploadDialogOpen(false)}
+              className="max-md:h-11"
+            >
               Cancel
             </Button>
-            <Button onClick={uploadCSVData} disabled={isUploading}>
+            <Button onClick={uploadCSVData} disabled={isUploading} className="max-md:h-11">
               {isUploading && <Loader2 className="h-4 w-4 animate-spin mr-1" />}
               Upload
             </Button>
@@ -3186,7 +3300,7 @@ NIFTY24DEC25000CE,NFO"
               <div>
                 <Label>Export Format</Label>
                 <Select value={exportFormat} onValueChange={(v: any) => setExportFormat(v)}>
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3199,7 +3313,7 @@ NIFTY24DEC25000CE,NFO"
               <div>
                 <Label>Symbols to Export</Label>
                 <Select value={exportSymbols} onValueChange={(v: any) => setExportSymbols(v)}>
-                  <SelectTrigger className="mt-1">
+                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3215,10 +3329,10 @@ NIFTY24DEC25000CE,NFO"
             {/* Timeframe Selection */}
             <div>
               <Label className="mb-2 block">Select Timeframes to Export</Label>
-              <p className="text-xs text-muted-foreground mb-3">
+              <p className="text-xs text-text-2 mb-3">
                 Intraday computed from 1m data. W/M/Q/Y computed from Daily data.
               </p>
-              <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
+              <div className="grid grid-cols-5 gap-2">
                 {['1m', '5m', '15m', '30m', '1h', 'D', 'W', 'M', 'Q', 'Y'].map((int) => {
                   const isIntradayComputed = ['5m', '15m', '30m', '1h'].includes(int)
                   const isDailyComputed = ['W', 'M', 'Q', 'Y'].includes(int)
@@ -3228,10 +3342,10 @@ NIFTY24DEC25000CE,NFO"
                     <div
                       key={int}
                       className={cn(
-                        'flex flex-col items-center p-2 rounded-lg border cursor-pointer transition-colors',
+                        'flex cursor-pointer flex-col items-center rounded-md border p-2 transition-colors',
                         isSelected
-                          ? 'bg-primary text-primary-foreground border-primary'
-                          : 'bg-muted/50 hover:bg-muted'
+                          ? 'border-brand bg-brand-soft text-foreground'
+                          : 'border-line bg-raised hover:bg-pressed'
                       )}
                       onClick={() => {
                         setExportIntervals((prev) => {
@@ -3244,7 +3358,7 @@ NIFTY24DEC25000CE,NFO"
                     >
                       <Checkbox
                         checked={isSelected}
-                        className={cn('mb-1', isSelected && 'border-primary-foreground')}
+                        className="mb-1"
                         onClick={(e) => e.stopPropagation()}
                         onCheckedChange={() => {
                           setExportIntervals((prev) => {
@@ -3255,13 +3369,8 @@ NIFTY24DEC25000CE,NFO"
                           })
                         }}
                       />
-                      <span className="font-medium text-sm">{int}</span>
-                      <span
-                        className={cn(
-                          'text-[10px]',
-                          isSelected ? 'opacity-80' : 'text-muted-foreground'
-                        )}
-                      >
+                      <span className="font-mono text-sm font-medium">{int}</span>
+                      <span className="text-xs text-text-2">
                         {isComputed ? 'Computed' : 'Stored'}
                       </span>
                     </div>
@@ -3270,16 +3379,16 @@ NIFTY24DEC25000CE,NFO"
               </div>
 
               {/* Custom Interval Input */}
-              <div className="mt-3 pt-3 border-t">
+              <div className="mt-3 border-t border-line pt-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm text-muted-foreground">Custom:</span>
+                  <span className="text-sm text-text-2">Custom:</span>
                   <Input
                     type="number"
                     min="1"
                     max="999"
                     value={customExportValue}
                     onChange={(e) => setCustomExportValue(e.target.value)}
-                    className="h-8 w-14 text-center"
+                    className="h-8 w-14 text-center max-md:h-11"
                     placeholder="1"
                   />
                   <Select
@@ -3288,7 +3397,7 @@ NIFTY24DEC25000CE,NFO"
                       setCustomExportUnit(v as 'm' | 'h' | 'W' | 'M' | 'Q' | 'Y')
                     }
                   >
-                    <SelectTrigger className="w-20 h-8">
+                    <SelectTrigger className="h-8 w-20 max-md:data-[size=default]:h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3303,7 +3412,7 @@ NIFTY24DEC25000CE,NFO"
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-8"
+                    className="h-8 max-md:h-11"
                     onClick={() => {
                       const val = parseInt(customExportValue, 10) || 1
                       // For W, M, Q, Y with value 1, just use the unit
@@ -3336,7 +3445,7 @@ NIFTY24DEC25000CE,NFO"
                         <Badge
                           key={int}
                           variant="secondary"
-                          className="cursor-pointer hover:bg-destructive hover:text-destructive-foreground"
+                          className="cursor-pointer hover:bg-loss hover:text-on-fill"
                           onClick={() => {
                             setExportIntervals((prev) => {
                               const next = new Set(prev)
@@ -3368,7 +3477,7 @@ NIFTY24DEC25000CE,NFO"
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 text-xs"
+                      className="h-6 text-xs max-md:h-11 max-md:text-sm"
                       onClick={() => {
                         const allKeys = groupedCatalog.map(
                           (item) => `${item.symbol}:${item.exchange}`
@@ -3381,7 +3490,7 @@ NIFTY24DEC25000CE,NFO"
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-6 text-xs"
+                      className="h-6 text-xs max-md:h-11 max-md:text-sm"
                       onClick={() => setCatalogSelectedSymbols(new Set())}
                     >
                       Clear
@@ -3400,7 +3509,7 @@ NIFTY24DEC25000CE,NFO"
                       return (
                         <div
                           key={key}
-                          className="flex items-center justify-between text-sm py-1 border-b border-border/50 last:border-0"
+                          className="flex items-center justify-between text-sm py-1 border-b border-grid last:border-0"
                         >
                           <span className="font-medium">{item.symbol}</span>
                           <Badge variant="outline" className="text-xs">
@@ -3414,8 +3523,8 @@ NIFTY24DEC25000CE,NFO"
                         <div
                           key={key}
                           className={cn(
-                            'flex items-center gap-2 text-sm py-1.5 px-2 rounded cursor-pointer transition-colors border-b border-border/50 last:border-0',
-                            isSelected ? 'bg-primary/10' : 'hover:bg-muted/50'
+                            'flex items-center gap-2 text-sm py-1.5 px-2 rounded cursor-pointer transition-colors border-b border-grid last:border-0',
+                            isSelected ? 'bg-pressed' : 'hover:bg-raised'
                           )}
                           onClick={() => {
                             setCatalogSelectedSymbols((prev) => {
@@ -3451,27 +3560,33 @@ NIFTY24DEC25000CE,NFO"
             </div>
 
             {/* Export Summary */}
-            <div className="bg-muted/50 rounded-lg p-3">
+            <div className="rounded-md border border-line bg-raised p-3">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Export Summary:</span>
+                <span className="text-text-2">Export Summary:</span>
                 <span className="font-medium">
                   {exportSymbols === 'selected'
                     ? catalogSelectedSymbols.size
                     : groupedCatalog.length}{' '}
-                  symbols x {exportIntervals.size} timeframe{exportIntervals.size !== 1 ? 's' : ''}
+                  symbols x {exportIntervals.size} timeframe
+                  {exportIntervals.size !== 1 ? 's' : ''}
                 </span>
               </div>
-              <div className="text-xs text-muted-foreground mt-1">
+              <div className="text-xs text-text-2 mt-1">
                 Files: {Array.from(exportIntervals).sort().join(', ')}
               </div>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setExportDialogOpen(false)}>
+            <Button
+              variant="outline"
+              onClick={() => setExportDialogOpen(false)}
+              className="max-md:h-11"
+            >
               Cancel
             </Button>
             <Button
               onClick={handleBulkExport}
+              className="max-md:h-11"
               disabled={
                 isExporting ||
                 exportIntervals.size === 0 ||
@@ -3496,10 +3611,10 @@ NIFTY24DEC25000CE,NFO"
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDeleteData}
-              className="bg-destructive text-destructive-foreground"
+              className="bg-loss text-on-fill hover:bg-loss/88 max-md:h-11"
             >
               Delete
             </AlertDialogAction>
@@ -3515,7 +3630,7 @@ NIFTY24DEC25000CE,NFO"
             <AlertDialogDescription>
               Are you sure you want to delete all data for the selected symbols? This will remove
               all historical data for:
-              <div className="mt-2 max-h-32 overflow-y-auto text-sm">
+              <div className="mt-2 max-h-32 overflow-y-auto rounded-md bg-raised p-2 font-mono text-sm">
                 {Array.from(catalogSelectedSymbols)
                   .slice(0, 10)
                   .map((key) => (
@@ -3524,19 +3639,19 @@ NIFTY24DEC25000CE,NFO"
                     </div>
                   ))}
                 {catalogSelectedSymbols.size > 10 && (
-                  <div className="text-muted-foreground">
-                    ...and {catalogSelectedSymbols.size - 10} more
-                  </div>
+                  <div className="text-text-2">...and {catalogSelectedSymbols.size - 10} more</div>
                 )}
               </div>
-              <div className="mt-2 font-medium text-destructive">This action cannot be undone.</div>
+              <div className="mt-2 font-medium text-loss">This action cannot be undone.</div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isBulkDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isBulkDeleting} className="max-md:h-11">
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleBulkDeleteData}
-              className="bg-destructive text-destructive-foreground"
+              className="bg-loss text-on-fill hover:bg-loss/88 max-md:h-11"
               disabled={isBulkDeleting}
             >
               {isBulkDeleting ? (
@@ -3564,7 +3679,7 @@ NIFTY24DEC25000CE,NFO"
             </AlertDialogTitle>
             <AlertDialogDescription>
               Are you sure you want to remove the selected symbols from your watchlist?
-              <div className="mt-2 max-h-32 overflow-y-auto text-sm">
+              <div className="mt-2 max-h-32 overflow-y-auto rounded-md bg-raised p-2 font-mono text-sm">
                 {Array.from(watchlistSelectedSymbols)
                   .slice(0, 10)
                   .map((key) => (
@@ -3573,21 +3688,23 @@ NIFTY24DEC25000CE,NFO"
                     </div>
                   ))}
                 {watchlistSelectedSymbols.size > 10 && (
-                  <div className="text-muted-foreground">
+                  <div className="text-text-2">
                     ...and {watchlistSelectedSymbols.size - 10} more
                   </div>
                 )}
               </div>
-              <div className="mt-2 text-muted-foreground text-sm">
+              <div className="mt-2 text-text-2 text-sm">
                 This will not delete any downloaded historical data.
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={isBulkWatchlistDeleting}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={isBulkWatchlistDeleting} className="max-md:h-11">
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleBulkWatchlistDelete}
-              className="bg-destructive text-destructive-foreground"
+              className="bg-loss text-on-fill hover:bg-loss/88 max-md:h-11"
               disabled={isBulkWatchlistDeleting}
             >
               {isBulkWatchlistDeleting ? (

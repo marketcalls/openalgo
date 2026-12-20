@@ -835,7 +835,7 @@ Check the file is `strategies/indicators/<name>.js`. The filename must be
 Then hard-refresh the chart (Ctrl+Shift+R). On Docker the file has to be inside
 the container, not in your checkout: see [On Docker](#on-docker).
 
-**A red toast appears on the chart.**
+**An error toast appears on the chart.**
 That is the chart telling you what is wrong with your file, and the message is
 the actual error. The other indicators keep working: one broken file never takes
 the picker down.

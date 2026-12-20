@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { AlertCircle, BarChart3, Calculator, Loader2, ReceiptText, Settings } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { CircleAlert, Info, Loader2, Receipt } from 'lucide-react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import {
   CHARGE_SETTINGS_KEY,
@@ -10,15 +10,35 @@ import {
   type Estimate,
   sandboxChargesApi,
 } from '@/api/sandbox-charges'
+import { SandboxBand, SandboxPanelHead, SandboxSectionNav } from '@/components/sandbox/SandboxParts'
+import {
+  FIGURE,
+  INSET,
+  MICRO,
+  RULE,
+  SEGMENTED_LIST,
+  SEGMENTED_TRIGGER,
+} from '@/components/sandbox/sandboxLook'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { CHARGE_WORDS, describePlan, type Money, pnlColor } from '@/lib/sandboxCharges'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { CHARGE_WORDS, describePlan, type Money, moneyOf, pnlColor } from '@/lib/sandboxCharges'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
+
+/** Inside a card, rows and headings run to the card's edges at the card's own inset. */
+const CARD_INSET = 'px-3 md:px-4'
+
+/**
+ * The same inset as a margin, for anything that draws a band or a hairline: the
+ * heading bands, the row hairlines and the Net P&L rule stop at the card's
+ * padding, in line with one another, instead of running to the card's edges.
+ */
+const CARD_EDGE = 'mx-3 md:mx-4'
 
 /** How long typing must pause before the trade is priced again. */
 const SETTLE_MS = 300
@@ -76,28 +96,36 @@ function isPositive(value: string): boolean {
 
 export default function SandboxCalculator() {
   const { user } = useAuthStore()
-  const money = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
+  const money = useMemo(() => moneyOf(makeFormatCurrency(user?.broker)), [user?.broker])
   const settings = useQuery({ queryKey: CHARGE_SETTINGS_KEY, queryFn: sandboxChargesApi.settings })
   const [tab, setTab] = useState(INDIAN_TABS[0].key)
+  // Below 768 the plan link leaves the band: the section nav's Charges covers it.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   if (settings.isLoading) {
     return (
-      <div className="flex items-center justify-center py-24 text-muted-foreground">
-        <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-        Loading the calculator
+      <div data-page-flush className="flex min-w-0 flex-col">
+        <SandboxSectionNav />
+        <div className="text-text-2 flex items-center justify-center gap-2 py-24 text-sm">
+          <Loader2 className="size-4 animate-spin" />
+          Loading the calculator
+        </div>
       </div>
     )
   }
 
   if (settings.isError || !settings.data) {
     return (
-      <div className="container mx-auto max-w-5xl px-4 py-8">
-        <Alert variant="destructive">
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            {chargesErrorMessage(settings.error, 'The calculator could not be loaded.')}
-          </AlertDescription>
-        </Alert>
+      <div data-page-flush className="flex min-w-0 flex-col">
+        <SandboxSectionNav />
+        <div className={cn('py-3', INSET)}>
+          <Alert variant="destructive">
+            <CircleAlert />
+            <AlertDescription>
+              {chargesErrorMessage(settings.error, 'The calculator could not be loaded.')}
+            </AlertDescription>
+          </Alert>
+        </div>
       </div>
     )
   }
@@ -106,63 +134,63 @@ export default function SandboxCalculator() {
   const crypto = plan.market === 'crypto'
   const words = CHARGE_WORDS[plan.market]
 
+  const description = (
+    <p className="text-text-2 order-1 min-w-0 basis-full text-sm leading-5 md:order-3 xl:order-2 xl:flex-1 xl:basis-0">
+      {crypto
+        ? 'What a buy and a sell cost under the venue fee you have entered, before you place them'
+        : 'What a buy and a sell cost under your brokerage plan, before you place them'}
+    </p>
+  )
+
+  // The page's one primary: after a surprising figure, the next step is to change the plan.
+  const planLink = !phone && (
+    <Button asChild className="order-2 ml-auto md:h-9 xl:order-3 xl:h-8 xl:px-[11px]">
+      <Link to="/sandbox/commissions">
+        <Receipt />
+        {words.plan}
+      </Link>
+    </Button>
+  )
+
+  const offAlert = !plan.enabled && (
+    <div className={cn('border-b py-3', RULE, INSET)}>
+      <Alert variant="info">
+        <Info />
+        <AlertDescription>
+          Charges are switched off, so sandbox trades are not charged right now. These figures are
+          what the same trades cost with charges on, and what they cost in a live account.
+        </AlertDescription>
+      </Alert>
+    </div>
+  )
+
   return (
-    <div className="container mx-auto py-6 px-4">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-        <div>
-          <h1 className="text-3xl font-bold flex items-center gap-2">
-            <Calculator className="h-8 w-8" />
-            {words.calculator}
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            {crypto
-              ? 'What a buy and a sell cost under the venue fee you have entered, before you place them'
-              : 'What a buy and a sell cost under your brokerage plan, before you place them'}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link to="/sandbox/commissions">
-              <ReceiptText className="h-4 w-4 mr-2" />
-              {words.plan}
-            </Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link to="/sandbox">
-              <Settings className="h-4 w-4 mr-2" />
-              Sandbox Config
-            </Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link to="/sandbox/mypnl">
-              <BarChart3 className="h-4 w-4 mr-2" />
-              My P&L
-            </Link>
-          </Button>
-        </div>
-      </div>
-
-      {!plan.enabled && (
-        <Alert className="mb-6">
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            Charges are switched off, so sandbox trades are not charged right now. These figures are
-            what the same trades cost with charges on, and what they cost in a live account.
-          </AlertDescription>
-        </Alert>
-      )}
-
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <h1 className="sr-only">{words.calculator}</h1>
+      <SandboxSectionNav />
       {crypto ? (
-        <SegmentCards segments={plan.segments} crypto money={money} note={CRYPTO_NOTE} />
+        <>
+          <SandboxBand>
+            {description}
+            {planLink}
+          </SandboxBand>
+          {offAlert}
+          <SegmentCards segments={plan.segments} crypto money={money} note={CRYPTO_NOTE} />
+        </>
       ) : (
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="mb-4">
-            {INDIAN_TABS.map((entry) => (
-              <TabsTrigger key={entry.key} value={entry.key}>
-                {entry.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+        <Tabs value={tab} onValueChange={setTab} className="gap-0">
+          <SandboxBand>
+            <TabsList className={cn(SEGMENTED_LIST, 'order-2 md:order-1 md:h-8')}>
+              {INDIAN_TABS.map((entry) => (
+                <TabsTrigger key={entry.key} value={entry.key} className={SEGMENTED_TRIGGER}>
+                  {entry.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {description}
+            {planLink}
+          </SandboxBand>
+          {offAlert}
 
           {INDIAN_TABS.map((entry) => (
             <TabsContent key={entry.key} value={entry.key}>
@@ -193,17 +221,20 @@ function SegmentCards({
 }) {
   return (
     <>
-      <div
-        className={cn(
-          'grid grid-cols-1 gap-4 md:grid-cols-2',
-          segments.length > 2 && 'xl:grid-cols-4'
-        )}
-      >
-        {segments.map((segment) => (
-          <SegmentCard key={segment.key} segment={segment} crypto={crypto} money={money} />
-        ))}
+      {/* Cards meet on 1px hairlines; the last column's right rule and the last row's bottom rule are clipped. */}
+      <div className={cn('overflow-hidden border-b', RULE)}>
+        <div
+          className={cn(
+            '-mr-px -mb-px grid grid-cols-1 md:grid-cols-2',
+            segments.length > 2 && 'xl:grid-cols-4'
+          )}
+        >
+          {segments.map((segment) => (
+            <SegmentCard key={segment.key} segment={segment} crypto={crypto} money={money} />
+          ))}
+        </div>
       </div>
-      <p className="mt-6 text-sm text-muted-foreground">{note}</p>
+      <p className={cn('text-text-2 max-w-[60rem] py-4 text-sm leading-5', INSET)}>{note}</p>
     </>
   )
 }
@@ -260,105 +291,132 @@ function SegmentCard({ segment, crypto, money }: SegmentCardProps) {
   const id = `calc-${segment.key}`
 
   return (
-    <Card data-testid={id}>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-lg">{segment.label}</CardTitle>
-        <p className="text-xs text-muted-foreground">{segment.applies_to}</p>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <div data-testid={id} className={cn('flex min-w-0 flex-col border-r border-b', RULE)}>
+      <SandboxPanelHead title={segment.label} className={CARD_INSET} />
+      <div className={cn('flex flex-col gap-3 pt-3 pb-3 md:pt-4', CARD_INSET)}>
+        <p className="text-text-2 text-xs leading-4">{segment.applies_to}</p>
         <div className="grid grid-cols-3 gap-2">
           <Field id={`${id}-buy`} label="Buy" value={buy} onChange={setBuy} />
           <Field id={`${id}-sell`} label="Sell" value={sell} onChange={setSell} />
           <Field id={`${id}-quantity`} label="Quantity" value={quantity} onChange={setQuantity} />
         </div>
 
+        {/* A choice, so it reads as a segmented control; the only buttons in the card. */}
         {exchanges.length > 1 && (
-          <fieldset className="flex flex-wrap gap-2">
+          <fieldset>
             <legend className="sr-only">Exchange</legend>
-            {exchanges.map((code) => (
-              <Button
-                key={code}
-                type="button"
-                size="sm"
-                variant={code === exchange ? 'default' : 'outline'}
-                aria-pressed={code === exchange}
-                onClick={() => setExchange(code)}
-              >
-                {code}
-              </Button>
-            ))}
+            {/* A fieldset does not lay its children out as flex in every browser, so a div does. */}
+            <div className="bg-raised flex h-11 w-full gap-0.5 rounded-md p-0.5 md:h-7 md:w-fit">
+              {exchanges.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={code === exchange}
+                  onClick={() => setExchange(code)}
+                  className={cn(
+                    'focus-visible:outline-ring flex-1 rounded-sm border px-2 font-mono text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 md:flex-none',
+                    code === exchange
+                      ? 'border-line bg-surface text-foreground'
+                      : 'text-text-2 hover:text-foreground border-transparent'
+                  )}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
           </fieldset>
         )}
+      </div>
 
-        {estimate.isError && complete ? (
+      {estimate.isError && complete ? (
+        <div className={cn('pb-4', CARD_INSET)}>
           <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" />
+            <CircleAlert />
             <AlertDescription>
               {chargesErrorMessage(estimate.error, 'These charges could not be worked out.')}
             </AlertDescription>
           </Alert>
-        ) : (
-          <div className={cn('text-sm', estimate.isFetching && 'opacity-70')}>
-            <Row label="Turnover" value={result ? money(result.turnover) : null} />
+        </div>
+      ) : (
+        <div className={cn('flex flex-1 flex-col text-sm', estimate.isFetching && 'opacity-70')}>
+          <Row label="Turnover" value={result ? money(result.turnover) : null} />
 
-            <Heading>{crypto ? 'Venue fee' : 'Brokerage'}</Heading>
-            <Row
-              label={crypto ? 'Fee' : 'Brokerage'}
-              value={result ? money(result.total.brokerage) : null}
-              testId={`${id}-brokerage`}
-            />
-            <p className="px-3 pb-2 text-xs text-muted-foreground">
-              {describePlan(
-                segment.flat,
-                segment.percent,
-                money,
-                CHARGE_WORDS[crypto ? 'crypto' : 'indian'].none
-              )}
-            </p>
-
-            {!crypto && (
-              <>
-                <Heading>Statutory charges</Heading>
-                <Row
-                  label={`${result?.stt_label || segment.statutory.stt_label || 'STT'} total`}
-                  value={result ? money(result.total.stt) : null}
-                />
-                <Row
-                  label="Exchange txn charge"
-                  value={result ? money(result.total.exchange_charges) : null}
-                />
-                <Row label="GST" value={result ? money(result.total.gst) : null} />
-                <Row
-                  label="SEBI charges"
-                  value={result ? money(result.total.sebi_charges) : null}
-                />
-                <Row label="Stamp duty" value={result ? money(result.total.stamp_duty) : null} />
-              </>
+          <Heading>{crypto ? 'Venue fee' : 'Brokerage'}</Heading>
+          <Row
+            label={crypto ? 'Fee' : 'Brokerage'}
+            value={result ? money(result.total.brokerage) : null}
+            testId={`${id}-brokerage`}
+          />
+          <p className={cn('text-text-2 pb-2 text-xs leading-4', CARD_INSET)}>
+            {describePlan(
+              segment.flat,
+              segment.percent,
+              money,
+              CHARGE_WORDS[crypto ? 'crypto' : 'indian'].none
             )}
+          </p>
 
-            <Row
-              label={crypto ? 'Total charges' : 'Total tax and charges'}
-              value={result ? money(result.total.total_charges) : null}
-              strong
-              testId={`${id}-total`}
-            />
-            <Row
-              label="Points to breakeven"
-              value={result ? String(result.points_to_breakeven) : null}
-            />
-            <div className="mt-2 flex items-baseline justify-between border-t px-3 pt-3">
-              <span className="font-semibold">Net P&L</span>
-              <span
-                className={cn('text-xl font-bold', result && pnlColor(result.net_pnl))}
-                data-testid={`${id}-net`}
-              >
-                {result ? money(result.net_pnl) : '-'}
-              </span>
-            </div>
+          {!crypto && (
+            <>
+              <Heading>Statutory charges</Heading>
+              <Row
+                label={`${result?.stt_label || segment.statutory.stt_label || 'STT'} total`}
+                value={result ? money(result.total.stt) : null}
+                ruled
+              />
+              <Row
+                label="Exchange txn charge"
+                value={result ? money(result.total.exchange_charges) : null}
+                ruled
+              />
+              <Row label="GST" value={result ? money(result.total.gst) : null} ruled />
+              <Row
+                label="SEBI charges"
+                value={result ? money(result.total.sebi_charges) : null}
+                ruled
+              />
+              <Row
+                label="Stamp duty"
+                value={result ? money(result.total.stamp_duty) : null}
+                ruled
+              />
+            </>
+          )}
+
+          <Row
+            label={crypto ? 'Total charges' : 'Total tax and charges'}
+            value={result ? money(result.total.total_charges) : null}
+            strong
+            ruled
+            testId={`${id}-total`}
+          />
+          <Row
+            label="Points to breakeven"
+            value={result ? String(result.points_to_breakeven) : null}
+          />
+          {/* The answer the card exists for, at its foot. */}
+          <div
+            className={cn(
+              'mt-auto flex min-h-12 items-center justify-between gap-3 border-t py-2',
+              RULE,
+              CARD_EDGE
+            )}
+          >
+            <span className="text-sm font-semibold">Net P&L</span>
+            <span
+              className={cn(
+                FIGURE,
+                'text-2xl leading-8 font-medium',
+                result && pnlColor(result.net_pnl)
+              )}
+              data-testid={`${id}-net`}
+            >
+              {result ? money(result.net_pnl) : '--'}
+            </span>
           </div>
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -374,8 +432,8 @@ function Field({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="space-y-1">
-      <Label htmlFor={id} className="text-xs uppercase tracking-wide text-muted-foreground">
+    <div className="flex min-w-0 flex-col gap-1">
+      <Label htmlFor={id} className={MICRO}>
         {label}
       </Label>
       <Input
@@ -387,14 +445,18 @@ function Field({
         aria-invalid={!isPositive(value)}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        className={cn(FIGURE, 'h-11 text-right md:h-9 xl:h-8')}
       />
     </div>
   )
 }
 
-function Heading({ children }: { children: string }) {
+/** A group's heading: a centred band inside the card's inset. */
+function Heading({ children }: { children: ReactNode }) {
   return (
-    <div className="mt-2 bg-muted/50 px-3 py-1.5 text-center text-xs text-muted-foreground">
+    <div
+      className={cn(MICRO, 'bg-raised flex h-6 items-center justify-center rounded-sm', CARD_EDGE)}
+    >
       {children}
     </div>
   )
@@ -404,19 +466,30 @@ function Row({
   label,
   value,
   strong,
+  ruled,
   testId,
 }: {
   label: string
   value: string | null
   strong?: boolean
+  /** A hairline under the row. Rows before a heading, a plan line or the Net P&L foot go without. */
+  ruled?: boolean
   testId?: string
 }) {
+  // Label and value stay adjacent siblings: the tests read a value as its label's next sibling.
   return (
     <div
-      className={cn('flex items-baseline justify-between px-3 py-1.5', strong && 'font-semibold')}
+      className={cn(
+        'flex min-h-8 items-center justify-between gap-3 md:min-h-7',
+        CARD_EDGE,
+        strong && 'font-medium',
+        ruled && 'border-grid border-b'
+      )}
     >
-      <span className={cn(!strong && 'text-muted-foreground')}>{label}</span>
-      <span data-testid={testId}>{value ?? '-'}</span>
+      <span className={cn(strong ? 'text-foreground' : 'text-text-2')}>{label}</span>
+      <span className={cn(FIGURE, 'text-right')} data-testid={testId}>
+        {value ?? '--'}
+      </span>
     </div>
   )
 }

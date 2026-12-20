@@ -48,11 +48,16 @@ export function WatchesAndCheckBacks({ bot, nameOf, onOpenChat }: WatchesAndChec
   const error = watches.error ?? checkBacks.error
   if (watches.items.length === 0 && checkBacks.items.length === 0 && !error) return null
   return (
-    <section className="space-y-2">
-      <h2 className="text-sm font-medium">Watches and check-backs</h2>
+    // A panel under the list: a 40 band naming it, rows on hairlines.
+    <section className="mt-6 border-t border-line [--tw-border-style:var(--rule-style)]">
+      <h2 className="flex min-h-10 items-center border-b border-line px-3 text-sm font-semibold text-foreground [--tw-border-style:var(--rule-style)] xl:px-4">
+        Watches and check-backs
+      </h2>
       <ul
         aria-label="Watches and check-backs"
-        className="divide-y overflow-hidden rounded-xl border bg-card"
+        // The rule style is set on each row too: the dividers are the rows' own
+        // borders, and --tw-border-style does not inherit.
+        className="divide-y divide-line border-b border-line [--tw-border-style:var(--rule-style)] *:[--tw-border-style:var(--rule-style)]"
       >
         {watches.items.map((watch) => (
           <Row
@@ -88,7 +93,7 @@ export function WatchesAndCheckBacks({ bot, nameOf, onOpenChat }: WatchesAndChec
         ))}
       </ul>
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="px-3 py-2 text-sm text-loss xl:px-4">
           {`${error}. Try again.`}
         </p>
       ) : null}
@@ -125,23 +130,28 @@ function Row<T extends Watch | CheckBack>({
 }: RowProps<T>) {
   const busy = hooks.busy(item)
   return (
-    <li className="flex items-center gap-3 px-4 py-3">
-      <span className="shrink-0 text-muted-foreground">{icon}</span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{title}</p>
-        <p className="line-clamp-2 break-words text-sm">{note}</p>
-        <p className="text-xs text-muted-foreground">{line}</p>
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:flex-nowrap xl:px-4">
+      <span className="shrink-0 text-text-3 max-sm:mt-0.5 max-sm:self-start">{icon}</span>
+      {/* Below 640 the words take the first line whole, and
+          Open chat, the switch and Stop or Cancel drop to a second line. The
+          title carries a symbol and a price, so it wraps rather than ending in
+          an ellipsis. */}
+      <div className="min-w-0 flex-1 max-sm:basis-[calc(100%-1.75rem)]">
+        <p className="text-sm font-medium [overflow-wrap:anywhere] text-foreground">{title}</p>
+        <p className="line-clamp-2 break-words text-sm text-foreground">{note}</p>
+        <p className="text-xs text-text-2">{line}</p>
       </div>
       <Button
         type="button"
         size="sm"
         variant="link"
-        className="h-auto shrink-0 p-0 text-xs"
+        className="h-auto shrink-0 p-0 text-xs max-sm:ml-7 pointer-coarse:py-2"
         onClick={() => onOpenChat(item.conversation_id)}
       >
         Open chat
       </Button>
       <Switch
+        className="max-sm:ml-auto"
         aria-label={switchLabel}
         checked={active}
         disabled={busy}
@@ -150,8 +160,9 @@ function Row<T extends Watch | CheckBack>({
       <Button
         type="button"
         size="sm"
-        variant="ghost"
-        className="h-7 shrink-0 px-2 text-xs"
+        // Stopping a watch or cancelling a check-back ends it, so it is danger-outline.
+        variant="danger-outline"
+        className="shrink-0 max-md:h-11 md:pointer-coarse:h-9"
         disabled={busy}
         aria-label={cancelLabel}
         onClick={() => hooks.cancel(item)}
