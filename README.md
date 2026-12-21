@@ -337,7 +337,7 @@ OpenAlgo is part of a larger open-source trading ecosystem:
 - **Disk**: 1GB
 - **CPU**: 1 vCPU
 - **Python**: 3.12 or newer
-- **Node.js**: 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (for frontend development; see `frontend/package.json`)
+- **Node.js**: 22.24.0+ (22.x), 24.24.0+ (24.x), or 26.15.1+ (for frontend development; see `frontend/package.json`)
 
 ### Quick Start with UV
 
