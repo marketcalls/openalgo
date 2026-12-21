@@ -552,7 +552,7 @@ class TestAViewsArgumentsMatchTheLibrary:
             'root = Col([c])\nq = Query("positions", {}, {})\n'
             'c = Chart(q.kind, q.rows, "symbol", ["pnl"])',
             'root = Col([b])\nb = Badge("Open", null, "check")',
-            'root = Col([Divider(), Spacer()])',
+            "root = Col([Divider(), Spacer()])",
         ],
     )
     def test_a_program_the_library_accepts_still_draws(self, markup):

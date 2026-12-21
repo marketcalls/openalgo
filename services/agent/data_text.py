@@ -321,7 +321,9 @@ def _typed_chart(call: openui_lang.Call) -> list[dict[str, Any]]:
         if isinstance(series, list)
         else [column.key for column in table.numbers() if column is not first]
     )
-    names = [label for label in labels if isinstance(label, str)] if isinstance(labels, list) else []
+    names = (
+        [label for label in labels if isinstance(label, str)] if isinstance(labels, list) else []
+    )
     shown = [by_key[key] for key in keys if key in by_key]
     columns = [{"key": first.key, "label": first.label, "kind": first.kind}] if first else []
     columns += [
