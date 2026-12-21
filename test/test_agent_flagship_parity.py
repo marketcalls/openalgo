@@ -915,6 +915,20 @@ def test_a_turn_on_the_page_is_not_told_it_is_in_a_chat_app(model: Any) -> None:
     assert prompts.CHAT_APP_SECTION.title not in model.prompt()
 
 
+def test_every_model_whose_answer_is_also_sent_as_text_is_told_to_write_out_its_figures(
+    model: Any,
+) -> None:
+    from services.agent import tools as agent_tools
+
+    assert "must be written out" not in " ".join(model.prompt().split())
+
+    model.context.extras[agent_tools.SENT_AS_TEXT_KEY] = True
+
+    told = model.prompt()
+    assert prompts.SENT_AS_TEXT_SECTION.title in told
+    assert "must be written out" in " ".join(told.split())
+
+
 #: The contracts the symbol table lists, and the near-month future of each bare
 #: underlying, as the near-month lookup finds it.
 LISTED = {

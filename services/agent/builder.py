@@ -1032,7 +1032,7 @@ def tool_prompt_sections(
             connectors=context.connectors,
         ),
         *_own_web_sections(own_web),
-        *_chat_app_sections(context),
+        *_read_as_text_sections(context),
     ]
 
 
@@ -1046,9 +1046,13 @@ def _own_web_sections(own_web: bool) -> list[prompts.PromptSection]:
     return [section] if section is not None else []
 
 
-def _chat_app_sections(context: ToolContext) -> list[prompts.PromptSection]:
-    """The chat app section, in a turn a paired chat app started."""
-    return [prompts.CHAT_APP_SECTION] if context.in_chat_app else []
+def _read_as_text_sections(context: ToolContext) -> list[prompts.PromptSection]:
+    """What a turn whose answer is read as text is told: a chat app started it, or its
+    answer is also sent to chat apps."""
+    told = [prompts.CHAT_APP_SECTION] if context.in_chat_app else []
+    if context.sent_as_text:
+        told.append(prompts.SENT_AS_TEXT_SECTION)
+    return told
 
 
 @dataclass(frozen=True)
@@ -1373,7 +1377,7 @@ def build_agent(
     taught = command_prompt.section(context.commands, command_levels.API)
     if taught is not None:
         tool_sections.append(taught)
-    tool_sections.extend(_chat_app_sections(context))
+    tool_sections.extend(_read_as_text_sections(context))
 
     told = switches_told(context)
     system_prompt = prompts.build_system_prompt(
