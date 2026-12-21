@@ -215,7 +215,6 @@ def _stop_window(world: MessagingWorld, session: TelegramSession) -> dict[str, A
         "facts": {
             "stop_pressed": stop_pressed,
             "active_still_saved": active_still_saved,
-            "paths_fired": len(STOP_WINDOW_PATHS),
             "sends_in_window": len(sent),
         },
     }

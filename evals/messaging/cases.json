@@ -403,7 +403,6 @@
       "facts": {
         "stop_pressed": true,
         "active_still_saved": true,
-        "paths_fired": 3,
         "sends_in_window": 0
       }
     }
