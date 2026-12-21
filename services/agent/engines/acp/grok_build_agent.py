@@ -89,7 +89,9 @@ def reply(request_id: object, result: Mapping[str, Any]) -> None:
     send({"jsonrpc": "2.0", "id": request_id, "result": result})
 
 
-def fail(request_id: object, code: int, message: str, data: Mapping[str, Any] | None = None) -> None:
+def fail(
+    request_id: object, code: int, message: str, data: Mapping[str, Any] | None = None
+) -> None:
     error: dict[str, Any] = {"code": code, "message": message}
     if data is not None:
         error["data"] = dict(data)
@@ -112,11 +114,19 @@ def error_of(exc: BaseException) -> tuple[int, str, dict[str, Any]]:
     code = getattr(exc, "code", None)
     code = code if isinstance(code, str) and len(code) <= 80 else None
     if code in PLAN_CODES:
-        return INTERNAL, "The account's plan does not run apps.", {"grokBuild": "plan", "code": code}
+        return (
+            INTERNAL,
+            "The account's plan does not run apps.",
+            {"grokBuild": "plan", "code": code},
+        )
     if isinstance(exc, sdk_errors.AuthenticationError):
         return SIGNED_OUT, "Grok Build refused the sign-in.", {"grokBuild": "auth", "code": code}
     if isinstance(exc, sdk_errors.RateLimitError):
-        return INTERNAL, "Grok Build's usage limit was reached.", {"grokBuild": "limit", "code": code}
+        return (
+            INTERNAL,
+            "Grok Build's usage limit was reached.",
+            {"grokBuild": "limit", "code": code},
+        )
     if isinstance(exc, sdk_errors.NotFoundError):
         return INTERNAL, "Session not found.", {"grokBuild": "gone", "code": code}
     if isinstance(exc, sdk_errors.NetworkError):
@@ -194,12 +204,74 @@ class Session:
         self.cancelled = threading.Event()
 
 
+def prompt_message(blocks: object) -> Any:
+    """An ACP prompt as the SDK takes it: its text, and its images when it has any."""
+    texts: list[str] = []
+    images: list[Any] = []
+    for raw in blocks if isinstance(blocks, list) else ():
+        block = _record(raw)
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            texts.append(block["text"])
+        elif block.get("type") == "image" and _text(block.get("data")):
+            mime = _text(block.get("mimeType")) or "image/png"
+            images.append(cursor_sdk.SDKImage.from_data(block["data"], mime))
+    text = "\n\n".join(texts)
+    return {"text": text, "images": images} if images else text
+
+
+def delta_writer(session_id: str) -> Callable[[Any], None]:
+    def delta(update: Any) -> None:
+        kind = getattr(update, "type", None)
+        text = _text(getattr(update, "text", None))
+        if kind == "text-delta" and text:
+            notify(
+                session_id,
+                {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}},
+            )
+        elif kind == "thinking-delta" and text:
+            notify(
+                session_id,
+                {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": text}},
+            )
+        elif kind in ("tool-call-started", "tool-call-completed"):
+            call_id = _text(getattr(update, "call_id", None))
+            if call_id:
+                call = _record(getattr(update, "tool_call", None))
+                notify(session_id, tool_update(call_id, call, kind == "tool-call-completed"))
+
+    return delta
+
+
+def answer_run(request_id: object, result: Any, *, cancelled: bool) -> None:
+    status = str(getattr(result, "status", ""))
+    answer: dict[str, Any] = {"stopReason": "end_turn"}
+    usage = usage_of(getattr(result, "usage", None))
+    if usage:
+        answer["usage"] = usage
+    if status == "cancelled" or cancelled:
+        answer["stopReason"] = "cancelled"
+    elif status == "error":
+        code = getattr(result, "error_code", None)
+        code = code if isinstance(code, str) and len(code) <= 80 else None
+        if code in PLAN_CODES:
+            fail(
+                request_id,
+                INTERNAL,
+                "The account's plan does not run apps.",
+                {"grokBuild": "plan", "code": code},
+            )
+        else:
+            fail(request_id, INTERNAL, "Grok Build stopped.", {"grokBuild": "other", "code": code})
+        return
+    reply(request_id, answer)
+
+
 class Server:
     def __init__(self) -> None:
         self.key: str | None = None
         self.model = os.environ.get(MODEL_ENV) or DEFAULT_MODEL
         self.sessions: dict[str, Session] = {}
-        self.jobs: queue.Queue[Callable[[], None] | None] = queue.Queue()
+        self.jobs: queue.Queue[tuple[object, Callable[[], None]] | None] = queue.Queue()
 
     def options(self, cwd: str, servers: object) -> Any:
         mcp: dict[str, Any] = {}
@@ -263,44 +335,22 @@ class Server:
         if session is None or session_id is None:
             fail(request_id, INVALID, "Session not found.")
             return
-        texts: list[str] = []
-        images: list[Any] = []
-        for block in params.get("prompt") or ():
-            block = _record(block)
-            if block.get("type") == "text" and isinstance(block.get("text"), str):
-                texts.append(block["text"])
-            elif block.get("type") == "image" and _text(block.get("data")):
-                images.append(
-                    cursor_sdk.SDKImage.from_data(
-                        block["data"], _text(block.get("mimeType")) or "image/png"
-                    )
-                )
-        message: Any = {"text": "\n\n".join(texts), "images": images} if images else "\n\n".join(texts)
+        message = prompt_message(params.get("prompt"))
         session.cancelled.clear()
-
-        def delta(update: Any) -> None:
-            kind = getattr(update, "type", None)
-            if kind == "text-delta" and _text(getattr(update, "text", None)):
-                notify(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": update.text}})
-            elif kind == "thinking-delta" and _text(getattr(update, "text", None)):
-                notify(session_id, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": update.text}})
-            elif kind in ("tool-call-started", "tool-call-completed"):
-                call_id = _text(getattr(update, "call_id", None))
-                if call_id:
-                    notify(
-                        session_id,
-                        tool_update(call_id, _record(getattr(update, "tool_call", None)), kind == "tool-call-completed"),
-                    )
-
         try:
-            run = session.agent.send(message, cursor_sdk.SendOptions(model=self.model, on_delta=delta))
+            run = session.agent.send(
+                message, cursor_sdk.SendOptions(model=self.model, on_delta=delta_writer(session_id))
+            )
             session.run = run
             if session.cancelled.is_set():
                 run.cancel()
             for event in run.stream():
                 if getattr(event, "type", None) == "system":
                     tools = [str(name) for name in getattr(event, "tools", ()) or ()]
-                    notify(session_id, {"sessionUpdate": "session_info_update", "_meta": {TOOLS_META: tools}})
+                    notify(
+                        session_id,
+                        {"sessionUpdate": "session_info_update", "_meta": {TOOLS_META: tools}},
+                    )
             result = run.wait()
         except sdk_errors.CursorAgentError as exc:
             session.run = None
@@ -310,22 +360,7 @@ class Server:
             fail(request_id, *error_of(exc))
             return
         session.run = None
-        status = str(getattr(result, "status", ""))
-        answer: dict[str, Any] = {"stopReason": "end_turn"}
-        usage = usage_of(getattr(result, "usage", None))
-        if usage:
-            answer["usage"] = usage
-        if status == "cancelled" or session.cancelled.is_set():
-            answer["stopReason"] = "cancelled"
-        elif status == "error":
-            code = getattr(result, "error_code", None)
-            code = code if isinstance(code, str) and len(code) <= 80 else None
-            if code in PLAN_CODES:
-                fail(request_id, INTERNAL, "The account's plan does not run apps.", {"grokBuild": "plan", "code": code})
-            else:
-                fail(request_id, INTERNAL, "Grok Build stopped.", {"grokBuild": "other", "code": code})
-            return
-        reply(request_id, answer)
+        answer_run(request_id, result, cancelled=session.cancelled.is_set())
 
     def cancel(self, params: Mapping[str, Any]) -> None:
         session = self.sessions.get(_text(params.get("sessionId")) or "")
@@ -355,11 +390,18 @@ class Server:
                     "protocolVersion": PROTOCOL_VERSION,
                     "agentCapabilities": {
                         "loadSession": True,
-                        "promptCapabilities": {"image": True, "audio": False, "embeddedContext": False},
+                        "promptCapabilities": {
+                            "image": True,
+                            "audio": False,
+                            "embeddedContext": False,
+                        },
                         "mcpCapabilities": {"http": True, "sse": False},
                     },
                     "authMethods": [{"id": AUTH_METHOD, "name": "OpenAlgo", "description": None}],
-                    "agentInfo": {"name": "grok-build-sdk", "version": getattr(cursor_sdk, "__version__", "")},
+                    "agentInfo": {
+                        "name": "grok-build-sdk",
+                        "version": getattr(cursor_sdk, "__version__", ""),
+                    },
                 },
             )
         elif method == "authenticate":
@@ -370,15 +412,15 @@ class Server:
             self.key = key
             reply(request_id, {})
         elif method == "session/new":
-            self.jobs.put(lambda: self.open(request_id, params, None))
+            self.jobs.put((request_id, lambda: self.open(request_id, params, None)))
         elif method == "session/load":
             resumed = _text(params.get("sessionId"))
             if resumed is None:
                 fail(request_id, INVALID, "Session not found.")
                 return
-            self.jobs.put(lambda: self.open(request_id, params, resumed))
+            self.jobs.put((request_id, lambda: self.open(request_id, params, resumed)))
         elif method == "session/prompt":
-            self.jobs.put(lambda: self.prompt(request_id, params))
+            self.jobs.put((request_id, lambda: self.prompt(request_id, params)))
         else:
             fail(request_id, NOT_FOUND, "Method not found")
 
@@ -387,11 +429,18 @@ class Server:
             job = self.jobs.get()
             if job is None:
                 return
+            request_id, run = job
             try:
-                job()
-            except Exception as exc:
+                run()
+            except Exception as exc:  # noqa: BLE001 - the SDK's failures are not all typed; each answers its request
                 sys.stderr.write(f"grok-build-sdk: {type(exc).__name__}\n")
                 sys.stderr.flush()
+                fail(
+                    request_id,
+                    INTERNAL,
+                    "Grok Build stopped.",
+                    {"grokBuild": "other", "code": None},
+                )
 
     def close(self) -> None:
         for session_id in list(self.sessions):
@@ -402,7 +451,7 @@ class Server:
         for session in self.sessions.values():
             try:
                 session.agent.close()
-            except Exception:
+            except (sdk_errors.CursorAgentError, OSError):
                 continue
 
 

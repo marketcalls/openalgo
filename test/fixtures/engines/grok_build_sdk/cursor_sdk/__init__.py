@@ -197,7 +197,11 @@ def _open_mcp(server: HttpMcpServerConfig) -> list[str]:
     _mcp(
         server,
         "initialize",
-        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake", "version": "1"}},
+        {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "fake", "version": "1"},
+        },
     )
     _mcp(server, "notifications/initialized")
     listed = _mcp(server, "tools/list")
@@ -243,47 +247,9 @@ class Run:
         yield _System("system", tuple(self.knobs.get("tools", ["mcp"])))
         if turn == "thinking":
             self._delta(_Update("thinking-delta", text="Thinking it through."))
-        if turn == "bridge":
-            bridge, server = next(iter(servers.items()))
-            tool = self.knobs.get("tool", "get_quote")
-            arguments = self.knobs.get("args", {"symbol": "NIFTY", "exchange": "NSE"})
-            call: dict[str, Any] = {
-                "type": "mcp",
-                "args": {"providerIdentifier": bridge, "toolName": tool, "args": arguments},
-            }
-            self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
-            answer = _mcp(server, "tools/call", {"name": tool, "arguments": arguments})
-            texts = [
-                {"text": {"text": item.get("text", "")}}
-                for item in answer.get("result", {}).get("content", [])
-                if item.get("type") == "text"
-            ]
-            call["result"] = {"status": "success", "value": {"content": texts}}
-            self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
-        if turn == "builtin":
-            call = {"type": "shell", "args": {"command": "echo hi"}}
-            self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
-            time.sleep(30)
-        if turn == "ask":
-            handler = getattr(self.agent.options.local, "on_tool_approval", None)
-            decisions = []
-            for ask in self.knobs.get("asks", []):
-                if ask.get("kind") == "mcp":
-                    server = ask.get("server", "")
-                    if server == "@bridge":
-                        server = next(iter(self.agent.options.mcp_servers or {}), "")
-                    request: Any = McpToolApprovalRequest("mcp", server, "get_quotes")
-                else:
-                    request = ShellToolApprovalRequest("shell", "echo hi")
-                decision = handler(request) if handler is not None else None
-                decisions.append(
-                    {
-                        "asked": ask,
-                        "decision": type(decision).__name__,
-                        "interrupt": getattr(decision, "interrupt", None),
-                    }
-                )
-            record({"op": "approvals", "decisions": decisions})
+        {"bridge": self._bridge_call, "builtin": self._builtin_call, "ask": self._asks}.get(
+            turn, lambda: None
+        )()
         if turn == "hang":
             record({"op": "hanging"})
             self.cancelled.wait(60)
@@ -291,6 +257,50 @@ class Run:
             if self.cancelled.is_set():
                 break
             self._delta(_Update("text-delta", text=word))
+
+    def _bridge_call(self) -> None:
+        bridge, server = next(iter((self.agent.options.mcp_servers or {}).items()))
+        tool = self.knobs.get("tool", "get_quote")
+        arguments = self.knobs.get("args", {"symbol": "NIFTY", "exchange": "NSE"})
+        call: dict[str, Any] = {
+            "type": "mcp",
+            "args": {"providerIdentifier": bridge, "toolName": tool, "args": arguments},
+        }
+        self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+        answer = _mcp(server, "tools/call", {"name": tool, "arguments": arguments})
+        texts = [
+            {"text": {"text": item.get("text", "")}}
+            for item in answer.get("result", {}).get("content", [])
+            if item.get("type") == "text"
+        ]
+        call["result"] = {"status": "success", "value": {"content": texts}}
+        self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
+
+    def _builtin_call(self) -> None:
+        call = {"type": "shell", "args": {"command": "echo hi"}}
+        self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+        time.sleep(30)
+
+    def _asks(self) -> None:
+        handler = getattr(self.agent.options.local, "on_tool_approval", None)
+        decisions = []
+        for ask in self.knobs.get("asks", []):
+            if ask.get("kind") == "mcp":
+                server = ask.get("server", "")
+                if server == "@bridge":
+                    server = next(iter(self.agent.options.mcp_servers or {}), "")
+                request: Any = McpToolApprovalRequest("mcp", server, "get_quotes")
+            else:
+                request = ShellToolApprovalRequest("shell", "echo hi")
+            decision = handler(request) if handler is not None else None
+            decisions.append(
+                {
+                    "asked": ask,
+                    "decision": type(decision).__name__,
+                    "interrupt": getattr(decision, "interrupt", None),
+                }
+            )
+        record({"op": "approvals", "decisions": decisions})
 
     def wait(self) -> RunResult:
         turn = self.knobs.get("turn", "answer")

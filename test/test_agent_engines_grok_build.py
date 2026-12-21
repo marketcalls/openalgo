@@ -345,7 +345,8 @@ class TestSpec:
                 "config",
                 account.PAID_PLAN,
             )
-        assert grok_build.error_sentence({"data": {"grokBuild": "auth"}}, None)[0] == "signed_out"
+        signed_out = grok_build.error_sentence({"data": {"grokBuild": "auth"}}, None)
+        assert signed_out is not None and signed_out[0] == "signed_out"
         assert account.refuses_plan(None, "Error: [plan_required] upgrade")
         assert account.refuses_plan(None, "This model is not available for free users")
 
@@ -359,7 +360,7 @@ class TestInstall:
         assert grok.folder == root
         if procs.IS_WINDOWS:
             assert " " in str(root)
-        assert str(node.parent) not in standalone.verified_folders()
+        assert node.parent not in standalone.verified_folders()
         node.write_bytes(NODE + b"changed")
         assert standalone.verified_program(grok_build.SPEC) is None
 
