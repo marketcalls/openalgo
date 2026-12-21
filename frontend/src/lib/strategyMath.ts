@@ -83,6 +83,8 @@ export interface StrategyLeg {
   expiryTs?: number | null
   /** Minimum price increment for this contract. */
   tickSize?: number
+  /** Exchange freeze limit for this contract (0 when unconfigured). */
+  freezeQty?: number
   /**
    * Set only when this exact contract was resolved from the current canonical
    * broker listing. Persisted legs intentionally rehydrate without it.

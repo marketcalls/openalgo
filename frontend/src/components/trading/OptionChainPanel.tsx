@@ -839,6 +839,7 @@ export function OptionChainPanel({ apiKey, onPick, activeSymbol }: Props) {
         action={order?.action}
         lotSize={order?.leg.lotsize ?? 1}
         tickSize={order?.leg.tick_size ?? 0.05}
+        freezeQty={chain?.freeze_qty}
         product="NRML"
         onSuccess={() => setOrder(null)}
       />

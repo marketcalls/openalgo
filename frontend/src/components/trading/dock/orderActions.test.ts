@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DockOrder, DockPosition } from './blotter'
-import { cancelDockOrder, closeDockPosition, type OrderActionContext } from './orderActions'
+import {
+  cancelDockOrder,
+  closeAllDockPositions,
+  closeDockPosition,
+  type OrderActionContext,
+} from './orderActions'
 
 const fake = vi.hoisted(() => ({
-  api: { cancelOrder: vi.fn(), closePosition: vi.fn() },
-  toast: { success: vi.fn(), error: vi.fn() },
+  api: { cancelOrder: vi.fn(), closePosition: vi.fn(), closeAllPositions: vi.fn() },
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }))
 vi.mock('@/api/trading', () => ({ tradingApi: fake.api }))
 vi.mock('@/utils/toast', () => ({ showToast: fake.toast }))
@@ -22,6 +27,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   fake.api.cancelOrder.mockResolvedValue({ status: 'success' })
   fake.api.closePosition.mockResolvedValue({ status: 'success' })
+  fake.api.closeAllPositions.mockResolvedValue({ status: 'success' })
 })
 
 describe('the dock order actions', () => {
@@ -51,5 +57,36 @@ describe('the dock order actions', () => {
     expect(fake.toast.error).not.toHaveBeenCalled()
     expect(await closeDockPosition(position, ctx({ appMode: 'live' }))).toBe(false)
     expect(fake.toast.error).toHaveBeenCalledWith('No position', 'orders')
+  })
+
+  it('warns in plain English on partial close and returns false so reverse stays closed', async () => {
+    fake.api.closePosition.mockResolvedValue({
+      status: 'partial',
+      orderid: 'C1',
+      orderids: ['C1'],
+      unsent_quantity: 195,
+      uncertain_quantity: 1755,
+    })
+    const bigPos = { ...position, quantity: 3705 }
+    expect(await closeDockPosition(bigPos, ctx())).toBe(false)
+    expect(fake.toast.warning).toHaveBeenCalledWith(
+      expect.stringContaining('Check the Order Book before placing again.'),
+      'orders'
+    )
+    expect(fake.toast.warning.mock.calls[0][0]).not.toMatch(/207|HTTP/i)
+    expect(fake.toast.error).not.toHaveBeenCalled()
+  })
+
+  it('warns cleanly when close all returns a partial sliced outcome', async () => {
+    fake.api.closeAllPositions.mockResolvedValue({
+      status: 'partial',
+      orderids: ['A1'],
+      unsent_quantity: 130,
+    })
+    await closeAllDockPositions(ctx())
+    expect(fake.toast.warning).toHaveBeenCalledWith(
+      expect.stringContaining('130 qty was not sent'),
+      'orders'
+    )
   })
 })

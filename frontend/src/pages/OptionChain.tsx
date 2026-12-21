@@ -814,6 +814,7 @@ export default function OptionChain() {
             quantity={orderDialog?.quantity}
             lotSize={orderDialog?.lotSize}
             tickSize={orderDialog?.tickSize}
+            freezeQty={data?.freeze_qty}
             strategy="OptionChain"
           />
         </>

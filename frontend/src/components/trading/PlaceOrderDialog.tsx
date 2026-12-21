@@ -25,6 +25,12 @@ import {
 } from '@/components/ui/select'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
+import {
+  extractSlicedErrorReply,
+  formatSlicedOrderOutcome,
+  planOrderSlices,
+  type SlicedOrderReply,
+} from '@/lib/orderSlicing'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { currencySign } from '@/lib/trading/quoteCurrency'
 import { cn } from '@/lib/utils'
@@ -244,6 +250,7 @@ export interface PlaceOrderDialogProps {
   quantity?: number
   lotSize?: number
   tickSize?: number
+  freezeQty?: number
   product?: 'MIS' | 'NRML' | 'CNC'
   priceType?: 'MARKET' | 'LIMIT' | 'SL' | 'SL-M'
   /**
@@ -261,7 +268,7 @@ export interface PlaceOrderDialogProps {
    * mode against the server before anything is sent; a ticket must not be
    * the one order route that decides on the server's global switch.
    */
-  place?: (order: TicketOrder) => Promise<{ orderId: string }>
+  place?: (order: TicketOrder) => Promise<{ orderId: string; reply?: SlicedOrderReply }>
   /**
    * The element the dialog is portalled into, for a caller that is the
    * fullscreen element: nothing outside it paints, so a dialog on body would
@@ -327,6 +334,7 @@ export function PlaceOrderDialog({
   quantity: initialQuantity,
   lotSize = 1,
   tickSize = 0.05,
+  freezeQty = 0,
   product: initialProduct = 'NRML',
   priceType: initialPriceType = 'MARKET',
   price: initialPrice,
@@ -518,6 +526,17 @@ export function PlaceOrderDialog({
       // before it posts) takes the order whole and reports by throwing.
       if (place) {
         const placed = await place(order)
+        if (placed.reply) {
+          const outcome = formatSlicedOrderOutcome(placed.reply, formQuantity)
+          if (outcome.kind === 'partial') {
+            showToast.warning(outcome.message, 'orders')
+            onOpenChange(false)
+            return
+          }
+          if (outcome.orderIds.length > 1) {
+            showToast.success(outcome.message, 'orders')
+          }
+        }
         onSuccess?.(placed.orderId)
         onOpenChange(false)
         return
@@ -526,19 +545,34 @@ export function PlaceOrderDialog({
       if (!apiKey) throw new Error('API key not found. Please set up your API key.')
       const response = await tradingApi.placeOrder({ apikey: apiKey, strategy, ...order })
 
-      // Response structure: { status: "success", orderid: "..." } or { status: "error", message: "..." }
-      // Note: orderid is at root level, not in data field
-      const orderid = (response as unknown as { orderid?: string }).orderid
-      if (response.status === 'success' && orderid) {
-        // Toast is shown by useSocket when WebSocket receives order update
-        onSuccess?.(orderid)
+      // Response structure: { status: "success" | "partial" | "error", orderid?, orderids?, ... }
+      const outcome = formatSlicedOrderOutcome(response as SlicedOrderReply, formQuantity)
+      if (outcome.kind === 'success' && outcome.orderId) {
+        if (outcome.orderIds.length > 1) {
+          showToast.success(outcome.message, 'orders')
+        }
+        onSuccess?.(outcome.orderId)
+        onOpenChange(false)
+      } else if (outcome.kind === 'partial') {
+        showToast.warning(outcome.message, 'orders')
         onOpenChange(false)
       } else {
-        const errorMsg = response.message || 'Order placement failed'
-        showToast.error(errorMsg, 'orders')
-        onError?.(errorMsg)
+        showToast.error(outcome.message, 'orders')
+        onError?.(outcome.message)
       }
     } catch (err: unknown) {
+      const sliced = extractSlicedErrorReply(err)
+      if (sliced) {
+        const outcome = formatSlicedOrderOutcome(sliced, formQuantity)
+        if (outcome.kind === 'partial') {
+          showToast.warning(outcome.message, 'orders')
+          onOpenChange(false)
+          return
+        }
+        showToast.error(outcome.message, 'orders')
+        onError?.(outcome.message)
+        return
+      }
       // Extract error message from axios error response or fallback to error message
       let errorMsg = 'Order placement failed'
       if (err && typeof err === 'object') {
@@ -573,6 +607,7 @@ export function PlaceOrderDialog({
 
   // Get display quantity based on mode
   const displayQuantity = quantityMode === 'lots' ? lotMultiplier : formQuantity
+  const slicePlan = planOrderSlices(formQuantity, lotSize, freezeQty)
 
   // Determine if we're still loading initial data
   const isLoading = isLoadingQuotes && !mergedData.ltp && !isConnected
@@ -817,6 +852,11 @@ export function PlaceOrderDialog({
                         own span here without splitting the line. */}
                     <span className={NOTE}>Total qty: {formQuantity}</span>
                   </div>
+                )}
+                {slicePlan.isSliced && (
+                  <p className="font-mono text-xs leading-4 text-info tabular-nums">
+                    Splits into {slicePlan.slices} orders (max {slicePlan.effectiveCap} per order)
+                  </p>
                 )}
               </div>
             </Field>

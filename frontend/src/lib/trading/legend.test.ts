@@ -171,8 +171,16 @@ describe('lotInfoText', () => {
     expect(lotInfoText(fno, 3)).toBe('3 × 65 = 195 qty')
   })
 
-  it('warns once the order crosses the exchange freeze quantity', () => {
-    expect(lotInfoText(fno, 30)).toContain('freeze 1800')
+  it('shows slice counts once the order crosses the exchange freeze quantity without warning glyph', () => {
+    const text = lotInfoText(fno, 30)
+    expect(text).toContain('1950 qty (2 slices, max 1755)')
+    expect(text).not.toMatch(/freeze|\u26a0/)
+  })
+
+  it('omits slice counts when freeze quantity is unconfigured (0)', () => {
+    const text = lotInfoText({ ...fno, freezeQty: 0 }, 30)
+    expect(text).toContain('= 1950 qty')
+    expect(text).not.toContain('slices')
   })
 
   it('says nothing for cash equity and marks an index as quote-only', () => {

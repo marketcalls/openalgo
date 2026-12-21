@@ -83,7 +83,7 @@ describe('chartOrderRows', () => {
     expect(one?.positions[0]).toMatchObject({ half: 0, halfReason: 'One lot cannot be halved' })
   })
 
-  it('refuses a half above the freeze quantity rather than sending one the exchange rejects', () => {
+  it('allows Close half above the freeze quantity so server-side slicing splits it', () => {
     const rows = chartOrderRows(
       { ...NIFTY, freezeQty: 1000 },
       {
@@ -93,8 +93,8 @@ describe('chartOrderRows', () => {
         ],
       }
     )
-    expect(rows?.positions[0].half).toBe(0)
-    expect(rows?.positions[0].halfReason).toContain('freeze limit of 1000')
+    expect(rows?.positions[0].half).toBe(1300)
+    expect(rows?.positions[0].halfReason).toBeUndefined()
   })
 
   it('never reverses delivery, and names the product when there are two positions', () => {

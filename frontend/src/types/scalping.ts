@@ -54,6 +54,7 @@ export interface OptionChainResponse {
   underlying_ltp?: number
   expiry_date: string
   atm_strike?: number
+  freeze_qty?: number
   chain: OptionChainRow[]
   fo_exchange: string
   index_exchange?: string
@@ -85,6 +86,12 @@ export interface ScalpingOrderRequest {
 export interface ScalpingOrderResponse {
   status: string
   orderid?: string
+  orderids?: string[]
+  sliced?: boolean
+  total_quantity?: number
+  unsent_quantity?: number
+  uncertain_quantity?: number
+  uncertain_quantity_unknown?: boolean
   message?: string
 }
 

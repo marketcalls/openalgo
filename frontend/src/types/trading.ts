@@ -126,7 +126,14 @@ export interface PlaceOrderRequest {
 }
 
 export interface ApiResponse<T> {
-  status: 'success' | 'error' | 'info'
+  status: 'success' | 'partial' | 'error' | 'info'
   message?: string
   data?: T
+  orderid?: string
+  orderids?: string[]
+  sliced?: boolean
+  total_quantity?: number
+  unsent_quantity?: number
+  uncertain_quantity?: number
+  uncertain_quantity_unknown?: boolean
 }

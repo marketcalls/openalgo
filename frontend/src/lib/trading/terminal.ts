@@ -225,6 +225,7 @@ export interface DrawStats {
 }
 
 import type { AgentChartCommand } from '@/lib/agent/stream'
+import { formatSlicedOrderOutcome, type SlicedOrderReply } from '@/lib/orderSlicing'
 import type { AppMode, ThemeMode } from '@/stores/themeStore'
 import {
   type AlertChart,
@@ -333,7 +334,7 @@ import {
 
 export type OrderSide = 'BUY' | 'SELL'
 export type OrderType = 'MARKET' | 'LIMIT' | 'SL' | 'SL-M'
-export type ToastKind = 'ok' | 'err' | ''
+export type ToastKind = 'ok' | 'warn' | 'err' | ''
 
 /** Broker order shape stored per on-chart line (subset shared by book + WS). */
 interface LineOrder {
@@ -413,6 +414,7 @@ export interface OrderTicketRequest {
   quantity: number
   lotSize: number
   tickSize: number
+  freezeQty?: number
   product: 'MIS' | 'NRML' | 'CNC'
   priceType: OrderType
   /** Limit price, for LIMIT and SL. Absent on a market order. */
@@ -1040,6 +1042,7 @@ export function buildOrderTicket(input: {
     quantity: orderUnits(input.qty, sym.lots, sym.lotsize),
     lotSize: sym.lots ? sym.lotsize : 1,
     tickSize: sym.tick,
+    freezeQty: sym.freezeQty,
     product: input.product as 'MIS' | 'NRML' | 'CNC',
     priceType: type,
     price: type === 'MARKET' || type === 'SL-M' ? undefined : price,
@@ -1262,6 +1265,7 @@ export class TradingTerminal {
   /** The request whose symbol/interval metadata the current chart was built for. */
   private chartDataKey: string | null = null
   private trade: TradeFeedInstance | null = null
+  private lastPlaceReply: SlicedOrderReply | null = null
   private builder: CandleBuilder | null = null
   /** The expression on the chart, when the pane shows a combination rather than an instrument. */
   private expr: SymbolExpression | null = null
@@ -2323,10 +2327,6 @@ export class TradingTerminal {
       return
     }
     const qty = this.orderQty()
-    if (this.sym.freezeQty > 1 && qty > this.sym.freezeQty) {
-      this.toast(`qty ${qty} exceeds the freeze limit ${this.sym.freezeQty} — reduce lots`, 'err')
-      return
-    }
     const px = type === 'MARKET' ? 0 : this.snap(this.ctxPrice)
     const m = this.marketPrice()
     if (m != null && (type === 'SL' || type === 'SL-M') && (side === 'BUY' ? px <= m : px >= m)) {
@@ -2336,11 +2336,9 @@ export class TradingTerminal {
       )
       return
     }
-    // Every guard above has passed on both paths. Disarmed, the click opens
-    // the ticket and stops here; armed, it is the order. The guards are not
-    // moved below this fork on purpose: a ticket pre-filled with a stop on the
-    // wrong side of LTP, or a quantity over the freeze limit, would only be
-    // refused later by the broker, in words that do not say why.
+    // Every guard above has passed on both paths. With One-Click off, the click
+    // opens the ticket and stops here; with One-Click on, it places the order.
+    // Orders above the exchange freeze limit are sliced on the server on both paths.
     if (!this.armed) {
       if (!this.cb.onOrderTicket) {
         this.toast('One-Click is off', 'err')
@@ -2366,6 +2364,7 @@ export class TradingTerminal {
     const lotTxt = this.sym.lots ? `${qty / this.sym.lotsize}L (${qty})` : qty
     const summary = `${side} ${type} ${lotTxt} ${this.sym.symbol}${type === 'MARKET' ? '' : ` @ ${this.fmt(px)}`} · ${this.product}`
     try {
+      this.lastPlaceReply = null
       const r = await this.trade.place({
         symbol: this.sym.symbol,
         exchange: this.sym.exchange,
@@ -2377,11 +2376,42 @@ export class TradingTerminal {
         triggerPrice: type === 'SL' || type === 'SL-M' ? px : undefined,
         mode: this.tradeMode(),
       })
-      this.toast(`placed ${summary} (id ${r.orderId})`, 'ok')
+      const reply = this.lastPlaceReply
+      this.lastPlaceReply = null
+      const outcome = formatSlicedOrderOutcome(
+        reply ?? { status: 'success', orderid: r.orderId },
+        qty
+      )
+      if (outcome.kind === 'partial') {
+        this.toast(outcome.message, 'warn')
+      } else if (outcome.orderIds.length > 1) {
+        this.toast(`placed ${summary} (${outcome.orderIds.length} slices)`, 'ok')
+      } else {
+        this.toast(`placed ${summary} (id ${r.orderId})`, 'ok')
+      }
       this.pollBook()
     } catch (e) {
-      this.toast(this.cleanError(e), 'err')
+      this.toastPlaceCatch(e, qty)
     }
+  }
+
+  private toastPlaceCatch(e: unknown, qty: number): void {
+    const reply = this.lastPlaceReply
+    this.lastPlaceReply = null
+    if (reply) {
+      const outcome = formatSlicedOrderOutcome(reply, qty)
+      if (outcome.kind === 'partial') {
+        this.toast(outcome.message, 'warn')
+        this.pollBook()
+        return
+      }
+      if (outcome.hasUncertain) {
+        this.toast(outcome.message, 'err')
+        this.pollBook()
+        return
+      }
+    }
+    this.toast(this.cleanError(e), 'err')
   }
 
   /**
@@ -2391,13 +2421,14 @@ export class TradingTerminal {
    * the badge says live and the server has been switched to analyzer. The
    * caller is the ticket dialog, which shows the thrown message.
    */
-  async placeTicket(order: ConfirmedOrder): Promise<{ orderId: string }> {
+  async placeTicket(order: ConfirmedOrder): Promise<{ orderId: string; reply?: SlicedOrderReply }> {
     // The ticket was refused before it opened; this covers a replay started
     // while it stood open. No toast here: the dialog shows the reason.
     if (this.tradingLocked()) throw new Error(this.tradingLockMessage())
     if (!this.trade) throw new Error('trading is not available')
     const stop = order.pricetype === 'SL' || order.pricetype === 'SL-M'
     try {
+      this.lastPlaceReply = null
       const r = await this.trade.place({
         symbol: order.symbol,
         exchange: order.exchange,
@@ -2409,9 +2440,24 @@ export class TradingTerminal {
         triggerPrice: stop ? order.trigger_price : undefined,
         mode: this.tradeMode(),
       })
+      const reply = this.lastPlaceReply ?? undefined
+      this.lastPlaceReply = null
       this.pollBook()
-      return { orderId: r.orderId }
+      return { orderId: r.orderId, reply }
     } catch (e) {
+      const reply = this.lastPlaceReply
+      this.lastPlaceReply = null
+      if (reply) {
+        const outcome = formatSlicedOrderOutcome(reply, order.quantity)
+        if (outcome.kind === 'partial') {
+          this.pollBook()
+          return { orderId: outcome.orderId ?? '', reply }
+        }
+        if (outcome.hasUncertain) {
+          this.pollBook()
+          throw new Error(outcome.message)
+        }
+      }
       throw new Error(this.cleanError(e))
     }
   }
@@ -2422,9 +2468,10 @@ export class TradingTerminal {
     const qty = Math.abs(this.position.net)
     const side: OrderSide = this.position.net > 0 ? 'SELL' : 'BUY'
     try {
-      // Square off with a plain market placeorder (opposite side, position qty) —
+      // Square off with a plain market placeorder (opposite side, position qty) --
       // never placesmartorder.
-      await this.trade.place({
+      this.lastPlaceReply = null
+      const r = await this.trade.place({
         symbol: this.sym.symbol,
         exchange: this.sym.exchange,
         side,
@@ -2433,10 +2480,22 @@ export class TradingTerminal {
         product: (this.position.product || this.product) as 'CNC' | 'NRML' | 'MIS',
         mode: this.tradeMode(),
       })
-      this.toast('position closed', 'ok')
+      const reply = this.lastPlaceReply
+      this.lastPlaceReply = null
+      const outcome = formatSlicedOrderOutcome(
+        reply ?? { status: 'success', orderid: r.orderId },
+        qty
+      )
+      if (outcome.kind === 'partial') {
+        this.toast(outcome.message, 'warn')
+      } else if (outcome.orderIds.length > 1) {
+        this.toast(`position closed (${outcome.orderIds.length} slices)`, 'ok')
+      } else {
+        this.toast('position closed', 'ok')
+      }
       this.pollBook()
     } catch (e) {
-      this.toast(this.cleanError(e), 'err')
+      this.toastPlaceCatch(e, qty)
     }
   }
 
@@ -7084,7 +7143,7 @@ export class TradingTerminal {
       lotsize: 1,
       lots: false,
       tick: 0,
-      freezeQty: 1,
+      freezeQty: 0,
       quoteOnly: true,
       synthetic: true,
       hasOpenInterest: false,
@@ -7250,7 +7309,7 @@ export class TradingTerminal {
       lotsize,
       lots,
       tick: resolveTick(exchange, info.tick_size),
-      freezeQty: Number(info.freeze_qty) || 1,
+      freezeQty: Number(info.freeze_qty) || 0,
       quoteOnly: QUOTE_ONLY.has(exchange),
       hasOpenInterest: openInterestCapability(exchange, info),
       productOptions,
@@ -8030,7 +8089,27 @@ export class TradingTerminal {
       },
     })
     this.cachedBars = withBarCache(this.rest, { ttlMs: 10 * 60_000 })
-    this.trade = new OpenAlgoTradeFeed({ baseUrl: '', apiKey: this.apiKey, strategy: STRATEGY })
+    // Capture placeorder JSON so partial and multi-slice order replies are
+    // preserved instead of being flattened to { orderId } by the chart feed.
+    const placeFetch: typeof fetch = async (input, init) => {
+      const res = await fetch(input, init)
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith('/api/v1/placeorder')) {
+        try {
+          const body = (await res.clone().json()) as SlicedOrderReply
+          if (body && typeof body === 'object') this.lastPlaceReply = body
+        } catch {
+          this.lastPlaceReply = null
+        }
+      }
+      return res
+    }
+    this.trade = new OpenAlgoTradeFeed({
+      baseUrl: '',
+      apiKey: this.apiKey,
+      strategy: STRATEGY,
+      fetchImpl: placeFetch,
+    })
 
     // broker-supported intervals → the timeframe dropdown
     let groups: IntervalGroup[]

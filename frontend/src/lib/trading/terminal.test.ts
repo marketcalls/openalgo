@@ -745,14 +745,15 @@ describe('placeFromMenu forks after its guards', () => {
   const ticketAt = body.indexOf('onOrderTicket(')
   const placeAt = body.indexOf('trade.place(')
 
-  it('opens the ticket only after replay, quote-only, freeze and stop-side checks', () => {
+  it('opens the ticket after replay, quote-only and stop-side checks without blocking on freezeQty', () => {
     expect(at).toBeGreaterThan(-1)
     expect(ticketAt).toBeGreaterThan(-1)
-    for (const guard of ['refuseWhileReplaying()', 'quoteOnly', 'freezeQty', 'stop must be']) {
+    for (const guard of ['refuseWhileReplaying()', 'quoteOnly', 'stop must be']) {
       const guardAt = body.indexOf(guard)
       expect(guardAt, guard).toBeGreaterThan(-1)
       expect(guardAt, guard).toBeLessThan(ticketAt)
     }
+    expect(body).not.toContain('exceeds the freeze limit')
   })
 
   it('never reaches the broker on the disarmed path', () => {
@@ -782,11 +783,14 @@ describe('placeTicket keeps the mode assertion', () => {
   const at = SRC.indexOf('async placeTicket(')
   const body = at === -1 ? '' : SRC.slice(at, SRC.indexOf('async exitPosition()', at))
 
-  it('places through the trade feed with the page mode', () => {
+  it('places through the trade feed with the page mode and preserves sliced replies', () => {
     expect(at).toBeGreaterThan(-1)
     expect(body).toContain('this.trade.place(')
     expect(body).toContain('mode: this.tradeMode()')
     expect(body).toContain('this.tradingLocked()')
+    expect(body).toContain('lastPlaceReply')
+    expect(SRC).toContain('fetchImpl: placeFetch')
+    expect(SRC).toContain('freezeQty: Number(info.freeze_qty) || 0')
   })
 
   it('is the route the pane hands its ticket', () => {
@@ -862,9 +866,7 @@ describe('a chart with an armed alert stays awake when the tab is hidden', () =>
 
   it('does not decide visibility from the tab alone', () => {
     // The shape this replaces, which ignored every alert on the chart.
-    expect(source).not.toContain(
-      "this.data?.setVisible(document.visibilityState !== 'hidden')"
-    )
+    expect(source).not.toContain("this.data?.setVisible(document.visibilityState !== 'hidden')")
   })
 
   it('keeps the feed live while an alert is armed', () => {
@@ -888,5 +890,113 @@ describe('a chart with an armed alert stays awake when the tab is hidden', () =>
     // They are drawn, not watched. Nothing fires from a comparison, so keeping
     // one awake buys nothing.
     expect(source).toContain('this.comparisons?.setVisibleHost(visible)')
+  })
+})
+
+describe('chart slicing ticket and exit replies', () => {
+  it('threads freezeQty from the loaded symbol into buildOrderTicket', () => {
+    const sym: SymbolView = {
+      symbol: 'NIFTY29DEC2625000CE',
+      exchange: 'NFO',
+      name: 'NIFTY',
+      lots: true,
+      lotsize: 65,
+      tick: 0.05,
+      freezeQty: 1800,
+      quoteOnly: false,
+      productOptions: ['NRML', 'MIS'],
+      product: 'NRML',
+    }
+    expect(
+      buildOrderTicket({
+        sym,
+        qty: 30,
+        product: 'NRML',
+        side: 'BUY',
+        type: 'MARKET',
+        price: 0,
+      })
+    ).toMatchObject({ quantity: 1950, lotSize: 65, freezeQty: 1800 })
+  })
+
+  it('preserves partial reply in placeTicket even when trade.place throws because no orderid came back', async () => {
+    const host = Object.create(TradingTerminal.prototype) as Record<string, unknown>
+    const pollBook = vi.fn()
+    host.tradingLocked = () => false
+    host.tradeMode = () => 'live'
+    host.pollBook = pollBook
+    host.trade = {
+      place: vi.fn(async () => {
+        host.lastPlaceReply = {
+          status: 'partial',
+          orderids: [],
+          uncertain_quantity: 1755,
+          unsent_quantity: 195,
+        }
+        throw new Error('openalgo-charts: placeorder returned no orderid')
+      }),
+    }
+
+    const res = await (host as unknown as TradingTerminal).placeTicket({
+      symbol: 'NIFTY29DEC2625000CE',
+      exchange: 'NFO',
+      action: 'BUY',
+      quantity: 1950,
+      pricetype: 'MARKET',
+      product: 'NRML',
+    })
+
+    expect(res).toEqual({
+      orderId: '',
+      reply: {
+        status: 'partial',
+        orderids: [],
+        uncertain_quantity: 1755,
+        unsent_quantity: 195,
+      },
+    })
+    expect(pollBook).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns in plain English on partial exitPosition and reports multi-slice exits', async () => {
+    const host = Object.create(TradingTerminal.prototype) as Record<string, unknown>
+    const toasts: Array<[string, string]> = []
+    host.refuseWhileReplaying = () => false
+    host.tradeMode = () => 'live'
+    host.pollBook = vi.fn()
+    host.toast = (msg: string, kind = '') => toasts.push([msg, kind])
+    host.sym = { symbol: 'NIFTY29DEC2625000CE', exchange: 'NFO' }
+    host.position = { net: 1950, avg: 100, product: 'NRML' }
+    host.product = 'NRML'
+    host.trade = {
+      place: vi
+        .fn()
+        .mockImplementationOnce(async () => {
+          host.lastPlaceReply = {
+            status: 'partial',
+            orderid: 'E1',
+            orderids: ['E1'],
+            unsent_quantity: 195,
+          }
+          return { orderId: 'E1' }
+        })
+        .mockImplementationOnce(async () => {
+          host.lastPlaceReply = {
+            status: 'success',
+            orderid: 'E2',
+            orderids: ['E2', 'E3'],
+          }
+          return { orderId: 'E2' }
+        }),
+    }
+
+    await (host as unknown as TradingTerminal).exitPosition()
+    await (host as unknown as TradingTerminal).exitPosition()
+
+    expect(toasts[0]?.[1]).toBe('warn')
+    expect(toasts[0]?.[0]).toContain('1 slice placed (1755 qty)')
+    expect(toasts[0]?.[0]).toContain('195 qty was not sent')
+    expect(toasts[0]?.[0]).not.toMatch(/207|HTTP/i)
+    expect(toasts[1]).toEqual(['position closed (2 slices)', 'ok'])
   })
 })

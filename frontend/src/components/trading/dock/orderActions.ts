@@ -15,6 +15,7 @@
  */
 
 import { tradingApi } from '@/api/trading'
+import { extractSlicedErrorReply, formatSlicedOrderOutcome } from '@/lib/orderSlicing'
 import type { AppMode } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 import type { DockOrder, DockPosition } from './blotter'
@@ -78,11 +79,25 @@ export async function closeDockPosition(
   try {
     const res = await tradingApi.closePosition(p.symbol, p.exchange, p.product)
     ok = res.status === 'success'
-    if (!ok && ctx.appMode === 'live') {
-      showToast.error(res.message || 'Close failed', 'orders')
+    if (res.status === 'partial') {
+      showToast.warning(formatSlicedOrderOutcome(res, Math.abs(p.quantity)).message, 'orders')
+    } else if (!ok) {
+      const outcome = formatSlicedOrderOutcome(res, Math.abs(p.quantity))
+      if (outcome.hasUncertain) {
+        showToast.error(outcome.message, 'orders')
+      } else if (ctx.appMode === 'live') {
+        showToast.error(res.message || 'Close failed', 'orders')
+      }
     }
   } catch (e) {
-    if (!handledGlobally(ctx, e)) showToast.error(apiErrorMessage(e), 'orders')
+    const sliced = extractSlicedErrorReply(e)
+    if (sliced) {
+      const outcome = formatSlicedOrderOutcome(sliced, Math.abs(p.quantity))
+      if (outcome.kind === 'partial') showToast.warning(outcome.message, 'orders')
+      else showToast.error(outcome.message, 'orders')
+    } else if (!handledGlobally(ctx, e)) {
+      showToast.error(apiErrorMessage(e), 'orders')
+    }
   }
   ctx.refresh()
   return ok
@@ -105,11 +120,25 @@ export async function closeAllDockPositions(ctx: OrderActionContext): Promise<vo
   if (ctx.refuse()) return
   try {
     const res = await tradingApi.closeAllPositions()
-    if (res.status !== 'success' && ctx.appMode === 'live') {
-      showToast.error(res.message || 'Close all failed', 'orders')
+    if (res.status === 'partial') {
+      showToast.warning(formatSlicedOrderOutcome(res).message, 'orders')
+    } else if (res.status !== 'success') {
+      const outcome = formatSlicedOrderOutcome(res)
+      if (outcome.hasUncertain) {
+        showToast.error(outcome.message, 'orders')
+      } else if (ctx.appMode === 'live') {
+        showToast.error(res.message || 'Close all failed', 'orders')
+      }
     }
   } catch (e) {
-    if (!handledGlobally(ctx, e)) showToast.error(apiErrorMessage(e), 'orders')
+    const sliced = extractSlicedErrorReply(e)
+    if (sliced) {
+      const outcome = formatSlicedOrderOutcome(sliced)
+      if (outcome.kind === 'partial') showToast.warning(outcome.message, 'orders')
+      else showToast.error(outcome.message, 'orders')
+    } else if (!handledGlobally(ctx, e)) {
+      showToast.error(apiErrorMessage(e), 'orders')
+    }
   }
   ctx.refresh()
 }

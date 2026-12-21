@@ -109,9 +109,6 @@ export function chartOrderRows(
     }
     if (half === 0) {
       row.halfReason = lot > 1 ? 'One lot cannot be halved' : 'One share cannot be halved'
-    } else if (inst.freezeQty > 1 && half > inst.freezeQty) {
-      row.half = 0
-      row.halfReason = `Half is ${half}, above the freeze limit of ${inst.freezeQty}`
     }
     if (position.product === 'CNC') {
       row.reverseReason = 'A delivery (CNC) position is not reversed'

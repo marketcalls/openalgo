@@ -76,14 +76,24 @@ export interface BasketOrderItem {
 
 export interface BasketOrderResult {
   symbol: string
-  status: 'success' | 'error'
+  status: 'success' | 'partial' | 'error'
   orderid?: string
+  orderids?: string[]
+  sliced?: boolean
+  unsent_quantity?: number
+  uncertain_quantity?: number
+  uncertain_quantity_unknown?: boolean
+  uncertain?: boolean
   message?: string
 }
 
 export interface BasketOrderResponse {
-  status: 'success' | 'error'
+  status: 'success' | 'partial' | 'error'
   message?: string
+  orderids?: string[]
+  unsent_quantity?: number
+  uncertain_quantity?: number
+  uncertain_quantity_unknown?: boolean
   results?: BasketOrderResult[]
   mode?: 'live' | 'analyze'
 }
