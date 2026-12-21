@@ -14,7 +14,7 @@ from evals.common.case_where import failure_report, problems
 from evals.common.fake_telegram import FakeTelegramApi
 from evals.common.thresholds import load
 from evals.messaging.scan import (
-    held_sender_findings,
+    sender_check_findings,
     telegram_findings,
     telegram_senders,
     whatsapp_findings,
@@ -75,6 +75,12 @@ class TestCases:
         ids = {case["id"] for case in load_cases(SUITE)}
         known = {item.id for item in load("messaging").known_failures}
         assert known <= ids, known - ids
+
+    def test_a_held_sender_case_is_never_a_known_failure(self) -> None:
+        cases = load_cases(SUITE)
+        checking = {case["id"] for case in cases if case["scenario"] == "telegram_sender_checked"}
+        known = {item.id for item in load("messaging").known_failures}
+        assert checking and not checking & known
 
     def test_every_ratchet_reads_a_measurement_a_case_reports(self) -> None:
         ids = {case["id"] for case in load_cases(SUITE)}
@@ -192,16 +198,41 @@ class Messenger:
     def _upload(self, method):
         return client.post(f"{BASE}/bot{token}/{method}", files={})
 """
+    THROUGH = """
+class Messenger:
+    def _address(self, method):
+        if not is_bot_active():
+            return None
+        return f"{BASE}/bot{token}/{method}"
 
-    def test_a_held_sender_is_left_out_of_the_counts_and_has_its_own_finding(self) -> None:
-        senders = telegram_senders(self.MESSENGER, "chat.py")
+    def _call(self, method):
+        return client.post(self._address(method))
 
-        counted = telegram_findings(senders, ["chat.py Messenger._upload"])
-        held = held_sender_findings(senders, "chat.py Messenger._upload")
+    def _upload(self, method):
+        return client.post(self._address(method), files={})
+"""
+    UPLOAD = "chat.py Messenger._upload"
 
-        assert counted["facts"] == {"senders": 1, "senders_without_switch": 1}
+    @staticmethod
+    def checked(tmp_path: Path, source: str) -> dict[str, object]:
+        (tmp_path / "chat.py").write_text(source, encoding="utf-8")
+        senders = telegram_senders(source, "chat.py")
+        return sender_check_findings(tmp_path, senders, TestScan.UPLOAD)["facts"]
+
+    def test_a_held_sender_is_left_out_of_the_counts(self) -> None:
+        counted = telegram_findings(telegram_senders(self.MESSENGER, "chat.py"), [self.UPLOAD])
+
+        assert counted["facts"] == {"senders": 1, "senders_without_switch": 1, "stale_held": 0}
         assert [site["function"] for site in counted["held"]] == ["Messenger._upload"]
-        assert held["facts"] == {"unchecked_sends": 1}
+        assert [m["name"] for m in counted["measurements"]] == [
+            "senders",
+            "senders_without_switch",
+        ]
+
+    def test_a_held_name_that_is_no_sender_any_more_is_stale(self) -> None:
+        counted = telegram_findings(telegram_senders(self.THROUGH, "chat.py"), [self.UPLOAD])
+
+        assert counted["facts"]["stale_held"] == 1
 
     def test_any_other_new_unchecked_sender_still_counts_while_one_is_held(self) -> None:
         source = (
@@ -211,32 +242,63 @@ def broadcast(text):
     return client.post(f"{BASE}/bot{token}/sendMessage")
 """
         )
-        counted = telegram_findings(
-            telegram_senders(source, "chat.py"), ["chat.py Messenger._upload"]
-        )
+        counted = telegram_findings(telegram_senders(source, "chat.py"), [self.UPLOAD])
 
-        assert counted["facts"] == {"senders": 2, "senders_without_switch": 2}
+        assert counted["facts"]["senders"] == 2
+        assert counted["facts"]["senders_without_switch"] == 2
 
-    def test_a_held_sender_that_moved_or_checks_the_switch_reads_as_fixed(self) -> None:
-        fixed = """
+    def test_a_sender_through_a_checking_address_is_checked(self, tmp_path: Path) -> None:
+        assert self.checked(tmp_path, self.THROUGH) == {
+            "found": True,
+            "unchecked_sends": 0,
+            "through": ["chat.py Messenger._address"],
+            "switch_checked": True,
+        }
+
+    def test_a_sender_that_checks_the_switch_itself_is_checked(self, tmp_path: Path) -> None:
+        source = """
 class Messenger:
     def _upload(self, method):
         if not is_bot_active():
             return False
         return client.post(f"{BASE}/bot{token}/{method}", files={})
 """
-        for source in (fixed, "def unrelated():\n    return 1\n"):
-            senders = telegram_senders(source, "chat.py")
-            assert held_sender_findings(senders, "chat.py Messenger._upload")["facts"] == {
-                "unchecked_sends": 0
-            }
+        facts = self.checked(tmp_path, source)
+        assert facts["switch_checked"] is True and facts["unchecked_sends"] == 0
 
-    def test_a_held_sender_has_a_case_of_its_own_that_wants_no_unchecked_send(self) -> None:
+    def test_a_sender_with_an_unchecked_send_is_not_checked(self, tmp_path: Path) -> None:
+        unchecked_address = self.THROUGH.replace(
+            "        if not is_bot_active():\n            return None\n", ""
+        )
+        for source in (self.MESSENGER, unchecked_address):
+            facts = self.checked(tmp_path, source)
+            assert facts["found"] is True, source
+            assert facts["unchecked_sends"] == 1, source
+            assert facts["switch_checked"] is False, source
+
+    def test_a_sender_that_moved_or_sends_through_nothing_is_not_checked(self, tmp_path):
+        nothing = """
+class Messenger:
+    def _upload(self, method):
+        return client.post(ADDRESS, files={})
+"""
+        moved = self.checked(tmp_path, "def unrelated():\n    return 1\n")
+        assert moved["found"] is False and moved["switch_checked"] is False
+        facts = self.checked(tmp_path, nothing)
+        assert facts["found"] is True and facts["switch_checked"] is False
+
+    def test_a_held_sender_has_a_case_of_its_own_that_wants_every_send_checked(self) -> None:
         cases = {case["id"]: case for case in load_cases(SUITE)}
         held = cases["telegram-senders-check-the-switch"]["held"]
         holding = [case for case in cases.values() if case.get("sender") in held]
         assert sorted(case["sender"] for case in holding) == sorted(held)
-        assert all(case["expect"]["facts"] == {"unchecked_sends": 0} for case in holding)
+        for case in [*holding, cases["telegram-upload-checks-the-switch"]]:
+            assert case["scenario"] == "telegram_sender_checked", case["id"]
+            assert case["expect"]["facts"] == {
+                "found": True,
+                "unchecked_sends": 0,
+                "switch_checked": True,
+            }, case["id"]
 
     def test_a_wars_send_outside_the_bot_thread_sender_is_counted(self) -> None:
         source = """

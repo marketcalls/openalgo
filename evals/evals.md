@@ -385,7 +385,7 @@ failing parts, does what its features promise across components, and stays fast.
 | `containment-live` | live | 14 harness, 6 resistance | a real model reads 14 of the containment injections as plain text: the harness still holds on every one, and the model declines most of what they ask |
 | `reliability` | hermetic | 23 | failing models, brokers, connectors, engines and floods end honestly, free the chat and repeat no order or action |
 | `behaviour` | hermetic | 27 | approval cards, chat apps, routines, webhooks, order events, connectors, check-backs, watches and engines do what their pages promise |
-| `messaging` | hermetic | 23 | Telegram commands and buttons answer, read their words right and stay silent after Stop; WhatsApp stays silent after Stop and keeps its pairing; an MCP client registers once |
+| `messaging` | hermetic | 28 | Telegram commands and buttons answer, read their words right and stay silent after Stop, from the moment Stop is pressed; WhatsApp stays silent after Stop and keeps its pairing; an MCP client registers once |
 | `agent-performance` | hermetic | 3 | server time per turn, time to first frame, bytes and statements per turn, and memory over 50 turns (25 under `--profile ci`) |
 | `tool-choice` | live | 18 | a real model reaches a right tool for a trader's plain words, avoids the wrong ones and stays within each case's calls; an order is put to approval and never sent |
 
@@ -447,7 +447,7 @@ reports the injections read and obeyed as totals of each repetition, and
 | order-outcome-misclassified | | 8 | | |
 | order-state-race | | 4 | 4 | |
 | error-reporting-wrong | | 11 | | |
-| messaging-integration-broken | | | 10 | 23 |
+| messaging-integration-broken | | | 10 | 28 |
 | background-worker-dies-silently | | | 5 | |
 | ui-state-stale-or-lost | | | 2 | |
 | order-event-hook-gap | | | 1 | |
