@@ -1,9 +1,10 @@
 """An unconfigured freeze quantity is 0, never 1.
 
-The qty_freeze table ships seeded from NSE's file, so it holds NFO rows only.
-Every other underlying resolved to 1, which is indistinguishable from a real
-freeze limit of one unit -- and callers that reject `quantity > freeze` then
-refused every order on BFO, CDS and MCX, plus any NFO underlying without a row.
+The qty_freeze table seeds NFO rows from NSE's file and BFO index defaults
+(SENSEX, BANKEX), leaving CDS, MCX and unconfigured underlyings without rows.
+Every unconfigured underlying previously resolved to 1, which is indistinguishable
+from a real freeze limit of one unit -- and callers that reject `quantity > freeze`
+then refused every order on those contracts.
 
 One lot of SENSEX is 20 and one lot of CRUDEOIL is 100, both above 1, so the
 smallest possible order was rejected. It survived because NFO index options,
@@ -72,10 +73,8 @@ class TestOptionAndFuturesSymbols:
         assert qf.get_freeze_qty_for_option(symbol, exchange) == expected
 
     def test_a_symbol_that_does_not_parse_is_zero_not_one(self):
-        """360ONE starts with a digit, so the underlying regex finds nothing.
-
-        That fell through to the same `return 1`, which is why an NFO stock
-        was blocked on an exchange whose table is otherwise fully populated.
+        """An unconfigured digit-starting underlying (360ONE absent from cache)
+        returns 0, never 1.
         """
         assert qf.get_freeze_qty_for_option("360ONE29SEP26FUT", "NFO") == 0
 

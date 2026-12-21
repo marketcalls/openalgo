@@ -6,6 +6,25 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Freeze quantity lookup and BSE F&O (BFO) index defaults
+
+- **Freeze quantity symbol resolution** (`database/qty_freeze_db.py`) now
+  anchors underlying extraction on the derivative expiry suffix with a
+  digit-bounded longest-prefix fallback for non-standard weekly codes.
+  Digit-starting underlyings such as `360ONE` now resolve their configured
+  freeze limit instead of returning `0`, and shorter prefixes (`SILVER`,
+  `SENSEX`, `NIFTY`, `GOLD`, `CRUDEOIL`) no longer shadow longer siblings
+  (`SILVER100`, `SILVERM`, `SILVERMIC`, `SENSEX50`, `NIFTYNXT50`, `NIFTYFPI`,
+  `GOLDM`, `CRUDEOILM`), even when the longer underlying is unconfigured.
+- **Official BSE F&O (`BFO`) index freeze defaults** (`SENSEX`: `1,000`,
+  `BANKEX`: `900`) are seeded on fresh installs alongside `data/qtyfreeze.csv`
+  and added to existing installs by `upgrade/migrate_qty_freeze_bfo_2026.py`
+  (registered in `upgrade/migrate_all.py`). Admin-edited BFO rows are preserved
+  and empty tables are left untouched for startup seeding. MCX limits remain
+  admin-managed with no fabricated defaults.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release
