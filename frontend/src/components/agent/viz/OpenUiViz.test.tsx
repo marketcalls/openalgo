@@ -1336,4 +1336,46 @@ describe('a view that fails to draw', () => {
     expect(screen.getByText(/This view could not be drawn/)).toBeInTheDocument()
     quiet.mockRestore()
   })
+
+  it('says part of it could not be drawn in the Sources note when the renderer drops a part', async () => {
+    const { container } = render(
+      <OpenUiViz
+        markup={[
+          'root = Col([t, c])',
+          't = Text("Gold and silver.")',
+          'c = Chart("doughnut", [{k: "Gold", v: 20}, {k: "Silver", v: 80}], "k", ["v"])',
+        ].join('\n')}
+      />
+    )
+
+    expect(screen.getByText('Gold and silver.')).toBeInTheDocument()
+    const note = await waitFor(() => {
+      const found = container.querySelector('[data-view-sources]')
+      if (!found) throw new Error('no Sources note')
+      return found
+    })
+    expect(note).toHaveTextContent('Part of this view could not be drawn')
+  })
+
+  it('says so when a part throws while it draws, and not for a view that drew whole', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const chart = agentViewLibrary.components.Chart
+    vi.spyOn(chart, 'component').mockImplementation(() => {
+      throw new Error('bad rows')
+    })
+    const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
+
+    expect(
+      await within(container).findByText(/Part of this view could not be drawn/)
+    ).toBeInTheDocument()
+    quiet.mockRestore()
+  })
+
+  it('adds no such note to a view that drew whole', async () => {
+    const { container } = render(<OpenUiViz markup={FINISHED} />)
+
+    expect(screen.getByText('Three open positions.')).toBeInTheDocument()
+    await act(async () => {})
+    expect(container).not.toHaveTextContent('Part of this view could not be drawn')
+  })
 })

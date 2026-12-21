@@ -179,6 +179,25 @@ class TestARun:
         assert message.endswith(reports.RULES)
         assert reports.QUIET_LINE in message
         assert reports.ASKS_LINE in message
+        assert "written out" not in message
+
+    def test_a_run_whose_report_is_also_sent_is_told_to_write_out_its_figures(
+        self, store: list[str]
+    ) -> None:
+        routine_id = routine_tests.made()
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+            {"options": {"send_to": ["telegram"]}}
+        )
+        agent_db.db_session.commit()
+        starter = routine_tests.Starter()
+
+        routines.run_due(starter, routine_tests.NOW)
+
+        ((_user, _chat, message, options, _origin),) = starter.asked
+        assert options[report_delivery.SENT_AS_TEXT] is True
+        assert reports.RULES in message
+        assert message.endswith(report_delivery.SENT_AS_TEXT_RULES)
+        assert "written out" in report_delivery.SENT_AS_TEXT_RULES
 
     def test_a_report_is_written_into_the_bots_main_chat_once(
         self, store: list[str], sent: list[tuple[Any, ...]]
@@ -626,6 +645,113 @@ class TestViewsInAReport:
         assert [row["content"] for row in written(chat)] == [
             f"SBIN led the movers.\n\n{VIEW_TABLE}"
         ]
+
+    def test_a_routine_turn_sends_its_typed_table_and_positions_card_as_text(
+        self, turns: Any, sent: list[tuple[Any, ...]]
+    ) -> None:
+        turns.frames[0] = frame({"type": "token", "delta": "Banks led; one position is open."})
+        turns.frames.insert(1, frame(TYPED_VIEW))
+        turns.frames.insert(2, frame(POSITIONS_CARD))
+        routine_tests.made()
+
+        routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
+
+        chat = main_chat()
+        assert wait_until(lambda: bool(written(chat)))
+        expected = f"Banks led; one position is open.\n\n{TYPED_TABLE}\n\n{POSITIONS_TABLE}"
+        ((_run_id, _routine, _user, _heading, text),) = sent
+        assert text == expected
+        (message,) = written(chat)
+        assert message["content"] == expected
+        (notice,) = message["notices"]
+        run = agent_db.run_of_chat(notice["run_chat"])
+        assert run is not None and run["id"] == notice["run_id"]
+
+    def test_a_view_that_reads_its_figures_adds_no_table(
+        self, turns: Any, sent: list[tuple[Any, ...]]
+    ) -> None:
+        turns.frames[0] = frame({"type": "token", "delta": "See the chart."})
+        turns.frames.insert(1, frame(READ_VIEW))
+        routine_tests.made()
+
+        routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
+
+        chat = main_chat()
+        assert wait_until(lambda: bool(written(chat)))
+        assert [row["content"] for row in written(chat)] == ["See the chart."]
+
+
+TYPED_VIEW = {
+    "type": "ui",
+    "view": "a1b2c3d4e5f6",
+    "delta": "\n".join(
+        [
+            "root = Col([Card([title, t, c])])",
+            'title = Title("Sector moves", "md")',
+            't = Table(["Sector", "Change %"], [["Bank", 1.25], ["IT", Badge("-0.5", "danger")]])',
+            'c = Chart("bar", [{s: "Bank", v: 125000}, {s: "IT", v: -50}], "s", ["v"], '
+            'null, false, 200, ["Turnover"])',
+        ]
+    ),
+}
+TYPED_TABLE = "\n".join(
+    [
+        "**Sector moves**",
+        "",
+        "| Sector | Change % |",
+        "|---|---|",
+        "| Bank | 1.25 |",
+        "| IT | -0.5 |",
+        "",
+        "| S | Turnover |",
+        "|---|---|",
+        "| Bank | 1,25,000 |",
+        "| IT | -50 |",
+        "",
+        "Numbers typed by the assistant.",
+    ]
+)
+POSITIONS_CARD = {
+    "type": "viz",
+    "kind": "snapshot",
+    "title": "Positions",
+    "source": "Positions",
+    "spec": {
+        "read": "positions",
+        "args": {},
+        "data": {
+            "positions": [
+                {
+                    "symbol": "SBIN",
+                    "exchange": "NSE",
+                    "product": "MIS",
+                    "quantity": 10,
+                    "average_price": 800,
+                    "ltp": 812.5,
+                    "pnl": 125,
+                }
+            ]
+        },
+        "as_of": 1765600000.0,
+        "mode": "live",
+        "resolved": [],
+    },
+}
+POSITIONS_TABLE = "\n".join(
+    [
+        "**Positions**",
+        "",
+        "| Symbol | Exchange | Product | Quantity | Average price | LTP | P&L |",
+        "|---|---|---|---|---|---|---|",
+        "| SBIN | NSE | MIS | 10 | 800 | 812.5 | 125 |",
+    ]
+)
+READ_VIEW = {
+    "type": "ui",
+    "view": "f6e5d4c3b2a1",
+    "delta": 'root = Col([c])\nq = Query("positions", {}, {})\n'
+    'c = Chart("bar", q.positions, "symbol", ["pnl"])',
+}
 
 
 @pytest.mark.usefixtures("every_day")
