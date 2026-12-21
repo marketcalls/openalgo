@@ -41,7 +41,11 @@ function signedInText(engine: EngineSnapshot): string {
 }
 
 function startsSignIn(engine: EngineSnapshot): boolean {
-  return engine.sign_in_kind === 'device' || engine.sign_in_kind === 'pasted_code'
+  return (
+    engine.sign_in_kind === 'device' ||
+    engine.sign_in_kind === 'pasted_code' ||
+    engine.sign_in_kind === 'browser'
+  )
 }
 
 function onApiKey(engine: EngineSnapshot): boolean {
@@ -353,12 +357,19 @@ function NotInstalled({
 }: { engine: EngineSnapshot } & RescanProps) {
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        {engine.title} is not installed on the machine running OpenAlgo.
-        {engine.own_copy ? '' : ' OpenAlgo never installs it for you.'} Run the vendor's command{' '}
-        {whereToRun(commandShell, engine, engine.install_command)} on that machine, then check
-        again.
-      </p>
+      {engine.install_command || !engine.own_copy ? (
+        <p className="text-sm text-muted-foreground">
+          {engine.title} is not installed on the machine running OpenAlgo.
+          {engine.own_copy ? '' : ' OpenAlgo never installs it for you.'} Run the vendor's command{' '}
+          {whereToRun(commandShell, engine, engine.install_command)} on that machine, then check
+          again.
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {engine.title} is not installed for OpenAlgo yet. Only OpenAlgo installs it, for its own
+          use, from the release it was tested on.
+        </p>
+      )}
       <InstallHelp engine={engine} />
       {engine.own_copy ? <OwnCopy engine={engine} copy={engine.own_copy} /> : null}
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />

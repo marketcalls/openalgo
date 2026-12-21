@@ -93,6 +93,7 @@ def probe(kind, **kwargs):
 def test_every_engine_is_found_versioned_and_asked_for_its_sign_in(engines):
     set_knobs(engines.home, "codex", status="out")
     states = {spec.kind: probe(spec.kind) for spec in all_specs()}
+    assert states.pop("grok_build").installed is False
 
     assert states["claude_code"].installed is True
     assert states["claude_code"].version == "2.1.300"
@@ -1503,6 +1504,7 @@ def test_engine_rows_shape_and_values(engines):
         "grok",
         "opencode",
         "antigravity",
+        "grok_build",
     ]
     for row in rows.values():
         assert set(row) == ROW_KEYS

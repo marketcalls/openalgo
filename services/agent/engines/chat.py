@@ -82,7 +82,7 @@ COMMAND_ENGINES = frozenset({CLAUDE_CODE, CODEX})
 CLAIM_WAIT_S = engine_sessions.SETTLE_TIMEOUT_S + 10.0
 
 #: The engines that may be switched on for chats in this release.
-CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode", "antigravity"})
+CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode", "antigravity", "grok_build"})
 #: The engines that read a PDF sent with the message. Codex's input takes text
 #: and images only.
 PDF_ENGINES = frozenset({"claude_code"})

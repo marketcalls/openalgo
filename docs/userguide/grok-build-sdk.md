@@ -1,0 +1,115 @@
+# Grok Build SDK: the Agent on a Grok Build plan
+
+**Grok Build SDK** lets the Agent answer on your paid Grok Build plan, through
+Grok Build's own SDK. It is one of the Agent's engines, in Agent settings,
+Engines, beside Claude Code, Codex, OpenCode and Antigravity, and it runs
+everywhere an engine runs, the /trading Assistant panel included.
+
+It is not **Grok Build**, the engine that runs xAI's `grok` CLI with a
+SuperGrok sign-in. The two are separate engines with separate sign-ins and
+models; using one changes nothing in the other.
+
+***
+
+### What you need
+
+1. **A paid Grok Build plan.** Grok Build refuses every app on a Free account,
+   the one a SuperGrok subscription brings included. OpenAlgo says
+   "Grok Build SDK needs a paid Grok Build plan" when the account cannot run
+   it; see [grok.com/pricing](https://grok.com/pricing).
+2. **Windows (x64), macOS (Apple silicon or Intel) or Linux (x64 or arm64,
+   glibc).** OpenAlgo's Docker image is Linux and has it already. Alpine and
+   Windows on Arm are not offered.
+3. **Internet access from the machine running OpenAlgo** to
+   `files.pythonhosted.org` (the install), `cursor.com` and `api.cursor.com`
+   (the sign-in, the account and every turn).
+
+***
+
+### Install
+
+Open Agent settings, Engines, **Grok Build SDK**, and choose **Install Grok
+Build SDK 1.6.1**. OpenAlgo downloads the `cursor-sdk` package for your machine
+from PyPI (about 50 to 60 MB), checks it against the sha256 it was tested
+with, and keeps it in its own engines folder:
+
+- Windows: `%LOCALAPPDATA%\OpenAlgo\engines\programs\grok_build\1.6.1`
+- macOS and Linux: `~/.local/state/openalgo/engines/programs/grok_build/1.6.1`
+- Docker: the image has it at `/opt/openalgo/engines/programs/grok_build/1.6.1`,
+  put there when the image was built.
+
+The package is Cursor's own and not open source, so OpenAlgo never ships it in
+its repository or installer. Nothing is installed into OpenAlgo's Python
+environment: the package stays in that folder and only the Agent's Grok Build
+SDK turns use it. It brings its own Node.js, which OpenAlgo checks again
+before each use and never puts on any other program's path.
+
+***
+
+### Sign in
+
+1. Choose **Sign in to Grok Build SDK**. OpenAlgo shows a link to
+   `cursor.com/loginDeepControl`.
+2. Open it in any browser, on any device, and sign in with your Grok Build
+   account.
+3. Come back. The row reads Signed in within a few seconds.
+
+The link works for 20 minutes; **Cancel sign-in** stops it at once. One
+sign-in runs at a time.
+
+Signing in makes a Grok Build API key named **OpenAlgo** on your account. It
+is valid for **90 days**. OpenAlgo seals it in its vault (the same one that
+holds your provider keys and the ChatGPT sign-in) and never writes it to a
+file, a log or an environment variable; each turn hands it to the engine once,
+over its private pipe. From 7 days before it ends, the row asks you to
+**Sign in again**; once it has ended, the Agent says so and asks for a new
+sign-in.
+
+***
+
+### Sign out
+
+**Sign out** deletes the key OpenAlgo holds. The key itself stays valid at
+Grok Build until it ends: to end it now, delete the key named OpenAlgo on
+[Grok Build's API keys page](https://cursor.com/dashboard?tab=integrations).
+
+***
+
+### What it may do
+
+The same as every engine: only OpenAlgo's own tools. Each turn starts the
+SDK's local agent with:
+
+- its built-in tools off (no shell, no file reads or edits, no web);
+- OpenAlgo's tools as its one MCP server;
+- no Cursor settings, rules or MCP servers read from disk, and a home folder
+  of OpenAlgo's own;
+- every tool approval the SDK asks for refused, and the run ended, unless it
+  is a call of OpenAlgo's tools.
+
+If the SDK ever reports or runs a tool of its own, OpenAlgo stops the reply
+and switches the engine off. Run the **safety test** in its row before you
+turn it on for chats; it passes only once the SDK has reported that its model
+is offered OpenAlgo's tools alone.
+
+***
+
+### Telemetry
+
+The SDK reports usage to Cursor, Grok Build's provider, under your key: when a
+run is created and completes, how long it took to send, when its local agent
+starts, and errors. It also fetches Cursor's feature settings. OpenAlgo cannot
+switch this off. Your messages go to Grok Build to be answered, as with any
+engine.
+
+***
+
+### Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| Grok Build SDK needs a paid Grok Build plan | Upgrade at grok.com/pricing, or sign in with another account. |
+| Grok Build refused OpenAlgo's sign-in | The key was deleted or has ended: sign in again. |
+| The sign-in link expired | Start sign-in again for a new link. |
+| A sign-in link that is not on its vendor's own site | Cancel and try again; OpenAlgo shows only `cursor.com/loginDeepControl` links. |
+| The Grok Build sign-in is saved but does not open | The vault key on this machine changed; sign in again. |

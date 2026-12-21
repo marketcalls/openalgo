@@ -56,6 +56,7 @@ from services.agent.engines.run import TurnHooks, breach_sentence
 from services.agent.engines.spec import Release, ReleaseAsset, get_spec
 from services.agent.engines.turn import TurnRequest
 from utils import stream_registry
+from utils.install_kind import in_docker
 
 KIND = "grok_build"
 TITLE = "Grok Build SDK"
@@ -403,6 +404,14 @@ class TestInstall:
 
         assert node == image / KIND / "1.6.1" / Path(*node_member().split("/"))
         assert standalone.verified_program(spec) == node
+
+
+@pytest.mark.skipif(not in_docker(), reason="the image installs it when it is built")
+def test_the_image_holds_the_pinned_package():
+    node = standalone.verified_program(get_spec(KIND))
+    assert node is not None
+    assert standalone.IMAGE_PROGRAMS_ROOT in node.parents
+    assert grok_build.sdk_version(grok_build.sdk_folder(node)) == grok_build.VERSION
 
 
 class TestDiscovery:

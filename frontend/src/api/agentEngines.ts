@@ -51,7 +51,13 @@ import { type AgentModel, agentQueryKeys } from './agent'
 import { webClient } from './client'
 
 /** The engines this release serves. */
-export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode' | 'antigravity'
+export type EngineKind =
+  | 'claude_code'
+  | 'codex'
+  | 'grok'
+  | 'opencode'
+  | 'antigravity'
+  | 'grok_build'
 
 /**
  * How the operator signs an engine's CLI in.
@@ -64,9 +70,18 @@ export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode' | 'antigr
  *   vendor's authorization link; the trader opens it in their own browser and
  *   pastes back the code the vendor shows, or the address of the page it ends
  *   on (`sendEngineSignInCode`). The same wherever OpenAlgo runs.
+ * - `browser`: OpenAlgo runs the engine's own sign-in and shows only the
+ *   vendor's sign-in link, with no code; the key it mints is kept in
+ *   OpenAlgo's vault (Grok Build SDK).
  * - `acp_browser`, `none`: later engines.
  */
-export type EngineSignInKind = 'terminal' | 'device' | 'acp_browser' | 'pasted_code' | 'none'
+export type EngineSignInKind =
+  | 'terminal'
+  | 'device'
+  | 'acp_browser'
+  | 'pasted_code'
+  | 'browser'
+  | 'none'
 
 /** Whether the exact installed program passed the confinement Test. */
 export type EngineConfinement = 'untested' | 'confined' | 'cannot_confine'

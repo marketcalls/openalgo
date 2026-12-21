@@ -134,6 +134,23 @@ export function grokSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSna
   })
 }
 
+export function grokBuildSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'grok_build',
+    title: 'Grok Build SDK',
+    sign_in_kind: 'browser',
+    sign_in_account: 'Grok Build',
+    path: '/home/trader/.local/state/openalgo/engines/programs/grok_build/1.6.1/cursor_sdk/_vendor/bridge/bin/node',
+    candidates: [],
+    version: '1.6.1',
+    install_command: null,
+    signs_in_own_home: false,
+    link_hosts: ['cursor.com'],
+    docs_url: 'https://cursor.com/docs/sdk/python',
+    ...overrides,
+  })
+}
+
 export function listing(
   engines: EngineSnapshot[],
   overrides: Partial<EnginesListing> = {}

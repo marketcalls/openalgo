@@ -151,6 +151,8 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
       <SignOutDialog
         title={title}
         ownHome={engine.signs_in_own_home}
+        keyInVault={engine.sign_in_kind === 'browser'}
+        account={account}
         open={confirmingSignOut}
         onClose={() => setConfirmingSignOut(false)}
         onConfirm={() => {
@@ -186,9 +188,7 @@ function SignInActions({
     return (
       <div className="space-y-2">
         <p className="text-sm text-muted-foreground">
-          {engine.sign_in_kind === 'pasted_code'
-            ? `This starts ${title}'s own sign-in on the machine running OpenAlgo. You sign in on ${account}'s page in this browser and paste back the code it shows; OpenAlgo never reads what ${title} stores once it is signed in.`
-            : `This starts ${title}'s own sign-in on the machine running OpenAlgo. OpenAlgo shows only the link and code ${title} prints, and never reads what ${title} stores once it is signed in.`}
+          {signInSentence(engine, title, account)}
         </p>
         <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
           {starting ? 'Starting' : pastedCode ? `Sign in with ${account}` : `Sign in to ${title}`}
@@ -216,15 +216,44 @@ function SignInActions({
   )
 }
 
+function signInSentence(engine: EngineSnapshot, title: string, account: string): string {
+  if (engine.sign_in_kind === 'pasted_code') {
+    return `This starts ${title}'s own sign-in on the machine running OpenAlgo. You sign in on ${account}'s page in this browser and paste back the code it shows; OpenAlgo never reads what ${title} stores once it is signed in.`
+  }
+  if (engine.sign_in_kind === 'browser') {
+    return `This shows ${account}'s sign-in link. Sign in there with an account on a paid ${account} plan; ${account} then makes a key named OpenAlgo, which OpenAlgo keeps sealed in its own vault. The key lasts 90 days, after which you sign in again.`
+  }
+  return `This starts ${title}'s own sign-in on the machine running OpenAlgo. OpenAlgo shows only the link and code ${title} prints, and never reads what ${title} stores once it is signed in.`
+}
+
+/** Where Grok Build lists the keys an account made, the one named OpenAlgo among them. */
+const GROK_BUILD_KEYS_URL = 'https://cursor.com/dashboard?tab=integrations'
+
 interface SignOutDialogProps {
   title: string
   ownHome: boolean
+  keyInVault: boolean
+  account: string
   open: boolean
   onClose: () => void
   onConfirm: () => void
 }
 
-function SignOutDialog({ title, ownHome, open, onClose, onConfirm }: SignOutDialogProps) {
+function signOutSentence(title: string, ownHome: boolean): string {
+  return ownHome
+    ? `This runs ${title}'s own sign-out in OpenAlgo's home for ${title}, on the machine running OpenAlgo. That sign-in is OpenAlgo's own: your own ${title}, a terminal included, stays signed in.`
+    : `This runs ${title}'s own sign-out on the machine running OpenAlgo. ${title} is then signed out for that machine's user everywhere it runs, a terminal included.`
+}
+
+function SignOutDialog({
+  title,
+  ownHome,
+  keyInVault,
+  account,
+  open,
+  onClose,
+  onConfirm,
+}: SignOutDialogProps) {
   return (
     <AlertDialog
       open={open}
@@ -236,9 +265,23 @@ function SignOutDialog({ title, ownHome, open, onClose, onConfirm }: SignOutDial
         <AlertDialogHeader>
           <AlertDialogTitle>Sign {title} out</AlertDialogTitle>
           <AlertDialogDescription>
-            {ownHome
-              ? `This runs ${title}'s own sign-out in OpenAlgo's home for ${title}, on the machine running OpenAlgo. That sign-in is OpenAlgo's own: your own ${title}, a terminal included, stays signed in.`
-              : `This runs ${title}'s own sign-out on the machine running OpenAlgo. ${title} is then signed out for that machine's user everywhere it runs, a terminal included.`}
+            {keyInVault ? (
+              <>
+                This deletes the key OpenAlgo keeps for {title}. The key itself stays valid at{' '}
+                {account} until it ends: to end it now, delete the key named OpenAlgo on{' '}
+                <a
+                  href={GROK_BUILD_KEYS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-4"
+                >
+                  {account}'s API keys page
+                </a>
+                .
+              </>
+            ) : (
+              signOutSentence(title, ownHome)
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
