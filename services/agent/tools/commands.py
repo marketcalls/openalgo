@@ -103,7 +103,7 @@ class CommandsToolkit(OpenAlgoToolkit):
         call = asking.CommandCall(
             command=command, engine=levels.API, grant=replace(grant, level=level)
         )
-        if settings.container_refuses(level):
+        if level != grant.level and settings.container_refuses(level):
             self._record(call, "denied", OUTCOME_REFUSED)
             return self._said(LEVEL_REFUSES)
         refusal = floor.refusal(command, grant.folder)
