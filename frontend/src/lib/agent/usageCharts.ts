@@ -108,7 +108,12 @@ export function sourceChart(week: UsageWeek): UsageChart {
   }
 }
 
-/** Each day's tokens as a stacked area: billed per token, and on the trader's plan. */
+/**
+ * Each day's tokens as a stacked area: billed per token, and on the trader's plan.
+ * Straight between days, because the library's smoothed curve overshoots between a busy
+ * day and a quiet one, drawing the upper layer below the lower and plan usage that was
+ * never spent.
+ */
 export function billingChart(week: UsageWeek): UsageChart {
   const labels = week.days.map((day) => dayLabel(day.date))
   return {
@@ -118,6 +123,7 @@ export function billingChart(week: UsageWeek): UsageChart {
       format: 'count',
       type: 'area',
       stacked: true,
+      curve: 'linear',
       series: [
         { name: BILLED, values: week.days.map((day) => day.billed_tokens) },
         { name: ON_YOUR_PLAN, values: week.days.map((day) => day.plan_tokens) },

@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UsageWeek } from '@/api/agentUsage'
+import { dashboardMarkup } from '@/lib/agent/dataView'
 import { billingChart, sourceChart } from '@/lib/agent/usageCharts'
 import { UsagePanel } from './UsagePanel'
 
@@ -172,7 +173,11 @@ describe('UsagePanel', () => {
     show()
 
     const bots = await screen.findByRole('table', { name: 'Usage by bot' })
-    expect(within(bots).getByRole('row', { name: 'Options desk 6,700 $0.5000 2' })).toBeVisible()
+    expect(
+      within(bots).getByRole('row', {
+        name: 'Options desk 6,700 $0.5000 and 5,500 on your plan 2',
+      })
+    ).toBeVisible()
     expect(within(bots).getByRole('row', { name: 'Scout 3,300 On your plan 1' })).toBeVisible()
     expect(
       within(bots).getByRole('row', { name: 'OpenAlgo 2,400 $0.0300 and 1 unpriced 1' })
@@ -225,6 +230,15 @@ describe('usage charts', () => {
     expect(partial.chart.series[0].name).toBe('Routines')
     expect(partial.marks.light.series1).toBe(full.marks.light.series2)
     expect(partial.marks.dark.series1).toBe(full.marks.dark.series2)
+  })
+
+  it('draws billing in a form whose upper layer cannot dip below the lower one', () => {
+    const { chart } = billingChart(WEEK)
+    const markup = dashboardMarkup(chart, false, { title: 'Tokens by billing, per day' }) ?? ''
+
+    expect(chart.stacked).toBe(true)
+    expect(chart.type === 'bar' || chart.curve === 'linear').toBe(true)
+    if (chart.type !== 'bar') expect(markup).toContain('"linear"')
   })
 
   it('gives billing its own two colours, apart from the sources', () => {

@@ -7,10 +7,10 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useId, useState } from 'react'
 import {
+  getUsageWeek,
   type UsageBotLine,
   type UsageFigures,
   type UsageWeek,
-  getUsageWeek,
   usageWeekKey,
 } from '@/api/agentUsage'
 import { formatCost, formatTokens } from '@/components/agent/UsageBadge'
@@ -60,11 +60,17 @@ function unpricedNote(unpriced: number): string | null {
     : `${formatTokens(unpriced)} answers used models with no published price, so their cost is not counted.`
 }
 
-/** What a bot's billed usage cost, or that it all ran on the trader's plan. */
+/** What a bot's billed usage cost and the tokens on the trader's plan, as the report says it. */
 function spendText(figures: UsageFigures): string {
   if (figures.billed_tokens === 0) return ON_YOUR_PLAN
+  const extras = [
+    figures.unpriced > 0 ? `${formatTokens(figures.unpriced)} unpriced` : null,
+    figures.plan_tokens > 0 ? `${formatTokens(figures.plan_tokens)} on your plan` : null,
+  ].filter((extra): extra is string => extra !== null)
   const cost = formatCost(figures.cost_usd)
-  return figures.unpriced > 0 ? `${cost} and ${formatTokens(figures.unpriced)} unpriced` : cost
+  if (extras.length === 0) return cost
+  const last = extras.pop()
+  return `${[cost, ...extras].join(', ')} and ${last}`
 }
 
 function serverMessage(cause: unknown): string | null {
