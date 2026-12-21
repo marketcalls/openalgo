@@ -250,6 +250,7 @@ jobs:
             test/test_agent_pdf_attachments.py \
             test/test_agent_turn_watch.py \
             test/test_agent_usage_ledger.py \
+            test/test_agent_usage_meters.py \
             test/test_agent_page_reader.py \
             test/test_agent_spend_cap.py \
             test/test_agent_prompt_size.py \
@@ -289,6 +290,7 @@ jobs:
             test/test_alerts_routing.py \
             test/test_alerts_webhooks.py \
             test/test_migrate_agent.py \
+            test/test_migrate_agent_usage_source.py \
             test/test_agent_turn_context.py \
             test/test_agent_bot_setup.py \
             test/test_agent_check_backs.py \
@@ -679,6 +681,7 @@ jobs:
           test/test_agent_pdf_attachments.py
           test/test_agent_turn_watch.py
           test/test_agent_usage_ledger.py
+          test/test_agent_usage_meters.py
           test/test_agent_page_reader.py
           test/test_agent_spend_cap.py
           test/test_agent_chart_surface.py
@@ -716,6 +719,7 @@ jobs:
           test/test_alerts_routing.py
           test/test_alerts_webhooks.py
           test/test_migrate_agent.py
+          test/test_migrate_agent_usage_source.py
           test/test_agent_turn_context.py
           test/test_agent_bot_setup.py
           test/test_agent_check_backs.py
