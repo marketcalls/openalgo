@@ -294,19 +294,22 @@ def allow_for_routine(
 
 
 def allow_by_level(run_id: str, request_id: str, *, user_id: str, note: str) -> Decision:
-    """Allow a save or a connector call the chat's Full access level approves.
+    """Allow a save the chat's Full access level approves.
 
     SECURITY: the caller read the level for this request
-    (:func:`services.agent.approval_levels.current`) and found it runs there; an
-    order or a command request is never allowed here.
+    (:func:`services.agent.approval_levels.current`) and found it runs there. An
+    order, a connector call, a command and a trading routine's resume are never
+    allowed here, whatever the caller read.
 
     Raises:
-        UnknownRequest: No such save or connector request on ``run_id`` for ``user_id``.
+        UnknownRequest: No such save request on ``run_id`` for ``user_id``.
         AlreadyAnswered: It ended already.
     """
+    from services.agent.approval_levels import level_approvable
+
     with _lock:
         request = _open_locked(run_id, request_id, user_id)
-        if request.kind not in (RequestKind.CONFIRMATION, RequestKind.CONNECTOR):
+        if request.kind is not RequestKind.CONFIRMATION or request.tool not in level_approvable():
             raise UnknownRequest(request_id)
         decision = Decision(request, True, Source.LEVEL, actor="level", note=note)
         _take_locked(request)

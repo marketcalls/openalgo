@@ -365,6 +365,9 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 
 def toolkit(level: str, folder: Path, live: LiveFrames | None) -> CommandsToolkit:
+    """The commands tool of a built-in bot turn at ``level``, stored as the bot's level so
+    each call reads it."""
+    settings.update(None, USER, {"on": True, "level": level})
     grant = levels.CommandGrant(level=level, folder=str(folder), bot_id=None, bot_name="Built-in")
     extras = {LIVE_KEY: live} if live is not None else {}
     context = ToolContext(

@@ -184,19 +184,14 @@ def connector(
 
 
 class TestConnectors:
-    def test_a_tool_the_review_marks_as_changing_something_runs_only_at_full_access(
-        self,
+    @pytest.mark.parametrize("level", levels.LEVELS)
+    def test_a_tool_the_review_marks_as_changing_something_asks_at_every_level(
+        self, level: str
     ) -> None:
         notes = connector()
 
-        got = [al.connector_verdict(level, notes, "add_note") for level in levels.LEVELS]
-
-        assert got == [A, A, R]
-        assert [notes.needs_approval("add_note", level) for level in levels.LEVELS] == [
-            True,
-            True,
-            False,
-        ]
+        assert al.connector_verdict(level, notes, "add_note") is A
+        assert notes.needs_approval("add_note")
 
     @pytest.mark.parametrize("level", levels.LEVELS)
     def test_the_trader_s_blocked_and_ask_first_hold_at_every_level(self, level: str) -> None:
@@ -206,31 +201,27 @@ class TestConnectors:
 
         assert al.connector_verdict(level, notes, "add_note") is A
         assert al.connector_verdict(level, notes, "drop_note") is B
-        assert notes.permission("add_note", level) == permissions.ASK
-        assert notes.permission("drop_note", level) == permissions.BLOCK
+        assert notes.permission("add_note") == permissions.ASK
+        assert notes.permission("drop_note") == permissions.BLOCK
 
     @pytest.mark.parametrize("level", levels.LEVELS)
     def test_a_read_the_trader_allowed_runs_at_every_level(self, level: str) -> None:
         assert al.connector_verdict(level, connector(), "get_page") is R
 
     @pytest.mark.parametrize("source", ["module", SOURCE_CUSTOM])
-    @pytest.mark.parametrize("tool", ["transfer_funds", "withdraw_cash", "send_payment"])
-    def test_a_tool_named_for_money_asks_at_full_access_whoever_added_it(
+    @pytest.mark.parametrize("tool", ["transfer_funds", "withdraw_cash", "cancel_subscription"])
+    def test_a_tool_named_for_money_or_an_order_keeps_the_order_rules_whoever_added_it(
         self, source: str, tool: str
     ) -> None:
         notes = connector(source=source, permissions_set={tool: permissions.ALLOW})
 
-        assert al.connector_verdict(FULL, notes, tool) is ORD
-        assert notes.needs_approval(tool, FULL)
+        assert {al.connector_verdict(level, notes, tool) for level in levels.LEVELS} == {ORD}
+        assert notes.needs_approval(tool)
 
     def test_a_custom_connector_s_allowed_tool_runs_at_every_level(self) -> None:
         notes = connector(source=SOURCE_CUSTOM, reads=frozenset())
 
-        assert [al.connector_verdict(level, notes, "add_note") for level in levels.LEVELS] == [
-            R,
-            R,
-            R,
-        ]
+        assert {al.connector_verdict(level, notes, "add_note") for level in levels.LEVELS} == {R}
 
 
 # ---------------------------------------------------------------------------
@@ -410,13 +401,22 @@ class TestRoutes:
 class TestUntrustedTextNeverApproves:
     def test_no_tool_and_no_bot_field_carries_an_approval_level(self) -> None:
         tools_folder = Path(__file__).resolve().parents[1] / "services" / "agent" / "tools"
-        named = [
+        setting = [
             path.name
             for path in tools_folder.glob("*.py")
-            if "approval_level" in path.read_text(encoding="utf-8")
+            if any(
+                writer in path.read_text(encoding="utf-8")
+                for writer in (
+                    "set_chat_level",
+                    "set_conversation_level",
+                    "save_commands",
+                    '"approval_level"',
+                    "settings.update(",
+                )
+            )
         ]
 
-        assert named == []
+        assert setting == []
         assert "approval_level" in agent_db.COMMAND_BOT_FIELDS
         assert "approval_level" not in agent_db.BOT_FIELDS
         assert bots.checked({"approval_level": FULL, "command_level": FULL}, creating=False) == {}

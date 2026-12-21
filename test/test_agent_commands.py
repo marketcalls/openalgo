@@ -251,7 +251,7 @@ class TestTheSetting:
         history = agent_db.bot_changes(USER, bot_id) or []
         assert {row["summary"] for row in history} >= {
             "Commands: off to on",
-            "Command approval: Ask for approval to Full access",
+            "Approval level: Ask for approval to Full access",
         }
 
     def test_another_trader_s_bot_is_not_found(self) -> None:
@@ -964,9 +964,12 @@ class TestTheRoutes:
 
         assert mine.get_json()["data"] == {
             "conversation_id": conversation,
+            "level": "ask",
+            "label": "Ask for approval",
             "command_level": "ask",
             "bot_on": True,
             "bot_level": "full",
+            "bot_label": "Full access",
             "full_access_confirmation": None,
         }
         assert theirs.status_code == 404

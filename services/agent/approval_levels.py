@@ -267,13 +267,15 @@ def level_approvable() -> frozenset[str]:
 
 
 def connector_verdict(level: str, connector: object, tool: str) -> Verdict:
-    """What calling a connector's ``tool`` does at ``level``.
+    """What calling a connector's ``tool`` does at ``level``: the same at every level.
 
-    The trader's own Blocked and Ask first hold at every level. A tool named for
-    an order or a transfer keeps the order rules. One OpenAlgo's review of the
-    connector marks as changing something is a write: it asks below Full access.
-    Any other tool the trader left on Allow runs.
+    The trader's own Blocked and Ask first hold. A tool named for an order or a
+    transfer keeps the order rules. A tool OpenAlgo's review of a module marks
+    as changing something asks: the review cannot tell one that moves money
+    from any other, so no level lets it run alone. Any other tool the trader
+    left on Allow runs.
     """
+    del level
     from services.agent.mcp import permissions, tool_names
 
     spec = getattr(connector, "spec", None)
@@ -283,11 +285,9 @@ def connector_verdict(level: str, connector: object, tool: str) -> Verdict:
         return Verdict.BLOCK
     if tool_names.is_named_for_action(tool):
         return Verdict.ORDER_RULES
-    if state != permissions.ALLOW:
-        return Verdict.ASK
     locked = getattr(connector, "locked_reason", None)
-    if not callable(locked) or locked(tool) is not None:
-        return decide(level, ToolClass.WRITE, API)
+    if state != permissions.ALLOW or not callable(locked) or locked(tool) is not None:
+        return Verdict.ASK
     return Verdict.RUN
 
 

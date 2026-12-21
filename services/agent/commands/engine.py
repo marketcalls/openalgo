@@ -110,7 +110,7 @@ class EngineCommands:
         level = approval_levels.current(
             self.user_id, self.grant.bot_id, self.conversation_id
         ).commands
-        grant = replace(self.grant, level=level)
+        grant = engine_grant(replace(self.grant, level=level), self.engine_kind)
         call = asking.CommandCall(command=command, engine=self.engine_kind, grant=grant)
         verdict = approval_levels.decide(level, approval_levels.ToolClass.COMMAND, self.engine_kind)
         if verdict is approval_levels.Verdict.RUN:

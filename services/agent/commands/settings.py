@@ -401,8 +401,8 @@ def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
             {
                 "level": level,
                 "label": LEVEL_LABELS[level],
-                "hint": approval_levels.HINTS[level],
-                "command_hint": full_risk() if level == FULL else LEVEL_HINTS[level],
+                "hint": full_risk() if level == FULL else LEVEL_HINTS[level],
+                "approval_hint": approval_levels.HINTS[level],
             }
             for level in LEVELS
         ],

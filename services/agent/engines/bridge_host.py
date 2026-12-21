@@ -1575,31 +1575,19 @@ def _level_decides(
 ) -> tuple[str, bool]:
     """The chat's approval level in words, read now, and whether it allows this call itself.
 
-    Only Full access allows a call, and only a save or a connector call its
-    level runs (:mod:`services.agent.approval_levels`); an order never.
+    Only Full access allows a call, and only a save its level runs
+    (:mod:`services.agent.approval_levels`); an order or a connector call never.
     """
     from services.agent import approval_levels
-    from services.agent.mcp import registry
 
     levels = approval_levels.current(
         session.user_id, session._context.bot_id, session.conversation_id
     )
     label = approval_levels.LABELS[levels.level]
-    if levels.level != approval_levels.FULL:
+    if kind is not RequestKind.CONFIRMATION:
         return label, False
-    if kind is RequestKind.CONFIRMATION:
-        tool_class = approval_levels.class_of(ask.tool)
-        verdict = approval_levels.decide(levels.level, tool_class, approval_levels.API)
-    elif kind is RequestKind.CONNECTOR:
-        connector = registry.connector_by_key(ask.server or "")
-        tool = str(ask.args.get("tool") or "")
-        verdict = (
-            approval_levels.Verdict.ASK
-            if connector is None
-            else approval_levels.connector_verdict(levels.level, connector, tool)
-        )
-    else:
-        verdict = approval_levels.Verdict.ORDER_RULES
+    tool_class = approval_levels.class_of(ask.tool)
+    verdict = approval_levels.decide(levels.level, tool_class, approval_levels.API)
     return label, verdict is approval_levels.Verdict.RUN
 
 

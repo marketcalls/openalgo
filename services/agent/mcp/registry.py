@@ -399,24 +399,16 @@ class Connector:
             )
         return None
 
-    def permission(self, tool: str, level: str = perms.ASK) -> str:
-        """``allow``, ``ask`` or ``block``: what calling ``tool`` does now at approval ``level``.
-
-        A tool the trader left on Allow that always asks below Full access
-        (:meth:`locked_reason`) runs at Full access, unless its name says it
-        places an order or moves money (:func:`services.agent.approval_levels.connector_verdict`).
-        """
-        from services.agent import approval_levels
-
+    def permission(self, tool: str) -> str:
+        """``allow``, ``ask`` or ``block``: what calling ``tool`` does now."""
         state = self.spec.chosen_permission(tool)
         if state == perms.ALLOW and self.locked_reason(tool) is not None:
-            verdict = approval_levels.connector_verdict(level, self, tool)
-            return perms.ALLOW if verdict is approval_levels.Verdict.RUN else perms.ASK
+            return perms.ASK
         return state
 
-    def needs_approval(self, tool: str, level: str = perms.ASK) -> bool:
-        """Whether ``tool`` runs only through ``request_mcp_action`` at approval ``level``."""
-        return self.permission(tool, level) != perms.ALLOW
+    def needs_approval(self, tool: str) -> bool:
+        """Whether ``tool`` runs only through ``request_mcp_action``."""
+        return self.permission(tool) != perms.ALLOW
 
     def access_of(self, tool: str) -> str | None:
         """A module tool's reviewed access, ``read`` or ``write``; None otherwise."""
