@@ -38,6 +38,11 @@ with, and keeps it in its own engines folder:
 - Docker: the image has it at `/opt/openalgo/engines/programs/grok_build/1.6.1`,
   put there when the image was built.
 
+Before every sign-in and every turn OpenAlgo checks each file of the package
+against the list the package was published with, and the list against the one
+OpenAlgo tested. If a file was changed, added or removed, the engine does not
+start and asks you to install it again.
+
 The package is Cursor's own and not open source, so OpenAlgo never ships it in
 its repository or installer. Nothing is installed into OpenAlgo's Python
 environment: the package stays in that folder and only the Agent's Grok Build
@@ -87,10 +92,31 @@ SDK's local agent with:
 - every tool approval the SDK asks for refused, and the run ended, unless it
   is a call of OpenAlgo's tools.
 
+Grok Build SDK chats get **no order tools**, as with Antigravity: it can read
+quotes, positions, holdings and the rest, but it cannot place, modify or cancel
+an order, even with trading on. An order waits for your approval in OpenAlgo,
+and the SDK does not say how long it waits on a tool call, so OpenAlgo never
+offers it one. To act
+on its answer, place the order yourself or use an engine that offers order
+tools.
+
 If the SDK ever reports or runs a tool of its own, OpenAlgo stops the reply
 and switches the engine off. Run the **safety test** in its row before you
 turn it on for chats; it passes only once the SDK has reported that its model
 is offered OpenAlgo's tools alone.
+
+#### If cursor-sdk 1.6.1 leaves PyPI
+
+This release of OpenAlgo installs cursor-sdk 1.6.1 and no other version. If
+Cursor removes that version from PyPI:
+
+- a new install fails, saying the download failed (usually with HTTP 404);
+  nothing is half installed, and nothing else in OpenAlgo changes;
+- an install that is already on your machine keeps working, as does the
+  Docker image, which has the package already;
+- a later OpenAlgo release that pins a new version installs that one instead.
+
+OpenAlgo never falls back to another version or another source.
 
 ***
 

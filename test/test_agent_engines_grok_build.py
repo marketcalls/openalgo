@@ -387,6 +387,9 @@ class TestSpec:
     def test_only_the_sign_in_page_is_ever_shown(self, link, taken):
         assert (get_spec(KIND).sign_in.accept_link(link) is not None) is taken
 
+    def test_its_chats_get_no_order_tools(self):
+        assert bridge_host.can_ask_trader(get_spec(KIND).mcp_call_timeout) is False
+
     def test_the_tool_report_names_every_tool_but_the_sdks_mcp_set(self):
         report = grok_build.tool_report
         meta: dict[str, Any] = {"sessionUpdate": "session_info_update"}

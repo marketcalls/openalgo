@@ -20,7 +20,9 @@ fix, live in [docs/releases](releases/).
   machine from PyPI, checks it against the sha256 it was tested with, and
   keeps it in its own engines folder, never in its Python environment. The
   package is proprietary, so it is never in this repository; the Docker
-  image installs it when it is built.
+  image installs it when it is built. Every file of the package is checked
+  again before each sign-in and each turn. If 1.6.1 leaves PyPI, a new
+  install fails while existing installs and the image keep working.
 - **Sign in from the browser.** OpenAlgo shows Grok Build's sign-in link;
   signing in makes a key named OpenAlgo, sealed in the Agent's vault. **The
   key lasts 90 days: sign in again when the row asks** (from 7 days before
@@ -30,7 +32,8 @@ fix, live in [docs/releases](releases/).
   "Grok Build SDK needs a paid Grok Build plan".
 - **Only OpenAlgo's tools.** The SDK's built-in tools are off, no Cursor
   settings are read, every other tool approval is refused, and the safety
-  test passes only once the SDK reports OpenAlgo's tools alone.
+  test passes only once the SDK reports OpenAlgo's tools alone. As with
+  Antigravity, its chats get no order tools.
 - **Telemetry.** The SDK reports usage events to Cursor, Grok Build's
   provider, under your key (runs created and completed, timings, errors).
   OpenAlgo cannot switch this off.
