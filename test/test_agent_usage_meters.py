@@ -439,6 +439,18 @@ class TestBeforeTheMigration:
         assert {"ix_ag_usage_conversation", "ix_ag_usage_run"} <= indexes
         assert [row.source for row in rows()] == ["you"]
 
+    def test_the_column_the_app_adds_is_the_one_the_model_declares(self, old_store):
+        agent_db.init_db()
+
+        [added] = [
+            column
+            for column in inspect(agent_db.engine).get_columns("ag_usage")
+            if column["name"] == "source"
+        ]
+        declared = agent_db.AgUsage.__table__.c.source
+        assert str(added["type"]) == str(declared.type)
+        assert added["nullable"] is declared.nullable
+
 
 class TestTheWeek:
     def test_a_week_starts_on_monday_at_midnight_ist(self):

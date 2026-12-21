@@ -23,6 +23,8 @@ logger = get_logger(__name__)
 EARLIER_SAFETY_TESTS = (
     "UPDATE ag_usage SET source = 'you' WHERE source IS NULL AND kind = 'safety_test'"
 )
+#: ``AgUsage.source`` as a ledger from before sources gains it.
+ADD_SOURCE_COLUMN = "ALTER TABLE ag_usage ADD COLUMN source VARCHAR(16)"
 
 
 def settle_source_column(engine: Engine) -> bool:
@@ -35,9 +37,8 @@ def settle_source_column(engine: Engine) -> bool:
     table = AgUsage.__table__
     added = "source" not in {column["name"] for column in inspect(engine).get_columns(table.name)}
     if added:
-        kind = table.c.source.type.compile(dialect=engine.dialect)
         with engine.begin() as connection:
-            connection.exec_driver_sql(f"ALTER TABLE {table.name} ADD COLUMN source {kind}")
+            connection.exec_driver_sql(ADD_SOURCE_COLUMN)
             connection.exec_driver_sql(EARLIER_SAFETY_TESTS)
     for index in table.indexes:
         index.create(engine, checkfirst=True)
