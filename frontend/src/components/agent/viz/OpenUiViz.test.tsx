@@ -1376,18 +1376,34 @@ describe('a view that fails to draw', () => {
     vi.spyOn(agentViewLibrary.components.Chart, 'component').mockImplementation(() => {
       throw new Error('bad rows')
     })
-    answer({ funds: () => ({ availablecash: 5 }) })
-    const { container } = view(
-      [
-        'root = Col([Card([Title("Funds", "md"), cash, c])])',
-        'f = Query("funds", {}, {})',
-        'cash = Text(@Format(f.availablecash, "number", 2))',
-        'c = Chart("line", [{t: "a", v: 1}, {t: "b", v: 2}], "t", ["v"])',
-      ].join('\n')
+    const user = userEvent.setup()
+    const { container } = render(
+      <OpenUiViz
+        markup={[
+          'root = Col([tfs, picked, c])',
+          '$tf = "15m"',
+          'tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])',
+          'picked = Text("Picked " + $tf)',
+          'c = Chart("line", [{t: "a", v: 1}, {t: "b", v: 2}], "t", ["v"])',
+        ].join('\n')}
+      />
     )
+    expect(
+      await within(container).findByText(/Part of this view could not be drawn/)
+    ).toBeInTheDocument()
+    const removed: string[] = []
+    const watch = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.removedNodes) removed.push(node.textContent ?? '')
+    })
+    watch.observe(container, { childList: true, subtree: true })
 
-    expect(await screen.findByText('5.00')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: '5 min' }))
+    expect(await screen.findByText('Picked 5m')).toBeInTheDocument()
     await act(async () => {})
+    watch.disconnect()
+
+    expect(removed.filter((text) => text.includes('could not be drawn'))).toEqual([])
     expect(container).toHaveTextContent('Part of this view could not be drawn')
     quiet.mockRestore()
   })

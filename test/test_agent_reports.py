@@ -747,6 +747,7 @@ class TestViewsInAReport:
     @pytest.mark.parametrize(
         "title",
         ["Title($sym)", 'Title("Open: " + @Count(q.positions))', f"Title(1{'0' * 400} / 3)"],
+        ids=["state", "query", "too-large"],
     )
     def test_a_title_not_written_out_leaves_the_table_untitled(self, title: str) -> None:
         markup = (
