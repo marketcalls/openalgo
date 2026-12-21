@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from dataclasses import dataclass
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -38,22 +37,14 @@ from sqlalchemy import inspect, text  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 
-TABLES = ("ag_bot", "ag_builtin_bot", "ag_conversation")
 COLUMN = "approval_level"
-DEFINITION = "VARCHAR(8)"
-
-
-@dataclass(frozen=True)
-class ColumnPart:
-    """One column this migration adds, and the DDL that adds it."""
-
-    table: str
-    name: str
-    #: The column definition after its name, valid on SQLite and PostgreSQL.
-    definition: str
-
-
-COLUMNS = tuple(ColumnPart(table, COLUMN, DEFINITION) for table in TABLES)
+#: Each table this migration adds the column to, with the DDL that adds it, valid on
+#: SQLite and PostgreSQL.
+ADD_COLUMN = {
+    "ag_bot": "ALTER TABLE ag_bot ADD COLUMN approval_level VARCHAR(8)",
+    "ag_builtin_bot": "ALTER TABLE ag_builtin_bot ADD COLUMN approval_level VARCHAR(8)",
+    "ag_conversation": "ALTER TABLE ag_conversation ADD COLUMN approval_level VARCHAR(8)",
+}
 
 
 def resolve_sqlite_path(db_url: str) -> str:
@@ -104,12 +95,12 @@ def missing_parts(engine: Engine) -> list[str]:
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
     missing: list[str] = []
-    for part in COLUMNS:
-        if part.table not in tables:
+    for table in ADD_COLUMN:
+        if table not in tables:
             continue
-        names = {column["name"] for column in inspector.get_columns(part.table)}
-        if part.name not in names:
-            missing.append(f"{part.table}.{part.name}")
+        names = {column["name"] for column in inspector.get_columns(table)}
+        if COLUMN not in names:
+            missing.append(f"{table}.{COLUMN}")
     return missing
 
 
@@ -118,12 +109,10 @@ def apply(engine: Engine) -> list[str]:
     missing = set(missing_parts(engine))
     added: list[str] = []
     with engine.begin() as connection:
-        for part in COLUMNS:
-            label = f"{part.table}.{part.name}"
+        for table, ddl in ADD_COLUMN.items():
+            label = f"{table}.{COLUMN}"
             if label in missing:
-                connection.execute(
-                    text(f"ALTER TABLE {part.table} ADD COLUMN {part.name} {part.definition}")
-                )
+                connection.execute(text(ddl))
                 added.append(label)
     return added
 

@@ -63,15 +63,12 @@ ORDER = {
 SAVE = {"filename": "ema_cross.py", "source": "print('hello')\n", "description": "Cross"}
 
 
-# ---------------------------------------------------------------------------
-# The table: each level times each tool class times each model kind
-# ---------------------------------------------------------------------------
-
 #: What a call does at Ask, Approve for me and Full access, written out per class.
 EXPECTED: dict[tuple[al.ToolClass, str | None], tuple[al.Verdict, al.Verdict, al.Verdict]] = {
     (al.ToolClass.READ, None): (R, R, R),
     (al.ToolClass.OWN, None): (R, R, R),
     (al.ToolClass.WRITE, None): (A, A, R),
+    (al.ToolClass.ROUTINE, None): (A, A, A),
     (al.ToolClass.CONNECTOR, permissions.ALLOW): (R, R, R),
     (al.ToolClass.CONNECTOR, permissions.ASK): (A, A, A),
     (al.ToolClass.CONNECTOR, permissions.BLOCK): (B, B, B),
@@ -131,8 +128,8 @@ class TestTheTable:
             ("save_python_strategy", al.ToolClass.WRITE),
             ("save_openscript", al.ToolClass.WRITE),
             ("save_flow", al.ToolClass.WRITE),
-            ("routine_code", al.ToolClass.WRITE),
-            ("routine_delete", al.ToolClass.WRITE),
+            ("routine_code", al.ToolClass.ROUTINE),
+            ("routine_delete", al.ToolClass.ROUTINE),
             ("request_mcp_action", al.ToolClass.CONNECTOR),
             ("run_command", al.ToolClass.COMMAND),
             ("memory_update", al.ToolClass.OWN),
@@ -146,22 +143,36 @@ class TestTheTable:
     ) -> None:
         assert al.class_of(tool) is tool_class
 
-    def test_full_access_runs_no_order_tool_and_no_routine_resume(self) -> None:
+    def test_full_access_runs_only_the_saves_and_no_routine_tool_or_order(self) -> None:
         from services.agent.tools.orders import MUTATING_TOOLS
+        from services.agent.tools.routines import APPROVAL_VIEWS
 
-        assert not al.level_approvable() & {*MUTATING_TOOLS, "routine_resume"}
-        assert al.level_approvable() == {
-            "save_python_strategy",
-            "save_openscript",
-            "save_flow",
-            "routine_code",
-            "routine_delete",
-        }
+        assert not al.level_approvable() & {*MUTATING_TOOLS, *APPROVAL_VIEWS}
+        assert al.level_approvable() == {"save_python_strategy", "save_openscript", "save_flow"}
 
+    @pytest.mark.parametrize("kind", KINDS)
+    @pytest.mark.parametrize("tool", ["routine_code", "routine_delete"])
+    def test_routine_code_and_routine_delete_ask_at_every_level_on_every_kind(
+        self, tool: str, kind: str
+    ) -> None:
+        got = {al.decide(level, al.class_of(tool), kind) for level in levels.LEVELS}
 
-# ---------------------------------------------------------------------------
-# Connectors: the trader's own settings hold at every level
-# ---------------------------------------------------------------------------
+        assert got == {A}
+
+    def test_claude_code_and_codex_modes_are_the_ones_their_turns_start_with(self) -> None:
+        from services.agent.commands.claude_turn import PERMISSION_MODES
+
+        claude = al.MODEL_KINDS[levels.CLAUDE_CODE]
+        codex = al.MODEL_KINDS[levels.CODEX]
+
+        assert dict(claude.modes) == dict(PERMISSION_MODES)
+        assert set(codex.modes) == set(levels.CODEX_POLICIES) == set(levels.LEVELS)
+        for level, policy in levels.CODEX_POLICIES.items():
+            assert policy.approval_policy in codex.modes[level]
+            assert policy.sandbox in codex.modes[level]
+            assert (policy.reviewer == "auto_review") is ("auto_review" in codex.modes[level])
+        assert claude.reviewer is (PERMISSION_MODES[AUTO] == "auto")
+        assert codex.reviewer is (levels.CODEX_POLICIES[AUTO].reviewer == "auto_review")
 
 
 def connector(
@@ -184,49 +195,82 @@ def connector(
 
 
 class TestConnectors:
+    """The real connector path: the toolkit an API run gets and the bridge an engine calls."""
+
+    def _toolkit(self, monkeypatch: Any, notes: Connector, level: str) -> Any:
+        from services.agent.mcp import client as mcp_client
+        from services.agent.tools import mcp as mcp_tools
+
+        class Listing:
+            def list_tools(self) -> list[dict[str, Any]]:
+                return [{"name": name} for name in ("get_page", "add_note", "drop_note")]
+
+        monkeypatch.setattr(mcp_tools, "connectors_for_surface", lambda _s, _a=None: (notes,))
+        monkeypatch.setattr(mcp_client, "client_for", lambda _connector: Listing())
+        context = ToolContext(api_key="k", conversation_id=7, user_id=USER, approval_level=level)
+        return mcp_tools.McpToolkit(context), context
+
+    @requires_agno
     @pytest.mark.parametrize("level", levels.LEVELS)
-    def test_a_tool_the_review_marks_as_changing_something_asks_at_every_level(
-        self, level: str
+    def test_a_connector_request_pauses_an_api_run_at_every_level(
+        self, monkeypatch: Any, level: str
     ) -> None:
-        notes = connector()
+        notes = connector(permissions_set={"add_note": permissions.ASK})
+        toolkit, context = self._toolkit(monkeypatch, notes, level)
 
-        assert al.connector_verdict(level, notes, "add_note") is A
-        assert notes.needs_approval("add_note")
+        al.for_api_run([toolkit], context)
 
+        assert toolkit.functions["request_mcp_action"].requires_confirmation is True
+        assert not getattr(toolkit, al.LEVEL_APPROVED, frozenset())
+
+    @requires_agno
     @pytest.mark.parametrize("level", levels.LEVELS)
-    def test_the_trader_s_blocked_and_ask_first_hold_at_every_level(self, level: str) -> None:
+    def test_the_trader_s_blocked_and_ask_first_hold_at_every_level(
+        self, monkeypatch: Any, level_now: dict[str, al.Levels], level: str
+    ) -> None:
+        from agno.exceptions import RetryAgentRun
+
+        level_now["levels"] = al.Levels(level, level)
         notes = connector(
-            permissions_set={"add_note": permissions.ASK, "drop_note": permissions.BLOCK}
+            reads=frozenset({"get_page", "add_note", "drop_note"}),
+            permissions_set={"add_note": permissions.ASK, "drop_note": permissions.BLOCK},
         )
+        toolkit, _context = self._toolkit(monkeypatch, notes, level)
 
-        assert al.connector_verdict(level, notes, "add_note") is A
-        assert al.connector_verdict(level, notes, "drop_note") is B
-        assert notes.permission("add_note") == permissions.ASK
-        assert notes.permission("drop_note") == permissions.BLOCK
-
-    @pytest.mark.parametrize("level", levels.LEVELS)
-    def test_a_read_the_trader_allowed_runs_at_every_level(self, level: str) -> None:
-        assert al.connector_verdict(level, connector(), "get_page") is R
+        with pytest.raises(RetryAgentRun, match="approval"):
+            toolkit.call_mcp_tool("notes", "add_note")
+        for call in (toolkit.call_mcp_tool, toolkit.request_mcp_action):
+            with pytest.raises(RetryAgentRun, match="offers no tool"):
+                call("notes", "drop_note")
 
     @pytest.mark.parametrize("source", ["module", SOURCE_CUSTOM])
     @pytest.mark.parametrize("tool", ["transfer_funds", "withdraw_cash", "cancel_subscription"])
-    def test_a_tool_named_for_money_or_an_order_keeps_the_order_rules_whoever_added_it(
+    def test_a_tool_named_for_money_or_an_order_asks_even_when_the_trader_allowed_it(
         self, source: str, tool: str
     ) -> None:
         notes = connector(source=source, permissions_set={tool: permissions.ALLOW})
 
-        assert {al.connector_verdict(level, notes, tool) for level in levels.LEVELS} == {ORD}
         assert notes.needs_approval(tool)
 
-    def test_a_custom_connector_s_allowed_tool_runs_at_every_level(self) -> None:
-        notes = connector(source=SOURCE_CUSTOM, reads=frozenset())
+    @pytest.mark.parametrize("kind", ENGINE_KINDS)
+    def test_full_access_never_answers_an_engine_s_connector_request(
+        self, level_now: dict[str, al.Levels], kind: str
+    ) -> None:
+        from types import SimpleNamespace
 
-        assert {al.connector_verdict(level, notes, "add_note") for level in levels.LEVELS} == {R}
+        from services.agent.engines import bridge_host
 
+        level_now["levels"] = al.Levels(FULL, FULL)
+        session: Any = SimpleNamespace(
+            user_id=USER, conversation_id=7, _context=SimpleNamespace(bot_id=None), kind=kind
+        )
+        ask = approvals.Ask(
+            RequestKind.CONNECTOR, "request_mcp_action", None, {}, "Add a note.", ()
+        )
 
-# ---------------------------------------------------------------------------
-# Where the level is read from
-# ---------------------------------------------------------------------------
+        label, allowed = bridge_host._level_decides(session, RequestKind.CONNECTOR, ask)
+
+        assert (label, allowed) == ("Full access", False)
 
 
 class TestResolve:
@@ -347,11 +391,6 @@ class TestStored:
         assert al.current("someone-else", bot_id, None) == al.ASK_ALL
 
 
-# ---------------------------------------------------------------------------
-# The routes: only the signed-in trader sets a level
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def client(store: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(limiter, "enabled", False)
@@ -404,11 +443,6 @@ class TestRoutes:
         assert al.current(USER, None, chat) == al.ASK_ALL
 
 
-# ---------------------------------------------------------------------------
-# Text a bot read never approves, and no tool sets a level
-# ---------------------------------------------------------------------------
-
-
 class TestUntrustedTextNeverApproves:
     def test_no_tool_and_no_bot_field_carries_an_approval_level(self) -> None:
         tools_folder = Path(__file__).resolve().parents[1] / "services" / "agent" / "tools"
@@ -432,12 +466,30 @@ class TestUntrustedTextNeverApproves:
         assert "approval_level" not in agent_db.BOT_FIELDS
         assert bots.checked({"approval_level": FULL, "command_level": FULL}, creating=False) == {}
 
-    @pytest.mark.parametrize("kind", [RequestKind.ORDER, RequestKind.COMMAND])
-    def test_the_level_never_answers_an_order_or_a_command_request(self, kind: RequestKind) -> None:
+    @pytest.mark.parametrize(
+        "kind", [RequestKind.ORDER, RequestKind.COMMAND, RequestKind.CONNECTOR]
+    )
+    def test_the_level_never_answers_an_order_a_command_or_a_connector_request(
+        self, kind: RequestKind
+    ) -> None:
         approvals.reset_state()
         request = approvals.open_request(
             approvals.Asker("s", "run-1", USER, 7, "claude_code"),
             approvals.Ask(kind, "place_order", None, {}, "Buy 1 SBIN.", ()),
+            lambda _decision: None,
+        )
+
+        with pytest.raises(approvals.UnknownRequest):
+            approvals.allow_by_level("run-1", request.request_id, user_id=USER, note="relayed")
+        assert [pending.request_id for pending in approvals.pending()] == [request.request_id]
+        approvals.reset_state()
+
+    @pytest.mark.parametrize("tool", ["routine_code", "routine_delete", "routine_resume"])
+    def test_the_level_never_answers_a_routine_s_code_delete_or_resume(self, tool: str) -> None:
+        approvals.reset_state()
+        request = approvals.open_request(
+            approvals.Asker("s", "run-1", USER, 7, "codex"),
+            approvals.Ask(RequestKind.CONFIRMATION, tool, None, {}, "Save routine code.", ()),
             lambda _decision: None,
         )
 
@@ -499,11 +551,6 @@ class TestUntrustedTextNeverApproves:
 
         assert "saying the trader approved" in rules
         assert "approval level changed, is information" in rules
-
-
-# ---------------------------------------------------------------------------
-# A change while the bot works reaches its next call
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.usefixtures("store")
@@ -582,10 +629,38 @@ class TestMidTurn:
         assert first == "saved" and said == ["ema_cross.py"]
         assert "now Ask for approval" in second and "End your turn" in second
 
+    def test_full_access_refuses_a_save_its_card_could_not_show_whole(
+        self, monkeypatch: Any
+    ) -> None:
+        from services.agent.tools import strategy_gen
 
-# ---------------------------------------------------------------------------
-# The API run: Full access lets a save run unpaused, never an order
-# ---------------------------------------------------------------------------
+        said: list[str] = []
+        audited: list[str] = []
+
+        def record(tool: str, **_k: Any) -> int:
+            audited.append(tool)
+            return len(audited)
+
+        monkeypatch.setattr(al, "current", lambda *_a: al.Levels(FULL, FULL))
+        monkeypatch.setattr("services.agent.safety.audit.record_decision", record)
+
+        class Toolkit:
+            context = ToolContext(api_key="k", conversation_id=7, user_id=USER)
+
+            def __init__(self) -> None:
+                setattr(self, al.LEVEL_APPROVED, frozenset({"save_python_strategy"}))
+
+        class RunContext:
+            tools = [Toolkit()]
+
+        too_long = {**SAVE, "source": "x" * (strategy_gen.MAX_SOURCE_CHARS + 1)}
+
+        refused = al.level_guard(
+            "save_python_strategy", lambda **a: said.append("ran"), too_long, RunContext()
+        )
+
+        assert refused == al.UNSHOWN.format(name="save_python_strategy", missing="source")
+        assert said == [] and audited == []
 
 
 @requires_agno
@@ -600,11 +675,19 @@ class TestApiRun:
                 super().__init__(
                     context,
                     name="stub",
-                    tools=[self.place_order, self.save_python_strategy, self.routine_resume],
+                    tools=[
+                        self.place_order,
+                        self.save_python_strategy,
+                        self.routine_resume,
+                        self.routine_code,
+                        self.routine_delete,
+                    ],
                     requires_confirmation_tools=[
                         "place_order",
                         "save_python_strategy",
                         "routine_resume",
+                        "routine_code",
+                        "routine_delete",
                     ],
                 )
 
@@ -627,6 +710,22 @@ class TestApiRun:
 
             def routine_resume(self, routine: int) -> str:
                 """Resume.
+
+                Args:
+                    routine: The routine.
+                """
+                return str(routine)
+
+            def routine_code(self, code: str) -> str:
+                """Save code.
+
+                Args:
+                    code: The code.
+                """
+                return code
+
+            def routine_delete(self, routine: int) -> str:
+                """Delete.
 
                 Args:
                     routine: The routine.
@@ -657,10 +756,12 @@ class TestApiRun:
             "place_order": True,
             "save_python_strategy": False,
             "routine_resume": True,
+            "routine_code": True,
+            "routine_delete": True,
         }
 
     @pytest.mark.parametrize("level", levels.LEVELS)
-    def test_an_order_and_a_trading_routine_s_resume_pause_at_every_level(
+    def test_an_order_and_every_routine_card_pause_at_every_level(
         self, level: str, monkeypatch: Any
     ) -> None:
         monkeypatch.setattr(al, "current", lambda *_a: al.Levels(level, level))
@@ -669,12 +770,35 @@ class TestApiRun:
 
         assert confirming["place_order"] is True
         assert confirming["routine_resume"] is True
+        assert confirming["routine_code"] is True
+        assert confirming["routine_delete"] is True
         assert confirming["save_python_strategy"] is (level != FULL)
 
+    @pytest.mark.usefixtures("store", "switches")
+    @pytest.mark.parametrize("commands_on", [True, False])
+    def test_full_access_keeps_routine_code_and_delete_paused_on_a_real_api_turn(
+        self, commands_on: bool
+    ) -> None:
+        from services.agent import builder
 
-# ---------------------------------------------------------------------------
-# Engine turns through the real bridge
-# ---------------------------------------------------------------------------
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": commands_on, "level": FULL})
+        chat = new_chat(bot_id)
+        start = ToolContext(
+            api_key="k", conversation_id=chat, user_id=USER, bot_id=bot_id, trading_enabled=True
+        )
+        turn = settings.granted(start, bot_id, "Desk", trades_alone=False)
+
+        sent = builder.tool_factory(turn)(None)
+        confirming = self._confirming(sent)
+
+        assert turn.approval_level == FULL and (turn.commands is not None) is commands_on
+        assert confirming["routine_code"] is True
+        assert confirming["routine_delete"] is True
+        assert confirming["routine_resume"] is True
+        assert all(
+            "routine_code" not in getattr(toolkit, al.LEVEL_APPROVED, ()) for toolkit in sent
+        )
 
 
 @pytest.fixture
@@ -911,6 +1035,85 @@ class TestEngineTurns:
             assert frame.answered_by is None
             assert result["isError"] is True and "expired" in result["content"][0]["text"]
             assert done == ["inbox"]
+        finally:
+            client.close()
+            session.close()
+
+
+@pytest.fixture
+def routine_bridge(store: Path, monkeypatch: Any) -> Iterator[Any]:
+    """The bridge host offering the real routines toolkit alone, over the scratch store."""
+    from services.agent import routines
+    from services.agent.engines import bridge_host, bridge_tools
+    from services.agent.tools.routines import RoutinesToolkit
+
+    def tools(context: ToolContext, extras: Any = (), *, approvals: bool = False) -> Any:
+        kit = RoutinesToolkit(context)
+        functions, gated = bridge_tools.prepared_functions([kit], approvals=approvals)
+        return bridge_tools.BridgeTools(functions, extras, gated, [kit])
+
+    monkeypatch.setattr(routines, "trading_day", lambda _day: True)
+    monkeypatch.setattr(bridge_host, "engine_tools", tools)
+    monkeypatch.setattr("services.agent.inbox.engine_request_opened", lambda request: None)
+    monkeypatch.setattr("services.agent.inbox.engine_request_ended", lambda decision: None)
+    monkeypatch.setattr(approvals.audit, "record_decision", lambda *a, **k: 1)
+    approvals.reset_state()
+    bridge_host.stop()
+    yield bridge_host
+    bridge_host.stop()
+    approvals.reset_state()
+
+
+@requires_agno
+class TestEngineRoutineCards:
+    """Routine code runs as OpenAlgo's own user and a delete removes a routine for good:
+    the trader approves each on its card, whatever the level, on every engine."""
+
+    def _routine(self, bot_id: int) -> int:
+        from services.agent import routines
+
+        asked = {
+            "name": "Close",
+            "task": "Summarise the close",
+            "schedule": {"kind": "daily", "at": "15:35", "days": "12345"},
+        }
+        made, failure = agent_db.create_routine(
+            USER, bot_id, routines.checked(asked, creating=True)
+        )
+        assert made is not None, failure
+        return int(made["id"])
+
+    @pytest.mark.parametrize("commands_on", [True, False])
+    @pytest.mark.parametrize("kind", ENGINE_KINDS)
+    @pytest.mark.parametrize("tool", ["routine_code", "routine_delete"])
+    def test_full_access_never_runs_routine_code_or_delete_without_the_trader(
+        self, routine_bridge: Any, tool: str, kind: str, commands_on: bool
+    ) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": commands_on, "level": FULL})
+        chat = new_chat(bot_id)
+        kept = self._routine(bot_id)
+        before = agent_db.list_routines(USER, bot_id)
+        arguments: dict[str, Any] = (
+            {"code": "print('x')\n", "name": "New", "when": "weekdays at 15:35"}
+            if tool == "routine_code"
+            else {"routine": kept}
+        )
+        context = ToolContext(api_key="k", conversation_id=chat, user_id=USER, bot_id=bot_id)
+        session = routine_bridge.open_session(context, ask_trader=True)
+        session.attach("run-1", kind)
+        client = StdioMcpClient.from_entry(session.mcp_server)
+        client.initialize(version="2025-06-18")
+        try:
+            assert al.current(USER, bot_id, chat) == al.Levels(FULL, FULL)
+            seq = _call(client, tool, arguments)
+            (frame,) = _frames(session, 1)
+
+            assert isinstance(frame, EngineRequest) and frame.tool == tool
+            assert frame.answered_by is None and frame.level == "Full access"
+            assert _still_waiting(client, seq)
+            assert session.take_live_frames() == []
+            assert agent_db.list_routines(USER, bot_id) == before
         finally:
             client.close()
             session.close()

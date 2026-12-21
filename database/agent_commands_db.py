@@ -124,7 +124,7 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
             agent_db.builtin_bot()
         row = (
             agent_db.db_session.query(
-                model.commands_on, model.command_level, model.command_folder, model.approval_level
+                *(getattr(model, field) for field in agent_db.COMMAND_BOT_FIELDS)
             )
             .filter(*where)
             .first()
@@ -135,11 +135,12 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
         return OFF
     if row is None:
         raise BotNotFound(bot_id)
+    stored = dict(zip(agent_db.COMMAND_BOT_FIELDS, row, strict=True))
     return StoredCommands(
-        on=row[0] is True,
-        level=level_of(row[1]),
-        folder=row[2] or None,
-        approval=None if row[3] is None else level_of(row[3]),
+        on=stored["commands_on"] is True,
+        level=level_of(stored["command_level"]),
+        folder=stored["command_folder"] or None,
+        approval=None if stored["approval_level"] is None else level_of(stored["approval_level"]),
     )
 
 

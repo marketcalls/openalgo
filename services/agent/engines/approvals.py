@@ -298,8 +298,8 @@ def allow_by_level(run_id: str, request_id: str, *, user_id: str, note: str) -> 
 
     SECURITY: the caller read the level for this request
     (:func:`services.agent.approval_levels.current`) and found it runs there. An
-    order, a connector call, a command and a trading routine's resume are never
-    allowed here, whatever the caller read.
+    order, a connector call, a command and a routine's code, delete or resume are
+    never allowed here, whatever the caller read.
 
     Raises:
         UnknownRequest: No such save request on ``run_id`` for ``user_id``.

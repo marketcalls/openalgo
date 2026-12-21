@@ -4670,7 +4670,8 @@ The command levels above are the same setting: choosing a level writes
 | --- | --- | --- | --- |
 | Read | runs | runs | runs |
 | The bot's own memory, skills, profile and routines | runs | runs | runs |
-| Save (strategy, OpenScript, flow, routine code, routine delete) | card | card | runs, approved by the level |
+| Save (strategy, OpenScript, flow) | card | card | runs, approved by the level |
+| A routine's code, deleting a routine | card | card | card |
 | Connector tool | the trader's own setting: Allow runs, Ask first asks, Blocked is never offered; a tool the module review marks as changing something asks | same | same |
 | Command | card; a saved command runs | the engine's own reviewer (Claude Code, Codex), else a card | runs |
 | Order, money, a trading routine's resume | order rules | order rules | order rules |
@@ -4687,7 +4688,12 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
   order, resuming a routine that places orders, and a connector tool named
   for an order or a transfer keep `may_trade`, the order guard, the holds and
   the card at every level. `approvals.allow_by_level` refuses anything but a
-  save, whatever its caller read.
+  strategy, OpenScript or flow save, whatever its caller read.
+- **A routine's code and its delete always ask.** Routine code runs as
+  OpenAlgo's own user, outside any sandbox, so only code the trader approved
+  on its card runs, and a delete removes any of the trader's routines for
+  good. No level answers either (`ToolClass.ROUTINE`), and a routine's code is
+  approved in OpenAlgo only, never in a chat app.
 - **Read when decided.** Each decision reads the chat's level then
   (`approval_levels.current`), so a change while the bot works applies to its
   next call. A level that cannot be read is Ask for approval. One exception:

@@ -16,9 +16,10 @@ connector tools and commands. A chat can choose its own level from its
 composer, also while the bot is working, and the /trading Assistant panel
 shows the built-in bot's. The command levels are now this one setting.
 
-- **Full access** runs saves (strategies, OpenScript, flows, routine code)
-  and commands without a card. A connector tool that changes something still
-  asks, and your Allow, Ask first and Blocked choices hold at every level.
+- **Full access** runs strategy, OpenScript and flow saves and commands
+  without a card. A routine's code, deleting a routine and a connector tool
+  that changes something still ask, and your Allow, Ask first and Blocked
+  choices hold at every level.
 - **Orders keep their own approval at every level**: May place orders, the
   order checks, the holds and the card, or a trading routine's own allowance.
 - Every approval card, and the Telegram and WhatsApp approval texts, show the

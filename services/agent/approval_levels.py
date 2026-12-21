@@ -11,9 +11,11 @@ Tool class                Ask for approval      Approve for me         Full acce
 ========================  ====================  =====================  =====================
 read                      runs                  runs                   runs
 the bot's own settings    runs, in its history  runs, in its history   runs, in its history
-write (a save, a          a card                a card                 runs, approved by
-routine's code or                                                      the level
-delete)
+write (a strategy,        a card                a card                 runs, approved by
+OpenScript or flow                                                     the level
+save)
+a routine's code or       a card                a card                 a card
+its delete
 connector                 Allow runs, Ask       as Ask                 as Ask
                           first asks, Blocked
                           is never offered; a
@@ -32,6 +34,11 @@ an order, resuming a routine that places orders on its own, and a connector
 tool named for an order or a transfer keep the order path's own rules at every
 level: the bot's ``may_trade`` switch, the order guard, the holds and the
 card, or a trading routine's allowance (:data:`Verdict.ORDER_RULES`).
+
+SECURITY: no level approves a routine's code or its delete. The code runs as
+OpenAlgo's own user, outside any sandbox, so only code the trader approved on its
+card runs; a delete removes a routine of any of the trader's bots for good
+(:data:`ToolClass.ROUTINE`).
 
 SECURITY: only the trader sets a level, through a signed-in settings or chat
 route. No tool takes a level, so text a tool read, another bot relayed or a
@@ -62,7 +69,18 @@ from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from services.agent.commands.levels import API, ASK, AUTO, CLAUDE_CODE, CODEX, FULL, LEVELS
+from services.agent.commands.claude_turn import PERMISSION_MODES
+from services.agent.commands.levels import (
+    API,
+    ASK,
+    AUTO,
+    CLAUDE_CODE,
+    CODEX,
+    CODEX_POLICIES,
+    FULL,
+    LEVELS,
+    CodexPolicy,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -83,8 +101,9 @@ HINTS: Mapping[str, str] = {
         "about the rest. Everything else asks you as with Ask for approval."
     ),
     FULL: (
-        "Runs saves, routine code and commands without asking you. A connector tool that "
-        "changes something still asks, and orders keep their own rules."
+        "Runs strategy, OpenScript and flow saves and commands without asking you. Routine "
+        "code, deleting a routine and a connector tool that changes something still ask, and "
+        "orders keep their own rules."
     ),
 }
 ORDERS_KEPT = (
@@ -101,6 +120,8 @@ class ToolClass(StrEnum):
     READ = "read"
     OWN = "own"
     WRITE = "write"
+    #: A routine's code or its delete: a card at every level.
+    ROUTINE = "routine"
     CONNECTOR = "connector"
     COMMAND = "command"
     ORDER = "order"
@@ -150,8 +171,11 @@ _ASK_ONLY_MODES: Mapping[str, str] = {
     FULL: "OpenAlgo's bridge runs",
 }
 
-#: Every model kind. A kind added later goes here with its own modes, and is then
-#: in every test that walks this table.
+
+def _codex_mode(policy: CodexPolicy) -> str:
+    return f"{policy.approval_policy}, reviewer {policy.reviewer}, {policy.sandbox}"
+
+
 MODEL_KINDS: Mapping[str, ModelKind] = {
     kind.key: kind
     for kind in (
@@ -167,18 +191,14 @@ MODEL_KINDS: Mapping[str, ModelKind] = {
             "Claude Code",
             commands=True,
             reviewer=True,
-            modes={ASK: "default", AUTO: "auto", FULL: "bypassPermissions"},
+            modes=PERMISSION_MODES,
         ),
         ModelKind(
             CODEX,
             "Codex",
             commands=True,
             reviewer=True,
-            modes={
-                ASK: "untrusted, workspace-write",
-                AUTO: "on-request with auto_review, workspace-write",
-                FULL: "never, danger-full-access",
-            },
+            modes={level: _codex_mode(policy) for level, policy in CODEX_POLICIES.items()},
         ),
         ModelKind(OPENCODE, "OpenCode", commands=False, reviewer=False, modes=_ASK_ONLY_MODES),
         ModelKind(
@@ -224,6 +244,8 @@ def decide(
         return Verdict.ORDER_RULES
     if tool_class in (ToolClass.READ, ToolClass.OWN):
         return Verdict.RUN
+    if tool_class is ToolClass.ROUTINE:
+        return Verdict.ASK
     if tool_class is ToolClass.CONNECTOR:
         if connector_state == permissions.BLOCK:
             return Verdict.BLOCK
@@ -241,17 +263,20 @@ def decide(
 def class_of(tool: str) -> ToolClass:
     """The class of one of OpenAlgo's own tools, by its bare name.
 
-    A connector's tool is classed by :func:`connector_class` from its connector's
-    review, and ``request_mcp_action`` by the tool it names.
+    ``request_mcp_action`` is the one way a connector tool that asks is called,
+    and no level answers it; a connector's own tools keep the trader's setting
+    for each (``Connector.permission``).
     """
     from services.agent import write_actions
     from services.agent.commands.asking import TOOL as COMMAND_TOOL
     from services.agent.tools.mcp import MCP_ACTION_TOOL
     from services.agent.tools.orders import MUTATING_TOOLS
-    from services.agent.tools.routines import RESUME_TOOL
+    from services.agent.tools.routines import APPROVAL_VIEWS, RESUME_TOOL
 
     if tool in MUTATING_TOOLS or tool == RESUME_TOOL:
         return ToolClass.ORDER
+    if tool in APPROVAL_VIEWS:
+        return ToolClass.ROUTINE
     if tool == COMMAND_TOOL:
         return ToolClass.COMMAND
     if tool == MCP_ACTION_TOOL:
@@ -264,37 +289,12 @@ def class_of(tool: str) -> ToolClass:
 
 
 def level_approvable() -> frozenset[str]:
-    """OpenAlgo's tools that ask below Full access and run at it: each confirmation
-    whose card shows what it writes, but resuming a routine that places orders."""
+    """OpenAlgo's tools that ask below Full access and run at it: the strategy,
+    OpenScript and flow saves. No routine card is one (:data:`ToolClass.ROUTINE`)."""
     from services.agent.approval_views import VIEWS
-    from services.agent.tools.routines import RESUME_TOOL
+    from services.agent.tools.routines import APPROVAL_VIEWS
 
-    return frozenset(VIEWS) - {RESUME_TOOL}
-
-
-def connector_verdict(level: str, connector: object, tool: str) -> Verdict:
-    """What calling a connector's ``tool`` does at ``level``: the same at every level.
-
-    The trader's own Blocked and Ask first hold. A tool named for an order or a
-    transfer keeps the order rules. A tool OpenAlgo's review of a module marks
-    as changing something asks: the review cannot tell one that moves money
-    from any other, so no level lets it run alone. Any other tool the trader
-    left on Allow runs.
-    """
-    del level
-    from services.agent.mcp import permissions, tool_names
-
-    spec = getattr(connector, "spec", None)
-    chosen = getattr(spec, "chosen_permission", None)
-    state = chosen(tool) if callable(chosen) else permissions.ASK
-    if state == permissions.BLOCK:
-        return Verdict.BLOCK
-    if tool_names.is_named_for_action(tool):
-        return Verdict.ORDER_RULES
-    locked = getattr(connector, "locked_reason", None)
-    if state != permissions.ALLOW or not callable(locked) or locked(tool) is not None:
-        return Verdict.ASK
-    return Verdict.RUN
+    return frozenset(VIEWS) - frozenset(APPROVAL_VIEWS)
 
 
 @dataclass(frozen=True)

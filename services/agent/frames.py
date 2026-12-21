@@ -520,9 +520,9 @@ class EngineRequest(Frame):
             paper, whatever the platform's mode.
         answered_by: ``routine`` when the run is a routine's that trades on its
             own and the routine allowed the order before this frame was sent,
-            ``level`` when the chat's Full access level allowed a save or a
-            connector call, so it waits on nobody and its resolved frame
-            follows; None while it waits for the trader.
+            ``level`` when the chat's Full access level allowed a strategy,
+            OpenScript or flow save, so it waits on nobody and its resolved
+            frame follows; None while it waits for the trader.
         level: The chat's approval level in words when the request was made.
     """
 

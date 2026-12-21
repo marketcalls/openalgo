@@ -1576,7 +1576,8 @@ def _level_decides(
     """The chat's approval level in words, read now, and whether it allows this call itself.
 
     Only Full access allows a call, and only a save its level runs
-    (:mod:`services.agent.approval_levels`); an order or a connector call never.
+    (:mod:`services.agent.approval_levels`); an order, a connector call and a
+    routine's code or delete never.
     """
     from services.agent import approval_levels
 

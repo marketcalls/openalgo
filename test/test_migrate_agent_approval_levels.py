@@ -197,6 +197,35 @@ def test_a_run_adds_empty_columns_and_every_chat_asks_as_it_did(old_db: Path) ->
     ]
 
 
+def test_the_agent_migration_s_drift_repair_adds_empty_columns_and_changes_nothing(
+    old_db: Path,
+) -> None:
+    import migrate_agent
+
+    before = _kept(old_db)
+    engine = create_db_engine(_url(old_db))
+    try:
+        columns, indexes, rebuilds = migrate_agent.schema_drift(engine)
+        assert sorted(f"{table}.{name}" for table, name, _clause in columns) == PARTS
+        assert (indexes, rebuilds) == ([], [])
+        assert migrate_agent.apply_drift(engine, columns, indexes)
+        assert migrate_agent.schema_drift(engine) == ([], [], [])
+        assert migration.missing_parts(engine) == []
+    finally:
+        engine.dispose()
+
+    assert _kept(old_db) == before
+    assert _rows(old_db, "SELECT approval_level FROM ag_bot") == [(None,)] * 3
+    assert _rows(old_db, "SELECT approval_level FROM ag_builtin_bot") == [(None,)]
+    assert _rows(old_db, "SELECT approval_level FROM ag_conversation") == [(None,)] * 4
+    assert _levels_now(old_db) == [
+        al.Levels(al.ASK, al.ASK),
+        al.Levels(al.ASK, al.ASK),
+        al.Levels(al.ASK, al.ASK),
+        al.Levels(al.ASK, al.AUTO),
+    ]
+
+
 def test_a_second_run_changes_nothing_and_keeps_a_level_chosen_since(old_db: Path) -> None:
     first = _run(_url(old_db))
     assert first.returncode == 0, first.stdout + first.stderr
