@@ -135,26 +135,25 @@ def _kept(path: Path) -> dict[str, list[tuple[object, ...]]]:
     }
 
 
+def _text(value: object) -> str | None:
+    return None if value is None else str(value)
+
+
 def _levels_now(path: Path) -> list[al.Levels]:
     """What each chat's tools ask at after the upgrade, read as the app reads them."""
     rows = _rows(
         path,
-        "SELECT b.approval_level, b.command_level, c.approval_level, c.command_level "
+        "SELECT c.bot_id, b.approval_level, b.command_level, c.approval_level, c.command_level "
         "FROM ag_conversation c LEFT JOIN ag_bot b ON b.id = c.bot_id ORDER BY c.id",
     )
     built_in = _rows(path, "SELECT approval_level, command_level FROM ag_builtin_bot")[0]
-    return [
-        al.resolve(
-            *(
-                built_in
-                if bot_level is None and bot_commands is None
-                else (bot_level, bot_commands)
-            ),
-            chat_level,
-            chat_commands,
+    levels: list[al.Levels] = []
+    for bot_id, bot_level, bot_commands, chat_level, chat_commands in rows:
+        bot = built_in if bot_id is None else (bot_level, bot_commands)
+        levels.append(
+            al.resolve(_text(bot[0]), str(bot[1]), _text(chat_level), _text(chat_commands))
         )
-        for bot_level, bot_commands, chat_level, chat_commands in rows
-    ]
+    return levels
 
 
 @pytest.fixture

@@ -440,10 +440,19 @@ class TestUntrustedTextNeverApproves:
         asked: list[str] = []
 
         class Messenger:
-            def ask(self, text: str, token: str, can_approve: bool, can_save: bool) -> None:
+            def say(self, text: str) -> None:
+                del text
+
+            def working(self) -> None:
+                return None
+
+            def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
                 asked.append(text)
 
-        frames = [
+            def show(self, media: Any) -> bool:
+                return False
+
+        frames: list[dict[str, Any]] = [
             {
                 "type": "engine_request",
                 "kind": "connector",
