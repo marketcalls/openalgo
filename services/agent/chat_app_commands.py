@@ -39,6 +39,10 @@ MAX_BOT_BUTTONS = 20
 ALONE = frozenset({"new", "stop", "bots", "usage", "unpair", "help"})
 
 PRIVATE_ONLY = "Pair in a direct message with this bot, not in a channel."
+BURNED = (
+    "That code was sent where others can read it, so it no longer works. Make a new one "
+    "in OpenAlgo and send it in a direct message with this bot."
+)
 HOW = (
     "Send pair and the code from OpenAlgo (Agent, Settings, Chat apps), "
     "such as pair ABCD-EFGH-JKMN, in a direct message with this bot."
@@ -174,7 +178,7 @@ def _reply(account: ChannelAccount, command: Command, *, private: bool) -> Reply
 
 def _pair(account: ChannelAccount, typed: str, *, private: bool) -> str:
     if not private:
-        return PRIVATE_ONLY
+        return BURNED if typed.strip() and channels.burn(typed) else PRIVATE_ONLY
     if not typed.strip():
         return HOW
     result = channels.pair(account, typed)

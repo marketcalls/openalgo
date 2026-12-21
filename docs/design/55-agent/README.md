@@ -4284,6 +4284,8 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   takes `/pair`). The pairing's `external_id` is the member's or user's id and
   its `chat_id` the direct message channel. A code sent anywhere else is
   refused, and Slack's `/openalgo pair` says to send it in the direct message.
+  A code typed in the picked Discord channel, where others can read it, also
+  stops working (`channels.burn`), so the trader makes a new one.
 - **Where it answers**: Slack only in that direct message. Discord there,
   and in one server channel the trader may pick (`PATCH /chat-apps/discord`
   `{"channel_id": "..."}`), where only the paired user is answered: their

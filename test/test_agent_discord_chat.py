@@ -155,12 +155,24 @@ class TestPairing:
         assert link is not None and link["user_id"] == USER and link["label"] == "@trader"
         assert contents(platform) == [chat_app_commands.PAIRED.format(user=USER)]
 
-    def test_a_code_sent_in_a_server_channel_never_pairs(self, platform: Platform) -> None:
+    def test_a_code_sent_in_a_server_channel_never_pairs_and_stops_working(
+        self, platform: Platform
+    ) -> None:
         code = channels.new_code(USER, "discord")
 
         discord_chat.on_message(message(f"pair {code.text}", channel=PICKED, guild=GUILD), CONFIG)
 
         assert agent_db.channels_of(USER) == []
+        assert contents(platform) == [chat_app_commands.BURNED]
+        discord_chat.on_message(message(f"pair {code.text}"), CONFIG)
+        assert agent_db.channels_of(USER) == []
+        assert contents(platform)[-1] == channels.WRONG
+
+    def test_pair_without_a_code_in_a_server_channel_says_where_to_pair(
+        self, platform: Platform
+    ) -> None:
+        discord_chat.on_message(message("pair", channel=PICKED, guild=GUILD), CONFIG)
+
         assert contents(platform) == [chat_app_commands.PRIVATE_ONLY]
 
     def test_slash_pair_in_a_direct_message_pairs(self, platform: Platform) -> None:

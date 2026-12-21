@@ -120,6 +120,12 @@ def _taken(account: ChannelAccount, raw: str, now: datetime) -> tuple[str | None
         return None, WRONG
 
 
+def burn(raw: str) -> bool:
+    """Drop the code ``raw`` is, typed where others can read it: whether there was one."""
+    with _lock:
+        return _codes.pop(_digest(normalized(raw)), None) is not None
+
+
 def pair(account: ChannelAccount, raw: str, now: datetime | None = None) -> Pairing:
     """Pair ``account`` with the trader whose code ``raw`` is."""
     user_id, refusal = _taken(account, raw, now or agent_db.utcnow())
