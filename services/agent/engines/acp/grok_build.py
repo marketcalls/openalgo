@@ -74,6 +74,16 @@ class _BrowserSignIn:
 
 TITLE = "Grok Build SDK"
 ACCOUNT = "Grok Build"
+#: The tools cursor-sdk 1.6.1 offers its model with ``tools=["mcp"]``: MCP's alone.
+MCP_TOOLS = frozenset(
+    {
+        "mcp_tool_call",
+        "get_mcp_tools_tool_call",
+        "list_mcp_resources_tool_call",
+        "read_mcp_resource_tool_call",
+        "mcp_auth_tool_call",
+    }
+)
 CHANGED_FILES = (
     f"{TITLE}'s files are not the ones OpenAlgo installed, so it was not started. "
     "Install it again in Agent settings, Engines."
@@ -313,17 +323,15 @@ def turn_env(
 
 
 def tool_report(update: Mapping[str, Any]) -> tuple[str, ...] | None:
-    """The SDK's own report of the tools its model is offered, without MCP's:
-    with ``tools=["mcp"]`` it holds MCP alone."""
+    """The tools the SDK reports its model is offered beyond :data:`MCP_TOOLS`,
+    each one a breach."""
     if update.get("sessionUpdate") != "session_info_update":
         return None
     meta = update.get("_meta")
     tools = meta.get(TOOLS_META) if isinstance(meta, dict) else None
     if not isinstance(tools, list):
         return None
-    return tuple(
-        str(name) for name in tools if not (isinstance(name, str) and name.startswith("mcp"))
-    )
+    return tuple(str(name) for name in tools if name not in MCP_TOOLS)
 
 
 def _note_plan(plan: str) -> None:

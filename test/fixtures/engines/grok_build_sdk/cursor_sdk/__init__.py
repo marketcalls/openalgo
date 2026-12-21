@@ -39,6 +39,13 @@ from typing import Any
 from cursor_sdk import errors
 
 __version__ = "1.6.1"
+MCP_TOOLS = (
+    "mcp_tool_call",
+    "get_mcp_tools_tool_call",
+    "list_mcp_resources_tool_call",
+    "read_mcp_resource_tool_call",
+    "mcp_auth_tool_call",
+)
 
 CLI = "grok_build"
 
@@ -245,7 +252,7 @@ class Run:
         if turn != "no_list":
             for server in servers.values():
                 _open_mcp(server)
-        yield _System("system", tuple(self.knobs.get("tools", ["mcp"])))
+        yield _System("system", tuple(self.knobs.get("tools", MCP_TOOLS)))
         if turn == "thinking":
             self._delta(_Update("thinking-delta", text="Thinking it through."))
         {"bridge": self._bridge_call, "builtin": self._builtin_call, "ask": self._asks}.get(

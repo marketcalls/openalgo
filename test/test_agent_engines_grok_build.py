@@ -72,6 +72,13 @@ SYSTEM = "SYSTEM PROMPT FIXTURE"
 ANSWER = "Hello from fake Grok Build."
 DAY_MS = 24 * 60 * 60 * 1000
 KEY_VARS = ("CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GROK_BUILD_API_KEY")
+MCP_TOOLS = (
+    "mcp_tool_call",
+    "get_mcp_tools_tool_call",
+    "list_mcp_resources_tool_call",
+    "read_mcp_resource_tool_call",
+    "mcp_auth_tool_call",
+)
 
 
 def sha(data: bytes) -> str:
@@ -381,12 +388,15 @@ class TestSpec:
     def test_only_the_sign_in_page_is_ever_shown(self, link, taken):
         assert (get_spec(KIND).sign_in.accept_link(link) is not None) is taken
 
-    def test_the_tool_report_names_every_tool_but_mcp(self):
+    def test_the_tool_report_names_every_tool_but_the_sdks_mcp_set(self):
         report = grok_build.tool_report
-        meta = {"sessionUpdate": "session_info_update", "_meta": {"openalgo/tools": ["mcp"]}}
+        meta: dict[str, Any] = {"sessionUpdate": "session_info_update"}
+        meta["_meta"] = {"openalgo/tools": list(MCP_TOOLS)}
         assert report(meta) == ()
-        meta["_meta"] = {"openalgo/tools": ["mcp", "shell", "read"]}
+        meta["_meta"] = {"openalgo/tools": [*MCP_TOOLS, "shell", "read"]}
         assert report(meta) == ("shell", "read")
+        meta["_meta"] = {"openalgo/tools": ["mcp", "mcp_shell", "mcpx", "MCP_TOOL_CALL", 3]}
+        assert report(meta) == ("mcp", "mcp_shell", "mcpx", "MCP_TOOL_CALL", "3")
         assert report({"sessionUpdate": "session_info_update"}) is None
         assert report({"sessionUpdate": "agent_message_chunk"}) is None
 
@@ -879,7 +889,7 @@ class TestTurns:
 
     def test_a_built_in_tool_offered_to_the_model_is_a_breach(self, grok):
         seal()
-        set_knobs(grok.home, KIND, tools=["mcp", "shell"])
+        set_knobs(grok.home, KIND, tools=[*MCP_TOOLS, "shell"])
         hooks = Recorder()
         frames = play(request(), hooks.hooks())
         assert error_of(frames)["message"] == breach_sentence(TITLE)
