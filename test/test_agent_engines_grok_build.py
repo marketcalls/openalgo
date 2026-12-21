@@ -1,0 +1,712 @@
+"""Grok Build SDK, end to end against an offline ``cursor_sdk`` and login script.
+
+The package OpenAlgo installs is the fake in ``test/fixtures/engines/grok_build_sdk``,
+packed as a wheel pinned for this test and served by a mock transport; its
+Node.js is a few made-up bytes, and the login runs
+``test/fixtures/engines/fake_grok_build_login.py`` in its place. The account's
+answers come from a stub of the two reads. HOME, PATH, the scratch root and the
+vault are the test's own. Nothing reaches the network, and every key here is
+made up.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import io
+import json
+import logging
+import sys
+import threading
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from agent_engines_harness import (
+    FIXTURES,
+    bound_marker_walk,
+    isolate,
+    scratch_agent_db,
+    set_knobs,
+    wait_until,
+)
+
+from database import agent_db
+from database.agent_vault import Vault
+from services.agent import grok_build_account as account
+from services.agent import grok_build_auth as auth
+from services.agent import stream as agent_stream
+from services.agent.engines import (
+    bridge_host,
+    confinement,
+    device_login,
+    discovery,
+    procs,
+    standalone,
+)
+from services.agent.engines import run as engine_run
+from services.agent.engines.acp import core as acp_core
+from services.agent.engines.acp import grok_build
+from services.agent.engines.acp.launch import AcpLaunch
+from services.agent.engines.codex_stream import tools_missing
+from services.agent.engines.run import TurnHooks, breach_sentence
+from services.agent.engines.spec import Release, ReleaseAsset, get_spec
+from services.agent.engines.turn import TurnRequest
+from utils import stream_registry
+
+KIND = "grok_build"
+TITLE = "Grok Build SDK"
+SDK = FIXTURES / "grok_build_sdk"
+FAKE_LOGIN = FIXTURES / "fake_grok_build_login.py"
+KEY = "fake-grok-build-key-0123456789"
+NODE = b"\x7fELF not really node"
+URL = "https://files.pythonhosted.org/packages/aa/bb/cursor_sdk-1.6.1-py3-none-any.whl"
+MESSAGE = "What moved NIFTY today?"
+SYSTEM = "SYSTEM PROMPT FIXTURE"
+ANSWER = "Hello from fake Grok Build."
+DAY_MS = 24 * 60 * 60 * 1000
+KEY_VARS = ("CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GROK_BUILD_API_KEY")
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def node_member() -> str:
+    exe = ".exe" if standalone.release_platform().startswith("win32") else ""
+    return f"cursor_sdk/_vendor/bridge/bin/node{exe}"
+
+
+def wheel(extra: dict[str, bytes] | None = None, node: bytes = NODE) -> bytes:
+    members = {
+        "cursor_sdk/__init__.py": (SDK / "cursor_sdk" / "__init__.py").read_bytes(),
+        "cursor_sdk/errors.py": (SDK / "cursor_sdk" / "errors.py").read_bytes(),
+        node_member(): node,
+        "cursor_sdk/_vendor/bridge/manifest.json": b'{"sdkVersion": "1.6.1"}',
+        "cursor_sdk-1.6.1.dist-info/METADATA": b"Name: cursor-sdk\nVersion: 1.6.1\n",
+        "README.txt": b"not unpacked",
+        **(extra or {}),
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            info = zipfile.ZipInfo(name)
+            if name == node_member():
+                info.external_attr = 0o100755 << 16
+            archive.writestr(info, data)
+    return buffer.getvalue()
+
+
+def pinned(archive: bytes, node: bytes = NODE) -> Release:
+    asset = ReleaseAsset(
+        url=URL,
+        sha256=sha(archive),
+        size=len(archive),
+        program=node_member(),
+        program_sha256=sha(node),
+        unpack=("cursor_sdk", "cursor_sdk-1.6.1.dist-info"),
+    )
+    return Release(
+        version="1.6.1",
+        hosts=("files.pythonhosted.org",),
+        assets={standalone.release_platform(): asset},
+    )
+
+
+def serving(archive: bytes) -> httpx.Client:
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "files.pythonhosted.org"
+        return httpx.Response(200, content=archive)
+
+    return httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=False)
+
+
+class Account:
+    """The two account reads, answered from ``me`` and ``models``: a status and a body."""
+
+    def __init__(self) -> None:
+        self.me: tuple[int, Any] = (200, {"userEmail": "trader@example.com"})
+        self.models: tuple[int, Any] = (
+            200,
+            {
+                "items": [
+                    {"id": "grok-build-fast", "displayName": "Grok Build Fast"},
+                    {"id": "grok-4.3", "displayName": "Grok 4.3"},
+                ]
+            },
+        )
+        self.asked: list[tuple[str, str]] = []
+
+    def __call__(self, url: str, key: str) -> httpx.Response:
+        self.asked.append((url, sha(key.encode())))
+        status, body = self.me if url.endswith("/v1/me") else self.models
+        return httpx.Response(status, json=body)
+
+
+@dataclasses.dataclass
+class Grok:
+    home: Path
+    root: Path
+    account: Account
+    folder: Path
+
+
+def refresh() -> None:
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def seal(key: str = KEY, *, days: int = 90, email: str | None = "trader@example.com") -> None:
+    record: dict[str, Any] = {"apiKey": key, "expiresAtMs": now_ms() + days * DAY_MS}
+    if email:
+        record["email"] = email
+    ok, _ = agent_db.set_secret(auth.SECRET_NAME, json.dumps(record))
+    assert ok
+
+
+def now_ms() -> int:
+    import time
+
+    return int(time.time() * 1000)
+
+
+@pytest.fixture
+def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
+    iso = isolate(monkeypatch, tmp_path, fakes=())
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch dir")
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    for name in (*KEY_VARS, "CURSOR_WEBSITE_URL", "CURSOR_BACKEND_URL"):
+        monkeypatch.setenv(name, "parent-value-that-must-not-pass")
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    monkeypatch.setattr(agent_db._VaultHolder, "vault", Vault(tmp_path / "vault", None))
+    archive = wheel()
+    spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
+    monkeypatch.setattr(grok_build, "SPEC", spec)
+    node = standalone.install(spec, client=serving(archive))
+    stub = Account()
+    account.use_fetch(stub)
+    account.forget()
+    monkeypatch.setattr(auth, "login_command", lambda _node: [sys.executable, str(FAKE_LOGIN)])
+    engine_run.reset_state()
+    acp_core.forget_given()
+    stream_registry._reset_for_tests()
+    refresh()
+    yield Grok(iso.home, tmp_path, stub, grok_build.sdk_folder(node))
+    auth.reset_for_tests()
+    account.use_fetch(None)
+    account.forget()
+    engine_run.reset_state()
+    discovery.reset_state()
+    stream_registry._reset_for_tests()
+    cleanup()
+
+
+def calls(home: Path, name: str = "grok_build") -> list[dict]:
+    path = home / ".oa-fake" / f"{name}-calls.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def ops(home: Path) -> list[str]:
+    return [call["op"] for call in calls(home)]
+
+
+def request(conversation_id: int = 1, **fields) -> TurnRequest:
+    fields.setdefault("system_prompt", SYSTEM)
+    return TurnRequest(
+        engine_kind=KIND,
+        conversation_id=conversation_id,
+        message=MESSAGE,
+        user_message_id=7,
+        **fields,
+    )
+
+
+def parse(chunks: list[str]) -> list[dict]:
+    return [
+        json.loads(line[len("data: ") :])
+        for chunk in chunks
+        for line in chunk.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def mounted_bridge(monkeypatch) -> Any:
+    """A real bridge session for conversation 1, with the read services stubbed."""
+    pytest.importorskip("agno")
+    from services.agent import builder
+    from services.agent.tools import ToolContext
+
+    monkeypatch.setattr(builder.settings, "is_trading_enabled", lambda **_k: False)
+    monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
+    bridge_host.stop()
+    return bridge_host.open_session(
+        ToolContext(api_key="k", conversation_id=1, web_search_enabled=False), http=True
+    )
+
+
+class Recorder:
+    def __init__(self) -> None:
+        self.sessions: list = []
+        self.breaches: list = []
+        self.tools: list = []
+
+    def hooks(self) -> TurnHooks:
+        return TurnHooks(
+            on_session=self.sessions.append,
+            on_breach=self.breaches.append,
+            on_tools=self.tools.append,
+        )
+
+
+def play(turn: TurnRequest, hooks: TurnHooks | None = None) -> list[dict]:
+    run = engine_run.claim_turn(turn, hooks)
+    frames = parse(list(agent_stream.stream_engine_turn(run)))
+    assert run.released.is_set()
+    return frames
+
+
+def text(frames: list[dict]) -> str:
+    return "".join(frame["delta"] for frame in frames if frame["type"] == "token")
+
+
+def error_of(frames: list[dict]) -> dict:
+    (error,) = [frame for frame in frames if frame["type"] == "error"]
+    return error
+
+
+def settled(kind: str = KIND, timeout: float = 30) -> dict:
+    assert wait_until(lambda: device_login.status(kind).state not in device_login.LIVE_STATES, timeout)
+    return device_login.status(kind).as_dict()
+
+
+class TestSpec:
+    def test_it_is_its_own_engine_and_grok_keeps_its_title(self):
+        spec = get_spec(KIND)
+        assert spec.title == TITLE and spec.sign_in.kind == "browser"
+        assert spec.sign_in.started_by_openalgo and device_login.can_sign_out(KIND)
+        assert get_spec("grok").title == "Grok Build" and get_spec("grok").sign_in.kind == "device"
+        assert set(KEY_VARS) <= set(spec.keep_out_env) and spec.private_home
+        assert spec.bridge_mount == "acp_http"
+        launch = spec.launch
+        assert isinstance(launch, AcpLaunch) and launch.authenticate and launch.tool_report
+
+    def test_every_pinned_wheel_unpacks_the_package_alone_from_pypi(self):
+        release = grok_build.RELEASE
+        assert set(release.assets) == {
+            "win32-x64",
+            "darwin-arm64",
+            "darwin-x64",
+            "linux-x64",
+            "linux-arm64",
+        }
+        assert release.hosts == ("files.pythonhosted.org",)
+        for key, asset in release.assets.items():
+            assert asset.url.startswith("https://files.pythonhosted.org/packages/")
+            assert asset.url.endswith(".whl") and f"cursor_sdk-{release.version}-" in asset.url
+            assert asset.unpack == ("cursor_sdk", f"cursor_sdk-{release.version}.dist-info")
+            assert asset.program.endswith("node.exe" if key.startswith("win32") else "/node")
+            assert len(asset.sha256) == 64 and len(asset.program_sha256) == 64
+
+    @pytest.mark.parametrize(
+        ("link", "taken"),
+        [
+            (
+                "https://cursor.com/loginDeepControl?challenge=a&uuid=b&mode=login&redirectTarget=sdk",
+                True,
+            ),
+            ("https://evil.example/loginDeepControl?challenge=a&uuid=b", False),
+            ("http://cursor.com/loginDeepControl?challenge=a&uuid=b", False),
+            ("https://cursor.com/settings?challenge=a&uuid=b", False),
+            ("https://cursor.com:444/loginDeepControl?challenge=a&uuid=b", False),
+        ],
+    )
+    def test_only_the_sign_in_page_is_ever_shown(self, link, taken):
+        assert (get_spec(KIND).sign_in.accept_link(link) is not None) is taken
+
+    def test_the_tool_report_names_every_tool_but_mcp(self):
+        report = grok_build.tool_report
+        meta = {"sessionUpdate": "session_info_update", "_meta": {"openalgo/tools": ["mcp"]}}
+        assert report(meta) == ()
+        meta["_meta"] = {"openalgo/tools": ["mcp", "shell", "read"]}
+        assert report(meta) == ("shell", "read")
+        assert report({"sessionUpdate": "session_info_update"}) is None
+        assert report({"sessionUpdate": "agent_message_chunk"}) is None
+
+    def test_a_plan_refusal_says_a_paid_plan_is_needed(self):
+        for data in ({"grokBuild": "plan"}, {"code": "PRO_USER_ONLY"}, {"code": "FREE_TIER_UPGRADE_REQUIRED"}):
+            assert grok_build.error_sentence({"code": -32603, "data": data}, None) == (
+                "config",
+                account.PAID_PLAN,
+            )
+        assert grok_build.error_sentence({"data": {"grokBuild": "auth"}}, None)[0] == "signed_out"
+        assert account.refuses_plan(None, "Error: [plan_required] upgrade")
+        assert account.refuses_plan(None, "This model is not available for free users")
+
+
+class TestInstall:
+    def test_the_wheel_is_unpacked_whole_and_its_node_checked_again(self, grok):
+        root = standalone.programs_root() / KIND / "1.6.1"
+        assert sorted(path.name for path in root.iterdir()) == ["cursor_sdk", "cursor_sdk-1.6.1.dist-info"]
+        node = root.joinpath(*node_member().split("/"))
+        assert standalone.verified_program(grok_build.SPEC) == node
+        assert grok.folder == root
+        if procs.IS_WINDOWS:
+            assert " " in str(root)
+        assert str(node.parent) not in standalone.verified_folders()
+        node.write_bytes(NODE + b"changed")
+        assert standalone.verified_program(grok_build.SPEC) is None
+
+    @pytest.mark.parametrize(
+        "member",
+        ["cursor_sdk/../../evil.py", "cursor_sdk/..\\evil.py", "/cursor_sdk/evil.py", "cursor_sdk/c:evil"],
+    )
+    def test_a_member_outside_its_folder_installs_nothing(self, monkeypatch, tmp_path, member):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+        archive = wheel({member: b"print('x')"})
+        spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
+
+        with pytest.raises(standalone.InstallRefused):
+            standalone.install(spec, client=serving(archive))
+
+        assert standalone.verified_program(spec) is None
+        assert not (tmp_path / "evil.py").exists()
+
+    def test_a_node_that_is_not_the_pinned_one_installs_nothing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+        archive = wheel(node=b"another node")
+        spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive, node=NODE))
+
+        with pytest.raises(standalone.InstallRefused, match="did not match"):
+            standalone.install(spec, client=serving(archive))
+        assert standalone.verified_program(spec) is None
+
+    def test_the_image_build_installs_it_outside_the_home_volume(self, monkeypatch, tmp_path):
+        image = tmp_path / "opt" / "programs"
+        monkeypatch.setattr(standalone, "IMAGE_PROGRAMS_ROOT", image)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+        archive = wheel()
+        spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
+
+        node = standalone.install(spec, client=serving(archive), root=image)
+
+        assert node == image / KIND / "1.6.1" / Path(*node_member().split("/"))
+        assert standalone.verified_program(spec) == node
+
+
+class TestDiscovery:
+    def test_it_is_found_as_the_adapter_on_the_package(self, grok):
+        state = discovery.current_state(KIND)
+        assert state is not None and state.installed is True and state.version == "1.6.1"
+        assert state.argv == (
+            sys.executable,
+            "-I",
+            str(grok_build.ADAPTER),
+            "--sdk",
+            str(grok.folder),
+        )
+        assert state.sign_in is not None and state.sign_in.signed_in is False
+        rows = {row["kind"]: row for row in discovery.engine_rows()["engines"]}
+        row = rows[KIND]
+        assert row["sign_in_command"] is None and row["sign_out_command"] is None
+        assert row["install_command"] is None and "Install" in row["install_note"]
+
+    def test_signed_in_lists_the_accounts_models(self, grok):
+        seal()
+        refresh()
+        state = discovery.current_state(KIND)
+        assert state is not None and state.sign_in is not None
+        assert state.sign_in.signed_in is True
+        assert state.sign_in.account == {"method": "subscription", "email": "trader@example.com"}
+        assert state.models is not None
+        assert [model.id for model in state.models.options] == ["grok-build-fast", "grok-4.3"]
+        assert {key for _url, key in grok.account.asked} == {sha(KEY.encode())}
+
+    def test_a_free_plan_reads_needs_a_paid_plan(self, grok):
+        grok.account.me = (403, {"error": {"code": "plan_required", "message": "no"}})
+        seal()
+        refresh()
+        state = discovery.current_state(KIND)
+        assert state is not None and state.sign_in is not None
+        assert state.sign_in.signed_in is False and state.sign_in.detail == account.PAID_PLAN
+
+    def test_a_key_within_a_week_of_its_end_asks_to_sign_in_again(self, grok):
+        seal(days=3)
+        refresh()
+        state = discovery.current_state(KIND)
+        assert state is not None and state.sign_in is not None
+        assert state.sign_in.signed_in is True and "Sign in to Grok Build SDK again" in (
+            state.sign_in.detail or ""
+        )
+
+    def test_a_row_that_does_not_open_is_unreadable_not_signed_out(self, grok):
+        agent_db.db_session.add(
+            agent_db.AgSecret(name=auth.SECRET_NAME, ciphertext="not sealed", fingerprint="")
+        )
+        agent_db.db_session.commit()
+        refresh()
+        state = discovery.current_state(KIND)
+        assert state is not None and state.sign_in is not None
+        assert state.sign_in.signed_in is None and state.sign_in.detail
+
+
+class TestSignIn:
+    def test_the_link_shows_then_the_key_is_sealed_and_never_shown(self, grok, caplog):
+        caplog.set_level(logging.DEBUG)
+        started = device_login.start(KIND)
+        assert started.kind == KIND and started.state in ("starting", "pending")
+
+        flow = settled()
+
+        assert flow["state"] == "signed_in", flow
+        stored = json.loads(agent_db.read_secret(auth.SECRET_NAME) or "{}")
+        assert stored["apiKey"] == KEY and stored["email"] == "trader@example.com"
+        assert KEY not in json.dumps(flow) and KEY not in caplog.text
+        (login,) = calls(grok.home, "grok_build_login")
+        assert not set(login["env"]) & {*KEY_VARS, "CURSOR_WEBSITE_URL", "CURSOR_BACKEND_URL"}
+
+    def test_the_pending_flow_carries_the_link_alone(self, grok):
+        set_knobs(grok.home, "grok_build_login", login="hang")
+        device_login.start(KIND)
+        assert wait_until(lambda: device_login.status(KIND).state == "pending", 30)
+        pending = device_login.status(KIND)
+        assert pending.verification_url and pending.verification_url.startswith(
+            "https://cursor.com/loginDeepControl?"
+        )
+        assert pending.user_code is None
+        again = device_login.start(KIND)
+        assert again.flow_id == pending.flow_id
+
+        cancelled = device_login.cancel(KIND)
+
+        assert cancelled.state == "cancelled"
+        assert agent_db.secret_state(auth.SECRET_NAME) == "missing"
+
+    def test_a_link_on_another_site_stops_the_sign_in(self, grok):
+        set_knobs(grok.home, "grok_build_login", login="bad_link")
+        device_login.start(KIND)
+        flow = settled()
+        assert flow["state"] == "failed" and flow["message"] == auth.LINK_REFUSED
+        assert flow["verification_url"] is None
+        assert agent_db.secret_state(auth.SECRET_NAME) == "missing"
+
+    @pytest.mark.parametrize("play", ["fail", "garbage"])
+    def test_a_sign_in_that_did_not_finish_seals_nothing(self, grok, play):
+        set_knobs(grok.home, "grok_build_login", login=play)
+        device_login.start(KIND)
+        assert settled()["state"] == "failed"
+        assert agent_db.secret_state(auth.SECRET_NAME) == "missing"
+
+    def test_a_free_plan_sign_in_ends_with_the_paid_plan_sentence(self, grok):
+        grok.account.me = (403, {"error": {"code": "FREE_TIER_UPGRADE_REQUIRED"}})
+        device_login.start(KIND)
+        flow = settled()
+        assert flow["state"] == "failed" and flow["message"] == account.PAID_PLAN
+
+    def test_the_sign_in_runs_no_longer_than_its_lifetime(self, grok, monkeypatch):
+        set_knobs(grok.home, "grok_build_login", login="hang")
+        monkeypatch.setattr(auth, "LOGIN_LIFETIME_S", 1.5)
+        device_login.start(KIND)
+        assert settled()["state"] == "expired"
+
+    def test_sign_out_deletes_the_row_and_names_the_dashboard(self, grok):
+        seal()
+        result = device_login.sign_out(KIND)
+        assert result.ok and result.signed_in is False
+        assert auth.DASHBOARD_KEYS_URL in result.message
+        assert agent_db.secret_state(auth.SECRET_NAME) == "missing"
+
+    def test_without_the_package_sign_in_is_refused(self, grok):
+        discovery.reset_state()
+        with pytest.raises(device_login.SignInRefused) as refused:
+            device_login.start(KIND)
+        assert refused.value.sentence == auth.NOT_INSTALLED
+
+
+class TestTurns:
+    def test_a_turn_authenticates_then_answers_with_mcp_alone(self, grok):
+        seal()
+        hooks = Recorder()
+
+        frames = play(request(), hooks.hooks())
+
+        assert text(frames) == ANSWER and frames[-1]["reason"] == "stop", frames
+        usage = next(frame for frame in frames if frame["type"] == "usage")
+        assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 30)
+        create = next(call for call in calls(grok.home) if call["op"] == "create")
+        assert create["tools"] == ["mcp"] and create["setting_sources"] == []
+        assert create["approval"] is True and create["name"] == "OpenAlgo"
+        assert create["key_sha256"] == sha(KEY.encode())
+        assert create["cwd"] == str(procs.conversation_dir(1))
+        for call in calls(grok.home):
+            assert not set(call["env"]) & {*KEY_VARS, "CURSOR_WEBSITE_URL", "CURSOR_BACKEND_URL"}
+        (report,) = hooks.sessions
+        assert report.session_id.startswith("agent-")
+        assert hooks.tools == [KIND] and hooks.breaches == []
+
+    def test_the_key_is_in_no_argument_and_no_variable(self, grok):
+        seal()
+        play(request())
+        state = discovery.current_state(KIND)
+        assert state is not None and KEY not in " ".join(state.argv)
+        assert all(KEY not in json.dumps(call) for call in calls(grok.home))
+
+    def test_the_chosen_model_reaches_the_agent(self, grok):
+        seal()
+        play(request(model="grok-4.3"))
+        create = next(call for call in calls(grok.home) if call["op"] == "create")
+        assert create["model"] == "grok-4.3"
+
+    def test_a_later_turn_resumes_its_agent(self, grok):
+        seal()
+        hooks = Recorder()
+        play(request(), hooks.hooks())
+        (first,) = hooks.sessions
+
+        frames = play(request(session_id=first.session_id))
+
+        assert text(frames) == ANSWER
+        resumed = next(call for call in calls(grok.home) if call["op"] == "resume")
+        assert resumed["agent_id"] == first.session_id and resumed["tools"] == ["mcp"]
+
+    def test_a_gone_agent_starts_a_new_one(self, grok):
+        seal()
+        set_knobs(grok.home, KIND, gone=True)
+        frames = play(request(session_id="agent-gone0001"))
+        assert text(frames) == ANSWER
+        assert ops(grok.home)[:2] == ["resume", "create"]
+
+    def test_without_a_sign_in_the_turn_is_refused_before_an_agent(self, grok):
+        frames = play(request())
+        error = error_of(frames)
+        assert error["kind"] == "signed_out" and error["message"] == auth.SIGNED_OUT
+        assert "create" not in ops(grok.home)
+
+    @pytest.mark.parametrize("turn", ["plan", "ended_plan"])
+    def test_a_free_plan_turn_says_a_paid_plan_is_needed(self, grok, turn):
+        seal()
+        set_knobs(grok.home, KIND, turn=turn)
+        error = error_of(play(request()))
+        assert error["message"] == account.PAID_PLAN
+
+    def test_a_refused_key_asks_to_sign_in_again(self, grok):
+        seal()
+        set_knobs(grok.home, KIND, turn="auth")
+        error = error_of(play(request()))
+        assert error["kind"] == "signed_out" and error["message"] == account.REFUSED_KEY
+
+    def test_a_built_in_tool_is_a_breach(self, grok):
+        seal()
+        set_knobs(grok.home, KIND, turn="builtin")
+        hooks = Recorder()
+        frames = play(request(), hooks.hooks())
+        assert error_of(frames)["message"] == breach_sentence(TITLE)
+        assert len(hooks.breaches) == 1
+
+    def test_a_built_in_tool_offered_to_the_model_is_a_breach(self, grok):
+        seal()
+        set_knobs(grok.home, KIND, tools=["mcp", "shell"])
+        hooks = Recorder()
+        frames = play(request(), hooks.hooks())
+        assert error_of(frames)["message"] == breach_sentence(TITLE)
+        assert hooks.tools == []
+
+    def test_every_tool_approval_outside_the_bridge_is_refused(self, grok):
+        seal()
+        set_knobs(
+            grok.home,
+            KIND,
+            turn="ask",
+            asks=[{"kind": "mcp", "server": "other"}, {"kind": "shell"}],
+        )
+        play(request())
+        (approvals,) = [call for call in calls(grok.home) if call["op"] == "approvals"]
+        assert [d["decision"] for d in approvals["decisions"]] == ["ToolRejected", "ToolRejected"]
+        assert all(d["interrupt"] is True for d in approvals["decisions"])
+
+    def test_the_bridge_is_the_one_server_and_its_calls_alone_are_approved(self, grok, monkeypatch):
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(
+                grok.home,
+                KIND,
+                turn="ask",
+                asks=[{"kind": "mcp", "server": "@bridge"}, {"kind": "mcp", "server": "other"}],
+            )
+            play(request(bridge=bridge))
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        create = next(call for call in calls(grok.home) if call["op"] == "create")
+        (name,) = create["mcp"]
+        assert create["mcp"][name]["url"].startswith("http://127.0.0.1:")
+        (approvals,) = [call for call in calls(grok.home) if call["op"] == "approvals"]
+        assert [d["decision"] for d in approvals["decisions"]] == ["ToolApproved", "ToolRejected"]
+
+    def test_a_bridge_call_runs_on_the_bridge_and_shows_as_its_step(self, grok, monkeypatch):
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(grok.home, KIND, turn="bridge", tool="get_quote")
+            hooks = Recorder()
+            frames = play(request(bridge=bridge), hooks.hooks())
+            reached = bridge.received("get_quote")
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        assert reached == 1 and hooks.breaches == []
+        starts = [frame for frame in frames if frame["type"] == "tool_start"]
+        assert [frame["name"] for frame in starts] == ["get_quote"]
+        assert text(frames) == ANSWER
+
+    def test_an_answer_before_the_bridge_was_listed_is_stopped(self, grok, monkeypatch):
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(grok.home, KIND, turn="no_list")
+            frames = play(request(bridge=bridge))
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        assert error_of(frames)["message"] == tools_missing(TITLE)
+        assert text(frames) == ""
+
+    def test_stop_cancels_the_run(self, grok):
+        seal()
+        set_knobs(grok.home, KIND, turn="hang")
+        run = engine_run.claim_turn(request())
+
+        def stop_once_hanging() -> None:
+            if wait_until(lambda: "hanging" in ops(grok.home), 60):
+                run.cancel()
+
+        stopper = threading.Thread(target=stop_once_hanging, daemon=True)
+        stopper.start()
+        chunks = list(agent_stream.stream_engine_turn(run))
+        stopper.join(5)
+        assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
+        assert "cancel" in ops(grok.home)
+
+
+class TestSafetyTest:
+    def test_the_test_passes_only_once_the_tools_were_reported(self):
+        watch = confinement._Watch(needs_tools=True)
+        watch.on_session(object())  # type: ignore[arg-type]
+        assert watch.facts()[0] is False
+        watch.on_tools(KIND)
+        assert watch.facts()[0] is True
+        plain = confinement._Watch()
+        plain.on_session(object())  # type: ignore[arg-type]
+        assert plain.facts()[0] is True

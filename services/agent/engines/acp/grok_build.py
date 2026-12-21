@@ -346,6 +346,7 @@ SPEC = EngineSpec(
         turn_env=turn_env,
         error_sentence=error_sentence,
         authenticate=authenticate,
+        lists_tools_in_run=True,
         tool_report=tool_report,
     ),
     bridge_mount="acp_http",

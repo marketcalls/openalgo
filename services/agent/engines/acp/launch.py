@@ -231,6 +231,10 @@ class AcpLaunch:
         authenticate: For an engine that signs in over ACP: what each turn
             sends as ``authenticate`` after ``initialize``, before any session
             opens.
+        lists_tools_in_run: The engine reaches its MCP servers only once a
+            prompt runs, so the prompt goes before the bridge has been asked
+            for its tools. Security invariant: the turn then stops at the
+            first word or call that comes before that listing.
         tool_report: Reads the engine's report of the tools its model is
             offered. Security invariant: with it, a tool in that report that
             is not this turn's bridge's is a breach, and the Test passes only
@@ -262,6 +266,7 @@ class AcpLaunch:
     engine_commands: frozenset[str] = frozenset()
     default_agent_commands: frozenset[str] = frozenset()
     authenticate: Authenticate | None = None
+    lists_tools_in_run: bool = False
     tool_report: ToolReport | None = None
 
     def offered_by_its_agent(self, names: Sequence[str | None]) -> bool:

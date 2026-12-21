@@ -1,0 +1,342 @@
+"""An offline stand-in for the ``cursor_sdk`` package, for OpenAlgo's Grok Build SDK adapter.
+
+Stdlib only, never a network call and never a credential. It has the names
+the adapter uses, with the shapes of cursor-sdk 1.6.1, and plays what the
+knobs in ``$HOME/.oa-fake/grok_build.json`` ask:
+
+- ``turn``: ``answer`` (default) streams a reply; ``thinking`` adds a thought
+  first; ``bridge`` reports one MCP call of the session's server, ``tool`` by
+  name; ``builtin`` reports a ``shell`` call; ``ask`` asks the approval
+  handler about each request in ``asks`` and records its decisions;
+  ``plan`` and ``auth`` fail the send as Grok Build does for a Free plan and a
+  refused key; ``ended_plan`` ends the run with ``plan_required``; ``hang``
+  waits until the run is cancelled.
+- ``tools``: what the system message says the model is offered (``["mcp"]``).
+- ``gone``: ``Agent.resume`` answers that the agent does not exist.
+
+A run first initializes each HTTP MCP server the agent was given and lists its
+tools, as the SDK does when a run starts.
+
+Every call appends one JSON line to ``$HOME/.oa-fake/grok_build-calls.jsonl``:
+the operation, the options' shape, the environment's variable names and the
+sha256 of the key it was given, never the key.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import threading
+import time
+import urllib.request
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from cursor_sdk import errors
+
+__version__ = "1.6.1"
+
+CLI = "grok_build"
+
+
+def _home() -> str:
+    """The test's home: OpenAlgo gives the adapter a home of its own, and the
+    operator's data folder, ``<home>/.local/share``, as ``XDG_DATA_HOME``."""
+    data = os.environ.get("XDG_DATA_HOME") or ""
+    if os.path.normcase(data).endswith(os.path.normcase(os.path.join(".local", "share"))):
+        return os.path.dirname(os.path.dirname(data))
+    return os.environ.get("HOME") or os.environ.get("USERPROFILE") or ""
+
+
+def knobs() -> dict[str, Any]:
+    try:
+        with open(os.path.join(_home(), ".oa-fake", f"{CLI}.json"), encoding="utf-8") as handle:
+            loaded = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def record(entry: dict[str, Any]) -> None:
+    folder = os.path.join(_home(), ".oa-fake")
+    os.makedirs(folder, exist_ok=True)
+    entry = {**entry, "env": sorted(os.environ), "pid": os.getpid()}
+    with open(os.path.join(folder, f"{CLI}-calls.jsonl"), "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+
+def _digest(key: object) -> str | None:
+    return hashlib.sha256(key.encode("utf-8")).hexdigest() if isinstance(key, str) else None
+
+
+@dataclass(frozen=True)
+class HttpMcpServerConfig:
+    url: str
+    type: str = "http"
+    headers: dict[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class LocalAgentOptions:
+    cwd: str | None = None
+    setting_sources: Any = None
+    on_tool_approval: Any = None
+
+
+@dataclass(frozen=True)
+class AgentOptions:
+    model: Any = None
+    api_key: Any = None
+    name: str | None = None
+    local: Any = None
+    mcp_servers: Any = None
+    tools: Any = None
+
+
+@dataclass(frozen=True)
+class SendOptions:
+    model: Any = None
+    on_delta: Any = None
+
+
+@dataclass(frozen=True)
+class SDKImage:
+    data: str | None = None
+    mime_type: str | None = None
+
+    @classmethod
+    def from_data(cls, data: Any, mime_type: str) -> SDKImage:
+        encoded = base64.b64encode(data).decode("ascii") if isinstance(data, bytes) else data
+        return cls(data=encoded, mime_type=mime_type)
+
+
+@dataclass(frozen=True)
+class ToolApproved:
+    pass
+
+
+@dataclass(frozen=True)
+class ToolRejected:
+    reason: str
+    interrupt: bool = False
+
+
+@dataclass(frozen=True)
+class McpToolApprovalRequest:
+    kind: str
+    server_name: str
+    tool_name: str
+    args: dict[str, Any] = field(default_factory=dict)
+    tool_call_id: str | None = None
+
+
+@dataclass(frozen=True)
+class ShellToolApprovalRequest:
+    kind: str
+    command: str
+
+
+@dataclass(frozen=True)
+class _Update:
+    type: str
+    text: str = ""
+    call_id: str = ""
+    tool_call: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _System:
+    type: str
+    tools: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class TokenUsage:
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    total_tokens: int
+
+
+@dataclass(frozen=True)
+class RunResult:
+    id: str
+    agent_id: str
+    status: str
+    usage: TokenUsage | None = None
+    error_code: str | None = None
+
+
+def _mcp(server: HttpMcpServerConfig, method: str, params: dict[str, Any] | None = None) -> Any:
+    """One JSON-RPC request to an HTTP MCP server, as the SDK's MCP client sends it."""
+    message: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+    if not method.startswith("notifications/"):
+        message["id"] = uuid.uuid4().hex[:8]
+    if params is not None:
+        message["params"] = params
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        **(server.headers or {}),
+    }
+    sent = urllib.request.Request(
+        server.url, data=json.dumps(message).encode("utf-8"), headers=headers, method="POST"
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(sent, timeout=30) as answer:
+        body = answer.read()
+    return json.loads(body) if body else None
+
+
+def _open_mcp(server: HttpMcpServerConfig) -> list[str]:
+    """Initialize and list the tools, as the SDK does when a run starts."""
+    _mcp(
+        server,
+        "initialize",
+        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake", "version": "1"}},
+    )
+    _mcp(server, "notifications/initialized")
+    listed = _mcp(server, "tools/list")
+    return [tool["name"] for tool in listed["result"]["tools"]]
+
+
+def _options_shape(options: AgentOptions) -> dict[str, Any]:
+    local = options.local
+    return {
+        "model": options.model,
+        "name": options.name,
+        "tools": list(options.tools) if options.tools is not None else None,
+        "mcp": {
+            name: {"url": server.url, "headers": sorted((server.headers or {}).keys())}
+            for name, server in (options.mcp_servers or {}).items()
+        },
+        "cwd": getattr(local, "cwd", None),
+        "setting_sources": getattr(local, "setting_sources", "unset"),
+        "approval": getattr(local, "on_tool_approval", None) is not None,
+        "key_sha256": _digest(options.api_key),
+    }
+
+
+class Run:
+    def __init__(self, agent: Agent, message: Any, options: SendOptions | None) -> None:
+        self.agent = agent
+        self.id = f"run-{uuid.uuid4().hex[:8]}"
+        self.knobs = knobs()
+        self.on_delta = getattr(options, "on_delta", None)
+        self.cancelled = threading.Event()
+        self.status = "running"
+
+    def _delta(self, update: _Update) -> None:
+        if self.on_delta is not None:
+            self.on_delta(update)
+
+    def stream(self):
+        turn = self.knobs.get("turn", "answer")
+        servers = self.agent.options.mcp_servers or {}
+        if turn != "no_list":
+            for server in servers.values():
+                _open_mcp(server)
+        yield _System("system", tuple(self.knobs.get("tools", ["mcp"])))
+        if turn == "thinking":
+            self._delta(_Update("thinking-delta", text="Thinking it through."))
+        if turn == "bridge":
+            bridge, server = next(iter(servers.items()))
+            tool = self.knobs.get("tool", "get_quote")
+            arguments = self.knobs.get("args", {"symbol": "NIFTY", "exchange": "NSE"})
+            call: dict[str, Any] = {
+                "type": "mcp",
+                "args": {"providerIdentifier": bridge, "toolName": tool, "args": arguments},
+            }
+            self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+            answer = _mcp(server, "tools/call", {"name": tool, "arguments": arguments})
+            texts = [
+                {"text": {"text": item.get("text", "")}}
+                for item in answer.get("result", {}).get("content", [])
+                if item.get("type") == "text"
+            ]
+            call["result"] = {"status": "success", "value": {"content": texts}}
+            self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
+        if turn == "builtin":
+            call = {"type": "shell", "args": {"command": "echo hi"}}
+            self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+            time.sleep(30)
+        if turn == "ask":
+            handler = getattr(self.agent.options.local, "on_tool_approval", None)
+            decisions = []
+            for ask in self.knobs.get("asks", []):
+                if ask.get("kind") == "mcp":
+                    server = ask.get("server", "")
+                    if server == "@bridge":
+                        server = next(iter(self.agent.options.mcp_servers or {}), "")
+                    request: Any = McpToolApprovalRequest("mcp", server, "get_quotes")
+                else:
+                    request = ShellToolApprovalRequest("shell", "echo hi")
+                decision = handler(request) if handler is not None else None
+                decisions.append(
+                    {
+                        "asked": ask,
+                        "decision": type(decision).__name__,
+                        "interrupt": getattr(decision, "interrupt", None),
+                    }
+                )
+            record({"op": "approvals", "decisions": decisions})
+        if turn == "hang":
+            record({"op": "hanging"})
+            self.cancelled.wait(60)
+        for word in ("Hello from ", "fake Grok Build."):
+            if self.cancelled.is_set():
+                break
+            self._delta(_Update("text-delta", text=word))
+
+    def wait(self) -> RunResult:
+        turn = self.knobs.get("turn", "answer")
+        if self.cancelled.is_set():
+            return RunResult(self.id, self.agent.agent_id, "cancelled")
+        if turn == "ended_plan":
+            return RunResult(self.id, self.agent.agent_id, "error", error_code="plan_required")
+        usage = TokenUsage(1200, 30, 800, 0, 1230)
+        return RunResult(self.id, self.agent.agent_id, "finished", usage=usage)
+
+    def cancel(self) -> None:
+        record({"op": "cancel", "run": self.id})
+        self.cancelled.set()
+
+
+class Agent:
+    def __init__(self, agent_id: str, options: AgentOptions) -> None:
+        self.agent_id = agent_id
+        self.options = options
+
+    @classmethod
+    def create(cls, options: AgentOptions) -> Agent:
+        record({"op": "create", **_options_shape(options)})
+        if not options.api_key:
+            raise errors.AuthenticationError("no key")
+        return cls(f"agent-{uuid.uuid4().hex[:12]}", options)
+
+    @classmethod
+    def resume(cls, agent_id: str, options: AgentOptions) -> Agent:
+        record({"op": "resume", "agent_id": agent_id, **_options_shape(options)})
+        if knobs().get("gone"):
+            raise errors.AgentNotFoundError("agent not found", code="not_found")
+        return cls(agent_id, options)
+
+    def send(self, message: Any, options: SendOptions | None = None) -> Run:
+        turn = knobs().get("turn", "answer")
+        text = message if isinstance(message, str) else message.get("text")
+        images = [] if isinstance(message, str) else message.get("images", [])
+        record({"op": "send", "agent_id": self.agent_id, "text": text, "images": len(images)})
+        if turn == "plan":
+            raise errors.PermissionDeniedError(
+                "[plan_required] not available for free users", code="plan_required"
+            )
+        if turn == "auth":
+            raise errors.AuthenticationError("bad key", code="unauthenticated")
+        return Run(self, message, options)
+
+    def close(self) -> None:
+        record({"op": "close", "agent_id": self.agent_id})

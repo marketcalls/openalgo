@@ -133,6 +133,8 @@ MAX_GIVEN = 1024
 
 RUNS = frozenset({"in_progress", "completed", "failed"})
 ENDS = frozenset({"completed", "failed"})
+#: What a model's answer is made of, as ``session/update`` kinds.
+_OUTPUT = frozenset({"tool_call", "tool_call_update", "agent_message_chunk", "agent_thought_chunk"})
 _SESSION_GONE_WORDS = ("not found", "no session", "unknown session", "does not exist")
 #: The session ids a later turn can carry (``turn.TurnRequest``).
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -1181,8 +1183,11 @@ class AcpStream:
             return message
         return f"{INSTRUCTIONS_REPLACED}\n\n{self._request.system_prompt}\n\n{message}"
 
+    def _unlisted(self) -> bool:
+        return self._bridge is not None and not self._bridge.listed
+
     def _prompt(self) -> Step:
-        if self._bridge is not None and not self._bridge.listed:
+        if self._unlisted() and not self._launch.lists_tools_in_run:
             logger.warning(f"{self._spec.title} never listed the bridge's tools; reply stopped")
             return self._refuse(tools_missing(self._spec.title), ErrorKind.INTERNAL)
         blocks: list[dict[str, Any]] = [{"type": "text", "text": self._prompt_text()}]
@@ -1290,6 +1295,9 @@ class AcpStream:
             return self._tools_reported(own)
         if self._loading:
             return Step()
+        if kind in _OUTPUT and self._prompt_sent and self._unlisted():
+            logger.warning(f"{self._spec.title} answered before it listed the bridge's tools")
+            return self._refuse(tools_missing(self._spec.title), ErrorKind.INTERNAL)
         if kind in ("tool_call", "tool_call_update"):
             told = self._model_answered()
             title = update.get("title")

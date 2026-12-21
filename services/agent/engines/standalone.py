@@ -356,8 +356,6 @@ def _unpack(archive: Path, asset: ReleaseAsset, into: Path) -> None:
         with zipfile.ZipFile(archive) as zipped:
             for info in zipped.infolist():
                 parts = PurePosixPath(info.filename).parts
-                if not parts or parts[0] not in asset.unpack:
-                    continue
                 mode = info.external_attr >> 16
                 if (
                     info.filename.startswith("/")
@@ -367,6 +365,8 @@ def _unpack(archive: Path, asset: ReleaseAsset, into: Path) -> None:
                     or stat.S_ISLNK(mode)
                 ):
                     raise InstallRefused(refused)
+                if not parts or parts[0] not in asset.unpack:
+                    continue
                 target = into.joinpath(*parts)
                 if info.is_dir():
                     target.mkdir(parents=True, exist_ok=True)

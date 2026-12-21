@@ -126,11 +126,18 @@ class Held:
         return self.expires_at_ms - moment * 1000 <= RENEW_WITHIN_S * 1000
 
 
+def _released(fn: Callable[..., Any], *args: Any) -> Any:
+    try:
+        return fn(*args)
+    finally:
+        agent_db.db_session.remove()
+
+
 def _on_hub(fn: Callable[..., Any], *args: Any) -> Any:
     """Run a database call where it may run: inline on the hub or a plain thread."""
     if real_threading.on_hub_thread():
         return fn(*args)
-    return real_threading.run_on_hub(fn, *args, timeout=HUB_CALL_TIMEOUT_S)
+    return real_threading.run_on_hub(_released, fn, *args, timeout=HUB_CALL_TIMEOUT_S)
 
 
 def parse_record(value: object, *, now: float | None = None) -> Held | None:
@@ -205,6 +212,7 @@ class _Flow:
     """One sign-in. ``status`` and ``proc`` are written under ``_lock``."""
 
     spec: EngineSpec
+    node: Path
     argv: list[str]
     flow_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     cancel: Any = field(default_factory=real_threading.Event)
@@ -268,7 +276,7 @@ def start(kind: str = KIND, *, force: bool = False) -> LoginStatus:
     node = found_node(kind)
     if node is None:
         raise SignInRefused("not_installed", NOT_INSTALLED)
-    flow = _Flow(spec, login_command(node))
+    flow = _Flow(spec, node, login_command(node))
     flow.deadline = time.monotonic() + LOGIN_LIFETIME_S
     flow.status = LoginStatus(
         kind, "starting", flow.flow_id, expires_at=time.time() + LOGIN_LIFETIME_S
@@ -358,7 +366,7 @@ def _run(flow: _Flow) -> None:
 
 
 def _spawn(flow: _Flow) -> Any:
-    if not verified_node(flow.spec, Path(flow.argv[0])):
+    if not verified_node(flow.spec, flow.node):
         _end(flow, "failed", NOT_INSTALLED)
         return None
     try:
