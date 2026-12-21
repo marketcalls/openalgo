@@ -219,10 +219,13 @@ class TurnHooks:
         on_breach: The launch check failed or the tripwire fired. Called after
             the tree is killed and the engine is marked tripped in this
             process (see :func:`tripped`), and before the error frame is sent.
+        on_tools: The engine reported the tools its model is offered, and
+            none is its own. Called with the engine's kind.
     """
 
     on_session: Callable[[SessionReport], None] | None = None
     on_breach: Callable[[Breach], None] | None = None
+    on_tools: Callable[[str], None] | None = None
 
 
 ProtocolFactory = Callable[[EngineSpec, TurnRequest], TurnProtocol]
@@ -1373,6 +1376,8 @@ class EngineRun:
         if step.relaunch:
             self._relaunch_asked = True
             return
+        if step.tools_reported:
+            self._call_hook(self._hooks.on_tools, self.spec.kind)
         if step.session_id:
             self._call_hook(
                 self._hooks.on_session,

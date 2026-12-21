@@ -91,6 +91,30 @@ class ModelFailure:
     phrase: str = ""
 
 
+@dataclass(frozen=True)
+class Authentication:
+    """What a turn signs the engine in with, read when the turn starts.
+
+    Attributes:
+        params: The ``authenticate`` request's params. Security invariant:
+            the one place the engine's key travels; it is never logged,
+            repeated or put in the environment, and ``repr`` never shows it.
+        refusal: ``(kind, sentence)`` when there is nothing to sign in with,
+            so the turn is refused before a session opens.
+    """
+
+    params: Mapping[str, Any] | None = field(default=None, repr=False)
+    refusal: tuple[str, str] | None = None
+
+
+#: ``() -> authentication``: read once per turn, at launch. Real threads only.
+Authenticate = Callable[[], Authentication]
+
+#: ``session/update params -> tools or None``: the engine's own report of every
+#: tool its model is offered this session; None for any other update.
+ToolReport = Callable[[Mapping[str, Any]], tuple[str, ...] | None]
+
+
 #: What a failure says about the sign-in a model answers through.
 SIGN_IN_FAILURES = ("key_expired", "key_refused", "plan", "free_limit", "limit")
 
@@ -204,6 +228,13 @@ class AcpLaunch:
         default_agent_commands: The commands the engine's own default agent
             offers. One that ``agent_commands`` does not hold refuses the
             turn, even when ``engine_commands`` holds it.
+        authenticate: For an engine that signs in over ACP: what each turn
+            sends as ``authenticate`` after ``initialize``, before any session
+            opens.
+        tool_report: Reads the engine's report of the tools its model is
+            offered. Security invariant: with it, a tool in that report that
+            is not this turn's bridge's is a breach, and the Test passes only
+            once the report has come.
     """
 
     args: tuple[str, ...]
@@ -230,6 +261,8 @@ class AcpLaunch:
     agent_commands: frozenset[str] | None = None
     engine_commands: frozenset[str] = frozenset()
     default_agent_commands: frozenset[str] = frozenset()
+    authenticate: Authenticate | None = None
+    tool_report: ToolReport | None = None
 
     def offered_by_its_agent(self, names: Sequence[str | None]) -> bool:
         """Whether a session that offers ``names`` runs the agent OpenAlgo gave the engine."""

@@ -22,7 +22,7 @@ import string
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 if TYPE_CHECKING:
@@ -30,7 +30,14 @@ if TYPE_CHECKING:
     from services.agent.engines.status import SignInStatus
 
 #: Every engine kind this release defines, in engines.md section 1 order.
-ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode", "antigravity")
+ENGINE_KINDS: tuple[str, ...] = (
+    "claude_code",
+    "codex",
+    "grok",
+    "opencode",
+    "antigravity",
+    "grok_build",
+)
 
 _SPEC_MODULES: Mapping[str, str] = {
     "claude_code": "services.agent.engines.claude",
@@ -38,10 +45,11 @@ _SPEC_MODULES: Mapping[str, str] = {
     "grok": "services.agent.engines.acp.grok",
     "opencode": "services.agent.engines.acp.opencode",
     "antigravity": "services.agent.engines.acp.antigravity",
+    "grok_build": "services.agent.engines.acp.grok_build",
 }
 
 PROTOCOLS = ("claude_stream", "codex_app_server", "acp")
-SIGN_IN_KINDS = ("terminal", "device", "acp_browser", "pasted_code", "none")
+SIGN_IN_KINDS = ("terminal", "device", "acp_browser", "pasted_code", "browser", "none")
 BRIDGE_MOUNTS = (
     "claude_mcp_config",
     "codex_overrides",
@@ -77,10 +85,11 @@ class InstallStep:
 
     ``method`` says how the server form is built: ``npm`` installs ``package``
     per user under ``<home>/.local``; ``script`` pipes ``script_url`` into
-    ``shell``. OpenAlgo never runs either.
+    ``shell``. OpenAlgo never runs either. ``pip`` has no command at all: the
+    engine is a package only OpenAlgo installs, from its pinned release.
     """
 
-    method: Literal["npm", "script"]
+    method: Literal["npm", "script", "pip"]
     text: str
     package: str | None = None
     script_url: str | None = None
@@ -329,6 +338,23 @@ class PastedCode:
         return text
 
 
+class BrowserSignIn(Protocol):
+    """OpenAlgo's own sign-in for an engine whose program has none to start: the
+    same calls :mod:`services.agent.engines.device_login` answers, by kind.
+
+    Security invariant: what it signs in with is sealed in OpenAlgo's vault and
+    never reaches a log, a file or a reply; a flow carries only its link.
+    """
+
+    def start(self, kind: str, *, force: bool = False) -> object: ...
+
+    def status(self, kind: str) -> object: ...
+
+    def cancel(self, kind: str) -> object: ...
+
+    def sign_out(self, kind: str) -> object: ...
+
+
 @dataclass(frozen=True)
 class SignIn:
     """How a person signs this CLI in, and what OpenAlgo may start for it.
@@ -347,6 +373,9 @@ class SignIn:
     OpenAlgo runs that sign-in or sign-out: with the engine's own home
     (``EngineSpec.private_home``), where its turns look for the sign-in, and
     the engine's ``env_switches`` for it.
+
+    For ``browser``, OpenAlgo's own sign-in (:attr:`browser`) shows one link
+    that must pass ``link``; there is no code and no terminal command.
 
     ``per_provider`` is set for a CLI that keeps one sign-in per provider
     (OpenCode): its sign-in adds a provider or replaces a key, so the panel
@@ -369,6 +398,7 @@ class SignIn:
     pasted: PastedCode | None = None
     terminal_in_own_home: bool = False
     missing: Callable[[str, Collection[str]], str | None] | None = None
+    browser: BrowserSignIn | None = None
 
     def signed_out(self, title: str, then: str) -> str:
         """The sentence for a CLI OpenAlgo finds signed out, ending with ``then``. An
@@ -390,6 +420,8 @@ class SignIn:
 
     @property
     def started_by_openalgo(self) -> bool:
+        if self.kind == "browser":
+            return self.browser is not None
         if self.login_args is None:
             return False
         if self.kind == "pasted_code":
@@ -733,13 +765,19 @@ class EngineKey:
 @dataclass(frozen=True)
 class ReleaseAsset:
     """One platform's archive of a :class:`Release`: its https link, its size and
-    sha256, the path of the program inside it and that program's sha256."""
+    sha256, the path of the program inside it and that program's sha256.
+
+    ``unpack`` names the archive's top folders that are put in place whole, for
+    a release that is a package rather than one program (a Python wheel); the
+    program is then the one file of it that is hashed again before each use.
+    """
 
     url: str
     sha256: str
     size: int
     program: str
     program_sha256: str
+    unpack: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

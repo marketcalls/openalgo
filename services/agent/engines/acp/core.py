@@ -60,7 +60,12 @@ from typing import Any
 from services.agent import stream as agent_stream
 from services.agent.engines import bridge_calls, procs
 from services.agent.engines.acp import sessions
-from services.agent.engines.acp.launch import AcpLaunch, ErrorSentence, ModelFailure
+from services.agent.engines.acp.launch import (
+    AcpLaunch,
+    Authentication,
+    ErrorSentence,
+    ModelFailure,
+)
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
@@ -528,6 +533,7 @@ class AcpStream:
         self._failing_since: float | None = None
         self._holds_home = False
         self._commands: tuple[str, ...] | None = None
+        self._auth: Authentication | None = None
 
     def launch(
         self,
@@ -550,6 +556,8 @@ class AcpStream:
             except BaseException:
                 self._free_home()
                 raise
+        if self._launch.authenticate is not None:
+            self._auth = self._launch.authenticate()
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
             env.update(
@@ -897,6 +905,8 @@ class AcpStream:
         result = result if isinstance(result, dict) else {}
         if method == "initialize":
             return self._initialized(result)
+        if method == "authenticate":
+            return Step(send=[self._open_session()])
         if method == "session/new":
             return self._opened(result, result.get("sessionId"))
         if method in ("session/resume", "session/load"):
@@ -978,7 +988,13 @@ class AcpStream:
         self._initialize = result
         if self._request.images and not self._takes_images():
             return self._refuse(no_pictures(title), ErrorKind.INPUT)
-        return Step(send=[self._open_session()])
+        auth, self._auth = self._auth, None
+        if auth is None:
+            return Step(send=[self._open_session()])
+        if auth.params is None:
+            kind, sentence = auth.refusal or (ErrorKind.SIGNED_OUT, signed_out(self._spec))
+            return self._refuse(sentence, ErrorKind(kind))
+        return Step(send=[self._ask("authenticate", auth.params, START_TIMEOUT_S)])
 
     def _takes_images(self) -> bool:
         prompts = self._capabilities.get("promptCapabilities")
@@ -1268,6 +1284,10 @@ class AcpStream:
         kind = update.get("sessionUpdate")
         if kind == "available_commands_update":
             return self._offered_commands(update.get("availableCommands"))
+        report = self._launch.tool_report
+        own = report(update) if report is not None else None
+        if own is not None:
+            return self._tools_reported(own)
         if self._loading:
             return Step()
         if kind in ("tool_call", "tool_call_update"):
@@ -1289,6 +1309,13 @@ class AcpStream:
             if used or size:
                 self._context = (used, size)
         return Step()
+
+    def _tools_reported(self, own: Sequence[str]) -> Step:
+        if not own:
+            return Step(tools_reported=True)
+        names = tuple(bounded_text(str(name), MAX_NAME_CHARS) for name in own[:16])
+        logger.warning(f"{self._spec.title} offered its model tools of its own: {', '.join(names)}")
+        return Step(violation=Violation("tool", names))
 
     def _chunk(self, kind: str, content: object) -> Step:
         text = content.get("text") if isinstance(content, dict) else None

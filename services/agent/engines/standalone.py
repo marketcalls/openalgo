@@ -10,6 +10,13 @@ search path, it puts a program's folder there, after every other folder, only
 when that program matches the pin of this release or of an earlier pinned one
 on this platform, hashed again unless its size, change time and file id are
 those last hashed. A copy the trader installs always comes first.
+
+A release that is a package (``ReleaseAsset.unpack``, a Python wheel) is put in
+place whole, inside its version's folder, and is never put on the search path:
+its spec finds it itself. The Docker image installs such a package when it is
+built, under :data:`IMAGE_PROGRAMS_ROOT`, outside the home volume, so a new
+image brings its own pinned copy (``python -m services.agent.engines.standalone
+image <kind>``).
 """
 
 from __future__ import annotations
@@ -26,14 +33,14 @@ import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from glob import glob
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from services.agent.engines import procs
-from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, all_specs
+from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, all_specs, get_spec
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -46,6 +53,10 @@ MAX_REDIRECTS = 5
 CODESIGN = "/usr/bin/codesign"
 CODESIGN_TIMEOUT_S = 120.0
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+#: The most an unpacked package may hold, against an archive that would fill the disk.
+MAX_UNPACKED_BYTES = 1 << 30
+#: Where the Docker image keeps the packages it installs when it is built.
+IMAGE_PROGRAMS_ROOT = Path("/opt/openalgo/engines/programs")
 
 
 class InstallRefused(Exception):
@@ -88,8 +99,20 @@ def program_name(spec: EngineSpec, platform_key: str) -> str:
 
 def program_path(spec: EngineSpec, version: str, source: Mapping[str, str] | None = None) -> Path:
     """Where ``spec``'s own program of ``version`` sits, checked or not."""
+    asset = offered(spec)
+    if asset is not None and asset.unpack:
+        return programs_root(source) / spec.kind / version / asset.program
     folder = programs_root(source) / spec.kind / version / "bin"
     return folder / program_name(spec, release_platform())
+
+
+def _roots(spec: EngineSpec, source: Mapping[str, str] | None) -> list[Path]:
+    """Where ``spec``'s own copies may be: the image's first for an unpacked package."""
+    asset = offered(spec)
+    roots = [programs_root(source)]
+    if asset is not None and asset.unpack and IMAGE_PROGRAMS_ROOT.is_dir():
+        roots.insert(0, IMAGE_PROGRAMS_ROOT)
+    return roots
 
 
 def offered(spec: EngineSpec) -> ReleaseAsset | None:
@@ -214,10 +237,17 @@ def verified_program(spec: EngineSpec, source: Mapping[str, str] | None = None) 
         return None
     platform_key = release_platform()
     pinned = _pinned(release, platform_key)
-    for version in _versions(programs_root(source) / spec.kind):
-        program = version / "bin" / program_name(spec, platform_key)
-        if _digest_of(program) in pinned and _signed_by_maker(release, platform_key, program):
-            return program
+    asset = release.assets.get(platform_key)
+    inside = (
+        PurePosixPath(asset.program).parts
+        if asset is not None and asset.unpack
+        else ("bin", program_name(spec, platform_key))
+    )
+    for root in _roots(spec, source):
+        for version in _versions(root / spec.kind):
+            program = version.joinpath(*inside)
+            if _digest_of(program) in pinned and _signed_by_maker(release, platform_key, program):
+                return program
     return None
 
 
@@ -228,6 +258,9 @@ def verified_folders(
     pin, for the end of the search path."""
     out = []
     for spec in all_specs() if specs is None else specs:
+        asset = offered(spec)
+        if asset is not None and asset.unpack:
+            continue
         program = verified_program(spec, source)
         if program is not None:
             out.append(program.parent)
@@ -309,14 +342,74 @@ def _take_program(archive: Path, asset: ReleaseAsset, target: Path) -> None:
         raise InstallRefused("The download holds no program where OpenAlgo checked one.") from None
 
 
+def _unpack(archive: Path, asset: ReleaseAsset, into: Path) -> None:
+    """Put every member of ``archive`` under ``asset.unpack`` in ``into``, then
+    check the program among them.
+
+    Security invariant: a member lands inside ``into`` or nothing is installed:
+    an absolute path, a drive, a backslash, a ``..`` or a link refuses the whole
+    archive, as does more than :data:`MAX_UNPACKED_BYTES`.
+    """
+    refused = "The download holds a file OpenAlgo will not unpack."
+    total = 0
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            for info in zipped.infolist():
+                parts = PurePosixPath(info.filename).parts
+                if not parts or parts[0] not in asset.unpack:
+                    continue
+                mode = info.external_attr >> 16
+                if (
+                    info.filename.startswith("/")
+                    or "\\" in info.filename
+                    or ":" in info.filename
+                    or ".." in parts
+                    or stat.S_ISLNK(mode)
+                ):
+                    raise InstallRefused(refused)
+                target = into.joinpath(*parts)
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                total += info.file_size
+                if total > MAX_UNPACKED_BYTES:
+                    raise InstallRefused(refused)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zipped.open(info) as member, open(target, "xb") as out:
+                    shutil.copyfileobj(member, out, CHUNK_BYTES)
+                if not procs.IS_WINDOWS and mode & 0o111:
+                    os.chmod(target, 0o755)
+    except (zipfile.BadZipFile, EOFError):
+        raise InstallRefused("The download is not a package OpenAlgo can unpack.") from None
+    if _digest_of(into / asset.program) != asset.program_sha256:
+        raise InstallRefused("The program in the download did not match the one OpenAlgo checked.")
+
+
+def _make_folders(spec: EngineSpec, base: Path, source: Mapping[str, str] | None) -> None:
+    """The folders ``spec``'s copy goes in: private ones under OpenAlgo's own root,
+    plain ones in the image."""
+    kind_folder = base / spec.kind
+    if base != programs_root(source):
+        kind_folder.mkdir(parents=True, exist_ok=True)
+        return
+    if procs.IS_WINDOWS:
+        procs.scratch_root(check_markers=False, source=source)
+    for folder in (base.parent, base, kind_folder):
+        procs.own_folder(folder, parents=True)
+
+
 def install(
     spec: EngineSpec,
     *,
     progress: Progress = lambda _done: None,
     client: httpx.Client | None = None,
     source: Mapping[str, str] | None = None,
+    root: Path | None = None,
 ) -> Path:
     """Install ``spec``'s pinned program for this machine and return its path.
+
+    ``root`` puts it under that folder rather than OpenAlgo's own, as the
+    Docker image does when it is built.
 
     Raises:
         InstallRefused: with the sentence for the trader.
@@ -324,17 +417,20 @@ def install(
     release, asset = spec.release, offered(spec)
     if release is None or asset is None:
         raise InstallRefused(f"OpenAlgo has no {spec.title} of its own for this system.")
-    target = program_path(spec, release.version, source)
+    base = programs_root(source) if root is None else root
+    version_folder = base / spec.kind / release.version
+    target = (
+        version_folder.joinpath(*PurePosixPath(asset.program).parts)
+        if asset.unpack
+        else version_folder / "bin" / program_name(spec, release_platform())
+    )
     if _digest_of(target) == asset.program_sha256 and _signed_by_maker(
         release, release_platform(), target
     ):
         return target
-    kind_folder = programs_root(source) / spec.kind
+    kind_folder = base / spec.kind
     try:
-        if procs.IS_WINDOWS:
-            procs.scratch_root(check_markers=False, source=source)
-        for folder in (programs_root(source).parent, programs_root(source), kind_folder):
-            procs.own_folder(folder, parents=True)
+        _make_folders(spec, base, source)
     except procs.ScratchRootError as exc:
         raise InstallRefused(
             f"OpenAlgo could not make its folder for {spec.title}: {exc}"
@@ -346,21 +442,25 @@ def install(
         with tempfile.TemporaryDirectory(dir=kind_folder, prefix=".install-") as work:
             archive = Path(work) / "archive"
             staged = Path(work) / release.version
-            (staged / "bin").mkdir(parents=True)
             with open(archive, "wb") as into:
                 _download(asset, release.hosts, into, progress, own)
-            program = staged / "bin" / target.name
-            _take_program(archive, asset, program)
-            if not procs.IS_WINDOWS:
-                os.chmod(program, 0o755)
+            if asset.unpack:
+                staged.mkdir()
+                _unpack(archive, asset, staged)
+                program = staged.joinpath(*PurePosixPath(asset.program).parts)
+            else:
+                (staged / "bin").mkdir(parents=True)
+                program = staged / "bin" / target.name
+                _take_program(archive, asset, program)
+                if not procs.IS_WINDOWS:
+                    os.chmod(program, 0o755)
             if not _signed_by_maker(release, release_platform(), program):
                 raise InstallRefused(
                     f"The downloaded {spec.title} is not signed by its maker, so nothing was installed."
                 )
-            final = target.parent.parent
-            if final.exists():
-                shutil.rmtree(final)
-            os.replace(staged, final)
+            if version_folder.exists():
+                shutil.rmtree(version_folder)
+            os.replace(staged, version_folder)
     except httpx.HTTPError as exc:
         raise InstallRefused(
             f"The download of {spec.title} failed: {type(exc).__name__}."
@@ -457,3 +557,35 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
 
     real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
     return True
+
+
+def install_into_image(kind: str) -> Path:
+    """Install ``kind``'s pinned package under :data:`IMAGE_PROGRAMS_ROOT`, as the
+    Docker image does when it is built.
+
+    Raises:
+        InstallRefused: when there is none for this system or it did not install.
+    """
+    spec = get_spec(kind)
+    asset = offered(spec)
+    if asset is None or not asset.unpack:
+        raise InstallRefused(f"OpenAlgo has no {spec.title} package for this system.")
+    return install(spec, root=IMAGE_PROGRAMS_ROOT)
+
+
+def main(argv: list[str]) -> int:
+    """``image <kind>``: install ``kind``'s package into the image being built."""
+    if len(argv) != 2 or argv[0] != "image":
+        logger.error("Usage: python -m services.agent.engines.standalone image <kind>")
+        return 2
+    try:
+        path = install_into_image(argv[1])
+    except InstallRefused as exc:
+        logger.error(exc.sentence)
+        return 1
+    logger.info(f"Installed {argv[1]} for the image at {path.parent}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

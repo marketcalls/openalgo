@@ -1,0 +1,366 @@
+# Partly ported from OpenMausBot (server/drivers/grok-build/driver.ts, server/drivers/grok-build/account.ts, server/drivers/grok-build/plan.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python as an ACP spec, the SDK installed from its pinned wheel, the key read from OpenAlgo's vault.
+"""Grok Build SDK: its spec.
+
+Grok Build's agent runs here through its own SDK, the ``cursor-sdk`` Python
+package, which bundles the Node.js and the ``@cursor/sdk`` it drives. The
+package is proprietary, so OpenAlgo never ships it: it installs the pinned
+wheel for this machine on demand (``RELEASE``), and the Docker image installs
+it when it is built. Its turns run :mod:`grok_build_agent`, OpenAlgo's own ACP
+adapter on that package, with OpenAlgo's Python.
+
+This is not ``grok`` (``acp/grok.py``), the Grok Build CLI with a SuperGrok
+device sign-in; the two keep their sign-ins and models apart.
+
+Sign-in is OpenAlgo's own browser sign-in (:mod:`services.agent.grok_build_auth`),
+whose 90-day key is sealed in the vault; status and models are the account's
+answers to ``/v1/me`` and ``/v1/models`` (:mod:`services.agent.grok_build_account`).
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from services.agent.engines import standalone
+from services.agent.engines.acp.launch import AcpLaunch, Authentication
+from services.agent.engines.discovery import EngineState
+from services.agent.engines.models import EngineModels, keep_listed
+from services.agent.engines.spec import (
+    Confinement,
+    EngineSpec,
+    Install,
+    InstallStep,
+    LinkRule,
+    ModelList,
+    Release,
+    ReleaseAsset,
+    SignIn,
+)
+from services.agent.engines.status import SignInStatus
+from services.agent.frames import ErrorKind
+
+
+def _auth() -> Any:
+    from services.agent import grok_build_auth
+
+    return grok_build_auth
+
+
+def _account() -> Any:
+    from services.agent import grok_build_account
+
+    return grok_build_account
+
+
+class _BrowserSignIn:
+    """:mod:`services.agent.grok_build_auth`, loaded at the first sign-in call:
+    the vault it reads is not loaded with the engine specs."""
+
+    def start(self, kind: str, *, force: bool = False) -> object:
+        return _auth().start(kind, force=force)
+
+    def status(self, kind: str) -> object:
+        return _auth().status(kind)
+
+    def cancel(self, kind: str) -> object:
+        return _auth().cancel(kind)
+
+    def sign_out(self, kind: str) -> object:
+        return _auth().sign_out(kind)
+
+TITLE = "Grok Build SDK"
+ACCOUNT = "Grok Build"
+KIND = "grok_build"
+VERSION = "1.6.1"
+ADAPTER = Path(__file__).resolve().with_name("grok_build_agent.py")
+MODEL_ENV = "OPENALGO_GROK_BUILD_MODEL"
+AUTH_METHOD = "openalgo"
+TOOLS_META = "openalgo/tools"
+#: The SDK reads a key or a site from these; none may reach it or its sign-in.
+KEY_ENV = (
+    "CURSOR_API_KEY",
+    "CURSOR_AUTH_TOKEN",
+    "GROK_BUILD_API_KEY",
+    "CURSOR_WEBSITE_URL",
+    "CURSOR_BACKEND_URL",
+)
+_DIST_INFO = re.compile(r"cursor_sdk-(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)\.dist-info")
+
+_WHEEL = "https://files.pythonhosted.org/packages/"
+_UNPACK = ("cursor_sdk", f"cursor_sdk-{VERSION}.dist-info")
+_NODE = "cursor_sdk/_vendor/bridge/bin/node"
+
+# cursor-sdk 1.6.1 as PyPI lists it (uploaded 2026-12-18); each node's sha256
+# read from that very wheel.
+RELEASE = Release(
+    version=VERSION,
+    hosts=("files.pythonhosted.org",),
+    assets={
+        "win32-x64": ReleaseAsset(
+            url=_WHEEL
+            + "f6/95/1097b6e3233cbfa7833186e4e10ce80e7796e941e104203ab26537f369ff/"
+            + "cursor_sdk-1.6.1-py3-none-win_amd64.whl",
+            sha256="954f0bd653689cad63ddb009b43fb5ed995346783e2b6ab513ac9f6cbce8198c",
+            size=49_363_859,
+            program=f"{_NODE}.exe",
+            program_sha256="48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e",
+            unpack=_UNPACK,
+        ),
+        "darwin-arm64": ReleaseAsset(
+            url=_WHEEL
+            + "ce/c7/88dd31295b9d7934bc29882503e5e9f97fe07165305871df7622e95d5f3a/"
+            + "cursor_sdk-1.6.1-py3-none-macosx_11_0_arm64.whl",
+            sha256="c9ebd5ecf2a2e4cea77cd864ba1dd8af10105a9a0f7b47988264fb34d34d3ea7",
+            size=53_472_389,
+            program=_NODE,
+            program_sha256="83f766c7d54f39f0f8f99bf6ae4364c1db505399c2fb270155d3d975d2789c37",
+            unpack=_UNPACK,
+        ),
+        "darwin-x64": ReleaseAsset(
+            url=_WHEEL
+            + "0b/f1/51231b3f1a59d809a2394299cb7cbe1d7fd3f6b7d41d2008573f70c15878/"
+            + "cursor_sdk-1.6.1-py3-none-macosx_11_0_x86_64.whl",
+            sha256="aa4614647092276526d0468d06acf884e106d78369d7530445008557f9d67b1c",
+            size=55_274_736,
+            program=_NODE,
+            program_sha256="2e7ddcf69ddc3c213d7bf1e9d01cfa979e8b2d55473968f74c3f2f8d7de987b1",
+            unpack=_UNPACK,
+        ),
+        "linux-x64": ReleaseAsset(
+            url=_WHEEL
+            + "ee/55/b40d8a98ce75839a61d7f417164c91a8f16fb88b4e13aea29c52d6615fba/"
+            + "cursor_sdk-1.6.1-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+            sha256="6520ae1910c0a99649b38cd4907112189eb7b22c65011d2a2bcbac92bb7f30ea",
+            size=60_918_884,
+            program=_NODE,
+            program_sha256="33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f",
+            unpack=_UNPACK,
+        ),
+        "linux-arm64": ReleaseAsset(
+            url=_WHEEL
+            + "36/c0/b035678a893c98a96d8fd08613fd472b2d2e5b95554fd3c5d6f615e6eb75/"
+            + "cursor_sdk-1.6.1-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+            sha256="b1289f106d54c911908c3d1d5f2f1039527560035c2cfd5d5c9130b222473e06",
+            size=59_848_704,
+            program=_NODE,
+            program_sha256="b8f5804352b9aa4f85b08680b5f0f9d98b3fa1f8962ba6666b81bc9d4e1bc04d",
+            unpack=_UNPACK,
+        ),
+    },
+)
+
+
+def sdk_folder(node: Path) -> Path:
+    """The folder that holds ``cursor_sdk``, from the path of its bundled Node.js."""
+    return node.parents[4]
+
+
+def sdk_version(folder: Path) -> str | None:
+    """The installed package's version, from its ``dist-info`` folder's name."""
+    try:
+        names = [entry.name for entry in folder.iterdir()]
+    except OSError:
+        return None
+    for name in sorted(names):
+        found = _DIST_INFO.fullmatch(name)
+        if found is not None:
+            return found.group("version")
+    return None
+
+
+def adapter_argv(folder: Path) -> tuple[str, ...]:
+    """The turn's program: OpenAlgo's Python, isolated, running the adapter on the SDK."""
+    return (sys.executable, "-I", str(ADAPTER), "--sdk", str(folder))
+
+
+def sign_in_status() -> SignInStatus:
+    """What the vault and the account say. Real threads only."""
+    auth, account = _auth(), _account()
+    try:
+        held = auth.held()
+    except auth.Unreadable as exc:
+        return SignInStatus(None, detail=exc.sentence)
+    if held is None:
+        return SignInStatus(False)
+    found = account.verdict(held.key)
+    who = {"method": "subscription"}
+    email = found.email or held.email
+    if email:
+        who["email"] = email
+    if found.plan == "rejected":
+        return SignInStatus(False, detail=account.REFUSED_KEY)
+    if found.plan == "required":
+        return SignInStatus(False, who, detail=account.PAID_PLAN)
+    if found.plan == "unknown":
+        return SignInStatus(None, who, detail=account.UNREACHABLE)
+    if held.renew_soon():
+        return SignInStatus(True, who, detail=auth.renew_sentence(held.expires_at_ms))
+    return SignInStatus(True, who)
+
+
+def list_models(signed_in: bool | None) -> EngineModels:
+    """The account's models. Real threads only."""
+    auth, account = _auth(), _account()
+    if signed_in is not True:
+        return EngineModels(None, note=f"Sign in to {TITLE} to see its models.")
+    try:
+        held = auth.held()
+    except auth.Unreadable as exc:
+        return EngineModels(None, note=exc.sentence)
+    if held is None:
+        return EngineModels(None, note=f"Sign in to {TITLE} to see its models.")
+    try:
+        options = account.read_models(held.key)
+    except account.AccountError as exc:
+        if exc.plan_required:
+            account.note(held.key, "required")
+            return EngineModels(None, note=account.PAID_PLAN)
+        return EngineModels(None, note=account.UNREACHABLE)
+    keep_listed(SPEC, options)
+    return EngineModels("cli", options, answered=True)
+
+
+def probe(spec: EngineSpec, *, source: Mapping[str, str] | None = None) -> EngineState:
+    """Find the installed SDK, then ask the vault and the account. Real threads only."""
+    node = standalone.verified_program(spec, source)
+    if node is None:
+        return EngineState(spec.kind, installed=False)
+    folder = sdk_folder(node)
+    version = sdk_version(folder)
+    status = sign_in_status()
+    return EngineState(
+        spec.kind,
+        installed=True,
+        path=str(node),
+        argv=adapter_argv(folder),
+        version=version,
+        sign_in=status,
+        update_in_place=False,
+        models=list_models(status.signed_in),
+    )
+
+
+def launched_files(files: list[str]) -> list[str]:
+    """The package files a turn runs beyond the bundled Node.js among ``files``:
+    its Python entry, its bridge's manifest and the SDK the bridge loads."""
+    node = next(
+        (Path(file) for file in files if Path(file).parent.parent.name == "bridge"), None
+    )
+    if node is None:
+        return []
+    folder = sdk_folder(node)
+    bridge = folder / "cursor_sdk" / "_vendor" / "bridge"
+    return [
+        str(folder / "cursor_sdk" / "__init__.py"),
+        str(bridge / "manifest.json"),
+        str(bridge / "node_modules" / "@cursor" / "sdk" / "dist" / "cjs" / "index.js"),
+    ]
+
+
+def authenticate() -> Authentication:
+    """The vault's key for this turn's ``authenticate``. Real threads only."""
+    auth = _auth()
+    try:
+        held = auth.held()
+    except auth.Unreadable as exc:
+        return Authentication(refusal=(ErrorKind.SIGNED_OUT, exc.sentence))
+    if held is None:
+        return Authentication(refusal=(ErrorKind.SIGNED_OUT, auth.SIGNED_OUT))
+    return Authentication(params={"methodId": AUTH_METHOD, "_meta": {"apiKey": held.key}})
+
+
+def turn_env(
+    _env: Mapping[str, str], _bridge: str | None, _web: bool, model: str | None
+) -> dict[str, str]:
+    return {MODEL_ENV: model} if model else {}
+
+
+def tool_report(update: Mapping[str, Any]) -> tuple[str, ...] | None:
+    """The SDK's own report of the tools its model is offered, without MCP's:
+    with ``tools=["mcp"]`` it holds MCP alone."""
+    if update.get("sessionUpdate") != "session_info_update":
+        return None
+    meta = update.get("_meta")
+    tools = meta.get(TOOLS_META) if isinstance(meta, dict) else None
+    if not isinstance(tools, list):
+        return None
+    return tuple(
+        str(name) for name in tools if not (isinstance(name, str) and name.startswith("mcp"))
+    )
+
+
+def error_sentence(error: Mapping[str, Any], _model: str | None) -> tuple[str, str] | None:
+    account = _account()
+    data = error.get("data")
+    said = data.get("grokBuild") if isinstance(data, dict) else None
+    code = data.get("code") if isinstance(data, dict) else None
+    if said == "plan" or account.refuses_plan(code):
+        return ErrorKind.CONFIG, account.PAID_PLAN
+    if said == "auth":
+        return ErrorKind.SIGNED_OUT, account.REFUSED_KEY
+    if said == "limit":
+        return (
+            ErrorKind.LIMIT,
+            f"{ACCOUNT} says this account's usage limit has been reached. Wait for it to reset, "
+            "then try again.",
+        )
+    if said == "network":
+        return ErrorKind.PROVIDER, f"{TITLE} could not reach {ACCOUNT}. Try again."
+    return None
+
+
+SPEC = EngineSpec(
+    kind=KIND,
+    title=TITLE,
+    protocol="acp",
+    cli_names=(),
+    known_folders={},
+    version_pattern=re.compile(r"^(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)$"),
+    min_version=VERSION,
+    install=Install(
+        steps={
+            "posix": InstallStep(method="pip", text=f"OpenAlgo installs cursor-sdk {VERSION}"),
+            "win32": InstallStep(method="pip", text=f"OpenAlgo installs cursor-sdk {VERSION}"),
+        },
+        docs_url="https://cursor.com/docs/sdk/python",
+    ),
+    sign_in=SignIn(
+        kind="browser",
+        terminal_args=(),
+        account_label=ACCOUNT,
+        link=LinkRule(
+            hosts=("cursor.com",),
+            paths=("/loginDeepControl",),
+            query_keys=("challenge", "uuid", "mode", "redirectTarget"),
+        ),
+        browser=_BrowserSignIn(),
+    ),
+    status=None,
+    keep_out_env=KEY_ENV,
+    models=ModelList(),
+    launch=AcpLaunch(
+        args=(),
+        turn_env=turn_env,
+        error_sentence=error_sentence,
+        authenticate=authenticate,
+        tool_report=tool_report,
+    ),
+    bridge_mount="acp_http",
+    confinement=Confinement(
+        lever=(
+            "Grok Build SDK local agent with tools mcp only, OpenAlgo's bridge its one MCP "
+            "server, no settings layer from disk, every tool approval but a bridge call's "
+            "refused and the run ended; the key only in ACP authenticate"
+        ),
+        confinable=True,
+    ),
+    memory_cap_mb=4096,
+    private_home=True,
+    private_home_kept=True,
+    private_home_per_instance=True,
+    hooks={"probe": probe, "launched_files": launched_files, "models": list_models},
+    release=RELEASE,
+)

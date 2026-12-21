@@ -829,6 +829,9 @@ def probe_engine(
     the CLI for its models even when a list is kept; ``refetch_models`` has it
     read its own model catalog again first (``ModelList.refresh``)."""
     source = os.environ if source is None else source
+    own = spec.hooks.get("probe")
+    if own is not None:
+        return own(spec, source=source)
     dirs = list(dirs)
     found = tuple(str(path) for path in find_candidates(spec, dirs, source=source))
     to_try = _paths_to_try(spec, found, cli_path, source)
@@ -1520,7 +1523,7 @@ def _install_step(spec: EngineSpec, ctx: CommandContext) -> InstallStep | None:
     """The step that installs ``spec`` where ``ctx`` runs it: in a container
     with no Node.js, a script step or the vendor's ``native`` one."""
     step = spec.install.step_for(ctx.platform)
-    if ctx.container is None or (step is not None and step.method == "script"):
+    if ctx.container is None or (step is not None and step.method in ("script", "pip")):
         return step
     return spec.install.native
 
@@ -1540,6 +1543,8 @@ def install_command(spec: EngineSpec, ctx: CommandContext) -> tuple[str | None, 
         )
     if step.method == "npm":
         return _npm_install(step.package or "", ctx), None
+    if step.method == "pip":
+        return None, f"OpenAlgo installs {spec.title} for its own use: choose Install."
     if ctx.container is not None:
         return _join([*_prefix(ctx), step.shell, "-c", step.text], ctx.platform), None
     if ctx.run_as is None:
@@ -1586,7 +1591,7 @@ def sign_in_command(
     turns look for the sign-in, with every variable a sign-in child is set.
     ``spoken`` is for a sentence: on Windows it names both shells' forms when
     there are two."""
-    if not path:
+    if not path or spec.sign_in.kind == "browser":
         return None
     if spec.sign_in.terminal_in_own_home:
         return _own_home_command(spec, "login", ctx, path, spec.sign_in.terminal_args)

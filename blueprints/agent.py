@@ -2652,6 +2652,13 @@ def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
     if pasted is not None:
         code = None
         url = pasted.accept_link(raw_url) if state == "pending" else None
+    elif spec.sign_in.kind == "browser":
+        code = None
+        url = (
+            spec.sign_in.accept_link(raw_url)
+            if state == "pending" and isinstance(raw_url, str)
+            else None
+        )
     else:
         code = (
             raw_code

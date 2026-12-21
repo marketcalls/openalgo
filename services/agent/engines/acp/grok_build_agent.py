@@ -1,0 +1,433 @@
+# Partly ported from OpenMausBot (server/drivers/grok-build/bridge.ts, server/drivers/grok-build/agent-host.ts, server/drivers/grok-build/acp-updates.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python on the cursor_sdk package, every built-in tool off and only OpenAlgo's bridge server allowed.
+"""Grok Build SDK as an ACP agent on stdio, for OpenAlgo's ACP core.
+
+Run as ``python -I grok_build_agent.py --sdk <folder holding cursor_sdk>``. It
+speaks ACP protocol version 1: ``initialize``, ``authenticate`` (the key in
+``_meta.apiKey``), ``session/new``, ``session/load``, ``session/prompt`` and the
+``session/cancel`` notification. One Grok Build local agent backs each session;
+its id is the session id, so a later turn resumes it.
+
+Security invariants, held here whatever the core asks: the model is offered
+MCP alone (``tools=["mcp"]``), with the one HTTP MCP server the session names
+and no settings layer from disk; every tool call the SDK asks about is
+approved only when it is that server's, and any other is refused and ends the
+run. The key arrives only in ``authenticate`` and is never written, logged or
+put in the environment; the variables the SDK would read a key or a site from
+are removed before it loads. The tools the SDK says it offers the model are
+reported to the core (``_meta["openalgo/tools"]`` of a ``session_info_update``).
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+for _name in (
+    "CURSOR_API_KEY",
+    "CURSOR_AUTH_TOKEN",
+    "GROK_BUILD_API_KEY",
+    "CURSOR_WEBSITE_URL",
+    "CURSOR_BACKEND_URL",
+):
+    os.environ.pop(_name, None)
+
+import json  # noqa: E402
+import queue  # noqa: E402
+import threading  # noqa: E402
+from collections.abc import Callable, Mapping  # noqa: E402
+from typing import Any  # noqa: E402
+
+PROTOCOL_VERSION = 1
+AUTH_METHOD = "openalgo"
+MODEL_ENV = "OPENALGO_GROK_BUILD_MODEL"
+DEFAULT_MODEL = "default"
+TOOLS_META = "openalgo/tools"
+REFUSED_TOOL = "OpenAlgo allows only its own tools here."
+SIGNED_OUT = -32000
+INTERNAL = -32603
+INVALID = -32602
+NOT_FOUND = -32601
+MAX_LINE_BYTES = 32 * 1024 * 1024
+PLAN_CODES = frozenset({"plan_required", "PRO_USER_ONLY", "FREE_TIER_UPGRADE_REQUIRED"})
+KINDS = {
+    "shell": "execute",
+    "read": "read",
+    "ls": "read",
+    "readLints": "read",
+    "write": "edit",
+    "edit": "edit",
+    "delete": "delete",
+    "grep": "search",
+    "glob": "search",
+    "semSearch": "search",
+    "task": "think",
+}
+
+
+def _sdk_folder(argv: list[str]) -> str:
+    if len(argv) == 2 and argv[0] == "--sdk" and argv[1]:
+        return argv[1]
+    raise SystemExit("usage: grok_build_agent.py --sdk <folder>")
+
+
+sys.path.insert(0, _sdk_folder(sys.argv[1:]))
+
+import cursor_sdk  # noqa: E402
+from cursor_sdk import errors as sdk_errors  # noqa: E402
+
+_write_lock = threading.Lock()
+
+
+def send(message: Mapping[str, Any]) -> None:
+    line = json.dumps(message, separators=(",", ":"), ensure_ascii=False) + "\n"
+    with _write_lock:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+
+
+def reply(request_id: object, result: Mapping[str, Any]) -> None:
+    send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
+
+def fail(request_id: object, code: int, message: str, data: Mapping[str, Any] | None = None) -> None:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = dict(data)
+    send({"jsonrpc": "2.0", "id": request_id, "error": error})
+
+
+def notify(session_id: str, update: Mapping[str, Any]) -> None:
+    send(
+        {
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {"sessionId": session_id, "update": dict(update)},
+        }
+    )
+
+
+def error_of(exc: BaseException) -> tuple[int, str, dict[str, Any]]:
+    """The JSON-RPC error for an SDK failure, in OpenAlgo's own words: the SDK's
+    message can carry an account, so only its class and code go on."""
+    code = getattr(exc, "code", None)
+    code = code if isinstance(code, str) and len(code) <= 80 else None
+    if code in PLAN_CODES:
+        return INTERNAL, "The account's plan does not run apps.", {"grokBuild": "plan", "code": code}
+    if isinstance(exc, sdk_errors.AuthenticationError):
+        return SIGNED_OUT, "Grok Build refused the sign-in.", {"grokBuild": "auth", "code": code}
+    if isinstance(exc, sdk_errors.RateLimitError):
+        return INTERNAL, "Grok Build's usage limit was reached.", {"grokBuild": "limit", "code": code}
+    if isinstance(exc, sdk_errors.NotFoundError):
+        return INTERNAL, "Session not found.", {"grokBuild": "gone", "code": code}
+    if isinstance(exc, sdk_errors.NetworkError):
+        return INTERNAL, "Grok Build could not be reached.", {"grokBuild": "network", "code": code}
+    return INTERNAL, "Grok Build stopped.", {"grokBuild": "other", "code": code}
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _record(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def tool_update(call_id: str, call: Mapping[str, Any], done: bool) -> dict[str, Any]:
+    """One SDK tool call as the ACP ``tool_call`` or ``tool_call_update`` the core reads.
+
+    A call of the bridge's server is titled ``mcp__<bridge>__<tool>``; every
+    other call keeps the SDK's own name and its ACP kind, so the core counts
+    it as the engine's own.
+    """
+    kind = str(call.get("type") or "other")
+    args = _record(call.get("args"))
+    if kind == "mcp":
+        server = _text(args.get("providerIdentifier"))
+        tool = _text(args.get("toolName")) or "unknown"
+        title = f"mcp__{server}__{tool}" if server else f"mcp__unknown__{tool}"
+        acp_kind = "other"
+        raw_input: object = args.get("args", {})
+    else:
+        title = kind
+        acp_kind = KINDS.get(kind, "other")
+        raw_input = dict(args)
+    update: dict[str, Any] = {
+        "sessionUpdate": "tool_call_update" if done else "tool_call",
+        "toolCallId": call_id,
+        "title": title,
+        "kind": acp_kind,
+        "rawInput": raw_input,
+    }
+    if not done:
+        update["status"] = "in_progress"
+        return update
+    result = _record(call.get("result"))
+    update["status"] = "failed" if result.get("status") == "error" else "completed"
+    blocks = []
+    for item in _record(result.get("value")).get("content") or ():
+        text = _record(_record(item).get("text")).get("text")
+        if isinstance(text, str):
+            blocks.append({"type": "content", "content": {"type": "text", "text": text}})
+    if blocks:
+        update["content"] = blocks
+    return update
+
+
+def usage_of(usage: object) -> dict[str, int] | None:
+    if usage is None:
+        return None
+    out = {
+        "inputTokens": getattr(usage, "input_tokens", 0),
+        "outputTokens": getattr(usage, "output_tokens", 0),
+        "cachedReadTokens": getattr(usage, "cache_read_tokens", 0),
+        "totalTokens": getattr(usage, "total_tokens", 0),
+    }
+    return {key: value for key, value in out.items() if isinstance(value, int)}
+
+
+class Session:
+    """One ACP session: its SDK agent and its run in flight."""
+
+    def __init__(self, agent: Any) -> None:
+        self.agent = agent
+        self.run: Any = None
+        self.cancelled = threading.Event()
+
+
+class Server:
+    def __init__(self) -> None:
+        self.key: str | None = None
+        self.model = os.environ.get(MODEL_ENV) or DEFAULT_MODEL
+        self.sessions: dict[str, Session] = {}
+        self.jobs: queue.Queue[Callable[[], None] | None] = queue.Queue()
+
+    def options(self, cwd: str, servers: object) -> Any:
+        mcp: dict[str, Any] = {}
+        for entry in servers if isinstance(servers, list) else []:
+            entry = _record(entry)
+            name, url = _text(entry.get("name")), _text(entry.get("url"))
+            if entry.get("type") != "http" or not name or not url or mcp:
+                raise ValueError("only one HTTP MCP server is taken")
+            headers = {
+                str(item.get("name")): str(item.get("value"))
+                for item in entry.get("headers") or ()
+                if isinstance(item, Mapping)
+            }
+            mcp[name] = cursor_sdk.HttpMcpServerConfig(url=url, headers=headers)
+        bridge = next(iter(mcp), None)
+
+        def approve(request: Any) -> Any:
+            if getattr(request, "kind", None) == "mcp" and bridge is not None:
+                if getattr(request, "server_name", None) == bridge:
+                    return cursor_sdk.ToolApproved()
+            return cursor_sdk.ToolRejected(reason=REFUSED_TOOL, interrupt=True)
+
+        return cursor_sdk.AgentOptions(
+            model=self.model,
+            api_key=self.key,
+            name="OpenAlgo",
+            local=cursor_sdk.LocalAgentOptions(
+                cwd=cwd, setting_sources=[], on_tool_approval=approve
+            ),
+            mcp_servers=mcp or None,
+            tools=["mcp"],
+        )
+
+    def open(self, request_id: object, params: Mapping[str, Any], resumed: str | None) -> None:
+        if self.key is None:
+            fail(request_id, SIGNED_OUT, "Not signed in.", {"grokBuild": "auth"})
+            return
+        cwd = _text(params.get("cwd"))
+        if cwd is None or not os.path.isabs(cwd):
+            fail(request_id, INVALID, "cwd must be an absolute path.")
+            return
+        try:
+            options = self.options(cwd, params.get("mcpServers"))
+            if resumed is None:
+                agent = cursor_sdk.Agent.create(options)
+            else:
+                agent = cursor_sdk.Agent.resume(resumed, options)
+        except ValueError:
+            fail(request_id, INVALID, "Only one HTTP MCP server is taken.")
+            return
+        except sdk_errors.CursorAgentError as exc:
+            fail(request_id, *error_of(exc))
+            return
+        session_id = resumed or str(agent.agent_id)
+        self.sessions[session_id] = Session(agent)
+        reply(request_id, {"sessionId": session_id} if resumed is None else {})
+
+    def prompt(self, request_id: object, params: Mapping[str, Any]) -> None:
+        session_id = _text(params.get("sessionId"))
+        session = self.sessions.get(session_id or "")
+        if session is None or session_id is None:
+            fail(request_id, INVALID, "Session not found.")
+            return
+        texts: list[str] = []
+        images: list[Any] = []
+        for block in params.get("prompt") or ():
+            block = _record(block)
+            if block.get("type") == "text" and isinstance(block.get("text"), str):
+                texts.append(block["text"])
+            elif block.get("type") == "image" and _text(block.get("data")):
+                images.append(
+                    cursor_sdk.SDKImage.from_data(
+                        block["data"], _text(block.get("mimeType")) or "image/png"
+                    )
+                )
+        message: Any = {"text": "\n\n".join(texts), "images": images} if images else "\n\n".join(texts)
+        session.cancelled.clear()
+
+        def delta(update: Any) -> None:
+            kind = getattr(update, "type", None)
+            if kind == "text-delta" and _text(getattr(update, "text", None)):
+                notify(session_id, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": update.text}})
+            elif kind == "thinking-delta" and _text(getattr(update, "text", None)):
+                notify(session_id, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": update.text}})
+            elif kind in ("tool-call-started", "tool-call-completed"):
+                call_id = _text(getattr(update, "call_id", None))
+                if call_id:
+                    notify(
+                        session_id,
+                        tool_update(call_id, _record(getattr(update, "tool_call", None)), kind == "tool-call-completed"),
+                    )
+
+        try:
+            run = session.agent.send(message, cursor_sdk.SendOptions(model=self.model, on_delta=delta))
+            session.run = run
+            if session.cancelled.is_set():
+                run.cancel()
+            for event in run.stream():
+                if getattr(event, "type", None) == "system":
+                    tools = [str(name) for name in getattr(event, "tools", ()) or ()]
+                    notify(session_id, {"sessionUpdate": "session_info_update", "_meta": {TOOLS_META: tools}})
+            result = run.wait()
+        except sdk_errors.CursorAgentError as exc:
+            session.run = None
+            if session.cancelled.is_set():
+                reply(request_id, {"stopReason": "cancelled"})
+                return
+            fail(request_id, *error_of(exc))
+            return
+        session.run = None
+        status = str(getattr(result, "status", ""))
+        answer: dict[str, Any] = {"stopReason": "end_turn"}
+        usage = usage_of(getattr(result, "usage", None))
+        if usage:
+            answer["usage"] = usage
+        if status == "cancelled" or session.cancelled.is_set():
+            answer["stopReason"] = "cancelled"
+        elif status == "error":
+            code = getattr(result, "error_code", None)
+            code = code if isinstance(code, str) and len(code) <= 80 else None
+            if code in PLAN_CODES:
+                fail(request_id, INTERNAL, "The account's plan does not run apps.", {"grokBuild": "plan", "code": code})
+            else:
+                fail(request_id, INTERNAL, "Grok Build stopped.", {"grokBuild": "other", "code": code})
+            return
+        reply(request_id, answer)
+
+    def cancel(self, params: Mapping[str, Any]) -> None:
+        session = self.sessions.get(_text(params.get("sessionId")) or "")
+        if session is None:
+            return
+        session.cancelled.set()
+        run = session.run
+        if run is not None:
+            try:
+                run.cancel()
+            except sdk_errors.CursorAgentError:
+                pass
+
+    def handle(self, message: Mapping[str, Any]) -> None:
+        method = message.get("method")
+        request_id = message.get("id")
+        params = _record(message.get("params"))
+        if method == "session/cancel":
+            self.cancel(params)
+            return
+        if request_id is None:
+            return
+        if method == "initialize":
+            reply(
+                request_id,
+                {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "agentCapabilities": {
+                        "loadSession": True,
+                        "promptCapabilities": {"image": True, "audio": False, "embeddedContext": False},
+                        "mcpCapabilities": {"http": True, "sse": False},
+                    },
+                    "authMethods": [{"id": AUTH_METHOD, "name": "OpenAlgo", "description": None}],
+                    "agentInfo": {"name": "grok-build-sdk", "version": getattr(cursor_sdk, "__version__", "")},
+                },
+            )
+        elif method == "authenticate":
+            key = _text(_record(params.get("_meta")).get("apiKey"))
+            if key is None or params.get("methodId") != AUTH_METHOD:
+                fail(request_id, SIGNED_OUT, "Not signed in.", {"grokBuild": "auth"})
+                return
+            self.key = key
+            reply(request_id, {})
+        elif method == "session/new":
+            self.jobs.put(lambda: self.open(request_id, params, None))
+        elif method == "session/load":
+            resumed = _text(params.get("sessionId"))
+            if resumed is None:
+                fail(request_id, INVALID, "Session not found.")
+                return
+            self.jobs.put(lambda: self.open(request_id, params, resumed))
+        elif method == "session/prompt":
+            self.jobs.put(lambda: self.prompt(request_id, params))
+        else:
+            fail(request_id, NOT_FOUND, "Method not found")
+
+    def work(self) -> None:
+        while True:
+            job = self.jobs.get()
+            if job is None:
+                return
+            try:
+                job()
+            except Exception as exc:
+                sys.stderr.write(f"grok-build-sdk: {type(exc).__name__}\n")
+                sys.stderr.flush()
+
+    def close(self) -> None:
+        for session_id in list(self.sessions):
+            self.cancel({"sessionId": session_id})
+        self.jobs.put(None)
+
+    def release(self) -> None:
+        for session in self.sessions.values():
+            try:
+                session.agent.close()
+            except Exception:
+                continue
+
+
+def main() -> int:
+    server = Server()
+    worker = threading.Thread(target=server.work, name="grok-build-sdk-work", daemon=True)
+    worker.start()
+    stdin = sys.stdin.buffer
+    while True:
+        line = stdin.readline(MAX_LINE_BYTES + 1)
+        if not line:
+            break
+        if len(line) > MAX_LINE_BYTES:
+            break
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(message, dict):
+            server.handle(message)
+    server.close()
+    worker.join(timeout=5)
+    server.release()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
