@@ -128,6 +128,7 @@ __all__ = [
     "CHAT_APP_KEY",
     "CHAT_SURFACES",
     "NOT_ON_CHART",
+    "SENT_AS_TEXT_KEY",
     "SURFACE_VOICE",
     "SURFACE_CHART",
     "SURFACE_CHAT",
@@ -150,6 +151,10 @@ __all__ = [
 #: Set True in a run's ``extras`` when a paired chat app started the turn. Its
 #: answer is read as text in Telegram or WhatsApp, which shows no view or card.
 CHAT_APP_KEY = "chat_app"
+
+#: Set True in a run's ``extras`` when a server-started turn's answer or report
+#: also goes to the trader's chat apps as text.
+SENT_AS_TEXT_KEY = "sent_as_text"
 
 #: The toolkits a chat app's turn is not offered: a view the model writes shows
 #: only in OpenAlgo's chat. show_data stays, its table sent as text.
@@ -263,6 +268,11 @@ class ToolContext:
     def in_chat_app(self) -> bool:
         """Whether a paired chat app started the turn (:data:`CHAT_APP_KEY`)."""
         return self.extras.get(CHAT_APP_KEY) is True
+
+    @property
+    def sent_as_text(self) -> bool:
+        """Whether the turn's answer also goes to chat apps as text (:data:`SENT_AS_TEXT_KEY`)."""
+        return self.extras.get(SENT_AS_TEXT_KEY) is True
 
     @property
     def offered_toolkits(self) -> frozenset[str] | None:

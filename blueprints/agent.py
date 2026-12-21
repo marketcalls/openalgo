@@ -7299,7 +7299,8 @@ def _build_context(
     A turn whose body sets :data:`CHAT_APP_FIELD` gets no data tool cards: its
     answer goes to a chat app, which cannot show one, so the data tools neither
     draw a card nor tell the model one is on screen. Neither that turn nor one
-    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view.
+    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view,
+    and the latter is told which of its figures must be written out.
 
     ``operator_message`` is the turn's own message from the person, and it is
     the surface's job to supply it. The web search taint boundary builds every
@@ -7332,11 +7333,14 @@ def _build_context(
     extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
     extras[data_results.KEY] = data_results.TurnResults()
+    sent_as_text = body.get(report_delivery.SENT_AS_TEXT) is True
+    if sent_as_text:
+        extras[tools_module.SENT_AS_TEXT_KEY] = True
     if body.get(CHAT_APP_FIELD) is True:
         extras[tools_module.CHAT_APP_KEY] = True
     else:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
-        if body.get(report_delivery.SENT_AS_TEXT) is not True:
+        if not sent_as_text:
             extras[mcp_views.KEY] = True
     return ToolContext(
         api_key=api_key,

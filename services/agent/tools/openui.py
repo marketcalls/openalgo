@@ -367,30 +367,31 @@ def _signature(name: str, parameters: list[dict[str, Any]]) -> str:
 
 
 def _check_arguments(program: openui_lang.Program, signatures: dict[str, Any]) -> None:
-    for _statement, call in program.calls():
+    for statement, call in program.calls():
         parameters = signatures.get(call.name)
         if call.at or not isinstance(parameters, list):
             continue
         signature = _signature(call.name, parameters)
+        where = f"{call.name} in statement {statement}"
         if len(call.args) > len(parameters):
             _refuse(
-                f"{call.name} takes {len(parameters)} arguments and it passes {len(call.args)}",
+                f"the {where} takes {len(parameters)} arguments and it passes {len(call.args)}",
                 f"Pass them in this order: {signature}.",
             )
         for position, parameter in enumerate(parameters):
             arg = call.args[position] if position < len(call.args) else None
-            _check_argument(call.name, parameter, arg, signature)
+            _check_argument(where, parameter, arg, signature)
 
 
 def _check_argument(
-    component: str, parameter: dict[str, Any], arg: openui_lang.Node | None, signature: str
+    where: str, parameter: dict[str, Any], arg: openui_lang.Node | None, signature: str
 ) -> None:
     name = parameter["name"]
     missing = arg is None or (isinstance(arg, openui_lang.Lit) and arg.value is None)
     if missing:
         if parameter.get("required"):
             _refuse(
-                f"its {component} has no {name}, which it needs",
+                f"the {where} has no {name}, which it needs",
                 f"Pass every argument without a ?, in this order: {signature}.",
             )
         return
@@ -400,8 +401,7 @@ def _check_argument(
     if not isinstance(arg.value, str) or arg.value not in words:
         allowed = ", ".join(f'"{word}"' for word in words)
         _refuse(
-            f"its {component} sets {name} to {json.dumps(arg.value)}, which {component} does "
-            "not draw",
+            f"the {where} sets {name} to {json.dumps(arg.value)}, which it does not draw",
             f"Write one of {allowed} for {name}.",
         )
 

@@ -4,11 +4,12 @@ A chat app cannot draw a chart, and a routine's report is written into a chat
 as text, so each gets the view's table: the stored figures, grouped the Indian
 way, times as dates, and rows of every result the view drew.
 
-A report also carries the figures of a data tool's card (its read's rows) and
-of a ``render_ui`` view whose ``Table`` or ``Chart`` rows the model wrote out,
-labelled as typed or with the sites the view cites. A view that reads its
-figures with a Query, or a market component, has no figures in its program, so
-it adds nothing.
+A report also carries the figures of a data tool's card (its read's rows; a
+book's price, totals and both sides) and of a ``render_ui`` view whose
+``Table`` or ``Chart`` rows the model wrote out, labelled as typed or with the
+sites the view cites. A view that reads its figures with a Query, or a market
+component, has no figures in its program, so it adds nothing. A card's title
+says when it was read, and that it was read in the analyzer, as the card does.
 """
 
 from __future__ import annotations
@@ -16,13 +17,23 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
 from services.agent import openui_lang
 from services.agent.data_shapes import VIEW_KIND, table_spec
-from services.agent.data_table import Named, TIME, is_number, read_table, time_labels, time_value
+from services.agent.data_table import (
+    IST,
+    TIME,
+    Named,
+    is_number,
+    read_table,
+    time_labels,
+    time_value,
+)
 from services.agent.viz_sink import SNAPSHOT_KIND
+from utils.logging import get_logger
 
 __all__ = [
     "TEXT_ROWS",
@@ -41,6 +52,10 @@ _ROWS_EACH = 3
 TYPED_BY_ASSISTANT = "Numbers typed by the assistant"
 #: Characters that make Markdown links, emphasis, code or HTML out of a cell.
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]()<>#!|~])")
+#: The registry read a book card shows.
+_DEPTH_READ = "depth"
+
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -158,8 +173,12 @@ def as_markdown(spec: Mapping[str, Any], title: str = "") -> str:
     return _markdown(title, tables, _closing(spec))
 
 
-def _markdown(title: str, tables: Sequence[_TextTable], closing: Sequence[str]) -> str:
+def _markdown(
+    title: str, tables: Sequence[_TextTable], closing: Sequence[str], lead: Sequence[str] = ()
+) -> str:
     lines = [f"**{_markdown_cell(title)}**", ""] if title else []
+    for line in lead:
+        lines.extend([_markdown_cell(line), ""])
     for number, table in enumerate(tables):
         if number:
             lines.append("")
@@ -188,36 +207,94 @@ def tables_drawn(frames: Iterable[Mapping[str, Any]]) -> list[str]:
 
     A ``data_view`` gives its table, a ``snapshot`` card the rows its read
     answered, and a stored ``ui`` view the ``Table`` and ``Chart`` rows its
-    program writes out.
+    program writes out. A frame that cannot be read is left out, so a turn's
+    end, which sends its report and the next waiting message, never fails here.
     """
     drawn: list[str] = []
     for frame in frames:
-        spec = frame.get("spec")
-        title = str(frame.get("title") or "")
-        if frame.get("type") == "ui":
-            pages = frame.get("pages")
-            typed = _typed_view(
-                str(frame.get("content") or ""), pages if isinstance(pages, list) else []
-            )
-            if typed:
-                drawn.append(typed)
-        elif not isinstance(spec, Mapping):
+        try:
+            text = _frame_text(frame)
+        except Exception:
+            logger.exception("Left a %s frame out of the turn's text tables", frame.get("type"))
             continue
-        elif frame.get("kind") == VIEW_KIND:
-            drawn.append(as_markdown(spec, title))
-        elif frame.get("kind") == SNAPSHOT_KIND:
-            card = _card(spec, title)
-            if card:
-                drawn.append(card)
+        if text:
+            drawn.append(text)
     return drawn
 
 
+def _frame_text(frame: Mapping[str, Any]) -> str:
+    spec = frame.get("spec")
+    title = str(frame.get("title") or "")
+    if frame.get("type") == "ui":
+        pages = frame.get("pages")
+        return _typed_view(
+            str(frame.get("content") or ""), pages if isinstance(pages, list) else []
+        )
+    if not isinstance(spec, Mapping):
+        return ""
+    if frame.get("kind") == VIEW_KIND:
+        return as_markdown(spec, title)
+    if frame.get("kind") == SNAPSHOT_KIND:
+        return _card(spec, _card_title(spec, title))
+    return ""
+
+
+def _card_title(spec: Mapping[str, Any], title: str) -> str:
+    """A card's title with what its header and footer add: Analyzer, and when it was read."""
+    parts = [title] if title else []
+    if spec.get("mode") == "analyze":
+        parts.append("Analyzer")
+    as_of = spec.get("as_of")
+    if is_number(as_of) and not isinstance(as_of, bool):
+        try:
+            taken = datetime.fromtimestamp(float(as_of), IST)
+        except (OverflowError, OSError, ValueError):
+            taken = None
+        if taken is not None:
+            parts.append(f"snapshot {taken:%d %b %Y %H:%M} IST")
+    return ", ".join(parts)
+
+
 def _card(spec: Mapping[str, Any], title: str) -> str:
-    """A data tool card's figures as a Markdown table, or empty when its read holds none."""
-    table = read_table(spec.get("data"))
+    """A data tool card's figures as Markdown tables, or empty when its read holds none."""
+    data = spec.get("data")
+    if spec.get("read") == _DEPTH_READ and isinstance(data, Mapping):
+        return _book(data.get("depth"), title)
+    table = read_table(data)
     if table is None or not table.rows:
         return ""
     return as_markdown({"table": table_spec([Named(title, table)])}, title)
+
+
+def _book(depth: Any, title: str) -> str:
+    """A book card's last price and totals, then its bids and its asks, each a table."""
+    book: Mapping[str, Any] = depth if isinstance(depth, Mapping) else {}
+    figures = [
+        f"{name} {_cell_text(book[key])}"
+        for name, key in (
+            ("LTP", "ltp"),
+            ("total buy quantity", "totalbuyqty"),
+            ("total sell quantity", "totalsellqty"),
+        )
+        if is_number(book.get(key)) and not isinstance(book.get(key), bool)
+    ]
+    sides: list[dict[str, Any]] = []
+    empty: list[str] = []
+    for name, key in (("Bids", "bids"), ("Asks", "asks")):
+        table = read_table(book.get(key))
+        if table is None or not table.rows:
+            empty.append(f"no {name.lower()}")
+        else:
+            sides.append({**table_spec([Named(name, table)]), "name": name})
+    if not figures and not sides:
+        return ""
+    each = max(_ROWS_EACH, TEXT_ROWS // max(1, len(sides)))
+    return _markdown(
+        title,
+        [_one(side, each, side["name"]) for side in sides],
+        [],
+        ["; ".join([*figures, *empty])],
+    )
 
 
 def _typed_view(markup: str, pages: Sequence[Any]) -> str:
@@ -228,8 +305,7 @@ def _typed_view(markup: str, pages: Sequence[Any]) -> str:
     view = _Typed(program)
     for call in view.shown_calls():
         if call.name == "Title" and not view.title and call.args:
-            title = view.literal(call.args[0])
-            view.title = title if isinstance(title, str) else ""
+            view.title = view.text(call.args[0])
         elif call.name == "Table":
             view.add_table(call)
         elif call.name == "Chart":
@@ -255,6 +331,14 @@ class _Typed:
             NotConstant: It reads state, a Query or anything else not written out.
         """
         return openui_lang.constant(node, self.program.statements)
+
+    def text(self, node: openui_lang.Node) -> str:
+        """``node``'s text when the model wrote it out; else empty."""
+        try:
+            value = self.literal(node)
+        except openui_lang.NotConstant:
+            return ""
+        return value if isinstance(value, str) else ""
 
     def shown_calls(self) -> Iterator[openui_lang.Call]:
         """The component calls the entry shows, in order; a branch only when its test is
@@ -307,10 +391,12 @@ class _Typed:
         Raises:
             NotConstant: A row or a cell is not written out.
         """
+        seen: set[str] = set()
         while isinstance(node, openui_lang.Ref):
             statement = self.program.statements.get(node.name)
-            if statement is None or statement.kind != "value":
+            if statement is None or statement.kind != "value" or node.name in seen:
                 raise openui_lang.NotConstant(node.name)
+            seen.add(node.name)
             node = statement.value
         if not isinstance(node, openui_lang.Arr):
             raise openui_lang.NotConstant(type(node).__name__)

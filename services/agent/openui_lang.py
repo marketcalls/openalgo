@@ -1044,7 +1044,8 @@ def constant(node: Node, statements: Mapping[str, Statement] | None = None) -> A
 
     Raises:
         NotConstant: It reads anything else: state, a Query, a call, or a name
-            that is missing, part of a cycle or past those limits.
+            that is missing, part of a cycle or past those limits; or it works
+            out a number too large for a float.
     """
     return _Literals(statements or {}).value(node, ())
 
@@ -1067,7 +1068,11 @@ class _Literals:
             value = self.value(node.operand, path)
             return (not truthy(value)) if node.op == "!" else -_num(value)
         if isinstance(node, Binary):
-            return _binary(node.op, self.value(node.left, path), self.value(node.right, path))
+            left, right = self.value(node.left, path), self.value(node.right, path)
+            try:
+                return _binary(node.op, left, right)
+            except OverflowError as too_large:
+                raise NotConstant("too large to work out") from too_large
         if isinstance(node, Ternary):
             chosen = node.then if truthy(self.value(node.condition, path)) else node.otherwise
             return self.value(chosen, path)

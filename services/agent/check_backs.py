@@ -174,14 +174,11 @@ def _start(row: agent_db.DueCheckBack, start_turn: TurnStarter, now: datetime) -
         _failed(row, origin, f"Missed: OpenAlgo was not running at {label(row.due_at)}.")
         events.check_backs_changed(row.conversation_id)
         return False
-    message = opening(row, now)
-    if agent_db.send_to_of(row.options):
-        message += f"\n\n{report_delivery.SENT_AS_TEXT_RULES}"
     try:
         outcome = start_turn(
             row.user_id,
             row.conversation_id,
-            message,
+            opening(row, now),
             {**row.options, report_delivery.CHECK_BACK_OPTION: row.id},
             origin,
         )

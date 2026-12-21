@@ -400,16 +400,9 @@ class AlsoSend:
 
 
 #: A server-started turn's option, set when its answer or report also goes out
-#: as text: a connector's view is not shown in it, since the text cannot carry it.
+#: as text: a connector's view is not shown in it, since the text cannot carry it,
+#: and the model is told which figures it must write out.
 SENT_AS_TEXT = "sent_as_text"
-#: What a turn whose answer also goes out as text is told, after its opening.
-SENT_AS_TEXT_RULES = (
-    "This answer is also sent as text to the trader's chat apps, which show no card, chart "
-    "or view. A data tool's card, and the rows a view's Table or Chart writes out, go with "
-    "it as text tables. Figures a view reads with Query, or a live or market component "
-    "shows, do not: every figure the trader needs from those must be written out in your "
-    "answer."
-)
 
 
 def also_send_of(options: Mapping[str, Any]) -> AlsoSend | None:

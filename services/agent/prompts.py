@@ -1129,6 +1129,21 @@ chart is shown.
 """,
 )
 
+#: A server-started turn whose answer or report also goes to the trader's chat
+#: apps as text (``report_delivery.SENT_AS_TEXT``).
+SENT_AS_TEXT_SECTION = PromptSection(
+    key="sent_as_text",
+    title="THIS TURN: ALSO SENT AS TEXT",
+    order=72,
+    body="""
+This answer is also sent as text to the trader's chat apps, which show no card,
+chart or view. A data tool's card, and the rows a view's Table or Chart writes
+out, go with it as text tables. Figures a view reads with Query, or a live or
+market component shows, do not: every figure the trader needs from those must
+be written out in your answer.
+""",
+)
+
 #: When the chat page draws, the same on every model kind; it follows the surface
 #: section and is taught only beside a tool that draws a view.
 DRAW_DELIBERATELY_SECTION = PromptSection(
