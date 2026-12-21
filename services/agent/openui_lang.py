@@ -7,8 +7,10 @@ member access and the program model (entry, references, orphans) as
 ``spec/language.md`` of OpenUI 1.0 defines them, and is tested for parity on
 that spec's own conformance fixtures (``test/fixtures/openui_spec``).
 
-It does not evaluate a program against data or validate props against a
-library schema; the browser runs lang-core for both.
+It does not evaluate a program against data; the browser runs lang-core for
+that. Checking each call's arguments against the library's parameters is
+``render_ui``'s job (:mod:`services.agent.tools.openui`), on the tree read
+here.
 
 A program nested or chained deeper than :data:`MAX_DEPTH` is not read: its
 ``errors`` carry ``too-deep``, so a crafted program costs a refusal and never

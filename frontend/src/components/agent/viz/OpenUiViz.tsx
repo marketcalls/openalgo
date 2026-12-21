@@ -16,10 +16,17 @@
  *   light or dark mode (the analyzer's is dark) and sits on OpenAlgo's card
  *   and text colours (`VIEW_SURFACE`); charts keep the library's palette.
  * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
+ * - **A part the renderer could not draw is said** on the Sources line
+ *   rather than left as a gap; `render_ui` refuses most such programs first.
  */
 
 import { ThemeProvider } from '@openuidev/intelligent-ui-library'
-import { type LibraryActionEvent, Renderer, useDataSources } from '@openuidev/react-lang'
+import {
+  type LibraryActionEvent,
+  type OpenUIError,
+  Renderer,
+  useDataSources,
+} from '@openuidev/react-lang'
 import {
   Component,
   memo,
@@ -171,6 +178,20 @@ function useOnScreen(frame: RefObject<HTMLDivElement | null>, visibility: ViewVi
   useEffect(() => () => visibility.close(), [visibility])
 }
 
+/**
+ * Whether the renderer left part of the view undrawn: a parse, validation or
+ * render error. A read that failed is said beside its source, and a warning or
+ * an argument past the last one still draws.
+ */
+function leftUndrawn(errors: readonly OpenUIError[]): boolean {
+  return errors.some(
+    (error) =>
+      error.severity !== 'warning' &&
+      (error.source === 'parser' || error.source === 'runtime') &&
+      error.code !== 'excess-args'
+  )
+}
+
 function onViewAction(event: ViewActionEvent, sources: SourceBook) {
   if (event.type === OPEN_WEB_PAGE) {
     const page = sources.citedPage(event.params?.url)
@@ -254,6 +275,10 @@ export const OpenUiViz = memo(function OpenUiViz({
     [conversationId, sources, visibility]
   )
   const { keep, problem } = useKeptState(conversationId, view, writing)
+  const onError = useCallback(
+    (errors: OpenUIError[]) => sources.setUndrawn(leftUndrawn(errors)),
+    [sources]
+  )
   const onAction = useCallback(
     (event: LibraryActionEvent<typeof agentViewLibrary>) => onViewAction(event, sources),
     [sources]
@@ -288,7 +313,7 @@ export const OpenUiViz = memo(function OpenUiViz({
               onAction={onAction}
               onStateUpdate={keep}
               initialState={state}
-              onError={() => undefined}
+              onError={onError}
             >
               <ViewContent />
               <ViewSources />

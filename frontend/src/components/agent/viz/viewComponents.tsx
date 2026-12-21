@@ -114,6 +114,7 @@ export function drawnQueries(sources: DataSources | null): string[] {
   return Object.keys(sources.queries).filter((id) => used.has(id))
 }
 
+export const PART_UNDRAWN = 'Part of this view could not be drawn. Ask again to redraw it.'
 export const TYPED_BY_ASSISTANT = 'Numbers typed by the assistant'
 export const FROM_THE_WEB = 'From the web'
 
@@ -261,7 +262,8 @@ export function ViewSources() {
   })
   const pages = scope.sources.webPages()
   const typed = hasTypedNumbers(sources) ? typedLabel(pages) : ''
-  if (labels.length === 0 && !typed && pages.length === 0) return null
+  const undrawn = scope.sources.partUndrawn()
+  if (labels.length === 0 && !typed && pages.length === 0 && !undrawn) return null
   return (
     <div
       data-view-sources=""
@@ -274,6 +276,9 @@ export function ViewSources() {
         lineHeight: 1.6,
       }}
     >
+      {undrawn ? (
+        <output style={{ display: 'block', color: viewTokens.warning }}>{PART_UNDRAWN}</output>
+      ) : null}
       {problems.map((entry) => (
         <output
           key={`${entry.label}:${entry.problem}`}
