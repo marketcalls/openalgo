@@ -42,10 +42,15 @@ everything but its commands asks as it did then (:data:`ASK`), and its commands
 keep the level they had (:func:`resolve`).
 
 Every decision reads the level when it is made (:func:`current`), so a level
-changed while the bot works applies to its next call: an API model's commands
-and saves, and every call an engine sends through OpenAlgo's bridge. An engine's own permission mode is set when its turn starts; a request
-it still sends is answered at the new level, and the mode itself follows from
-its next turn.
+changed while the bot works applies to its next call: an API model's commands,
+every call an engine sends through OpenAlgo's bridge, and an engine's commands.
+An engine's own permission mode is set when its turn starts; a request it still
+sends is answered at the new level, and the mode itself follows from its next
+turn. An API model's saves are the one exception, because agno decides whether
+a call pauses from the run's tools before any hook runs: a level lowered while
+it works refuses its next save (:func:`level_guard`), but one raised to Full
+access lets its saves run from the trader's next message, and a save in the
+current run still shows its card, labelled with the new level.
 """
 
 from __future__ import annotations

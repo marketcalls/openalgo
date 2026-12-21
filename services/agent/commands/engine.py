@@ -89,6 +89,7 @@ class EngineCommands:
     _frames: list[Frame] = field(default_factory=list, repr=False)
     _decided: list[tuple[str, Decision]] = field(default_factory=list, repr=False)
     _approved: dict[str, str] = field(default_factory=dict, repr=False)
+    _levels: dict[str, str] = field(default_factory=dict, repr=False)
     _denied: set[str] = field(default_factory=set, repr=False)
     _running: dict[str, _Running] = field(default_factory=dict, repr=False)
 
@@ -111,6 +112,8 @@ class EngineCommands:
             self.user_id, self.grant.bot_id, self.conversation_id
         ).commands
         grant = engine_grant(replace(self.grant, level=level), self.engine_kind)
+        with self._lock:
+            self._levels[key] = grant.level
         call = asking.CommandCall(command=command, engine=self.engine_kind, grant=grant)
         verdict = approval_levels.decide(level, approval_levels.ToolClass.COMMAND, self.engine_kind)
         if verdict is approval_levels.Verdict.RUN:
@@ -146,7 +149,7 @@ class EngineCommands:
             else:
                 self._denied.add(key)
         if not decision.allow:
-            self._record(call.command, DENIED, DENIED)
+            self._record(call.command, DENIED, DENIED, level=call.grant.level)
 
     def take_frames(self) -> list[Frame]:
         """The card and resolution frames not yet sent. Never blocks."""
@@ -170,6 +173,7 @@ class EngineCommands:
         with self._lock:
             running = self._running.pop(call_id, None)
             approved_by = self._approved.pop(call_id, APPROVED_BY_LEVEL)
+            level = self._levels.pop(call_id, self.grant.level)
             denied = call_id in self._denied
             self._denied.discard(call_id)
         if running is None or denied:
@@ -178,6 +182,7 @@ class EngineCommands:
             running.command,
             approved_by,
             "ran" if ok else "failed",
+            level=level,
             exit_code=exit_code,
             duration_ms=int((time.monotonic() - running.started) * 1000),
         )
@@ -212,6 +217,7 @@ class EngineCommands:
         approved_by: str,
         outcome: str,
         *,
+        level: str | None = None,
         exit_code: int | None = None,
         duration_ms: int | None = None,
     ) -> None:
@@ -225,7 +231,7 @@ class EngineCommands:
                 engine=self.engine_kind,
                 command=redact_secrets(command),
                 folder=self.grant.folder,
-                level=self.grant.level,
+                level=level or self.grant.level,
                 approved_by=approved_by,
                 outcome=outcome,
                 exit_code=exit_code,

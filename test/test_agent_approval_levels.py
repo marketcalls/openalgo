@@ -521,9 +521,14 @@ class TestMidTurn:
         settings.set_chat_level(chat, USER, FULL, confirmed_full=False)
         second = commands.ask("call-2", "git log")
 
+        commands.started("call-2", "git log")
+        commands.finished("call-2", ok=True, exit_code=0)
+
         assert (first, second) == (False, True)
         assert card.level == "Ask for approval" and card.args["level"] == ASK
         assert commands.take_frames() == []
+        (row,) = agent_commands_db.list_runs(USER, bot_id, 5)
+        assert (row["command"], row["level"], row["approved_by"]) == ("git log", FULL, "level")
         approvals.reset_state()
 
     def test_lowering_a_chat_from_full_access_asks_before_the_next_command(self) -> None:

@@ -4690,7 +4690,11 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
   save, whatever its caller read.
 - **Read when decided.** Each decision reads the chat's level then
   (`approval_levels.current`), so a change while the bot works applies to its
-  next call. A level that cannot be read is Ask for approval.
+  next call. A level that cannot be read is Ask for approval. One exception:
+  agno decides whether an API model's call pauses from the run's tools before
+  any hook runs, so on an API model a level raised to Full access lets saves
+  run from the next message; a save in the current run still shows its card,
+  labelled with the new level. A level lowered mid-run refuses the next save.
 - **Only the trader sets it**, on the signed-in bot settings and chat level
   routes. No tool takes a level, `approval_level` is not a bot field, and
   text from another bot, a webhook or a web page that claims an approval or
