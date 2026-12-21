@@ -16,6 +16,10 @@
 
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import {
+  library as dashboardLibrary,
+  ThemeProvider as DashboardThemeProvider,
+} from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
@@ -1426,5 +1430,108 @@ describe('a view that fails to draw', () => {
     expect(screen.getByText('Three open positions.')).toBeInTheDocument()
     await act(async () => {})
     expect(container).not.toHaveTextContent('Part of this view could not be drawn')
+  })
+})
+
+const SHAREHOLDING = 'https://www.bseindia.com/corporates/shpSecurities.aspx?scripcd=500325'
+const DASHBOARD = [
+  'root = Dashboard([lead, detail, src])',
+  'lead = Section("", [Kpis([Kpi("Promoters", 50.1, "percent"), Kpi("Public", 11.2, "percent")]), Row([holders, movers])])',
+  'holders = Card("RELIANCE shareholding", [Donut(["Promoters", "FIIs", "DIIs", "Public"], [50.1, 19.2, 19.5, 11.2], "percent")], "half")',
+  'movers = Card("Largest holders", [Leaderboard(["LIC", "SBI MF", "Vanguard"], [6.4, 2.1, 1.8], "percent")], "half")',
+  'detail = Section("Detail", [Row([Card("Holders", [Table([Column("Holder", ["Promoters", "FIIs"], "primary"), Column("Share", [50.1, 19.2], "number", "percent")])], "full")])])',
+  `src = WebSources([{url: "${SHAREHOLDING}", title: "Shareholding pattern"}])`,
+].join('\n')
+
+/** The dashboard library's class names in a drawn tree, sorted, once each. */
+function dashboardClasses(root: HTMLElement): string[] {
+  const names = new Set<string>()
+  for (const element of root.querySelectorAll('[class]')) {
+    for (const name of element.classList) {
+      if (name.startsWith('openui-dashboard-')) names.add(name)
+    }
+  }
+  return [...names].sort()
+}
+
+describe('a view rooted at Dashboard', () => {
+  beforeEach(() => client.post.mockReset())
+
+  it('is drawn by the dashboard library: the same parts the reference draws for Donut, Leaderboard, Kpis and Table', async () => {
+    const reference = render(
+      <DashboardThemeProvider mode="light">
+        <Renderer response={DASHBOARD.split('\nsrc = ')[0].replace(', src])', '])')} library={dashboardLibrary} />
+      </DashboardThemeProvider>
+    )
+    const expected = dashboardClasses(reference.container)
+    reference.unmount()
+    const { container } = view(DASHBOARD, { pages: [SHAREHOLDING] })
+
+    await waitFor(() => expect(container.querySelector('.openui-dashboard-kpis')).not.toBeNull())
+    expect(expected).toContain('openui-dashboard-kpis')
+    expect(dashboardClasses(container)).toEqual(expected)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByText('RELIANCE shareholding')).toHaveClass('openui-dashboard-card-title')
+    expect(screen.getByText('Largest holders')).toHaveClass('openui-dashboard-card-title')
+  })
+
+  it('takes Card, Row and Table from the dashboard library under Dashboard and from Intelligent UI under Col', () => {
+    const dashboard = view(
+      'root = Dashboard([s])\ns = Section("", [Row([Card("Funds", [Table([Column("Fund", ["A"])])])])])'
+    )
+    expect(dashboard.container.querySelector('.openui-dashboard-card')).not.toBeNull()
+    expect(dashboard.container.querySelector('.openui-dashboard-row')).not.toBeNull()
+    expect(dashboard.container.querySelector('.openui-intelligent-card')).toBeNull()
+    dashboard.unmount()
+
+    const col = view('root = Col([Card([Row([Text("A")]), Table(["Fund"], [["A"]])])])')
+    expect(col.container.querySelector('.openui-intelligent-card')).not.toBeNull()
+    expect(col.container.querySelector('.openui-intelligent-row')).not.toBeNull()
+    expect(col.container.querySelector('.openui-dashboard-card')).toBeNull()
+    expect(col.container.querySelector('.openui-dashboard-row')).toBeNull()
+  })
+
+  it('draws under the dashboard theme on OpenAlgo surfaces', () => {
+    const { container } = view(DASHBOARD)
+    const holder = container.querySelector<HTMLElement>('[data-dashboard-mode]')
+
+    expect(holder?.getAttribute('data-dashboard-mode')).toBe('light')
+    expect(holder?.style.getPropertyValue('--openui-dashboard-surface').trim()).toBe(
+      DASHBOARD_THEME.surface
+    )
+  })
+
+  it('labels written figures with the cited site, and as typed without a page', async () => {
+    const cited = view(DASHBOARD, { pages: [SHAREHOLDING] })
+    expect(await screen.findByText('From the web (bseindia.com)')).toBeInTheDocument()
+    expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
+    cited.unmount()
+
+    view(DASHBOARD.replace(', src])', '])').split('\nsrc = ')[0])
+    expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+  })
+
+  it('reads a Query through the view route and draws its rows in the library Table', async () => {
+    answer({
+      positions: () => ({
+        positions: [
+          { symbol: 'SBIN', pnl: 1250.5 },
+          { symbol: 'INFY', pnl: -320 },
+        ],
+      }),
+    })
+    view(
+      [
+        'root = Dashboard([s])',
+        'pos = Query("positions", {}, {positions: []})',
+        's = Section("", [Row([Card("Open positions", [Table([Column("Symbol", pos.positions.symbol, "primary"), Column("P&L", pos.positions.pnl, "number", "currency")])])])])',
+      ].join('\n')
+    )
+
+    const table = await screen.findByRole('table')
+    await waitFor(() => expect(within(table).getByText('SBIN')).toBeInTheDocument())
+    expect(await screen.findByText('Sources: positions read')).toBeInTheDocument()
+    expect(screen.queryByText(/Numbers typed by the assistant/)).toBeNull()
+    expect(reads('positions')).toEqual([{}])
   })
 })

@@ -772,6 +772,68 @@ class TestViewsInAReport:
 
         assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
 
+    @pytest.mark.parametrize(
+        ("card", "table"),
+        [
+            (
+                'Card("Top movers", [Leaderboard(["SBIN", "INFY"], [3.2, 2.9])])',
+                "**Top movers**\n\n| Label | Value |\n|---|---|\n| SBIN | 3.2 |\n| INFY | 2.9 |",
+            ),
+            (
+                'Card("Results", [Table([Column("Quarter", ["Q1", "Q2"]), '
+                'Column("Revenue", [60583, 62613], "number")])])',
+                "**Results**\n\n| Quarter | Revenue |\n|---|---|\n| Q1 | 60,583 |\n| Q2 | 62,613 |",
+            ),
+            (
+                'Card("Revenue", [TimeSeries(["Q1", "Q2"], [Series("TCS", [1, 2]), '
+                'Series("INFY", [3, 4])], "bar")])',
+                "**Revenue**\n\n| Label | TCS | INFY |\n|---|---|---|\n| Q1 | 1 | 3 |\n| Q2 | 2 | 4 |",
+            ),
+            (
+                'Card("Ratios", [KeyValues([KeyValue("P/E", 24.5), KeyValue("ROE", 18)])])',
+                "**Ratios**\n\n| Label | Value |\n|---|---|\n| P/E | 24.5 |\n| ROE | 18 |",
+            ),
+        ],
+        ids=["leaderboard", "table", "time-series", "key-values"],
+    )
+    def test_a_typed_dashboard_sends_each_card_s_figures(self, card: str, table: str) -> None:
+        markup = f'root = Dashboard([lead])\nlead = Section("", [Row([c])])\nc = {card}'
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text == f"{table}\n\nNumbers typed by the assistant."
+
+    def test_a_typed_dashboard_s_headline_numbers_are_sent(self) -> None:
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Kpis([Kpi("Revenue", 63437, '
+            '"number"), Kpi("Margin", 24.5, "percent")])])'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text == (
+            "| Label | Value |\n|---|---|\n| Revenue | 63,437 |\n| Margin | 24.5 |\n\n"
+            "Numbers typed by the assistant."
+        )
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            'root = Dashboard([lead])\nq = Query("positions", {}, {positions: []})\n'
+            'lead = Section("", [Row([c])])\nc = Card("P&L", [Leaderboard('
+            "q.positions.symbol, q.positions.pnl)])",
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            'c = Card("Flow", [Flow(["A"], ["B"], [5])])',
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\nc = Card("x", rows)\n'
+            "rows = more\nmore = rows",
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            'c = Card("Odd", [Table([Column("A", [1, 2]), Column("B", [1])])])',
+        ],
+        ids=["query", "unread-chart", "cycle", "ragged-table"],
+    )
+    def test_a_dashboard_figure_it_cannot_read_is_skipped_safely(self, markup: str) -> None:
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
+
     @pytest.mark.timeout(10)
     def test_a_row_list_named_in_a_cycle_is_not_sent(self) -> None:
         markup = 'root = Col([t])\nt = Table(["Qty"], a)\na = b\nb = a'

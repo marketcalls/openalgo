@@ -260,3 +260,44 @@ def test_the_view_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> Non
     for surface in PROMPT_CEILINGS:
         assert "## Component Signatures" not in prompts.build_system_prompt(surface=surface)
     assert "## Component Signatures" not in prompts.build_engine_system_prompt(read_tools=True)
+
+
+#: The view core every prompt carries in place of a pointer to the guide: the
+#: roots, the signatures a first view needs, the chooser rules and one example.
+OPENUI_CORE_CEILING = 3_500
+#: Budgets the core must survive: the default and one too small for the rest.
+TRIMMED_BUDGETS = (builder.DEFAULT_MAX_PROMPT_CHARS, 2_000)
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart", "voice"])
+def test_the_view_core_is_in_every_api_and_voice_prompt_and_survives_the_trim(
+    surface: str,
+) -> None:
+    core = prompts.OPENUI_CORE
+
+    assert 2_000 < len(core) <= OPENUI_CORE_CEILING, over(len(core), OPENUI_CORE_CEILING)
+    assert core in prompts.build_system_prompt(surface=surface)
+    for budget in TRIMMED_BUDGETS:
+        assert core in prompts.build_system_prompt(surface=surface, max_chars=budget), budget
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_the_view_core_is_in_every_engine_prompt(surface: str) -> None:
+    missing = CLAUDE_SPEC.confinement.missing_tools
+    assert missing is not None
+    prefix = missing.prefix.format(server=bridge_host.bridge_name(1))
+
+    for tool_prefix in ("", prefix):
+        prompt = prompts.build_engine_system_prompt(
+            surface=surface, read_tools=True, tool_prefix=tool_prefix
+        )
+        assert prompts.tools_in_full(prompts.OPENUI_CORE, tool_prefix) in prompt
+
+
+def test_the_dashboard_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> None:
+    guide = prompts.UI_GUIDES["dashboard"]
+
+    assert "## Component Signatures" in guide
+    assert len(guide) <= OPENUI_GUIDE_CEILING, over(len(guide), OPENUI_GUIDE_CEILING)
+    for surface in PROMPT_CEILINGS:
+        assert "Leaderboard(labels, values" not in prompts.build_system_prompt(surface=surface)
