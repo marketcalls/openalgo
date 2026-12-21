@@ -6294,7 +6294,7 @@ class _TurnRecorder:
         return "".join(self.text)
 
     def data_tables(self) -> list[str]:
-        """The Markdown table of each data view this turn drew, for a report sent as text."""
+        """The Markdown tables of the views and cards this turn drew, for a report sent as text."""
         return data_text.tables_drawn(self._viz)
 
     def questions(self) -> list[dict[str, Any]]:

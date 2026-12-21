@@ -264,6 +264,18 @@ class TestClock:
         )
         assert message.startswith("[Check back]") and "NIFTY at 24000" in message
         assert status_of(due)[0] == "started"
+        assert report_delivery.SENT_AS_TEXT_RULES not in message
+
+    def test_one_also_sent_as_text_is_told_to_write_out_its_figures(self) -> None:
+        chat = conversation()
+        stored(chat, options={"send_to": ["telegram"]})
+        starter = Starter()
+
+        assert check_backs.run_due(starter, NOW) == 1
+
+        ((_user, _chat, message, _options),) = starter.asked
+        assert message.startswith("[Check back]")
+        assert message.endswith(report_delivery.SENT_AS_TEXT_RULES)
 
     def test_a_busy_chat_is_tried_again_after_a_short_wait(self) -> None:
         chat = conversation()

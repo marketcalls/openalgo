@@ -508,6 +508,7 @@ def start_run(run: Run, start_turn: TurnStarter, now: datetime) -> TurnStart:
         options["search_words"] = run.search_words
         if run.options.get("send_to"):
             options[report_delivery.SENT_AS_TEXT] = True
+            message += f"\n\n{report_delivery.SENT_AS_TEXT_RULES}"
         if alone:
             options[routine_trading.OPTION] = run.routine_id
         try:
