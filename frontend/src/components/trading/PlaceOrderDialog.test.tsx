@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tradingApi } from '@/api/trading'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { showToast } from '@/utils/toast'
 import { lotsFor, PlaceOrderDialog } from './PlaceOrderDialog'
 
@@ -172,5 +172,56 @@ describe('PlaceOrderDialog', () => {
     } finally {
       host.remove()
     }
+  })
+
+  it('lets a trader clear the Lots box and type a multi-digit lot count cleanly', async () => {
+    const user = userEvent.setup()
+    const place = vi.fn(async () => ({ orderId: 'ORD-50' }))
+    render(<PlaceOrderDialog {...nifty} place={place} />)
+
+    const input = screen.getByRole('spinbutton') as HTMLInputElement
+    expect(input.value).toBe('2')
+
+    await user.clear(input)
+    expect(input.value).toBe('')
+
+    await user.type(input, '50')
+    expect(input.value).toBe('50')
+    expect(screen.getByText('Total qty: 3750')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Place BUY Order' }))
+    await waitFor(() =>
+      expect(place).toHaveBeenCalledWith(expect.objectContaining({ quantity: 3750 }))
+    )
+  })
+
+  it('normalizes cleared or zero lots on blur and allows typing multi-digit units', async () => {
+    const user = userEvent.setup()
+    const place = vi.fn(async () => ({ orderId: 'ORD-1L' }))
+    render(<PlaceOrderDialog {...nifty} place={place} />)
+
+    const input = screen.getByRole('spinbutton') as HTMLInputElement
+    await user.clear(input)
+    expect(input.value).toBe('')
+    fireEvent.blur(input)
+    expect(input.value).toBe('1')
+    expect(screen.getByText('Total qty: 75')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Units' }))
+    await user.clear(input)
+    expect(input.value).toBe('')
+    await user.type(input, '300')
+    expect(input.value).toBe('300')
+    expect(screen.getByText('Total qty: 300')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Lots' }))
+    expect(input.value).toBe('4')
+
+    fireEvent.change(input, { target: { value: '' } })
+    expect(input.value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Place BUY Order' }))
+    await waitFor(() =>
+      expect(place).toHaveBeenCalledWith(expect.objectContaining({ quantity: 75 }))
+    )
   })
 })

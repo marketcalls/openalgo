@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tradingApi } from '@/api/trading'
 import type { StrategyLeg } from '@/lib/strategyMath'
@@ -329,5 +330,68 @@ describe('ExecuteBasketDialog', () => {
     expect(execute).toBeDisabled()
     fireEvent.click(execute)
     expect(submitBasket).not.toHaveBeenCalled()
+  })
+
+  it('lets a trader clear a leg lot count and type a multi-digit count without snapping to 1', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExecuteBasketDialog
+        open
+        onOpenChange={vi.fn()}
+        exchange="NFO"
+        strategyName="Multi digit lots"
+        apiKey="api-key"
+        legs={[leg({ contractValid: true, lots: 2, lotSize: 25 })]}
+      />
+    )
+
+    const input = screen.getByLabelText('Lots for A') as HTMLInputElement
+    expect(input.value).toBe('2')
+
+    await user.clear(input)
+    expect(input.value).toBe('')
+
+    await user.type(input, '50')
+    expect(input.value).toBe('50')
+    expect(screen.getByText('Qty: 1250')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Execute \(1\)/ }))
+    await waitFor(() =>
+      expect(submitBasket).toHaveBeenCalledWith('api-key', 'Multi digit lots', [
+        expect.objectContaining({ symbol: 'A', quantity: 1250 }),
+      ])
+    )
+  })
+
+  it('normalizes cleared leg lots to 1 on blur and before submit', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExecuteBasketDialog
+        open
+        onOpenChange={vi.fn()}
+        exchange="NFO"
+        strategyName="Normalize empty lots"
+        apiKey="api-key"
+        legs={[leg({ contractValid: true, lots: 10, lotSize: 25 })]}
+      />
+    )
+
+    const input = screen.getByLabelText('Lots for A') as HTMLInputElement
+    await user.clear(input)
+    expect(input.value).toBe('')
+    fireEvent.blur(input)
+    expect(input.value).toBe('1')
+    expect(screen.getByText('Qty: 25')).toBeInTheDocument()
+
+    fireEvent.change(input, { target: { value: '10' } })
+    fireEvent.change(input, { target: { value: '' } })
+    expect(input.value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: /Execute \(1\)/ }))
+    await waitFor(() =>
+      expect(submitBasket).toHaveBeenCalledWith('api-key', 'Normalize empty lots', [
+        expect.objectContaining({ symbol: 'A', quantity: 25 }),
+      ])
+    )
+    expect(input.value).toBe('1')
   })
 })

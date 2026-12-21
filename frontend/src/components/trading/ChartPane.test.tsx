@@ -1,7 +1,7 @@
 import type { WorkspacePane } from 'openalgo-charts/workspace'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SymbolView, TerminalOptions } from '@/lib/trading/terminal'
-import { act, cleanup, fireEvent, render, within } from '@/test/test-utils'
+import { act, cleanup, fireEvent, render, userEvent, within } from '@/test/test-utils'
 import { ChartPane } from './ChartPane'
 
 interface Owner {
@@ -9,6 +9,7 @@ interface Owner {
   resolve(): void
   reject(error: Error): void
   destroy: ReturnType<typeof vi.fn>
+  setQty: ReturnType<typeof vi.fn>
   setArmed: ReturnType<typeof vi.fn>
   setWorkspaceTransitionLocked: ReturnType<typeof vi.fn>
   setMagnet: ReturnType<typeof vi.fn>
@@ -51,6 +52,7 @@ vi.mock('@/lib/trading/terminal', () => ({
       this.reject = reject
     })
     destroy = vi.fn()
+    setQty = vi.fn()
     setArmed = vi.fn()
     setWorkspaceTransitionLocked = vi.fn()
     setLinkGroup = vi.fn()
@@ -694,5 +696,41 @@ describe('typing on the chart', () => {
     fireEvent.keyDown(document.body, { key: '5', ctrlKey: true })
     expect(view.queryByLabelText('Interval')).toBeNull()
     expect(view.queryByLabelText('Search symbol')).toBeNull()
+  })
+
+  it('lets a trader clear the toolbar Lots box and type a multi-digit count cleanly', async () => {
+    const user = userEvent.setup()
+    const view = render(<ChartPane {...props} />)
+    const owner = fake.owners[0]
+    await act(async () => owner.resolve())
+    act(() =>
+      owner.options.callbacks.onSymbolLoaded({
+        symbol: 'NIFTY29DEC2625000CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        productOptions: ['NRML', 'MIS'],
+        lots: true,
+        lotsize: 65,
+        freezeQty: 1800,
+        quoteOnly: false,
+        tick: 0.05,
+      } as unknown as SymbolView)
+    )
+
+    const lotsInput = view.getByLabelText('Lots') as HTMLInputElement
+    expect(lotsInput.value).toBe('1')
+
+    await user.clear(lotsInput)
+    expect(lotsInput.value).toBe('')
+
+    await user.type(lotsInput, '50')
+    expect(lotsInput.value).toBe('50')
+    expect(owner.setQty).toHaveBeenLastCalledWith(50)
+
+    await user.clear(lotsInput)
+    expect(lotsInput.value).toBe('')
+    fireEvent.blur(lotsInput)
+    expect(lotsInput.value).toBe('1')
+    expect(owner.setQty).toHaveBeenLastCalledWith(1)
   })
 })

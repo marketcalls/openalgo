@@ -92,6 +92,7 @@ function IndicatorIcon({ className }: { className?: string }) {
   )
 }
 
+import { parsePositiveIntInput } from '@/lib/quantityInput'
 import type { IntervalGroup } from '@/lib/trading/intervals'
 import { lotInfoText } from '@/lib/trading/legend'
 import { isProfileKind } from '@/lib/trading/profileSettings'
@@ -436,6 +437,7 @@ export function ChartPane({
   const [sym, setSym] = useState<SymbolView | null>(null)
   const [branding, setBranding] = useState<BrandingLink | null>(null)
   const [qty, setQty] = useState(1)
+  const [qtyDraft, setQtyDraft] = useState<string | null>(null)
   const [wsState, setWsState] = useState('connecting')
   /**
    * Just the two history flags, mirrored locally. The full DrawStats is pushed
@@ -603,6 +605,7 @@ export function ChartPane({
         if (!current) return
         setSym(view)
         setQty(1)
+        setQtyDraft(null)
         symbolCbRef.current?.(paneId, `${view.exchange}:${view.symbol}`)
         if (preparedRef.current) workspaceCbRef.current?.()
       },
@@ -779,10 +782,11 @@ export function ChartPane({
     setSym({ ...sym, product: p })
     terminalRef.current?.setProduct(p)
   }
-  const changeQty = (n: number) => {
-    const v = Math.max(1, Math.floor(n || 1))
-    setQty(v)
-    terminalRef.current?.setQty(v)
+  const changeQty = (raw: string) => {
+    const { value, draft } = parsePositiveIntInput(raw)
+    setQty(value)
+    setQtyDraft(draft)
+    terminalRef.current?.setQty(value)
   }
 
   /* ── right-click order menu ───────────────────────────────────────────── */
@@ -1341,9 +1345,11 @@ export function ChartPane({
             <Input
               id={`qty-${paneId}`}
               type="number"
+              inputMode="numeric"
               min={1}
-              value={qty}
-              onChange={(e) => changeQty(Number(e.target.value))}
+              value={qtyDraft ?? String(qty)}
+              onChange={(e) => changeQty(e.target.value)}
+              onBlur={() => setQtyDraft(null)}
               className="h-7 w-[60px] bg-surface px-1 text-right font-mono md:text-xs"
             />
           </div>
