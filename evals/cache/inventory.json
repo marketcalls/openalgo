@@ -1351,7 +1351,8 @@
    "maxsize": "one entry: each answer replaces the last, so only the key in the vault is held",
    "lock": "_verdicts_lock",
    "invalidated_by": [
-    "services/agent/grok_build_account.py:forget"
+    "services/agent/grok_build_account.py:forget",
+    "services/agent/grok_build_account.py:note"
    ],
    "crosses_processes": false
   },

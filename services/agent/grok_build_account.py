@@ -219,11 +219,14 @@ def verdict(key: str, *, fresh: bool = False) -> Verdict:
     return found
 
 
-def last_verdict(key: str) -> Verdict | None:
-    """The last answer held for this key, however old, without asking again."""
+def held_verdict(key: str) -> Verdict | None:
+    """The answer held for this key while it is younger than :data:`VERDICT_S`,
+    without asking again."""
     with _verdicts_lock:
         held = _verdicts.get(_digest(key))
-    return held[0] if held is not None else None
+    if held is None or time.monotonic() - held[1] >= VERDICT_S:
+        return None
+    return held[0]
 
 
 def note(key: str, plan: str) -> None:

@@ -695,6 +695,15 @@ class TestSignIn:
         assert wait_until(lambda: device_login.status(KIND).state == "pending", 30)
         device_login.cancel(KIND)
 
+    def test_a_paid_answer_older_than_its_lifetime_is_not_reused(self, grok, monkeypatch):
+        seal()
+        refresh()
+        monkeypatch.setattr(account, "VERDICT_S", 0)
+        set_knobs(grok.home, "grok_build_login", login="hang")
+
+        assert device_login.start(KIND).state in ("starting", "pending")
+        device_login.cancel(KIND)
+
     def test_sign_out_deletes_the_row_and_names_the_dashboard(self, grok):
         seal()
         result = device_login.sign_out(KIND)
@@ -821,15 +830,31 @@ class TestTurns:
     @pytest.mark.parametrize("turn", ["plan", "ended_plan"])
     def test_a_free_plan_turn_says_a_paid_plan_is_needed(self, grok, turn):
         seal()
+        refresh()
         set_knobs(grok.home, KIND, turn=turn)
         error = error_of(play(request()))
         assert error["message"] == account.PAID_PLAN
+        status = grok_build.sign_in_status()
+        assert status.signed_in is False and status.detail == account.PAID_PLAN
+        self.assert_a_new_sign_in_starts(grok)
 
     def test_a_refused_key_asks_to_sign_in_again(self, grok):
         seal()
+        refresh()
         set_knobs(grok.home, KIND, turn="auth")
         error = error_of(play(request()))
         assert error["kind"] == "signed_out" and error["message"] == account.REFUSED_KEY
+        status = grok_build.sign_in_status()
+        assert status.signed_in is False and status.detail == account.REFUSED_KEY
+        self.assert_a_new_sign_in_starts(grok)
+
+    @staticmethod
+    def assert_a_new_sign_in_starts(grok: Grok) -> None:
+        asked = len(grok.account.asked)
+        set_knobs(grok.home, "grok_build_login", login="hang")
+        assert device_login.start(KIND).state in ("starting", "pending")
+        device_login.cancel(KIND)
+        assert len(grok.account.asked) == asked
 
     def test_a_built_in_tool_is_a_breach(self, grok):
         seal()

@@ -294,7 +294,7 @@ def start(kind: str = KIND, *, force: bool = False) -> LoginStatus:
 def usable(kept: Held) -> bool:
     """Whether the kept key can stand for a new sign-in: the account last answered
     that it runs on a paid plan, and the key is not near its end."""
-    found = account.last_verdict(kept.key)
+    found = account.held_verdict(kept.key)
     return found is not None and found.plan == "paid" and not kept.renew_soon()
 
 

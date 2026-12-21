@@ -326,14 +326,27 @@ def tool_report(update: Mapping[str, Any]) -> tuple[str, ...] | None:
     )
 
 
+def _note_plan(plan: str) -> None:
+    """What a turn learned of the sealed key's account, held as its answer."""
+    auth = _auth()
+    try:
+        held = auth.held()
+    except auth.Unreadable:
+        return
+    if held is not None:
+        _account().note(held.key, plan)
+
+
 def error_sentence(error: Mapping[str, Any], _model: str | None) -> tuple[str, str] | None:
     account = _account()
     data = error.get("data")
     said = data.get("grokBuild") if isinstance(data, dict) else None
     code = data.get("code") if isinstance(data, dict) else None
     if said == "plan" or account.refuses_plan(code):
+        _note_plan("required")
         return ErrorKind.CONFIG, account.PAID_PLAN
     if said == "auth":
+        _note_plan("rejected")
         return ErrorKind.SIGNED_OUT, account.REFUSED_KEY
     if said == "limit":
         return (
