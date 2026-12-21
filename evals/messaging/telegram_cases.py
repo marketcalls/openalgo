@@ -164,7 +164,6 @@ TELEGRAM_PATHS: dict[str, TelegramPath] = {
     "bot_command": _bot_command,
     "approval_button": _approval_button,
 }
-#: The paths that must end at the Stop itself, before the stopped state is saved.
 STOP_WINDOW_PATHS = ("agent_reply", "agent_media", "agent_approval")
 
 
