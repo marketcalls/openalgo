@@ -704,6 +704,19 @@ class TestSignIn:
         assert device_login.start(KIND).state in ("starting", "pending")
         device_login.cancel(KIND)
 
+    def test_a_sign_in_that_keeps_writing_still_stops_on_cancel(self, grok):
+        set_knobs(grok.home, "grok_build_login", login="chatty")
+        device_login.start(KIND)
+        assert wait_until(lambda: device_login.status(KIND).state == "pending", 30)
+
+        assert device_login.cancel(KIND, wait=10).state == "cancelled"
+
+    def test_a_sign_in_that_keeps_writing_still_ends_at_its_lifetime(self, grok, monkeypatch):
+        set_knobs(grok.home, "grok_build_login", login="chatty")
+        monkeypatch.setattr(auth, "LOGIN_LIFETIME_S", 2)
+        device_login.start(KIND)
+        assert settled(timeout=20)["state"] == "expired"
+
     def test_sign_out_deletes_the_row_and_names_the_dashboard(self, grok):
         seal()
         result = device_login.sign_out(KIND)

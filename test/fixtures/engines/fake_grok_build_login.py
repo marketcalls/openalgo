@@ -57,6 +57,12 @@ def main() -> int:
     if play == "hang":
         time.sleep(600)
         return 1
+    if play == "chatty":
+        until = time.monotonic() + 120
+        while time.monotonic() < until:
+            sys.stdout.write("waiting\n" * 64)
+            sys.stdout.flush()
+        return 1
     if play == "fail":
         say({"failed": "auth"})
         return 1

@@ -419,6 +419,14 @@ def _sign_in(flow: _Flow) -> None:
     reader = procs.PipeReader(proc.stdout)
     buffer = bytearray()
     while True:
+        if flow.cancel.is_set():
+            procs.kill_tree(proc, grace=KILL_GRACE_S)
+            _end(flow, "cancelled", CANCELLED)
+            return
+        if time.monotonic() >= flow.deadline:
+            procs.kill_tree(proc, grace=KILL_GRACE_S)
+            _end(flow, "expired", TIMED_OUT)
+            return
         chunk = reader.read()
         if chunk:
             buffer += chunk
@@ -430,14 +438,6 @@ def _sign_in(flow: _Flow) -> None:
                 if _take(flow, proc, message):
                     return
             continue
-        if flow.cancel.is_set():
-            procs.kill_tree(proc, grace=KILL_GRACE_S)
-            _end(flow, "cancelled", CANCELLED)
-            return
-        if time.monotonic() >= flow.deadline:
-            procs.kill_tree(proc, grace=KILL_GRACE_S)
-            _end(flow, "expired", TIMED_OUT)
-            return
         if proc.poll() is not None and reader.eof:
             _end(flow, "failed", DID_NOT_FINISH)
             return
