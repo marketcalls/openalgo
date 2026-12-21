@@ -56,6 +56,7 @@ This guide takes you from zero to automated trading, covering everything from ba
 - [29 - Troubleshooting](./29-troubleshooting/README.md)
 - [30 - FAQs](./30-faqs/README.md)
 - [Device sign-in: the mobile and TV apps](./device-sign-in.md) - turn it on in Admin, approve a phone or TV with a code, Connected devices
+- [Grok Build SDK](./grok-build-sdk.md) - the Agent on a paid Grok Build plan: install, browser sign-in, the 90-day key, telemetry
 
 ### Analytics Tools (Module 31)
 - [31 - Tools (Options & Portfolio Analytics Suite)](./31-tools/README.md)
@@ -82,6 +83,7 @@ This guide takes you from zero to automated trading, covering everything from ba
 | Write, backtest or deploy OpenScript | [OpenScript](../openscript.md) |
 | Configure a batch or signal strategy with RMS | [Strategy Module & RMS](../prompt/strategy_rms_documentation.md) |
 | Connect a remote MCP client | [Remote MCP](./remote-mcp.md) |
+| Run the Agent on a Grok Build plan | [Grok Build SDK](./grok-build-sdk.md) |
 | Install Desktop or companion apps | [Installation](./04-installation/README.md#desktop-and-companion-apps) |
 
 ## Additional Resources

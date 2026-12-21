@@ -338,7 +338,8 @@ class AgSecret(Base):
     under the ``.env`` pepper instead; :func:`reseal_secrets` seals it again.
 
     ``name`` is ``provider:{provider_kind}``, ``model:{id}``,
-    ``oauth:chatgpt_plan``, ``mcp:{connector_key}:header:{header_name}``, or a
+    ``oauth:chatgpt_plan``, ``oauth:grok_build`` (the key Grok Build SDK's
+    browser sign-in made), ``mcp:{connector_key}:header:{header_name}``, or a
     connector's OAuth sign-in: ``mcp:{connector_key}:oauth`` and its
     ``:access``, ``:refresh``, ``:client_secret`` and ``:spent`` rows, or an
     engine's API key: ``engine:{kind}:{variable}``.
