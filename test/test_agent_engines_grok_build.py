@@ -282,7 +282,9 @@ def error_of(frames: list[dict]) -> dict:
 
 
 def settled(kind: str = KIND, timeout: float = 30) -> dict:
-    assert wait_until(lambda: device_login.status(kind).state not in device_login.LIVE_STATES, timeout)
+    assert wait_until(
+        lambda: device_login.status(kind).state not in device_login.LIVE_STATES, timeout
+    )
     return device_login.status(kind).as_dict()
 
 
@@ -340,7 +342,11 @@ class TestSpec:
         assert report({"sessionUpdate": "agent_message_chunk"}) is None
 
     def test_a_plan_refusal_says_a_paid_plan_is_needed(self):
-        for data in ({"grokBuild": "plan"}, {"code": "PRO_USER_ONLY"}, {"code": "FREE_TIER_UPGRADE_REQUIRED"}):
+        for data in (
+            {"grokBuild": "plan"},
+            {"code": "PRO_USER_ONLY"},
+            {"code": "FREE_TIER_UPGRADE_REQUIRED"},
+        ):
             assert grok_build.error_sentence({"code": -32603, "data": data}, None) == (
                 "config",
                 account.PAID_PLAN,
@@ -354,7 +360,10 @@ class TestSpec:
 class TestInstall:
     def test_the_wheel_is_unpacked_whole_and_its_node_checked_again(self, grok):
         root = standalone.programs_root() / KIND / "1.6.1"
-        assert sorted(path.name for path in root.iterdir()) == ["cursor_sdk", "cursor_sdk-1.6.1.dist-info"]
+        assert sorted(path.name for path in root.iterdir()) == [
+            "cursor_sdk",
+            "cursor_sdk-1.6.1.dist-info",
+        ]
         node = root.joinpath(*node_member().split("/"))
         assert standalone.verified_program(grok_build.SPEC) == node
         assert grok.folder == root
@@ -366,7 +375,12 @@ class TestInstall:
 
     @pytest.mark.parametrize(
         "member",
-        ["cursor_sdk/../../evil.py", "cursor_sdk/..\\evil.py", "/cursor_sdk/evil.py", "cursor_sdk/c:evil"],
+        [
+            "cursor_sdk/../../evil.py",
+            "cursor_sdk/..\\evil.py",
+            "/cursor_sdk/evil.py",
+            "cursor_sdk/c:evil",
+        ],
     )
     def test_a_member_outside_its_folder_installs_nothing(self, monkeypatch, tmp_path, member):
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
@@ -529,6 +543,33 @@ class TestSignIn:
         monkeypatch.setattr(auth, "LOGIN_LIFETIME_S", 1.5)
         device_login.start(KIND)
         assert settled()["state"] == "expired"
+
+    def test_a_usable_key_needs_no_new_sign_in(self, grok):
+        seal()
+        refresh()
+        assert device_login.start(KIND).state == "signed_in"
+        assert calls(grok.home, "grok_build_login") == []
+
+    @pytest.mark.parametrize(
+        "me",
+        [
+            (401, {"error": {"code": "unauthenticated", "message": "revoked"}}),
+            (403, {"error": {"code": "plan_required", "message": "no"}}),
+        ],
+        ids=["revoked", "free_plan"],
+    )
+    def test_a_refused_key_is_replaced_by_a_new_sign_in(self, grok, me):
+        grok.account.me = me
+        seal(key="old-key")
+        refresh()
+        grok.account.me = (200, {"userEmail": "trader@example.com"})
+        set_knobs(grok.home, "grok_build_login", login="hang")
+
+        started = device_login.start(KIND)
+
+        assert started.state in ("starting", "pending")
+        assert wait_until(lambda: device_login.status(KIND).state == "pending", 30)
+        device_login.cancel(KIND)
 
     def test_sign_out_deletes_the_row_and_names_the_dashboard(self, grok):
         seal()

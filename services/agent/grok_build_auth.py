@@ -271,7 +271,7 @@ def start(kind: str = KIND, *, force: bool = False) -> LoginStatus:
             kept = held()
         except Unreadable:
             kept = None
-        if kept is not None and not kept.renew_soon():
+        if kept is not None and usable(kept):
             return LoginStatus(kind, "signed_in")
     node = found_node(kind)
     if node is None:
@@ -286,11 +286,16 @@ def start(kind: str = KIND, *, force: bool = False) -> LoginStatus:
             return _flow.status or LoginStatus(kind)
         _flow = flow
     logger.info("Starting the Grok Build sign-in")
-    real_threading.Thread(
-        target=_run, args=(flow,), name="grok-build-sign-in", daemon=True
-    ).start()
+    real_threading.Thread(target=_run, args=(flow,), name="grok-build-sign-in", daemon=True).start()
     events.sign_in_moved(kind)
     return status(kind)
+
+
+def usable(kept: Held) -> bool:
+    """Whether the kept key can stand for a new sign-in: the account last answered
+    that it runs on a paid plan, and the key is not near its end."""
+    found = account.last_verdict(kept.key)
+    return found is not None and found.plan == "paid" and not kept.renew_soon()
 
 
 def cancel(kind: str = KIND, *, wait: float = CANCEL_WAIT_S) -> LoginStatus:

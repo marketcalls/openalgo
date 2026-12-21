@@ -156,7 +156,9 @@ def read_models(key: str) -> tuple[EngineModel, ...]:
             continue
         seen.add(model_id)
         name = item.get("displayName")
-        label = name.strip()[:MAX_LABEL_CHARS] if isinstance(name, str) and name.strip() else model_id
+        label = (
+            name.strip()[:MAX_LABEL_CHARS] if isinstance(name, str) and name.strip() else model_id
+        )
         models.append(EngineModel(model_id, label))
         if _has_fast(item.get("variants")) and f"{model_id}-fast" not in seen:
             seen.add(f"{model_id}-fast")
@@ -215,6 +217,13 @@ def verdict(key: str, *, fresh: bool = False) -> Verdict:
         _verdicts.clear()
         _verdicts[digest] = (found, time.monotonic())
     return found
+
+
+def last_verdict(key: str) -> Verdict | None:
+    """The last answer held for this key, however old, without asking again."""
+    with _verdicts_lock:
+        held = _verdicts.get(_digest(key))
+    return held[0] if held is not None else None
 
 
 def note(key: str, plan: str) -> None:
